@@ -1,0 +1,16 @@
+// A method the interface declares async is not async in the type (choices 2907, 2936).
+interface ISource {
+    async int next(ref this)
+}
+
+struct Up : ISource {
+    int at
+
+    int next(ref this) {
+        this.at += 1
+        return this.at
+    }
+}
+
+void main() {
+}

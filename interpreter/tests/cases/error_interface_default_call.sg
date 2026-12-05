@@ -1,0 +1,11 @@
+// A call through an interface gives no more arguments than the method takes (choice 2939).
+interface ISource {
+    int next(ref this, int step = 1)
+}
+
+void show(ref ISource source) {
+    print(source.next(1, 2))
+}
+
+void main() {
+}

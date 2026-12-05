@@ -1,0 +1,10 @@
+error: `options` has another default value than the `next` that `ISource` declares gives it
+  a call that leaves the argument out means one thing, on the type and through the interface
+  --> error_interface_default_other_kind.sg:13:33
+ 13 |     int next(ref this, Options? options = Options {}) {
+    |                                 ^^^^^^^
+  `ISource` declares it here:
+  --> error_interface_default_other_kind.sg:7:33
+ 7 |     int next(ref this, Options? options = null)
+   |                                 ^^^^^^^
+  hint: `options = null`

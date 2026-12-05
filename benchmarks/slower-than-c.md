@@ -332,6 +332,16 @@ without one has not been looked at since 27 November 2026.
   word of an `IShape*`, but every place compiled code tests, makes and opens a `T*?` would have to know the
   two-word form. To be done alone, with a measurement of a list of such owners before and after.
 
+- **An async method that wraps another through an interface takes its room at each call** (choice 2940): a
+  call of a method that does almost nothing through an interface costs 2.1 ns, through a wrapper of a type
+  that is known 2.9 ns, and through a wrapper that awaits it through an interface 6.8 ns, 11.4 ns two
+  wrappers deep (6 December 2026, an M-series Mac, the median of seven runs of 100,000,000 calls). The 4 ns
+  of each level are the room the wrapper's frame takes from the stack of its task and gives back, which
+  nothing allocates but which is done again at every call. **Why: our code.** The frame of the wrapper lies
+  where it lay at the call before, so its room could stay with it between two calls of one place; the caller
+  would tell a frame it has used from a new one. Against one read of the system, 370 ns, it is 1%; to be done
+  when a program shows it.
+
 ## Tasks, async and signals
 
 - **A deep recursion in a program that unwinds a panic** (choices 2619, 2630, 2635, 2692, macOS, against the same

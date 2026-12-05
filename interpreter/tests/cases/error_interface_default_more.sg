@@ -1,0 +1,16 @@
+// The method of the type gives a default value the interface does not declare (choice 2939).
+interface ISource {
+    int next(ref this, int step)
+}
+
+struct Up : ISource {
+    int at
+
+    int next(ref this, int step = 2) {
+        this.at += step
+        return this.at
+    }
+}
+
+void main() {
+}

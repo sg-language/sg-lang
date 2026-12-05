@@ -51,6 +51,113 @@ typedef struct { const char* name; const char* at; } sg_site;
 #endif
 /* The async task whose machine this thread is running. */
 static _Thread_local sg_task* sg_job_now = NULL;
+/* The frames of the async methods a task awaits through an interface (choice 2940). Only the
+   type behind the value knows how large the frame of its method is, so it cannot lie in the
+   frame of the caller, as the frame of a call by name does. It lies on a stack the task keeps,
+   made of blocks of the heap, each twice the one below. An async function that awaits through
+   an interface takes one room there (`sg_islot`) for all of its calls, since one waits at a
+   time: the first call takes it, a call that needs more takes it anew, and every other call
+   uses it again; the function gives it back when it ends. Functions end in the order opposite
+   to the one they start in, since each such call is awaited where it is written, so the rooms
+   are taken and given back at the top. After its first calls a task allocates nothing for
+   them, however deep one is inside another. The blocks are freed when the task ends
+   (`sg_job_run`). A frame never moves: what it lends stays where it is. */
+typedef struct sg_ichunk {
+    struct sg_ichunk* below;
+    struct sg_ichunk* above;
+    char* top;
+    char* end;
+} sg_ichunk;
+/* The room of one async function: the stack of its task (found when the first call is made, or
+   handed down by the caller when the function was called through an interface itself), the
+   block the room lies in, where it starts and how large it is, and the table of the value the
+   call that waits was made on, which finds the method again when the function resumes. */
+typedef struct { sg_ichunk** stack; sg_ichunk* chunk; char* at; size_t room; const void* table; } sg_islot;
+SG_COLD static void sg_iframe_room(sg_islot* room, size_t size, size_t align) {
+    if (!room->stack) room->stack = (sg_ichunk**)&sg_job_now->frames;
+    sg_ichunk* c = *room->stack;
+    /* A room that is too small is given back first: every call made in it has ended, so it is
+       at the top. */
+    if (room->at) {
+        c = room->chunk;
+        c->top = room->at;
+    }
+    char* at = NULL;
+    while (c) {
+        at = (char*)(((uintptr_t)c->top + align - 1) & ~(uintptr_t)(align - 1));
+        if (at <= c->end && (size_t)(c->end - at) >= size) break;
+        at = NULL;
+        sg_ichunk* up = c->above;
+        if (!up) break;
+        /* A block kept above holds nothing; one too small is freed with those above it. */
+        up->top = (char*)(up + 1);
+        if ((size_t)(up->end - up->top) < size + align) {
+            c->above = NULL;
+            while (up) {
+                sg_ichunk* next = up->above;
+                free(up);
+                up = next;
+            }
+            break;
+        }
+        c = up;
+    }
+    if (!at) {
+        size_t bytes = c ? (size_t)(c->end - (char*)(c + 1)) * 2 : 192;
+        if (bytes < size + align) bytes = size + align;
+        sg_ichunk* made = malloc(sizeof(sg_ichunk) + bytes);
+        if (!made) abort();
+        made->below = c;
+        made->above = NULL;
+        made->end = (char*)(made + 1) + bytes;
+        if (c) c->above = made;
+        c = made;
+        at = (char*)(((uintptr_t)(c + 1) + align - 1) & ~(uintptr_t)(align - 1));
+    }
+    c->top = at + size;
+    *room->stack = c;
+    room->chunk = c;
+    room->at = at;
+    room->room = size;
+}
+/* The frame of a call an async function makes through an interface: its room, when the frame
+   fits there, which is every call after the first unless the type behind the value changes. */
+static inline void* sg_iframe_take(sg_islot* room, size_t size, size_t align) {
+    if (__builtin_expect(room->room >= size && ((uintptr_t)room->at & (align - 1)) == 0, 1)) return room->at;
+    /* The first call of a function that was itself called through an interface, which is every
+       call of a method that wraps another: the top of the block moves, when the frame fits. */
+    if (!room->at && room->stack) {
+        sg_ichunk* c = *room->stack;
+        if (c) {
+            char* at = (char*)(((uintptr_t)c->top + align - 1) & ~(uintptr_t)(align - 1));
+            if (at <= c->end && (size_t)(c->end - at) >= size) {
+                c->top = at + size;
+                room->chunk = c;
+                room->room = size;
+                return room->at = at;
+            }
+        }
+    }
+    sg_iframe_room(room, size, align);
+    return room->at;
+}
+/* An async function that ends gives its room back. */
+static inline void sg_iframe_give(sg_islot* room) {
+    if (room->at) {
+        room->chunk->top = room->at;
+        *room->stack = room->chunk;
+    }
+}
+static void sg_iframes_free(sg_task* job) {
+    sg_ichunk* c = job->frames;
+    job->frames = NULL;
+    while (c && c->above) c = c->above;
+    while (c) {
+        sg_ichunk* below = c->below;
+        free(c);
+        c = below;
+    }
+}
 #if SG_CLOSING
 static void sg_closing_left(sg_task* job);
 #endif
@@ -986,6 +1093,7 @@ static const char* sg_job_run(sg_task* job) {
 #if SG_CLOSING
             if (job->closing) sg_closing_left(job);
 #endif
+            if (job->frames) sg_iframes_free(job);
             __atomic_store_n(&job->state, SG_FINISHED, __ATOMIC_SEQ_CST);
             sg_task_ended(job);
             return NULL;
@@ -1014,6 +1122,7 @@ static void sg_job_start(sg_task* job, bool (*poll)(sg_task*), const char* name,
     job->closing = NULL;
     job->next = NULL;
     job->wait_at = NULL;
+    job->frames = NULL;
     job->state = SG_RUNNING;
     const char* waits = sg_job_run(job);
     if (waits) sg_me.at = waits;

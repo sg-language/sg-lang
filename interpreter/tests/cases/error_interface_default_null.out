@@ -1,0 +1,5 @@
+error: `List<int>` cannot be `null`
+  --> error_interface_default_null.sg:3:41
+ 3 |     int next(ref this, List<int> more = null)
+   |                                         ^^^^
+  hint: a value that may be missing has the type `List<int>?`

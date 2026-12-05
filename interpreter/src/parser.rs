@@ -2056,7 +2056,8 @@ impl<'a> Parser<'a> {
         Ok(InterfaceDecl { public: false, name, name_span, over, methods, under: Vec::new(), table: Vec::new() })
     }
 
-    /// A line of an interface: the signature of a method, which is a method without its body.
+    /// A line of an interface: the signature of a method, which is a method without its body,
+    /// `async` or not, with the default values of its last parameters (choices 2936, 2939).
     /// What an interface does not hold is told here, each by its own message (choice 2906).
     fn interface_member(&mut self, interface: &str, methods: &mut Vec<Func>) -> Res<()> {
         self.no_private(true)?;
@@ -2066,9 +2067,9 @@ impl<'a> Parser<'a> {
                 .hint(format!("`public interface {interface}` lets other modules see the interface, with every method"))
                 .fix(Span::new(self.span().start, self.toks[self.i + 1].span.start), ""));
         }
-        if self.at_word("async") {
-            return Err(Diag::error(self.span(), "an async method of an interface is not in the language yet").note("for now an interface holds the signatures of methods that are not async"));
-        }
+        // `async` in front of a signature (choice 2936), as in front of a method of a type.
+        let async_span = self.span();
+        let is_async = self.eat_async()?;
         if self.at_word("yield") {
             return Err(Diag::error(self.span(), "an iterator function of an interface is not in the language yet").note("for now an interface holds the signatures of methods that return"));
         }
@@ -2092,7 +2093,8 @@ impl<'a> Parser<'a> {
         let outer = std::mem::replace(&mut self.signature, true);
         let method = self.func(ty, member, span, true);
         self.signature = outer;
-        let method = method?;
+        let mut method = method?;
+        method.is_async = is_async;
         if method.this.is_none() {
             let written = &self.src[method.ret.span.start..self.prev_end()];
             let with_this = match method.params.is_empty() {
@@ -2105,6 +2107,15 @@ impl<'a> Parser<'a> {
         }
         if let Some(written) = &method.this_ty {
             return Err(Diag::error(written.span, "`this` of a method of an interface is written without a type").note("the type is the one that names the interface").hint("`read this`, `ref this` or `this`"));
+        }
+        // An async method of an interface lends `this` (choice 2937): its call is awaited where
+        // it is written, which is where its work is kept.
+        if is_async && method.this == Some(This::Value) {
+            let after = method.name_span.end;
+            let this = self.src[after..].find("this").map_or(async_span, |at| Span::new(after + at, after + at + 4));
+            return Err(Diag::error(this, format!("`{}` is an async method of an interface, so it lends `this`", method.name))
+                .note("a call through an interface is awaited where it is written, and a method that takes the value could go on as a task of its own")
+                .hint("`ref this`, or `read this`"));
         }
         self.extent(span, member_start);
         methods.push(method);
@@ -2485,9 +2496,6 @@ impl<'a> Parser<'a> {
                         false => self.ident("a parameter name")?,
                     };
                     self.declares(span, Named::Parameter);
-                    if self.signature && *self.peek() == Tok::Assign {
-                        return Err(Diag::error(self.span(), "a default value in a method of an interface is not in the language yet").note("for now each call through an interface gives every argument"));
-                    }
                     let default = match *self.peek() == Tok::Assign {
                         true => Some(self.param_default(&name_text, &name, span, &ty)?),
                         false => None,

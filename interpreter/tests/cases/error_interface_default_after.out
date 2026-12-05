@@ -1,0 +1,5 @@
+error: `times` comes after `step`, which has a default value, so it needs one too
+  a call leaves arguments out only at its end, so the parameters with a default value come last
+  --> error_interface_default_after.sg:3:42
+ 3 |     int next(ref this, int step = 1, int times)
+   |                                          ^^^^^

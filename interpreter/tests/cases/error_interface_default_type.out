@@ -1,0 +1,4 @@
+error: expected `int`, found `string`
+  --> error_interface_default_type.sg:3:35
+ 3 |     int next(ref this, int step = "one")
+   |                                   ^^^^^

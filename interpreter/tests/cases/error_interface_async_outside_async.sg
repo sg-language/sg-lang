@@ -1,0 +1,11 @@
+// An async method of an interface called in a function that is not async (choice 2938).
+interface ISource {
+    async int next(ref this)
+}
+
+void show(ref ISource source) {
+    print(source.next())
+}
+
+void main() {
+}

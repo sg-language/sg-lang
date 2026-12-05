@@ -1,0 +1,40 @@
+// A panic in an async method called through an interface (choice 2940), two calls deep and
+// after a wait: it is told where it happened, with the task it is in.
+interface IStep {
+    async int step(ref this, int by)
+}
+
+struct Counter : IStep {
+    int at
+    List<int> seen
+
+    async int step(ref this, int by) {
+        await Task.delay(1)
+        this.at += by
+        this.seen.add(this.at)
+        return this.seen[this.at]
+    }
+}
+
+struct Twice : IStep {
+    IStep* inner
+
+    async int step(ref this, int by) {
+        var first = await this.inner.step(by)
+        return first + await this.inner.step(by)
+    }
+}
+
+async int climb(ref IStep steps) {
+    var total = 0
+    for by in 0..4 {
+        total += await steps.step(by)
+        print(total)
+    }
+    return total
+}
+
+async void main() {
+    IStep* steps = new Twice { inner = new Counter { at = 0, seen = List<int> { 7, 8 } } }
+    print(await climb(ref steps))
+}

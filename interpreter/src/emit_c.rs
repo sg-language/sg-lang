@@ -127,6 +127,16 @@
 //! the type behind it and frees the block, counting how deep it is as the drop of a type that
 //! holds itself does. An `IShape*?` is those two words and a flag. The table types and the
 //! tables are written once every body is (`interfaces_written`).
+//! An async method of an interface (choice 2940) has four entries in the table: the size and
+//! the alignment of the frame of the method of the type, what puts `this` and the arguments
+//! in a frame (`sg_tm_...`), and what runs the frame until it waits or has ended
+//! (`sg_tp_...`). The frame cannot lie in the caller's, whose size is fixed before the type
+//! is known: it lies on a stack the task keeps (`sg_ichunk` in `TASK_RUNTIME`), in a room
+//! the calling function takes once for all such calls it makes (`sg_islot`, the field
+//! `sg_is` of its frame) and gives back when it ends, so `a_poll_...` of such a function is
+//! its machine (`a_body_...`) and then that. `await value.method(...)` is `sg_ia_...`, which
+//! takes the room and starts the method, a place to come back to, and `sg_ip_...`, which
+//! runs it.
 //!
 //! Writing and comparing: for each struct, enum and list that is written or compared, one
 //! helper is made that writes it into a text (`sg_show_...`) and one that tells whether two
@@ -2344,6 +2354,22 @@ fn mangle(ty: &Ty) -> Option<String> {
 fn interface_caller(interface: &str, method: &str) -> String {
     format!("sg_ic_{}_{method}", cname(interface))
 }
+
+/// The C name of what starts the async method `method` through a value of the interface: it
+/// takes the room for the frame and puts the arguments in it.
+fn interface_starter(interface: &str, method: &str) -> String {
+    format!("sg_ia_{}_{method}", cname(interface))
+}
+
+/// The C name of what runs the async method a call through the interface started, from where
+/// it stopped: `true` when it has ended, with what it gives.
+fn interface_runner(interface: &str, method: &str) -> String {
+    format!("sg_ip_{}_{method}", cname(interface))
+}
+
+/// The room of the frame of an async function where the frames of the async methods it awaits
+/// through an interface lie (`sg_islot`): one for all of them, since one waits at a time.
+const ISLOT: &str = "sg_is";
 
 /// What a `shared` or `weak` value holds, and what is in front of it (`how` in
 /// `SHARED_RUNTIME`): `true` / `false` for a `checked` value or a plain one, `2` for a `locked`
@@ -4705,9 +4731,27 @@ impl<'a> Emitter<'a> {
                 let method: &'a Func = &self.interfaces[of.as_str()].methods[*place];
                 let (ret, params) = self.method_ctypes(method)?;
                 let taken: String = params.iter().map(|param| format!(", {param}")).collect();
-                let _ = write!(members, " {ret} (*m{slot})(void*{taken});");
                 let named: String = params.iter().enumerate().map(|(index, param)| format!(", {param} a{index}")).collect();
                 let passed: String = (0..params.len()).map(|index| format!(", a{index}")).collect();
+                // An async method (choice 2940): how large its frame is and how it is aligned,
+                // what puts `this` and the arguments in a frame, and what runs the frame until
+                // it waits or has ended, when it hands over what the method gives.
+                if method.is_async {
+                    let (out, out_named, out_passed) = match ret.as_str() {
+                        "void" => (String::new(), String::new(), ""),
+                        _ => (format!(", {ret}*"), format!(", {ret}* out"), ", out"),
+                    };
+                    let _ = write!(members, " size_t s{slot}; size_t a{slot}; void (*m{slot})(void*, sg_ichunk**, void*{taken}); bool (*p{slot})(void*{out});");
+                    let (starter, runner) = (interface_starter(&full, &method.name), interface_runner(&full, &method.name));
+                    let _ = writeln!(self.glue_protos, "static inline void {starter}(sg_islot* room, sg_{name} self{named});\nstatic inline bool {runner}(sg_islot* room{out_named});");
+                    let _ = writeln!(
+                        self.glue,
+                        "static inline void {starter}(sg_islot* room, sg_{name} self{named}) {{ void* frame = sg_iframe_take(room, self.table->s{slot}, self.table->a{slot}); room->table = self.table; self.table->m{slot}(frame, room->stack, self.at{passed}); }}\n\
+                         static inline bool {runner}(sg_islot* room{out_named}) {{ return ((const sg_T_{name}*)room->table)->p{slot}(room->at{out_passed}); }}"
+                    );
+                    continue;
+                }
+                let _ = write!(members, " {ret} (*m{slot})(void*{taken});");
                 let caller = interface_caller(&full, &method.name);
                 let gives = if ret == "void" { "" } else { "return " };
                 let _ = writeln!(self.glue_protos, "static inline {ret} {caller}(sg_{name} self{named});");
@@ -4750,6 +4794,39 @@ impl<'a> Emitter<'a> {
             for (of_interface, place) in &decl.table {
                 let method: &'a Func = &self.interfaces[of_interface.as_str()].methods[*place];
                 let through = format!("sg_tm_{of}_{}", method.name);
+                // An async method: the frame of the method of the type, what starts it there
+                // and what runs it, which copies what it gives out of the frame when it ends.
+                if method.is_async {
+                    let machine = cname(&format!("{owner}.{}", method.name));
+                    let runs = format!("sg_tp_{of}_{}", method.name);
+                    let _ = write!(entries, ", sizeof(F_{machine}), _Alignof(F_{machine}), {through}, {runs}");
+                    if !self.made.insert(through.clone()) {
+                        continue;
+                    }
+                    if self.left_out.contains(&format!("{owner}.{}", method.name)) || self.tracked.contains(&format!("a_init_{machine}")) {
+                        return Err(not_yet(span, &format!("the method `{}` of `{}` called through `{}`", method.name, short_name(owner), short_name(&interface))));
+                    }
+                    let (ret, params) = self.method_ctypes(method)?;
+                    let named: String = params.iter().enumerate().map(|(index, param)| format!(", {param} a{index}")).collect();
+                    let passed: String = (0..params.len()).map(|index| format!(", a{index}")).collect();
+                    let (out_named, gives) = match ret.as_str() {
+                        "void" => (String::new(), String::new()),
+                        _ => (format!(", {ret}* out"), format!(" *out = ((F_{machine}*)f)->sg_ret;")),
+                    };
+                    // A method that awaits through an interface itself is handed the stack of
+                    // the task, which its caller has found.
+                    let hands = match self.made.contains(&format!("roomy {machine}")) {
+                        true => format!(" ((F_{machine}*)f)->{ISLOT}.stack = stack;"),
+                        false => " (void)stack;".to_string(),
+                    };
+                    let _ = writeln!(self.glue_protos, "static void {through}(void* f, sg_ichunk** stack, void* p{named});\nstatic bool {runs}(void* f{out_named});");
+                    let _ = writeln!(
+                        self.glue,
+                        "static void {through}(void* f, sg_ichunk** stack, void* p{named}) {{ a_init_{machine}((F_{machine}*)f, ({target}*)p{passed});{hands} }}\n\
+                         static bool {runs}(void* f{out_named}) {{ if (!a_poll_{machine}((F_{machine}*)f)) return false;{gives} return true; }}"
+                    );
+                    continue;
+                }
                 let _ = write!(entries, ", {through}");
                 if !self.made.insert(through.clone()) {
                     continue;
@@ -7084,17 +7161,33 @@ impl<'a> Emitter<'a> {
         let after = format!("typedef struct {{ {task_struct} base; {frame} frame; }} {job};\n");
         self.frames.push((name.clone(), format!("struct {frame} {{\n{fields}}};\n"), deps, after));
 
+        // A function that awaits through an interface starts with no call that waits there, and
+        // with the stack of its task not found yet (`sg_islot`).
+        let roomy = hoisted.fields.iter().any(|field| field.name == ISLOT);
+        if roomy {
+            self.made.insert(format!("roomy {name}"));
+        }
+        // It gives its room back when it ends: the machine is `a_body_...`, and `a_poll_...`
+        // runs it and then does that.
         let poll = format!("static bool a_poll_{name}({frame}* sg_f)");
+        let machine = match roomy {
+            true => format!("static bool a_body_{name}({frame}* sg_f)"),
+            false => poll.clone(),
+        };
         let takes: String = params.iter().map(|(ctype, cname)| format!(", {ctype} {cname}")).collect();
         let gives: String = params.iter().map(|(_, cname)| format!(", {cname}")).collect();
         let sets: String = params.iter().map(|(_, cname)| format!(" f->{cname} = {cname};")).collect();
         let init = format!("static inline void a_init_{name}({frame}* f{takes})");
         let start = format!("static {task} a_start_{name}(const sg_site* site{takes})");
         let _ = writeln!(protos, "{poll};\n{init};\n{start};");
+        if roomy {
+            let _ = writeln!(protos, "{machine};");
+        }
         // A frame that unwinds starts empty: a variable not given its value yet is dropped as one
         // moved out.
         let empty = if self.unwinds { " memset(f, 0, sizeof *f);" } else { "" };
-        let _ = writeln!(bodies, "{init} {{{empty} f->sg_state = 0;{sets} }}");
+        let no_room = if roomy { format!(" f->{ISLOT} = (sg_islot){{ 0 }};") } else { String::new() };
+        let _ = writeln!(bodies, "{init} {{{empty} f->sg_state = 0;{no_room}{sets} }}");
         let result = if ret == Ty::Void { "" } else { " j->base.result = j->frame.sg_ret;" };
         // Whether the task is given to a group as it starts, only where a panic unwinds (2632).
         let grouped = if self.unwinds { ", site->grouped" } else { "" };
@@ -7112,7 +7205,7 @@ impl<'a> Emitter<'a> {
             bodies.push_str(unwind);
         }
         self.line_mark(func.name_span, bodies);
-        let _ = writeln!(bodies, "{poll} {{");
+        let _ = writeln!(bodies, "{machine} {{");
         if unwound.is_some() {
             let _ = writeln!(bodies, "    {frame}* sg_unwound __attribute__((cleanup(a_unwind_{name}), unused)) = sg_f;");
         }
@@ -7127,6 +7220,10 @@ impl<'a> Emitter<'a> {
         bodies.push_str("}\n");
         bodies.push_str(C_LINES);
         bodies.push_str(&undefines);
+        // A panic that unwinds the machine ends its task, which frees the whole stack.
+        if roomy {
+            let _ = writeln!(bodies, "{poll} {{ if (!a_body_{name}(sg_f)) return false; sg_iframe_give(&sg_f->{ISLOT}); return true; }}");
+        }
         bodies.push('\n');
         Ok(())
     }
@@ -9904,6 +10001,45 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// The two words of the value a method is called on through an interface (choice 2920),
+    /// as what finds the method in the table takes them.
+    fn interface_receiver(&mut self, recv: &'a Expr, interface: &str, this: This, span: Span) -> Res<Part> {
+        let held = recv.ty.strip_borrow().clone();
+        let fat_ty = Ty::Read(Box::new(Ty::Interface(interface.to_string())));
+        self.ctype(&fat_ty, span)?;
+        let before = self.mark();
+        let fat = match (&held, this) {
+            // `read IShape`, `ref IShape`: the two words as they are.
+            (Ty::Interface(_), _) => self.value(recv)?,
+            // `this` by value: the `IShape*` gives the value away, and what the
+            // table calls frees its block.
+            (Ty::Ptr(inner), This::Value) if matches!(**inner, Ty::Interface(_)) => self.value(recv)?,
+            (_, This::Value) => return Err(not_yet(recv.span, "a method that takes `this` called through an interface on a pointer to its owner").hint("give the owner a name first")),
+            // An `IShape*` that has a name, or is lent: read where it is, along
+            // the pointers above it.
+            _ if recv.is_place() || recv.ty.is_borrow() => {
+                let mut address = if recv.is_place() { self.address(recv)? } else { self.value(recv)? };
+                let mut ty = &held;
+                while let Some(inner) = pointee(ty) {
+                    address = format!("(*{address})");
+                    ty = inner;
+                }
+                format!("(*{address})")
+            }
+            // One with no name is kept until the statement ends.
+            _ => {
+                let mut place = self.look(recv)?;
+                let mut ty = &held;
+                while let Some(inner) = pointee(ty) {
+                    place = format!("(*{place})");
+                    ty = inner;
+                }
+                place
+            }
+        };
+        Ok(self.part(recv, &fat_ty, fat, before))
+    }
+
     /// What a method of the program is given as `this`: the address of the value it is called
     /// on, or the value itself, as the method takes it.
     fn method_receiver(&mut self, recv: &'a Expr, owner: &str, this: This, whole: bool) -> Res<Part> {
@@ -11774,6 +11910,37 @@ impl<'a> Emitter<'a> {
             self.resume_point(expr.span);
             self.pre.push(format!("if (!a_poll_{name}(&{frame})) return false;"));
             return result(self, if matches!(expr.ty, Ty::Void | Ty::Never) { String::new() } else { format!("{frame}.sg_ret") });
+        }
+        // An async method awaited through an interface (choice 2940): its frame lies in the
+        // room this function keeps for such calls (`sg_islot`), which the call takes as large
+        // as the table says; the method of the type is then started and run through the table.
+        if let ExprKind::Method { recv, name, args, callee: Callee::Interface { interface, this, is_async: true, .. }, .. } = &inner.kind {
+            self.made.insert("tasks".to_string());
+            let receiver = self.interface_receiver(recv, interface, *this, inner.span)?;
+            self.pre.push(format!("sg_islot {ISLOT};"));
+            let room = Part {
+                ctype: "sg_islot*".to_string(),
+                value: format!("(&{ISLOT})"),
+                effect: Effect::Reads,
+                settled: true,
+                pre: (self.pre.len(), self.pre.len()),
+                leaves: false,
+                span: inner.span,
+                owns: None,
+            };
+            let init = self.call_with(interface_starter(interface, name), vec![room, receiver], args, head, &Ty::Void)?;
+            self.pre.push(format!("{init};"));
+            let runs = interface_runner(interface, name);
+            if matches!(expr.ty, Ty::Void | Ty::Never) {
+                self.resume_point(expr.span);
+                self.pre.push(format!("if (!{runs}(&{ISLOT})) return false;"));
+                return Ok("((void)0)".to_string());
+            }
+            let (ctype, temp) = (self.ctype(&expr.ty, expr.span)?, self.temp());
+            self.pre.push(format!("{ctype} {temp};"));
+            self.resume_point(expr.span);
+            self.pre.push(format!("if (!{runs}(&{ISLOT}, &{temp})) return false;"));
+            return Ok(temp);
         }
         match &inner.kind {
             // `await System.waitAsync(pid, read token, ref ended)`: a thread waits for the end of
@@ -14663,41 +14830,9 @@ impl<'a> Emitter<'a> {
                 // without `await` starts as a task, with `this` in front of its arguments.
                 // A call through an interface (choice 2920): the two words of the value, then
                     // the arguments, given to what finds the method in the table.
+                Callee::Interface { is_async: true, .. } => Err(not_yet(expr.span, "an async method called through an interface in this place").hint("await the call itself: `var x = await value.method()`")),
                 Callee::Interface { interface, this, .. } => {
-                    let held = recv.ty.strip_borrow().clone();
-                    let fat_ty = Ty::Read(Box::new(Ty::Interface(interface.clone())));
-                    self.ctype(&fat_ty, expr.span)?;
-                    let before = self.mark();
-                    let fat = match (&held, this) {
-                        // `read IShape`, `ref IShape`: the two words as they are.
-                        (Ty::Interface(_), _) => self.value(recv)?,
-                        // `this` by value: the `IShape*` gives the value away, and what the
-                        // table calls frees its block.
-                        (Ty::Ptr(inner), This::Value) if matches!(**inner, Ty::Interface(_)) => self.value(recv)?,
-                        (_, This::Value) => return Err(not_yet(recv.span, "a method that takes `this` called through an interface on a pointer to its owner").hint("give the owner a name first")),
-                        // An `IShape*` that has a name, or is lent: read where it is, along
-                        // the pointers above it.
-                        _ if recv.is_place() || recv.ty.is_borrow() => {
-                            let mut address = if recv.is_place() { self.address(recv)? } else { self.value(recv)? };
-                            let mut ty = &held;
-                            while let Some(inner) = pointee(ty) {
-                                address = format!("(*{address})");
-                                ty = inner;
-                            }
-                            format!("(*{address})")
-                        }
-                        // One with no name is kept until the statement ends.
-                        _ => {
-                            let mut place = self.look(recv)?;
-                            let mut ty = &held;
-                            while let Some(inner) = pointee(ty) {
-                                place = format!("(*{place})");
-                                ty = inner;
-                            }
-                            place
-                        }
-                    };
-                    let receiver = self.part(recv, &fat_ty, fat, before);
+                    let receiver = self.interface_receiver(recv, interface, *this, expr.span)?;
                     self.call_with(interface_caller(interface, name), vec![receiver], args, false, &expr.ty)
                 }
                 Callee::Method { owner, this, whole } => {

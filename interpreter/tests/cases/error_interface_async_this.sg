@@ -1,0 +1,7 @@
+// An async method of an interface lends `this` (choice 2937).
+interface ISink {
+    async void put(this, int value)
+}
+
+void main() {
+}

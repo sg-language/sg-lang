@@ -1320,6 +1320,9 @@ typedef struct sg_task {
     int64_t order;
     /* An async task: where it waits now, written by itself as it begins to wait (`sg_job_at`). */
     const char* wait_at;
+    /* An async task: the stack of the frames of the async methods it awaits through an interface,
+       by the block on top (`sg_ichunk` in the runtime of the tasks); none until the first. */
+    void* frames;
 #if SG_UNWIND
     /* What it still held of other tasks when it panicked (choice 2633): they are let go, and it
        ends once they have (`sg_left_poll`). */

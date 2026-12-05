@@ -194,6 +194,14 @@ method of the type, which takes the value where it lies. An `IShape*` owns the v
 deep it is, as the drop of a type that holds itself does. The head of `src/emit_c.rs` says how each part is
 written.
 
+An async method of an interface (choice 2940) has four entries in the table: the size and the alignment of the
+frame of the method of the type, what puts `this` and the arguments in a frame, and what runs the frame until it
+waits or has ended. The frame does not lie in the frame of the caller, as that of a call by name does, since its
+size is not known where the caller is written. It lies on a stack the task keeps, made of blocks of the heap:
+an async function that awaits through an interface takes one room there for all of its calls and gives it back
+when it ends, so that after its first calls a task allocates nothing for them (`sg_ichunk` and `sg_islot` in
+`src/runtime/task.c`).
+
 A debug build (`sg build file.sg`) checks integer overflow and is not optimised; a release build
 (`sg build file.sg --release`) wraps on overflow and is optimised. The interpreter and `sg test` behave like a
 debug build; a cast that does not fit follows the same rule. An index or a range outside a text, division by

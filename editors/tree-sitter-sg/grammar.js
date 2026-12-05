@@ -422,9 +422,11 @@ module.exports = grammar({
     ),
 
     // A function of C in an `extern` block, and a method in an interface: a function without
-    // its body. Only the method of an interface says where a borrow it gives comes from.
+    // its body. Only the method of an interface says where a borrow it gives comes from, and
+    // only it is `async`.
     function_signature: $ => seq(
       optional('public'),
+      optional('async'),
       field('return_type', $._type),
       field('name', $._name),
       field('parameters', $.parameter_list),

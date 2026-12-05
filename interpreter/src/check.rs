@@ -2436,6 +2436,66 @@ fn interfaces_written(prog: &Program, names: &Names, structs: &Structs, enums: &
     Ok(())
 }
 
+/// A method a type writes for an interface gives its parameters the default values the
+/// interface declares, and no other (choice 2939): a call that leaves an argument out then
+/// means one thing, on the type and through the interface. Two values a const holds are
+/// compared as values; `null`, an empty collection, `Options {}` and `CancellationToken.None`
+/// by what they are.
+fn interface_defaults(prog: &Program, names: &Names, structs: &Structs, enums: &Enums, consts: &ConstTable, src: &str) -> Res<()> {
+    let typed = prog.structs.iter().map(|decl| (&decl.name, &decl.interfaces, &decl.methods)).chain(prog.enums.iter().map(|decl| (&decl.name, &decl.interfaces, &decl.methods)));
+    for (name, said, funcs) in typed {
+        if !names.implements.contains_key(name) {
+            continue;
+        }
+        let methods = structs.get(name).map(|info| &info.methods).or_else(|| enums.get(name).map(|info| &info.methods)).expect("a type of the program");
+        for (written, at) in said {
+            let Some(full) = names.own_interface(written, *at)? else { continue };
+            for (of, place) in &names.interfaces[&full].methods {
+                let declared = &names.interfaces[of].own[*place];
+                let (Some(have), Some(func)) = (methods.get(&declared.name), funcs.iter().find(|func| func.name == declared.name)) else { continue };
+                let who = short_name(of);
+                let asked: &Func = &prog.interfaces.iter().find(|decl| decl.name == *of).expect("an interface of the program").methods[*place];
+                for (index, (given, wanted)) in have.defaults.iter().zip(&declared.sig.defaults).enumerate() {
+                    let same = match (given, wanted) {
+                        (None, None) => true,
+                        (Some(FieldDefault::Const(one)), Some(FieldDefault::Const(other))) => consts.values.get(one).map(|(_, value)| value) == consts.values.get(other).map(|(_, value)| value),
+                        (Some(FieldDefault::Expr(one)), Some(FieldDefault::Expr(other))) => std::mem::discriminant(&one.kind) == std::mem::discriminant(&other.kind),
+                        _ => false,
+                    };
+                    if same {
+                        continue;
+                    }
+                    let param = &func.params[index];
+                    // The value as the interface writes it, from its `=` to the end of it.
+                    let value = |func: &Func, index: usize| -> Option<&str> {
+                        let param = &func.params[index];
+                        let rest = &src[param.span.end..];
+                        let from = rest.find('=')? + 1;
+                        let to = match func.params.get(index + 1) {
+                            Some(next) => src[..next.ty.span.start].rfind(',')?.checked_sub(param.span.end)?,
+                            None => params_end(src, func)?.checked_sub(1)?.checked_sub(param.span.end)?,
+                        };
+                        Some(rest.get(from..to)?.trim())
+                    };
+                    let name = &param.name;
+                    let method = &declared.name;
+                    let diag = match (given.is_some(), wanted.is_some()) {
+                        (true, false) => Diag::error(param.span, format!("`{name}` has a default value, and the `{method}` that `{who}` declares gives it none")),
+                        (false, true) => Diag::error(param.span, format!("`{name}` has no default value, and the `{method}` that `{who}` declares gives it one")),
+                        _ => Diag::error(param.span, format!("`{name}` has another default value than the `{method}` that `{who}` declares gives it")),
+                    };
+                    let diag = diag.related(asked.params[index].span, format!("`{who}` declares it here")).note("a call that leaves the argument out means one thing, on the type and through the interface");
+                    return Err(match value(asked, index) {
+                        Some(value) => diag.hint(format!("`{name} = {value}`")),
+                        None => diag.hint(format!("`{name}` without a default value")),
+                    });
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The methods a type lacks, written at the end of its body, each with `notImplemented()` as
 /// its body (choice 2935): where the text goes, and the text. `body` is the type from its first
 /// word to its `}`. The methods stand as deep as what the body holds already, four spaces
@@ -3412,7 +3472,7 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
         .iter()
         .flat_map(|decl| &decl.fields)
         .filter_map(|field| const_of(&field.default).map(|full| (full, "a field")))
-        .chain(prog.funcs.iter().chain(methods).flat_map(|func| &func.params).filter_map(|param| const_of(&param.default).map(|full| (full, "a parameter"))))
+        .chain(prog.funcs.iter().chain(methods).chain(prog.interfaces.iter().flat_map(|decl| &decl.methods)).flat_map(|func| &func.params).filter_map(|param| const_of(&param.default).map(|full| (full, "a parameter"))))
         .collect();
     let of_field = |decl: &ConstDecl, mut diag: Diag| {
         if let Some(what) = defaults.get(&decl.name) {
@@ -3520,6 +3580,20 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
         const_table.values.insert(name, (ty, value));
     }
     prog.const_values = const_table.values.clone();
+    // A default value of a method of an interface that is kept as written (`null`, an empty
+    // collection, `Options {}`) is checked where it is written, as one of a function is with
+    // its body (choice 2939).
+    for decl in &prog.interfaces {
+        for (method, declared) in decl.methods.iter().zip(&names.interfaces[&decl.name].own) {
+            for (param, ty) in method.params.iter().zip(&declared.sig.params) {
+                if let Some(FieldDefault::Expr(written)) = &param.default {
+                    let mut checker = Checker::new(&sets, &const_table, &structs, &enums, &sigs, Scope::default(), decl.name.clone(), names.module(decl.name_span));
+                    checker.typed(&mut written.clone(), ty.strip_borrow())?;
+                }
+            }
+        }
+    }
+    interface_defaults(prog, names, &structs, &enums, &const_table, src)?;
     variant_numbers_hold(prog)?;
     Ok(Decls { names: Names::default(), copyable, formattable, equatable, comparable, structs, enums, sigs, consts: const_table })
 }
@@ -4947,7 +5021,9 @@ fn default_method_rules(prog: &Program) -> Res<()> {
 /// `T` is open to them; found before any body, since a call may be checked before the function.
 fn public_defaults(prog: &Program, structs: &Structs, names: &Names) -> Res<()> {
     let methods = prog.structs.iter().flat_map(|decl| &decl.methods).chain(prog.enums.iter().flat_map(|decl| &decl.methods));
-    for func in prog.funcs.iter().chain(methods).filter(|func| func.public) {
+    // A method of a `public` interface is seen wherever the interface is.
+    let declared = prog.interfaces.iter().filter(|decl| decl.public).flat_map(|decl| &decl.methods);
+    for func in prog.funcs.iter().chain(methods).filter(|func| func.public).chain(declared) {
         for param in &func.params {
             let Some(FieldDefault::Expr(written)) = &param.default else { continue };
             if !matches!(written.kind, ExprKind::StructLit { .. }) {
@@ -22212,7 +22288,18 @@ impl<'a> Checker<'a> {
                 This::Read => Ty::Read(Box::new(target.clone())),
                 This::Ref => Ty::Ref(Box::new(target.clone())),
             };
-            *callee = Callee::Interface { interface: full.clone(), slot, this, types: Vec::new() };
+            *callee = Callee::Interface { interface: full.clone(), slot, this, is_async: sig.is_async, types: Vec::new() };
+            // An async method is awaited where it is called (choice 2938): its work is kept at
+            // that place, since only the type behind the value knows how much room it takes.
+            if sig.is_async && !awaited {
+                let text = &self.src[span.start..span.end];
+                let diag = Diag::error(name_span, format!("`{name}` is an async method of `{short}`, and a call through an interface is awaited where it is written"))
+                    .note("what runs is found while the program runs, so the call cannot start as a task of its own");
+                return Err(match self.is_async {
+                    true => diag.hint(format!("`await {text}`")).fix(span, format!("await {text}")),
+                    false => diag.note("`await` is written in an async function"),
+                });
+            }
             return self.method_gives(name, &sig, Some((this_ty, recv.span)), args, span, awaited);
         }
         // `e.path()`: the path the call that failed was given, lent from the error; `null` for

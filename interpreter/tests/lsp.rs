@@ -722,6 +722,34 @@ fn writes_the_methods_an_interface_asks_for() {
     assert_eq!(client.finish(), 0);
 }
 
+/// The methods the editor writes for an interface are async where the interface declares them
+/// async, and give their parameters the default values it declares (choices 2936, 2939), so
+/// the program with them is one the checker takes.
+#[test]
+fn writes_the_async_methods_an_interface_asks_for() {
+    let interface = "public interface IFeed {\n    async Result<int, string> next(ref this, int step = 2, read CancellationToken token = CancellationToken.None)\n    async void skip(ref this)\n    read string name(read this, int? width = null)\n}\n\n";
+    let body = "struct Counter : IFeed {\n    int at\n}\n\n";
+    let written = "struct Counter : IFeed {\n    int at\n\n    public async Result<int, string> next(ref this, int step = 2, read CancellationToken token = CancellationToken.None) {\n        notImplemented()\n    }\n\n    public async void skip(ref this) {\n        notImplemented()\n    }\n\n    public read string name(read this, int? width = null) {\n        notImplemented()\n    }\n}\n\n";
+    let main = "async void run(ref IFeed feed) {\n    await feed.skip()\n    print(await feed.next() ?? -1)\n    print(feed.name())\n}\n\nvoid main() {\n}\n";
+    let dir = folder("implement_async");
+    let path = dir.join("prog.sg");
+    let uri = sg::lsp::path_to_uri(&path);
+    let text = format!("{interface}{body}{main}");
+    let mut client = Client::start();
+    client.open(&uri, &text);
+    let found = client.diagnostics(&uri);
+    assert_eq!(found.len(), 1, "{found:?}");
+    let (edit, edited) = client.fix(&uri, &found[0]);
+    assert_eq!(edited, uri);
+    let fixed = apply(&text, &edit);
+    assert_eq!(fixed, format!("{interface}{written}{main}"));
+    std::fs::write(&path, &fixed).unwrap();
+    assert_eq!(checks(&path), Ok(()), "the program with its methods\n{fixed}");
+    let found = client.diagnostics_after(&uri, &fixed);
+    assert_eq!(found.len(), 3, "{found:?}");
+    assert_eq!(client.finish(), 0);
+}
+
 /// A `notImplemented()` is a warning while the program has a mistake too, which it has while its
 /// methods are being written (choice 2934); a method of that name and the word in a text or a
 /// comment are not one.

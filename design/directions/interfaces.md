@@ -14,7 +14,11 @@ declaring an interface and asking for it after `where`, is built too (choices
 ["An interface of your own"](../rules/types.md#an-interface-of-your-own)), and so is its second step, the
 three forms `read I`, `ref I` and `I*` with the tables in compiled code (choices
 [2915 to 2930](../decisions/2026-12-05.md#an-interface-as-the-type-of-a-value), the row
-["An interface as a type"](../rules/types.md#an-interface-as-a-type)); the async methods are next.
+["An interface as a type"](../rules/types.md#an-interface-as-a-type)), and its third, async methods and
+the default values of parameters (choices
+[2936 to 2941](../decisions/2026-12-06.md#async-methods-of-an-interface), the row
+["Async methods of an interface, and default values"](../rules/types.md#async-methods-of-an-interface));
+the contracts of `std` are next.
 
 Decided on 5 December 2026:
 
@@ -143,7 +147,7 @@ The same contracts make a database work the way `IDataReader` does; the [pilot](
 | <a id="which-form"></a>Which form | A parameter takes the interface as a type (`ref IReader`). `where T : IReader` is for code that has to keep the type: give back the same type, hold a `List<T>`, or a loop so hot that one call through a table shows | One way is the plain one, and the other is there for a reason that can be named. Rust leaves the choice open, and libraries are written both ways |
 | <a id="leaving"></a>Leaving | When an `I*` ends, the `dispose` of the type behind it runs and its memory is freed. An interface that names `IClosable` makes the [closing check](../rules/input-output.md#closing-a-writer-checked) hold for a local `I*` as for a local `StreamWriter`; `close(this)` is called on an `I*` that is owned, never on a `ref I` | The rules a value of the type has, through the interface |
 | <a id="another-task"></a>Another task | `interface IConnection : ISendable` asks every type that implements it to be `ISendable`, so an `IConnection*` can go to another task. An `I*` whose interface does not name `ISendable` stays in its task | The compiler cannot see the type behind an `I*`, so the interface promises it |
-| <a id="async-methods"></a>Async methods | An interface can have `async` methods, and each of them lends `this` (`read this` or `ref this`): an async method that takes `this` is an error in an interface. So a call through the interface is always awaited where it is written, as [an async method that lends `this`](../rules/concurrency.md#async-methods) is today | It is what makes the call cheap: [below](#what-an-async-call-through-an-interface-costs) |
+| <a id="async-methods"></a>Async methods | An interface can have `async` methods, and each of them lends `this` (`read this` or `ref this`): an async method that takes `this` is an error in an interface. So a call through the interface is always awaited where it is written, as [an async method that lends `this`](../rules/concurrency.md#async-methods) is today. *Built on 6 December 2026 (choices [2936 to 2938](../decisions/2026-12-06.md#async-methods-of-an-interface)), with the default values of parameters (2939). Open: the example above declares `closeAsync(this, ...)`, which this row refuses; [the record](../decisions/2026-12-06.md#what-is-open-after-this-step) says what allowing it takes* | It is what makes the call cheap: [below](#what-an-async-call-through-an-interface-costs) |
 | <a id="sync-and-async-apart"></a>Sync and async apart | The sync and the async side of a contract are two interfaces, `IReader` and `IAsyncReader`. A type that has both implements both. A function that needs either is written once for each (`copy`, `copyAsync`) | One interface with both would make every implementer write a side it may not need; C# took that road with its class `Stream` and gives sync-over-async in its place. The cost, two helpers instead of one, is what `readLine` and `readLineAsync` cost already |
 | <a id="growing-a-contract"></a>Growing a contract | Within one major version of a package, a published interface does not gain methods or interfaces over it, since each would be a method every type that implements it lacks; a new major version may. What comes later comes as a new small interface beside it (`ISeekable`), and code asks for it where it needs it | `IDbCommand` froze in .NET 1.0 and never had an async method; async came through the base class `DbCommand`, since an interface could not grow. Go does the same with `io.WriterTo` |
 | <a id="generic-interfaces"></a>Generic interfaces | `interface ISource<T>`: deferred until a program needs one, with the [`for` pattern](../deferred.md#for-pattern) | No program of the pilot needs one |
@@ -166,6 +170,11 @@ The same contracts make a database work the way `IDataReader` does; the [pilot](
   keeps a place in the caller's frame: an address and a size. The first call allocates the frame there, a larger one
   later grows it, and every other call uses it again; it is freed when the caller's frame ends. Since such a call is
   always awaited where it is written, one frame is enough for each place.
+  *As built (choice [2940](../decisions/2026-12-06.md#async-methods-of-an-interface)): the place is one room for
+  the whole calling function, and it lies on a stack the task keeps, not in a block of the heap of its own. A
+  block for each caller is allocated again at every call of a method that itself awaits through an interface,
+  which is what a wrapper does; on the stack of the task nothing is allocated after the first calls, however
+  deep one is inside another ([measured](#measured-on-the-c-that-sg-writes)).*
 - In the interpreter a value of an interface is the value and its type, and a call is found by name.
 
 As built (choice [2928](../decisions/2026-12-05.md#an-interface-as-the-type-of-a-value)), with what the
@@ -192,6 +201,32 @@ seven runs. A call that does almost nothing is the worst case, since the cost of
 With a frame allocated at each call, a call through the interface costs about 11 ns more, which is 3% of the
 smallest call of the system. With the frame kept at the place of the `await`, it costs what a call in place costs.
 The direction takes the second, and the pilot measures it again on the C that SG writes.
+
+### Measured on the C that SG writes
+
+Measured on 6 December 2026 with the third step of the pilot, on the same machine, `sg build --release`, the
+median of seven runs of 100,000,000 calls of a method that does almost nothing:
+
+| How the call is made | One call |
+|---|---|
+| A call that is not async, on a type that is known | 0.3 ns |
+| `await` in place, on a type that is known | 1.4 ns |
+| `await` through an interface | 2.1 ns |
+| `await` through an interface of a method that awaits another in place (a wrapper of a type that is known) | 2.9 ns |
+| `await` through an interface of a method that awaits another through an interface (a wrapper of any type) | 6.8 ns |
+| The same, two wrappers deep | 11.4 ns |
+
+A call through an interface costs 0.7 ns more than one in place: two calls through the table, one that starts
+the method and one that runs it. A wrapper costs about 4 ns more for each level through an interface: its
+frame takes its own room from the stack of the task at each call and gives it back. Built first as the
+direction wrote it, a block of the heap for each calling function, the same three lines were 2.0, 13.3 and
+28 ns (one run each): the block of a wrapper was allocated and freed at every call, the 11 ns the direction
+had measured for an allocation.
+
+The program has an interface with one async method, three types that have it (the method that does almost
+nothing, a wrapper that holds a value of the type that is known, a wrapper that owns a value of the
+interface) and a loop of 100,000,000 calls in an async function; which type is behind the value is chosen by
+the arguments of the program, so the C compiler cannot see the call.
 
 ## The renaming
 
@@ -299,6 +334,10 @@ both change `check.rs` and the meaning of `where`. Its order:
    it on 6 December 2026 (choices
    [2931 to 2935](../decisions/2026-12-06.md#notimplemented-and-the-methods-an-editor-writes)).*
 3. **Async methods.** The frame kept at the place of the `await`; measured against the table above.
+   *Built on 6 December 2026 (choices
+   [2936 to 2941](../decisions/2026-12-06.md#async-methods-of-an-interface)), with the default values of
+   parameters. The frame lies on a stack the task keeps, which the measurement led to. Left for later: an
+   async method that takes `this`, and an iterator function in an interface.*
 4. **The contracts of `std`.** `IReader`, `IWriter`, `IAsyncReader`, `IAsyncWriter` on `StreamReader`, `StreamWriter`,
    the standard streams and the reader of a connection. The first program: the gzip of a socket written to a file,
    over any reader and any writer.

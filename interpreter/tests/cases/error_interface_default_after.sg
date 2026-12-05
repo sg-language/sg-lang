@@ -1,0 +1,7 @@
+// A parameter after one with a default value has one too, in an interface as well (choice 1620).
+interface ISource {
+    int next(ref this, int step = 1, int times)
+}
+
+void main() {
+}

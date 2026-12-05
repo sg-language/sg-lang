@@ -1,0 +1,19 @@
+// `null` in the interface and a struct built in the type are two values (choice 2939).
+struct Options {
+    int width = 4
+}
+
+interface ISource {
+    int next(ref this, Options? options = null)
+}
+
+struct Up : ISource {
+    int at
+
+    int next(ref this, Options? options = Options {}) {
+        return this.at
+    }
+}
+
+void main() {
+}

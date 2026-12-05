@@ -29,6 +29,8 @@ learn: ../docs/learn/book/05-structs-and-enums.md#built-in-interfaces
 | `read IName`, `ref IName` | a value of any type that has the interface, lent to read or to change |
 | `IName*` | a value of any type that has it, owned on the heap; `IName*?` when it may be missing |
 | `interface IName : IFormattable` | an interface over one of the language: a type that names it has that one too |
+| `async int next(ref this)` | an async method of an interface: a call through the interface is awaited where it is written |
+| `int next(ref this, int step = 1)` | a default value of a parameter: a call that leaves the argument out is given it |
 | `Self` | in a signature of an interface, the type that has the interface |
 | `IName` | the name of an interface: `I` and a capital letter, which no other type starts with |
 
@@ -78,8 +80,16 @@ that is not `IFormattable` is a method like any other, and `print` does not use 
 signatures of methods and nothing else: each is a method without its body, one on a line, and says how it takes
 the value it is called on, `read this`, `ref this` or `this`. An interface has no fields, no bodies, no functions
 of the type (a `create` is called on a type that is known) and no type parameters, and its methods have none of
-their own. A method that is `async`, an iterator function and a default value of a parameter are not in an
-interface yet.
+their own. An iterator function is not in an interface yet.
+
+A method of an interface is `async` as a method of a type is: `async int next(ref this)`. It lends the value
+it is called on, `read this` or `ref this`, and the type that names the interface writes it `async` too. The
+sync and the async side of one contract are two interfaces, `IReader` and `IAsyncReader`, so that a type
+writes only the side it has.
+
+The last parameters of a method may have default values, as those of any function: `int next(ref this, int
+step = 1)`. The type writes the method with the same values, so that a call that leaves an argument out means
+one thing, on the type and through the interface.
 
 A struct, a union or an enum has the interface by naming it after its colon, beside any of the language, and by
 writing every method of it: with the same `this`, parameters of the same types lent the same way, the same
@@ -135,6 +145,12 @@ three forms, one that takes `ref this` through a `ref IShape` and an `IShape*` t
 that takes `this` only on an `IShape*`, which it uses up. A value is not written as text, compared or copied
 through an interface yet, also when the interface is over `IFormattable`; a method of the interface that
 gives the text does it for now.
+
+A call of an async method through an interface is awaited where it is written, `await source.next()`: it
+runs as a part of the task that calls it, where it can borrow, and does not start as a task of its own. What
+runs is known only while the program runs, so the room its work takes is kept by the task, and after the
+first calls nothing is allocated for it, however deep one such call is inside another. An async method may
+await itself through an interface, as a link of a chain awaits the next one.
 
 When an `IShape*` ends, the value behind it ends as a value of its type does: its `dispose` runs, what it
 owns is let go of, and its memory is freed. A local `ISink*` whose interface is over `IClosable` is closed
@@ -624,6 +640,59 @@ it wraps a `Counter` here and would wrap any other reader. A `Pipe` is an `IStre
 and `IWriter`: `ref pipe` goes where a `ref IWriter` is asked for, and the `IStream*` is given to an
 `IReader*` at the end. Where that last owner ends, the `dispose` of the `Pipe` behind it runs.
 
+### Async methods, and a default value
+
+```sg
+interface ISource {
+    async int next(ref this, int step = 1)
+}
+
+struct Counter : ISource {
+    int at
+
+    async int next(ref this, int step = 1) {
+        await Task.delay(1)
+        this.at += step
+        return this.at
+    }
+}
+
+struct Doubler : ISource {
+    ISource* inner
+
+    async int next(ref this, int step = 1) {
+        return 2 * await this.inner.next(step)
+    }
+}
+
+async int sum(ref ISource source, int count) {
+    var total = 0
+    for _ in 0..count {
+        total += await source.next()
+    }
+    return total
+}
+
+async void main() {
+    var counter = Counter { at = 0 }
+    print(await sum(ref counter, 3))
+
+    ISource* doubled = new Doubler { inner = new counter }
+    print(await doubled.next(10))
+    print(await sum(ref doubled, 2))
+}
+```
+
+```text
+6
+26
+58
+```
+
+`sum` is written once for every source, and awaits each call where it is written. `next()` leaves its
+argument out and is given the `1` the interface declares; `Counter` and `Doubler` write the same value. A
+`Doubler` awaits the source it wraps through the interface in turn, whatever that source is.
+
 ### An interface over interfaces of the language
 
 ```sg
@@ -935,6 +1004,76 @@ error: `area` has a body, and an interface holds only the signature of a method
 
 A body, a function without `this`, `public` on a method and type parameters are refused the same way, each
 with its own message.
+
+### An async method of an interface that is not awaited
+
+```sg error
+interface ISource {
+    async int next(ref this)
+}
+
+struct Counter : ISource {
+    int at
+
+    async int next(ref this) {
+        this.at += 1
+        return this.at
+    }
+}
+
+async int twice(ref ISource source) {
+    var first = source.next()
+    return await first + await source.next()
+}
+
+void main() {
+}
+```
+
+```text
+error: `next` is an async method of `ISource`, and a call through an interface is awaited where it is written
+  what runs is found while the program runs, so the call cannot start as a task of its own
+  --> example.sg:15:24
+ 15 |     var first = source.next()
+    |                        ^^^^
+  hint: `await source.next()`
+```
+
+A call by name of an async function may be kept as a task; a call through an interface is awaited where it
+is written.
+
+### A default value the interface does not declare
+
+```sg error
+interface ISource {
+    int next(ref this, int step = 1)
+}
+
+struct Counter : ISource {
+    int at
+
+    int next(ref this, int step = 2) {
+        this.at += step
+        return this.at
+    }
+}
+
+void main() {
+}
+```
+
+```text
+error: `step` has another default value than the `next` that `ISource` declares gives it
+  a call that leaves the argument out means one thing, on the type and through the interface
+  --> example.sg:8:28
+ 8 |     int next(ref this, int step = 2) {
+   |                            ^^^^
+  `ISource` declares it here:
+  --> example.sg:2:28
+ 2 |     int next(ref this, int step = 1)
+   |                            ^^^^
+  hint: `step = 1`
+```
 
 ### An interface named without its `I`
 

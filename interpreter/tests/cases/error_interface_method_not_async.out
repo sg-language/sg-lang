@@ -1,0 +1,10 @@
+error: this is not the `next` that `ISource` asks for
+  it is not async, and the one `ISource` declares is
+  --> error_interface_method_not_async.sg:9:9
+ 9 |     int next(ref this) {
+   |         ^^^^
+  `ISource` declares it here:
+  --> error_interface_method_not_async.sg:3:15
+ 3 |     async int next(ref this)
+   |               ^^^^
+  hint: `async int next(ref this)`
