@@ -1,0 +1,10 @@
+// Through `IReader` a `StreamReader` has what the contract declares and no more (choices
+// 2920, 2944).
+Result<void, IoError> run(ref IReader source) {
+    var line = ""
+    _ = try source.readLine(ref line)
+    return Ok()
+}
+
+void main() {
+}

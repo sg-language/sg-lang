@@ -1,0 +1,10 @@
+error: this is not the `readBytes` that `IReader` asks for
+  it gives `Result<int, IoError>`, and `IReader` declares `Result<nint, IoError>`
+  --> error_stream_contract_written_other.sg:4:33
+ 4 |     public Result<int, IoError> readBytes(ref this, ref byte[] buffer) {
+   |                                 ^^^^^^^^^
+  `IReader` declares it here:
+  --> <built-in>/std/streams.sg:13:27
+ 13 |     Result<nint, IoError> readBytes(ref this, ref byte[] buffer)
+    |                           ^^^^^^^^^
+  hint: `public Result<nint, IoError> readBytes(ref this, ref byte[] buffer)`

@@ -1,0 +1,9 @@
+error: `sink` is not closed at this `return`, so the error its `close` gives would be lost
+  --> error_stream_contract_not_closed.sg:6:5
+ 6 |     return Ok()
+   |     ^^^^^^^^^^^
+  it is made here:
+  --> error_stream_contract_not_closed.sg:4:14
+ 4 |     IWriter* sink = new (try File.create(path))
+   |              ^^^^
+  hint: `try sink.close()`; to drop the error on purpose, `_ = sink.close()`

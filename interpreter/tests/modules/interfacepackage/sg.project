@@ -1,0 +1,3 @@
+// A package of the folder of the tests, with an interface of its own.
+require feed example.com/ada/feed 1.0.0
+local feed ../../packages/lib/feed

@@ -40,9 +40,9 @@ loses as well as those it wins.
 
 ## Not yet
 
-The readers and writers of the library behind interfaces (a program declares its own interfaces, with
-async methods too, asks for one with `where`, and uses one as the type of a value: `read IShape`,
-`IShape*`), and a full standard library. Closures are left out on purpose: a function value is the
+The sockets of the library behind the contracts of a stream (`IReader` and `IWriter` are interfaces of the
+language, which its files and standard streams have and a program's own types can), and a full standard
+library. Closures are left out on purpose: a function value is the
 address of a named function. For now the reference of the language is the index of every name, under Reference at the top of each page, and the pages of the library are written by hand until `sg doc` makes them from the source. The full
 list of what is missing is kept in the repository:
 [Not here yet](https://github.com/sg-language/sg-lang/blob/main/interpreter/docs/not-here-yet.md).

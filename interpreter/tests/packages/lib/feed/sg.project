@@ -1,0 +1,3 @@
+// A package with an interface of its own and types that have it, for the programs that test a
+// call through an interface that reaches a function of a library (choice 2943).
+package example.com/ada/feed

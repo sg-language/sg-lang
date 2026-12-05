@@ -1,0 +1,9 @@
+// A read through `IReader` may be the read of a file, which holds its thread, so an async
+// function asks for `IAsyncReader` (choices 2925, 2944).
+async Result<nint, IoError> first(ref IReader source) {
+    var buffer = byte[4]
+    return source.readBytes(ref buffer)
+}
+
+void main() {
+}

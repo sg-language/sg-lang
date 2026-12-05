@@ -671,6 +671,80 @@ to the output
 0 lines of input
 ```
 
+## The contracts of a stream: `IReader`, `IWriter`, `IAsyncReader`
+
+Three [interfaces](../../words/interface.md) of the language say what a stream of bytes does, so that what
+reads and what writes are written apart and put together. A `StreamReader` is an `IReader` and an
+`IAsyncReader`, a `StreamWriter` is an `IWriter`, and a struct, a union or an enum of a program or of a
+package is one by naming it and writing its methods.
+
+| Interface | Its methods | What they do |
+|---|---|---|
+| `IReader` | `Result<nint, IoError> readBytes(ref this, ref byte[] buffer)` | Bytes into the buffer: at least one while there are more, never more than the buffer holds, 0 at the end |
+| `IWriter : IClosable` | `Result<void, IoError> writeBytes(ref this, read byte[] bytes)` | All the bytes, or an error |
+| | `Result<void, IoError> flush(ref this)` | What the writer still holds goes on |
+| | `Result<void, IoError> close(this)` | The same, and the writer ends; how it went is told |
+| `IAsyncReader` | `async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None)` | What `readBytes` does, without holding the thread |
+
+A function takes the contract as the type of its parameter, `ref IReader`, and is then written once for a
+file, the standard input, bytes in memory and a reader that wraps another reader. `readBytes` may give fewer
+bytes than the buffer holds, so what needs a count of bytes reads until it has them. A writer behind an
+`IWriter*` is closed before it ends, as a `StreamWriter` is, so the error of its last bytes is never lost.
+In an async function a read goes through `IAsyncReader`: behind an `IReader` may be a file, whose read holds
+its thread.
+
+```sg
+// Gives the small letters of any reader as capitals.
+struct Capitals : IReader {
+    IReader* inner
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        var got = try this.inner.readBytes(ref buffer)
+        for i in 0..got {
+            if buffer[i] >= 97 && buffer[i] <= 122 {
+                buffer[i] -= 32
+            }
+        }
+        return Ok(got)
+    }
+}
+
+Result<long, IoError> copy(ref IReader source, ref IWriter target) {
+    var buffer = byte[4096]
+    long total = 0
+    while true {
+        var got = try source.readBytes(ref buffer)
+        if got == 0 {
+            return Ok(total)
+        }
+        try target.writeBytes(buffer[0..got])
+        total += (long)got
+    }
+}
+
+Result<void, IoError> main() {
+    try File.writeText("notes.txt", "read through a contract\n")
+    var plain = try File.open("notes.txt")
+    print(try copy(ref plain, ref Stdout))
+
+    var loud = Capitals { inner = new (try File.open("notes.txt")) }
+    print(try copy(ref loud, ref Stdout))
+    try File.delete("notes.txt")
+    return Ok()
+}
+```
+
+```text
+read through a contract
+24
+READ THROUGH A CONTRACT
+24
+```
+
+`copy` reads a `StreamReader` and a `Capitals` with the same code and writes to the standard output, which
+is an `IWriter` as every `StreamWriter` is. `Capitals` owns the reader it wraps through the contract, so it
+wraps a file here and would wrap any other reader.
+
 ## `Directory`
 
 | Signature | What it does |

@@ -1,0 +1,5 @@
+error: `IReader` declares no method `readLine`
+  a value of `IReader` has the methods `IReader` declares: `readBytes`
+  --> error_stream_contract_other_method.sg:5:20
+ 5 |     _ = try source.readLine(ref line)
+   |                    ^^^^^^^^

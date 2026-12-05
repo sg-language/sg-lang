@@ -1,0 +1,10 @@
+// A writer behind an `IWriter*` is closed before it ends, as a `StreamWriter` is (choices
+// 2923, 2944).
+Result<void, IoError> run(read string path) {
+    IWriter* sink = new (try File.create(path))
+    try sink.flush()
+    return Ok()
+}
+
+void main() {
+}

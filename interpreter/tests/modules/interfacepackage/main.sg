@@ -1,0 +1,53 @@
+// A call through an interface reaches a method of a package (choice 2943): the types of the
+// package and of the program have the package's interface, each side calls the other's through
+// it, sync and async, and a panic inside a method of the package is shown where the program
+// wrote the call, as a panic in any function of a package is.
+use feed
+
+struct Twice : IFeed {
+    IFeed* inner
+
+    public int next(ref this, int step = 1) {
+        return 2 * this.inner.next(step)
+    }
+
+    public async int nextAsync(ref this, int step = 1) {
+        return 2 * await this.inner.nextAsync(step)
+    }
+
+    public read string name(read this) {
+        return "twice"
+    }
+
+    public async Result<nint, string> finish(this) {
+        return await this.inner.finish()
+    }
+}
+
+async void main() {
+    var own = feed.counter()
+    print(own.next())
+    print(await own.nextAsync())
+    print(own.name())
+    print(feed.drain(ref own, 1) + await feed.drainAsync(ref own, 1))
+    print(await own.finish() ?? -1)
+
+    IFeed* doubled = new Twice { inner = feed.counter() }
+    print(feed.drain(ref doubled, 2))
+    print(doubled.name())
+    print(await feed.drainAsync(ref doubled, 1))
+    var feeds = List<IFeed*> { feed.counter(), doubled }
+    for one in ref feeds {
+        print($"{one.name()}: {one.next()}")
+    }
+    // Past the list of the counter behind `doubled`: the panic is in the package.
+    for one in ref feeds {
+        print(await one.nextAsync(3))
+    }
+}
+
+test "a feed of the package through its interface" {
+    var own = feed.counter()
+    assert(own.next(2) == 30)
+    assert(feed.drain(ref own, 2) == 90)
+}

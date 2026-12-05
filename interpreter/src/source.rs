@@ -37,6 +37,7 @@ static STD_FILES: &[(&str, &str, &[&str])] = &[
     ("hash.sg", include_str!("std/hash.sg"), &["Sha256", "Hmac", "Bytes"]),
     ("log.sg", include_str!("std/log.sg"), &["Log", "LogLevel"]),
     ("unicode.sg", include_str!("std/unicode.sg"), &["UnicodeCategory"]),
+    ("streams.sg", include_str!("std/streams.sg"), &["IReader", "IWriter", "IAsyncReader"]),
 ];
 
 include!(concat!(env!("OUT_DIR"), "/std_names.rs"));
@@ -918,6 +919,7 @@ mod tests {
             let program = crate::parser::parse(text).unwrap_or_else(|_| panic!("{file} is read"));
             let names = program.structs.iter().map(|decl| &decl.name)
                 .chain(program.enums.iter().map(|decl| &decl.name))
+                .chain(program.interfaces.iter().map(|decl| &decl.name))
                 .chain(program.aliases.iter().map(|decl| &decl.name))
                 .chain(program.consts.iter().map(|decl| &decl.name))
                 .chain(program.statics.iter().map(|decl| &decl.name))

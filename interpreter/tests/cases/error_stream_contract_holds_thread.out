@@ -1,0 +1,7 @@
+error: `StreamReader.readBytes` holds the thread until it is done, and an async function does not hold its thread
+  `StreamReader.readBytes` does `readBytes` on a file
+  the tasks of async functions share a few threads: one that holds its thread keeps the others from running
+  --> error_stream_contract_holds_thread.sg:5:19
+ 5 |     return source.readBytes(ref buffer)
+   |                   ^^^^^^^^^
+  hint: a function that does it runs on a thread of its own with `await Task.run(work, x)`

@@ -42,7 +42,9 @@ for a copy, a comparison or a hash it did not want. A struct that is not `IForma
 that is not `IEquatable` cannot be compared with `==`, and the error says which interface to add.
 
 The language has eight interfaces, and a program declares its own with `interface`
-([below](#an-interface-of-the-program)). An interface of the language is not the type of a value: a function
+([below](#an-interface-of-the-program)). Its library has interfaces written the same way, the contracts of
+a stream of bytes, `IReader`, `IWriter` and `IAsyncReader`
+([Files and folders](../docs/library/files.md#the-contracts-of-a-stream-ireader-iwriter-iasyncreader)). An interface of the language is not the type of a value: a function
 cannot take "any `IFormattable` value" as a `read IFormattable`. A function written for any type asks for an
 interface with `where`, `void show<T>(read T value) where T : IFormattable`, and is compiled once for each
 type it is called with. Each use is checked where the compiler sees the type, and costs a plain call of that
