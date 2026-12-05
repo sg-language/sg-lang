@@ -1,0 +1,6 @@
+error: `finish` takes `this` by value and uses it up, but this value is only borrowed
+  a method that takes `this` uses the value up, so it is called on an `ISink*`, which owns it
+  --> error_interface_async_this_borrowed.sg:8:18
+ 8 |     return await sink.finish()
+   |                  ^^^^
+  hint: make `finish` take `read this` if it only looks

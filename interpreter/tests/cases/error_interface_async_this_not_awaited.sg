@@ -1,0 +1,13 @@
+// And it is awaited where it is written, though it owns what it is called on: what runs is
+// known only while the program runs (choices 2938, 2942).
+interface ISink : ISendable {
+    async int finish(this)
+}
+
+async int end(ISink* sink) {
+    var task = sink.finish()
+    return await task
+}
+
+void main() {
+}

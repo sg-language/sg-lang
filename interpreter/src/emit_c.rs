@@ -4820,9 +4820,15 @@ impl<'a> Emitter<'a> {
                         false => " (void)stack;".to_string(),
                     };
                     let _ = writeln!(self.glue_protos, "static void {through}(void* f, sg_ichunk** stack, void* p{named});\nstatic bool {runs}(void* f{out_named});");
+                    // One that takes `this` (choice 2942): the value leaves the heap for the
+                    // frame and its block is freed, as when the method is called on a `T*`.
+                    let this = match method.this {
+                        Some(This::Value) => format!("{target} v = *({target}*)p; sg_free_as(p, {target}); a_init_{machine}((F_{machine}*)f, v{passed});"),
+                        _ => format!("a_init_{machine}((F_{machine}*)f, ({target}*)p{passed});"),
+                    };
                     let _ = writeln!(
                         self.glue,
-                        "static void {through}(void* f, sg_ichunk** stack, void* p{named}) {{ a_init_{machine}((F_{machine}*)f, ({target}*)p{passed});{hands} }}\n\
+                        "static void {through}(void* f, sg_ichunk** stack, void* p{named}) {{ {this}{hands} }}\n\
                          static bool {runs}(void* f{out_named}) {{ if (!a_poll_{machine}((F_{machine}*)f)) return false;{gives} return true; }}"
                     );
                     continue;
