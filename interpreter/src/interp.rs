@@ -4969,11 +4969,22 @@ impl<'a, 'e> Interp<'a, 'e> {
             target = inner;
         }
         // A value of an interface is the value and its type, and the method is found by name.
+        // A stream of the language behind one (choice 2944): the function of the language's own
+        // module that does the method for it, with the stream as its first argument.
+        let mut first = false;
         let func = match owner {
             Some(owner) => self.methods[owner][name],
             None => match &*target.borrow() {
                 Value::Struct(owner, _) | Value::Enum(owner, ..) => self.methods[&**owner][name],
-                _ => unreachable!("a value of an interface is of a struct, a union or an enum that has it"),
+                Value::Reader(_) => {
+                    first = true;
+                    self.methods[Ty::Reader(false).contracts().expect("a reader has its contracts").0][name]
+                }
+                Value::Writer(_) => {
+                    first = true;
+                    self.methods[Ty::Writer.contracts().expect("a writer has its contracts").0][name]
+                }
+                _ => unreachable!("a value of an interface is of a type that has it"),
             },
         };
         let lent = self.guards.len();
@@ -4987,11 +4998,19 @@ impl<'a, 'e> Interp<'a, 'e> {
             This::Value => fresh(&target.borrow()),
             This::Read | This::Ref => Value::Borrow(target),
         };
-        let values = self.values(args, frame)?;
+        let mut values = self.values(args, frame)?;
         self.change_reserved(mark..lent)?;
+        // The function that does the method for a stream takes the stream first.
+        let this = match first {
+            true => {
+                values.insert(0, this);
+                None
+            }
+            false => Some(this),
+        };
         match func.is_async && !here {
-            true => self.start_async(func, Some(this), values, expr.span),
-            false => self.call(func, Some(this), values, expr.span),
+            true => self.start_async(func, this, values, expr.span),
+            false => self.call(func, this, values, expr.span),
         }
     }
 

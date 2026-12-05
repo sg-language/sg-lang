@@ -1,0 +1,57 @@
+// The contracts of a stream of bytes, which the language holds so that what reads and what writes
+// can be written apart and put together: `IReader` and `IWriter`, and the async side of reading,
+// `IAsyncReader`. A `StreamReader` and a `StreamWriter` have them, and so does any struct, union or
+// enum of a program or a package that names one and writes its methods. A function that takes a
+// `ref IReader` reads a file, the standard input, and a reader that unpacks what another reader
+// reads, with the same code.
+
+// What bytes are read from. `readBytes` puts bytes into the buffer and gives how many: at least
+// one while there are more, never more than the buffer holds, and 0 at the end (and for a buffer
+// that holds nothing). It may give fewer than the buffer holds, so what needs a count of bytes
+// reads until it has them.
+public interface IReader {
+    Result<nint, IoError> readBytes(ref this, ref byte[] buffer)
+}
+
+// What bytes are written to. `writeBytes` takes all the bytes or fails; `flush` sends on what the
+// writer still holds of them; `close` does that and ends the writer, and says how it went, so a
+// writer behind an `IWriter*` is closed before it ends, as a `StreamWriter` is.
+public interface IWriter : IClosable {
+    Result<void, IoError> writeBytes(ref this, read byte[] bytes)
+    Result<void, IoError> flush(ref this)
+    Result<void, IoError> close(this)
+}
+
+// The async side of `IReader`: the same, without holding the thread while the bytes come. A token
+// that is cancelled ends the wait with `IoError.Cancelled`.
+public interface IAsyncReader {
+    async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None)
+}
+
+// What a `StreamReader` does for `IReader` and `IAsyncReader`: the functions the table of a
+// `StreamReader` for those interfaces holds, each with the reader as its first parameter. Never
+// built, and not named by a program: the compiler finds them by the names of the methods.
+struct StreamReaderAs {
+    Result<nint, IoError> readBytes(ref StreamReader reader, ref byte[] buffer) {
+        return reader.readBytes(ref buffer)
+    }
+
+    async Result<nint, IoError> readBytesAsync(ref StreamReader reader, ref byte[] buffer, read CancellationToken token) {
+        return await reader.readBytesAsync(ref buffer, read token)
+    }
+}
+
+// What a `StreamWriter` does for `IWriter`, the same way.
+struct StreamWriterAs {
+    Result<void, IoError> writeBytes(ref StreamWriter writer, read byte[] bytes) {
+        return writer.writeBytes(bytes)
+    }
+
+    Result<void, IoError> flush(ref StreamWriter writer) {
+        return writer.flush()
+    }
+
+    Result<void, IoError> close(StreamWriter writer) {
+        return writer.close()
+    }
+}

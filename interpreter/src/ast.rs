@@ -558,7 +558,10 @@ impl Program {
     /// when `expr` makes a value of the type one of the interface: the table is made there.
     pub fn table_targets(&self, expr: &Expr) -> Vec<String> {
         match &expr.kind {
-            ExprKind::AsInterface { from: Ty::Struct(owner) | Ty::Enum(owner), interface, .. } => self.table_methods(interface).into_iter().map(|method| format!("{owner}.{method}")).collect(),
+            ExprKind::AsInterface { from, interface, .. } => match from.method_owner() {
+                Some(owner) => self.table_methods(interface).into_iter().map(|method| format!("{owner}.{method}")).collect(),
+                None => Vec::new(),
+            },
             _ => Vec::new(),
         }
     }

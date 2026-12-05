@@ -4715,7 +4715,7 @@ impl<'a> Emitter<'a> {
     /// whose addresses it holds.
     fn table(&mut self, from: &Ty, interface: &str, span: Span) -> Res<String> {
         let to = Ty::Interface(interface.to_string());
-        let (Some(of), Some(named), true) = (mangle(from), mangle(&to), matches!(from, Ty::Struct(_) | Ty::Enum(_))) else {
+        let (Some(of), Some(named), true) = (mangle(from), mangle(&to), from.method_owner().is_some()) else {
             return Err(not_yet(span, &format!("a `{from}` used as a `{}`", short_name(interface))));
         };
         let name = format!("sg_tab_{of}_{named}");
@@ -4796,7 +4796,11 @@ impl<'a> Emitter<'a> {
         while at < self.tables.len() {
             let (ty, interface) = self.tables[at].clone();
             at += 1;
-            let (Ty::Struct(owner) | Ty::Enum(owner)) = &ty else { unreachable!("a table is of a struct, a union or an enum") };
+            // A stream of the language (choice 2944): the struct of the language's own module
+            // whose functions do the methods for it, each with the stream as its first
+            // parameter, which is how a method takes `this`.
+            let owner = ty.method_owner().expect("a table is of a type that has methods for the interface").to_string();
+            let owner = &owner;
             let decl: &'a InterfaceDecl = self.interfaces[interface.as_str()];
             let span = decl.name_span;
             let (of, to) = (mangle(&ty).expect("it has a C name"), mangle(&Ty::Interface(interface.clone())).expect("an interface has a C name"));
@@ -4923,9 +4927,10 @@ impl<'a> Emitter<'a> {
 
     /// The types of the program that have an interface of its own.
     fn having(&self, interface: &str) -> Vec<Ty> {
-        let ty = |name: &String| match self.structs.contains_key(name.as_str()) {
-            true => Ty::Struct(name.clone()),
-            false => Ty::Enum(name.clone()),
+        let ty = |name: &String| match (Ty::of_contracts(name), self.structs.contains_key(name.as_str())) {
+            (Some(stream), _) => stream,
+            (None, true) => Ty::Struct(name.clone()),
+            (None, false) => Ty::Enum(name.clone()),
         };
         self.implementors.get(interface).into_iter().flatten().map(ty).collect()
     }

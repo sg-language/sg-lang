@@ -685,7 +685,8 @@ impl Names {
         match ty {
             Ty::Struct(name) | Ty::Enum(name) => self.implements.get(base_name(name)).is_some_and(|said| self.names_interface(said, wanted)),
             Ty::Param(_, bounds) => self.names_interface(bounds.own(), wanted),
-            _ => false,
+            // A stream of the language has the contracts of the language's own module.
+            other => other.contracts().is_some_and(|(_, said)| self.names_interface(&said.iter().map(|full| full.to_string()).collect::<Vec<_>>(), wanted)),
         }
     }
 
@@ -2223,6 +2224,19 @@ fn interface_callers(prog: &mut Program, names: &Names) {
                 let types = having.entry(under.clone()).or_default();
                 if !types.contains(name) {
                     types.push(name.clone());
+                }
+            }
+        }
+    }
+    // The streams of the language have the contracts of its own module: what does their methods
+    // is a struct of that module, counted with the types that have the interface.
+    for stream in [Ty::Reader(false), Ty::Writer] {
+        let (owner, said) = stream.contracts().expect("a stream has its contracts");
+        for full in said.iter().filter(|full| names.interfaces.contains_key(**full)) {
+            for under in &names.interfaces[*full].all {
+                let types = having.entry(under.clone()).or_default();
+                if !types.iter().any(|known| known == owner) {
+                    types.push(owner.to_string());
                 }
             }
         }

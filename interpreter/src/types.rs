@@ -991,6 +991,33 @@ impl Ty {
         matches!(self, Ty::Read(_) | Ty::Ref(_))
     }
 
+    /// For a type of the language that has contracts of the language's own module (choice 2944):
+    /// the struct of that module whose functions do the methods for it, by its full name, each
+    /// with the value as its first parameter (`std.StreamReaderAs.readBytes(ref StreamReader
+    /// reader, ...)`), and the interfaces it has, by their full names. A table of such a type
+    /// for an interface holds those functions, and the interpreter calls them by their names.
+    pub fn contracts(&self) -> Option<(&'static str, &'static [&'static str])> {
+        match self {
+            Ty::Reader(_) => Some(("std.StreamReaderAs", &["std.IReader", "std.IAsyncReader"])),
+            Ty::Writer => Some(("std.StreamWriterAs", &["std.IWriter"])),
+            _ => None,
+        }
+    }
+
+    /// The type of the language whose contracts the struct `owner` does the methods of.
+    pub fn of_contracts(owner: &str) -> Option<Ty> {
+        [Ty::Reader(false), Ty::Writer].into_iter().find(|ty| ty.contracts().is_some_and(|(named, _)| named == owner))
+    }
+
+    /// What has the methods of a type behind an interface, by its full name: a struct, a union
+    /// or an enum itself, and for a type of the language the struct that does them for it.
+    pub fn method_owner(&self) -> Option<&str> {
+        match self {
+            Ty::Struct(name) | Ty::Enum(name) => Some(name),
+            other => other.contracts().map(|(owner, _)| owner),
+        }
+    }
+
     /// The interface of the program's own a value of this type is reached through, by its full
     /// name: of `read IShape`, `ref IShape` and `IShape*`, and of an `IShape*?`.
     pub fn interface(&self) -> Option<&str> {
