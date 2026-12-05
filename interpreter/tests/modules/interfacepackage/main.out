@@ -1,0 +1,15 @@
+20
+30
+counter
+90
+5
+100
+twice
+80
+counter: 20
+twice: 100
+50
+panic: index 7 is out of range: the length is 5
+  --> interfacepackage/main.sg:15:26
+ 15 |         return 2 * await this.inner.nextAsync(step)
+    |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^

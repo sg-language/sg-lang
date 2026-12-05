@@ -1,0 +1,53 @@
+// An interface of a package, with a method that is async and default values, and types of the
+// package that have it: one that fails where the program reads past its list.
+public interface IFeed {
+    int next(ref this, int step = 1)
+    async int nextAsync(ref this, int step = 1)
+    read string name(read this)
+    async Result<nint, string> finish(this)
+}
+
+struct Counter : IFeed {
+    int at
+    List<int> seen
+
+    public int next(ref this, int step = 1) {
+        this.at += step
+        return this.seen[this.at]
+    }
+
+    public async int nextAsync(ref this, int step = 1) {
+        await Task.delay(1)
+        this.at += step
+        return this.seen[this.at]
+    }
+
+    public read string name(read this) {
+        return "counter"
+    }
+
+    public async Result<nint, string> finish(this) {
+        return Ok(this.seen.length())
+    }
+}
+
+public IFeed* counter() {
+    return new Counter { at = 0, seen = List<int> { 10, 20, 30, 40, 50 } }
+}
+
+// Written once for every feed, of the package and of the program.
+public int drain(ref IFeed feed, int rounds) {
+    var total = 0
+    for _ in 0..rounds {
+        total += feed.next()
+    }
+    return total
+}
+
+public async int drainAsync(ref IFeed feed, int rounds) {
+    var total = 0
+    for _ in 0..rounds {
+        total += await feed.nextAsync()
+    }
+    return total
+}

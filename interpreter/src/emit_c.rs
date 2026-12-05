@@ -856,6 +856,26 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         }
     }
 
+    // A call through an interface carries where it is written when the method of one of the
+    // types that have the interface is a function of a library, which is told where the
+    // program called it (choice 2943): what calls through the table takes the place as its
+    // last argument, and hands it to the methods that take one.
+    for decl in &prog.interfaces {
+        for (of, place) in &decl.table {
+            let method = &emitter.interfaces[of.as_str()].methods[*place];
+            let placed = prog.implementors.get(of).into_iter().flatten().any(|owner| match method.is_async {
+                true => emitter.tracked.contains(&format!("a_init_{}", cname(&format!("{owner}.{}", method.name)))),
+                false => emitter.tracked.contains(&method_cname(owner, &method.name)),
+            });
+            if placed {
+                emitter.tracked.insert(match method.is_async {
+                    true => interface_starter(&decl.name, &method.name),
+                    false => interface_caller(&decl.name, &method.name),
+                });
+            }
+        }
+    }
+
     let mut protos = String::new();
     let mut bodies = String::new();
     for (owner, methods) in typed() {
@@ -4731,8 +4751,15 @@ impl<'a> Emitter<'a> {
                 let method: &'a Func = &self.interfaces[of.as_str()].methods[*place];
                 let (ret, params) = self.method_ctypes(method)?;
                 let taken: String = params.iter().map(|param| format!(", {param}")).collect();
+                // One that carries the place of the call (choice 2943) takes it last.
+                let placed = self.tracked.contains(&match method.is_async {
+                    true => interface_starter(&full, &method.name),
+                    false => interface_caller(&full, &method.name),
+                });
+                let taken = if placed { format!("{taken}, const char*") } else { taken };
                 let named: String = params.iter().enumerate().map(|(index, param)| format!(", {param} a{index}")).collect();
                 let passed: String = (0..params.len()).map(|index| format!(", a{index}")).collect();
+                let (named, passed) = if placed { (format!("{named}, const char* at"), format!("{passed}, at")) } else { (named, passed) };
                 // An async method (choice 2940): how large its frame is and how it is aligned,
                 // what puts `this` and the arguments in a frame, and what runs the frame until
                 // it waits or has ended, when it hands over what the method gives.
@@ -4793,44 +4820,60 @@ impl<'a> Emitter<'a> {
             let mut entries = String::new();
             for (of_interface, place) in &decl.table {
                 let method: &'a Func = &self.interfaces[of_interface.as_str()].methods[*place];
-                let through = format!("sg_tm_{of}_{}", method.name);
+                // A method whose call through this interface carries its place (choice 2943)
+                // is reached through a function that takes it, and hands it on when the
+                // method of the type is one that is told where it was called.
+                let placed = self.tracked.contains(&match method.is_async {
+                    true => interface_starter(&interface, &method.name),
+                    false => interface_caller(&interface, &method.name),
+                });
+                let through = format!("{}_{of}_{}", if placed { "sg_tl" } else { "sg_tm" }, method.name);
+                if self.left_out.contains(&format!("{owner}.{}", method.name)) {
+                    return Err(not_yet(span, &format!("the method `{}` of `{}` called through `{}`", method.name, short_name(owner), short_name(&interface))));
+                }
+                let (ret, params) = self.method_ctypes(method)?;
+                let named: String = params.iter().enumerate().map(|(index, param)| format!(", {param} a{index}")).collect();
+                let passed: String = (0..params.len()).map(|index| format!(", a{index}")).collect();
                 // An async method: the frame of the method of the type, what starts it there
                 // and what runs it, which copies what it gives out of the frame when it ends.
                 if method.is_async {
                     let machine = cname(&format!("{owner}.{}", method.name));
                     let runs = format!("sg_tp_{of}_{}", method.name);
                     let _ = write!(entries, ", sizeof(F_{machine}), _Alignof(F_{machine}), {through}, {runs}");
-                    if !self.made.insert(through.clone()) {
-                        continue;
+                    let told = self.tracked.contains(&format!("a_init_{machine}"));
+                    if !placed && told {
+                        unreachable!("a method that is told its place is reached through a call that carries one");
                     }
-                    if self.left_out.contains(&format!("{owner}.{}", method.name)) || self.tracked.contains(&format!("a_init_{machine}")) {
-                        return Err(not_yet(span, &format!("the method `{}` of `{}` called through `{}`", method.name, short_name(owner), short_name(&interface))));
+                    let (named, passed, unused) = match (placed, told) {
+                        (true, true) => (format!("{named}, const char* at"), format!("{passed}, at"), ""),
+                        (true, false) => (format!("{named}, const char* at"), passed, " (void)at;"),
+                        _ => (named, passed, ""),
+                    };
+                    if self.made.insert(through.clone()) {
+                        // A method that awaits through an interface itself is handed the stack
+                        // of the task, which its caller has found.
+                        let hands = match self.made.contains(&format!("roomy {machine}")) {
+                            true => format!(" ((F_{machine}*)f)->{ISLOT}.stack = stack;"),
+                            false => " (void)stack;".to_string(),
+                        };
+                        // One that takes `this` (choice 2942): the value leaves the heap for
+                        // the frame and its block is freed, as when the method is called on a
+                        // `T*`.
+                        let this = match method.this {
+                            Some(This::Value) => format!("{target} v = *({target}*)p; sg_free_as(p, {target}); a_init_{machine}((F_{machine}*)f, v{passed});"),
+                            _ => format!("a_init_{machine}((F_{machine}*)f, ({target}*)p{passed});"),
+                        };
+                        let _ = writeln!(self.glue_protos, "static void {through}(void* f, sg_ichunk** stack, void* p{named});");
+                        let _ = writeln!(self.glue, "static void {through}(void* f, sg_ichunk** stack, void* p{named}) {{{unused} {this}{hands} }}");
                     }
-                    let (ret, params) = self.method_ctypes(method)?;
-                    let named: String = params.iter().enumerate().map(|(index, param)| format!(", {param} a{index}")).collect();
-                    let passed: String = (0..params.len()).map(|index| format!(", a{index}")).collect();
-                    let (out_named, gives) = match ret.as_str() {
-                        "void" => (String::new(), String::new()),
-                        _ => (format!(", {ret}* out"), format!(" *out = ((F_{machine}*)f)->sg_ret;")),
-                    };
-                    // A method that awaits through an interface itself is handed the stack of
-                    // the task, which its caller has found.
-                    let hands = match self.made.contains(&format!("roomy {machine}")) {
-                        true => format!(" ((F_{machine}*)f)->{ISLOT}.stack = stack;"),
-                        false => " (void)stack;".to_string(),
-                    };
-                    let _ = writeln!(self.glue_protos, "static void {through}(void* f, sg_ichunk** stack, void* p{named});\nstatic bool {runs}(void* f{out_named});");
-                    // One that takes `this` (choice 2942): the value leaves the heap for the
-                    // frame and its block is freed, as when the method is called on a `T*`.
-                    let this = match method.this {
-                        Some(This::Value) => format!("{target} v = *({target}*)p; sg_free_as(p, {target}); a_init_{machine}((F_{machine}*)f, v{passed});"),
-                        _ => format!("a_init_{machine}((F_{machine}*)f, ({target}*)p{passed});"),
-                    };
-                    let _ = writeln!(
-                        self.glue,
-                        "static void {through}(void* f, sg_ichunk** stack, void* p{named}) {{ {this}{hands} }}\n\
-                         static bool {runs}(void* f{out_named}) {{ if (!a_poll_{machine}((F_{machine}*)f)) return false;{gives} return true; }}"
-                    );
+                    if self.made.insert(runs.clone()) {
+                        let (out_named, gives) = match ret.as_str() {
+                            "void" => (String::new(), String::new()),
+                            _ => (format!(", {ret}* out"), format!(" *out = ((F_{machine}*)f)->sg_ret;")),
+                        };
+                        let _ = writeln!(self.glue_protos, "static bool {runs}(void* f{out_named});");
+                        let _ = writeln!(self.glue, "static bool {runs}(void* f{out_named}) {{ if (!a_poll_{machine}((F_{machine}*)f)) return false;{gives} return true; }}");
+                    }
                     continue;
                 }
                 let _ = write!(entries, ", {through}");
@@ -4838,12 +4881,15 @@ impl<'a> Emitter<'a> {
                     continue;
                 }
                 let called = method_cname(owner, &method.name);
-                if self.left_out.contains(&format!("{owner}.{}", method.name)) || self.tracked.contains(&called) {
-                    return Err(not_yet(span, &format!("the method `{}` of `{}` called through `{}`", method.name, short_name(owner), short_name(&interface))));
+                let told = self.tracked.contains(&called);
+                if !placed && told {
+                    unreachable!("a method that is told its place is reached through a call that carries one");
                 }
-                let (ret, params) = self.method_ctypes(method)?;
-                let named: String = params.iter().enumerate().map(|(index, param)| format!(", {param} a{index}")).collect();
-                let passed: String = (0..params.len()).map(|index| format!(", a{index}")).collect();
+                let (named, passed, unused) = match (placed, told) {
+                    (true, true) => (format!("{named}, const char* at"), format!("{passed}, at"), ""),
+                    (true, false) => (format!("{named}, const char* at"), passed, "(void)at; "),
+                    _ => (named, passed, ""),
+                };
                 let gives = if ret == "void" { "" } else { "return " };
                 let body = match method.this {
                     // The value leaves the heap and its block is freed, as when the method is
@@ -4852,7 +4898,7 @@ impl<'a> Emitter<'a> {
                     _ => format!("{gives}{called}(({target}*)p{passed});"),
                 };
                 let _ = writeln!(self.glue_protos, "static {ret} {through}(void* p{named});");
-                let _ = writeln!(self.glue, "static {ret} {through}(void* p{named}) {{ {body} }}");
+                let _ = writeln!(self.glue, "static {ret} {through}(void* p{named}) {{ {unused}{body} }}");
             }
             let under: String = decl.under.iter().map(|under| format!(", &sg_tab_{of}_{}", mangle(&Ty::Interface(under.clone())).expect("an interface has a C name"))).collect();
             let shown = c_string(&ty.to_string());
@@ -11934,6 +11980,7 @@ impl<'a> Emitter<'a> {
                 span: inner.span,
                 owns: None,
             };
+            self.site = Some(inner.span);
             let init = self.call_with(interface_starter(interface, name), vec![room, receiver], args, head, &Ty::Void)?;
             self.pre.push(format!("{init};"));
             let runs = interface_runner(interface, name);
@@ -14839,6 +14886,7 @@ impl<'a> Emitter<'a> {
                 Callee::Interface { is_async: true, .. } => Err(not_yet(expr.span, "an async method called through an interface in this place").hint("await the call itself: `var x = await value.method()`")),
                 Callee::Interface { interface, this, .. } => {
                     let receiver = self.interface_receiver(recv, interface, *this, expr.span)?;
+                    self.site = Some(expr.span);
                     self.call_with(interface_caller(interface, name), vec![receiver], args, false, &expr.ty)
                 }
                 Callee::Method { owner, this, whole } => {
