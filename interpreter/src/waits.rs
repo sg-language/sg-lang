@@ -832,7 +832,12 @@ fn reached_by(expr: &Expr) -> Option<(String, Span)> {
 /// A function of the language's own module as a program writes it: `Instant.now`.
 fn shown_std(name: &str) -> String {
     match name.rsplit_once('.') {
-        Some((owner, method)) => format!("{}.{method}", short_name(owner)),
+        // What does a method of a contract for a stream of the language is named as the
+        // method of the stream (choice 2944).
+        Some((owner, method)) => match Ty::of_contracts(owner) {
+            Some(stream) => format!("{stream}.{method}"),
+            None => format!("{}.{method}", short_name(owner)),
+        },
         None => name.to_string(),
     }
 }

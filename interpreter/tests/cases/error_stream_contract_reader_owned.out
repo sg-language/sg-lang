@@ -1,0 +1,6 @@
+error: a `StreamReader` carries a borrow, so it is lent as `IReader` and not owned as one
+  an `IReader*` does not say what the value behind it borrows from, so nothing would keep that alive
+  --> error_stream_contract_reader_owned.sg:6:22
+ 6 |     IReader* owned = new reader
+   |                      ^^^^^^^^^^
+  hint: `read IReader` or `ref IReader`, for as long as the value is lent

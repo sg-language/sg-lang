@@ -1,0 +1,10 @@
+// A type that names a contract of the language writes its methods as the contract declares
+// them (choices 2907, 2944).
+struct Zeros : IReader {
+    public Result<int, IoError> readBytes(ref this, ref byte[] buffer) {
+        return Ok(0)
+    }
+}
+
+void main() {
+}

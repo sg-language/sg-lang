@@ -1,0 +1,177 @@
+// The contracts of a stream of bytes (choice 2944): `IReader`, `IWriter` and `IAsyncReader` of
+// the language. A file and the standard streams have them, and so do the types of the program
+// that name them; one function copies from any reader to any writer, a reader wraps any other
+// reader, and a list holds readers of several types.
+
+// A reader of bytes in memory, which gives at most three at a time.
+struct Memory : IReader, IAsyncReader {
+    List<byte> held
+    nint at
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        nint count = 0
+        while count < buffer.length() && count < 3 && this.at < this.held.length() {
+            buffer[count] = this.held[this.at]
+            count += 1
+            this.at += 1
+        }
+        return Ok(count)
+    }
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        if await Task.delay(1, read token) is Error(cancelled) {
+            return Error(IoError.Cancelled(cancelled))
+        }
+        return this.readBytes(ref buffer)
+    }
+}
+
+// A writer into memory, which counts its calls and keeps what it was given until it is closed.
+struct Kept : IWriter {
+    List<byte> bytes
+    int flushes
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        this.bytes.addAll(bytes)
+        return Ok()
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        this.flushes += 1
+        return Ok()
+    }
+
+    public Result<void, IoError> close(this) {
+        print($"closed with {this.bytes.length()} bytes after {this.flushes} flushes")
+        return Ok()
+    }
+}
+
+// Wraps any reader: the small letters it reads are given as capitals.
+struct Capitals : IReader {
+    IReader* inner
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        var got = try this.inner.readBytes(ref buffer)
+        for i in 0..got {
+            if buffer[i] >= 97 && buffer[i] <= 122 {
+                buffer[i] -= 32
+            }
+        }
+        return Ok(got)
+    }
+}
+
+// Written once for every reader and every writer.
+Result<long, IoError> copy(ref IReader source, ref IWriter target) {
+    var buffer = byte[8]
+    long total = 0
+    while true {
+        var got = try source.readBytes(ref buffer)
+        if got == 0 {
+            try target.flush()
+            return Ok(total)
+        }
+        try target.writeBytes(buffer[0..got])
+        total += (long)got
+    }
+}
+
+async Result<long, IoError> count(ref IAsyncReader source, read CancellationToken token) {
+    var buffer = byte[5]
+    long total = 0
+    while true {
+        var got = try await source.readBytesAsync(ref buffer, read token)
+        if got == 0 {
+            return Ok(total)
+        }
+        total += (long)got
+    }
+}
+
+// The same for types that are known: no table.
+Result<long, IoError> once<R, W>(ref R source, ref W target) where R : IReader where W : IWriter {
+    var buffer = byte[4]
+    var got = try source.readBytes(ref buffer)
+    try target.writeBytes(buffer[0..got])
+    return Ok((long)got)
+}
+
+Memory memory(read string text) {
+    var held = List<byte>()
+    held.addAll(text.asBytes())
+    return Memory { held = held, at = 0 }
+}
+
+Result<void, IoError> files() {
+    var path = try File.createTempPath()
+    var other = try File.createTempPath()
+    try File.writeText(read path, "the bytes of a file, read through a contract\n")
+
+    // A file to a file, a part of it through the type that is known.
+    var input = try File.open(read path)
+    var output = try File.create(read other)
+    print(try once(ref input, ref output))
+    print(try copy(ref input, ref output))
+    try output.close()
+    print(try File.readText(read other))
+
+    // Owners of the contracts, a wrapper over a file, and a writer of the program.
+    IReader* loud = new Capitals { inner = new (try File.open(read path)) }
+    IWriter* kept = new Kept { bytes = List<byte>(), flushes = 0 }
+    print(try copy(ref loud, ref kept))
+    try kept.close()
+
+    // Memory to a file, and the standard input to the standard output.
+    var small = memory("from memory\n")
+    IWriter* sink = new (try File.create(read other))
+    print(try copy(ref small, ref sink))
+    try sink.close()
+    print(try File.readText(read other))
+    print(try copy(ref Stdin, ref Stdout))
+
+    // Readers of several types in one list, each a wrapper too.
+    var readers = List<IReader*> { new memory("one "), new (try File.open(read other)), new Capitals { inner = new memory("three\n") } }
+    for reader in ref readers {
+        _ = try copy(ref reader, ref Stdout)
+    }
+    try File.delete(read path)
+    try File.delete(read other)
+    return Ok()
+}
+
+async Result<void, IoError> waits() {
+    var path = try await File.createTempPathAsync()
+    try await File.writeTextAsync(read path, "thirty bytes read the async way")
+    var input = try await File.openAsync(read path)
+    print(try await count(ref input, read CancellationToken.None))
+    var small = memory("twelve bytes")
+    print(try await count(ref small, read CancellationToken.None))
+    IAsyncReader* owned = new (try await File.openAsync(read path))
+    print(try await count(ref owned, read CancellationToken.None))
+
+    // A token that is cancelled ends the read of either.
+    var source = CancellationSource()
+    source.cancel()
+    var again = memory("never read")
+    match await count(ref again, read source.token()) {
+        Ok(total) => print(total)
+        Error(cause) => print(cause)
+    }
+    var file = try await File.openAsync(read path)
+    match await count(ref file, read source.token()) {
+        Ok(total) => print(total)
+        Error(cause) => print(cause)
+    }
+    try await File.deleteAsync(read path)
+    return Ok()
+}
+
+void main() {
+    if files() is Error(cause) {
+        print(cause)
+    }
+    if waits().wait() is Error(cause) {
+        print(cause)
+    }
+}

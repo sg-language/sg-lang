@@ -1,0 +1,11 @@
+// The reader of a connection borrows the connection, so it is lent as an `IReader` and not
+// owned as one (choices 2919, 2944).
+Result<void, IoError> run() {
+    var conn = try TcpStream.connect("127.0.0.1:9")
+    var reader = conn.reader()
+    IReader* owned = new reader
+    return Ok()
+}
+
+void main() {
+}

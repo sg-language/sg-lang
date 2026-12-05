@@ -919,6 +919,7 @@ mod tests {
             let program = crate::parser::parse(text).unwrap_or_else(|_| panic!("{file} is read"));
             let names = program.structs.iter().map(|decl| &decl.name)
                 .chain(program.enums.iter().map(|decl| &decl.name))
+                .chain(program.interfaces.iter().map(|decl| &decl.name))
                 .chain(program.aliases.iter().map(|decl| &decl.name))
                 .chain(program.consts.iter().map(|decl| &decl.name))
                 .chain(program.statics.iter().map(|decl| &decl.name))
