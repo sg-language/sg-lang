@@ -1,6 +1,0 @@
-error: `put` is an async method of an interface, so it lends `this`
-  a call through an interface is awaited where it is written, and a method that takes the value could go on as a task of its own
-  --> error_interface_async_this.sg:3:20
- 3 |     async void put(this, int value)
-   |                    ^^^^
-  hint: `ref this`, or `read this`

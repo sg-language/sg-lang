@@ -1,0 +1,75 @@
+// An async method of an interface that takes `this` (choice 2942): called on an owner of the
+// interface, which it uses up, and awaited where it is written like every async method of an
+// interface. The value moves into the method, which ends it: its `dispose` runs there.
+interface ISink {
+    async void put(ref this, int value)
+    async Result<int, string> finish(this, int scale = 1)
+}
+
+struct Sum : ISink, IDisposable {
+    string label
+    int total
+
+    async void put(ref this, int value) {
+        this.total += value
+    }
+
+    async Result<int, string> finish(this, int scale = 1) {
+        await Task.delay(1)
+        if this.total < 0 {
+            return Error($"{this.label} went below zero".toString())
+        }
+        print($"{this.label} finishes")
+        return Ok(this.total * scale)
+    }
+
+    void dispose(ref this) {
+        print($"dispose {this.label}")
+    }
+}
+
+// Passes on what it is given, and ends the sink it wraps through the interface.
+struct Twice : ISink {
+    ISink* inner
+
+    async void put(ref this, int value) {
+        await this.inner.put(value * 2)
+    }
+
+    async Result<int, string> finish(this, int scale = 1) {
+        var found = try await this.inner.finish(scale)
+        return Ok(found + 1)
+    }
+}
+
+async Result<int, string> fill(ISink* sink, int count, int scale) {
+    for i in 0..count {
+        await sink.put(i - 1)
+    }
+    var found = await sink.finish(scale)
+    print("the sink is gone")
+    return found
+}
+
+async void run() {
+    print(await fill(new Sum { label = "first".clone(), total = 0 }, 4, 10) ?? -1)
+    print(await fill(new Twice { inner = new Sum { label = "second".clone(), total = 0 } }, 4, 1) ?? -1)
+    match await fill(new Twice { inner = new Twice { inner = new Sum { label = "third".clone(), total = 0 } } }, 1, 1) {
+        Ok(found) => print(found)
+        Error(why) => print(why)
+    }
+    // On a type that is known the method may start as a task, since it owns what it is called on.
+    var own = Sum { label = "fourth".clone(), total = 7 }
+    var task = own.finish(3)
+    print(await task ?? -1)
+    var sinks = List<ISink*> { new Sum { label = "fifth".clone(), total = 1 }, new Twice { inner = new Sum { label = "sixth".clone(), total = 2 } } }
+    var total = 0
+    for sink in sinks {
+        total += await sink.finish() ?? 0
+    }
+    print(total)
+}
+
+void main() {
+    run().wait()
+}

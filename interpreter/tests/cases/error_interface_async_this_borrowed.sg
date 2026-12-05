@@ -1,0 +1,12 @@
+// An async method of an interface that takes `this` uses the value up, so it is called on an
+// owner of the interface and not through a borrow (choices 2920, 2942).
+interface ISink {
+    async int finish(this)
+}
+
+async int end(ref ISink sink) {
+    return await sink.finish()
+}
+
+void main() {
+}

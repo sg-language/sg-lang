@@ -2068,7 +2068,6 @@ impl<'a> Parser<'a> {
                 .fix(Span::new(self.span().start, self.toks[self.i + 1].span.start), ""));
         }
         // `async` in front of a signature (choice 2936), as in front of a method of a type.
-        let async_span = self.span();
         let is_async = self.eat_async()?;
         if self.at_word("yield") {
             return Err(Diag::error(self.span(), "an iterator function of an interface is not in the language yet").note("for now an interface holds the signatures of methods that return"));
@@ -2107,15 +2106,6 @@ impl<'a> Parser<'a> {
         }
         if let Some(written) = &method.this_ty {
             return Err(Diag::error(written.span, "`this` of a method of an interface is written without a type").note("the type is the one that names the interface").hint("`read this`, `ref this` or `this`"));
-        }
-        // An async method of an interface lends `this` (choice 2937): its call is awaited where
-        // it is written, which is where its work is kept.
-        if is_async && method.this == Some(This::Value) {
-            let after = method.name_span.end;
-            let this = self.src[after..].find("this").map_or(async_span, |at| Span::new(after + at, after + at + 4));
-            return Err(Diag::error(this, format!("`{}` is an async method of an interface, so it lends `this`", method.name))
-                .note("a call through an interface is awaited where it is written, and a method that takes the value could go on as a task of its own")
-                .hint("`ref this`, or `read this`"));
         }
         self.extent(span, member_start);
         methods.push(method);

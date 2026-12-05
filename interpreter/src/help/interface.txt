@@ -148,10 +148,9 @@ AN INTERFACE OF THE PROGRAM
      have none of their own. An iterator function is not in an interface yet.
 
      A method of an interface is async as a method of a type is: async int
-     next(ref this). It lends the value it is called on, read this or ref
-     this, and the type that names the interface writes it async too. The sync
-     and the async side of one contract are two interfaces, IReader and
-     IAsyncReader, so that a type writes only the side it has.
+     next(ref this). The type that names the interface writes it async too.
+     The sync and the async side of one contract are two interfaces, IReader
+     and IAsyncReader, so that a type writes only the side it has.
 
      The last parameters of a method may have default values, as those of any
      function: int next(ref this, int step = 1). The type writes the method
@@ -237,6 +236,9 @@ AN INTERFACE AS THE TYPE OF A VALUE
      kept by the task, and after the first calls nothing is allocated for it,
      however deep one such call is inside another. An async method may await
      itself through an interface, as a link of a chain awaits the next one.
+     One that takes this, async Result<void, IoError> closeAsync(this), is
+     called on an owner of the interface, which it uses up, and is awaited
+     where it is written too.
 
      When an IShape* ends, the value behind it ends as a value of its type
      does: its dispose runs, what it owns is let go of, and its memory is

@@ -455,7 +455,7 @@ The row ["Waiting on several channels"](rules/concurrency.md#waiting-on-several-
 >
 > ```
 > interface ISource {
->     async int next(ref this, int step = 1)   // async: it lends this
+>     async int next(ref this, int step = 1)   // async, as a method of a type is
 > }
 >
 > async int sum(ref ISource source, int count) {

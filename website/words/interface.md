@@ -82,10 +82,9 @@ the value it is called on, `read this`, `ref this` or `this`. An interface has n
 of the type (a `create` is called on a type that is known) and no type parameters, and its methods have none of
 their own. An iterator function is not in an interface yet.
 
-A method of an interface is `async` as a method of a type is: `async int next(ref this)`. It lends the value
-it is called on, `read this` or `ref this`, and the type that names the interface writes it `async` too. The
-sync and the async side of one contract are two interfaces, `IReader` and `IAsyncReader`, so that a type
-writes only the side it has.
+A method of an interface is `async` as a method of a type is: `async int next(ref this)`. The type that
+names the interface writes it `async` too. The sync and the async side of one contract are two interfaces,
+`IReader` and `IAsyncReader`, so that a type writes only the side it has.
 
 The last parameters of a method may have default values, as those of any function: `int next(ref this, int
 step = 1)`. The type writes the method with the same values, so that a call that leaves an argument out means
@@ -150,7 +149,9 @@ A call of an async method through an interface is awaited where it is written, `
 runs as a part of the task that calls it, where it can borrow, and does not start as a task of its own. What
 runs is known only while the program runs, so the room its work takes is kept by the task, and after the
 first calls nothing is allocated for it, however deep one such call is inside another. An async method may
-await itself through an interface, as a link of a chain awaits the next one.
+await itself through an interface, as a link of a chain awaits the next one. One that takes `this`,
+`async Result<void, IoError> closeAsync(this)`, is called on an owner of the interface, which it uses up, and
+is awaited where it is written too.
 
 When an `IShape*` ends, the value behind it ends as a value of its type does: its `dispose` runs, what it
 owns is let go of, and its memory is freed. A local `ISink*` whose interface is over `IClosable` is closed

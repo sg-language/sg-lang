@@ -1,0 +1,6 @@
+error: `finish` is an async method of `ISink`, and a call through an interface is awaited where it is written
+  what runs is found while the program runs, so the call cannot start as a task of its own
+  --> error_interface_async_this_not_awaited.sg:8:21
+ 8 |     var task = sink.finish()
+   |                     ^^^^^^
+  hint: `await sink.finish()`
