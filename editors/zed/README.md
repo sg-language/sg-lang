@@ -17,8 +17,9 @@ It is not in Zed's registry yet. It is installed from this folder, as a dev exte
   hint, a hint whose code is certain as a fix (`(int)x`, `.clone()`, `_ = `, a missing `use`,
   `count += 1` for `count++`, `read names` where a borrow goes, `Point : IEquatable` in the
   definition), the nearest name to one that is not known as a guess, a
-  `use` that brings no name shown as not needed, and a name written against the naming rule as a
-  warning. What else the server answers (the type under the cursor with the comment above its
+  `use` that brings no name shown as not needed, and a name written against the naming rule and a
+  `notImplemented()` as a warning, with the quick fix that writes the methods a type lacks of an
+  interface it names. What else the server answers (the type under the cursor with the comment above its
   declaration, going to a definition or a declaration, the symbols of a file, the places a name is used, renaming
   a name and the quick fixes that rename a name against the naming rule, what may be written at the
   cursor, the parameters of the call it is in) reaches Zed as it is built into

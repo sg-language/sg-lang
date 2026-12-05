@@ -1,0 +1,13 @@
+// Reached, `notImplemented()` stops the program as `panic` does, and says which function is
+// not written (choice 2932); what was printed before goes out first.
+int price(string code) {
+    return match code {
+        "tea" => 4
+        _ => notImplemented()
+    }
+}
+
+void main() {
+    print(price("tea"))
+    print(price("coffee"))
+}

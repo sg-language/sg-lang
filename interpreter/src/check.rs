@@ -27,7 +27,7 @@ const INTERFACES_NOT_YET: &[&str] = &["Iterator"];
 
 pub(crate) const INTERFACES: &[&str] = &["ICopyable", "IClonable", "IFormattable", "IEquatable", "IHashable", "IComparable", "IDisposable", "IClosable"];
 
-pub const BUILTINS: &[&str] = &["print", "printError", "assert", "panic", "exit", "same", "swap", "Ok", "Error", "embed"];
+pub const BUILTINS: &[&str] = &["print", "printError", "assert", "panic", "notImplemented", "exit", "same", "swap", "Ok", "Error", "embed"];
 
 /// The name the language server writes where the cursor is when it is asked what may be written
 /// there (choice 2527): the text is checked with it, and the checker notes what it sees at it.
@@ -542,6 +542,9 @@ struct Names {
     /// What each name was found to mean, kept for the language server; `None` for a command,
     /// which keeps nothing and pays nothing.
     record: Option<std::cell::RefCell<Recorder>>,
+    /// Each `notImplemented()` the bodies call, as it is found: where, and what it says when
+    /// the program reaches it (choice 2931).
+    unwritten: std::cell::RefCell<Vec<(Span, String)>>,
 }
 
 /// What the checker found as it read a program, noted where it found it: the language server
@@ -2041,6 +2044,7 @@ pub fn check_or_back<T, F: FnOnce(&Program, &Decls) -> T>(prog: &mut Program, sr
         }
     };
     let mut found = bodies(prog, &decls, src, tests);
+    prog.unwritten = unwritten(&decls.names);
     // A distinct type is one to the checker alone (choices 2705-2712): what runs the program
     // takes it as its base. A place of the tree that still names one is a mistake of `sg`, told
     // here and not by what the interpreter or the C would do with it.
@@ -2055,6 +2059,16 @@ pub fn check_or_back<T, F: FnOnce(&Program, &Decls) -> T>(prog: &mut Program, sr
         true => Ok((Ok(()), seen)),
         false => Ok((Err(Diags(found)), seen)),
     }
+}
+
+/// Each `notImplemented()` the bodies call, in the order they are written, one once: a body
+/// of a generic function or struct is read for each list of types it is written with, and the
+/// first reading says its name as the program writes it.
+fn unwritten(names: &Names) -> Vec<(Span, String)> {
+    let mut found = names.unwritten.take();
+    found.sort_by_key(|(span, _)| span.start);
+    found.dedup_by_key(|(span, _)| span.start);
+    found
 }
 
 /// Notes a variable of C, a const or a static of a module: where it is declared, and whether
@@ -2353,9 +2367,9 @@ fn interfaces_written(prog: &Program, names: &Names, structs: &Structs, enums: &
     let typed = prog
         .structs
         .iter()
-        .map(|decl| (&decl.name, &decl.interfaces, &decl.methods, false))
-        .chain(prog.enums.iter().map(|decl| (&decl.name, &decl.interfaces, &decl.methods, true)));
-    for (name, said, funcs, is_enum) in typed {
+        .map(|decl| (&decl.name, decl.name_span, &decl.interfaces, &decl.methods, false))
+        .chain(prog.enums.iter().map(|decl| (&decl.name, decl.name_span, &decl.interfaces, &decl.methods, true)));
+    for (name, name_span, said, funcs, is_enum) in typed {
         if !names.implements.contains_key(name) {
             continue;
         }
@@ -2381,6 +2395,19 @@ fn interfaces_written(prog: &Program, names: &Names, structs: &Structs, enums: &
                     let diag = Diag::error(*at, format!("`{short}` is `{}`, so it needs {} `{method}` method", short_name(&full), if method.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" }))
                         .related(declared.name_span, format!("`{who}` declares it here"))
                         .hint(format!("`{to_write} {{ ... }}`"));
+                    // The editor writes every method the type lacks at once, each with a body
+                    // that says it is not written (choice 2935).
+                    let lacking: Vec<String> = names.interfaces[&full]
+                        .methods
+                        .iter()
+                        .map(|(of, place)| (of, &names.interfaces[of].own[*place]))
+                        .filter(|(_, declared)| !methods.contains_key(&declared.name))
+                        .map(|(of, declared)| format!("{}{}", if names.public.contains(of) { "public " } else { "" }, own_words(&declared.written, SELF, &shown)))
+                        .collect();
+                    let diag = match prog.extents.get(&name_span.start).and_then(|body| unwritten_methods(src, *body, &lacking)) {
+                        Some((place, text)) => diag.fix_named(format!("implement `{}`", short_name(&full)), place, text),
+                        None => diag,
+                    };
                     return Err(match more.is_empty() {
                         true => diag,
                         false => diag.note(format!("it lacks {} too", more.join(", "))),
@@ -2407,6 +2434,40 @@ fn interfaces_written(prog: &Program, names: &Names, structs: &Structs, enums: &
         }
     }
     Ok(())
+}
+
+/// The methods a type lacks, written at the end of its body, each with `notImplemented()` as
+/// its body (choice 2935): where the text goes, and the text. `body` is the type from its first
+/// word to its `}`. The methods stand as deep as what the body holds already, four spaces
+/// when it holds nothing, with an empty line between two.
+fn unwritten_methods(src: &str, body: Span, signatures: &[String]) -> Option<(Span, String)> {
+    let close = body.end.checked_sub(1).filter(|close| src.as_bytes().get(*close) == Some(&b'}'))?;
+    let open = body.start + src.get(body.start..close)?.find('{')?;
+    let inside = &src[open + 1..close];
+    let line_end = if inside.contains("\r\n") { "\r\n" } else { "\n" };
+    let deep = inside
+        .lines()
+        .skip(1)
+        .find(|line| !line.trim().is_empty())
+        .map(|line| &line[..line.len() - line.trim_start().len()])
+        .filter(|deep| !deep.is_empty())
+        .unwrap_or("    ");
+    let empty = inside.trim().is_empty();
+    let mut text = String::new();
+    for (place, signature) in signatures.iter().enumerate() {
+        if place > 0 || !empty {
+            text.push_str(line_end);
+        }
+        text.push_str(&format!("{deep}{signature} {{{line_end}{deep}{deep}notImplemented(){line_end}{deep}}}{line_end}"));
+    }
+    // The `}` on a line of its own stays there; otherwise it goes to one, and a body that
+    // holds nothing is written anew.
+    let last_line = inside.rfind('\n').map(|at| open + 1 + at + 1);
+    Some(match last_line.filter(|start| src[*start..close].trim().is_empty()) {
+        Some(start) if !empty => (Span::new(start, start), text),
+        _ if empty => (Span::new(open + 1, close), format!("{line_end}{text}")),
+        _ => (Span::new(open + 1 + inside.trim_end().len(), close), format!("{line_end}{text}")),
+    })
 }
 
 /// What an interface over `IClosable` and over `ISendable` asks (choices 2923, 2924). One over
@@ -9635,6 +9696,24 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Index { recv, .. } => self.readonly(recv),
             _ => None,
+        }
+    }
+
+    /// How a `notImplemented()` names the function it stands in (choice 2932): the function, with
+    /// its type in front when it is a method, and the interface of the program's own the method
+    /// is written for after it: `Circle.area of IShape`, `Circle.grow`, `parse`.
+    fn unwritten_name(&self) -> String {
+        let func = short_name(&self.func_name);
+        let Some(owner) = self.owner else { return func.to_string() };
+        let method = func.rsplit('.').next().unwrap_or(func);
+        let func = format!("{}.{method}", short_name(owner));
+        let interface = self.names.implements.get(base_name(owner)).into_iter().flatten().find_map(|named| {
+            let known = &self.names.interfaces[named];
+            known.methods.iter().find(|(of, place)| self.names.interfaces[of].own[*place].name == method).map(|(of, _)| short_name(of).to_string())
+        });
+        match interface {
+            Some(interface) => format!("{func} of {interface}"),
+            None => func,
         }
     }
 
@@ -18580,7 +18659,7 @@ impl<'a> Checker<'a> {
         };
         let builtin = language || !(self.structs.contains_key(name) || self.enums.contains_key(name));
         // A function of the language's own: the language server shows it with its row (choice 2544).
-        if matches!(name, "print" | "printError" | "exit" | "assert" | "same" | "swap" | "panic") {
+        if matches!(name, "print" | "printError" | "exit" | "assert" | "same" | "swap" | "panic" | "notImplemented") {
             self.names.note(name_span, || Meant::Global(name.to_string()));
         }
         match name {
@@ -18688,6 +18767,17 @@ impl<'a> Checker<'a> {
                 if !matches!(ty.strip_borrow(), Ty::Str | Ty::Fmt) {
                     return Err(Diag::error(args[0].span, format!("`panic` needs a string, found `{ty}`")));
                 }
+                Ok(Ty::Never)
+            }
+            // `notImplemented()`: the body of a function that is not written yet (choice 2931).
+            // It stops the program as `panic` does, and says which function it stands in; the
+            // text is made here, where the function is known, and given to what runs the
+            // program as the argument `panic` has.
+            "notImplemented" => {
+                arity(0).map_err(|diag| diag.note("`notImplemented()` says which function is not written by itself").hint("a text of your own goes to `panic`: `panic(\"...\")`"))?;
+                let text = format!("not implemented: {}", self.unwritten_name());
+                self.names.unwritten.borrow_mut().push((span, text.clone()));
+                args.push(Expr { kind: ExprKind::Str(text), span: Span::new(span.end, span.end), ty: Ty::Str, moved: false });
                 Ok(Ty::Never)
             }
             // `T(args)` is short for `T.create(args)`.
@@ -24921,6 +25011,7 @@ fn never_run(leaving: &Stmt, next: Span) -> Diag {
         StmtKind::Continue(_) => "the `continue` before it goes on with the next turn of the loop",
         StmtKind::Expr(Expr { kind: ExprKind::Call { name, callee: Callee::Plain, .. }, .. }) if name == "panic" => "the `panic` before it stops the program",
         StmtKind::Expr(Expr { kind: ExprKind::Call { name, callee: Callee::Plain, .. }, .. }) if name == "exit" => "the `exit` before it ends the program",
+        StmtKind::Expr(Expr { kind: ExprKind::Call { name, callee: Callee::Plain, .. }, .. }) if name == "notImplemented" => "the `notImplemented` before it stops the program",
         StmtKind::If { .. } => "both branches of the `if` before it leave",
         StmtKind::Expr(Expr { kind: ExprKind::Select { .. }, .. }) => "every arm of the `select` before it leaves",
         StmtKind::Expr(_) => "every arm of the `match` before it leaves",
@@ -24934,7 +25025,7 @@ fn never_run(leaving: &Stmt, next: Span) -> Diag {
 /// all leave.
 fn never_returns(expr: &Expr, in_loop: bool) -> bool {
     match &expr.kind {
-        ExprKind::Call { name, callee: Callee::Plain, .. } => name == "panic" || name == "exit",
+        ExprKind::Call { name, callee: Callee::Plain, .. } => name == "panic" || name == "exit" || name == "notImplemented",
         ExprKind::Match { arms, .. } => arms.iter().all(|arm| arm_leaves(arm, in_loop)),
         ExprKind::Select { arms, .. } => arms.iter().all(|arm| select_arm_leaves(arm, in_loop)),
         _ => false,

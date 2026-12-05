@@ -1104,6 +1104,43 @@ fn a_call_of_c_gives_the_output_only_where_it_may_be_waiting() {
     assert!(!c.contains("sg_xq_say(v_") && !c.contains("_given("), "{c}");
 }
 
+/// A program with a `notImplemented()` runs, is tested and is built for debugging, and stops
+/// where it reaches one, saying which function is not written (choices 2931, 2932). A build
+/// for release refuses it, `emit-c --release` too, and names each one with its file and line,
+/// one of a generic function nothing calls among them (choice 2933); nothing is written.
+#[test]
+fn a_release_build_refuses_what_is_not_written() {
+    let dir = work("a_release_build_refuses_what_is_not_written");
+    std::fs::create_dir_all(dir.join("shapes")).unwrap();
+    write(&dir.join("shapes"), "circle.sg", "public interface IShape {\n    double area(read this)\n}\n\npublic struct Circle : IShape {\n    public double radius\n\n    public double area(read this) {\n        notImplemented()\n    }\n}\n");
+    write(&dir, "main.sg", "use shapes\n\nint price(string code) {\n    notImplemented()\n}\n\nT first<T>(read List<T> items) {\n    notImplemented()\n}\n\nvoid main(List<string> args) {\n    print(\"start\")\n    if args.length() > 0 {\n        var circle = Circle { radius = 2.0 }\n        print(circle.area())\n    }\n}\n\ntest \"price\" {\n    assert(price(\"tea\") == 4)\n}\n");
+    let slashes = |text: String| text.replace('\\', "/");
+    let reached = "panic: not implemented: Circle.area of IShape\n  --> shapes/circle.sg:9:9\n 9 |         notImplemented()\n   |         ^^^^^^^^^^^^^^^^\n";
+    assert_eq!(ran(&sg(&dir, &["main.sg"])), (0, "start\n".into(), String::new()));
+    let (code, out, err) = ran(&sg(&dir, &["main.sg", "go"]));
+    assert_eq!((code, out.as_str(), slashes(err).as_str()), (1, "start\n", reached));
+    let (code, out, _) = ran(&sg(&dir, &["test", "main.sg"]));
+    assert_eq!((code, out.as_str()), (1, "FAIL  price\npanic: not implemented: price\n  --> main.sg:4:5\n 4 |     notImplemented()\n   |     ^^^^^^^^^^^^^^^^\n1 of 1 test(s) failed\n"));
+    if !has_compiler() {
+        return;
+    }
+    let refused = "error: a build for release takes no `notImplemented()`, and the program has 3\n  main.sg:4: price\n  main.sg:8: first\n  shapes/circle.sg:9: Circle.area of IShape\n  --> main.sg:4:5\n 4 |     notImplemented()\n   |     ^^^^^^^^^^^^^^^^\n  hint: write what is not written, or build without `--release` until it is\n";
+    for words in [&["build", "--release", "main.sg", "-o", "fast"][..], &["emit-c", "--release", "main.sg"], &["build", "--release", "--test", "main.sg", "-o", "fast"]] {
+        let (code, out, err) = ran(&sg(&dir, words));
+        assert_eq!((code, out.as_str(), slashes(err).as_str()), (1, "", refused), "{words:?}");
+    }
+    assert!(!program(&dir, "fast").exists());
+    // For debugging it is built, and the program stops as the interpreter does.
+    assert_eq!(ran(&sg(&dir, &["build", "main.sg"])), (0, String::new(), String::new()));
+    assert_eq!(ran(&Command::new(program(&dir, "main")).finished()), (0, "start\n".into(), String::new()));
+    let (code, out, err) = ran(&Command::new(program(&dir, "main")).arg("go").finished());
+    assert_eq!((code, out.as_str(), slashes(err).as_str()), (1, "start\n", reached));
+    // With one, the error says so in a word.
+    write(&dir, "one.sg", "int price(string code) {\n    notImplemented()\n}\n\nvoid main() {\n    print(\"start\")\n}\n");
+    let (code, _, err) = ran(&sg(&dir, &["build", "--release", "one.sg"]));
+    assert_eq!((code, err.lines().take(2).collect::<Vec<_>>()), (1, vec!["error: a build for release takes no `notImplemented()`, and the program has one", "  one.sg:2: price"]));
+}
+
 /// Calls nested past the stack, in `main` and in a task: compiled code has a stack of 1 GB
 /// (choice 1821) and says so when it is full, where it ended with a SIGSEGV (choice 1815). The
 /// interpreter's bound follows its own stack of 1 GB (choice 1823), where it was 5,000 calls,

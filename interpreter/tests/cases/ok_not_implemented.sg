@@ -1,0 +1,84 @@
+// `notImplemented()` is the body of what is not written yet (choices 2931, 2932): it gives no
+// value, so it stands where any value is needed, and a program that does not reach it runs.
+interface IShape {
+    double area(read this)
+    void grow(ref this, double by)
+    int corners(this)
+}
+
+interface IOrdered {
+    Self larger(read this, read Self other)
+}
+
+struct Circle : IShape, IOrdered {
+    double radius
+
+    double area(read this) {
+        return 3.0 * this.radius * this.radius
+    }
+
+    void grow(ref this, double by) {
+        notImplemented()
+    }
+
+    Circle larger(read this, read Circle other) {
+        notImplemented()
+    }
+
+    int corners(this) {
+        notImplemented()
+    }
+
+    Circle unit() {
+        notImplemented()
+    }
+}
+
+struct Stack<T> {
+    List<T> items
+
+    T? top(read this) {
+        notImplemented()
+    }
+}
+
+enum Side : IEquatable {
+    Left
+    Right
+
+    Side other(this) {
+        notImplemented()
+    }
+}
+
+T first<T>(read List<T> items) {
+    notImplemented()
+}
+
+Result<int, string> parse(string text) {
+    notImplemented()
+}
+
+int price(string code) {
+    return match code {
+        "tea" => 4
+        "coffee" => 6
+        _ => notImplemented()
+    }
+}
+
+double total(read IShape shape) {
+    return shape.area()
+}
+
+void main() {
+    var circle = Circle { radius = 2.0 }
+    print(total(read circle))
+    print(price("tea") + price("coffee"))
+    int? found = 7
+    print(found ?? notImplemented())
+    print(found is not null ? 1 : notImplemented())
+    var stack = Stack<int> { items = List<int>() }
+    print(stack.items.length())
+    print(Side.Left == Side.Right)
+}

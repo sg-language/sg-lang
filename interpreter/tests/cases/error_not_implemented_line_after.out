@@ -1,0 +1,5 @@
+error: this line is never run: the `notImplemented` before it stops the program
+  --> error_not_implemented_line_after.sg:4:5
+ 4 |     return 4
+   |     ^^^^^^^^
+  hint: take it away, with the lines after it in the block

@@ -113,6 +113,6 @@ WHAT THE COMPILER REFUSES
            hint: take it away, with the lines after it in the block
 
 SEE ALSO
-     sg help assert, sg help exit, sg help try
+     sg help assert, sg help exit, sg help not-implemented, sg help try
 
      https://sg-lang.org/reference/panic.html

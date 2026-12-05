@@ -1,0 +1,5 @@
+4
+panic: not implemented: price
+  --> panic_not_implemented.sg:6:14
+ 6 |         _ => notImplemented()
+   |              ^^^^^^^^^^^^^^^^

@@ -1,0 +1,12 @@
+// A method that no interface asks for says its type alone (choice 2932).
+struct Circle {
+    double radius
+
+    Circle unit() {
+        notImplemented()
+    }
+}
+
+void main() {
+    print(Circle.unit().radius)
+}

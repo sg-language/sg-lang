@@ -4313,7 +4313,7 @@ const ATOMICS_PER_TURN: u64 = 64;
 
 /// The functions `call_expr` makes itself; every other plain call is of a function of the
 /// program.
-const BUILT_IN_CALLS: [&str; 7] = ["print", "printError", "panic", "exit", "assert", "same", "swap"];
+const BUILT_IN_CALLS: [&str; 8] = ["print", "printError", "panic", "notImplemented", "exit", "assert", "same", "swap"];
 
 /// Where each file of the language's own module and of the packages is in the text: the code of
 /// a library, which the program calls (choice 2285).
@@ -9054,7 +9054,8 @@ impl<'a, 'e> Interp<'a, 'e> {
                     _ => Ok(Value::Void),
                 }
             }
-            "panic" => {
+            // `notImplemented()` is a `panic` whose text the checker wrote (choice 2931).
+            "panic" | "notImplemented" => {
                 let text = strip(self.expr(&args[0], frame)?).format();
                 Err(Diag::panic(expr.span, text).as_written().into())
             }

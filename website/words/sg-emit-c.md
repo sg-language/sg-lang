@@ -23,7 +23,8 @@ learn: ../docs/learn/book/14-building.md#the-c-that-sg-writes
 
 `sg emit-c` checks the program as `sg` does and prints, on the standard output, the C that `sg build` would
 compile with the same flags. Nothing is compiled and no file is written: the C goes where the command line
-sends it, `> main.c` or a pipe. A reader that closes early, such as `head`, ends it quietly.
+sends it, `> main.c` or a pipe. With `--release` a program that has a [`notImplemented()`](not-implemented.md)
+is refused, as `sg build --release` refuses it. A reader that closes early, such as `head`, ends it quietly.
 
 The C is plain C11 and the whole program: the runtime of SG first, then the program's types and the functions it
 calls. A function or a method that nothing reaches from `main`, from an `export` function or from a `test` block

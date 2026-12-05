@@ -2,7 +2,7 @@
 name: interface
 kind: keyword
 summary: What a type can do: eight of the language, named after the colon of a type, and those a program declares itself, which are types of values too.
-see: struct, union, enum, where, f<T>, this, unsafe, HashSet
+see: struct, union, enum, where, f<T>, this, notImplemented, unsafe, HashSet
 learn: ../docs/learn/book/05-structs-and-enums.md#built-in-interfaces
 ---
 
@@ -84,7 +84,9 @@ interface yet.
 A struct, a union or an enum has the interface by naming it after its colon, beside any of the language, and by
 writing every method of it: with the same `this`, parameters of the same types lent the same way, the same
 result, and a borrow it gives coming from the same place. The names of the parameters are the type's own. A
-method that is missing, or written another way, is an error that shows the signature to write. A type does not
+method that is missing, or written another way, is an error that shows the signature to write; an editor offers
+to write every missing one, each with the body [`notImplemented()`](not-implemented.md), which stands until the
+method is written. A type does not
 have an interface by having methods of the right names: it has to name it. Only a struct, a union and an enum
 of the program have an interface of the program; a number, a `string` or a `List` cannot be given one.
 
@@ -698,6 +700,10 @@ error: `Square` is `IShape`, so it needs a `grow` method
    |          ^^^^
   hint: `void grow(ref this, double by) { ... }`
 ```
+
+In an editor the error comes with the fix "implement `IShape`", which writes the method with the body
+[`notImplemented()`](not-implemented.md): the program then checks, and stops when it gets to the method that is not
+written yet.
 
 ### A method written another way
 

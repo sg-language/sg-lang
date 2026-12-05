@@ -37,7 +37,10 @@ only borrowed, `_ = ` before a value dropped on purpose, a missing `use` line, a
 syntax and of the checker that name what to write (`count += 1` for `count++`, `&&` for `and`,
 `read names` where a borrow goes, `count != 0` for a number as a condition), and of the code that
 goes in another place (`Point : IEquatable` in the definition, `ref` for the `read` of a parameter
-through which a value is changed). A name that is not known
+through which a value is changed). A type that names an interface of the program and lacks methods
+of it has the quick fix `sg: implement `IShape``, which writes every missing method with the body
+`notImplemented()`; each `notImplemented()` is then shown as a warning, since the program stops
+when it gets there and `sg build --release` refuses it. A name that is not known
 comes with the nearest one as a quick fix that is not the preferred one: `sg: did you mean `total`?`.
 While a declaration is wrong, what is shown of the names comes from the program checked without it.
 When the program

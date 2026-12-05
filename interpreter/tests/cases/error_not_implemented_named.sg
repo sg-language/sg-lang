@@ -1,0 +1,9 @@
+// `notImplemented` is a function of the language: no function of a program is named so (choice
+// 2931).
+void notImplemented() {
+    print("later")
+}
+
+void main() {
+    notImplemented()
+}

@@ -39,6 +39,10 @@ debugger reads: inside the program on Linux, in `name.dSYM` beside it on macOS, 
 and counts nothing. What keeps memory safe is checked in both: an index out of range,
 division by zero, a conflict of borrows, `assert` and `panic`.
 
+A release build takes no [`notImplemented()`](not-implemented.md): a program that has one anywhere is refused,
+with the file and the line of each, while a debug build takes it and stops when the program gets there.
+`sg emit-c --release` refuses it the same way.
+
 The output goes to the current folder, whatever folder the source is in, or to the path `-o` names, a file
 there being written over, unless it is a source: the program's own file, a file of SG or of C, or a header
 `sg build` did not write is never replaced. Nor is anything written through a link: a link at the name of the

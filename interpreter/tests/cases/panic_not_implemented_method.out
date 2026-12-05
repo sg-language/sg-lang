@@ -1,0 +1,5 @@
+circle
+panic: not implemented: Circle.area of IShape
+  --> panic_not_implemented_method.sg:19:9
+ 19 |         notImplemented()
+    |         ^^^^^^^^^^^^^^^^

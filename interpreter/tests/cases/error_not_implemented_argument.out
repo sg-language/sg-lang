@@ -1,0 +1,6 @@
+error: `notImplemented` takes 0 arguments, 1 given
+  `notImplemented()` says which function is not written by itself
+  --> error_not_implemented_argument.sg:3:5
+ 3 |     notImplemented("prices come with the next release")
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  hint: a text of your own goes to `panic`: `panic("...")`

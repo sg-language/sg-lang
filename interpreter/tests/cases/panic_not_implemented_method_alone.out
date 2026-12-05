@@ -1,0 +1,4 @@
+panic: not implemented: Circle.unit
+  --> panic_not_implemented_method_alone.sg:6:9
+ 6 |         notImplemented()
+   |         ^^^^^^^^^^^^^^^^

@@ -620,10 +620,32 @@ pub fn unwinds_in(code: &str) -> bool {
     code.contains("\n#define SG_UNWIND 1\n")
 }
 
+/// A build for release takes no `notImplemented()` (choice 2933): a function that is not
+/// written stops the program where it is reached, and what is released is not left to find
+/// that out. The error is at the first, and names each with its file and line.
+fn unwritten(prog: &Program, sources: &Sources) -> Res<()> {
+    let Some((first, _)) = prog.unwritten.first() else { return Ok(()) };
+    let count = match prog.unwritten.len() {
+        1 => "one".to_string(),
+        count => count.to_string(),
+    };
+    let mut diag = Diag::error(*first, format!("a build for release takes no `notImplemented()`, and the program has {count}"));
+    for (span, text) in &prog.unwritten {
+        let file = sources.file_at(span.start);
+        let before = &sources.text[file.start..span.start.clamp(file.start, file.end)];
+        let line = before.matches('\n').count() + 1;
+        diag = diag.note(format!("{}:{line}: {}", file.path, text.strip_prefix("not implemented: ").unwrap_or(text)));
+    }
+    Err(diag.hint("write what is not written, or build without `--release` until it is"))
+}
+
 /// Writes the program as C. A panic message names the file its line is in. `checked`: a
 /// debug build, where `+`, `-`, `*` and unary `-` panic on overflow; without it, a release
 /// build, where they wrap. `tests`: the program that runs the `test` blocks instead of `main`.
 pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -> Res<String> {
+    if !checked {
+        unwritten(prog, sources)?;
+    }
     // A tuple is a struct of C (see `tuples`).
     crate::tuples::lower(prog);
     // A function nothing calls is not written (see `reach`).
@@ -8779,7 +8801,8 @@ impl<'a> Emitter<'a> {
                 self.post.clear();
             }
             ExprKind::Call { name, args, callee: Callee::Plain, .. } if name == "assert" => self.assert(expr, &args[0], &pad, out)?,
-            ExprKind::Call { name, args, callee: Callee::Plain, .. } if name == "panic" => {
+            // `notImplemented()` is a `panic` whose text the checker wrote (choice 2931).
+            ExprKind::Call { name, args, callee: Callee::Plain, .. } if name == "panic" || name == "notImplemented" => {
                 let (format, values) = self.format(&args[0])?;
                 let loc = self.loc(expr.span);
                 self.flush_pre(&pad, out);
@@ -14422,7 +14445,7 @@ impl<'a> Emitter<'a> {
                     Ok(format!("((void*){a} == (void*){b})"))
                 }
                 // `x ?? panic("...")`: the program stops, so there is no value to shape.
-                Callee::Plain if name == "panic" => {
+                Callee::Plain if name == "panic" || name == "notImplemented" => {
                     let before = (self.pre.len(), self.post.len());
                     let (format, values) = self.format(&args[0])?;
                     let loc = self.loc(expr.span);

@@ -535,6 +535,7 @@ Result	Error	variant	Error(E cause)	What went wrong	https://sg-lang.org/library/
 	printError	method	void printError(x)	The same to the standard error	https://sg-lang.org/library/types#functions-of-the-language
 	assert	method	void assert(bool condition)	Stops the program, or fails the test, when the condition is false, with the condition as its message	https://sg-lang.org/library/types#functions-of-the-language
 	panic	method	never panic(read string message)	Stops the program with the message, for a case the code says cannot happen	https://sg-lang.org/library/types#functions-of-the-language
+	notImplemented	method	never notImplemented()	Stops the program where a function is not written yet, naming it; sg build --release refuses a program that has one	https://sg-lang.org/library/types#functions-of-the-language
 	exit	method	never exit(byte code)	Ends the program with the code, 0 for success; a writer of the function still open there is a compile error	https://sg-lang.org/library/types#functions-of-the-language
 	same	method	bool same(shared T a, shared T b)	Whether two owners point to one value; == compares what they hold	https://sg-lang.org/library/types#functions-of-the-language
 	swap	method	void swap(ref T a, ref T b)	Exchanges the values of two places of one type, with nothing copied	https://sg-lang.org/library/types#functions-of-the-language

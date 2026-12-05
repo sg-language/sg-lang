@@ -90,6 +90,9 @@ impl From<Diag> for Diags {
 pub struct Fix {
     pub span: Span,
     pub text: String,
+    /// What an editor names the edit, when it is more than its hint written out: "implement
+    /// `IShape`". Without one, the editor names it by the hint.
+    pub title: Option<String>,
 }
 
 /// A text as it is shown: the name of a generic struct written with a type parameter,
@@ -126,7 +129,14 @@ impl Diag {
 
     /// The hint as an edit (choice 1371): written after the hint it makes.
     pub fn fix(mut self, span: Span, text: impl Into<String>) -> Diag {
-        self.fix = Some(Box::new(Fix { span, text: shown(text) }));
+        self.fix = Some(Box::new(Fix { span, text: shown(text), title: None }));
+        self
+    }
+
+    /// An edit that does more than the hint says, with the name an editor offers it by (choice
+    /// 2935): the hint shows one method to write, and the edit writes each one that is missing.
+    pub fn fix_named(mut self, title: impl Into<String>, span: Span, text: impl Into<String>) -> Diag {
+        self.fix = Some(Box::new(Fix { span, text: shown(text), title: Some(shown(title)) }));
         self
     }
 
@@ -139,7 +149,7 @@ impl Diag {
 
     /// The hint as an edit that may not be what was meant (choice 2525): written after the hint.
     pub fn guess(mut self, span: Span, text: impl Into<String>) -> Diag {
-        self.guess = Some(Box::new(Fix { span, text: shown(text) }));
+        self.guess = Some(Box::new(Fix { span, text: shown(text), title: None }));
         self
     }
 

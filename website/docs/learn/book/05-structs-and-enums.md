@@ -455,6 +455,11 @@ it: the same `this`, the same parameters and the same result. Leave one out, or 
 error shows the signature to write. A type is an `IShape` only by naming it; methods of the right names are
 not enough.
 
+A method that is not written yet can have `notImplemented()` as its body: the type has its interface, the
+program runs, and it stops with a panic that names the method if it gets there. An editor writes such a body
+for every method a type lacks, in one action. `sg build --release` refuses a program that still has one, so
+nothing unwritten is released.
+
 `describe` is written once for any type that has `IShape`. It is compiled for `Square` and again for `Disc`,
 so `shape.area()` costs what a call of `Square.area` costs.
 

@@ -1799,7 +1799,10 @@ bool shown = Stdin.isTerminal()                  // a person types the input
 ```
 
 `printError` writes like `print`, to the standard error. `exit` ends the program with a code; it takes a `byte`, since
-the system keeps eight bits, and it gives no value, so it can stand where one is needed:
+the system keeps eight bits, and it gives no value, so it can stand where one is needed. `notImplemented()` gives
+none either: it is the body of a function that is not written yet, a panic that names the function when the
+program gets there (`not implemented: Circle.area of IShape`), and an error of `sg build --release`
+([the rule](rules/errors.md#not-implemented)):
 
 ```
 printError($"wc: {cause}")                       // `wc: nope.txt: not found`; what print wrote goes out first

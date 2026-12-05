@@ -145,9 +145,11 @@ AN INTERFACE OF THE PROGRAM
      with the same this, parameters of the same types lent the same way, the
      same result, and a borrow it gives coming from the same place. The names
      of the parameters are the type's own. A method that is missing, or
-     written another way, is an error that shows the signature to write. A
-     type does not have an interface by having methods of the right names: it
-     has to name it. Only a struct, a union and an enum of the program have an
+     written another way, is an error that shows the signature to write; an
+     editor offers to write every missing one, each with the body
+     notImplemented(), which stands until the method is written. A type does
+     not have an interface by having methods of the right names: it has to
+     name it. Only a struct, a union and an enum of the program have an
      interface of the program; a number, a string or a List cannot be given
      one.
 
@@ -733,6 +735,10 @@ WHAT THE COMPILER REFUSES
             |          ^^^^
            hint: `void grow(ref this, double by) { ... }`
 
+     In an editor the error comes with the fix "implement IShape", which
+     writes the method with the body notImplemented(): the program then
+     checks, and stops when it gets to the method that is not written yet.
+
    A method written another way
          interface IShape {
              double area(read this)
@@ -1091,6 +1097,6 @@ WHAT THE COMPILER REFUSES
 
 SEE ALSO
      sg help struct, sg help union, sg help enum, sg help where, sg help
-     type-parameter, sg help this, sg help unsafe
+     type-parameter, sg help this, sg help not-implemented, sg help unsafe
 
      https://sg-lang.org/reference/interface.html
