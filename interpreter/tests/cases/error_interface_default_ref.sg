@@ -1,0 +1,7 @@
+// A `ref` parameter of a method of an interface has no default value, as nowhere (choice 1620).
+interface ISource {
+    int next(ref this, ref int step = 1)
+}
+
+void main() {
+}

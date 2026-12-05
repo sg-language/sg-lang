@@ -1,0 +1,5 @@
+error: `next` takes 0 to 1 argument, 2 given
+  the last 1 have default values
+  --> error_interface_default_call.sg:7:11
+ 7 |     print(source.next(1, 2))
+   |           ^^^^^^^^^^^^^^^^^

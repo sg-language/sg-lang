@@ -1,0 +1,19 @@
+// An async method that awaits itself by name is refused, as before; through an interface it
+// is not, since the frame of that call does not lie inside its own (choice 2940).
+interface IWalk {
+    async int depth(read this, int from)
+}
+
+struct Node : IWalk {
+    IWalk* next
+
+    async int depth(read this, int from) {
+        if from > 3 {
+            return await this.next.depth(from - 1)
+        }
+        return await this.depth(from + 1)
+    }
+}
+
+void main() {
+}

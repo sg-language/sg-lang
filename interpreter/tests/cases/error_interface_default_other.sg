@@ -1,0 +1,16 @@
+// The method of the type gives a parameter another default value (choice 2939).
+interface ISource {
+    int next(ref this, int step = 1, string? label = null)
+}
+
+struct Up : ISource {
+    int at
+
+    int next(ref this, int step = 2, string? label = null) {
+        this.at += step
+        return this.at
+    }
+}
+
+void main() {
+}

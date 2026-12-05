@@ -1,0 +1,96 @@
+// Default values in the methods of an interface (choice 2939): a call through the interface
+// that leaves the last arguments out is given them, as a call on the type is; the type writes
+// the same values. A number, a text, a value of an enum, `null`, an empty list and a struct
+// built of its own default values.
+enum Mode : ICopyable, IEquatable {
+    Fast
+    Careful
+}
+
+struct Options {
+    int width = 4
+    bool wide = false
+}
+
+const int Limit = 3
+
+interface ISource {
+    int next(ref this, int step = 1)
+    string label(read this, read string head = "source", Mode mode = Mode.Careful, int? most = null)
+    nint take(ref this, List<int> more = List<int>(), Options options = Options {}, int limit = Limit * 2)
+}
+
+struct Up : ISource {
+    int at
+
+    int next(ref this, int step = 1) {
+        this.at += step
+        return this.at
+    }
+
+    string label(read this, read string head = "source", Mode mode = Mode.Careful, int? most = null) {
+        var how = mode == Mode.Fast ? "fast" : "careful"
+        return $"{head} at {this.at}, {how}, at most {most ?? -1}".toString()
+    }
+
+    nint take(ref this, List<int> more = List<int>(), Options options = Options {}, int limit = Limit * 2) {
+        for item in read more {
+            this.at += item
+        }
+        this.at += options.width + limit
+        return more.length()
+    }
+}
+
+// The values are those the interface declares, on a type that writes them another way.
+const int Six = 6
+
+struct Down : ISource {
+    int at
+
+    int next(ref this, int step = 2 - 1) {
+        this.at -= step
+        return this.at
+    }
+
+    string label(read this, read string head = "source", Mode mode = Mode.Careful, int? most = null) {
+        return $"{head} down at {this.at}".toString()
+    }
+
+    nint take(ref this, List<int> more = List<int>(), Options options = Options {}, int limit = Six) {
+        this.at -= options.width + limit
+        return more.length()
+    }
+}
+
+int twice<T>(ref T source) where T : ISource {
+    return source.next() + source.next(10)
+}
+
+void all(ref ISource source) {
+    print(source.next())
+    print(source.next(5))
+    print(source.label())
+    print(source.label("mine"))
+    print(source.label("mine", Mode.Fast))
+    print(source.label("mine", Mode.Fast, 9))
+    print(source.take())
+    print(source.take(List<int> { 1, 2 }))
+    print(source.take(List<int> { 1 }, Options { width = 0, wide = true }))
+    print(source.take(List<int>(), Options {}, 0))
+    print(source.next())
+}
+
+void main() {
+    var up = Up { at = 0 }
+    all(ref up)
+    ISource* down = new Down { at = 100 }
+    all(ref down)
+    print(down.next())
+    print(up.label())
+    print(twice(ref up))
+    var sources = List<ISource*> { new Up { at = 7 }, down }
+    for source in ref sources {
+        print(source.next())
+    }
+}

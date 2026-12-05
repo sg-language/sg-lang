@@ -1,0 +1,5 @@
+error: a `ref` parameter has no default value: there would be nothing for the function to change
+  a call that leaves an argument out is given a value, and a `ref` parameter is given a place
+  --> error_interface_default_ref.sg:3:37
+ 3 |     int next(ref this, ref int step = 1)
+   |                                     ^

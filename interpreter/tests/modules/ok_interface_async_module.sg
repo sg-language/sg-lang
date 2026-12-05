@@ -1,0 +1,35 @@
+// An interface of another module with async methods and default values (choices 2936, 2939):
+// a type of the program writes them as the module declares them, with the module's const and
+// struct in the default values, and each side calls the other's through the interface.
+use feeds
+
+struct Doubles : feeds.IFeed {
+    IFeed* inner
+
+    public async Result<int, string> next(ref this, int step = feeds.Step, feeds.Pace pace = feeds.Pace {}) {
+        var found = try await this.inner.next(step, pace)
+        return Ok(found * 2)
+    }
+
+    public read string name(read this) {
+        return "doubles"
+    }
+}
+
+async void run() {
+    var own = feeds.counter()
+    print(await own.next() ?? -1)
+    print(await own.next(5) ?? -1)
+    print(await own.next(1, feeds.Pace { ms = 1, most = 0 }) ?? -1)
+    var doubled = Doubles { inner = feeds.counter() }
+    print(await feeds.drain(ref doubled, 3) ?? -1)
+    print(doubled.name())
+    match await feeds.drain(ref doubled, 100) {
+        Ok(total) => print(total)
+        Error(why) => print(why)
+    }
+}
+
+void main() {
+    run().wait()
+}

@@ -1,0 +1,43 @@
+// A module with an interface whose methods are async and have default values, for the programs
+// beside it (choices 2936, 2939).
+public struct Pace : ICopyable {
+    public int ms = 1
+    public int most = 3
+}
+
+public const int Step = 2
+
+public interface IFeed {
+    async Result<int, string> next(ref this, int step = Step, Pace pace = Pace {})
+    read string name(read this)
+}
+
+// Written once for every feed, of this module and of any other.
+public async Result<int, string> drain(ref IFeed feed, int rounds) {
+    var total = 0
+    for _ in 0..rounds {
+        total += try await feed.next()
+    }
+    return Ok(total)
+}
+
+struct Counter : IFeed {
+    int at
+
+    public async Result<int, string> next(ref this, int step = Step, Pace pace = Pace {}) {
+        await Task.delay(pace.ms)
+        this.at += step
+        if this.at > pace.most * 10 {
+            return Error($"the counter is past {pace.most * 10}".toString())
+        }
+        return Ok(this.at)
+    }
+
+    public read string name(read this) {
+        return "counter"
+    }
+}
+
+public IFeed* counter() {
+    return new Counter { at = 0 }
+}

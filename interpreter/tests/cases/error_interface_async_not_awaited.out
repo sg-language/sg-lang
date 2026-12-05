@@ -1,0 +1,6 @@
+error: `next` is an async method of `ISource`, and a call through an interface is awaited where it is written
+  what runs is found while the program runs, so the call cannot start as a task of its own
+  --> error_interface_async_not_awaited.sg:16:23
+ 16 |     var task = source.next()
+    |                       ^^^^
+  hint: `await source.next()`

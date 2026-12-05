@@ -1,0 +1,205 @@
+// Async methods of an interface (choices 2936 to 2940): a call through a `ref ISource`, a
+// `read ISource` and an `ISource*` is awaited where it is written and runs the method of the
+// type behind the value, one that waits and one that does not; what the method gives is a
+// number, nothing, a text, a struct and a `Result`; a borrow given to it is kept while it waits.
+interface ISource {
+    async int next(ref this)
+    async void skip(ref this, int count)
+    async string describe(read this)
+    async Result<int, string> take(ref this, int most)
+    async nint fill(ref this, ref int[] items)
+    int seen(read this)
+}
+
+struct Reading {
+    int value
+    string from
+}
+
+interface IMeter {
+    async Reading measure(read this)
+}
+
+struct Up : ISource, IMeter {
+    int at
+    int calls
+
+    async int next(ref this) {
+        this.calls += 1
+        this.at += 1
+        return this.at
+    }
+
+    async void skip(ref this, int count) {
+        this.calls += 1
+        this.at += count
+    }
+
+    async string describe(read this) {
+        return $"up at {this.at}".toString()
+    }
+
+    async Result<int, string> take(ref this, int most) {
+        this.calls += 1
+        if most < 0 {
+            return Error("up takes no less than nothing".clone())
+        }
+        this.at += most
+        return Ok(most)
+    }
+
+    async nint fill(ref this, ref int[] items) {
+        this.calls += 1
+        for i in 0..items.length() {
+            this.at += 1
+            items[i] = this.at
+        }
+        return items.length()
+    }
+
+    int seen(read this) {
+        return this.calls
+    }
+
+    async Reading measure(read this) {
+        return Reading { value = this.at, from = "up".clone() }
+    }
+}
+
+// The same methods, each waiting on the way, with values kept across the waits.
+struct Slow : ISource, IMeter {
+    List<int> left
+    int calls
+    int ms
+
+    async int next(ref this) {
+        this.calls += 1
+        await Task.delay(this.ms)
+        var first = this.left.removeLast() ?? -1
+        await Task.delay(this.ms)
+        return first
+    }
+
+    async void skip(ref this, int count) {
+        this.calls += 1
+        for _ in 0..count {
+            await Task.delay(this.ms)
+            _ = this.left.removeLast()
+        }
+    }
+
+    async string describe(read this) {
+        var text = $"slow with {this.left.length()} left".toString()
+        await Task.delay(this.ms)
+        return text
+    }
+
+    async Result<int, string> take(ref this, int most) {
+        this.calls += 1
+        var taken = 0
+        while taken < most {
+            await Task.delay(this.ms)
+            if this.left.removeLast() is null {
+                return Error($"slow ran out after {taken}".toString())
+            }
+            taken += 1
+        }
+        return Ok(taken)
+    }
+
+    async nint fill(ref this, ref int[] items) {
+        this.calls += 1
+        nint filled = 0
+        while filled < items.length() {
+            await Task.delay(this.ms)
+            var item = this.left.removeLast() ?? return filled
+            items[filled] = item
+            filled += 1
+        }
+        return filled
+    }
+
+    int seen(read this) {
+        return this.calls
+    }
+
+    async Reading measure(read this) {
+        await Task.delay(this.ms)
+        return Reading { value = (int)this.left.length(), from = "slow".clone() }
+    }
+}
+
+Slow slow(int count) {
+    var left = List<int>()
+    for i in 0..count {
+        left.add(count - i)
+    }
+    return Slow { left = left, calls = 0, ms = 1 }
+}
+
+// Lent to change: every method, one after the other, in one frame.
+async Result<int, string> all(ref ISource source) {
+    var total = await source.next()
+    await source.skip(2)
+    total += await source.next()
+    print(await source.describe())
+    total += try await source.take(3)
+    var items = int[4]
+    var filled = await source.fill(ref items)
+    print($"filled {filled}: {items}")
+    for item in items[0..filled] {
+        total += item
+    }
+    return Ok(total)
+}
+
+// Lent to read.
+async void told(read ISource source, read IMeter meter) {
+    var text = await source.describe()
+    var reading = await meter.measure()
+    print($"{text}; {reading.value} from {reading.from}; {source.seen()} calls")
+}
+
+// The same call, written once for any type: the method of the type, with no table.
+async int twice<T>(ref T source) where T : ISource {
+    return await source.next() + await source.next()
+}
+
+async void run() {
+    var up = Up { at = 10, calls = 0 }
+    print(await all(ref up) ?? -1)
+    await told(read up, read up)
+    var few = slow(12)
+    print(await all(ref few) ?? -1)
+    await told(read few, read few)
+
+    // An error of the method, through `try`.
+    match await all(ref few) {
+        Ok(total) => print(total)
+        Error(why) => print(why)
+    }
+    var none = Up { at = 0, calls = 0 }
+    match await none.take(-1) {
+        Ok(taken) => print(taken)
+        Error(why) => print(why)
+    }
+
+    // Owned, each of its own type, at one place: the frame of one call, then of the other.
+    var sources = List<ISource*> { new Up { at = 100, calls = 0 }, new slow(3), new Up { at = 200, calls = 0 } }
+    var total = 0
+    for _ in 0..2 {
+        for source in ref sources {
+            total += await source.next()
+        }
+    }
+    print(total)
+    ISource* owned = new slow(5)
+    print(await owned.take(2) ?? -1)
+    print(await owned.describe())
+    print(await twice(ref up) + await twice(ref few))
+    print($"{up.seen()} and {few.seen()} and {owned.seen()}")
+}
+
+void main() {
+    run().wait()
+}

@@ -1,0 +1,7 @@
+// And so is one kept as it is written: `null` for a parameter that cannot be missing.
+interface ISource {
+    int next(ref this, List<int> more = null)
+}
+
+void main() {
+}

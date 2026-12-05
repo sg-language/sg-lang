@@ -1,0 +1,27 @@
+1
+6
+source at 6, careful, at most -1
+mine at 6, careful, at most -1
+mine at 6, fast, at most -1
+mine at 6, fast, at most 9
+0
+2
+1
+0
+41
+99
+94
+source down at 94
+mine down at 94
+mine down at 94
+mine down at 94
+0
+2
+1
+0
+63
+62
+source at 41, careful, at most -1
+94
+8
+61

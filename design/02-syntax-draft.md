@@ -449,6 +449,27 @@ The row ["Waiting on several channels"](rules/concurrency.md#waiting-on-several-
 > of the type behind it. An interface is over interfaces of the language as well
 > (`interface IShape : IFormattable`), and the type that names it has them with nothing more written. The
 > row ["An interface as a type"](rules/types.md#an-interface-as-a-type) has the rules.
+>
+> **6 December 2026 (choices 2936 to 2941).** An interface declares async methods, and default values for
+> the last parameters of its methods:
+>
+> ```
+> interface ISource {
+>     async int next(ref this, int step = 1)   // async: it lends this
+> }
+>
+> async int sum(ref ISource source, int count) {
+>     var total = 0
+>     for _ in 0..count {
+>         total += await source.next()         // awaited where it is written; step is 1
+>     }
+>     return total
+> }
+> ```
+>
+> The type that names the interface writes the method `async`, with the same default values. The row
+> ["Async methods of an interface, and default values"](rules/types.md#async-methods-of-an-interface) has
+> the rules.
 
 Generic code is compiled separately for each type (monomorphization): as fast as C, at the cost of a larger binary.
 

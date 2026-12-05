@@ -534,8 +534,10 @@ An interface holds signatures and nothing else: no fields, no bodies, no functio
 starts with `I` and a capital letter, as every interface's does. It can be over others,
 `interface ISolid : IShape`, and a type that names `ISolid` then writes the methods of both; over one of the
 language too, `interface IShape : IFormattable`, and the type that names it is `IFormattable` by that.
-`Self` in a signature stands for the type that has the interface. The reference page of `interface` has every form and
-every error.
+`Self` in a signature stands for the type that has the interface. A method of an interface can be `async`
+([chapter 10](10-concurrency.md#async-functions)), and its call through the interface is awaited where it is
+written; its last parameters can have default values, which the type writes the same. The reference page of
+`interface` has every form and every error.
 
 ## Tuples
 

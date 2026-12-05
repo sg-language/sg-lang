@@ -942,7 +942,9 @@ pub enum Callee {
     /// runs is the method of the type the value has, found while the program runs. `types`:
     /// the structs, unions and enums of the program that have the interface, by full name,
     /// written once every body is checked: the call may run the method of any of them.
-    Interface { interface: String, slot: usize, this: This, types: Vec<String> },
+    /// `is_async`: the interface declares the method `async`, so the call is awaited where it
+    /// is written (choice 2938).
+    Interface { interface: String, slot: usize, this: This, is_async: bool, types: Vec<String> },
     /// A call through a function value kept in a variable: `test(order)`.
     Value,
     /// A call through a function value kept in a field: `this.test(order)`; the field's position.

@@ -1,0 +1,7 @@
+// A default value of a method of an interface is checked where it is written (choice 2939).
+interface ISource {
+    int next(ref this, int step = "one")
+}
+
+void main() {
+}

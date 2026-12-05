@@ -1318,6 +1318,11 @@ public interface ISolid : IShape, shapes.INamed {
 
 interface IMarked {}
 
+interface IAsyncReader {
+    async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None)
+    async void skipAsync(ref this, int count = 1)
+}
+
 struct Circle : shapes.IShape {
     double radius
 }
@@ -1381,6 +1386,41 @@ double total<T>(read List<T> all) where T : shapes.IShape, IFormattable {
   (interface_declaration
     (type_identifier)
     (signature_list))
+  (interface_declaration
+    (type_identifier)
+    (signature_list
+      (function_signature
+        (generic_type
+          (type_identifier)
+          (type_arguments
+            (primitive_type)
+            (type_identifier)))
+        (identifier)
+        (parameter_list
+          (self_parameter
+            (this))
+          (parameter
+            (reference_type
+              (slice_type
+                (primitive_type)))
+            (identifier))
+          (parameter
+            (reference_type
+              (type_identifier))
+            (identifier)
+            (member_expression
+              (identifier)
+              (field_identifier)))))
+      (function_signature
+        (primitive_type)
+        (identifier)
+        (parameter_list
+          (self_parameter
+            (this))
+          (parameter
+            (primitive_type)
+            (identifier)
+            (integer_literal))))))
   (struct_declaration
     (type_identifier)
     (interface_list

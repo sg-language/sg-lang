@@ -16,6 +16,7 @@ library: ../docs/library/tasks.md#taskr
 | `async void main()` | a program whose `main` may await |
 | `async T name(read this, ...)` | an async method that lends `this`: it is awaited where it is called |
 | `async T name(this, ...)` | an async method that takes `this`: a call may start it as a task |
+| `interface IName { async T name(ref this) }` | an async method of an interface: awaited where it is called through the interface |
 | `var t = f(x)` | starts `f` as a task, which runs until it first waits |
 | `await f(x)` | runs `f` as part of this task, and gives what it returns |
 | `f(x).wait()` | waits for it from code that is not async |
@@ -36,6 +37,9 @@ borrow goes to it, and a `shared` value goes as one more owner. `await f(read xs
 on, so it may borrow. Every task is waited for, on every path, with `await` or with `wait`.
 
 An async function is not a value: it is called by its name, not kept in a variable or given to `Task.run`.
+
+An [interface](interface.md) of the program declares async methods too. A call through the interface is
+awaited where it is written, and an async method may await itself that way.
 
 ## Examples
 

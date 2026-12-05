@@ -1,0 +1,60 @@
+// A panic in a task of a `TaskGroup` unwinds async methods called through an interface, one
+// inside another (choices 2619, 2940): each frame drops what it holds on the way, the frames
+// are given back with the task, and the group goes on. The times are far apart (the calls
+// of the first task end at 50 and 100 ms, of the second at 500 and 1000, of the third at
+// 1400 and 2800), so that compiled code, on a real clock and under the sanitizers, prints
+// the same lines; they are written to the standard error, with the messages, to keep
+// their order.
+interface IWork : ISendable {
+    async int work(ref this, int at)
+}
+
+struct Noisy : IDisposable {
+    string label
+
+    void dispose(ref this) {
+        printError($"dispose {this.label}")
+    }
+}
+
+struct Reads : IWork {
+    string label
+    List<int> numbers
+    int ms
+
+    async int work(ref this, int at) {
+        var held = Noisy { label = $"{this.label}, in the method".toString() }
+        await Task.delay(this.ms)
+        return this.numbers[at] + (int)held.label.length()
+    }
+}
+
+struct Wraps : IWork {
+    IWork* inner
+    string label
+
+    async int work(ref this, int at) {
+        var held = Noisy { label = $"{this.label}, in the wrapper".toString() }
+        var found = await this.inner.work(at)
+        await Task.delay(1)
+        return found + (int)held.label.length()
+    }
+}
+
+IWork* made(string label, int ms) {
+    return new Wraps { inner = new Wraps { inner = new Reads { label = label.clone(), numbers = List<int> { 1, 2, 3 }, ms = ms }, label = $"{label}, inside".toString() }, label = label }
+}
+
+async void reads(IWork* given, string label, int at) {
+    var held = Noisy { label = $"{label}, in the task".toString() }
+    printError($"{label} read {await given.work(0)} and then {await given.work(at)}")
+}
+
+async void main() {
+    var group = TaskGroup()
+    group.add(reads(made("first".clone(), 50), "first".clone(), 1))
+    group.add(reads(made("second".clone(), 500), "second".clone(), 7))
+    group.add(reads(made("third".clone(), 1400), "third".clone(), 2))
+    await group.whenAll()
+    printError("the group ended")
+}

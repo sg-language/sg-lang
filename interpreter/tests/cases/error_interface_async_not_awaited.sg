@@ -1,0 +1,21 @@
+// An async method called through an interface is awaited where it is written (choice 2938).
+interface ISource {
+    async int next(ref this)
+}
+
+struct Up : ISource {
+    int at
+
+    async int next(ref this) {
+        this.at += 1
+        return this.at
+    }
+}
+
+async void run(ref ISource source) {
+    var task = source.next()
+    print(await task)
+}
+
+void main() {
+}

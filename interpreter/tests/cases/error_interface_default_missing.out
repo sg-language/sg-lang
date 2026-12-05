@@ -1,0 +1,10 @@
+error: `step` has no default value, and the `next` that `ISource` declares gives it one
+  a call that leaves the argument out means one thing, on the type and through the interface
+  --> error_interface_default_missing.sg:9:28
+ 9 |     int next(ref this, int step) {
+   |                            ^^^^
+  `ISource` declares it here:
+  --> error_interface_default_missing.sg:3:28
+ 3 |     int next(ref this, int step = 1)
+   |                            ^^^^
+  hint: `step = 1`

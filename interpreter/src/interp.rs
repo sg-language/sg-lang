@@ -7624,6 +7624,11 @@ impl<'a, 'e> Interp<'a, 'e> {
                 return self.method_call(inner, recv, Some(owner), name, *this, *whole, args, frame, true);
             }
         }
+        // And so does an async method called through an interface (choice 2938): the method of
+        // the type behind the value, found by its name.
+        if let ExprKind::Method { recv, name, args, callee: Callee::Interface { this, is_async: true, .. }, .. } = &inner.kind {
+            return self.method_call(inner, recv, None, name, *this, false, args, frame, true);
+        }
         if let ExprKind::Call { args, callee: Callee::Static { owner, name }, .. } = &inner.kind {
             let func = self.methods[owner.as_str()][name.as_str()];
             if func.is_async {

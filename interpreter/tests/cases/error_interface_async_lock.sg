@@ -1,0 +1,14 @@
+// A `lock` block does not wait, and an async method of an interface is awaited (choice 2938).
+interface ISource {
+    async int next(ref this)
+}
+
+async int run(read shared locked int total, ref ISource source) {
+    lock total as held {
+        held += await source.next()
+    }
+    return 0
+}
+
+void main() {
+}

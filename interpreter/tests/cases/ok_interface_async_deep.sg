@@ -1,0 +1,158 @@
+// Async methods through an interface, one inside another (choice 2940): a method that wraps
+// another value of the interface awaits it through the interface in turn, a chain owned
+// through the interface is gone down three thousand calls deep and back, the type behind a
+// value changes at one place between a small frame, a large one and one aligned beyond what
+// the heap gives, and several tasks do it at once, each on frames of its own.
+interface ICount {
+    async long count(read this, int step = 1, read CancellationToken token = CancellationToken.None)
+}
+
+struct One : ICount {
+    long weight
+
+    async long count(read this, int step = 1, read CancellationToken token = CancellationToken.None) {
+        return this.weight * (long)step
+    }
+}
+
+// Waits before and after the call it wraps, with what it found kept across the waits.
+struct Twice : ICount {
+    ICount* inner
+
+    async long count(read this, int step = 1, read CancellationToken token = CancellationToken.None) {
+        var first = await this.inner.count(step, read token)
+        if await Task.delay(1, read token) is Error(_) {
+            return -1
+        }
+        var second = await this.inner.count(step)
+        return first + second
+    }
+}
+
+// A chain: each link awaits the rest through the interface, so a call is as deep as the chain.
+struct Link : ICount {
+    ICount* rest
+    long weight
+
+    async long count(read this, int step = 1, read CancellationToken token = CancellationToken.None) {
+        return this.weight * (long)step + await this.rest.count(step, read token)
+    }
+}
+
+// A large frame: 512 numbers kept across a wait.
+struct Wide : ICount {
+    long seed
+
+    async long count(read this, int step = 1, read CancellationToken token = CancellationToken.None) {
+        var numbers = long[512]
+        for i in 0..numbers.length() {
+            numbers[i] = this.seed + (long)i
+        }
+        _ = await Task.delay(1, read token)
+        long total = 0
+        for number in numbers {
+            total += number * (long)step
+        }
+        return total
+    }
+}
+
+// A frame aligned to 64 bytes: a vector of eight numbers kept across a wait.
+struct Lanes : ICount {
+    long seed
+
+    async long count(read this, int step = 1, read CancellationToken token = CancellationToken.None) {
+        var lanes = (vector long[8])long[8] { this.seed, 1, 2, 3, 4, 5, 6, 7 }
+        _ = await Task.delay(1, read token)
+        var items = (long[8])lanes
+        long total = 0
+        for item in items {
+            total += 2 * item * (long)step
+        }
+        return total
+    }
+}
+
+// Awaited in place inside a method that was called through an interface, and awaiting through
+// one itself.
+async long sum(read List<ICount*> parts, int step) {
+    long total = 0
+    for part in read parts {
+        total += await part.count(step)
+    }
+    return total
+}
+
+struct Many : ICount {
+    List<ICount*> parts
+
+    async long count(read this, int step = 1, read CancellationToken token = CancellationToken.None) {
+        return await sum(read this.parts, step) + await sum(read this.parts, step + 1)
+    }
+}
+
+ICount* chain(int links) {
+    ICount* made = new One { weight = 1 }
+    for i in 0..links {
+        made = new Link { rest = made, weight = (long)(i % 3) }
+    }
+    return made
+}
+
+async long walk(int links, int rounds) {
+    var made = chain(links)
+    long total = 0
+    for round in 0..rounds {
+        total += await made.count(round + 1)
+        await Task.delay(1)
+    }
+    return total
+}
+
+async void run() {
+    // A wrapper of a wrapper of a wrapper: eight calls of the innermost.
+    ICount* wrapped = new Twice { inner = new Twice { inner = new Twice { inner = new One { weight = 5 } } } }
+    print(await wrapped.count())
+    print(await wrapped.count(3))
+
+    // Cancelled on the way: the token goes through every call.
+    var source = CancellationSource()
+    source.cancel()
+    print(await wrapped.count(1, read source.token()))
+
+    // Deep, and again: the frames of the first walk are used by the second.
+    var deep = chain(3000)
+    print(await deep.count())
+    print(await deep.count(2))
+
+    // One place, a frame of another size at each call.
+    var mixed = List<ICount*> { new One { weight = 1 }, new Wide { seed = 10 }, new One { weight = 2 }, new Lanes { seed = 100 }, new Wide { seed = 20 }, wrapped, new Lanes { seed = 200 }, new One { weight = 3 } }
+    long total = 0
+    for round in 0..3 {
+        for part in read mixed {
+            total += await part.count(round + 1)
+        }
+    }
+    print(total)
+
+    // In place inside a call through the interface.
+    ICount* many = new Many { parts = mixed }
+    print(await many.count(2))
+    ICount* nested = new Many { parts = List<ICount*> { many, chain(10), new Twice { inner = chain(7) } } }
+    print(await nested.count())
+
+    // Several tasks at once, each going down chains of its own.
+    var tasks = List<Task<long>>()
+    for i in 0..8 {
+        tasks.add(walk(100 + i * 50, 4))
+    }
+    long all = 0
+    for found in await Task.whenAll(tasks) {
+        all += found
+    }
+    print(all)
+}
+
+void main() {
+    run().wait()
+}

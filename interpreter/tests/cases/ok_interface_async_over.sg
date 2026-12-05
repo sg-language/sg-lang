@@ -1,0 +1,154 @@
+// Async methods and the interfaces over interfaces (choices 2908, 2936): an interface over two
+// with async methods has them all, a value of it goes where one of those under it is asked
+// for, and a union, an enum and a generic struct write async methods for an interface as a
+// struct does. The sync and the async side of one contract are two interfaces.
+interface IReads {
+    Result<int, string> readOne(ref this)
+}
+
+interface IAsyncReads {
+    async Result<int, string> readOneAsync(ref this, read CancellationToken token = CancellationToken.None)
+}
+
+interface IAsyncWrites {
+    async Result<void, string> writeOneAsync(ref this, int value, read CancellationToken token = CancellationToken.None)
+    async Result<void, string> flushAsync(ref this)
+}
+
+interface IAsyncBoth : IAsyncReads, IAsyncWrites {
+    async nint heldAsync(read this)
+}
+
+// Both sides of the reading, and the writing.
+struct Queue : IReads, IAsyncBoth {
+    List<int> items
+    nint taken
+
+    Result<int, string> readOne(ref this) {
+        if this.taken == this.items.length() {
+            return Error("the queue is empty".clone())
+        }
+        this.taken += 1
+        return Ok(this.items[this.taken - 1])
+    }
+
+    async Result<int, string> readOneAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        if await Task.delay(1, read token) is Error(_) {
+            return Error("cancelled".clone())
+        }
+        return this.readOne()
+    }
+
+    async Result<void, string> writeOneAsync(ref this, int value, read CancellationToken token = CancellationToken.None) {
+        if await Task.delay(1, read token) is Error(_) {
+            return Error("cancelled".clone())
+        }
+        this.items.add(value)
+        return Ok()
+    }
+
+    async Result<void, string> flushAsync(ref this) {
+        return Ok()
+    }
+
+    async nint heldAsync(read this) {
+        return this.items.length() - this.taken
+    }
+}
+
+union Feed : IAsyncReads {
+    Empty
+    Steady(int value)
+
+    async Result<int, string> readOneAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        match this {
+            Empty => {
+                return Error("an empty feed".clone())
+            }
+            Steady(value) => {
+                await Task.delay(1)
+                return Ok(value)
+            }
+        }
+    }
+}
+
+enum Fixed : IAsyncReads, ICopyable, IEquatable {
+    Low
+    High
+
+    async Result<int, string> readOneAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok(this == Fixed.Low ? 1 : 1000)
+    }
+}
+
+struct Kept<T> : IAsyncReads where T : ICopyable {
+    T held
+    int reads
+
+    async Result<int, string> readOneAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        this.reads += 1
+        return Ok(this.reads)
+    }
+}
+
+async Result<int, string> drain(ref IAsyncReads source, int most) {
+    var total = 0
+    for _ in 0..most {
+        total += try await source.readOneAsync()
+    }
+    return Ok(total)
+}
+
+async Result<void, string> put(ref IAsyncWrites target, read int[] values, read CancellationToken token) {
+    for value in values {
+        try await target.writeOneAsync(value, read token)
+    }
+    return await target.flushAsync()
+}
+
+// Written through the interface over both, and each half given where it is asked for.
+async Result<int, string> through(ref IAsyncBoth both) {
+    var values = int[3] { 10, 20, 30 }
+    try await put(ref both, read values, read CancellationToken.None)
+    print(await both.heldAsync())
+    try await both.writeOneAsync(40)
+    var first = try await both.readOneAsync()
+    return Ok(first + (try await drain(ref both, 2)))
+}
+
+void show(Result<int, string> result) {
+    match result {
+        Ok(value) => print(value)
+        Error(why) => print(why)
+    }
+}
+
+async void run() {
+    var queue = Queue { items = List<int>(), taken = 0 }
+    show(await through(ref queue))
+    print(await queue.heldAsync())
+    show(queue.readOne())
+    show(await drain(ref queue, 1))
+
+    // Cancelled before the work: the token goes with the call.
+    var source = CancellationSource()
+    source.cancel()
+    IAsyncBoth* owned = new Queue { items = List<int> { 1 }, taken = 0 }
+    var five = int[1] { 5 }
+    match await put(ref owned, read five, read source.token()) {
+        Ok => print("written")
+        Error(why) => print(why)
+    }
+    show(await owned.readOneAsync(read source.token()))
+    show(await owned.readOneAsync())
+
+    var sources = List<IAsyncReads*> { new Feed.Steady(7), new Fixed.High, new Kept<bool> { held = true, reads = 0 }, new Kept<long> { held = 5, reads = 10 }, new Feed.Empty, owned }
+    for one in ref sources {
+        show(await drain(ref one, 2))
+    }
+}
+
+void main() {
+    run().wait()
+}

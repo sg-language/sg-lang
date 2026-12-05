@@ -1,0 +1,8 @@
+14
+22
+27
+panic: index 9 is out of range: the length is 9
+  --> panic_interface_async.sg:15:16
+ 15 |         return this.seen[this.at]
+    |                ^^^^^^^^^^^^^^^^^^
+  hint: `.get(i)` reads with `null` instead; before a write, compare the index with `.length()`
