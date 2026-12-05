@@ -1,0 +1,30 @@
+// A method written for an interface says the type and the interface (choice 2932), here through
+// a value of the interface, which runs the method of the type behind it.
+interface INamed {
+    read string name(read this)
+}
+
+interface IShape : INamed {
+    double area(read this)
+}
+
+struct Circle : IShape {
+    double radius
+
+    read string name(read this) {
+        return "circle"
+    }
+
+    double area(read this) {
+        notImplemented()
+    }
+}
+
+void show(read IShape shape) {
+    print(shape.name())
+    print(shape.area())
+}
+
+void main() {
+    show(read Circle { radius = 2.0 })
+}

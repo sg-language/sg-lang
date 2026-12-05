@@ -1,0 +1,8 @@
+// `notImplemented()` takes nothing: it says itself which function is not written (choice 2931).
+int price(string code) {
+    notImplemented("prices come with the next release")
+}
+
+void main() {
+    print(price("tea"))
+}

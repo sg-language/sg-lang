@@ -93,6 +93,11 @@ pub struct Program {
     /// full names of the interface and of the types, a generic one once for each list of types
     /// it is written with. Written by the checker once every body is checked.
     pub implementors: std::collections::HashMap<String, Vec<String>>,
+    /// Each `notImplemented()` of the program, in the order they are written: where, and what
+    /// it says when the program reaches it (`not implemented: Circle.area of IShape`). Written
+    /// by the checker once every body is checked; a build for release refuses a program that
+    /// has one (choice 2933).
+    pub unwritten: Vec<(Span, String)>,
     /// The folders `-L` names, where the libraries the `extern` blocks name are looked for
     /// first: absolute, in the order they were given.
     pub lib_dirs: Vec<std::path::PathBuf>,

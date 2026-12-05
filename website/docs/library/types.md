@@ -152,6 +152,7 @@ A value or an error, as a function that can fail gives it.
 | `void printError(x)` | The same to the standard error |
 | `void assert(bool condition)` | Stops the program, or fails the test, when the condition is false, with the condition as its message |
 | `never panic(read string message)` | Stops the program with the message, for a case the code says cannot happen |
+| `never notImplemented()` | Stops the program where a function is not written yet, naming it; `sg build --release` refuses a program that has one |
 | `never exit(byte code)` | Ends the program with the code, 0 for success; a writer of the function still open there is a compile error |
 | `bool same(shared T a, shared T b)` | Whether two owners point to one value; `==` compares what they hold |
 | `void swap(ref T a, ref T b)` | Exchanges the values of two places of one type, with nothing copied |

@@ -909,6 +909,16 @@ fn publish(state: &Arc<Mutex<State>>, out: &Out, open: &Opened, analyses: Vec<An
             found.entry(uri_of(path)).or_default().push((naming_warning(&lines, text, &name), Vec::new()));
         }
     }
+    // Each `notImplemented()` an open file writes is a warning (choice 2934): the program runs,
+    // and a build for release refuses it. Found in the text, so it is shown while the program
+    // has mistakes too, which it has while its methods are being written.
+    for (path, text) in open.texts.iter().filter(|(path, _)| !is_settings(path) && !in_cache(path, &open.cache)) {
+        let Ok(calls) = std::panic::catch_unwind(|| unwritten(text)) else { continue };
+        let lines = Lines::of(text);
+        for call in calls {
+            found.entry(uri_of(path)).or_default().push((unwritten_warning(&lines, text, call), Vec::new()));
+        }
+    }
     let mut state = lock(state);
     // The newest check of each program with a file open is kept, whatever is shown of it.
     state.latest.retain(|root, _| analyses.iter().any(|analysis| analysis.root == *root));
@@ -955,6 +965,30 @@ fn publish(state: &Arc<Mutex<State>>, out: &Out, open: &Opened, analyses: Vec<An
         let id = Json::str(format!("sg-{}", state.sent));
         send(out, &Json::obj(vec![("jsonrpc", Json::str("2.0")), ("id", id), ("method", Json::str("workspace/codeLens/refresh"))]));
     }
+}
+
+/// Where a text calls `notImplemented()`: the name and its brackets. `notImplemented` is a
+/// function of the language, which no function of a program is named after; a method may be,
+/// so the name after a `.` is not the call, and neither is the name of a method where it is
+/// written, which a `{` or its parameters follow.
+fn unwritten(text: &str) -> Vec<Span> {
+    use crate::lexer::Tok;
+    let (tokens, _) = crate::lexer::lex_all(text, Span::new(0, text.len()), None);
+    let is = |at: usize, wanted: &Tok| tokens.get(at).is_some_and(|token| token.tok == *wanted);
+    let mut found = Vec::new();
+    for (at, token) in tokens.iter().enumerate() {
+        let named = matches!(&token.tok, Tok::Ident(name) if name == "notImplemented");
+        if named && is(at + 1, &Tok::LParen) && is(at + 2, &Tok::RParen) && !is(at + 3, &Tok::LBrace) && !(at > 0 && is(at - 1, &Tok::Dot)) {
+            found.push(Span::new(token.span.start, tokens[at + 2].span.end));
+        }
+    }
+    found
+}
+
+/// A `notImplemented()`, shown as a warning.
+fn unwritten_warning(lines: &Lines, text: &str, call: Span) -> Json {
+    let message = "this is not written yet: the program stops with a panic when it gets here, and `sg build --release` refuses it";
+    Json::obj(vec![("range", range_json(lines.range(text, call))), ("severity", Json::num(2)), ("source", Json::str("sg")), ("message", Json::str(message))])
 }
 
 /// A name against the naming rule, shown as a warning.
@@ -1050,6 +1084,7 @@ fn diagnostic_of(diag: &Diag, places: &Places) -> (String, Json, Vec<Fixable>) {
         let ((edit_uri, edit_range), None) = places.of(fix.span) else { return None };
         let edit = Json::obj(vec![("range", range_json(edit_range)), ("newText", Json::str(fix.text.clone()))]);
         let title = match (&diag.hint, preferred) {
+            _ if fix.title.is_some() => format!("sg: {}", fix.title.as_deref().unwrap_or_default()),
             (_, false) => format!("sg: did you mean `{}`?", fix.text),
             (Some(hint), true) => format!("sg: {}", crate::diag::worded(hint)),
             (None, true) => "sg: apply the fix".to_string(),

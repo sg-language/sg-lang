@@ -1,0 +1,20 @@
+// A method of a generic struct says the struct with the types it is written with here (choice
+// 2932): what ran is the copy for those types.
+struct Stack<T> {
+    List<T> items
+
+    void push(ref this, T item) {
+        this.items.add(item)
+    }
+
+    T? top(read this) {
+        notImplemented()
+    }
+}
+
+void main() {
+    var stack = Stack<int> { items = List<int>() }
+    stack.push(3)
+    print(stack.items.length())
+    print(stack.top() ?? 0)
+}

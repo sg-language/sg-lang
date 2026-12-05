@@ -666,6 +666,79 @@ fn shows_the_mistake_of_each_body_and_fixes_each() {
     assert_eq!(client.finish(), 0);
 }
 
+/// A type that lacks methods of an interface it names: the editor offers one action, "implement
+/// `IShape`", that writes each of them with `notImplemented()` as its body (choice 2935), also
+/// those of the interfaces `IShape` is over. The program then checks, and each `notImplemented()`
+/// is shown as a warning (choice 2934).
+#[test]
+fn writes_the_methods_an_interface_asks_for() {
+    let interfaces = "interface INamed {\n    read string name(read this)\n}\n\npublic interface IShape : INamed {\n    double area(read this)\n    void grow(ref this, double by)\n    Self larger(read this, read Self other)\n}\n\n";
+    let main = "void main() {\n}\n";
+    // A body that holds a field and a method, one that holds nothing, one written on a line, an
+    // enum, and a generic struct written with tabs.
+    let bodies = [
+        ("held", "struct Circle : IShape {\n    double radius\n\n    public double area(read this) {\n        return this.radius\n    }\n}\n\n", "struct Circle : IShape {\n    double radius\n\n    public double area(read this) {\n        return this.radius\n    }\n\n    public void grow(ref this, double by) {\n        notImplemented()\n    }\n\n    public Circle larger(read this, read Circle other) {\n        notImplemented()\n    }\n\n    read string name(read this) {\n        notImplemented()\n    }\n}\n\n", 3),
+        ("empty", "struct Dot : IShape {\n}\n\n", "struct Dot : IShape {\n    public double area(read this) {\n        notImplemented()\n    }\n\n    public void grow(ref this, double by) {\n        notImplemented()\n    }\n\n    public Dot larger(read this, read Dot other) {\n        notImplemented()\n    }\n\n    read string name(read this) {\n        notImplemented()\n    }\n}\n\n", 4),
+        ("line", "struct Side : IShape { int at }\n\n", "struct Side : IShape { int at\n\n    public double area(read this) {\n        notImplemented()\n    }\n\n    public void grow(ref this, double by) {\n        notImplemented()\n    }\n\n    public Side larger(read this, read Side other) {\n        notImplemented()\n    }\n\n    read string name(read this) {\n        notImplemented()\n    }\n}\n\n", 4),
+        ("enum", "enum Suit : IShape {\n    Hearts\n    Spades\n}\n\n", "enum Suit : IShape {\n    Hearts\n    Spades\n\n    public double area(read this) {\n        notImplemented()\n    }\n\n    public void grow(ref this, double by) {\n        notImplemented()\n    }\n\n    public Suit larger(read this, read Suit other) {\n        notImplemented()\n    }\n\n    read string name(read this) {\n        notImplemented()\n    }\n}\n\n", 4),
+        ("tabs", "struct Pair<T> : IShape {\n\tT first\n}\n\n", "struct Pair<T> : IShape {\n\tT first\n\n\tpublic double area(read this) {\n\t\tnotImplemented()\n\t}\n\n\tpublic void grow(ref this, double by) {\n\t\tnotImplemented()\n\t}\n\n\tpublic Pair<T> larger(read this, read Pair<T> other) {\n\t\tnotImplemented()\n\t}\n\n\tread string name(read this) {\n\t\tnotImplemented()\n\t}\n}\n\n", 4),
+    ];
+    let mut client = Client::start();
+    for (name, body, written, unwritten) in bodies {
+        let dir = folder(&format!("implement_{name}"));
+        let path = dir.join("prog.sg");
+        let uri = sg::lsp::path_to_uri(&path);
+        let text = format!("{interfaces}{body}{main}");
+        client.open(&uri, &text);
+        let found = client.diagnostics(&uri);
+        assert_eq!(found.len(), 1, "{name}: {found:?}");
+        assert_eq!(found[0].get("severity").as_u64(), Some(1), "{name}");
+        let params = Json::obj(vec![
+            ("textDocument", Json::obj(vec![("uri", Json::str(uri.clone()))])),
+            ("range", found[0].get("range").clone()),
+            ("context", Json::obj(vec![("diagnostics", Json::Arr(vec![found[0].clone()]))])),
+        ]);
+        let reply = client.request("textDocument/codeAction", params);
+        let actions = reply.get("result").as_array().to_vec();
+        assert_eq!(actions.len(), 1, "{name}: {actions:?}");
+        assert_eq!(actions[0].get("title").as_str(), Some("sg: implement `IShape`"), "{name}");
+        assert_eq!(actions[0].get("isPreferred"), &Json::Bool(true), "{name}");
+        let (edit, edited) = client.fix(&uri, &found[0]);
+        assert_eq!(edited, uri);
+        let fixed = apply(&text, &edit);
+        assert_eq!(fixed, format!("{interfaces}{written}{main}"), "{name}");
+        std::fs::write(&path, &fixed).unwrap();
+        assert_eq!(checks(&path), Ok(()), "{name}: the program with its methods\n{fixed}");
+        // What is not written is a warning on each call, from its name to its `)`.
+        let found = client.diagnostics_after(&uri, &fixed);
+        assert_eq!(found.len(), unwritten, "{name}: {found:?}");
+        for each in &found {
+            assert_eq!((each.get("severity").as_u64(), each.get("source").as_str()), (Some(2), Some("sg")), "{name}: {each:?}");
+            assert_eq!(each.get("message").as_str(), Some("this is not written yet: the program stops with a panic when it gets here, and `sg build --release` refuses it"), "{name}");
+            let range = each.get("range");
+            assert_eq!(range.get("end").get("character").as_u64().unwrap() - range.get("start").get("character").as_u64().unwrap(), "notImplemented()".len() as u64, "{name}: {each:?}");
+        }
+    }
+    assert_eq!(client.finish(), 0);
+}
+
+/// A `notImplemented()` is a warning while the program has a mistake too, which it has while its
+/// methods are being written (choice 2934); a method of that name and the word in a text or a
+/// comment are not one.
+#[test]
+fn warns_of_what_is_not_written_beside_a_mistake() {
+    let dir = folder("unwritten");
+    let path = dir.join("prog.sg");
+    let uri = sg::lsp::path_to_uri(&path);
+    let text = "struct Tool {\n    int uses\n\n    int notImplemented() {\n        return 2\n    }\n}\n\nint price(string code) {\n    // notImplemented() comes later\n    notImplemented()\n}\n\nvoid main() {\n    var tool = Tool { uses = 1 }\n    print(tool.uses + Tool.notImplemented())\n    print(\"notImplemented()\")\n    print(missing)\n}\n";
+    let mut client = Client::start();
+    client.open(&uri, text);
+    let found = client.diagnostics(&uri);
+    let shown: Vec<(u64, u64)> = found.iter().map(|each| (each.get("range").get("start").get("line").as_u64().unwrap(), each.get("severity").as_u64().unwrap())).collect();
+    assert_eq!(shown, [(17, 1), (10, 2)], "{found:?}");
+    assert_eq!(client.finish(), 0);
+}
+
 /// A name that is not known, with one near it: the editor offers to write the near one as a guess
 /// (choice 2525), which is never the action it makes on its own, and the command line tells the
 /// same hint as before.

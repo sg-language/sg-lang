@@ -2,7 +2,7 @@
 name: panic
 kind: keyword
 summary: panic(message): stops the program for a bug, with the message and the place, and the exit code 1.
-see: assert, exit, try, null-coalescing, TaskGroup
+see: assert, exit, notImplemented, try, null-coalescing, TaskGroup
 learn: ../docs/learn/book/06-null-and-errors.md#panic-and-assert
 ---
 

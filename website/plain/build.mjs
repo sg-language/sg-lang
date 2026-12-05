@@ -762,7 +762,7 @@ const REFERENCE_GROUPS = [
   ['Built-in types', ['array', 'bool', 'byte', 'char', 'double', 'float', 'index-from-end', 'int', 'list', 'long', 'nint', 'nuint', 'sbyte', 'short', 'slice', 'string', 'tuple', 'uint', 'ulong', 'ushort', 'void']],
   ['Your own types', ['alias', 'distinct', 'enum', 'flags', 'interface', 'readonly', 'struct', 'type-parameter', 'union', 'where', 'with']],
   ['Ownership and borrowing', ['as', 'checked', 'new', 'read', 'ref', 'same', 'share', 'shared', 'swap', 'weak']],
-  ['Errors and null', ['null-coalescing', 'null-conditional', 'nullable', 'panic', 'try']],
+  ['Errors and null', ['not-implemented', 'null-coalescing', 'null-conditional', 'nullable', 'panic', 'try']],
   ['Input and output', ['exit', 'print', 'print-error', 'stderr', 'stdin', 'stdout']],
   ['Modules', ['public', 'use']],
   ['Testing', ['assert', 'test']],

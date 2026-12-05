@@ -67,7 +67,7 @@ fn each_edit_takes_its_mistake_away() {
             counts.lock().unwrap().0 += 1;
             let edits = [(&diag.fix, "fix"), (&diag.guess, "guess")];
             for (edit, kind) in edits.iter().filter_map(|(edit, kind)| edit.as_deref().map(|edit| (edit, *kind))) {
-                let Fix { span, text: written } = edit;
+                let Fix { span, text: written, .. } = edit;
                 if span.start < start || span.end > start + text.len() {
                     continue;
                 }

@@ -1,0 +1,5 @@
+1
+panic: not implemented: Stack<int>.top
+  --> panic_not_implemented_generic.sg:11:9
+ 11 |         notImplemented()
+    |         ^^^^^^^^^^^^^^^^

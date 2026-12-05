@@ -1,0 +1,9 @@
+// A line after `notImplemented()` never runs, as one after `panic` (choice 2931).
+int price(string code) {
+    notImplemented()
+    return 4
+}
+
+void main() {
+    print(price("tea"))
+}

@@ -1,0 +1,4 @@
+error: `notImplemented` is a built-in function and cannot be redefined
+  --> error_not_implemented_named.sg:3:6
+ 3 | void notImplemented() {
+   |      ^^^^^^^^^^^^^^
