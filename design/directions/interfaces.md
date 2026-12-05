@@ -18,7 +18,10 @@ three forms `read I`, `ref I` and `I*` with the tables in compiled code (choices
 the default values of parameters (choices
 [2936 to 2941](../decisions/2026-12-06.md#async-methods-of-an-interface), the row
 ["Async methods of an interface, and default values"](../rules/types.md#async-methods-of-an-interface));
-the contracts of `std` are next.
+the contracts of `std` are next, and their first part is built: `IReader`, `IWriter` and `IAsyncReader`, on
+`StreamReader`, `StreamWriter` and the standard streams (choices
+[2943 to 2946](../decisions/2026-12-06.md#the-contracts-of-a-stream-on-the-streams-of-the-language), the row
+["The contracts of a stream"](../rules/input-output.md#the-contracts-of-a-stream)).
 
 Decided on 5 December 2026:
 
@@ -342,6 +345,10 @@ both change `check.rs` and the meaning of `where`. Its order:
 4. **The contracts of `std`.** `IReader`, `IWriter`, `IAsyncReader`, `IAsyncWriter` on `StreamReader`, `StreamWriter`,
    the standard streams and the reader of a connection. The first program: the gzip of a socket written to a file,
    over any reader and any writer.
+   *Its first part was built on 6 December 2026 (choices
+   [2943 to 2946](../decisions/2026-12-06.md#the-contracts-of-a-stream-on-the-streams-of-the-language)):
+   `IReader`, `IWriter` and `IAsyncReader` in the language, on its streams, and a call through an interface
+   that reaches a method of a library. Waiting for answers: `IAsyncWriter`, the sockets and the program.*
 5. **A database.** A package `sql` that holds only contracts, and two drivers: SQLite through C, and one in memory.
    The second program runs the same code on both, chosen by the address it is given.
 
