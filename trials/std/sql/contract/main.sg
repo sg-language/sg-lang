@@ -1,4 +1,4 @@
-use sql
+use std.sql
 use sqlite
 
 Result<void, DbError> main(List<string> args) {

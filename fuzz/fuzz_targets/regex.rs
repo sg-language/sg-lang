@@ -21,7 +21,7 @@ fuzz_target!(|data: &[u8]| {
     let Ok(input) = std::str::from_utf8(data) else { return };
     let (pattern, text) = input.split_once('\n').unwrap_or((input, ""));
     let program = format!(
-        "use regex
+        "use std.regex
 
 void main() {{
     var pattern = {}
@@ -42,7 +42,7 @@ void main() {{
         literal(pattern),
         literal(text)
     );
-    if sg_fuzz::run_with_package(&program, "regex").is_err() {
+    if sg_fuzz::run_with_library(&program).is_err() {
         panic!("the program stopped");
     }
 });

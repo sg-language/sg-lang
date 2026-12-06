@@ -4,7 +4,7 @@
 // address the program runs on both, one after the other. Its tests: `sg test examples/sql`.
 // SQLite is found as it is for `examples/sqlite`.
 use memory
-use sql
+use std.sql
 use sqlite
 
 Result<void, DbError> main(List<string> args) {

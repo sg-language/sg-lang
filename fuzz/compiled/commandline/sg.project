@@ -1,2 +1,0 @@
-require commandline sg-lang.org/commandline 0.1.0
-local commandline ../../../packages/commandline

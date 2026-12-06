@@ -1,3 +1,0 @@
-// The contracts of a database come from the official package; the two drivers are modules of this program.
-require sql sg-lang.org/sql 0.1.0
-local sql ../../../packages/sql

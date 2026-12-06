@@ -1297,7 +1297,7 @@ impl<'a> Parser<'a> {
         let Some(module) = module else {
             return diag.hint("`use stock` names the folder `stock/` beside the program, or a package of `sg.project`");
         };
-        if crate::source::names_std(&module) {
+        if crate::source::names_std(&module) && crate::source::library_module(&module).is_none() {
             return crate::source::use_of_std(at);
         }
         let diag = diag.hint(format!("`use {module}`"));

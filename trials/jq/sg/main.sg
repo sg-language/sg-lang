@@ -6,7 +6,7 @@
 // The exit code is jq's: 2 for a wrong use or a file that cannot be read, 3 for a filter that does not
 // read, 5 for an error, and with `-e` 1 when the last output is `false` or `null` and 4 when there was none.
 
-use regex
+use std.regex
 
 void usage(string why) {
     printError($"jq: error: {why}")

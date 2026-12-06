@@ -1,5 +1,5 @@
 // What only the driver in memory does: the tests of what both drivers do are beside `main.sg`.
-use sql
+use std.sql
 
 Result<IConnection*, DbError> opened() {
     return MemoryDriver().open("memory:")

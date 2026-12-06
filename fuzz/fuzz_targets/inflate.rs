@@ -29,7 +29,7 @@ fuzz_target!(|data: &[u8]| {
         false => String::new(),
     };
     let program = format!(
-        "use compression
+        "use std.compression
 
 void main() {{
     var data = {bytes}
@@ -40,7 +40,7 @@ void main() {{
 {round}}}
 "
     );
-    if sg_fuzz::run_with_package(&program, "compression").is_err() {
+    if sg_fuzz::run_with_library(&program).is_err() {
         panic!("the program stopped");
     }
 });

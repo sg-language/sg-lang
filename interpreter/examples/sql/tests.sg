@@ -1,7 +1,7 @@
 // What a program may count on whichever driver it is given: each test runs on SQLite and on the tables
 // in memory, and asks the same of both.
 use memory
-use sql
+use std.sql
 use sqlite
 
 Result<IConnection*, DbError> connect(read string address) {

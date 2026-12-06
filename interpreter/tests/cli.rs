@@ -1187,11 +1187,10 @@ fn json_compiled_reads_deep_texts_on_a_small_stack() {
         return;
     }
     let dir = work("json_compiled_reads_deep_texts_on_a_small_stack");
-    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("packages/json/tests");
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/std/json");
     let source = std::fs::read_to_string(tests.join("ok_json_small_stack.sg")).unwrap();
     let expected = std::fs::read_to_string(tests.join("ok_json_small_stack.out")).unwrap();
     write(&dir, "json.sg", &source);
-    takes_package(&dir, "json");
     write(&dir, "fits.sg", "int sum(int n) {\n    if n == 0 {\n        return 0\n    }\n    return sum(n - 1) + 1\n}\n\nvoid main() {\n    print(sum(1000000))\n}\n");
     // 800 MB of address space leaves no room for a stack of 1 GB.
     let small = |stem: &str| {
@@ -1767,7 +1766,6 @@ fn a_command_line_read_or_exit() {
     const HELP: &str = "Crops GIF images.\n\nUsage: gifcrop [options] <input>\n\nArguments:\n  <input>              The GIF to read\n\nOptions:\n  -v, --verbose        Print each step\n  -o, --output FILE    Where to write\n  -h, --help           Print this help\n      --version        Print the version\n";
     let dir = work("a_command_line_read_or_exit");
     write(&dir, "gifcrop.sg", GIFCROP);
-    takes_package(&dir, "commandline");
     let mut ways: Vec<(Vec<String>, &str)> = vec![(vec![env!("CARGO_BIN_EXE_sg").into(), "gifcrop.sg".into()], "interpreted")];
     if has_compiler() {
         assert_eq!(ran(&sg(&dir, &["build", "gifcrop.sg"])), (0, String::new(), String::new()));
@@ -1790,11 +1788,11 @@ fn a_command_line_read_or_exit() {
     }
 }
 
-/// Every parsing case of JSONTestSuite (`packages/json/tests/json-suite`, choice 1442), read by `Json.parse`
+/// Every parsing case of JSONTestSuite (`tests/std/json/json-suite`, choice 1442), read by `Json.parse`
 /// interpreted and compiled: each `y_` read, each `n_` refused, each `i_` as SG's rules decide.
 #[test]
 fn a_json_suite() {
-    let suite = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("packages/json/tests/json-suite");
+    let suite = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/std/json/json-suite");
     let cases = suite.join("test_parsing").to_string_lossy().into_owned();
     let check = suite.join("check.sg").to_string_lossy().into_owned();
     let dir = work("a_json_suite");
@@ -1808,11 +1806,11 @@ fn a_json_suite() {
     }
 }
 
-/// RE2's search tests (`packages/regex/tests/regex-suite`, choice 1468), run by `Regex` interpreted and
+/// RE2's search tests (`tests/std/regex/regex-suite`, choice 1468), run by `Regex` interpreted and
 /// compiled: the leftmost match and the match of the whole text, with the groups.
 #[test]
 fn a_regex_suite() {
-    let suite = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("packages/regex/tests/regex-suite");
+    let suite = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/std/regex/regex-suite");
     let cases = suite.join("re2-search.txt").to_string_lossy().into_owned();
     let check = suite.join("check.sg").to_string_lossy().into_owned();
     let dir = work("a_regex_suite");
@@ -1826,13 +1824,13 @@ fn a_regex_suite() {
     }
 }
 
-/// Unicode's normalization tests (`packages/unicode/tests/normalization-suite`, choice 1614), run by
+/// Unicode's normalization tests (`tests/std/unicode/normalization-suite`, choice 1614), run by
 /// `Unicode.normalize(text, form)` and `Unicode.isNormalized(text, form)` of the package `unicode`
 /// (choice 2290): compiled, every line and every other code point; interpreted, the lines (the
 /// interpreter runs the same SG, and takes a minute over the million other code points).
 #[test]
 fn a_normalization_suite() {
-    let suite = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("packages/unicode/tests/normalization-suite");
+    let suite = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/std/unicode/normalization-suite");
     let cases = suite.join("NormalizationTest.txt").to_string_lossy().into_owned();
     let check = suite.join("check.sg").to_string_lossy().into_owned();
     let dir = work("a_normalization_suite");
@@ -1847,12 +1845,12 @@ fn a_normalization_suite() {
     }
 }
 
-/// The archives of `packages/compression/tests/zip-suite` (choice 1512): Go's `archive/zip/testdata`, archives made wrong
+/// The archives of `tests/std/compression/zip-suite` (choice 1512): Go's `archive/zip/testdata`, archives made wrong
 /// on purpose by `make.py`, and archives of Python and Info-ZIP, read by `ZipReader` interpreted
 /// and compiled; what it prints is `expected.txt`.
 #[test]
 fn a_zip_suite() {
-    let suite = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("packages/compression/tests/zip-suite");
+    let suite = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/std/compression/zip-suite");
     let check = suite.join("check.sg").to_string_lossy().into_owned();
     let folder = suite.to_string_lossy().into_owned();
     let expected = std::fs::read_to_string(suite.join("expected.txt")).unwrap();
@@ -1864,14 +1862,6 @@ fn a_zip_suite() {
         let run = Command::new(&out).arg(&folder).current_dir(&dir).stdin(Stdio::null()).finished();
         assert_eq!(ran(&run), (0, expected, String::new()), "compiled");
     }
-}
-
-/// Gives the program in `dir` the official package `name` from `packages/` of the repository: an
-/// `sg.project` with its `require` line and a `local` line to its folder.
-fn takes_package(dir: &Path, name: &str) {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("packages").join(name);
-    let local = sg::project::local_folder(dir, &folder).expect("a folder written from the program's");
-    write(dir, "sg.project", &format!("require {name} sg-lang.org/{name} 0.1.0\nlocal {name} {local}\n"));
 }
 
 const LOGS: &str = "void main() {\n    print(Log.level())\n    Log.debug(\"debug\")\n    Log.warn(\"warn\")\n}\n";
@@ -1985,7 +1975,6 @@ void main() {
 "#;
     let dir = work("a_regex_dfa_that_gives_up");
     write(&dir, "many.sg", PROGRAM);
-    takes_package(&dir, "regex");
     let out = program(&dir, "many").to_string_lossy().into_owned();
     assert_eq!(ran(&sg(&dir, &["build", "many.sg", "--release", "-o", &out])), (0, String::new(), String::new()));
     let run = Command::new(&out).current_dir(&dir).stdin(Stdio::null()).finished();
@@ -3183,9 +3172,9 @@ fn every_module_of_std_is_measured() {
         .find_map(|line| line.strip_prefix("Not measured yet: "))
         .expect("the section names the modules not measured yet");
     let waiting: Vec<&str> = waiting.trim_end_matches('.').split(", ").map(|name| name.trim_matches('`')).collect();
-    let packages = root.join("..").join("packages");
-    let mut folders: Vec<PathBuf> = std::fs::read_dir(&packages).unwrap().map(|entry| entry.unwrap().path()).filter(|path| path.is_dir()).collect();
-    folders.push(root.join("src").join("std"));
+    let std = root.join("src").join("std");
+    let mut folders: Vec<PathBuf> = std::fs::read_dir(&std).unwrap().map(|entry| entry.unwrap().path()).filter(|path| path.is_dir()).collect();
+    folders.push(std);
     let mut modules: Vec<String> = folders
         .iter()
         .flat_map(|folder| std::fs::read_dir(folder).unwrap())
@@ -4718,11 +4707,11 @@ fn help_has_every_page_of_the_site() {
 }
 
 /// What the network of the machine decides about datagrams (choices 2317, 2324-2326), run by
-/// `packages/netoptions/tests/environment/check.sg` interpreted and compiled, each check on the
+/// `tests/std/netoptions/environment/check.sg` interpreted and compiled, each check on the
 /// machines where it can be seen; one that cannot is said, with why, on the standard error.
 #[test]
 fn datagrams_on_this_machine() {
-    let env = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("packages/netoptions/tests/environment");
+    let env = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/std/netoptions/environment");
     let check = env.join("check.sg").to_string_lossy().into_owned();
     let dir = work("datagrams_on_this_machine");
     let built = has_compiler().then(|| {

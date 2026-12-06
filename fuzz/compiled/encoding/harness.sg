@@ -3,7 +3,7 @@
 // decoder, which ends with the bytes or a `DecodeError`, never a panic; what is read is written again
 // and reads back as the same bytes; and a text that cannot be read leaves the list of `decodeInto` as
 // it was.
-use encoding
+use std.encoding
 
 extern {
     void sgFuzzInput(raw byte target)

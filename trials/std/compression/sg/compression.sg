@@ -12,7 +12,7 @@
 // file that cannot be read or opened is told on the standard error, with exit code 1; a wrong use,
 // with 2.
 
-use compression
+use std.compression
 
 Result<void, IoError> compress(read string path, read string out) {
     var source = try File.open(read path)

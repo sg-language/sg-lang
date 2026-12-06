@@ -2,7 +2,7 @@
 // never with a panic; what is written is in that form (`isNormalized` says so) and is written again as
 // itself; a text `isNormalized` says is in a form is written as itself; and NFC of NFD is NFC, NFKC of
 // NFKD is NFKC.
-use unicode
+use std.unicode
 
 extern {
     void sgFuzzInput(raw byte target)

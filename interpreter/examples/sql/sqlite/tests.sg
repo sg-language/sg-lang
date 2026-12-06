@@ -1,5 +1,5 @@
 // What only SQLite does: the tests of what both drivers do are beside `main.sg`.
-use sql
+use std.sql
 
 Result<IConnection*, DbError> inMemory() {
     return SqliteDriver().open("sqlite::memory:")

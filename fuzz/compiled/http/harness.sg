@@ -4,7 +4,7 @@
 // comes back to the end, while the server reads requests and answers each, looking at what each
 // says, until the connection ends. Each request ends read, refused or with an `IoError`, never with a
 // panic. The first byte chooses the limits: the defaults, or limits small enough to be reached.
-use http
+use std.http
 
 extern {
     void sgFuzzInput(raw byte target)

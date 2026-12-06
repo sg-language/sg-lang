@@ -1,0 +1,137 @@
+// The contracts of `sql` with a driver of thirty lines: one list of texts, written by `execute` and read
+// by `query`. What a driver that holds a database does is tested with `examples/sql`.
+use std.sql
+
+struct NotesDriver : IDriver {
+    string name
+
+    public read string scheme(read this) {
+        return read this.name
+    }
+
+    public Result<IConnection*, DbError> open(read this, read string address) {
+        if address.endsWith(":closed") {
+            return Error(DbError.CannotConnect($"{this.name} is closed".toString()))
+        }
+        return Ok(new Notes { driver = this.name.clone(), lines = List<DbValue>() })
+    }
+}
+
+struct Notes : IConnection {
+    string driver
+    List<DbValue> lines
+
+    // Keeps the values given with the statement, and the statement itself when none is.
+    public Result<long, DbError> execute(ref this, read string text, read DbValue[] args = {}) {
+        if text == "fail" {
+            return Error(DbError.Constraint("a note may not fail"))
+        }
+        if args.length() == 0 {
+            this.lines.add(DbValue.Text(text.clone()))
+            return Ok(1)
+        }
+        for value in args {
+            this.lines.add(value.clone())
+        }
+        return Ok((long)args.length())
+    }
+
+    public Result<IRows*, DbError> query(ref this, read string text, read DbValue[] args = {}) {
+        if text != "notes" {
+            return Error(DbError.Statement($"{this.driver} knows only `notes`, not `{text}`".toString()))
+        }
+        return Ok(new NoteRows { lines = this.lines.clone(), at = -1 })
+    }
+}
+
+struct NoteRows : IRows {
+    List<DbValue> lines
+    nint at
+
+    public Result<bool, DbError> next(ref this) {
+        if this.at + 1 >= this.lines.length() {
+            return Ok(false)
+        }
+        this.at += 1
+        return Ok(true)
+    }
+
+    public nint columns(read this) {
+        return 1
+    }
+
+    public read string name(read this, nint column) {
+        return "note"
+    }
+
+    public read DbValue value(read this, nint column) {
+        return read this.lines[this.at]
+    }
+}
+
+// What a task does with a connection it is given.
+Result<long, DbError> elsewhere(IConnection* db) {
+    return db.execute("written by another task")
+}
+
+Result<void, DbError> main() {
+    var drivers = List<IDriver*> { new NotesDriver { name = "notes" }, new NotesDriver { name = "note" }, new NotesDriver { name = "notes" } }
+
+    // The driver whose scheme stands before the first colon, the first of them in the list.
+    var db = try sql.open(read drivers, "notes:mine")
+    print(try db.execute("first"))
+    print(try db.execute("several", read DbValue[5] {
+        DbValue.Null, DbValue.Integer(-7), DbValue.Real(2.5), DbValue.Text("çay"), DbValue.Bytes(List<byte> { 1, 2, 3 }) }))
+    var kept = List<DbValue> { DbValue.Integer(1), DbValue.Integer(2), DbValue.Integer(3) }
+    print(try db.execute("a part of a list", kept[1..]))
+
+    // A value is written as `print` writes what it carries.
+    var rows = try db.query("notes")
+    print($"{rows.columns()} column, {rows.name(0)}")
+    while try rows.next() {
+        print(rows.value(0))
+    }
+    match rows.value(0) {
+        Integer(n) => print($"the last one is the whole number {n}")
+        _ => print("the last one is no whole number")
+    }
+
+    // Each error says what it is.
+    var addresses = List<string> { "postgres://host/db", "notes", "note", "not:es", "", ":", "note:closed" }
+    for address in read addresses {
+        match sql.open(read drivers, address) {
+            Ok(_) => print($"`{address}` opened")
+            Error(e) => print(e)
+        }
+    }
+    match db.query("select") {
+        Ok(_) => print("rows")
+        Error(e) => print(e)
+    }
+    match db.execute("fail") {
+        Error(Constraint(message)) => print($"a constraint: {message}")
+        _ => print("no constraint")
+    }
+    print(DbError.Io(IoError.NotFound))
+    print(DbError.NoDriver(""))
+
+    // A copy of a value is a value of its own.
+    var bytes = DbValue.Bytes(List<byte> { 9 })
+    var copy = bytes.clone()
+    match ref bytes {
+        Bytes(data) => data.add(8)
+        _ => {}
+    }
+    print($"{bytes} and {copy}")
+
+    // A connection goes to another task, whatever driver made it.
+    var task = Task.run(elsewhere, db)
+    print(try task.wait())
+
+    // No driver at all.
+    match sql.open(read List<IDriver*>(), "notes:mine") {
+        Ok(_) => print("opened")
+        Error(e) => print(e)
+    }
+    return Ok()
+}

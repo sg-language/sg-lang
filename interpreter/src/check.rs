@@ -827,11 +827,8 @@ impl Names {
         });
         match module {
             Some(module) => Some(format!("`use {}` at the top of the file", file.map.written(module))),
-            // A type of an official package the program does not take (choice 2273).
-            None => crate::source::official_package(written).map(|package| {
-                let version = crate::source::OFFICIAL_VERSION;
-                format!("`{written}` is in the official package `{package}`: add `require {package} sg-lang.org/{package} {version}` to `sg.project` and `use {package}` at the top of the file")
-            }),
+            // A type of a module of the library no file of the program names (choice 2966).
+            None => crate::source::library_of_type(written).map(|module| format!("`{written}` is in `{module}`, a module of the language's library: `use {module}` at the top of the file")),
         }
     }
 }
@@ -2715,8 +2712,11 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
         for (module, span) in &file.uses {
             // `use std.time` is told as `use std` is (choice 2696): no folder of a program is
             // named `std`, so the line can only mean the language's own module.
-            if crate::source::names_std(module) && file.module != STD_MODULE {
-                return Err(crate::source::use_of_std(*span));
+            if crate::source::names_std(module) && file.module != STD_MODULE && crate::source::library_module(module).is_none() {
+                return Err(match nearest(module, crate::source::LIBRARY.iter().map(|library| library.module)) {
+                    Some(close) => Diag::error(*span, format!("there is no module named `{module}`")).hint(format!("`use {close}`")).guess(*span, close),
+                    None => crate::source::use_of_std(*span),
+                });
             }
             let map = &file.map;
             if names.modules.contains(module) && map.reaches(module) {

@@ -10,7 +10,7 @@
 // The hashes are printed in hexadecimal. A file that cannot be read is told on the standard error,
 // with exit code 1; a wrong use, with 2.
 
-use encoding
+use std.encoding
 
 Result<void, IoError> sha256(read string path) {
     var source = try File.open(read path)

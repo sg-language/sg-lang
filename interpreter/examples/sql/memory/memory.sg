@@ -2,7 +2,7 @@
 // `select` and `delete`, the last two with `where column = value`. It stands where a database is not
 // wanted: in a test, or in a program run once. A table keeps the values it is given as they are, whatever
 // type its column was declared with; `not null` after a column is the one rule it holds a value to.
-use sql
+use std.sql
 
 public struct MemoryDriver : IDriver {
     public MemoryDriver create() {

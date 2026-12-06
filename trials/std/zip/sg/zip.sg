@@ -8,7 +8,7 @@
 // What `write` and `read` print: how many entries and their bytes. An archive that cannot be read
 // is told on the standard error, with exit code 1; a wrong use, with 2.
 
-use compression
+use std.compression
 
 Result<void, ZipError> write(read string path, read string out) {
     var data = try File.readBytes(read path)

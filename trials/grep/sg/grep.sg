@@ -6,8 +6,8 @@
 // it is (choice 1840). The exit code is 0 when a line was given, 1 when none was, 2 when a file
 // could not be read or the pattern is not one (as GNU grep's).
 
-use commandline
-use regex
+use std.commandline
+use std.regex
 
 struct Options : ICopyable {
     bool count
