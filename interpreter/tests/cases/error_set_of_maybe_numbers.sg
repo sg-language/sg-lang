@@ -1,0 +1,6 @@
+// A number that may be missing is no item of a set: `null` would be one, and a missing value
+// would be kept under one entry without a word (choice 2992). The error says so, not that
+// `int?` is not `IEquatable`, which it is.
+void main() {
+    var seen = HashSet<int?>()
+}

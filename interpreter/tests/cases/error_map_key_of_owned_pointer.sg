@@ -1,0 +1,9 @@
+// A key on the heap: the table keeps its keys in a block of its own, so a `T*` would only add
+// an allocation to each, and the hint is the type itself (choice 2993).
+struct Name : IEquatable, IHashable {
+    string text
+}
+
+void main() {
+    var ages = HashMap<Name*, int>()
+}

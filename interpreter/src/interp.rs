@@ -2321,6 +2321,16 @@ fn copied_as_it_is(value: &Value) -> bool {
     matches!(value, Value::Int(..) | Value::Float(..) | Value::Bool(_) | Value::Char(_) | Value::Str(_) | Value::Null)
 }
 
+/// Whether a value, behind its borrows, is a struct or an enum: made of parts that the place it
+/// came from may still change in place.
+fn has_parts(value: &Value) -> bool {
+    match value {
+        Value::Borrow(target) => has_parts(&target.borrow()),
+        Value::Struct(..) | Value::Enum(..) => true,
+        _ => false,
+    }
+}
+
 /// The copy that `Interp::cloned` makes of a struct, an enum, a list or an array whose parts
 /// are all copied as they are, made without its list; `None` for any other. A struct or an
 /// enum with a `clone` of its own never comes here.
@@ -9770,6 +9780,18 @@ impl<'a, 'e> Interp<'a, 'e> {
                 };
                 args[0] = self.cloned(&items, span)?;
                 Ok(collection_method(recv, name, args))
+            }
+            // A struct or a union as a key is only lent too: a missing one goes in as a copy (2990),
+            // as compiled code puts it, so a list or a struct inside it is not the one the caller
+            // holds. Text and numbers are not changed in place and go in as they are.
+            (Value::Map(entries), "getOrAdd") if has_parts(&args[0]) => {
+                let under = key_of(&args[0]);
+                let missing = !entries.borrow().contains_key(&under);
+                if missing {
+                    let key = self.cloned(&args[0], span)?;
+                    entries.borrow_mut().insert(under.clone(), (key, cell(args.remove(1))));
+                }
+                Ok(Value::Borrow(entries.borrow().get(&under).expect("just put there").1.clone()))
             }
             (Value::Map(entries), "add") => {
                 let value = args.remove(1);

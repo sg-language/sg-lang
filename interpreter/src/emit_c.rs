@@ -6186,8 +6186,9 @@ impl<'a> Emitter<'a> {
                          for (int64_t i = 0; i < key.len; i++) copy.ptr[i] = {each}; copy.len = key.len; }} copy; }})"
                     )
                 }
-                other if !self.droppable(other) => "*key".to_string(),
-                other => return Err(not_yet(span, &format!("`getOrAdd` with a key of the type `{other}`"))),
+                // Any other key is copied as an item of a list is (2990): itself when it owns
+                // nothing, through its `clone` when it owns text, a list or more.
+                other => self.copy_at(other, "key", span)?,
             };
             let drop = if self.droppable(value) { self.drop_of(value, "value") } else { String::new() };
             let _ = writeln!(

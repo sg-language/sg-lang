@@ -5526,7 +5526,7 @@ fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
                             true => diag.hint(format!("keep a copy as the {role}: a `{own}`")),
                             false => {
                                 let what = if of == "HashSet" { "an item of a `HashSet`" } else { "the key of a `HashMap`" };
-                                let refused = not_a_key(arg.span, &copy, what);
+                                let refused = not_a_key(arg.span, &copy, what, names);
                                 let mut diag = diag.note(format!("nor is a copy: {}", refused.msg));
                                 diag.notes.extend(refused.notes);
                                 diag.hint = refused.hint;
@@ -5655,7 +5655,7 @@ fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
             no_borrow(item, "HashSet", "item")?;
             let item_ty = resolve_type(item, names, false)?;
             if !is_key(&item_ty, names) {
-                return Err(not_a_key(item.span, &item_ty, "an item of a `HashSet`"));
+                return Err(not_a_key(item.span, &item_ty, "an item of a `HashSet`", names));
             }
             Ty::Set(Box::new(item_ty))
         }
@@ -5668,7 +5668,7 @@ fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
             no_borrow(value, "HashMap", "value")?;
             let key_ty = resolve_type(key, names, false)?;
             if !is_key(&key_ty, names) {
-                return Err(not_a_key(key.span, &key_ty, "the key of a `HashMap`"));
+                return Err(not_a_key(key.span, &key_ty, "the key of a `HashMap`", names));
             }
             Ty::Map(Box::new(key_ty), Box::new(resolve_type(value, names, false)?))
         }
@@ -7581,7 +7581,22 @@ fn is_key(ty: &Ty, names: &Names) -> bool {
     has(ty, &names.keys, false) && !matches!(ty, Ty::Ptr(_) | Ty::Nullable(_) | Ty::Shared(..) | Ty::Weak(..))
 }
 
-fn not_a_key(span: Span, ty: &Ty, what: &str) -> Diag {
+fn not_a_key(span: Span, ty: &Ty, what: &str, names: &Names) -> Diag {
+    // A value that may be missing, of a type that is a key (2992): `null` is what keeps it out.
+    if let Ty::Nullable(inner) = ty {
+        if is_key(inner, names) {
+            return Diag::error(span, format!("`{ty}` cannot be {what}: `null` would be one, and it says that a value is missing"))
+                .note("a table keyed by a `T?` would keep every missing value under one entry, without a word; a part of a key may be missing: a struct or a tuple with a `T?` field is a key")
+                .hint(format!("use `{inner}`, and say what a missing value means before it goes in: test it with `is not null`, or give it a value with `??`"));
+        }
+    }
+    // A value on the heap, of a type that is a key (2993): the table keeps its keys already.
+    if let Ty::Ptr(inner) = ty {
+        if is_key(inner, names) {
+            return Diag::error(span, format!("`{ty}` cannot be {what}: a table keeps its keys in a block of its own, and a `T*` would only add an allocation to each"))
+                .hint(format!("use `{inner}` itself"));
+        }
+    }
     if let Ty::Shared(..) | Ty::Weak(..) = ty {
         return Diag::error(span, format!("`{ty}` cannot be {what}: it is not `IHashable`"))
             .hint("keep something that tells the values apart instead, such as an `id` field: `HashSet<int>`");

@@ -1,0 +1,5 @@
+error: `Name*` cannot be the key of a `HashMap`: a table keeps its keys in a block of its own, and a `T*` would only add an allocation to each
+  --> error_map_key_of_owned_pointer.sg:8:24
+ 8 |     var ages = HashMap<Name*, int>()
+   |                        ^^^^^
+  hint: use `Name` itself
