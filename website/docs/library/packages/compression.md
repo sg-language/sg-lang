@@ -26,6 +26,7 @@ open into more is the error `TooLarge`, not memory run out.
 | `Result<List<byte>, CompressError> Gzip.decompress(read byte[] data, nint limit)` | The data opened, at most `limit` bytes |
 | `Compressor Gzip.writer(StreamWriter target, int level)` | A writer that compresses what it is given into `target` |
 | `Decompressor Gzip.reader(StreamReader source, long limit)` | A reader of what `source` holds, opened as it is read |
+| `GzipReader(IReader* source, long limit)` | The same over any reader, and a reader itself: [`GzipReader`](#over-any-reader-gzipreader) |
 
 `Zlib` and `Deflate` have the same four. A level outside 0 to 9 is a panic, one written in the program
 as well. 6 is zlib's default, 1 the fastest that compresses, and 0 stores
@@ -181,6 +182,90 @@ It prints:
 the first: event 0
 1000 lines
 ```
+
+## Over any reader: `GzipReader`
+
+A `GzipReader` opens the gzip that any reader gives, and is a reader itself: it has
+[the contract `IReader`](../files.md#the-contracts-of-a-stream), so it goes where a `ref IReader` or an
+`IReader*` is asked for. What reads a file then reads a gzip that comes from a file, from a connection, from
+bytes in memory, or from another reader that wraps one.
+
+| Signature | What it does |
+|---|---|
+| `GzipReader(IReader* source, long limit)` | A reader of the gzip `source` gives, which it owns; at most `limit` bytes in all |
+| `Result<nint, IoError> readBytes(ref this, ref byte[] buffer)` | What is opened next, as much as is ready; 0 at the end |
+
+Behind the contract an error is an `IoError`, which is all a reader can say there: data that is not gzip, that
+ends early, whose checksum is not the one written after it, or that is followed by more bytes is
+`IoError.InvalidData`; more than the limit is `IoError.TooLong`; and an error of the reader it wraps is that
+error. `Gzip.reader`, over a file, gives a `CompressError`, which tells them apart. The source may give its
+bytes a few at a time, as a connection does.
+
+The gzip of a connection, written to a file, by the `copy` that copies any reader to any writer:
+
+```sg
+use compression
+
+// Written once for every reader and every writer.
+Result<long, IoError> copy(ref IReader source, ref IWriter target) {
+    var buffer = byte[4096]
+    long total = 0
+    while true {
+        var got = try source.readBytes(ref buffer)
+        if got == 0 {
+            try target.flush()
+            return Ok(total)
+        }
+        try target.writeBytes(buffer[0..got])
+        total += (long)got
+    }
+}
+
+// Gives the gzip of a thousand lines to the one connection it takes.
+Result<void, IoError> serve(TcpListener listener) {
+    var conn = try listener.accept()
+    var text = string.withCapacity(16000)
+    for i in 0..1000 {
+        text.write($"event {i}\n")
+    }
+    var packed = Gzip.compress(text.asBytes(), 6)
+    print($"{packed.length()} bytes sent")
+    return conn.writeBytes(packed[..])
+}
+
+Result<void, IoError> main() {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var server = Task.run(serve, listener)
+
+    var conn = try TcpStream.connect(read address)
+    var unpacked = GzipReader(new conn, 1 << 20)
+    var output = try File.create("events.txt")
+    var total = try copy(ref unpacked, ref output)
+    try output.close()
+    try server.wait()
+    print($"{total} bytes written to the file")
+
+    var reader = try File.open("events.txt")
+    var line = string.withCapacity(32)
+    _ = try reader.readLine(ref line)
+    print($"the first line: {line}")
+    try File.delete("events.txt")
+    return Ok()
+}
+```
+
+It prints:
+
+```text
+1983 bytes sent
+9890 bytes written to the file
+the first line: event 0
+```
+
+`new conn` hands the connection to the `GzipReader`, which owns it as an `IReader*` and closes it where it
+ends. `copy` knows neither that its reader opens gzip nor that the bytes come over the network; given a
+`GzipReader` over `new (try File.open("events.gz"))` it would do the same for a file.
 
 ## How fast
 

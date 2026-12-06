@@ -76,12 +76,12 @@ public struct Deflate {
 
     // A reader of what `source` holds, opened as it is read; at most `limit` bytes in all.
     public Decompressor reader(StreamReader source, long limit) {
-        return decompressorOf(DeflateRaw, source, limit)
+        return decompressorOf(DeflateRaw, new source, limit)
     }
 
     // A writer that compresses what it is given at `level` into `target`; `close` ends the stream.
     public Compressor writer(StreamWriter target, int level) {
-        return compressorOf(DeflateRaw, target, level)
+        return compressorOf(DeflateRaw, new target, level)
     }
 }
 
@@ -99,12 +99,12 @@ public struct Zlib {
 
     // A reader of what `source` holds, opened as it is read; at most `limit` bytes in all.
     public Decompressor reader(StreamReader source, long limit) {
-        return decompressorOf(DeflateZlib, source, limit)
+        return decompressorOf(DeflateZlib, new source, limit)
     }
 
     // A writer that compresses what it is given at `level` into `target`; `close` ends the stream.
     public Compressor writer(StreamWriter target, int level) {
-        return compressorOf(DeflateZlib, target, level)
+        return compressorOf(DeflateZlib, new target, level)
     }
 }
 
@@ -125,21 +125,52 @@ public struct Gzip {
 
     // A reader of what `source` holds, opened as it is read; at most `limit` bytes in all.
     public Decompressor reader(StreamReader source, long limit) {
-        return decompressorOf(DeflateGzip, source, limit)
+        return decompressorOf(DeflateGzip, new source, limit)
     }
 
     // A writer that compresses what it is given at `level` into `target`; `close` ends the stream.
     public Compressor writer(StreamWriter target, int level) {
-        return compressorOf(DeflateGzip, target, level)
+        return compressorOf(DeflateGzip, new target, level)
     }
 }
 
-// Compresses what it is given into a `StreamWriter`, a piece at a time. The bytes are the same as
+// A reader of gzip over any reader, which is a reader itself: it goes where an `IReader` is asked
+// for, so what reads a file reads a gzip that comes from a file, from a connection or from another
+// reader that wraps one. It owns the reader it opens, and gives at most `limit` bytes in all.
+// Through the contract an error is an `IoError`: data that is not gzip, that ends early, that was
+// changed or that is followed by more is `InvalidData`; more than the limit is `TooLong`; an error
+// of the reader it wraps is that error. `Gzip.reader`, over a file, tells them apart.
+public struct GzipReader : IReader {
+    Decompressor opened
+
+    public GzipReader create(IReader* source, long limit) {
+        return GzipReader { opened = decompressorOf(DeflateGzip, source, limit) }
+    }
+
+    // What comes next, as much as is ready; how many bytes, 0 at the end.
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        match this.opened.readSome(ref buffer) {
+            Ok(count) => return Ok(count)
+            Error(cause) => return Error(asIoError(cause))
+        }
+    }
+}
+
+// What a `CompressError` is as an `IoError`, which is all a reader behind `IReader` can say.
+IoError asIoError(CompressError cause) {
+    match cause {
+        Io(error) => return error
+        TooLarge => return IoError.TooLong
+        _ => return IoError.InvalidData
+    }
+}
+
+// Compresses what it is given into a writer, a piece at a time. The bytes are the same as
 // those of compressing all of it at once, at levels 1 to 9; at level 0 the stored blocks follow
 // the pieces, as zlib's do. A local one is closed: `close` writes the end of the stream.
 public struct Compressor : IClosable {
     DeflateState state
-    StreamWriter target
+    IWriter* target
 
     // Compresses `data`; what is compressed is written to the target as it fills a block.
     public Result<void, IoError> writeBytes(ref this, read byte[] data) {
@@ -165,11 +196,11 @@ public struct Compressor : IClosable {
     }
 }
 
-// Reads what a `StreamReader` holds, opened as it is read. It gives at most the limit it was made
-// with, and `TooLarge` past it.
+// Reads what a reader holds, opened as it is read. It gives at most the limit it was made with,
+// and `TooLarge` past it.
 public struct Decompressor {
     Inflater inflater
-    StreamReader source
+    IReader* source
     // The bytes of `inflater.out` before this one have been given.
     nint given
     // The end of the stream was reached and counted.
@@ -323,7 +354,10 @@ public struct Decompressor {
         }
     }
 
-    // Reads the source until `InflateAhead` bytes wait to be opened, or it ends.
+    // Reads the source until `InflateAhead` bytes wait to be opened, or it ends. They are counted
+    // from where the reading is, past the bytes the bits hold: a source that gives a few bytes at
+    // a time (a connection) stops short of them otherwise, and the inflater would wait for ever
+    // for input that is never asked for.
     Result<void, CompressError> refill(ref this) {
         // The whole bytes the bits still hold are kept too: a stored block gives them back.
         nint held = (nint)(this.inflater.bits >> 3)
@@ -333,9 +367,9 @@ public struct Decompressor {
         this.inflater.inBase += (long)start
         this.inflater.inPos = held
         this.inflater.inEnd = unread
-        while !this.inflater.inEof && this.inflater.inEnd < InflateAhead {
+        while !this.inflater.inEof && this.inflater.inEnd - this.inflater.inPos < InflateAhead {
             nint end = this.inflater.inEnd
-            match this.source.readSome(ref this.inflater.input[end..]) {
+            match this.source.readBytes(ref this.inflater.input[end..]) {
                 Ok(count) => {
                     if count == 0 {
                         this.inflater.inEof = true
@@ -391,7 +425,7 @@ nint utf8Whole(read List<byte> bytes, nint from, nint end) {
     return end
 }
 
-Decompressor decompressorOf(int format, StreamReader source, long limit) {
+Decompressor decompressorOf(int format, IReader* source, long limit) {
     if limit < 0 {
         panic($"a limit of {limit} bytes: it is 0 or more")
     }
@@ -400,7 +434,7 @@ Decompressor decompressorOf(int format, StreamReader source, long limit) {
     return Decompressor { inflater = inflater, source = source, given = 0, ended = false }
 }
 
-Compressor compressorOf(int format, StreamWriter target, int level) {
+Compressor compressorOf(int format, IWriter* target, int level) {
     return Compressor { state = deflateNew(format, level, nint.MaxValue), target = target }
 }
 

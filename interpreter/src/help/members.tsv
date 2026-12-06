@@ -381,6 +381,7 @@ IoError	Other	variant	Other(int code)	Any other error of the system, by its numb
 IoError	Cancelled	variant	Cancelled(Cancelled cancelled)	A token was cancelled	https://sg-lang.org/library/files#ioerror
 IoError	NotAFile	variant	NotAFile	File.openRegular or File.mapRead met a pipe, a device or a socket, and did not open it; a lock of a stream that is no file	https://sg-lang.org/library/files#ioerror
 IoError	OutsideRoot	variant	OutsideRoot	A path given to a DirectoryRoot leads out of its folder: by .., by starting at the root of the system, or through a link	https://sg-lang.org/library/files#ioerror
+IoError	InvalidData	variant	InvalidData	Data that broke the rules of its format, as a reader that wraps another reader meets it (a gzip that is not one, GzipReader). No call of the system gives it: a program or a package does	https://sg-lang.org/library/files#ioerror
 IoError	NotATerminal	variant	NotATerminal	No terminal where one was asked for: Terminal.giveTo or takeBack in a program without one, a program put in front (Command.foreground), Terminal.rawMode of an input or Terminal.size of an output that is none	https://sg-lang.org/library/files#ioerror
 IoError	ConnectionRefused	variant	ConnectionRefused, ConnectionReset, AddressInUse, AddressNotAvailable, HostNotFound, LineTooLong, MessageTooLong	The network's	https://sg-lang.org/library/files#ioerror
 IoError	ConnectionReset	variant	ConnectionRefused, ConnectionReset, AddressInUse, AddressNotAvailable, HostNotFound, LineTooLong, MessageTooLong	The network's	https://sg-lang.org/library/files#ioerror

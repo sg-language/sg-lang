@@ -1106,6 +1106,7 @@ A built-in enum, `IEquatable` and `IFormattable`. It is not `ICopyable`: it owns
 | `Cancelled(Cancelled cancelled)` | A token was cancelled |
 | `NotAFile` | `File.openRegular` or `File.mapRead` met a pipe, a device or a socket, and did not open it; a lock of a stream that is no file |
 | `OutsideRoot` | A path given to a `DirectoryRoot` leads out of its folder: by `..`, by starting at the root of the system, or through a link |
+| `InvalidData` | Data that broke the rules of its format, as a reader that wraps another reader meets it (a gzip that is not one, [`GzipReader`](./packages/compression.md#over-any-reader-gzipreader)). No call of the system gives it: a program or a package does |
 | `NotATerminal` | No terminal where one was asked for: `Terminal.giveTo` or `takeBack` in a program without one, a program put in front (`Command.foreground`), `Terminal.rawMode` of an input or `Terminal.size` of an output that is none |
 | `ConnectionRefused`, `ConnectionReset`, `AddressInUse`, `AddressNotAvailable`, `HostNotFound`, `LineTooLong`, `MessageTooLong` | The network's |
 

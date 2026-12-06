@@ -11,6 +11,7 @@ them (choices 1418, 1525-1532, 1540-1542). The modules of `std` are measured the
     python3 trials/measure.py std/encoding std/unicode
     python3 trials/measure.py std/time std/random std/log
     python3 trials/measure.py std/net
+    python3 trials/measure.py std/streams
     python3 trials/measure.py std/command_line std/environment std/path
     python3 trials/measure.py --check       only checked, nothing measured (what Linux runs)
     python3 trials/measure.py --runs 1      one run of each instead of the best of five
@@ -835,6 +836,26 @@ TRIALS_CASES = {
             ("921,952 lines, each a CRC-32", ["lines", "{text}"], None),
         ],
     },
+    "std/streams": {
+        "check": [
+            ("2 MB, copied through the contracts", ["copy", "{small}", "{out}"], None, "same"),
+            ("an empty file, copied", ["copy", "{empty}", "{out}"], None, "same"),
+            ("2 MB, copied 16 bytes at a time", ["small", "{small}", "{out}"], None, "same"),
+            ("2 MB, through a reader that wraps one", ["wrap", "{small}", "{out}"], None, "upper"),
+            ("2 MB of memory, added up", ["memory", "{small}"], None),
+            ("an empty file, added up", ["memory", "{empty}"], None),
+            ("a missing file", ["memory", "missing.txt"], None),
+            ("a wrong use", ["sum", "{small}"], None),
+        ],
+        "measure": [
+            ("100 MB, copied 64 KB at a time", ["copy", "{text}", "{out}"], None, "same"),
+            ("100 MB, copied 16 bytes at a time", ["small", "{text}", "{out}"], None, "same"),
+            ("100 MB, through a reader that wraps one", ["wrap", "{text}", "{out}"], None, "upper"),
+            ("100 MB of memory, 64 bytes at a time", ["memory", "{text}"], None),
+            ("2 MB, copied 16 bytes at a time", ["small", "{small}", "{out}"], None, "same"),
+            ("2 MB of memory, 64 bytes at a time", ["memory", "{small}"], None),
+        ],
+    },
     "std/encoding": {
         "check": [
             ("2 MB, written in Base64", ["encode", "{small-random}", "{out}"], None, "base64"),
@@ -1274,11 +1295,16 @@ def report_hung(process, command, hung):
 def expected(kind, path):
     """What Python makes of the input of a case whose `{out}` must be exactly that: its Base64
     (`base64`), the bytes of its Base64 (`unbase64`), its NFC or NFD (`nfc`, `nfd`), each of its
-    addresses as `ipaddress` writes it (`address`)."""
+    addresses as `ipaddress` writes it (`address`), the input itself (`same`), or the input with
+    its small letters of ASCII as capitals (`upper`)."""
     import base64
     import ipaddress
     import unicodedata
     source = Path(path).read_bytes()
+    if kind == "same":
+        return source
+    if kind == "upper":
+        return source.upper()
     if kind == "address":
         def written(line):
             host, port = line.rsplit(":", 1)
@@ -1317,7 +1343,8 @@ def verify(kind, args, error):
     note shown under the table, or None). `gzip`: `{out}` opens to the file compressed; `zip`:
     `{out}` is an archive whose every entry is the part of the file it should be, its CRC-32 right;
     `stderr`: the last word of the standard error, the bytes the program counted compressed;
-    `base64`, `unbase64`, `nfc`, `nfd`, `address`: `{out}` is what Python makes of the input."""
+    `base64`, `unbase64`, `nfc`, `nfd`, `address`, `same`, `upper`: `{out}` is what Python makes of
+    the input."""
     import gzip
     import zipfile
     if kind == "log":
@@ -1329,7 +1356,7 @@ def verify(kind, args, error):
     if not out.exists():
         return b"nothing written", "-"
     size = out.stat().st_size
-    if kind in ("base64", "unbase64", "nfc", "nfd", "address"):
+    if kind in ("base64", "unbase64", "nfc", "nfd", "address", "same", "upper"):
         same = out.read_bytes() == expected(kind, args[1])
         out.unlink()
         return f"what it wrote opens to its input: {same}".encode(), None

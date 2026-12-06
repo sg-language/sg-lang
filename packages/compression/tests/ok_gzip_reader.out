@@ -1,0 +1,18 @@
+446604 bytes of text, as gzip: true
+from a connection to a file: 446604
+the file holds the text: true
+from a socket of the machine: 446604, the text: true
+from a file: 446604, the text: true
+from memory, seven bytes at a time: 446604, the text: true
+gzip in gzip: 446604, the text: true
+two members: 8 bytes
+an empty text: 0 bytes
+not gzip: invalid data after 0 bytes
+nothing at all: invalid data after 0 bytes
+cut short: invalid data after 216969 bytes
+its checksum changed: invalid data after 446603 bytes
+followed by more: invalid data after 446604 bytes
+more than the limit: too long after 1000 bytes
+the limit met exactly: 446604 bytes
+a source that breaks: connection reset after 216969 bytes
+a connection that ends early: true

@@ -18,7 +18,8 @@
    seek; 18 TooLong, `fill` on a reader whose block holds its limit already; 19 AddressNotAvailable,
    an address not of the machine or no local port left; 20 NotAFile, a pipe, a device or a socket
    that `File.openRegular` did not open (1873); 21 NotATerminal, no terminal where one was asked
-   for (ENOTTY, 2033); 22 OutsideRoot, a path that leads out of a `DirectoryRoot` (2068). The runtime gives
+   for (ENOTTY, 2033); 22 OutsideRoot, a path that leads out of a `DirectoryRoot` (2068); 23 InvalidData, which only a
+   program or a package gives, for data that broke the rules of its format (2952). The runtime gives
    these itself as codes of its own, as it gives a place before the start of a file to `seek` as
    `InvalidInput`. */
 #define SG_HOST_NOT_FOUND (-10)

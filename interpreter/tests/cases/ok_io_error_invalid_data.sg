@@ -1,0 +1,65 @@
+// `IoError.InvalidData` (choice 2952): what a reader that wraps another says of data that broke
+// the rules of its format. No call of the system gives it; a program or a package does, and it is
+// compared, matched and written as every `IoError` is.
+
+// Reads pairs of digits as bytes; anything else is not its format.
+struct Pairs : IReader {
+    IReader* inner
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        var pair = byte[2]
+        nint count = 0
+        while count < buffer.length() {
+            var got = try this.inner.readBytes(ref pair)
+            if got == 0 {
+                break
+            }
+            if got != 2 || pair[0] < 48 || pair[0] > 57 || pair[1] < 48 || pair[1] > 57 {
+                return Error(IoError.InvalidData)
+            }
+            buffer[count] = (pair[0] - 48) * 10 + (pair[1] - 48)
+            count += 1
+        }
+        return Ok(count)
+    }
+}
+
+struct Memory : IReader {
+    List<byte> held
+    nint at
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        nint count = (this.held.length() - this.at).min(buffer.length())
+        buffer[0..count].copyFrom(this.held[this.at..this.at + count])
+        this.at += count
+        return Ok(count)
+    }
+}
+
+Pairs pairs(read string text) {
+    var held = List<byte>()
+    held.addAll(text.asBytes())
+    return Pairs { inner = new Memory { held = held, at = 0 } }
+}
+
+void tell(read string text) {
+    var source = pairs(read text)
+    var buffer = byte[8]
+    match source.readBytes(ref buffer) {
+        Ok(count) => print($"{text}: {count} bytes, the first {buffer[0]}")
+        Error(InvalidData) => print($"{text}: not pairs of digits")
+        Error(cause) => print($"{text}: {cause}")
+    }
+}
+
+void main() {
+    tell("104297")
+    tell("10x2")
+    tell("123")
+    IoError kept = IoError.InvalidData
+    print(kept)
+    print($"{kept == IoError.InvalidData} {kept == IoError.TooLong} {kept != IoError.InvalidText(0)}")
+    Result<nint, IoError> given = Error(IoError.InvalidData)
+    print(given is Error(InvalidData))
+    print(kept.path() is null)
+}

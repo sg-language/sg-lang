@@ -1725,6 +1725,7 @@ public union IoError : IFormattable, IEquatable {  // built in; owns the path it
     NotAFile                                     // File.openRegular met a pipe, a device or a socket
     NotATerminal                                 // no terminal where one was asked for
     OutsideRoot                                  // a path given to a DirectoryRoot leads out of its folder
+    InvalidData                                  // data that broke the rules of its format (a gzip that is not one)
 }
 
 Result<void, IoError> main(List<string> args) {  // the words after the program's name

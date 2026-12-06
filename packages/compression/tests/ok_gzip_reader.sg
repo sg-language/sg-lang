@@ -1,0 +1,192 @@
+// A `GzipReader` opens the gzip any reader gives and is a reader itself, so the function that
+// copies a file to a file writes the gzip of a connection into a file: the first program of the
+// contracts of a stream. Its source is a connection of the network and one of the machine, a
+// file, bytes in memory and another `GzipReader`; its errors are those an `IoError` can say. The
+// folder is the first word of the command line.
+
+use compression
+
+// Written once for every reader and every writer.
+Result<long, IoError> copy(ref IReader source, ref IWriter target) {
+    var buffer = byte[4096]
+    long total = 0
+    while true {
+        var got = try source.readBytes(ref buffer)
+        if got == 0 {
+            try target.flush()
+            return Ok(total)
+        }
+        try target.writeBytes(buffer[0..got])
+        total += (long)got
+    }
+}
+
+// A reader over bytes in memory, which gives at most `step` at a time and may fail at the end.
+struct Memory : IReader {
+    List<byte> held
+    nint at
+    nint step
+    bool breaks
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        nint count = (this.held.length() - this.at).min(buffer.length()).min(this.step)
+        if count == 0 && this.breaks && buffer.length() > 0 {
+            return Error(IoError.ConnectionReset)
+        }
+        buffer[0..count].copyFrom(this.held[this.at..this.at + count])
+        this.at += count
+        return Ok(count)
+    }
+}
+
+// A writer into memory.
+struct Kept : IWriter {
+    List<byte> bytes
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        this.bytes.addAll(bytes)
+        return Ok()
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    public Result<void, IoError> close(this) {
+        return Ok()
+    }
+}
+
+Memory memory(read byte[] bytes, nint step) {
+    var held = List<byte>()
+    held.addAll(bytes)
+    return Memory { held = held, at = 0, step = step, breaks = false }
+}
+
+// Text that does not compress to nothing: lines of numbers that go on from each other.
+List<byte> text(int lines) {
+    var made = string.withCapacity(lines * 24)
+    uint seed = 12345
+    for i in 0..lines {
+        seed = seed.wrappingMultiply(1103515245).wrappingAdd(12345)
+        made.write($"line {i} holds {seed % 100000}\n")
+    }
+    var bytes = List<byte>()
+    bytes.addAll(made.asBytes())
+    return bytes
+}
+
+// Gives the gzip to the one connection it takes, a few bytes at a time at first, then the rest.
+Result<void, IoError> serve(TcpListener listener, List<byte> packed) {
+    var conn = try listener.accept()
+    nint at = 0
+    while at < packed.length() {
+        nint end = (at + (at < 64 ? 3 : 1500)).min(packed.length())
+        try conn.writeBytes(packed[at..end])
+        at = end
+    }
+    return Ok()
+}
+
+Result<void, IoError> serveUnix(UnixListener listener, List<byte> packed) {
+    var conn = try listener.accept()
+    try conn.writeBytes(packed[..])
+    return Ok()
+}
+
+// What the copy of `source` gives, or the error that ended it.
+string outcome(GzipReader source) {
+    var kept = Kept { bytes = List<byte>() }
+    var from = source
+    var done = copy(ref from, ref kept)
+    var count = kept.bytes.length()
+    _ = kept.close()
+    match done {
+        Ok(total) => return $"{total} bytes".toString()
+        Error(cause) => return $"{cause} after {count} bytes".toString()
+    }
+}
+
+Result<void, IoError> main(List<string> args) {
+    var plain = text(20000)
+    var packed = Gzip.compress(plain[..], 6)
+    print($"{plain.length()} bytes of text, as gzip: {packed.length() < plain.length() / 2}")
+
+    // The gzip of a connection, written to a file.
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var server = Task.run(serve, listener, packed.clone())
+    var conn = try TcpStream.connect(read address)
+    var unpacked = GzipReader(new conn, 1 << 30)
+    var path = Path.join(read args[0], "from-a-connection.txt")
+    var output = try File.create(read path)
+    print($"from a connection to a file: {try copy(ref unpacked, ref output)}")
+    try output.close()
+    try server.wait()
+    print($"the file holds the text: {try File.readBytes(read path) == plain}")
+
+    // The same over a socket of the machine, owned as a reader like any other. The socket is in a
+    // folder of its own in the temporary folder: its path is short, and the folder given may be
+    // too deep for one.
+    var short = try Directory.createTemp()
+    var socket = Path.join(read short, "g.sock")
+    var local = try UnixListener.bind(read socket)
+    var localServer = Task.run(serveUnix, local, packed.clone())
+    IReader* near = new GzipReader(new (try UnixStream.connect(read socket)), 1 << 30)
+    var kept = Kept { bytes = List<byte>() }
+    print($"from a socket of the machine: {try copy(ref near, ref kept)}, the text: {kept.bytes == plain}")
+    try kept.close()
+    try localServer.wait()
+    try Directory.deleteAll(read short)
+
+    // A file of gzip, and bytes in memory given seven at a time.
+    var gz = Path.join(read args[0], "text.gz")
+    try File.writeBytes(read gz, packed[..])
+    var fromFile = GzipReader(new (try File.open(read gz)), 1 << 30)
+    var again = Kept { bytes = List<byte>() }
+    print($"from a file: {try copy(ref fromFile, ref again)}, the text: {again.bytes == plain}")
+    try again.close()
+    var slow = GzipReader(new memory(packed[..], 7), 1 << 30)
+    var slowly = Kept { bytes = List<byte>() }
+    print($"from memory, seven bytes at a time: {try copy(ref slow, ref slowly)}, the text: {slowly.bytes == plain}")
+    try slowly.close()
+
+    // Gzip in gzip: a `GzipReader` over a `GzipReader`.
+    var twice = Gzip.compress(packed[..], 9)
+    var inner = GzipReader(new memory(twice[..], 1000), 1 << 30)
+    var outer = GzipReader(new inner, 1 << 30)
+    var both = Kept { bytes = List<byte>() }
+    print($"gzip in gzip: {try copy(ref outer, ref both)}, the text: {both.bytes == plain}")
+    try both.close()
+
+    // Two members one after the other are one stream, and an empty one gives nothing.
+    var members = Gzip.compress("one, ".asBytes(), 6)
+    members.addAll(Gzip.compress("two".asBytes(), 6)[..])
+    print($"two members: {outcome(GzipReader(new memory(members[..], 5), 100))}")
+    var nothing = Gzip.compress("".asBytes(), 6)
+    print($"an empty text: {outcome(GzipReader(new memory(nothing[..], 5), 100))}")
+
+    // What an `IoError` says of each way the data can be wrong.
+    print($"not gzip: {outcome(GzipReader(new memory("plain text, not gzip at all".asBytes(), 100), 100))}")
+    print($"nothing at all: {outcome(GzipReader(new memory("".asBytes(), 100), 100))}")
+    print($"cut short: {outcome(GzipReader(new memory(packed[0..packed.length() / 2], 4096), 1 << 30))}")
+    var changed = packed.clone()
+    changed[changed.length() - 6] = changed[changed.length() - 6] ^ 1
+    print($"its checksum changed: {outcome(GzipReader(new memory(changed[..], 4096), 1 << 30))}")
+    var followed = packed.clone()
+    followed.addAll("more".asBytes())
+    print($"followed by more: {outcome(GzipReader(new memory(followed[..], 4096), 1 << 30))}")
+    print($"more than the limit: {outcome(GzipReader(new memory(packed[..], 4096), 1000))}")
+    print($"the limit met exactly: {outcome(GzipReader(new memory(packed[..], 4096), (long)plain.length()))}")
+    var breaking = memory(packed[0..packed.length() / 2], 4096)
+    breaking.breaks = true
+    print($"a source that breaks: {outcome(GzipReader(new breaking, 1 << 30))}")
+    var gone = try TcpListener.bind("127.0.0.1:0")
+    var late = $"127.0.0.1:{gone.port()}".toString()
+    var client = try TcpStream.connect(read late)
+    var other = try gone.accept()
+    try other.writeBytes(packed[0..100])
+    _ = other
+    print($"a connection that ends early: {outcome(GzipReader(new client, 1 << 30)).startsWith("invalid data")}")
+    return Ok()
+}
