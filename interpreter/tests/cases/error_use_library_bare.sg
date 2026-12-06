@@ -1,8 +1,0 @@
-// `use json`, the line a file wrote while `json` was a package, is told that the types of the
-// library need none (choice 2967).
-
-use json
-
-void main() {
-    print(Json.parse("[1]") is Ok(_))
-}

@@ -3156,7 +3156,7 @@ fn a_client_out_of_local_ports() {
 /// What `net address` prints of the addresses of `the_trial_of_net`, as Rust and Zig print it.
 const ADDRESSES: &str = "addresses 5\nv6 3\nports 74138\ncharacters 75\nsum 299\ninvalid 3\n";
 
-/// Every module of `std`, and every file of a module of the library (choice 2964), is measured against
+/// Every file of `std`, at its top and in the modules inside it (choice 2964), is measured against
 /// Rust and Zig before it is done (1553, 1636): it has a part of its own (`## json`) in
 /// `benchmarks/library.md`, which holds the measurements, or is named in its list of those not
 /// measured yet, which the slices empty. A file a tool makes (its first line `// Made by`, the tables
@@ -3183,7 +3183,10 @@ fn every_module_of_std_is_measured() {
         .collect();
     modules.sort();
     for module in &modules {
-        let measured = section.contains(&format!("\n## {module}\n"));
+        // The general category is measured in the part of `unicode`, as it was while its file at the
+        // top of `std` had that name (choice 2973).
+        let part = if module == "category" { "unicode" } else { module.as_str() };
+        let measured = section.contains(&format!("\n## {part}\n"));
         let listed = waiting.contains(&module.as_str());
         assert!(
             measured != listed,
@@ -3192,7 +3195,7 @@ fn every_module_of_std_is_measured() {
         );
     }
     for name in &waiting {
-        assert!(modules.iter().any(|m| m == name), "`{name}` in the list is not a module of std or a file of a module of the library");
+        assert!(modules.iter().any(|m| m == name), "`{name}` in the list is not a file of `std` or of a module inside it");
     }
 }
 

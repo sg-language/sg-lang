@@ -1,17 +1,19 @@
 # unicode
 
-The module `unicode` of the library (see [the library](../README.md)). The normal forms of Unicode (UAX #15): a text in NFC, NFD, NFKC or NFKD, and whether it is in one already.
+The module `std.unicode`, inside the language's own module (see [`std`](../README.md)). The general category of a character (`c.category()`), and the normal forms of Unicode (UAX #15): a text in NFC, NFD, NFKC or NFKD, and whether it is in one already.
 
-Types: `Unicode`, `NormalizationForm`. Every function, with programs that run: [Normal forms of Unicode](https://sg-lang.org/library/unicode) on the site.
+Types: `UnicodeCategory`, `Unicode`, `NormalizationForm`. Every function, with programs that run: [Normal forms of Unicode](https://sg-lang.org/library/unicode) on the site.
 
 ## Naming its types
 
 The types are seen from every file of a program, with no `require` line and no `use` line
-(see [the library](../README.md#naming-a-type)).
+(see [`std`](../README.md#naming-a-type)).
 
 ## What is here
 
-- `unicode.sg`: the module.
+- `category.sg`: `UnicodeCategory`, read from the tables of the compiler (`System.charCategory`); a file at the
+  top of `std` until choice 2973, and read for a program that names the type or calls `category()`. Its test is `interpreter/tests/cases/ok_char_category`.
+- `unicode.sg`: the normal forms.
 - `tables.sg`: the tables of Unicode 17.0, made by `interpreter/tools/unicode_tables.py` from the Unicode
   Character Database (do not edit; run the tool, which checks every code point against Python's normalization).
 - `interpreter/tests/std/unicode/`: programs of one file, each with the `.out` file of what it prints. `cargo test`
@@ -24,7 +26,7 @@ The types are seen from every file of a program, with no `require` line and no `
 ## How it was decided and built
 
 Each row is a decision with its reason, in the order it was made, moved here from `design/rules/text.md` when the
-module left `std` as a package (choice 2287; it comes with the compiler again since choice 2964, and the rows
+module left `std` as a package (choice 2287; it is a module inside `std` since choice 2964, and the rows
 keep the names of their day); the choices are in [the records by day](../../../../design/decisions/README.md).
 
 | Topic | Decision | Reason |

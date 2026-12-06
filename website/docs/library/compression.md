@@ -10,7 +10,7 @@ sidebar_position: 18
 zip archives and PNG images hold; zlib (RFC 1950) puts two bytes before it and an Adler-32 after it, as HTTP's
 `deflate` and many file formats do; gzip (RFC 1952) puts a header before it and a CRC-32 and the length after
 it, as `.gz` files and HTTP's `gzip` do. They are written in SG
-and comes with the compiler: a program names its types with no `use` line.
+in `std.compression`, inside the module `std`: a program names their types with no `use` line.
 
 The compressor is zlib's, written again in SG step for step: at every level from 0 (stored as it is) to 9
 (smallest) it gives the same bytes as zlib 1.3.1, so a file made by SG is the file `gzip` and every program that

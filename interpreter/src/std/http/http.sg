@@ -1,6 +1,6 @@
 // HTTP/1.1 on the server's side of a connection (RFC 9112), as Zig's `std.http.Server` does it:
 // no callbacks, the program pulls each request and answers it (choices 1765 to 1785). The module
-// `http` of the library (choices 2266 and 2964).
+// `std.http` (choices 2266 and 2964).
 //
 //     var conn = HttpConnection(stream)
 //     while try await conn.receiveHeadAsync() {

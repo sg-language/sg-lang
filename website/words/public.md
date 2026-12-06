@@ -192,7 +192,7 @@ void main() {
 90000
 ```
 
-The fields of `JsonOptions`, of the library, are public, so a program builds it field by field
+The fields of `JsonOptions`, of `std.json`, are public, so a program builds it field by field
 and changes it. A `Duration` keeps
 its count of nanoseconds to itself: it is made by its functions and read through its methods.
 

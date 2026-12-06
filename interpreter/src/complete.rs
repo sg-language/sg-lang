@@ -424,8 +424,8 @@ pub fn offered(root: &Path, every: bool, texts: HashMap<PathBuf, String>, path: 
     let context = context(text, start, at)?;
     let Holed { index, file, text: checked, visible, mut modules, sources } = holed(root, every, texts, path, read, (start, end, HOLE), cache)?;
     if context == Context::Module {
-        // A module of the library is among those a file reaches, and no `use` line names it (2965).
-        modules.extend(sources.files[file].map.packages.iter().map(|(written, _)| written.clone()).filter(|written| crate::source::library_module(written).is_none()));
+        // A module inside `std` is among those a file reaches, and no `use` line names it (2965).
+        modules.extend(sources.files[file].map.packages.iter().map(|(written, _)| written.clone()).filter(|written| crate::source::std_module(written).is_none()));
         if sources.files[file].map.prefix.is_empty() {
             let folder = if root.is_dir() { root.to_path_buf() } else { root.parent().map(Path::to_path_buf).unwrap_or_default() };
             folders(&folder, "", 0, &mut modules);
@@ -1091,8 +1091,8 @@ pub fn items(index: &Index, file: usize, context: &Context, visible: &[usize], m
             }
             // The types of the language's own module, seen from every module, also those of
             // its files the program does not read yet.
-            // So are the types of the modules of the library (choice 2965).
-            for name in crate::source::std_types().chain(crate::source::library_types()) {
+            // So are the types of the modules inside `std` (choice 2965).
+            for name in crate::source::std_types().chain(crate::source::std_module_types()) {
                 offer.push(Item { label: name.to_string(), kind: CLASS, detail: format!("type {name}"), doc: String::new(), sort: format!("3{name}") });
             }
             // A module, written in front of one of its names.

@@ -1,13 +1,13 @@
 # commandline
 
-The module `commandline` of the library (see [the library](../README.md)). The command line of a program, declared and then read the GNU way: flags, options with a value, and the words in their places, with `--help` written for it.
+The module `std.commandline`, inside the language's own module (see [`std`](../README.md)). The command line of a program, declared and then read the GNU way: flags, options with a value, and the words in their places, with `--help` written for it.
 
 Types: `CommandLine`, `CommandLineArguments` (`Arguments` until choice 2966), `CommandLineError`. Every function, with programs that run: [The command line](https://sg-lang.org/library/commandline) on the site.
 
 ## Naming its types
 
 The types are seen from every file of a program, with no `require` line and no `use` line
-(see [the library](../README.md#naming-a-type)).
+(see [`std`](../README.md#naming-a-type)).
 
 ## What is here
 
@@ -20,7 +20,7 @@ The types are seen from every file of a program, with no `require` line and no `
 ## How it was decided and built
 
 Each row is a decision with its reason, in the order it was made, moved here from `design/rules/library.md` when the
-module left `std` as a package (choice 2287; it comes with the compiler again since choice 2964, and the rows
+module left `std` as a package (choice 2287; it is a module inside `std` since choice 2964, and the rows
 keep the names of their day); the choices are in [the records by day](../../../../design/decisions/README.md).
 
 | Topic | Decision | Reason |

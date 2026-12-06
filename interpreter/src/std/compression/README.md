@@ -1,13 +1,13 @@
 # compression
 
-The module `compression` of the library (see [the library](../README.md)). DEFLATE (RFC 1951), zlib (RFC 1950) and gzip (RFC 1952), both ways, at once or as a stream, with zlib's bytes at every level and a limit on what is opened; and zip archives, read and written over the same DEFLATE, checked for Zip Slip and bombs before anything is read. Zip archives are in this package, not in one of their own, because they drive the inflater and the deflater from inside (choice 2282).
+The module `std.compression`, inside the language's own module (see [`std`](../README.md)). DEFLATE (RFC 1951), zlib (RFC 1950) and gzip (RFC 1952), both ways, at once or as a stream, with zlib's bytes at every level and a limit on what is opened; and zip archives, read and written over the same DEFLATE, checked for Zip Slip and bombs before anything is read. Zip archives are in this package, not in one of their own, because they drive the inflater and the deflater from inside (choice 2282).
 
 Types: `Deflate`, `Zlib`, `Gzip`, `Compressor`, `Decompressor`, `GzipReader` (the gzip of any reader, itself an `IReader`), `CompressError`, `ZipReader`, `ZipWriter`, `ZipEntry`, `ZipMethod`, `ZipError`. Every method, with programs that run: [Compression](https://sg-lang.org/library/compression) and [Zip archives](https://sg-lang.org/library/zip) on the site.
 
 ## Naming its types
 
 The types are seen from every file of a program, with no `require` line and no `use` line
-(see [the library](../README.md#naming-a-type)). It names `Unicode` of the module `unicode`: a name in a zip archive is compared in its normal form (choice 2291).
+(see [`std`](../README.md#naming-a-type)). It names `Unicode` of the module `std.unicode`: a name in a zip archive is compared in its normal form (choice 2291).
 
 ## What is here
 
@@ -23,7 +23,7 @@ A level outside 0 to 9 is a panic when the program runs, one written in the prog
 ## How it was decided and built
 
 Each row is a decision with its reason, in the order it was made, moved here from `design/rules/library.md`
-when the module left `std` as a package (choice 2266; it comes with the compiler again since choice 2964, and the
+when the module left `std` as a package (choice 2266; it is a module inside `std` since choice 2964, and the
 rows keep the names of their day); the choices are in [the records by day](../../../../design/decisions/README.md).
 
 | Topic | Decision | Reason |

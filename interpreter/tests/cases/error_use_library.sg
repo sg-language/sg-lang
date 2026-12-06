@@ -1,8 +1,0 @@
-// The modules of the library come with the language, and their types are seen with no line, as
-// those of the language's own module are (choice 2965): a `use` line that names one is told so.
-
-use std.json
-
-void main() {
-    print(Json.parse("[1]") is Ok(_))
-}

@@ -1,6 +1,6 @@
 // The command line of a program, declared and then read: the flags, the options that take a value
 // and the words in their places (choices 1410, 1423-1433). Written in SG, the module
-// `commandline` of the library (choices 2287 and 2964). GNU's way of writing: `--name value`, `--name=value`, `-v`, `-vq`, `-ofile`, `-vo file`;
+// `std.commandline` (choices 2287 and 2964). GNU's way of writing: `--name value`, `--name=value`, `-v`, `-vq`, `-ofile`, `-vo file`;
 // options may come after the words, `--` makes every word after it a word, a lone `-` is a word.
 // A long name is never shortened (`--verb` is not `--verbose`): a script that worked would read
 // another option once one more is declared. What the program declares wrongly is a panic the first

@@ -1,4 +1,4 @@
-//! The decompressors of the library (choice 1492), on any bytes: the first byte
+//! The decompressors of `std.compression` (choice 1492), on any bytes: the first byte
 //! chooses the format (DEFLATE, zlib or gzip), the rest is opened with a limit of a megabyte. Each
 //! ends with the bytes or a `CompressError`, never a panic of SG or of Rust, a hang or a stack run
 //! out. An input of up to 2 KB is also compressed at the level its second byte chooses, and must
@@ -38,7 +38,7 @@ fuzz_target!(|data: &[u8]| {
 {round}}}
 "
     );
-    if sg_fuzz::run_with_library(&program).is_err() {
+    if sg_fuzz::run_with_std(&program).is_err() {
         panic!("the program stopped");
     }
 });

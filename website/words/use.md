@@ -68,8 +68,8 @@ void main() {
 logs/today.txt
 ```
 
-`Duration` and `Path` are types of `std`, seen from every file, and so are the types of the rest of the
-library: `Json`, `Regex`, `Hex`. `use json` and `use std.json` are errors that say to take the line away.
+`Duration` and `Path` are types of `std`, seen from every file, and so are those of the modules inside it:
+`Json`, `Regex`, `Hex`. `use json` and `use std.json` are errors that say to take the line away.
 
 ### A name of your own, and the library's by its full name
 
@@ -353,8 +353,8 @@ error: `std` is the language's own module, and its types are seen from every mod
   hint: take the line away: `Duration`, `Instant` and `DateTime` need no `use`
 ```
 
-A name after `std` gets the same answer: `use std.time` and `use std.io` look for nothing inside the library,
-because the library is one module and no folder of a program is named `std`.
+A name after `std` gets the same answer: `use std.time` and `use std.json` look for nothing inside `std`,
+because its modules have no name a program writes and no folder of a program is named `std`.
 
 ```sg error
 use std.time

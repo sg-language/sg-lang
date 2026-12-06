@@ -288,7 +288,7 @@ pub fn language_type(name: &str) -> String {
     format!("{KEEP_MODULE}{}.{name}", crate::source::STD_MODULE)
 }
 
-/// A message names the types of the language's own module and of the library as a program writes
+/// A message names the types of the language's own module and of the modules inside it as a program writes
 /// them: `Duration`, not `std.Duration`. No module of a program is named `std`, so the prefix is always theirs,
 /// but where the message keeps it (`language_type`).
 fn unprefixed(text: &str) -> std::borrow::Cow<'_, str> {
@@ -307,10 +307,10 @@ fn unprefixed(text: &str) -> std::borrow::Cow<'_, str> {
             out.push_str(&prefix);
         }
         rest = &rest[at + prefix.len()..];
-        // A type of a module of the library is written with no module either (choice 2965):
+        // A type of a module inside `std` is written with no module either (choice 2965):
         // `Json`, not `std.json.Json`.
         if !joined && !kept {
-            let module = crate::source::LIBRARY.iter().find_map(|library| rest.strip_prefix(library.name).and_then(|after| after.strip_prefix('.')));
+            let module = crate::source::STD_MODULES.iter().find_map(|inner| rest.strip_prefix(inner.name).and_then(|after| after.strip_prefix('.')));
             rest = module.unwrap_or(rest);
         }
     }

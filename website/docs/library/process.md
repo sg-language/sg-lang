@@ -12,7 +12,7 @@ says how a program ended, and `ProcessError` why it did not do its work. What a 
 sessions, a job in front at the terminal, `ProcessChange`, a program at a terminal of its own) is on
 [Shells and terminals](./shells.md). `OperatingSystem` says which system the program is built for, `Environment` reads the variables the
 program was started with, and `Signals` waits for the signals of the system. All of them are written in SG in
-the module `std`.
+`std.os`, inside the module `std`.
 
 No shell reads the words of a `Command`: each argument reaches the program as it is written, so a text from
 outside never becomes a command of its own. The programs on this page start `sh -c` on Linux and macOS and

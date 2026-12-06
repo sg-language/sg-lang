@@ -7,7 +7,7 @@ sidebar_position: 16
 # JSON
 
 `Json.parse` reads a JSON text (RFC 8259) into a `JsonValue`, and `toJson` writes one back. It is written in
-SG and comes with the compiler: a program names its types with no `use` line. Reading is strict: what the RFC does not allow is an error with its line and column,
+SG in `std.json`, inside the module `std`: a program names its types with no `use` line. Reading is strict: what the RFC does not allow is an error with its line and column,
 and so is a name given twice in one object, which the RFC leaves to the reader. Two programs that read one
 text never get two different values.
 

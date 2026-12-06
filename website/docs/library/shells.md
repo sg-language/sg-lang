@@ -9,7 +9,7 @@ sidebar_position: 9
 What a shell, a job runner or a terminal emulator needs, beside what [Programs and the system](./process.md) gives
 every program: a program started in a group or a session of its own, a job put in front at the `Terminal`, what
 became of a program that runs (`ProcessChange`), and a program started at a terminal made for it. Most programs
-need none of it. All of it is written in SG in the module `std`.
+need none of it. All of it is written in SG in `std.os`, inside the module `std`.
 
 ## On `Command`, `Process` and `Pipeline`
 

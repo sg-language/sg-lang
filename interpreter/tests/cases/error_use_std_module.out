@@ -1,0 +1,5 @@
+error: `std` is the language's own module, and its types are seen from every module
+  --> error_use_std_module.sg:4:5
+ 4 | use std.json
+   |     ^^^^^^^^
+  hint: take the line away: `Json`, `JsonValue` and the other types of `std` need no `use`

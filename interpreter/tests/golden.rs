@@ -107,14 +107,14 @@ fn given(path: &Path, work: &Path) -> Given {
     Given { args, input, dir }
 }
 
-/// The folder of the programs that test the modules of the library (choice 2964): a folder for
+/// The folder of the programs that test the modules inside `std` (choice 2964): a folder for
 /// each module, `tests/std/json`, with programs of one file, as `tests/cases` has, each naming the
 /// module with `use std.json`.
 fn library_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("std")
 }
 
-/// The programs of one file that test the modules of the library.
+/// The programs of one file that test the modules inside `std`.
 fn library_cases() -> Vec<PathBuf> {
     let mut found = Vec::new();
     for entry in std::fs::read_dir(library_root()).unwrap() {
@@ -130,7 +130,7 @@ fn library_cases() -> Vec<PathBuf> {
     found
 }
 
-/// Whether `path` is a program that tests a module of the library: read from its folder, and its
+/// Whether `path` is a program that tests a module inside `std`: read from its folder, and its
 /// path written from the folder of those tests (`json/ok_json.sg`).
 fn in_library(path: &Path) -> bool {
     path.starts_with(library_root())
@@ -442,7 +442,7 @@ fn run_file(path: &Path) -> String {
     }
     let mut out = Vec::new();
     let mut err = Vec::new();
-    // A program that tests a module of the library is read from its folder.
+    // A program that tests a module inside `std` is read from its folder.
     if in_library(path) {
         let mut sources = sg::load(path, false).unwrap();
         if !name.starts_with("error_") {
@@ -893,7 +893,7 @@ fn compiled() {
         }
     }
     files.sort();
-    // The programs that test the modules of the library.
+    // The programs that test the modules inside `std`.
     files.extend(library_cases().into_iter().filter(|path| !path.file_name().unwrap().to_string_lossy().starts_with("tests_")));
     // Programs with modules: the programs of one file next to the modules, and the folders
     // that are programs.
@@ -3207,23 +3207,23 @@ impl Terminal {
     }
 }
 
-/// The modules inside `std` (choices 2964, 2972 to 2976): the table of the compiler (`LIBRARY`),
+/// The modules inside `std` (choices 2964, 2972 to 2976): the table of the compiler (`STD_MODULES`),
 /// which holds their files and says which module a type is in (for the hint of 2966), names each
 /// folder of `src/std/`, every file of SG in it, and exactly the public types of those files, each
 /// file brought by types of its module; and each has its tests in `tests/std/`, but those that
 /// were files of `std` itself, tested in `tests/cases` with the rest of it. A module writes
 /// `unsafe` as the files of `std` do (choice 2970).
 #[test]
-fn the_library_is_as_the_compiler_says() {
+fn the_modules_of_std_are_as_the_compiler_says() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("std");
     let mut folders: Vec<String> = std::fs::read_dir(&root).unwrap().map(|entry| entry.unwrap().path()).filter(|path| path.is_dir()).map(|path| path.file_name().unwrap().to_string_lossy().into_owned()).collect();
     folders.sort();
-    let mut listed: Vec<String> = sg::source::LIBRARY.iter().map(|library| library.name.to_string()).collect();
+    let mut listed: Vec<String> = sg::source::STD_MODULES.iter().map(|inner| inner.name.to_string()).collect();
     listed.sort();
-    assert_eq!(folders, listed, "the folders of `src/std/` and `LIBRARY`");
-    for library in sg::source::LIBRARY {
-        let name = library.name;
-        assert_eq!(library.module, format!("std.{name}"));
+    assert_eq!(folders, listed, "the folders of `src/std/` and `STD_MODULES`");
+    for inner in sg::source::STD_MODULES {
+        let name = inner.name;
+        assert_eq!(inner.module, format!("std.{name}"));
         let in_cases = ["files", "os", "hash"].contains(&name);
         assert_eq!(library_root().join(name).is_dir(), !in_cases, "the tests of {name} in `tests/std/`");
         let folder = root.join(name);
@@ -3247,16 +3247,16 @@ fn the_library_is_as_the_compiler_says() {
             }
         }
         files.sort();
-        for (file, _, brought_by) in library.files {
-            assert!(!brought_by.is_empty() && brought_by.iter().all(|ty| library.types.contains(ty)), "{file} is brought by types of its module");
+        for (file, _, brought_by) in inner.files {
+            assert!(!brought_by.is_empty() && brought_by.iter().all(|ty| inner.types.contains(ty)), "{file} is brought by types of its module");
         }
-        let mut held: Vec<String> = library.files.iter().map(|(file, _, _)| file.to_string()).collect();
+        let mut held: Vec<String> = inner.files.iter().map(|(file, _, _)| file.to_string()).collect();
         held.sort();
-        assert_eq!(files, held, "the files of `src/std/{name}/` and those `LIBRARY` holds");
+        assert_eq!(files, held, "the files of `src/std/{name}/` and those `STD_MODULES` holds");
         public.sort();
-        let mut types: Vec<String> = library.types.iter().map(|ty| ty.to_string()).collect();
+        let mut types: Vec<String> = inner.types.iter().map(|ty| ty.to_string()).collect();
         types.sort();
-        assert_eq!(public, types, "the public types of the module `{}`", library.module);
+        assert_eq!(public, types, "the public types of the module `{}`", inner.module);
     }
     // Every type is seen from every module by its name alone: no two modules give one name, and
     // none gives a name of the language's own module or of a type the compiler has.
@@ -3264,7 +3264,7 @@ fn the_library_is_as_the_compiler_says() {
     for name in sg::source::std_types() {
         assert!(seen.insert(name), "`{name}` is given twice");
     }
-    for name in sg::source::LIBRARY.iter().flat_map(|library| library.types.iter().copied()) {
+    for name in sg::source::STD_MODULES.iter().flat_map(|inner| inner.types.iter().copied()) {
         assert!(seen.insert(name), "`{name}` is given twice");
         assert!(!sg::check::is_language_type(name), "`{name}` is a type the compiler has");
     }

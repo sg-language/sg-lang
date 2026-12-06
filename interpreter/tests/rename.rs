@@ -12,7 +12,7 @@ use sg::index::{Index, Origin};
 use sg::rename;
 
 /// The programs of the repository: each `ok_` case of the tests, each folder with a `main.sg`
-/// and each file that is a program of its own among the examples, the trials and the tests of the library.
+/// and each file that is a program of its own among the examples, the trials and the tests of the modules inside `std`.
 fn programs() -> Vec<PathBuf> {
     let interpreter = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut found: Vec<PathBuf> = std::fs::read_dir(interpreter.join("tests").join("cases")).unwrap().flatten().map(|entry| entry.path()).filter(|path| path.extension().is_some_and(|ext| ext == "sg") && path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("ok_"))).collect();

@@ -1,0 +1,20 @@
+// A module inside `std` comes with the language (choice 2964): its types are seen with no line
+// (choice 2965), and a type of the program's own of the same name comes first (choice 1456), that
+// of `std.json` then written as `std.Json`, as a type of `std` itself is (choice 2251).
+// A panic inside `std.json` is shown at the call of the program (choice 2285): see the `panic_`
+// programs of `tests/std/json`.
+
+struct Json {
+    string text
+}
+
+void main() {
+    var own = Json { text = "the program's own" }
+    print(own.text)
+    var value = std.Json.parse("[1, {\"a\": true}]") ?? JsonValue.Null
+    print(value)
+    match std.Json.parse("[1,]") {
+        Ok(_) => print("parsed")
+        Error(e) => print(e)
+    }
+}

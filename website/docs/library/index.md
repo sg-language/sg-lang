@@ -6,8 +6,8 @@ sidebar_position: 0
 
 # Library
 
-SG's library comes with the compiler, in three parts. A program names a type of any of them with nothing
-written before it: no `use` line, and nothing in `sg.project`.
+SG's library comes with the compiler, in two parts. A program names a type of either with nothing written
+before it: no `use` line, and nothing in `sg.project`.
 
 **Built into the language** are the types the compiler knows by themselves: the numbers, `bool`, `char` and
 `string`; `T?` and `Result<T, E>`; arrays, slices, `List<T>`, `HashMap<K, V>` and `HashSet<T>`; `File`,
@@ -15,19 +15,29 @@ written before it: no `use` line, and nothing in `sg.project`.
 and cancellation; `Memory` and the types of C. Their methods are checked by the compiler itself, which is how
 it can say, for example, that `name.trim()` alone does nothing.
 
-**The module `std`** is the part written in SG: the clock (`Duration`, `Instant`, `DateTime`,
-`DateTimeOffset`), random numbers (`Random`, `SecureRandom`), CRC-32 and Adler-32 (`Crc32`, `Adler32`),
-SHA-256 and HMAC (`Sha256`, `Hmac`), a log (`Log`), the general category of a character (`UnicodeCategory`),
-folders and paths (`Directory`, `DirectoryWatcher`, `Path`, `FileInfo`), other programs (`Command`, `Process`, `Pipeline`), `Terminal`, `Environment`, `Signals`, `MemoryOrder`, and the network
-beyond a TCP connection. It comes with the compiler. A program gets it by naming one of its types, from every
-module, with nothing written: `use std`, like `use std.time`, is an error whose hint is to take the line away. Only `std` itself can
-reach the calls of the system under it, so a program always goes through a type that gives the call its
-meaning.
+**The module `std`** is the part written in SG. At its top are the clock (`Duration`, `Instant`, `DateTime`,
+`DateTimeOffset`), random numbers (`Random`, `SecureRandom`), a log (`Log`), `MemoryOrder` and the contracts of
+a stream (`IReader`, `IWriter`). The rest is kept by subject in modules inside it:
 
-**The rest of the library** is written in SG too, and has no privilege of `std`: it reaches the system through
-the types of `std`, as a program does. It holds JSON, regular expressions, compression and zip archives, HTTP,
-hex, Base64 and percent, the command line, the normal forms of Unicode, the options of a datagram socket and the
-contracts of a database. Only a program that names one of its types is compiled with it.
+| Module | What it holds |
+|---|---|
+| `std.files` | Folders and paths: `Directory`, `DirectoryWatcher`, `Path`, `FileInfo`, `MappedFile` |
+| `std.os` | Other programs (`Command`, `Process`, `Pipeline`), `Terminal`, `Environment`, `Signals` |
+| `std.net` | The network beyond a TCP connection: `SocketAddress`, `UdpSocket`, `UdpOptions`, `Multicast` |
+| `std.hash` | SHA-256 and HMAC (`Sha256`, `Hmac`), CRC-32 and Adler-32 (`Crc32`, `Adler32`) |
+| `std.unicode` | The general category of a character (`UnicodeCategory`) and the normal forms (`Unicode`) |
+| `std.json` | JSON: `Json`, `JsonValue`, `JsonObject`, `JsonReader` |
+| `std.regex` | Regular expressions: `Regex`, `RegexMatch`, `RegexCaptures` |
+| `std.compression` | DEFLATE, zlib, gzip and zip archives: `Gzip`, `Zlib`, `ZipReader`, `ZipWriter` |
+| `std.http` | The server's side of HTTP/1.1: `HttpConnection`, `HttpRequest` |
+| `std.encoding` | Hex, Base64 and percent: `Hex`, `Base64`, `Percent` |
+| `std.commandline` | The command line: `CommandLine`, `CommandLineArguments` |
+| `std.sql` | The contracts of a database: `Sql`, `IDriver`, `IConnection`, `IRows` |
+
+The modules keep their names apart, and nothing more: a program writes none of them. It names a type, from
+every module of its own, and only the files that hold the types it names are compiled with it. `use std`, like
+`use std.json`, is an error whose hint is to take the line away. Only `std` itself can reach the calls of the
+system under it, so a program always goes through a type that gives the call its meaning.
 
 ```sg
 void main() {
@@ -60,8 +70,8 @@ void main() {
 SG
 ```
 
-A type of the program's own comes first, so a program may have a `Json` or a `Duration` of its own; the
-library's is then written with `std` before it:
+A type of the program's own comes first, so a program may have a `Json` or a `Duration` of its own; that of
+`std` is then written with `std` before it:
 
 ```sg
 struct Json {
@@ -120,9 +130,6 @@ with neither is called on the type (`Duration.fromSeconds(1)`). A `Result<T, E>`
 - [What every type has](./types.md): what the language makes for a struct and an enum, `take` of a `T?`,
   `replace`, `makeUnique` of a `shared T`, the variants of `Result<T, E>`, and `print`, `assert`, `panic`, `exit`,
   `same` and `swap`.
-
-The rest of the library, written in SG:
-
 - [JSON](./json.md): `Json`, `JsonValue` and `JsonObject`, JSON read strictly, looked into,
   built and written back.
 - [Regular expressions](./regex.md): `Regex`, `RegexMatch` and `RegexCaptures`, patterns matched in a
@@ -132,8 +139,8 @@ The rest of the library, written in SG:
 - [Zip archives](./zip.md): `ZipReader` and `ZipWriter`, archives checked for Zip Slip
   and bombs before anything is read.
 - [HTTP](./http.md): `HttpConnection`, `HttpRequest` and `HttpOptions`, the server's side of
-  HTTP/1.1, each request pulled and answered, read where it lies, and what is malformed or too large refused by
-  the library.
+  HTTP/1.1, each request pulled and answered, read where it lies, and what is malformed or too large refused
+  before the program sees it.
 - [Hex, Base64 and percent](./encoding.md): `Hex`, `Base64` and `Percent`, bytes written
   as text and read back strictly.
 - [The command line](./commandline.md): `CommandLine` and `CommandLineArguments`, flags, options

@@ -1,5 +1,5 @@
-// The types of the modules of the library are seen from every module with no line (choice 2965),
-// those of two modules side by side, and a module of the library that names another brings it
+// The types of the modules inside `std` are seen from every module with no line (choice 2965),
+// those of two modules side by side, and a module inside `std` that names another brings it
 // (a `ZipWriter` names `Unicode`). What a module keeps to itself is not seen: the program gives
 // the name `percentUnreserved` to a function of its own.
 

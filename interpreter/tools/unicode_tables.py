@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Makes src/unicode_tables.rs, the Unicode tables of SG, and the tables of normalization of the
-module `unicode` of the library (src/std/unicode/tables.sg, choices 2290 and 2964), from the Unicode Character
+module `std.unicode` (src/std/unicode/tables.sg, choices 2290 and 2964), from the Unicode Character
 Database.
 
     python3 -I tools/unicode_tables.py [folder]

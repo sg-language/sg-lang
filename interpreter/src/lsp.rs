@@ -708,7 +708,7 @@ fn std_folder(state: &mut State) -> Option<PathBuf> {
 /// of whichever version of `sg` wrote it: what differs from the text read is not answered.
 fn read_as(path: &Path, cache: &[PathBuf]) -> PathBuf {
     // What follows the folder of the version: `time.sg`, or `json/json.sg` for a file of a module
-    // of the library (choice 2964).
+    // inside `std` (choice 2964).
     let inside = cache.iter().find_map(|folder| {
         let mut parts = path.strip_prefix(folder.join("std")).ok()?.components();
         parts.next()?;

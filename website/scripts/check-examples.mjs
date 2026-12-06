@@ -5,7 +5,7 @@
 // `main` that ends with an error); for both the ```text after it is how the output starts. ```sg test runs
 // its tests (`sg test`). ```sg nocheck is not run: a part of a program, or one that needs files beside it
 // (modules, a C file); keep those few. The program is written as `example.sg` in a folder of its own,
-// so the messages name that file. A program names the types of the library (`Json`, `Regex`) with no line, as any
+// so the messages name that file. A program names the types of `std` (`Json`, `Regex`) with no line, as any
 // program does. The root README of the repository is held to the same rules. `plain/check.mjs`
 // runs the pages of the words and the front page. `SG` names the sg program (../interpreter/target/release/sg by default).
 import { execFileSync } from 'node:child_process';

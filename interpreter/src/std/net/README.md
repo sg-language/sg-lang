@@ -1,19 +1,23 @@
-| <a id="a-package-not-std"></a>A module of its own, not `std` | *Decided on 29 November 2026 (choices 2323, 2327, 2328), as a package; a module of the library since choice 2964, with the `unsafe` it writes.*# netoptions
+# net
 
-The module `netoptions` of the library (see [the library](../README.md)). What a datagram socket of
-`std` does not set itself: sending to every host of a network (broadcast), the time to live of what it sends, the
-sizes of the system's buffers, a port that several programs share, and multicast.
+The module `std.net`, inside the language's own module (see [`std`](../README.md)). The network beyond a TCP
+connection: where a socket is (`SocketAddress`), a socket that sends and receives datagrams (`UdpSocket`) and
+what one receive gave (`Received`); and what a datagram socket does not set itself: sending to every host of a
+network (broadcast), the time to live of what it sends, the sizes of the system's buffers, a port that several
+programs share, and multicast (`UdpOptions`, `Multicast`).
 
-Types: `UdpOptions`, `Multicast`. Every function, with programs that run: [Socket options](https://sg-lang.org/library/netoptions) on the site.
+Types: `SocketAddress`, `UdpSocket`, `Received`, `UdpOptions`, `Multicast`. Every function, with programs that
+run: [Network](https://sg-lang.org/library/network) and [Socket options](https://sg-lang.org/library/netoptions)
+on the site.
 
 ## Naming its types
 
 The types are seen from every file of a program, with no `require` line and no `use` line
-(see [the library](../README.md#naming-a-type)).
+(see [`std`](../README.md#naming-a-type)).
 
-The module calls the system's functions of sockets (`setsockopt`, `getsockopt`, `socket`, `bind`) on the socket's
-handle (`socket.handle()`, `unsafe UdpSocket.fromHandle`), inside `unsafe`: it is the one module of the library
-that writes it, and a program that names its types allows nothing for it.
+The options call the system's functions of sockets (`setsockopt`, `getsockopt`, `socket`, `bind`) on the
+socket's handle (`socket.handle()`, `unsafe UdpSocket.fromHandle`), inside `unsafe`, as other files of `std`
+do (choice 2970); a program that names their types allows nothing for it.
 
 ## An example
 
@@ -48,18 +52,23 @@ datagrams of the group, and `receiveFrom` takes the first.
 
 ## What is here
 
-- `netoptions.sg`: the module.
-- `interpreter/tests/std/netoptions/`: programs of one file, each with the `.out` file of what it prints. `cargo test`
+- `net.sg`: addresses and datagram sockets; the calls of the system under them (`System.udpBind`,
+  `System.udpSend`, `System.lookup` and the others) are the compiler's own.
+- `options.sg`: the options of a datagram socket (`netoptions.sg` of the package until choice 2972).
+- `interpreter/tests/std/net/`: programs of one file, each with the `.out` file of what it prints. `cargo test`
   in `interpreter/` runs each interpreted and compiled, under the
   sanitizers; `sg <name>.sg` there runs one, and `UPDATE_GOLDEN=1 cargo test --release --test golden` writes the
-  `.out` files again. They hold what every machine answers alike.
-- `interpreter/tests/std/netoptions/environment`: `check.sg`, what the network of the machine decides (broadcast, a group's datagrams reaching
-  two sockets of one port, the loop, a link-local address answered), run by `datagrams_on_this_machine` in
-  `interpreter/tests/cli.rs` with what the machine has; a check that cannot run there says why.
+  `.out` files again. They hold what every machine answers alike. The tests of `UdpSocket` and `SocketAddress`
+  are in `interpreter/tests/cases` (`ok_udp_address`, `ok_udp_async`, `ok_udp_from_handle` and the others).
+- `interpreter/tests/std/net/environment`: `check.sg`, what the network of the machine decides (broadcast, a
+  group's datagrams reaching two sockets of one port, the loop, a link-local address answered), run by
+  `datagrams_on_this_machine` in `interpreter/tests/cli.rs` with what the machine has; a check that cannot run
+  there says why.
 
 ## How it was decided and built
 
-Each row is a decision with its reason, in the order it was made; the choices are in
+Each row is a decision on the options with its reason, in the order it was made; the rows keep the names of
+their day (the package `netoptions`), and the choices are in
 [the records by day](../../../../design/decisions/2026-11-29.md#datagrams-rest).
 
 | Topic | Decision | Reason |

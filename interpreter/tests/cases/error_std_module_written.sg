@@ -1,4 +1,4 @@
-// A type of the library is written alone, `Json`, or as `std.Json` beside a type of the program
+// A type of a module inside `std` is written alone, `Json`, or as `std.Json` beside a type of the program
 // with its name (choice 2965). The module its files are is not a name a program writes.
 
 void main() {

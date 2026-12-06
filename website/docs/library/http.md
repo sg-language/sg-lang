@@ -6,8 +6,8 @@ sidebar_position: 20
 
 # HTTP
 
-`HttpConnection` is the server's side of HTTP/1.1 (RFC 9112) on a `TcpStream`, written in SG;
-it comes with the compiler, and a program names its types with no `use` line. There are no callbacks: the program pulls a request, looks at it, and answers it, so the
+`HttpConnection` is the server's side of HTTP/1.1 (RFC 9112) on a `TcpStream`, written in SG in
+`std.http`, inside the module `std`, and a program names its types with no `use` line. There are no callbacks: the program pulls a request, looks at it, and answers it, so the
 connection is an ordinary loop in an ordinary task,
 and its errors, its time limits and its cancellation are those of every other task.
 

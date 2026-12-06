@@ -847,8 +847,8 @@ fn resolve_in(places: &Places, budget: &mut Budget, project: &Project, old: &[Lo
     let mut locals: HashMap<Key, PathBuf> = HashMap::new();
     for require in &project.requires {
         // What was an official package comes with the language (choice 2967): nothing is fetched.
-        if let Some(library) = crate::source::library_once_at(&require.address) {
-            return Err(format!("{}:{}: {}", project.path.display(), require.line, crate::source::comes_with_the_language(library)));
+        if let Some(inner) = crate::source::std_module_once_at(&require.address) {
+            return Err(format!("{}:{}: {}", project.path.display(), require.line, crate::source::comes_with_the_language(inner)));
         }
         if let Some(local) = project.locals.iter().find(|local| local.name == require.name) {
             locals.insert((require.address.clone(), require.version.major), crate::source::cleaned(&folder.join(&local.folder)));
@@ -1042,8 +1042,8 @@ fn add(spec: &str) -> Result<(), Failure> {
         None => (spec, None),
     };
     project::address_ok(address)?;
-    if let Some(library) = crate::source::library_once_at(address) {
-        return Err(Failure::Error(crate::source::nothing_to_add(library)));
+    if let Some(inner) = crate::source::std_module_once_at(address) {
+        return Err(Failure::Error(crate::source::nothing_to_add(inner)));
     }
     let fits: Vec<u64> = match wanted {
         None => Vec::new(),

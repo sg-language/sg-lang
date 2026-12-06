@@ -1,13 +1,13 @@
 # encoding
 
-The module `encoding` of the library (see [the library](../README.md)). Bytes written as text and read back, strictly: hex and Base64 (RFC 4648) and the percent-encoding of URLs (RFC 3986).
+The module `std.encoding`, inside the language's own module (see [`std`](../README.md)). Bytes written as text and read back, strictly: hex and Base64 (RFC 4648) and the percent-encoding of URLs (RFC 3986).
 
 Types: `Hex`, `Base64`, `Percent`, `DecodeError`. Every function, with programs that run: [Hex, Base64 and percent](https://sg-lang.org/library/encoding) on the site.
 
 ## Naming its types
 
 The types are seen from every file of a program, with no `require` line and no `use` line
-(see [the library](../README.md#naming-a-type)).
+(see [`std`](../README.md#naming-a-type)).
 
 ## What is here
 
@@ -20,7 +20,7 @@ The types are seen from every file of a program, with no `require` line and no `
 ## How it was decided and built
 
 Each row is a decision with its reason, in the order it was made, moved here from `design/rules/library.md` when the
-module left `std` as a package (choice 2287; it comes with the compiler again since choice 2964, and the rows
+module left `std` as a package (choice 2287; it is a module inside `std` since choice 2964, and the rows
 keep the names of their day); the choices are in [the records by day](../../../../design/decisions/README.md).
 
 | Topic | Decision | Reason |

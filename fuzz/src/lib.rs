@@ -13,10 +13,10 @@ pub fn on_large_stack(work: impl FnOnce() + Send) {
     });
 }
 
-/// Runs `program`, which names a type of a module of the library (`Regex`): the program is one
+/// Runs `program`, which names a type of a module inside `std` (`Regex`): the program is one
 /// text, never written, and the module comes with the compiler (choice 2964). Its other files
 /// are not there, as for `PATH`.
-pub fn run_with_library(program: &str) -> Result<(), sg::Stop> {
+pub fn run_with_std(program: &str) -> Result<(), sg::Stop> {
     let sources = sg::Sources::single(program, "main.sg");
     let mut err = std::io::sink();
     let world = sg::World { args: Vec::new(), input: Box::new(std::io::empty()), input_is_terminal: false, input_waits: false, err_colour: false, output_is_terminal: false, err_is_terminal: false, err: &mut err };

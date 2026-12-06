@@ -1,4 +1,4 @@
-// The module `json` of the library fuzzed compiled (choice 2679): any text is read by `Json.parse`, with the
+// The module `std.json` fuzzed compiled (choice 2679): any text is read by `Json.parse`, with the
 // default depth and with a depth of 4, and by a `JsonReader` to its end or its first error; each
 // ends with a value, the tokens or a `JsonError`, never a panic. A value read is written by `toJson`,
 // on one line and indented, and each reads back as the same value.

@@ -387,7 +387,7 @@ fn channel_loops<'a>(block: &'a Block, each: &mut dyn FnMut(&'a Stmt)) {
 }
 
 /// Whether a function comes with the compiler, by its full name: of the language's own module or of
-/// a module of the library, which are looked into alike (choice 2969).
+/// a module inside `std`, which are looked into alike (choice 2969).
 fn in_std(name: &str) -> bool {
     crate::source::of_core(name)
 }

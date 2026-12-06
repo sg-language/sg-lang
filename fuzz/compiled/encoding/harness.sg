@@ -1,4 +1,4 @@
-// The module `encoding` of the library fuzzed compiled (choice 2679): the input, as bytes, is written in hex, Base64
+// The module `std.encoding` fuzzed compiled (choice 2679): the input, as bytes, is written in hex, Base64
 // (both alphabets) and percent, and each reads back as the same bytes; as a text, it is read by each
 // decoder, which ends with the bytes or a `DecodeError`, never a panic; what is read is written again
 // and reads back as the same bytes; and a text that cannot be read leaves the list of `decodeInto` as

@@ -8,7 +8,7 @@ sidebar_position: 23
 
 What a reader takes for one text can be written in more than one way: `é` as one character, or as `e` and
 U+0301 COMBINING ACUTE ACCENT. The two are not equal as they are written; in a normal form of Unicode
-(UAX #15) they are one text. The forms are written in SG and come with the compiler: a program names `Unicode`
+(UAX #15) they are one text. The forms are written in SG in `std.unicode`, inside the module `std`: a program names `Unicode`
 with no `use` line.
 
 | Signature | What it gives |

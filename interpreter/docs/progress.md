@@ -742,16 +742,21 @@ owner of a `shared` value is `share x`, `x.clone()` on one being an error that s
 otherwise (and `File.createTempPath` gives the path that `createTemp` gave). The old names are errors whose hint is the
 new one. The job control and the pseudo terminals got a page of their own on the site.
 
-On 6 December the nine official packages came with the compiler (choices 2964-2968): `json`, `regex`,
-`compression`, `http`, `encoding`, `commandline`, `unicode`, `netoptions` and `sql` are modules of the library, in
-`src/std/<name>/` with their tests in `tests/std/<name>/`, and the folder `packages/` is gone. A program writes
-no `require` line and no `use` line for them: their types are seen from every file as `File` is, after the
-program's own and those of the modules it names, and `std.Json` reaches the library's past a `Json` of the
-program. A module is read only for a program that names one of its types, and keeps no privilege of `std`.
-`Match`, `Captures` and `Arguments` are `RegexMatch`, `RegexCaptures` and `CommandLineArguments`, the way into
-`sql` is `Sql.open`, and a project that still takes one as a package is told to take the line away. Compiled
-code looked for a type in `std` before the modules a file names with `use`, and a program with a `Duration` in
-a module of its own was refused by the C compiler; it looks as the checker does.
+On 6 December the nine official packages came with the compiler (choices 2964-2977): `json`, `regex`,
+`compression`, `http`, `encoding`, `commandline`, `unicode`, `netoptions` (now part of `std.net`) and `sql` are
+modules inside `std`, in `src/std/<name>/` with their tests in `tests/std/<name>/`, and the folder `packages/`
+is gone. Beside them `std.files`, `std.os`, `std.net` and `std.hash` gather files that were at the top of
+`std`, and `UnicodeCategory` joins `std.unicode`. A program writes no `require` line and no `use` line for
+them: their types are seen from every file as `File` is, after the program's own and those of the modules it
+names, and `std.Json` reaches that of `std.json` past a `Json` of the program. A file of a module is read only
+for a program that names a type it brings. The modules have the privileges of `std`, and what comes with the
+compiler is held to the rules at the program's call, not inside its files: a freestanding program that named
+`CommandLine` is no longer refused for the `print` of a `--help` it never called, and it may compute CRC-32
+and SHA-256; JSON goes on with its own list where the stack runs low again. `Match`, `Captures` and
+`Arguments` are `RegexMatch`, `RegexCaptures` and `CommandLineArguments`, the way into `sql` is `Sql.open`, and
+a project that still takes one as a package is told to take the line away. Compiled code looked for a type in
+`std` before the modules a file names with `use`, and a program with a `Duration` in a module of its own was
+refused by the C compiler; it looks as the checker does.
 
 ## Next
 

@@ -1,5 +1,5 @@
 error: type `string` has no method `normalize`
-  the normal forms are `Unicode`'s, a type of the library: it needs no `use`
+  the normal forms are `Unicode`'s, a type of `std`: it needs no `use`
   --> error_unicode_normalize_method.sg:5:15
  5 |     print("x".normalize(1))
    |               ^^^^^^^^^

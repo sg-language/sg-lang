@@ -51,8 +51,8 @@ void main() {
     print(hex(read h.finish()))
 }
 
-// The bytes as lower-case hex digits (`Hex` of the library writes them too; a test of `std`
-// stands on `std` alone).
+// The bytes as lower-case hex digits (`Hex` writes them too; written here, the test reads no file
+// of `std.encoding`).
 string toHex(read byte[] data) {
     var digits = "0123456789abcdef"
     var text = string.withCapacity(data.length() * 2)

@@ -6,10 +6,10 @@ sidebar_position: 25
 
 # Databases
 
-The library holds the contracts of a database and nothing else: three interfaces a driver
+`std.sql` holds the contracts of a database and nothing else: three interfaces a driver
 implements, the value of a column, the error every driver gives, and `Sql.open`, which chooses a driver by the
 address. It holds no driver. Code written against `IConnection` runs on SQLite, on a server, or on tables kept
-in memory by a test, and nothing in it changes. The types come with the compiler, and a program names them
+in memory by a test, and nothing in it changes. The types are in `std.sql`, inside the module `std`, and a program names them
 with no `use` line.
 
 ## A program

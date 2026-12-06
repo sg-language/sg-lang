@@ -103,7 +103,7 @@ Frames that are the C's own, such as `sg_main` and `sg_main_thread`, which start
 file: `main.c`, beside the program, or in the temporary folder it was compiled in. It was written into that
 folder and is gone when the build ends, so the debugger cannot show it;
 `sg emit-c main.sg > main.c` writes it where the debugger finds it. A function of the language's own module
-is named by the name its messages give, `<built-in>/std/path.sg`: the debugger shows its lines but not its
+is named by the name its messages give, `<built-in>/std/files/path.sg`: the debugger shows its lines but not its
 text, which is inside `sg`.
 
 ## Values as SG writes them

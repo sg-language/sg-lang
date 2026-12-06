@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fuzzes a module of the library compiled, in the container, without the network (choice 2679):
+# Fuzzes a module inside `std` compiled, in the container, without the network (choice 2679):
 #   fuzz/compiled.sh json 3600      # the module (a folder of fuzz/compiled) and how many seconds
 # `sg` is built from the repository, and the program `fuzz/compiled/<module>/harness.sg` with it, as a
 # library under libFuzzer's counters and the address and undefined-behaviour sanitizers (a debug build,

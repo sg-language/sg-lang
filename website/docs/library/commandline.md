@@ -9,7 +9,7 @@ sidebar_position: 22
 `void main(List<string> args)` gets the words written after the program's name. `CommandLine` reads them
 the way most tools on Linux and macOS do: a program declares the flags, the options with a value and the
 words it takes, and gets them back by name, with `--help` written for it. It is written in SG
-and comes with the compiler: a program names its types with no `use` line.
+in `std.commandline`, inside the module `std`: a program names its types with no `use` line.
 
 | Signature | What it does |
 |---|---|

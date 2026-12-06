@@ -1,0 +1,5 @@
+error: there is no module named `json`
+  --> error_use_std_module_bare.sg:4:5
+ 4 | use json
+   |     ^^^^
+  hint: take the line away: `Json`, `JsonValue` and the other types of `std` need no `use`

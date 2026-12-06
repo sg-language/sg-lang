@@ -1,13 +1,13 @@
 # http
 
-The module `http` of the library (see [the library](../README.md)). The server's side of HTTP/1.1 (RFC 9112) on a `TcpStream`: the program pulls a request, looks at it and answers it, in an ordinary task; what is malformed or too large is refused by the module.
+The module `std.http`, inside the language's own module (see [`std`](../README.md)). The server's side of HTTP/1.1 (RFC 9112) on a `TcpStream`: the program pulls a request, looks at it and answers it, in an ordinary task; what is malformed or too large is refused by the module.
 
 Types: `HttpConnection`, `HttpRequest`, `HttpOptions`. Every method, with programs that run: [HTTP](https://sg-lang.org/library/http) on the site.
 
 ## Naming its types
 
 The types are seen from every file of a program, with no `require` line and no `use` line
-(see [the library](../README.md#naming-a-type)).
+(see [`std`](../README.md#naming-a-type)).
 
 ## What is here
 

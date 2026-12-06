@@ -2,8 +2,8 @@
 # Runs every fuzz target in turn, started by hand, at night (choice 2682):
 #   fuzz/night.sh 28800          # the seconds for all of them, shared out evenly; JOBS=6 by default
 #   fuzz/night.sh 3600 fmt json  # only the targets named
-# The targets of `run.sh` (Rust, and the modules of the library in the interpreter) and those of `compiled.sh`
-# (the modules of the library compiled) each run their share; what they keep stays in the volume `sg-fuzz-data`.
+# The targets of `run.sh` (Rust, and the modules inside `std` in the interpreter) and those of `compiled.sh`
+# (the modules inside `std` compiled) each run their share; what they keep stays in the volume `sg-fuzz-data`.
 # Each run is given its share and half an hour more for building, and is stopped past that, with a
 # line that says so. At the end it says, for each target, how many inputs that fail it holds and
 # how many are new: read them in /data/artifacts/<target> (or compiled-<module>). A finding stays in

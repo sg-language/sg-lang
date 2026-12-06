@@ -1,4 +1,4 @@
-// The module `unicode` of the library fuzzed compiled (choice 2679): any text is put in each of the four normal forms,
+// The module `std.unicode` fuzzed compiled (choice 2679): any text is put in each of the four normal forms,
 // never with a panic; what is written is in that form (`isNormalized` says so) and is written again as
 // itself; a text `isNormalized` says is in a form is written as itself; and NFC of NFD is NFC, NFKC of
 // NFKD is NFKC.

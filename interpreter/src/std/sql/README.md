@@ -1,6 +1,6 @@
 # sql
 
-The module `sql` of the library (see [the library](../README.md)). The contracts of a database
+The module `std.sql`, inside the language's own module (see [`std`](../README.md)). The contracts of a database
 and nothing else: three interfaces a driver implements, the value of a column, the error every driver gives, and
 `Sql.open`, which chooses a driver by the address. Code written against `IConnection` runs on every driver, and a
 test gives it a driver that keeps its tables in memory.
@@ -11,7 +11,7 @@ Types: `Sql`, `DbValue`, `DbError`, `IDriver`, `IConnection`, `IRows`. Every met
 ## Naming its types
 
 The types are seen from every file of a program, with no `require` line and no `use` line
-(see [the library](../README.md#naming-a-type)).
+(see [`std`](../README.md#naming-a-type)).
 
 The module holds no driver. A driver is a package or a module of its own with a type that implements `IDriver`;
 SG has no globals, so none registers itself, and the program gives `Sql.open` the drivers it has.

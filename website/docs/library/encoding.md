@@ -8,7 +8,7 @@ sidebar_position: 21
 
 Bytes go into text, a URL, a header or a file of settings as hex or as Base64 (RFC 4648), and come back out
 the same; a URL carries what its characters cannot as `%` and two hex digits (RFC 3986). All three are
-written in SG and come with the compiler: a program names their types with no `use` line.
+written in SG in `std.encoding`, inside the module `std`: a program names their types with no `use` line.
 
 Reading is strict. A space, a line break, a character of another alphabet, padding where it cannot be, or bits
 left over beyond the last byte is an error with its place, never skipped: two programs cannot read one text as

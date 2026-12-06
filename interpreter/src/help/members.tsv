@@ -366,6 +366,40 @@ StreamReader	lockAsync	method	lockAsync(ref this), lockSharedAsync(ref this)	In 
 StreamWriter	lockAsync	method	lockAsync(ref this), lockSharedAsync(ref this)	In an async function, awaited: lock and lockShared, waited for as told below	https://sg-lang.org/library/files#the-lock-of-a-streamreader-or-a-streamwriter
 StreamReader	lockSharedAsync	method	lockAsync(ref this), lockSharedAsync(ref this)	In an async function, awaited: lock and lockShared, waited for as told below	https://sg-lang.org/library/files#the-lock-of-a-streamreader-or-a-streamwriter
 StreamWriter	lockSharedAsync	method	lockAsync(ref this), lockSharedAsync(ref this)	In an async function, awaited: lock and lockShared, waited for as told below	https://sg-lang.org/library/files#the-lock-of-a-streamreader-or-a-streamwriter
+Directory	create	static	Result<void, IoError> Directory.create(read string path)	Makes the folder; the one it is in must be there; AlreadyExists if something is	https://sg-lang.org/library/files#directory
+Directory	createAll	static	Result<void, IoError> Directory.createAll(read string path)	Makes it and every folder on the way; a folder already there is no error	https://sg-lang.org/library/files#directory
+Directory	delete	static	Result<void, IoError> Directory.delete(read string path)	Removes an empty folder (DirectoryNotEmpty)	https://sg-lang.org/library/files#directory
+Directory	deleteAll	static	Result<void, IoError> Directory.deleteAll(read string path)	Removes it and all it holds; a link inside is removed, not followed	https://sg-lang.org/library/files#directory
+Directory	sync	static	Result<void, IoError> Directory.sync(read string path)	Puts the names it holds on the disk, so that a file made, renamed or removed in it stays so (see On the disk); on Windows, which keeps them with the files, nothing more than NotDirectory for a path that is not a folder	https://sg-lang.org/library/files#directory
+Directory	list	static	Result<List<DirectoryEntry>, IoError> Directory.list(read string path)	The names in it, without . and .., in the order of their bytes on every system	https://sg-lang.org/library/files#directory
+Directory	exists	static	bool Directory.exists(read string path)	Whether the path names a folder	https://sg-lang.org/library/files#directory
+Directory	current	static	Result<string, IoError> Directory.current()	The folder the program works in; it is never changed from inside	https://sg-lang.org/library/files#directory
+Directory	temp	static	string Directory.temp()	The folder for files that do not have to stay: TMPDIR or /tmp, on Windows the one Windows gives	https://sg-lang.org/library/files#directory
+Directory	createTemp	static	Result<string, IoError> Directory.createTemp()	A new folder in it that only the user can go into, and its path	https://sg-lang.org/library/files#directory
+Directory	openRoot	static	Result<DirectoryRoot, IoError> Directory.openRoot(read string path)	The folder held open, and the only place its paths lead to (see A folder as a root)	https://sg-lang.org/library/files#directory
+Directory	watch	static	Result<DirectoryWatcher, IoError> Directory.watch(read string path)	Watches what is in the folder; a file is NotDirectory	https://sg-lang.org/library/files#watching-a-folder
+Directory	watchAll	static	Result<DirectoryWatcher, IoError> Directory.watchAll(read string path)	Watches the whole tree, folders made or moved in later too	https://sg-lang.org/library/files#watching-a-folder
+Directory	open	method	Result<StreamReader, IoError> open(read this, read string path)	A reader of the file, as File.open	https://sg-lang.org/library/files#a-folder-as-a-root
+Directory	openRegular	method	Result<StreamReader, IoError> openRegular(read this, read string path)	Only of a regular file, as File.openRegular	https://sg-lang.org/library/files#a-folder-as-a-root
+Directory	create	method	Result<StreamWriter, IoError> create(read this, read string path)	A writer of the file, made or emptied	https://sg-lang.org/library/files#a-folder-as-a-root
+Directory	openWrite	method	Result<StreamWriter, IoError> openWrite(read this, read string path)	A writer from its start over what it holds; a missing file is made	https://sg-lang.org/library/files#a-folder-as-a-root
+Directory	openAppend	method	Result<StreamWriter, IoError> openAppend(read this, read string path)	A writer after what it holds; a missing file is made	https://sg-lang.org/library/files#a-folder-as-a-root
+Directory	info	method	Result<FileInfo, IoError> info(read this, read string path)	What the system knows of it, a link followed	https://sg-lang.org/library/files#a-folder-as-a-root
+Directory	linkInfo	method	Result<FileInfo, IoError> linkInfo(read this, read string path)	The same of the path itself: a link at its end is not followed, so one that leads out can be looked at	https://sg-lang.org/library/files#a-folder-as-a-root
+Directory	exists	method	bool exists(read this, read string path)	Whether the path names anything inside, a file or a folder, a link followed	https://sg-lang.org/library/files#a-folder-as-a-root
+Directory	list	method	Result<List<DirectoryEntry>, IoError> list(read this, read string path)	The names in the folder, as Directory.list; . is the root itself	https://sg-lang.org/library/files#a-folder-as-a-root
+Directory	createDirectory	method	Result<void, IoError> createDirectory(read this, read string path)	Makes the folder; the one it is in must be there	https://sg-lang.org/library/files#a-folder-as-a-root
+Directory	delete	method	Result<void, IoError> delete(read this, read string path)	Removes the file, or the link itself; a folder is IsDirectory	https://sg-lang.org/library/files#a-folder-as-a-root
+Directory	deleteDirectory	method	Result<void, IoError> deleteDirectory(read this, read string path)	Removes an empty folder; the root itself is InvalidInput	https://sg-lang.org/library/files#a-folder-as-a-root
+Directory	openRoot	method	Result<DirectoryRoot, IoError> openRoot(read this, read string path)	A folder inside as a root of its own	https://sg-lang.org/library/files#a-folder-as-a-root
+Path	join	static	string Path.join(read string first, read string second)	The two with one separator between them (\ on Windows); a root at the start of the second is left out	https://sg-lang.org/library/files#path
+Path	push	static	void Path.push(ref string path, read string name)	name added to the end of path where it lies, as join would join them; a path built of many parts is not copied for each	https://sg-lang.org/library/files#path
+Path	joinInside	static	Result<string, IoError> Path.joinInside(read string folder, read string name)	The same for a name from outside the program: InvalidInput for one that could lead out of the folder on any system	https://sg-lang.org/library/files#path
+Path	fileName	static	read string Path.fileName(read string path)	What comes after the last separator	https://sg-lang.org/library/files#path
+Path	extension	static	read string Path.extension(read string path)	The end of the name from its last ., the . with it, or the empty text	https://sg-lang.org/library/files#path
+Path	parent	static	read string Path.parent(read string path)	What comes before the last separator; a root stays whole	https://sg-lang.org/library/files#path
+Path	systemBytes	static	List<byte> Path.systemBytes(read string name)	The bytes the system is given for a name (below)	https://sg-lang.org/library/files#path
+Path	fromSystemBytes	static	string Path.fromSystemBytes(read byte[] bytes)	The name the bytes are, as the program writes it; it never fails	https://sg-lang.org/library/files#path
 IoError	NotFound	variant	NotFound	No such file or folder; also a path with a zero byte in it	https://sg-lang.org/library/files#ioerror
 IoError	PermissionDenied	variant	PermissionDenied	The system does not let the program do it	https://sg-lang.org/library/files#ioerror
 IoError	IsDirectory	variant	IsDirectory, NotDirectory	A folder where a file was meant, or a file where a folder was	https://sg-lang.org/library/files#ioerror
@@ -454,9 +488,117 @@ CancellationSource	check	method	Result<void, Cancelled> check(read this) on a to
 CancellationToken	check	method	Result<void, Cancelled> check(read this) on a token	Error(Cancelled { }) once it is cancelled	https://sg-lang.org/library/tasks#cancellationsource-and-cancellationtoken
 CancellationSource	clone	method	CancellationToken clone(read this)	One more token	https://sg-lang.org/library/tasks#cancellationsource-and-cancellationtoken
 CancellationToken	clone	method	CancellationToken clone(read this)	One more token	https://sg-lang.org/library/tasks#cancellationsource-and-cancellationtoken
+Command	arg	method	void arg(ref this, read string word), void args(ref this, read string[] words)	Arguments, after the ones before	https://sg-lang.org/library/process#command
+Command	args	method	void arg(ref this, read string word), void args(ref this, read string[] words)	Arguments, after the ones before	https://sg-lang.org/library/process#command
+Command	directory	method	void directory(ref this, read string path)	The folder it works in	https://sg-lang.org/library/process#command
+Command	setVariable	method	void setVariable(ref this, read string name, read string value)	A variable of its environment, beside the ones of this program	https://sg-lang.org/library/process#command
+Command	removeVariable	method	void removeVariable(ref this, read string name), void clearVariables(ref this)	One left out, or all of them	https://sg-lang.org/library/process#command
+Command	clearVariables	method	void removeVariable(ref this, read string name), void clearVariables(ref this)	One left out, or all of them	https://sg-lang.org/library/process#command
+Command	input	method	void input(ref this, read string text)	What it reads as its input; without it, output gives it nothing to read and run its own input	https://sg-lang.org/library/process#command
+Command	inputFrom	method	void inputFrom(ref this, read string path)	It reads the file, as < path	https://sg-lang.org/library/process#command
+Command	outputTo	method	void outputTo(ref this, read string path), appendOutputTo	Its output into the file, made empty first (> path), or at its end (>> path)	https://sg-lang.org/library/process#command
+Command	appendOutputTo	method	void outputTo(ref this, read string path), appendOutputTo	Its output into the file, made empty first (> path), or at its end (>> path)	https://sg-lang.org/library/process#command
+Command	errorTo	method	void errorTo(ref this, read string path), appendErrorTo	Its standard error the same way (2> path, 2>> path)	https://sg-lang.org/library/process#command
+Command	appendErrorTo	method	void errorTo(ref this, read string path), appendErrorTo	Its standard error the same way (2> path, 2>> path)	https://sg-lang.org/library/process#command
+Command	discardOutput	method	void discardOutput(ref this), discardError	Its output, or its standard error, goes nowhere (> /dev/null)	https://sg-lang.org/library/process#command
+Command	discardError	method	void discardOutput(ref this), discardError	Its output, or its standard error, goes nowhere (> /dev/null)	https://sg-lang.org/library/process#command
+Command	errorToOutput	method	void errorToOutput(ref this)	Its standard error goes where its output goes (2>&1), into the text of output too	https://sg-lang.org/library/process#command
+Command	run	method	Result<void, ProcessError> run(read this)	Runs it and waits; an end with anything but 0 is Failed(status)	https://sg-lang.org/library/process#command
+Command	output	method	Result<string, ProcessError> output(read this)	The same, and gives what it wrote, as text (InvalidText if it is not UTF-8); empty when its output was sent to a file or nowhere	https://sg-lang.org/library/process#command
+Command	status	method	Result<ExitStatus, IoError> status(read this)	Runs it and gives how it ended, whatever that was	https://sg-lang.org/library/process#command
+Command	pipeInput	method	void pipeInput(ref this), pipeOutput, pipeError	Streams to take from the Process that start gives	https://sg-lang.org/library/process#command
+Command	pipeOutput	method	void pipeInput(ref this), pipeOutput, pipeError	Streams to take from the Process that start gives	https://sg-lang.org/library/process#command
+Command	pipeError	method	void pipeInput(ref this), pipeOutput, pipeError	Streams to take from the Process that start gives	https://sg-lang.org/library/process#command
+Command	start	method	Result<Process, IoError> start(read this)	Starts it and goes on	https://sg-lang.org/library/process#command
+Command	runAsync	method	runAsync, outputAsync, statusAsync	The same in an async function, with a read CancellationToken last; a cancel stops the program	https://sg-lang.org/library/process#command
+Command	outputAsync	method	runAsync, outputAsync, statusAsync	The same in an async function, with a read CancellationToken last; a cancel stops the program	https://sg-lang.org/library/process#command
+Command	statusAsync	method	runAsync, outputAsync, statusAsync	The same in an async function, with a read CancellationToken last; a cancel stops the program	https://sg-lang.org/library/process#command
+Process	id	method	int id(read this)	The number the system gave the program	https://sg-lang.org/library/process#process
+Process	takeInput	method	StreamWriter? takeInput(ref this)	Its input, once, after pipeInput	https://sg-lang.org/library/process#process
+Process	takeOutput	method	StreamReader? takeOutput(ref this), takeError(ref this)	Its output, or its standard error, once	https://sg-lang.org/library/process#process
+Process	takeError	method	StreamReader? takeOutput(ref this), takeError(ref this)	Its output, or its standard error, once	https://sg-lang.org/library/process#process
+Process	wait	method	Result<ExitStatus, IoError> wait(this)	Waits for it to end, and takes the Process	https://sg-lang.org/library/process#process
+Process	waitAsync	method	Result<ExitStatus, IoError> waitAsync(this, read CancellationToken token)	The same, async	https://sg-lang.org/library/process#process
+Process	tryWait	method	Result<ExitStatus?, IoError> tryWait(ref this)	Whether it has ended, without waiting: null while it runs, how it ended once it has	https://sg-lang.org/library/process#process
+Process	detach	method	void detach(this)	Lets it go on after this program; the runtime takes it away once it ends	https://sg-lang.org/library/process#process
+Process	kill	method	void kill(read this)	Stops it at once (signal 9)	https://sg-lang.org/library/process#process
+Process	terminate	method	void terminate(read this)	Asks it to stop (signal 15)	https://sg-lang.org/library/process#process
+Process	signal	method	void signal(read this, Signal signal)	Sends it a signal by its name	https://sg-lang.org/library/process#process
+Process	currentId	static	int Process.currentId(), int Process.parentId()	The number of this program, and of the one that started it	https://sg-lang.org/library/process#process
+Process	parentId	static	int Process.currentId(), int Process.parentId()	The number of this program, and of the one that started it	https://sg-lang.org/library/process#process
+Process	signalId	static	Result<void, IoError> Process.signalId(int id, Signal signal), Process.killId(int id)	A signal, or the signal 9, to the program of that number, which need not be one this program started	https://sg-lang.org/library/process#process
+Process	killId	static	Result<void, IoError> Process.signalId(int id, Signal signal), Process.killId(int id)	A signal, or the signal 9, to the program of that number, which need not be one this program started	https://sg-lang.org/library/process#process
+Pipeline	add	method	void add(ref this, Command command)	One more program, at the end; the Command is taken	https://sg-lang.org/library/process#pipeline
+Pipeline	run	method	Result<void, ProcessError> run(read this)	Runs them all and waits; fails as set -o pipefail says	https://sg-lang.org/library/process#pipeline
+Pipeline	output	method	Result<string, ProcessError> output(read this)	The same, and gives what the last wrote, as text	https://sg-lang.org/library/process#pipeline
+Pipeline	status	method	Result<List<ExitStatus>, IoError> status(read this)	How each ended, in order, whatever that was	https://sg-lang.org/library/process#pipeline
+Pipeline	start	method	Result<List<Process>, IoError> start(read this)	Starts them all and goes on: the Process of each	https://sg-lang.org/library/process#pipeline
+Pipeline	runAsync	method	runAsync, outputAsync, statusAsync	The same in an async function, with a read CancellationToken last; a cancel stops every program	https://sg-lang.org/library/process#pipeline
+Pipeline	outputAsync	method	runAsync, outputAsync, statusAsync	The same in an async function, with a read CancellationToken last; a cancel stops every program	https://sg-lang.org/library/process#pipeline
+Pipeline	statusAsync	method	runAsync, outputAsync, statusAsync	The same in an async function, with a read CancellationToken last; a cancel stops every program	https://sg-lang.org/library/process#pipeline
+Terminal	rawMode	static	Result<RawMode, IoError> Terminal.rawMode()	The terminal of this program's input made raw	https://sg-lang.org/library/process#a-raw-terminal
+Terminal	size	static	Result<TerminalSize, IoError> Terminal.size()	Its rows and columns	https://sg-lang.org/library/process#a-raw-terminal
 OperatingSystem	isWindows	static	bool OperatingSystem.isWindows(), bool OperatingSystem.isLinux(), bool OperatingSystem.isMacOS()	Whether the program is built for that system	https://sg-lang.org/library/process#operatingsystem
 OperatingSystem	isLinux	static	bool OperatingSystem.isWindows(), bool OperatingSystem.isLinux(), bool OperatingSystem.isMacOS()	Whether the program is built for that system	https://sg-lang.org/library/process#operatingsystem
 OperatingSystem	isMacOS	static	bool OperatingSystem.isWindows(), bool OperatingSystem.isLinux(), bool OperatingSystem.isMacOS()	Whether the program is built for that system	https://sg-lang.org/library/process#operatingsystem
+Environment	get	static	Result<string, VariableError> Environment.get(read string name)	The text of the variable	https://sg-lang.org/library/process#environment
+Signals	listen	static	SignalListener Signals.listen(read Signal[] signals)	Starts listening; no signal at all is a panic	https://sg-lang.org/library/process#signals
+Signals	next	method	Signal next(ref this)	Waits for the next signal and gives it; one that came before is given at once	https://sg-lang.org/library/process#signals
+Signals	nextAsync	method	Result<Signal, Cancelled> nextAsync(ref this, read CancellationToken token)	The same, async	https://sg-lang.org/library/process#signals
+Signals	raise	static	void Signals.raise(Signal signal)	Sends the signal to this program, as C's raise does	https://sg-lang.org/library/process#signals
+Signals	stopSelf	static	void Signals.stopSelf()	Pauses this program with SIGSTOP, which no program can listen for, until another sends it Signal.Continue	https://sg-lang.org/library/process#signals
+Command	newGroup	method	void newGroup(ref this)	It starts in a group of its own, which the programs it starts join	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Process	newGroup	method	void newGroup(ref this)	It starts in a group of its own, which the programs it starts join	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Pipeline	newGroup	method	void newGroup(ref this)	It starts in a group of its own, which the programs it starts join	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Command	newSession	method	void newSession(ref this)	It starts in a session of its own, with no terminal, as a daemon; in a group of its own too	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Process	newSession	method	void newSession(ref this)	It starts in a session of its own, with no terminal, as a daemon; in a group of its own too	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Pipeline	newSession	method	void newSession(ref this)	It starts in a session of its own, with no terminal, as a daemon; in a group of its own too	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Command	foreground	method	void foreground(ref this)	A group of its own, put in front at the terminal of this program before it runs	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Process	foreground	method	void foreground(ref this)	A group of its own, put in front at the terminal of this program before it runs	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Pipeline	foreground	method	void foreground(ref this)	A group of its own, put in front at the terminal of this program before it runs	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Command	terminal	method	void terminal(ref this, int rows, int columns)	It starts at a terminal made for it, of that size; only start starts it	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Process	terminal	method	void terminal(ref this, int rows, int columns)	It starts at a terminal made for it, of that size; only start starts it	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Pipeline	terminal	method	void terminal(ref this, int rows, int columns)	It starts at a terminal made for it, of that size; only start starts it	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Command	takeTerminalReader	method	StreamReader? takeTerminalReader(ref this), StreamWriter? takeTerminalWriter(ref this)	What it shows at the terminal made for it, and its keys, once	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Process	takeTerminalReader	method	StreamReader? takeTerminalReader(ref this), StreamWriter? takeTerminalWriter(ref this)	What it shows at the terminal made for it, and its keys, once	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Pipeline	takeTerminalReader	method	StreamReader? takeTerminalReader(ref this), StreamWriter? takeTerminalWriter(ref this)	What it shows at the terminal made for it, and its keys, once	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Command	takeTerminalWriter	method	StreamReader? takeTerminalReader(ref this), StreamWriter? takeTerminalWriter(ref this)	What it shows at the terminal made for it, and its keys, once	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Process	takeTerminalWriter	method	StreamReader? takeTerminalReader(ref this), StreamWriter? takeTerminalWriter(ref this)	What it shows at the terminal made for it, and its keys, once	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Pipeline	takeTerminalWriter	method	StreamReader? takeTerminalReader(ref this), StreamWriter? takeTerminalWriter(ref this)	What it shows at the terminal made for it, and its keys, once	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Command	resizeTerminal	method	Result<void, IoError> resizeTerminal(read this, int rows, int columns)	Another size for that terminal; nothing once it has ended	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Process	resizeTerminal	method	Result<void, IoError> resizeTerminal(read this, int rows, int columns)	Another size for that terminal; nothing once it has ended	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Pipeline	resizeTerminal	method	Result<void, IoError> resizeTerminal(read this, int rows, int columns)	Another size for that terminal; nothing once it has ended	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Command	groupId	method	int? groupId(read this)	The number of its group when it was started in one of its own; null in the group of this program	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Process	groupId	method	int? groupId(read this)	The number of its group when it was started in one of its own; null in the group of this program	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Pipeline	groupId	method	int? groupId(read this)	The number of its group when it was started in one of its own; null in the group of this program	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Command	signalGroup	method	void signalGroup(read this, Signal signal), void killGroup(read this)	A signal, or the signal 9, to every program of its group	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Process	signalGroup	method	void signalGroup(read this, Signal signal), void killGroup(read this)	A signal, or the signal 9, to every program of its group	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Pipeline	signalGroup	method	void signalGroup(read this, Signal signal), void killGroup(read this)	A signal, or the signal 9, to every program of its group	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Command	killGroup	method	void signalGroup(read this, Signal signal), void killGroup(read this)	A signal, or the signal 9, to every program of its group	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Process	killGroup	method	void signalGroup(read this, Signal signal), void killGroup(read this)	A signal, or the signal 9, to every program of its group	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Pipeline	killGroup	method	void signalGroup(read this, Signal signal), void killGroup(read this)	A signal, or the signal 9, to every program of its group	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Command	waitChange	method	Result<ProcessChange, IoError> waitChange(ref this)	Waits until it is paused, goes on or ends	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Process	waitChange	method	Result<ProcessChange, IoError> waitChange(ref this)	Waits until it is paused, goes on or ends	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Pipeline	waitChange	method	Result<ProcessChange, IoError> waitChange(ref this)	Waits until it is paused, goes on or ends	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Command	tryWaitChange	method	Result<ProcessChange?, IoError> tryWaitChange(ref this)	The same without waiting: null when nothing changed	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Process	tryWaitChange	method	Result<ProcessChange?, IoError> tryWaitChange(ref this)	The same without waiting: null when nothing changed	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Pipeline	tryWaitChange	method	Result<ProcessChange?, IoError> tryWaitChange(ref this)	The same without waiting: null when nothing changed	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Command	waitChangeAsync	method	Result<ProcessChange, IoError> waitChangeAsync(ref this, read CancellationToken token)	The same, async; a cancel ends only the wait	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Process	waitChangeAsync	method	Result<ProcessChange, IoError> waitChangeAsync(ref this, read CancellationToken token)	The same, async; a cancel ends only the wait	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Pipeline	waitChangeAsync	method	Result<ProcessChange, IoError> waitChangeAsync(ref this, read CancellationToken token)	The same, async; a cancel ends only the wait	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Command	newGroup	method	void newGroup(ref this)	Every program in one new group, made by the first: the job of a shell	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Process	newGroup	method	void newGroup(ref this)	Every program in one new group, made by the first: the job of a shell	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Pipeline	newGroup	method	void newGroup(ref this)	Every program in one new group, made by the first: the job of a shell	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Command	foreground	method	void foreground(ref this)	That group, put in front at the terminal before the first program runs	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Process	foreground	method	void foreground(ref this)	That group, put in front at the terminal before the first program runs	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Pipeline	foreground	method	void foreground(ref this)	That group, put in front at the terminal before the first program runs	https://sg-lang.org/library/shells#on-command-process-and-pipeline
+Terminal	giveTo	static	Result<void, IoError> Terminal.giveTo(read Process process)	Puts the group of the program in front at the terminal of this one, as fg does	https://sg-lang.org/library/shells#jobs-and-the-terminal
+Terminal	takeBack	static	Result<void, IoError> Terminal.takeBack()	Puts this program in front again	https://sg-lang.org/library/shells#jobs-and-the-terminal
+Crc32	of	static	uint Crc32.of(read byte[] data)	The CRC-32 of all the bytes at once	https://sg-lang.org/library/checksum
+Adler32	of	static	uint Adler32.of(read byte[] data)	The Adler-32 of all the bytes at once; 1 for no bytes	https://sg-lang.org/library/checksum#adler-32
+Sha256	of	static	byte[32] Sha256.of(read byte[] data)	The SHA-256 of all the bytes at once	https://sg-lang.org/library/hash
+Hmac	sha256	static	byte[32] Hmac.sha256(read byte[] key, read byte[] data)	The HMAC-SHA-256 of data under key; a key longer than 64 bytes is hashed first, as the RFC says	https://sg-lang.org/library/hash
+Bytes	equalInConstantTime	static	bool Bytes.equalInConstantTime(read byte[] a, read byte[] b)	Whether a and b hold the same bytes, in a time that depends only on their length	https://sg-lang.org/library/hash
 TcpListener	bind	static	Result<TcpListener, IoError> TcpListener.bind(read string address)	Listens at host:port: a number ("127.0.0.1:8080", "[::1]:8080"), localhost, or no host (":8080") for every address of the machine; port 0 lets the system choose	https://sg-lang.org/library/network#tcplistener
 TcpListener	accept	method	Result<TcpStream, IoError> accept(read this)	Waits for the next connection and gives it	https://sg-lang.org/library/network#tcplistener
 TcpListener	port	method	int port(read this)	The port it listens at, the one the system chose for port 0	https://sg-lang.org/library/network#tcplistener
@@ -488,6 +630,33 @@ UnixStream	connectAsync	static	UnixStream.connectAsync(read string path)	In an a
 UnixStream	readBytesAsync	method	readBytesAsync(ref this, ref byte[] buffer), writeBytesAsync(read this, read byte[] bytes), writePiecesAsync(read this, read List<read byte[]> pieces)	In an async function, awaited: what readBytes, writeBytes and writePieces give	https://sg-lang.org/library/network#unixstream
 UnixStream	writeBytesAsync	method	readBytesAsync(ref this, ref byte[] buffer), writeBytesAsync(read this, read byte[] bytes), writePiecesAsync(read this, read List<read byte[]> pieces)	In an async function, awaited: what readBytes, writeBytes and writePieces give	https://sg-lang.org/library/network#unixstream
 UnixStream	writePiecesAsync	method	readBytesAsync(ref this, ref byte[] buffer), writeBytesAsync(read this, read byte[] bytes), writePiecesAsync(read this, read List<read byte[]> pieces)	In an async function, awaited: what readBytes, writeBytes and writePieces give	https://sg-lang.org/library/network#unixstream
+UdpSocket	bind	static	Result<UdpSocket, IoError> UdpSocket.bind(read string address)	A socket at host:port, as TcpListener.bind takes it	https://sg-lang.org/library/network#udpsocket
+UdpSocket	sendTo	method	Result<void, IoError> sendTo(read this, read byte[] bytes, SocketAddress to)	Sends the datagram whole; one too long to be one message is MessageTooLong, and nothing of it is sent	https://sg-lang.org/library/network#udpsocket
+UdpSocket	receiveFrom	method	Result<Received, IoError> receiveFrom(read this, ref byte[] buffer)	The next datagram into the buffer, with who sent it; one longer than the buffer is MessageTooLong, and is gone	https://sg-lang.org/library/network#udpsocket
+UdpSocket	connect	method	Result<void, IoError> connect(read this, SocketAddress to)	Sends to to and receives only from it from now on; it never waits	https://sg-lang.org/library/network#udpsocket
+UdpSocket	send	method	Result<void, IoError> send(read this, read byte[] bytes)	sendTo the address of connect	https://sg-lang.org/library/network#udpsocket
+UdpSocket	receive	method	Result<nint, IoError> receive(read this, ref byte[] buffer)	receiveFrom the address of connect: how many bytes came	https://sg-lang.org/library/network#udpsocket
+UdpSocket	peekFrom	method	Result<Received, IoError> peekFrom(read this, ref byte[] buffer), Result<nint, IoError> peek(read this, ref byte[] buffer)	As receiveFrom and receive, but the datagram stays in the socket for the next receive	https://sg-lang.org/library/network#udpsocket
+UdpSocket	peek	method	Result<Received, IoError> peekFrom(read this, ref byte[] buffer), Result<nint, IoError> peek(read this, ref byte[] buffer)	As receiveFrom and receive, but the datagram stays in the socket for the next receive	https://sg-lang.org/library/network#udpsocket
+UdpSocket	port	method	int port(read this)	The port it is bound to	https://sg-lang.org/library/network#udpsocket
+UdpSocket	localAddress	method	SocketAddress localAddress(read this)	The address it is bound to: 0.0.0.0:5353 when it was bound to every address	https://sg-lang.org/library/network#udpsocket
+UdpSocket	remoteAddress	method	SocketAddress? remoteAddress(read this)	The address connect gave it, or null	https://sg-lang.org/library/network#udpsocket
+UdpSocket	handle	method	long handle(read this)	The socket of the system, for a function of C; the UdpSocket still owns it	https://sg-lang.org/library/network#udpsocket
+UdpSocket	fromHandle	static	Result<UdpSocket, IoError> UdpSocket.fromHandle(long handle)	A datagram socket a function of C made, taken as this program's own, written inside unsafe; one that is not a datagram socket is InvalidInput, and stays open	https://sg-lang.org/library/network#udpsocket
+UdpSocket	sendToAsync	method	sendToAsync, receiveFromAsync, sendAsync, receiveAsync, peekFromAsync, peekAsync	In an async function, awaited, with a token that may come last	https://sg-lang.org/library/network#udpsocket
+UdpSocket	receiveFromAsync	method	sendToAsync, receiveFromAsync, sendAsync, receiveAsync, peekFromAsync, peekAsync	In an async function, awaited, with a token that may come last	https://sg-lang.org/library/network#udpsocket
+UdpSocket	sendAsync	method	sendToAsync, receiveFromAsync, sendAsync, receiveAsync, peekFromAsync, peekAsync	In an async function, awaited, with a token that may come last	https://sg-lang.org/library/network#udpsocket
+UdpSocket	receiveAsync	method	sendToAsync, receiveFromAsync, sendAsync, receiveAsync, peekFromAsync, peekAsync	In an async function, awaited, with a token that may come last	https://sg-lang.org/library/network#udpsocket
+UdpSocket	peekFromAsync	method	sendToAsync, receiveFromAsync, sendAsync, receiveAsync, peekFromAsync, peekAsync	In an async function, awaited, with a token that may come last	https://sg-lang.org/library/network#udpsocket
+UdpSocket	peekAsync	method	sendToAsync, receiveFromAsync, sendAsync, receiveAsync, peekFromAsync, peekAsync	In an async function, awaited, with a token that may come last	https://sg-lang.org/library/network#udpsocket
+SocketAddress	parse	static	Result<SocketAddress, IoError> SocketAddress.parse(read string text)	An address written as a number with its port, 1.2.3.4:53 or [::1]:53; anything else is InvalidInput	https://sg-lang.org/library/network#socketaddress
+SocketAddress	lookup	static	Result<List<SocketAddress>, IoError> SocketAddress.lookup(read string address)	The addresses of host:port, the host looked up by name, in the order the system gives them; HostNotFound when it has none	https://sg-lang.org/library/network#socketaddress
+SocketAddress	lookupAsync	static	SocketAddress.lookupAsync(read string address)	In an async function, awaited: what lookup gives, with a token that may come last	https://sg-lang.org/library/network#socketaddress
+SocketAddress	port	method	int port(read this)	The port, 0 to 65535	https://sg-lang.org/library/network#socketaddress
+SocketAddress	host	method	string host(read this)	The host alone, without the port or brackets: 1.2.3.4, ::1, fe80::1%3	https://sg-lang.org/library/network#socketaddress
+SocketAddress	isV6	method	bool isV6(read this)	Whether the host is a v6 address	https://sg-lang.org/library/network#socketaddress
+SocketAddress	hostBytes	method	List<byte> hostBytes(read this)	The bytes of the host, first byte first: 4 for v4, 16 for v6	https://sg-lang.org/library/network#socketaddress
+SocketAddress	scope	method	uint scope(read this)	The zone of a v6 host, the number of the interface it is reached through; 0 for none and for v4	https://sg-lang.org/library/network#socketaddress
 Memory	allocate	static	raw T Memory.allocate<T>(nint count)	Room for count items, all zero, as C's calloc gives it	https://sg-lang.org/library/memory#memory
 Memory	reallocate	static	raw T Memory.reallocate(raw T p, nint oldCount, nint newCount)	Makes the block of p, which holds oldCount items, hold newCount: the first items kept, the new ones zero; gives where it is now (unsafe)	https://sg-lang.org/library/memory#memory
 Memory	free	static	void Memory.free(raw T p)	Gives the block back, or memory C gave with malloc (unsafe)	https://sg-lang.org/library/memory#memory

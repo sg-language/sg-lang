@@ -9,7 +9,7 @@ sidebar_position: 17
 `Regex` finds patterns in text. It means what RE2, Go's `regexp` and Rust's `regex` mean: the time a match
 takes grows with the length of the text and no more, so no pattern, and no text, can make a search take for
 ever. That leaves out back references (`\1`) and look-around (`(?=...)`), which would need it. It is written
-in SG and comes with the compiler: a program names its types with no `use` line.
+in SG in `std.regex`, inside the module `std`: a program names its types with no `use` line.
 
 ```sg
 static Regex Date = Regex.of("""(?<year>\d{4})-(?<month>\d\d)-(?<day>\d\d)""")
@@ -34,7 +34,7 @@ from 20.11.2026 to 05.01.2027
 ## A pattern of the program, and one made when it runs
 
 `Regex.of` takes a pattern the program knows to be right, most often one written in it, and gives a `Regex`:
-a pattern that is not a regular expression is a panic when it runs (the library does not run while the program is
+a pattern that is not a regular expression is a panic when it runs (nothing of `std.regex` runs while the program is
 compiled), so a program's own patterns are found wrong by its first test. Raw text,
 `"""..."""`, keeps the backslashes from doubling. Kept in a `static`, the pattern is compiled the first time
 the static is read, once, and any task may use it; tasks that share one take turns while it searches, and a

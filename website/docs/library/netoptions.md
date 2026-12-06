@@ -9,8 +9,8 @@ sidebar_position: 24
 A `UdpSocket` sends and receives datagrams as it is made. What it does not set itself is in `UdpOptions` and
 `Multicast`: sending to every host of a network, how far what it sends may go, how much the system keeps for it, a
 port that several programs share, and multicast. Each is one call of the system on the socket's handle
-(`socket.handle()`), which the library makes inside `unsafe` of its own: the program writes none and allows
-none. The two types come with the compiler, and a program names them with no `use` line.
+(`socket.handle()`), which `std` makes inside `unsafe` of its own: the program writes none and allows
+none. The two types are in `std.net`, and a program names them with no `use` line.
 
 ## `UdpOptions`
 
@@ -106,7 +106,7 @@ Result<void, IoError> main() {
 
 ## The handle
 
-A socket's handle reaches the system for whatever the library does not set. `socket.handle()` gives the socket of
+A socket's handle reaches the system for whatever `std` does not set. `socket.handle()` gives the socket of
 the system as a `long` (a descriptor on Linux and macOS, a `SOCKET` on Windows); the `UdpSocket` still owns it and
 closes it. `unsafe UdpSocket.fromHandle(handle)` takes a datagram socket that a function of C made as the program's
 own, and gives `InvalidInput` for a handle that is not one, which it leaves open.

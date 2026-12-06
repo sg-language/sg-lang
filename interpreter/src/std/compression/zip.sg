@@ -1,6 +1,6 @@
 // Zip archives (choices 1467, 1490, 1491, 1501-1512), as Go's `archive/zip` reads and writes them:
 // entries stored or deflated, zip64 where it is needed, no encryption. Written in SG, over the DEFLATE
-// of `compression.sg`, in the module `compression` of the library (choices 2282 and 2964).
+// of `compression.sg`, in the module `std.compression` (choices 2282 and 2964).
 //
 // Reading checks what an archive says before anything of it is given (1503): a name that could
 // lead out of a folder, or be read another way on another system, is `InsecurePath`, two entries

@@ -728,9 +728,9 @@ impl Names {
         };
         if let Some((from, name)) = written.rsplit_once('.') {
             if !self.known(written) {
-                // `std.Json`: a type of the library is written as one of the language's own
+                // `std.Json`: a type of a module inside `std` is written as one of the language's own
                 // module is, beside a type of the program with its name (choices 2251, 2965).
-                return match crate::source::library_of_type(name).filter(|_| from == STD_MODULE).map(|module| format!("{module}.{name}")) {
+                return match crate::source::std_module_of_type(name).filter(|_| from == STD_MODULE).map(|module| format!("{module}.{name}")) {
                     Some(kept) if self.known(&kept) && self.public.contains(&kept) => Ok(Some(kept)),
                     _ => Ok(None),
                 };
@@ -775,10 +775,10 @@ impl Names {
                 return Ok(Some(full));
             }
         }
-        // So are the types of the modules of the library, which come with the language (choice
+        // So are the types of the modules inside `std`, which come with the language (choice
         // 2965): what such a module keeps to itself is not seen.
         if found.is_empty() {
-            if let Some(full) = crate::source::library_of_type(written).map(|module| format!("{module}.{written}")) {
+            if let Some(full) = crate::source::std_module_of_type(written).map(|module| format!("{module}.{written}")) {
                 if self.known(&full) && self.public.contains(&full) {
                     return Ok(Some(full));
                 }
@@ -927,6 +927,10 @@ fn lacks(diag: Diag, names: &Names, src: &str, name: &str, interface: &str) -> D
 /// What `std_makers` says of a type it does not name.
 const STD_MADE_ON_THE_TYPE: &str = "nothing is made: the functions are called on the type";
 
+/// The modules inside `std` whose files were at its top (choices 2972 to 2976): every struct of
+/// theirs is made by its functions, as it was there.
+const STD_FROM_THE_TOP: &[&str] = &["std.files", "std.os", "std.net", "std.hash"];
+
 /// How a value of a type of the language's own module is made.
 fn std_makers(short: &str) -> &'static str {
     match short {
@@ -939,6 +943,7 @@ fn std_makers(short: &str) -> &'static str {
         "Environment" => "nothing is made: the functions are called on the type, `Environment.get(\"HOME\")`",
         "FileInfo" => "`File.info(read path)`",
         "DirectoryEntry" => "`Directory.list(read path)` gives one for each name in the folder",
+        "DirectoryRoot" => "`Directory.openRoot(read path)`, and `root.openRoot(read path)` for a folder inside",
         "SocketAddress" => "`SocketAddress.parse(\"127.0.0.1:53\")`, `SocketAddress.lookup(\"example.com:53\")`, `socket.localAddress()`",
         "UdpSocket" => "`UdpSocket.bind(\":0\")`",
         "Command" => "`Command(\"ls\")`, then `cmd.arg(word)`",
@@ -1271,7 +1276,7 @@ fn by_key_hint(name: &str) -> Option<&'static str> {
 }
 
 /// Where the normal forms of Unicode are (choice 2293).
-const UNICODE_PACKAGE: &str = "the normal forms are `Unicode`'s, a type of the library: it needs no `use`";
+const UNICODE_NORMAL_FORMS: &str = "the normal forms are `Unicode`'s, a type of `std`: it needs no `use`";
 /// What a `StringBuilder` of C# is here.
 const STRING_BUILDER: &str = "a `string` is built where it is: `var text = \"\"`, then `text.write(...)`";
 
@@ -1297,16 +1302,16 @@ fn text_method_hint(diag: Diag, target: &Ty, name: &str) -> Diag {
         "isuppercase" | "is_uppercase" if !text => return named(diag, "isUpper"),
         "islowercase" | "is_lowercase" if !text => return named(diag, "isLower"),
         "casefold" | "tocasefold" | "fold" | "folded" | "tofoldcase" if text => return diag.hint("`foldCase()`: the text as it is compared without case"),
-        // The normal forms are `Unicode`'s, of the library (choices 2293 and 2964).
+        // The normal forms are `Unicode`'s, of `std.unicode` (choices 2293 and 2964).
         "normalize" | "nfc" | "nfd" | "nfkc" | "nfkd" | "tonfc" | "tonfd" | "tonfkc" | "tonfkd" | "normalise" | "normalized" if text => {
             let form = lower.trim_start_matches("to").trim_start_matches("nf").to_uppercase();
             let form = if matches!(form.as_str(), "C" | "D" | "KC" | "KD") { form } else { "C".to_string() };
-            return diag.hint(format!("`Unicode.normalize(read text, NormalizationForm.{form})`")).note(UNICODE_PACKAGE);
+            return diag.hint(format!("`Unicode.normalize(read text, NormalizationForm.{form})`")).note(UNICODE_NORMAL_FORMS);
         }
         "isnormalized" | "is_nfc" | "is_nfd" | "is_nfkc" | "is_nfkd" | "isnfc" | "isnfd" | "isnfkc" | "isnfkd" | "isnormalised" if text => {
             let form = lower.trim_start_matches("is").trim_start_matches('_').trim_start_matches("nf").to_uppercase();
             let form = if matches!(form.as_str(), "C" | "D" | "KC" | "KD") { form } else { "C".to_string() };
-            return diag.hint(format!("`Unicode.isNormalized(read text, NormalizationForm.{form})`")).note(UNICODE_PACKAGE);
+            return diag.hint(format!("`Unicode.isNormalized(read text, NormalizationForm.{form})`")).note(UNICODE_NORMAL_FORMS);
         }
         "totitle" | "totitlecase" | "capitalize" => return diag.note("the title case is not here yet"),
         "substring" | "substr" | "slice" if text => return diag.hint("a range of the text: `text[a..b]`, `text[a..]`"),
@@ -2739,8 +2744,8 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
             let diag = Diag::error(*span, format!("there is no module named `{written}`"));
             // `use json`, as it was written while the module was a package (choice 2967): its
             // types are seen with no line.
-            if let Some([first, second, ..]) = crate::source::LIBRARY.iter().find(|library| library.name == written).map(|library| library.types) {
-                return Err(diag.hint(format!("take the line away: `{first}`, `{second}` and the other types of the library need no `use`")));
+            if let Some(inner) = crate::source::STD_MODULES.iter().find(|inner| inner.name == written) {
+                return Err(diag.hint(crate::source::no_line_for(inner)));
             }
             let seen = || names.modules.iter().filter(|other| map.reaches(other) && crate::ast::internal_to(&file.module, other).is_none());
             let whose = match map.prefix.is_empty() {
@@ -9363,9 +9368,9 @@ impl<'a> Checker<'a> {
             Some(file) => Some(file.map.full(&path)).filter(|full| file.map.reaches(full))?,
             None => path,
         };
-        // The module the files of a module of the library are is no name a program writes: its
+        // The module the files of a module inside `std` are is no name a program writes: its
         // types are written alone, or as `std.Json` (choice 2965).
-        if crate::source::library_module(&full).is_some() {
+        if crate::source::std_module(&full).is_some() {
             return None;
         }
         self.names.modules.contains(&full).then_some(full)
@@ -9680,17 +9685,20 @@ impl<'a> Checker<'a> {
         // A struct of options (`JsonOptions`) has every field public and none `readonly`: the
         // program writes what it wants. The others of `std` are made by their functions.
         let options = !info.open.is_empty() && info.open.iter().all(|open| *open) && !info.readonly.iter().any(|readonly| *readonly);
-        // So are those of the modules inside it (`FileInfo`) that the table of makers names; the
-        // others are told which field is not public, as before (choice 2972).
-        let told = module_of(name) == STD_MODULE || (crate::source::names_std(module_of(name)) && std_makers(short) != STD_MADE_ON_THE_TYPE);
+        // So are those of the modules that were files at the top of `std` (`FileInfo`,
+        // `DirectoryRoot`; choices 2972 to 2976), as they were there, and those of the other modules
+        // inside it that the table of makers names; the others, which were packages, are told which
+        // field is not public, as before.
+        let module = module_of(name);
+        let told = module == STD_MODULE || STD_FROM_THE_TOP.contains(&module) || (crate::source::names_std(module) && std_makers(short) != STD_MADE_ON_THE_TYPE);
         if told && !options && !is_error_type(name) {
             return Err(Diag::error(span, format!("a `{short}` is made by its functions, not field by field")).hint(std_makers(short)));
         }
         if let Some(position) = info.open.iter().position(|open| !open) {
             let field = &info.fields[position].0;
-            // A type of the library is of no module a program names (choice 2965).
-            let place = match crate::source::of_library(name) {
-                true => "the language's library".to_string(),
+            // A type of a module inside `std` is of no module a program names (choice 2965).
+            let place = match crate::source::in_std_module(name) {
+                true => "`std`".to_string(),
                 false => format!("the `{}` module", module_of(name)),
             };
             let diag = Diag::error(span, format!("`{field}` is not public, so a `{short}` cannot be {how} outside {place}"));

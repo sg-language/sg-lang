@@ -45,7 +45,7 @@
   only: on Windows what others may do in a folder is not read (2648). An `sg` ended with a signal that cannot
   be caught (`SIGKILL`) leaves its git on Linux and macOS, which ends when it next writes to `sg` or its
   transfer stalls; on Windows it is ended with `sg` however `sg` ends. No package has an address at `sg-lang.org`
-  since the library comes with the compiler (2964); should one be given one, the repository and the commit
+  since the official packages came into `std` (2964); should one be given one, the repository and the commit
   the name stands for are carried by `sg` itself or in a signed index first, so that what the site leads to
   does not alone decide what the name fetches (2669). No record of versions is shared between users, as Go's
   checksum database is: `sg.lock` holds a version to the files it had when it was first locked, and a tag moved
@@ -142,7 +142,7 @@
   which took the next request down with its listener; a reset there now ends only that connection.)
 - **Of datagrams**: many datagrams sent or received in one call (`sendmmsg`, `recvmmsg`) and the offloads of
   segmentation (GSO, GRO), which local address a datagram came to (`IP_PKTINFO`) and the class of what is sent
-  (TOS): a package can make each through `socket.handle()`, as the module `netoptions` of the library makes broadcast, the time
+  (TOS): a package can make each through `socket.handle()`, as `UdpOptions` and `Multicast` of `std.net` make broadcast, the time
   to live, the buffers and multicast (2327, 2328). The door is on `UdpSocket` alone: the streams have no
   `handle()` yet (2322).
 - **Of other programs**: what a program at a terminal of its own wrote, read whole by `output` (as `script`

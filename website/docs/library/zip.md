@@ -9,7 +9,7 @@ sidebar_position: 19
 `ZipReader` reads a zip archive and `ZipWriter` writes one: entries stored as they are or compressed by
 DEFLATE, zip64 for archives and entries past 4 GB, names in UTF-8. They read and write what Go's
 `archive/zip`, Python's `zipfile` and `zip` read and write, and they are written in SG
-over the [compression](./compression.md) of `Deflate`. They come with the compiler: a program names their
+over the [compression](./compression.md) of `Deflate`. They are in `std.compression`, inside the module `std`: a program names their
 types with no `use` line.
 
 An archive is a list of names and bytes that someone else made, so reading one is where two old attacks

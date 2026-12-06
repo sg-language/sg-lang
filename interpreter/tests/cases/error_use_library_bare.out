@@ -1,5 +1,0 @@
-error: there is no module named `json`
-  --> error_use_library_bare.sg:4:5
- 4 | use json
-   |     ^^^^
-  hint: take the line away: `Json`, `JsonValue` and the other types of the library need no `use`

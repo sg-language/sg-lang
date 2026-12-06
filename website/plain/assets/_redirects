@@ -5,7 +5,7 @@
 /docs/*      /:splat              301
 /search      /reference/          301
 
-# The pages of the library that were under /library/packages/ while their modules were packages, and the page
+# The pages that were under /library/packages/ while their modules were packages, and the page
 # of the command line under its first name.
 /library/packages               /library/                 301
 /library/packages/              /library/                 301

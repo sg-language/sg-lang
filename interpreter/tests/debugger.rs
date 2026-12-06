@@ -305,7 +305,7 @@ fn the_c_names_the_lines_of_its_files() {
     let out = finished(Command::new(env!("CARGO_BIN_EXE_sg")).args(["emit-c", "paths.sg"]).current_dir(&dir));
     assert!(out.status.success(), "{}", text(&out));
     let code = String::from_utf8_lossy(&out.stdout).into_owned();
-    assert!(code.contains("\"<built-in>/std/path.sg\""), "the module's own file is not named");
+    assert!(code.contains("\"<built-in>/std/files/path.sg\""), "the module's own file is not named");
     let own = code.lines().find(|line| line.starts_with("#line 2 ") && line.contains("paths.sg")).expect("a #line of paths.sg");
     let path = own.trim_start_matches("#line 2 ");
     assert!(path.starts_with('"') && Path::new(&decoded(path)).is_absolute(), "the path is not absolute: {own}");

@@ -23,7 +23,7 @@ that keep it fair, in [How it is measured](../benchmarks/method.md). This folder
 
 The modules of `std` are measured the same way, each in `trials/std/<module>` (choices 1553, 1629-1637),
 and their tables are in [The library against Rust and Zig](../benchmarks/library.md). `std/json`,
-`std/compression` and `std/zip` are trials of [the library that comes with the compiler](../interpreter/src/std/README.md)
+`std/compression` and `std/zip` are trials of [the modules inside `std`](../interpreter/src/std/README.md)
 (choice 2964): their SG versions, and `jq`, `grep` and the HTTP server, name its types with no line:
 
 | Module | What it is | Slice |
@@ -61,7 +61,7 @@ language could spare. The trials before it keep theirs.
 - The three give the same output, byte for byte, on the same input; their errors are worded each in its
   own language's way. `tests/cli.rs` (`the_trials`) runs the SG versions interpreted and compiled on a
   megabyte and holds them to what Rust and Zig print, and `grep` to the bytes of lines that are not
-  UTF-8; `the_trial_of_jq` holds `jq` to what jq 1.8.2 prints. `Regex` of the library, which `grep` leans on, is held
+  UTF-8; `the_trial_of_jq` holds `jq` to what jq 1.8.2 prints. `Regex` of `std.regex`, which `grep` leans on, is held
   to Rust's `regex` and PCRE2 by `interpreter/tests/std/regex/regex-suite/differ` (1841). A trial written in
   several files has its SG version as a folder, `sg/`, built whole.
 - The trials are ruthless: each pushes the language as far as the world will (a text of 100 MB, ten

@@ -15,7 +15,7 @@ use std::borrow::Cow;
 /// The characters escaped, as ranges (first, last): the control characters (C0, DEL, C1), the
 /// characters of format (the soft hyphen, the marks of direction and of no width, the tags),
 /// the separators of lines and paragraphs, and the fillers that show nothing. The same numbers
-/// as `UnicodeHiddenRanges` of `std/unicode.sg` and `sg_hidden` of `runtime/core.c`; a test
+/// as `UnicodeHiddenRanges` of `std/unicode/category.sg` and `sg_hidden` of `runtime/core.c`; a test
 /// holds them together, with the lists of the two scripts of the debuggers.
 pub const HIDDEN: [(u32, u32); 26] = [
     (0x0000, 0x001F),
@@ -215,7 +215,7 @@ mod tests {
     #[test]
     fn the_lists_are_one() {
         let ours: Vec<u32> = HIDDEN.iter().flat_map(|(first, last)| [*first, *last]).collect();
-        assert_eq!(numbers_after(include_str!("std/unicode.sg"), "UnicodeHiddenRanges =", "}"), ours);
+        assert_eq!(numbers_after(include_str!("std/unicode/category.sg"), "UnicodeHiddenRanges =", "}"), ours);
         assert_eq!(numbers_after(include_str!("runtime/core.c"), "sg_hidden[] =", "}"), ours);
         assert_eq!(numbers_after(include_str!("debug/sg_gdb.py"), "_HIDDEN =", "\n)"), ours);
         assert_eq!(numbers_after(include_str!("debug/sg_lldb.py"), "_HIDDEN =", "\n)"), ours);

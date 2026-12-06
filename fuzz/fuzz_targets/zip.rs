@@ -1,4 +1,4 @@
-//! The reader of zip archives of the library (choice 1512), on any bytes: they are
+//! The reader of zip archives of `std.compression` (choice 1512), on any bytes: they are
 //! written to a file, opened by `ZipReader.open`, and each entry is read with a limit of a
 //! megabyte. Each ends with the bytes or a `ZipError`, never a panic of SG or of Rust, a hang or a
 //! stack run out. An input of up to 2 KB is also written by `ZipWriter` as two entries, stored and
@@ -62,7 +62,7 @@ fuzz_target!(|data: &[u8]| {
 {round}}}
 "
     );
-    if sg_fuzz::run_with_library(&program).is_err() {
+    if sg_fuzz::run_with_std(&program).is_err() {
         panic!("the program stopped");
     }
 });

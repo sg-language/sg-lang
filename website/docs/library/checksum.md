@@ -8,7 +8,7 @@ sidebar_position: 10
 
 `Crc32` computes the CRC-32 that zlib, gzip, PNG and ZIP write into their files (IEEE 802.3, the polynomial
 `0xEDB88320`), so a program can check what it reads from them and write what they expect. It is written in SG in
-the module `std`.
+`std.hash`, inside the module `std`.
 
 A CRC finds a byte changed by accident: a file cut short, a bit flipped on a disk or a line. It does not stand
 against someone who changes the bytes on purpose, who can make any CRC they like; that takes a hash such as

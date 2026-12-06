@@ -1,7 +1,7 @@
 // The general category of a character, from the Unicode tables of the language (choice 1476):
 // `c.category()` gives one. Written in SG and brought along by the language; only the lookup in the
-// tables (`System.charCategory`) is the compiler's own. The normal forms of a text are `Unicode`'s, of
-// the module `unicode` of the library (choices 2287 and 2964).
+// tables (`System.charCategory`) is the compiler's own. The normal forms of a text are `Unicode`'s, in
+// `unicode.sg` beside it, of the same module `std.unicode` (choice 2973).
 
 // What Unicode says a character is. The names are Unicode's long names (`Uppercase_Letter`)
 // written as SG writes a name; `abbreviation()` gives the short one (`Lu`), which `\p{Lu}` of a

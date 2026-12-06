@@ -64,9 +64,9 @@ the repository is public, and so would be the inputs that crash, before they are
 `slow-unit-` files are not counted: a machine that stalls a while writes them for inputs that are not
 slow.
 
-## Fuzzing the library compiled
+## Fuzzing `std` compiled
 
-`compiled/` holds, for each module of the library fuzzed so (choice 2679), a program `harness.sg` that
+`compiled/` holds, for each module inside `std` fuzzed so (choice 2679), a program `harness.sg` that
 `export`s `sgFuzz(length)`, and a
 `seeds.sh` that writes its first corpus. `sg` builds it as a library (`sg build --library`), a debug
 build, whose overflow is a panic, with libFuzzer's counters and the address and undefined-behaviour

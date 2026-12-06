@@ -1,13 +1,13 @@
 # json
 
-The module `json` of the library (see [the library](../README.md)). JSON (RFC 8259) read strictly into a `JsonValue`, looked into without a panic, built and changed by hand, and written back on one line or indented; `JsonReader` gives the tokens of a text one after another, for a text too large to hold as values.
+The module `std.json`, inside the language's own module (see [`std`](../README.md)). JSON (RFC 8259) read strictly into a `JsonValue`, looked into without a panic, built and changed by hand, and written back on one line or indented; `JsonReader` gives the tokens of a text one after another, for a text too large to hold as values.
 
 Types: `Json`, `JsonValue`, `JsonObject`, `JsonOptions`, `JsonError`, `JsonErrorKind`, `JsonReader`, `JsonToken`. Every method, with programs that run: [JSON](https://sg-lang.org/library/json) on the site.
 
 ## Naming its types
 
 The types are seen from every file of a program, with no `require` line and no `use` line
-(see [the library](../README.md#naming-a-type)).
+(see [`std`](../README.md#naming-a-type)).
 
 ## What is here
 
@@ -23,7 +23,7 @@ Arrays and objects are read and written by a recursion that goes on with a list 
 ## How it was decided and built
 
 Each row is a decision with its reason, in the order it was made, moved here from `design/rules/library.md`
-when the module left `std` as a package (choice 2266; it comes with the compiler again since choice 2964, and the
+when the module left `std` as a package (choice 2266; it is a module inside `std` since choice 2964, and the
 rows keep the names of their day); the choices are in [the records by day](../../../../design/decisions/README.md).
 
 | Topic | Decision | Reason |
