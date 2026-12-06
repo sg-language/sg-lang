@@ -1,0 +1,14 @@
+// A function inside a struct is not a function value (choice 2981).
+struct Point {
+    int x
+    int y
+
+    Point at(int x, int y) {
+        return Point { x = x, y = y }
+    }
+}
+
+void main() {
+    Func<int, int, Point> make = Point.at
+    print(make(1, 2).x)
+}

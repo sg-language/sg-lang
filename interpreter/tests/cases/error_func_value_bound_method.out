@@ -1,0 +1,5 @@
+error: `bump` is a method of `Counter`, and a method bound to a value is not a function value
+  --> error_func_value_bound_method.sg:12:16
+ 12 |     var bump = counter.bump
+    |                ^^^^^^^^^^^^
+  hint: a function at the top level that calls it is one: `void counterBump(ref Counter counter) { counter.bump() }`

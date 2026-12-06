@@ -1,0 +1,6 @@
+error: a `Func` that returns a borrow is not in the language yet
+  a `Func` has no place for `from`, so a call through one is to borrow from every borrow it is given; the borrow check does not do that yet
+  --> error_func_returns_borrow.sg:7:36
+ 7 |     Func<read string, read string, read string> f = first
+   |                                    ^^^^^^^^^^^
+  hint: a `Func` that returns the value itself is in the language, and a function that returns a borrow is called by its name

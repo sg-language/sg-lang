@@ -72,6 +72,8 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 | `eprintln!("{}", x)` | `printError(x)` | built | A line is one write of the system, however long. Into a standard error that was closed, Rust's `eprintln!` panics; SG ends by `SIGPIPE` on Linux and macOS, as `print` does, and goes on without the line on Windows (1601) |
 | closures `\|x\| x + 1` | a named function | not in SG | A `Func` is the address of a named function |
 | `handlers[0](5)`, `(self.pick)(x)` | `var h = handlers[0]`, then `h(5)`; `this.pick(x)` | built | A `Func` is called by the name of a variable or a field; a call of what an item or another expression gives is an error whose hint writes the variable (2797) |
+| `apply(Counter::plus)`, `apply(max::<i32>)` | `int counterPlus(read Counter counter, int by) { return counter.plus(by) }`, then `apply(counterPlus)` | built | Only a function at the top level is a `Func`: naming a method, a function inside a struct, `print`, `main` or a generic function is an error whose hint writes such a function, with the parameters of the one named (2981, 2982) |
+| `if let Some(f) = maybe { f(3) }` on an `Option<fn(i32) -> i32>` | `if maybe is not null { maybe(3) }` | built | A `Func<int, int>?` in a local or a parameter is called by its name below the test, compiled too (2980); a field is copied to a local first |
 | macros (`macro_rules!`, `#[derive]`) | none | not in SG | What `#[derive]` gives is an interface after `:` (below) |
 
 ## Numbers

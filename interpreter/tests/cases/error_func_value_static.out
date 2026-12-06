@@ -1,0 +1,5 @@
+error: `Point.at` is a function inside `Point`, and only a function at the top level is a function value
+  --> error_func_value_static.sg:12:34
+ 12 |     Func<int, int, Point> make = Point.at
+    |                                  ^^^^^^^^
+  hint: a function at the top level that calls it is one: `Point pointAt(int x, int y) { return Point.at(x, y) }`

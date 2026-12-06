@@ -1,0 +1,9 @@
+// A `Func` that returns a borrow is not in the language yet (choice 2983).
+read string first(read string a, read string b) from a {
+    return a
+}
+
+void main() {
+    Func<read string, read string, read string> f = first
+    print(f("a", "b"))
+}

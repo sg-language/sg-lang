@@ -668,7 +668,7 @@ error: `pass` is written once for any `T`, so its name alone is not the address 
   --> example.sg:6:16
  6 |     var kept = pass
    |                ^^^^
-  hint: a function of your own that calls it for one type has an address: `int passInt(int a) { return pass(a) }`
+  hint: a function of your own that calls it for one type has an address: `int passInt(int value) { return pass(value) }`
 ```
 
 ### A type that lacks what the struct asks

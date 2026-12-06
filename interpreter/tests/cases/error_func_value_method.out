@@ -1,0 +1,5 @@
+error: `Counter.plus` is a method, and a method is not a function value
+  --> error_func_value_method.sg:16:17
+ 16 |     print(apply(Counter.plus))
+    |                 ^^^^^^^^^^^^
+  hint: a function at the top level that calls it is one: `int counterPlus(read Counter counter, int by) { return counter.plus(by) }`

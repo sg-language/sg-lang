@@ -5569,8 +5569,9 @@ fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
                     .note("a function that takes nothing and returns nothing is a `Func<void>`"));
             };
             if ret.mode.is_some() {
-                return Err(Diag::error(ret.span, "a function value that returns a borrow is not in the interpreter yet")
-                    .note("it needs the borrow check, which is not here yet"));
+                return Err(Diag::error(ret.span, "a `Func` that returns a borrow is not in the language yet")
+                    .note("a `Func` has no place for `from`, so a call through one is to borrow from every borrow it is given; the borrow check does not do that yet")
+                    .hint("a `Func` that returns the value itself is in the language, and a function that returns a borrow is called by its name"));
             }
             let resolved = params.iter().map(|param| resolve_type(param, names, false)).collect::<Res<Vec<_>>>()?;
             Ty::Func(resolved, Box::new(resolve_type(ret, names, true)?))
@@ -6728,6 +6729,36 @@ fn open_in(ty: &Ty, generics: &[Generic], given: &[Option<Ty>]) -> bool {
         None
     });
     open.get()
+}
+
+/// What the hint shows when a generic function is named where a function value goes (choice
+/// 2982): a function of one's own that calls it for one list of types, with the parameters of
+/// the generic function. The types are those of the `Func` expected there, when one is; a type
+/// parameter that leaves open is `int`.
+fn generic_wrapper(short: &str, sig: &FuncSig, expected: Option<&Ty>) -> String {
+    let mut given: Vec<Option<Ty>> = vec![None; sig.generics.len()];
+    if let Some(found @ Ty::Func(..)) = expected.map(Ty::strip_borrow) {
+        infer(&Ty::Func(sig.params.clone(), Box::new(sig.ret.clone())), found, &sig.generics, &mut given);
+    }
+    let int = Ty::Int(IntTy::Int);
+    let given: Vec<Ty> = given.into_iter().map(|ty| ty.unwrap_or_else(|| int.clone())).collect();
+    let one = |ty: &Ty| ty.with_params(&|name| sig.generics.iter().position(|generic| generic.name == name).map(|place| given[place].clone()));
+    let mut word: String = given[0].to_string().chars().filter(char::is_ascii_alphanumeric).collect();
+    if let Some(first) = word.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    let params: Vec<String> = sig.params.iter().zip(&sig.param_names).map(|(ty, name)| format!("{} {name}", one(ty))).collect();
+    let args: Vec<String> = sig.params.iter().zip(&sig.param_names).map(|(ty, name)| match ty {
+        Ty::Read(_) => format!("read {name}"),
+        Ty::Ref(_) => format!("ref {name}"),
+        _ => name.clone(),
+    }).collect();
+    let call = format!("{short}({})", args.join(", "));
+    let body = match sig.ret {
+        Ty::Void => call,
+        _ => format!("return {call}"),
+    };
+    format!("{} {short}{word}({}) {{ {body} }}", one(&sig.ret), params.join(", "))
 }
 
 /// `larger<int>(1, 2)`: each call of a generic function written with its types, in a body
@@ -8849,6 +8880,57 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// What is said of a method named where a value goes, `Counter.bump` or `counter.bump`
+    /// (choice 2981): only a function at the top level is a function value, and one that calls
+    /// the method is shown. `bound` says a value is written in front of the name. `None` when
+    /// `owner` has no function `name`.
+    fn method_value(&self, owner: &str, name: &str, at: Span, bound: bool) -> Option<Diag> {
+        let known = self.structs.contains_key(owner) || self.enums.contains_key(owner);
+        let sig = known.then(|| self.methods_of(owner).get(name)).flatten()?;
+        // `Stack<int>` for a struct made of a generic one, by the name the program writes.
+        let ty = &match self.structs.contains_key(owner) {
+            true => Ty::Struct(owner.to_string()),
+            false => Ty::Enum(owner.to_string()),
+        }
+        .to_string();
+        let mut value = short_name(base_name(owner)).to_string();
+        if let Some(first) = value.get_mut(..1) {
+            first.make_ascii_lowercase();
+        }
+        let mut word = name.to_string();
+        if let Some(first) = word.get_mut(..1) {
+            first.make_ascii_uppercase();
+        }
+        let holder = sig.holder.as_ref().map_or_else(|| ty.to_string(), |(holder, _)| holder.to_string());
+        let mut params: Vec<String> = match sig.this {
+            Some(This::Read) => vec![format!("read {holder} {value}")],
+            Some(This::Ref) => vec![format!("ref {holder} {value}")],
+            Some(This::Value) => vec![format!("{holder} {value}")],
+            None => Vec::new(),
+        };
+        params.extend(sig.params.iter().zip(&sig.param_names).map(|(ty, name)| format!("{ty} {name}")));
+        let args: Vec<String> = sig.params.iter().zip(&sig.param_names).map(|(ty, name)| match ty {
+            Ty::Read(_) => format!("read {name}"),
+            Ty::Ref(_) => format!("ref {name}"),
+            _ => name.clone(),
+        }).collect();
+        let call = match sig.this {
+            Some(_) => format!("{value}.{name}({})", args.join(", ")),
+            None => format!("{ty}.{name}({})", args.join(", ")),
+        };
+        let body = match sig.ret {
+            Ty::Void => call,
+            _ => format!("return {call}"),
+        };
+        let wrapper = format!("{} {value}{word}({}) {{ {body} }}", sig.ret, params.join(", "));
+        let diag = match (sig.this.is_some(), bound) {
+            (true, true) => Diag::error(at, format!("`{name}` is a method of `{ty}`, and a method bound to a value is not a function value")),
+            (true, false) => Diag::error(at, format!("`{ty}.{name}` is a method, and a method is not a function value")),
+            (false, _) => Diag::error(at, format!("`{ty}.{name}` is a function inside `{ty}`, and only a function at the top level is a function value")),
+        };
+        Some(diag.hint(format!("a function at the top level that calls it is one: `{wrapper}`")))
+    }
+
     // ---- variables ----
 
     fn declare(&mut self, name: &str, ty: Ty, span: Span) -> Res<()> {
@@ -9252,6 +9334,18 @@ impl<'a> Checker<'a> {
         if matches!(type_param(name), Some(Ty::Param(..))) || (COPY.with(|copy| copy.borrow().is_some()) && type_arg(name).is_some()) {
             return Diag::error(span, format!("`{name}` is a type parameter, and nothing is asked of it by its name: it has no consts and no functions"))
                 .note("what a type parameter is, each call says; the function takes the values it needs as parameters");
+        }
+        // Only a function of the program at the top level is a function value (choice 2981).
+        if name == "main" && self.sigs.contains_key("main") {
+            return Diag::error(span, "`main` is where the program starts: it is not a variable, and not a function value")
+                .hint("move what it does into a function of your own, and name that");
+        }
+        if BUILTINS.contains(&name) && !self.sigs.contains_key(name) {
+            let diag = Diag::error(span, format!("`{name}` is a function of the language: it is not a variable, and only a function of the program is a function value"));
+            return match name {
+                "print" | "printError" => diag.hint(format!("a function of your own that calls it is one: `void say(read string text) {{ {name}(text) }}`")),
+                _ => diag.hint("a function of your own that calls it is one"),
+            };
         }
         let diag = self.names.not_a_value(Diag::error(span, format!("there is no variable named `{name}`")), name, span);
         let is_field = self.owner.is_some_and(|owner| self.structs.get(owner).is_some_and(|info| info.fields.iter().any(|(field, _)| field == name)));
@@ -13864,6 +13958,16 @@ impl<'a> Checker<'a> {
                 return Ok(None);
             }
         }
+        // `Counter.bump` where a value goes: a function of a struct is no function value.
+        if let ExprKind::Field { recv, name, .. } = &expr.kind {
+            if let ExprKind::Var(owner) = &recv.kind {
+                if owner != "this" && self.find(owner).is_none() {
+                    if let Some(diag) = self.method_value(owner, name, span, false) {
+                        return Err(diag);
+                    }
+                }
+            }
+        }
         match &mut expr.kind {
             // Not a variable, but the name of a function: a value, not a place.
             ExprKind::Var(name) if self.find(name).is_none() && self.sigs.contains_key(name.as_str()) && name != "main" => Ok(None),
@@ -13997,6 +14101,9 @@ impl<'a> Checker<'a> {
                 self.names.note(*name_span, || Meant::Member { owner: struct_name.clone(), name: name.clone() });
                 let fields = &self.structs[&struct_name].fields;
                 let Some(position) = fields.iter().position(|(field, _)| field == name) else {
+                    if let Some(diag) = self.method_value(&struct_name, name, span, true) {
+                        return Err(diag);
+                    }
                     let diag = Diag::error(*name_span, format!("`{struct_name}` has no field `{name}`"));
                     return Err(match nearest(name, fields.iter().map(|(field, _)| field.as_str())) {
                         Some(close) => diag.meant(close),
@@ -15068,7 +15175,7 @@ impl<'a> Checker<'a> {
                 let short = short_name(name);
                 return Err(Diag::error(expr.span, format!("`{short}` is written once for any `{}`, so its name alone is not the address of one function", first.name))
                     .note("a generic function is compiled once for each list of types it is called with")
-                    .hint(format!("a function of your own that calls it for one type has an address: `int {short}Int(int a) {{ return {short}(a) }}`")));
+                    .hint(format!("a function of your own that calls it for one type has an address: `{}`", generic_wrapper(short, sig, expected))));
             }
             if sig.yields {
                 return Err(Diag::error(expr.span, format!("`{}` is an iterator function, and one is called at the head of a `for`, not kept as a value", short_name(name)))
@@ -15113,6 +15220,9 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Field { recv, name, name_span, .. } => {
                 let owner = self.enum_named(recv).expect("any other field is a place");
+                if let Some(diag) = self.method_value(owner, name, span, false).filter(|_| self.enums[owner].variants.iter().all(|(variant, _)| variant != name)) {
+                    return Err(diag);
+                }
                 let (index, ty) = self.variant(owner, name, *name_span, None, span)?;
                 expr.kind = match self.flag(owner, index, span) {
                     Some(flag) => flag,

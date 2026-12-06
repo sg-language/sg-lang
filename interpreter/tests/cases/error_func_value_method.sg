@@ -1,0 +1,17 @@
+// A method is not a function value; a function at the top level that calls it is (choice 2981).
+struct Counter {
+    int n
+
+    int plus(read this, int by) {
+        return this.n + by
+    }
+}
+
+int apply(Func<read Counter, int, int> f) {
+    var counter = Counter { n = 1 }
+    return f(read counter, 2)
+}
+
+void main() {
+    print(apply(Counter.plus))
+}

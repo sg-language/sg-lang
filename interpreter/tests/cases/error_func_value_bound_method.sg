@@ -1,0 +1,14 @@
+// A method bound to a value is not a function value (choice 2981).
+struct Counter {
+    int n
+
+    void bump(ref this) {
+        this.n += 1
+    }
+}
+
+void main() {
+    var counter = Counter { n = 1 }
+    var bump = counter.bump
+    bump()
+}

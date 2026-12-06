@@ -1,0 +1,5 @@
+error: `main` is where the program starts: it is not a variable, and not a function value
+  --> error_func_value_main.sg:7:11
+ 7 |     later(main)
+   |           ^^^^
+  hint: move what it does into a function of your own, and name that

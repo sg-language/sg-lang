@@ -1,0 +1,6 @@
+error: `larger` is written once for any `T`, so its name alone is not the address of one function
+  a generic function is compiled once for each list of types it is called with
+  --> error_func_value_generic_two.sg:15:16
+ 15 |     print(pick(larger))
+    |                ^^^^^^
+  hint: a function of your own that calls it for one type has an address: `string largerString(string a, string b) { return larger(a, b) }`
