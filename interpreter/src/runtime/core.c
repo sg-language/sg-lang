@@ -2870,6 +2870,42 @@ static void sg_room(sg_string* out, int64_t count) {
     out->ptr = grown;
     out->cap = room;
 }
+/* At most 64 bytes moved with no call: both ends are read before either is written, so the two
+   places may lie over each other, as `memmove` allows. The copy of macOS's library takes twice the
+   time for fewer than 64 bytes (16 bytes: 3.9 ns against 1.9 ns, M3 Max), and glibc's the same time.
+   A build that is not optimised calls the library, where each line here would be a call. `sg_put`
+   keeps the library's: with this in it the compiler no longer places it where it is called, and a
+   program that writes many short texts lost more there than a copy gains (10,000,000 numbers
+   written out: 0.134 s to 0.155 s). */
+static inline void sg_move_small(void* to_, const void* from_, size_t n) {
+#if defined(__OPTIMIZE__)
+    uint8_t* to = to_;
+    const uint8_t* from = from_;
+    if (n >= 16) {
+        if (n > 32) {
+            uint8_t a[32], b[32];
+            memcpy(a, from, 32); memcpy(b, from + n - 32, 32);
+            memcpy(to, a, 32); memcpy(to + n - 32, b, 32);
+            return;
+        }
+        uint8_t a[16], b[16];
+        memcpy(a, from, 16); memcpy(b, from + n - 16, 16);
+        memcpy(to, a, 16); memcpy(to + n - 16, b, 16);
+        return;
+    }
+    if (n >= 8) { uint64_t a, b; memcpy(&a, from, 8); memcpy(&b, from + n - 8, 8); memcpy(to, &a, 8); memcpy(to + n - 8, &b, 8); return; }
+    if (n >= 4) { uint32_t a, b; memcpy(&a, from, 4); memcpy(&b, from + n - 4, 4); memcpy(to, &a, 4); memcpy(to + n - 4, &b, 4); return; }
+    if (n >= 2) { uint16_t a, b; memcpy(&a, from, 2); memcpy(&b, from + n - 2, 2); memcpy(to, &a, 2); memcpy(to + n - 2, &b, 2); return; }
+    if (n) *to = *from;
+#else
+    memmove(to_, from_, n);
+#endif
+}
+/* Bytes moved as `memmove` moves them, a few of them with no call. */
+static inline void sg_move(void* to, const void* from, size_t n) {
+    if (n <= 64) sg_move_small(to, from, n);
+    else memmove(to, from, n);
+}
 static void sg_put(sg_string* out, const void* bytes, int64_t count) {
     if (count <= 0) return;
     sg_room(out, count);

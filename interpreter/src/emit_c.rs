@@ -5951,12 +5951,12 @@ impl<'a> Emitter<'a> {
             }
             // The items are `ICopyable`, so a copy of their bytes is a copy of them; the two
             // windows may look at one place (choice 1609), so the bytes are moved as `memmove`
-            // moves them.
+            // moves them (`sg_move`, which moves a few bytes with no call).
             "copyFrom" => {
                 let _ = writeln!(
                     self.glue,
                     "static inline void {helper}(const char* loc, {window} v, {window} from) {{ if (v.len != from.len) sg_panicf(loc, \"`copyFrom` is given %lld item(s) to copy over %lld\\n  the two have the same length: copy over a window of as many, `xs[a..a + n].copyFrom(ys)`\", (long long)from.len, (long long)v.len); \
-                     if (v.len) memmove(v.ptr, from.ptr, (size_t)v.len * sizeof({held})); }}"
+                     if (v.len) sg_move(v.ptr, from.ptr, (size_t)v.len * sizeof({held})); }}"
                 );
                 self.sigs.insert(helper.clone(), vec![Ty::Read(Box::new(slice.clone()))]);
             }
