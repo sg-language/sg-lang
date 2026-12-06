@@ -263,8 +263,38 @@ the system as it is. There is no `List<ref T>`. A list of windows gives a slice 
 
 A `HashSet` and a `HashMap` keep values, not borrows: `HashMap<int, read string>` is a compile error. A borrow
 goes into a map inside a struct that says what it borrows from, `struct Word<from source> { read string text }`
-kept as a `HashMap<int, Word>`, and is followed as a list's borrows are. A `Task`, a `Channel` and a `Sender`
-never hold a borrow: what they carry goes to another task.
+kept as a `HashMap<int, Word>`, and is followed as a list's borrows are. Such a struct is a key, and an item of a
+set, when it is `IEquatable` and `IHashable`; `ICopyable`, which costs nothing for a borrow, lets a key be given
+and looked up with no `read`. What it borrows is compared and hashed, not where that lies, so a piece of a text
+and a literal with the same letters are one key. A borrow of a number is kept as the number, and a window as a
+`List`, since a window is not `IHashable`. A `Task`, a `Channel` and a `Sender` never hold a borrow: what they
+carry goes to another task.
+
+```sg
+struct Word<from source> : ICopyable, IEquatable, IHashable {
+    read string text
+}
+
+void main() {
+    var input = "the cat saw the dog".clone()
+    var counts = HashMap<Word, int>()
+    nint start = 0
+    for i in 0..input.length() + 1 {
+        if i == input.length() || input[i] == ' ' {
+            var n = counts.getOrAdd(Word { text = input[start..i] }, 0)
+            n += 1
+            start = i + 1
+        }
+    }
+    print($"{counts.length()} {counts[Word { text = "the" }]} {counts.get(Word { text = "a" }) ?? 0}")
+}
+```
+
+It prints:
+
+```text
+4 2 0
+```
 
 ## `T[N]`
 

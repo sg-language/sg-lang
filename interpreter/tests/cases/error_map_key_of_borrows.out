@@ -1,0 +1,6 @@
+error: a `HashMap` keeps values, and a `read string` is a borrow
+  a list keeps borrows themselves: `List<read string>`
+  --> error_map_key_of_borrows.sg:4:26
+ 4 |     var counts = HashMap<read string, int>()
+   |                          ^^^^^^^^^^^
+  hint: keep the borrow in a struct that says what it borrows from, which the map keeps as a key and the borrow check follows: `struct Borrowed<from source> : ICopyable, IEquatable, IHashable { read string key }`

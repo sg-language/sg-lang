@@ -1,6 +1,6 @@
 error: a `HashSet` keeps values, and a `read string` is a borrow
   a list keeps borrows themselves: `List<read string>`
-  --> error_set_of_borrows.sg:3:24
- 3 |     var seen = HashSet<read string>()
+  --> error_set_of_borrows.sg:4:24
+ 4 |     var seen = HashSet<read string>()
    |                        ^^^^^^^^^^^
-  hint: keep a copy as the item: a `string`
+  hint: keep the borrow in a struct that says what it borrows from, which the set keeps as an item and the borrow check follows: `struct Borrowed<from source> : ICopyable, IEquatable, IHashable { read string item }`

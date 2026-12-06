@@ -1,4 +1,5 @@
-// A set keeps values, and a borrow is not one: the hint keeps a copy (choice 2984).
+// A set keeps values, and a borrow is not one: the hint keeps it in a struct that is a key
+// (choices 2984, 2986).
 void main() {
     var seen = HashSet<read string>()
 }

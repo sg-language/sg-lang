@@ -1,0 +1,5 @@
+// A map keeps its keys; a borrow is kept as a key inside a struct that says what it borrows
+// from and is a key itself, in both ways of running (choices 2984, 2986).
+void main() {
+    var counts = HashMap<read string, int>()
+}

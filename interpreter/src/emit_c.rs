@@ -6053,10 +6053,10 @@ impl<'a> Emitter<'a> {
                     let field_ty = self.written(&field.ty)?;
                     match copied(decl, field) {
                         true => {
-                            let _ = write!(body, "{{ {} f = v->m_{}; h = {}(&f, h); }} ", self.ctype(&field_ty, span)?, field.name, self.hasher(&field_ty, span)?);
+                            let _ = write!(body, "{{ {} f = v->m_{}; h = {}; }} ", self.ctype(&field_ty, span)?, field.name, self.hash_at(&field_ty, "f", "h", span)?);
                         }
                         false => {
-                            let _ = write!(body, "h = {}(&v->m_{}, h); ", self.hasher(&field_ty, span)?, field.name);
+                            let _ = write!(body, "h = {}; ", self.hash_at(&field_ty, &format!("v->m_{}", field.name), "h", span)?);
                         }
                     }
                 }
@@ -6068,7 +6068,7 @@ impl<'a> Emitter<'a> {
                 for (index, fields) in variants.iter().enumerate().filter(|(_, fields)| !fields.is_empty()) {
                     let _ = write!(body, " case {index}:");
                     for (field, field_ty, _) in fields {
-                        let _ = write!(body, " h = {}(&v->u.v{index}.m_{field}, h);", self.hasher(field_ty, span)?);
+                        let _ = write!(body, " h = {};", self.hash_at(field_ty, &format!("v->u.v{index}.m_{field}"), "h", span)?);
                     }
                     body.push_str(" break;");
                 }
@@ -6083,6 +6083,23 @@ impl<'a> Emitter<'a> {
         }
         let _ = writeln!(self.glue, "static uint64_t {helper}({ctype} const* v, uint64_t h) {{ {body} }}");
         Ok(helper)
+    }
+
+    /// The C expression that hashes what is at `place` on top of the hash `h`, as `same_at`
+    /// compares it: a field that borrows is hashed like the value it points at, so that a
+    /// struct that carries a borrow is a key as one that holds the value is (choice 2986).
+    fn hash_at(&mut self, ty: &Ty, place: &str, h: &str, span: Span) -> Res<String> {
+        match ty {
+            // A window is not `IHashable`, so a key holds none.
+            _ if is_text_view(ty) => Ok(format!("sg_hash_bytes({h}, {place}.ptr, {place}.len)")),
+            Ty::Read(inner) if is_option(inner) => {
+                let Ty::Nullable(held) = &**inner else { unreachable!("an option is a `T?`") };
+                let hashed = self.hash_at(&Ty::Read(held.clone()), place, &format!("sg_hash_word({h}, 1)"), span)?;
+                Ok(format!("({} ? {hashed} : sg_hash_word({h}, 0))", self.lent_holds(inner, place)))
+            }
+            Ty::Read(inner) | Ty::Ref(inner) => Ok(format!("{}({place}, {h})", self.hasher(inner, span)?)),
+            _ => Ok(format!("{}(&{place}, {h})", self.hasher(ty, span)?)),
+        }
     }
 
     /// The helper that hashes the items a window shows, on top of `h`: bytes as text is hashed,
