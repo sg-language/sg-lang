@@ -25,18 +25,8 @@ pub const STD_MODULE: &str = "std";
 static STD_FILES: &[(&str, &str, &[&str])] = &[
     ("time.sg", include_str!("std/time.sg"), &["Duration", "Instant", "DateTime", "DateTimeOffset", "DayOfWeek", "DateError"]),
     ("random.sg", include_str!("std/random.sg"), &["Random", "SecureRandom"]),
-    ("files.sg", include_str!("std/files.sg"), &["Directory", "DirectoryEntry", "DirectoryRoot", "DirectoryWatcher", "FileChange", "FileInfo", "FileKind", "MappedFile", "SeekFrom"]),
-    ("path.sg", include_str!("std/path.sg"), &["Path"]),
-    ("environment.sg", include_str!("std/environment.sg"), &["Environment", "VariableError"]),
-    ("process.sg", include_str!("std/process.sg"), &["Command", "Process", "Pipeline", "ExitStatus", "ProcessError", "ProcessChange"]),
-    ("terminal.sg", include_str!("std/terminal.sg"), &["Terminal", "TerminalSize", "RawMode"]),
-    ("net.sg", include_str!("std/net.sg"), &["SocketAddress", "UdpSocket", "Received"]),
-    ("signals.sg", include_str!("std/signals.sg"), &["Signal", "Signals", "SignalListener"]),
     ("atomic.sg", include_str!("std/atomic.sg"), &["MemoryOrder"]),
-    ("checksum.sg", include_str!("std/checksum.sg"), &["Crc32", "Adler32"]),
-    ("hash.sg", include_str!("std/hash.sg"), &["Sha256", "Hmac", "Bytes"]),
     ("log.sg", include_str!("std/log.sg"), &["Log", "LogLevel"]),
-    ("unicode.sg", include_str!("std/unicode.sg"), &["UnicodeCategory"]),
     ("streams.sg", include_str!("std/streams.sg"), &["IReader", "IWriter", "IAsyncReader", "IAsyncWriter"]),
 ];
 
@@ -84,7 +74,7 @@ fn std_map() -> Arc<ModuleMap> {
 /// The files of the language's own module, a name and its text each, as they are written to the
 /// disk for an editor to open (choice 2479).
 pub fn std_files() -> Vec<(&'static str, &'static str)> {
-    STD_FILES.iter().map(|(name, text, _)| (*name, *text)).chain(LIBRARY.iter().flat_map(|library| library.files.iter().copied())).collect()
+    STD_FILES.iter().map(|(name, text, _)| (*name, *text)).chain(LIBRARY.iter().flat_map(|library| library.files.iter().map(|(name, text, _)| (*name, *text)))).collect()
 }
 
 /// Whether `folder` holds the sources of the language's own module, as `interpreter/src/std` of
@@ -116,41 +106,96 @@ pub fn std_file_name(path: &str) -> Option<&str> {
     path.strip_prefix("<built-in>/std/")
 }
 
-/// A module of the library that comes with the language (choice 2964): written in SG as a package
-/// is, with no privilege of the language's own module, and read when a file names one of its
-/// types. Its `public` types are seen from every module with nothing written, as the types of the
-/// language's own module are (choice 2965); what it keeps to itself stays in it.
+/// A module inside the language's own module (choice 2964): written in SG, with the privileges of
+/// `std` (choice 2970), its files read each when a file names one of its types. Its `public` types
+/// are seen from every module with nothing written, as the types of `std` are (choice 2965); what
+/// it keeps to itself stays in it.
 pub struct LibraryModule {
     /// The folder of its files in `src/std/`.
     pub name: &'static str,
     /// The module its files are, `std.json`. No file writes it: it keeps the names of one module
-    /// of the library apart from those of another and of the language's own module.
+    /// apart from those of another and of the files of `std` itself.
     pub module: &'static str,
-    /// Its files, each by its path from `src/std/` and its text.
-    pub files: &'static [(&'static str, &'static str)],
-    /// The types it gives every file: a program that names one of them gets the files.
+    /// Its files, each by its path from `src/std/`, its text and the types that bring it: a file
+    /// is read when a file of the program, of `std` or of a module names one of them (choice 2977).
+    pub files: &'static [(&'static str, &'static str, &'static [&'static str])],
+    /// The types it gives every file.
     pub types: &'static [&'static str],
 }
 
-/// The modules of the library (choice 2964). They were the official packages of choices 2266 and
-/// 2287, each taken by a `require` line and a `use` line; they come with the compiler now, and a
-/// file names their types with no line (choice 2965).
+/// The modules inside `std` (choices 2964, 2972 to 2976). Those of `json` to `sql` were the official
+/// packages of choices 2266 and 2287, each taken by a `require` line and a `use` line; `files`,
+/// `os`, `net`, `hash` and the category of `unicode` were files of `std` itself. A file names their
+/// types with no line (choice 2965).
 pub static LIBRARY: &[LibraryModule] = &[
-    LibraryModule { name: "json", module: "std.json", files: &[("json/json.sg", include_str!("std/json/json.sg"))], types: &["Json", "JsonValue", "JsonObject", "JsonOptions", "JsonError", "JsonErrorKind", "JsonReader", "JsonToken"] },
-    LibraryModule { name: "regex", module: "std.regex", files: &[("regex/regex.sg", include_str!("std/regex/regex.sg"))], types: &["Regex", "RegexError", "RegexErrorKind", "RegexMatch", "RegexCaptures"] },
+    LibraryModule { name: "json", module: "std.json", files: &[("json/json.sg", include_str!("std/json/json.sg"), JSON)], types: JSON },
+    LibraryModule { name: "regex", module: "std.regex", files: &[("regex/regex.sg", include_str!("std/regex/regex.sg"), REGEX)], types: REGEX },
     LibraryModule {
         name: "compression",
         module: "std.compression",
-        files: &[("compression/compression.sg", include_str!("std/compression/compression.sg")), ("compression/zip.sg", include_str!("std/compression/zip.sg"))],
+        files: &[
+            ("compression/compression.sg", include_str!("std/compression/compression.sg"), &["Deflate", "Zlib", "Gzip", "Compressor", "Decompressor", "GzipReader", "CompressError", "ZipReader", "ZipWriter"]),
+            ("compression/zip.sg", include_str!("std/compression/zip.sg"), &["ZipReader", "ZipWriter", "ZipEntry", "ZipMethod", "ZipError"]),
+        ],
         types: &["Deflate", "Zlib", "Gzip", "Compressor", "Decompressor", "GzipReader", "CompressError", "ZipReader", "ZipWriter", "ZipEntry", "ZipMethod", "ZipError"],
     },
-    LibraryModule { name: "http", module: "std.http", files: &[("http/http.sg", include_str!("std/http/http.sg"))], types: &["HttpConnection", "HttpRequest", "HttpOptions"] },
-    LibraryModule { name: "encoding", module: "std.encoding", files: &[("encoding/encoding.sg", include_str!("std/encoding/encoding.sg"))], types: &["Hex", "Base64", "Percent", "DecodeError"] },
-    LibraryModule { name: "commandline", module: "std.commandline", files: &[("commandline/commandline.sg", include_str!("std/commandline/commandline.sg"))], types: &["CommandLine", "CommandLineArguments", "CommandLineError"] },
-    LibraryModule { name: "unicode", module: "std.unicode", files: &[("unicode/tables.sg", include_str!("std/unicode/tables.sg")), ("unicode/unicode.sg", include_str!("std/unicode/unicode.sg"))], types: &["Unicode", "NormalizationForm"] },
-    LibraryModule { name: "netoptions", module: "std.netoptions", files: &[("netoptions/netoptions.sg", include_str!("std/netoptions/netoptions.sg"))], types: &["UdpOptions", "Multicast"] },
-    LibraryModule { name: "sql", module: "std.sql", files: &[("sql/sql.sg", include_str!("std/sql/sql.sg"))], types: &["Sql", "DbValue", "DbError", "IDriver", "IConnection", "IRows"] },
+    LibraryModule { name: "http", module: "std.http", files: &[("http/http.sg", include_str!("std/http/http.sg"), HTTP)], types: HTTP },
+    LibraryModule { name: "encoding", module: "std.encoding", files: &[("encoding/encoding.sg", include_str!("std/encoding/encoding.sg"), ENCODING)], types: ENCODING },
+    LibraryModule { name: "commandline", module: "std.commandline", files: &[("commandline/commandline.sg", include_str!("std/commandline/commandline.sg"), COMMAND_LINE)], types: COMMAND_LINE },
+    LibraryModule {
+        name: "unicode",
+        module: "std.unicode",
+        files: &[
+            ("unicode/category.sg", include_str!("std/unicode/category.sg"), &["UnicodeCategory"]),
+            ("unicode/tables.sg", include_str!("std/unicode/tables.sg"), &["Unicode", "NormalizationForm"]),
+            ("unicode/unicode.sg", include_str!("std/unicode/unicode.sg"), &["Unicode", "NormalizationForm"]),
+        ],
+        types: &["Unicode", "NormalizationForm", "UnicodeCategory"],
+    },
+    LibraryModule {
+        name: "net",
+        module: "std.net",
+        files: &[
+            ("net/net.sg", include_str!("std/net/net.sg"), &["SocketAddress", "UdpSocket", "Received"]),
+            ("net/options.sg", include_str!("std/net/options.sg"), &["UdpOptions", "Multicast"]),
+        ],
+        types: &["SocketAddress", "UdpSocket", "Received", "UdpOptions", "Multicast"],
+    },
+    LibraryModule { name: "sql", module: "std.sql", files: &[("sql/sql.sg", include_str!("std/sql/sql.sg"), SQL)], types: SQL },
+    LibraryModule {
+        name: "files",
+        module: "std.files",
+        files: &[
+            ("files/files.sg", include_str!("std/files/files.sg"), &["Directory", "DirectoryEntry", "DirectoryRoot", "DirectoryWatcher", "FileChange", "FileInfo", "FileKind", "MappedFile", "SeekFrom"]),
+            ("files/path.sg", include_str!("std/files/path.sg"), &["Path"]),
+        ],
+        types: &["Directory", "DirectoryEntry", "DirectoryRoot", "DirectoryWatcher", "FileChange", "FileInfo", "FileKind", "MappedFile", "SeekFrom", "Path"],
+    },
+    LibraryModule {
+        name: "os",
+        module: "std.os",
+        files: &[
+            ("os/environment.sg", include_str!("std/os/environment.sg"), &["Environment", "VariableError"]),
+            ("os/process.sg", include_str!("std/os/process.sg"), &["Command", "Process", "Pipeline", "ExitStatus", "ProcessError", "ProcessChange"]),
+            ("os/signals.sg", include_str!("std/os/signals.sg"), &["Signal", "Signals", "SignalListener"]),
+            ("os/terminal.sg", include_str!("std/os/terminal.sg"), &["Terminal", "TerminalSize", "RawMode"]),
+        ],
+        types: &["Environment", "VariableError", "Command", "Process", "Pipeline", "ExitStatus", "ProcessError", "ProcessChange", "Signal", "Signals", "SignalListener", "Terminal", "TerminalSize", "RawMode"],
+    },
+    LibraryModule {
+        name: "hash",
+        module: "std.hash",
+        files: &[("hash/checksum.sg", include_str!("std/hash/checksum.sg"), &["Crc32", "Adler32"]), ("hash/hash.sg", include_str!("std/hash/hash.sg"), &["Sha256", "Hmac", "Bytes"])],
+        types: &["Crc32", "Adler32", "Sha256", "Hmac", "Bytes"],
+    },
 ];
+
+const JSON: &[&str] = &["Json", "JsonValue", "JsonObject", "JsonOptions", "JsonError", "JsonErrorKind", "JsonReader", "JsonToken"];
+const REGEX: &[&str] = &["Regex", "RegexError", "RegexErrorKind", "RegexMatch", "RegexCaptures"];
+const HTTP: &[&str] = &["HttpConnection", "HttpRequest", "HttpOptions"];
+const ENCODING: &[&str] = &["Hex", "Base64", "Percent", "DecodeError"];
+const COMMAND_LINE: &[&str] = &["CommandLine", "CommandLineArguments", "CommandLineError"];
+const SQL: &[&str] = &["Sql", "DbValue", "DbError", "IDriver", "IConnection", "IRows"];
 
 /// The module of the library kept as `module`, `std.json`.
 pub fn library_module(module: &str) -> Option<&'static LibraryModule> {
@@ -160,6 +205,15 @@ pub fn library_module(module: &str) -> Option<&'static LibraryModule> {
 /// The module of the library that gives the type `name`, as it is kept: `std.json` for `Json`.
 pub fn library_of_type(name: &str) -> Option<&'static str> {
     LIBRARY.iter().find(|library| library.types.contains(&name)).map(|library| library.module)
+}
+
+/// The name a type of `std` is kept by, whichever file of it gives the type: `std.Duration`, and
+/// `std.files.FileInfo` for a type of a module inside it (choice 2972).
+pub fn std_type(name: &str) -> String {
+    match library_of_type(name) {
+        Some(module) => format!("{module}.{name}"),
+        None => format!("{STD_MODULE}.{name}"),
+    }
 }
 
 /// Every type the modules of the library give.
@@ -382,51 +436,43 @@ impl Sources {
         sources
     }
 
-    /// The files that come with the language, after the files of the program: those of a module
-    /// of the library when a file names one of its types, and of the modules those name in turn
-    /// (a `ZipReader` names `Unicode`); then those of the language's own module, each when a file
-    /// of the program or of the library names a type of it.
+    /// The files that come with the language, after the files of the program: each file of `std`
+    /// and of a module inside it when a file names one of its types, of the program or of one
+    /// read before (a `ZipReader` names `Unicode`, a `FileInfo` a `DateTime`), until nothing more
+    /// is named.
     fn add_std(&mut self) {
         let mut named = HashSet::new();
         for file in &self.files {
             names_in(&self.text[..file.end], file.start, &mut named);
         }
-        let mut taken = vec![false; LIBRARY.len()];
+        let mut taken: Vec<Vec<bool>> = LIBRARY.iter().map(|library| vec![false; library.files.len()]).collect();
+        let mut added = vec![false; STD_FILES.len()];
+        let maps: Vec<Arc<ModuleMap>> = LIBRARY.iter().map(library_map).collect();
         loop {
             let mut more = false;
+            if named.contains("File") && STD_FILE_CALLS.iter().any(|name| named.contains(*name)) {
+                named.insert("FileInfo".to_string());
+            }
+            if STD_READER_CALLS.iter().any(|name| named.contains(*name)) && (named.contains("File") || named.contains("StreamReader") || named.contains("StreamWriter")) {
+                named.insert("FileInfo".to_string());
+            }
+            if STD_STREAM_CALLS.iter().any(|name| named.contains(*name)) {
+                named.insert("SocketAddress".to_string());
+            }
+            if STD_CHAR_CALLS.iter().any(|name| named.contains(*name)) {
+                named.insert("UnicodeCategory".to_string());
+            }
             for (at, library) in LIBRARY.iter().enumerate() {
-                if !taken[at] && library.types.iter().any(|name| named.contains(*name)) {
-                    taken[at] = true;
-                    more = true;
-                    let map = library_map(library);
-                    for (file, text) in library.files {
-                        let start = self.add(format!("<built-in>/std/{file}"), library.module, text, false, map.clone());
+                for (part, (file, text, types)) in library.files.iter().enumerate() {
+                    if !taken[at][part] && types.iter().any(|name| named.contains(*name)) {
+                        taken[at][part] = true;
+                        more = true;
+                        let start = self.add(format!("<built-in>/std/{file}"), library.module, text, false, maps[at].clone());
                         let file = &self.files[start];
                         names_in(&self.text[..file.end], file.start, &mut named);
                     }
                 }
             }
-            if !more {
-                break;
-            }
-        }
-        if named.contains("File") && STD_FILE_CALLS.iter().any(|name| named.contains(*name)) {
-            named.insert("FileInfo".to_string());
-        }
-        if STD_READER_CALLS.iter().any(|name| named.contains(*name)) && (named.contains("File") || named.contains("StreamReader") || named.contains("StreamWriter")) {
-            named.insert("FileInfo".to_string());
-        }
-        if STD_STREAM_CALLS.iter().any(|name| named.contains(*name)) {
-            named.insert("SocketAddress".to_string());
-        }
-        if STD_CHAR_CALLS.iter().any(|name| named.contains(*name)) {
-            named.insert("UnicodeCategory".to_string());
-        }
-        // A file of the module may name a type of another (a `FileInfo` holds a `DateTime`), so
-        // the names of each file brought are looked at too, until nothing more is named.
-        let mut added = vec![false; STD_FILES.len()];
-        loop {
-            let mut more = false;
             for (at, (file, text, types)) in STD_FILES.iter().enumerate() {
                 if !added[at] && types.iter().any(|name| named.contains(*name)) {
                     added[at] = true;

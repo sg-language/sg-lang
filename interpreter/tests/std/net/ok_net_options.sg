@@ -1,6 +1,6 @@
-// The options of `netoptions` that every machine answers the same way: broadcast on and off, the
-// time to live and the sizes of the buffers in range and out of it, a port shared by `bindShared`
-// (and not by `UdpSocket.bind`), and what is not a group or not an interface. What the network of
+// The options of `UdpOptions` and `Multicast` that every machine answers the same way: broadcast on
+// and off, the time to live and the sizes of the buffers in range and out of it, a port shared by
+// `bindShared` (and not by `UdpSocket.bind`), and what is not a group or not an interface. What the network of
 // the machine decides (a send to every host, a group's datagrams, link-local addresses) is checked
 // by `environment/check.sg`.
 Result<void, IoError> main() {

@@ -3207,10 +3207,12 @@ impl Terminal {
     }
 }
 
-/// The modules of the library (choice 2964): the table of the compiler (`LIBRARY`), which holds
-/// their files and says which module a type is in (for the hint of 2966), names each folder of
-/// `src/std/`, every file of SG in it, and exactly the public types of those files; and each has
-/// its tests in `tests/std/`. A module writes `unsafe` as the files of `std` do (choice 2970).
+/// The modules inside `std` (choices 2964, 2972 to 2976): the table of the compiler (`LIBRARY`),
+/// which holds their files and says which module a type is in (for the hint of 2966), names each
+/// folder of `src/std/`, every file of SG in it, and exactly the public types of those files, each
+/// file brought by types of its module; and each has its tests in `tests/std/`, but those that
+/// were files of `std` itself, tested in `tests/cases` with the rest of it. A module writes
+/// `unsafe` as the files of `std` do (choice 2970).
 #[test]
 fn the_library_is_as_the_compiler_says() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("std");
@@ -3222,7 +3224,8 @@ fn the_library_is_as_the_compiler_says() {
     for library in sg::source::LIBRARY {
         let name = library.name;
         assert_eq!(library.module, format!("std.{name}"));
-        assert!(library_root().join(name).is_dir(), "{name} has no tests in `tests/std/`");
+        let in_cases = ["files", "os", "hash"].contains(&name);
+        assert_eq!(library_root().join(name).is_dir(), !in_cases, "the tests of {name} in `tests/std/`");
         let folder = root.join(name);
         let mut public = Vec::new();
         let mut files = Vec::new();
@@ -3244,7 +3247,10 @@ fn the_library_is_as_the_compiler_says() {
             }
         }
         files.sort();
-        let mut held: Vec<String> = library.files.iter().map(|(file, _)| file.to_string()).collect();
+        for (file, _, brought_by) in library.files {
+            assert!(!brought_by.is_empty() && brought_by.iter().all(|ty| library.types.contains(ty)), "{file} is brought by types of its module");
+        }
+        let mut held: Vec<String> = library.files.iter().map(|(file, _, _)| file.to_string()).collect();
         held.sort();
         assert_eq!(files, held, "the files of `src/std/{name}/` and those `LIBRARY` holds");
         public.sort();

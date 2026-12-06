@@ -423,8 +423,9 @@ pub struct ModuleMap {
     pub packages: Vec<(String, String)>,
     /// The module of the root files of every package of the program.
     pub every_package: std::sync::Arc<Vec<String>>,
-    /// The files of the language's own module, which reach no module but their own: a name
-    /// they write is never one of the program or of a package (choice 2604).
+    /// The files of the language's own module, which reach no module but their own and those
+    /// inside it (`std.files`): a name they write is never one of the program or of a package
+    /// (choices 2604, 2972).
     pub language: bool,
 }
 
@@ -462,7 +463,7 @@ impl ModuleMap {
     /// names, or the language's own.
     pub fn reaches(&self, module: &str) -> bool {
         if self.language {
-            return module == crate::source::STD_MODULE;
+            return crate::source::names_std(module);
         }
         let package = self.package_of(module);
         package == self.prefix || module == crate::source::STD_MODULE || self.packages.iter().any(|(_, root)| root == package)

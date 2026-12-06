@@ -924,6 +924,9 @@ fn lacks(diag: Diag, names: &Names, src: &str, name: &str, interface: &str) -> D
     }
 }
 
+/// What `std_makers` says of a type it does not name.
+const STD_MADE_ON_THE_TYPE: &str = "nothing is made: the functions are called on the type";
+
 /// How a value of a type of the language's own module is made.
 fn std_makers(short: &str) -> &'static str {
     match short {
@@ -947,7 +950,7 @@ fn std_makers(short: &str) -> &'static str {
         "Bytes" => "nothing is made: the function is called on the type, `Bytes.equalInConstantTime(read a, read b)`",
         "Adler32" => "`Adler32()`, then `a.update(read bytes)` and `a.value()`; or `Adler32.of(read bytes)` at once",
         "DateTime" => "`DateTime.utc(year, month, day, hour, minute, second)`, `DateTime.fromUnixSeconds(n)`",
-        _ => "nothing is made: the functions are called on the type",
+        _ => STD_MADE_ON_THE_TYPE,
     }
 }
 
@@ -4974,7 +4977,7 @@ fn is_process(ty: &Ty) -> bool {
     matches!(ty, Ty::Struct(name) if name == PROCESS)
 }
 
-const PROCESS: &str = "std.Process";
+const PROCESS: &str = "std.os.Process";
 
 /// The method that closes a value of a type that is closed before it ends: `close`, and
 /// `closeAsync` for a type or an interface whose only closing is async (choice 2947).
@@ -9273,12 +9276,17 @@ impl<'a> Checker<'a> {
 
     /// Whether the code being checked is in the module of this type: there it sees every
     /// field and function, elsewhere only the `public` ones.
+    /// Whether the code being checked sees what the type `owner` keeps to its module: in that
+    /// module, and in all of `std` what any of its modules keeps (`std.files` builds a `DateTime`
+    /// field by field, `std.os` asks `Path` how long a root is): the modules of `std` are one code,
+    /// set apart only for their names (choice 2972). A program sees none of it.
     fn inside(&self, owner: &str) -> bool {
-        module_of(owner) == self.module
+        let module = module_of(owner);
+        module == self.module || (crate::source::names_std(module) && crate::source::names_std(&self.module))
     }
 
     fn not_public(&self, member: &str, owner: &str, span: Span) -> Diag {
-        if module_of(owner) == STD_MODULE {
+        if crate::source::names_std(module_of(owner)) {
             return Diag::error(span, format!("`{}` keeps `{member}` to itself: its methods give what it holds", short_name(owner)));
         }
         Diag::error(span, format!("`{member}` is not public: it stays inside the `{}` module", module_of(owner)))
@@ -9672,7 +9680,10 @@ impl<'a> Checker<'a> {
         // A struct of options (`JsonOptions`) has every field public and none `readonly`: the
         // program writes what it wants. The others of `std` are made by their functions.
         let options = !info.open.is_empty() && info.open.iter().all(|open| *open) && !info.readonly.iter().any(|readonly| *readonly);
-        if module_of(name) == STD_MODULE && !options && !is_error_type(name) {
+        // So are those of the modules inside it (`FileInfo`) that the table of makers names; the
+        // others are told which field is not public, as before (choice 2972).
+        let told = module_of(name) == STD_MODULE || (crate::source::names_std(module_of(name)) && std_makers(short) != STD_MADE_ON_THE_TYPE);
+        if told && !options && !is_error_type(name) {
             return Err(Diag::error(span, format!("a `{short}` is made by its functions, not field by field")).hint(std_makers(short)));
         }
         if let Some(position) = info.open.iter().position(|open| !open) {
@@ -9913,7 +9924,7 @@ impl<'a> Checker<'a> {
                 return Err(diag.hint(format!("`??` takes what `{name}` holds; to look at it without taking it: `read {name} ?? ...`")));
             }
             // A generator is not copied, so that two never give the same numbers.
-            if matches!(peel(&var.declared), Ty::Struct(ty) if ty == &format!("{STD_MODULE}.Random")) {
+            if matches!(peel(&var.declared), Ty::Struct(ty) if ty == &crate::source::std_type("Random")) {
                 return Err(diag
                     .note("a `Random` is not `ICopyable`: a copy would give the same numbers again")
                     .hint(format!("lend it where it is needed: `ref {name}`; for numbers of their own, another `Random.fromSeed(seed)` or `Random.fromSystem()`")));
@@ -11205,7 +11216,7 @@ impl<'a> Checker<'a> {
         }
         let language = match &recv.kind {
             ExprKind::Var(owner) if owner == "Log" => {
-                self.var_named("Log").is_none() && matches!(self.names.full("Log", recv.span), Ok(Some(full)) if full == format!("{STD_MODULE}.Log"))
+                self.var_named("Log").is_none() && matches!(self.names.full("Log", recv.span), Ok(Some(full)) if full == crate::source::std_type("Log"))
             }
             ExprKind::Field { recv: module, name, .. } if name == "Log" => {
                 matches!(&module.kind, ExprKind::Var(written) if written == STD_MODULE) && self.var_named(STD_MODULE).is_none()
@@ -19815,7 +19826,7 @@ impl<'a> Checker<'a> {
         }
         let Some(sig) = methods.get(name) else {
             let diag = Diag::error(name_span, format!("`{owner}` has no function `{name}`"));
-            if owner == format!("{STD_MODULE}.Environment") && matches!(name, "set" | "remove" | "unset" | "add") {
+            if owner == crate::source::std_type("Environment") && matches!(name, "set" | "remove" | "unset" | "add") {
                 return Err(diag.note("the variables of the environment are only read: setting one while another thread reads one is not safe in C"));
             }
             return Err(match nearest(name, methods.keys().map(String::as_str)) {
@@ -19835,10 +19846,10 @@ impl<'a> Checker<'a> {
         }
         // `UdpSocket.fromHandle(handle)` (2321): the socket becomes the `UdpSocket`'s, which closes
         // it, so whatever else holds the handle must no longer use it.
-        if owner == format!("{STD_MODULE}.UdpSocket") && name == "fromHandle" {
+        if owner == crate::source::std_type("UdpSocket") && name == "fromHandle" {
             self.needs_unsafe(span, "`UdpSocket.fromHandle` takes the socket of the handle as its own and closes it when it ends, and the checker cannot see that nothing else uses or closes it")?;
         }
-        let bits = owner == format!("{STD_MODULE}.SecureRandom") && name == "nextLong" && args.is_empty();
+        let bits = owner == crate::source::std_type("SecureRandom") && name == "nextLong" && args.is_empty();
         let own = self.own_types(owner, name, name_span, sig, args, callee, span)?;
         let sig = own.as_ref().unwrap_or(sig);
         if own.is_none() {
@@ -21058,7 +21069,7 @@ impl<'a> Checker<'a> {
             // those of the disk, which another program may change or cut short while they are read.
             ("File", "mapRead") => {
                 self.needs_unsafe(span, "`File.mapRead` gives the bytes of the file where the system keeps them, and another program may change them or cut the file short while they are read")?;
-                let owner = format!("{STD_MODULE}.MappedFile");
+                let owner = crate::source::std_type("MappedFile");
                 let inner = if is_async { "openAsync" } else { "open" };
                 let Some(sig) = self.methods_of(&owner).get(inner) else { unreachable!("a program that names `File.mapRead` gets the file of `MappedFile`") };
                 // Noted before its arguments are counted (choice 2532), as a function of a type is,
@@ -21073,7 +21084,7 @@ impl<'a> Checker<'a> {
             // `File.createTempPath()` is `FileInfo.makeTemp()`; `File.infoAsync(path)` is
             // `FileInfo.ofAsync(path)` (1871), and `File.linkInfo(path)` `FileInfo.ofLink(path)` (1976).
             ("File", "info" | "exists" | "createTempPath" | "linkInfo" | "openTemp") => {
-                let owner = format!("{STD_MODULE}.FileInfo");
+                let owner = crate::source::std_type("FileInfo");
                 let inner = match (base, is_async) {
                     ("info", false) => "of",
                     ("exists", false) => "isFile",
@@ -21623,7 +21634,7 @@ impl<'a> Checker<'a> {
     /// which is given the stream through a `read` borrow first (`SocketAddress.remoteOf(read
     /// stream)`). None waits, so none has an async version.
     fn stream_std(&mut self, recv: &mut Expr, name: &str, args: &mut Vec<Expr>, callee: &mut Callee, span: Span) -> Res<Ty> {
-        let owner = format!("{STD_MODULE}.SocketAddress");
+        let owner = crate::source::std_type("SocketAddress");
         let unix = recv.ty.strip_borrow() == &Ty::Socket(Net::Unix);
         let inner = match name {
             "remoteAddress" => "remoteOf",
@@ -21728,7 +21739,7 @@ impl<'a> Checker<'a> {
         if let Some(token) = args.first_mut() {
             self.token_arg(token)?;
         }
-        let owner = format!("{STD_MODULE}.FileLock");
+        let owner = "std.files.FileLock".to_string();
         let inner = match (target, args.is_empty()) {
             (Ty::Writer, true) => "writer",
             (Ty::Writer, false) => "writerTold",
@@ -21779,7 +21790,7 @@ impl<'a> Checker<'a> {
                 .note("a reader of `File.open(path)` or `File.openRegular(path)` has `info()`"));
         }
         self.touch(recv, Access::Read);
-        let owner = format!("{STD_MODULE}.FileInfo");
+        let owner = crate::source::std_type("FileInfo");
         let Some(sig) = self.methods_of(&owner).get("ofReader") else { unreachable!("a program that names `info` and a reader gets the file of `FileInfo`") };
         let ret = sig.ret.clone();
         let written = Expr { kind: ExprKind::Var(STD_MODULE.to_string()), span: recv.span, ty: Ty::Void, moved: false };
@@ -21798,7 +21809,7 @@ impl<'a> Checker<'a> {
         }
         let recv_ty = recv.ty.clone();
         self.coerce(recv, recv_ty, &Ty::Char)?;
-        let owner = format!("{STD_MODULE}.UnicodeCategory");
+        let owner = crate::source::std_type("UnicodeCategory");
         let Some(sig) = self.methods_of(&owner).get("of") else { unreachable!("a program that names `category` gets the file of `UnicodeCategory`") };
         let ret = sig.ret.clone();
         let written = Expr { kind: ExprKind::Var(STD_MODULE.to_string()), span: recv.span, ty: Ty::Void, moved: false };
@@ -22493,7 +22504,7 @@ impl<'a> Checker<'a> {
         let structs = self.structs;
         if let Ty::Struct(owner) | Ty::Enum(owner) = target {
             // A datagram socket sends each message as it is given, as a `TcpStream` does.
-            if owner == &format!("{STD_MODULE}.UdpSocket") && matches!(name, "close" | "shutdown") {
+            if owner == &crate::source::std_type("UdpSocket") && matches!(name, "close" | "shutdown") {
                 return Err(Diag::error(name_span, format!("`UdpSocket` has no method `{name}`")).note("a `UdpSocket` has nothing to lose: it is closed when it ends"));
             }
             if name == "dispose" && structs.get(owner).is_some_and(|info| info.disposable) {
@@ -22583,7 +22594,7 @@ impl<'a> Checker<'a> {
                     return self.method_gives(name, sig, Some((this_ty, recv.span)), args, span, awaited);
                 }
                 self.takes_this(recv, &recv_ty, target, this, name, writable, borrowed, is_place)?;
-                let bits = owner == &format!("{STD_MODULE}.Random") && name == "nextLong" && args.is_empty();
+                let bits = owner == &crate::source::std_type("Random") && name == "nextLong" && args.is_empty();
                 let own = self.own_types(owner, name, name_span, sig, args, callee, span)?;
                 let sig = own.as_ref().unwrap_or(sig);
                 if own.is_none() {
@@ -23891,8 +23902,8 @@ impl<'a> Checker<'a> {
             }
             StreamCall::Seek => {
                 arity(1)?;
-                let from = Ty::Enum(format!("{STD_MODULE}.SeekFrom"));
-                let known = self.enums.contains_key(&format!("{STD_MODULE}.SeekFrom"));
+                let from = Ty::Enum(crate::source::std_type("SeekFrom"));
+                let known = self.enums.contains_key(&crate::source::std_type("SeekFrom"));
                 let ty = match known {
                     true => self.operand(&mut args[0], Some(&from))?,
                     false => self.operand(&mut args[0], None)?,

@@ -4716,11 +4716,11 @@ fn help_has_every_page_of_the_site() {
 }
 
 /// What the network of the machine decides about datagrams (choices 2317, 2324-2326), run by
-/// `tests/std/netoptions/environment/check.sg` interpreted and compiled, each check on the
+/// `tests/std/net/environment/check.sg` interpreted and compiled, each check on the
 /// machines where it can be seen; one that cannot is said, with why, on the standard error.
 #[test]
 fn datagrams_on_this_machine() {
-    let env = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/std/netoptions/environment");
+    let env = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/std/net/environment");
     let check = env.join("check.sg").to_string_lossy().into_owned();
     let dir = work("datagrams_on_this_machine");
     let built = has_compiler().then(|| {
