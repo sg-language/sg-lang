@@ -556,24 +556,29 @@ Max, 6 December 2026:
 
 | Case | SG | SG, checked | Rust | Zig | Zig, safe |
 |---|---|---|---|---|---|
-| 100 MB, copied 64 KB at a time | 0.030 s, 1.9 MB | 0.030 s, 1.9 MB | 0.029 s, 2.0 MB | 0.030 s, 2.1 MB | 0.030 s, 2.2 MB |
-| 100 MB, copied 16 bytes at a time | 0.083 s, 2.0 MB | 0.088 s, 2.0 MB | 0.088 s, 1.9 MB | 0.059 s, 2.0 MB | 0.103 s, 2.2 MB |
-| 100 MB, through a reader that wraps one | 0.111 s, 2.0 MB | 0.114 s, 2.0 MB | 0.131 s, 1.9 MB | 0.126 s, 2.0 MB | 0.135 s, 2.2 MB |
-| 100 MB of memory, 64 bytes at a time | 0.026 s, 97.1 MB | 0.048 s, 97.1 MB | 0.022 s, 97.3 MB | 0.046 s, 97.2 MB | 0.054 s, 97.4 MB |
+| 100 MB, copied 64 KB at a time | 0.031 s, 1.9 MB | 0.040 s, 1.9 MB | 0.031 s, 2.0 MB | 0.031 s, 2.1 MB | 0.029 s, 2.2 MB |
+| 100 MB, copied 16 bytes at a time | 0.059 s, 2.0 MB | 0.058 s, 2.0 MB | 0.088 s, 1.9 MB | 0.062 s, 2.0 MB | 0.106 s, 2.2 MB |
+| 100 MB, through a reader that wraps one | 0.116 s, 2.0 MB | 0.117 s, 2.0 MB | 0.134 s, 1.9 MB | 0.130 s, 2.0 MB | 0.130 s, 2.2 MB |
+| 100 MB of memory, 64 bytes at a time | 0.025 s, 97.1 MB | 0.047 s, 97.1 MB | 0.023 s, 97.3 MB | 0.047 s, 97.2 MB | 0.056 s, 97.4 MB |
 | 2 MB, copied 16 bytes at a time | 0.004 s, 2.0 MB | 0.004 s, 2.0 MB | 0.004 s, 1.9 MB | 0.004 s, 2.0 MB | 0.005 s, 2.2 MB |
-| 2 MB of memory, 64 bytes at a time | 0.003 s, 3.7 MB | 0.003 s, 3.7 MB | 0.003 s, 3.8 MB | 0.003 s, 3.8 MB | 0.003 s, 3.9 MB |
+| 2 MB of memory, 64 bytes at a time | 0.003 s, 3.7 MB | 0.003 s, 3.7 MB | 0.003 s, 3.8 MB | 0.004 s, 3.8 MB | 0.004 s, 3.9 MB |
 | Size, stripped | 68 KB | 68 KB | 385 KB | 345 KB | 442 KB |
 | Lines | 93 | 93 | 94 | 107 | 107 |
 
 Rust is the standard library alone, a file behind `BufReader` and `BufWriter` and those behind `Box<dyn Read>`
 and `Box<dyn Write>`; Zig is `Io.Reader` and `Io.Writer`, whose interface holds a buffer of its own in front
-of its table of functions. That buffer is why Zig wins the copy of 16 bytes at a time by 1.4 times: a small
-read is a copy out of the interface's buffer and reaches the table only when it is empty, where SG and Rust
-call through the table for each 16 bytes, into the buffer of the stream behind it. With 64 KB at a time the
-three are the disk's time. Over memory SG loses to Rust by 1.18 times: reading the 100 MB takes 10 ms of each,
-and the copy itself 13.3 ms in SG and 9.8 ms in Rust, about 2 ns for each round of two calls through a table,
-64 bytes copied and 64 added up. Why is not found yet: keeping the sum in a local variable, the first thing
-looked at, changes nothing ([slower than C](slower-than-c.md)). The reader that wraps another is fastest in SG.
+of its table of functions, so a small read there is a copy out of the interface's buffer and reaches the table
+only when it is empty, where SG and Rust call through the table for each 16 bytes, into the buffer of the
+stream behind it. That call is not what a small read costs: with one for each read and each write SG takes
+the time Zig takes. It took 0.083 s, 1.4 times Zig's, while each of those 16 bytes was copied by the library
+of C, whose copy on macOS takes twice the time for fewer than 64 bytes (3.9 ns against 1.9 ns for 16); the
+runtime now moves that few with no call, and a read or a write the block of a file holds all of is one such
+copy. A reader and a writer of the program that keep a block of their own over the two contracts gained
+nothing, held as themselves or behind the contracts. With 64 KB at a time the three
+are the disk's time. Over memory SG loses to Rust by 1.1 times, about 2 ns for each round of two calls through
+a table, 64 bytes copied and 64 added up. Why is not found yet: keeping the sum in a local variable, the first
+thing looked at, changes nothing ([slower than C](slower-than-c.md)). The reader that wraps another is fastest
+in SG.
 
 ## sql
 

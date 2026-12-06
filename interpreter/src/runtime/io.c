@@ -940,7 +940,7 @@ static int sg_read_rest(sg_reader* r, sg_string* text) {
 }
 /* Bytes into `to`, as many as `len` unless the end comes first; `*got` says how many. What the
    block holds goes first, and a rest of 64 KB or more is read straight into `to`. */
-static int sg_read_bytes(sg_reader* r, uint8_t* to, int64_t len, int64_t* got) {
+static int sg_read_bytes_more(sg_reader* r, uint8_t* to, int64_t len, int64_t* got) {
     int64_t n = 0;
     int code = 0;
     r->checked = r->done;
@@ -992,6 +992,19 @@ static int sg_read_bytes(sg_reader* r, uint8_t* to, int64_t len, int64_t* got) {
     }
     *got = n;
     return code;
+}
+/* Bytes into `to` (see `sg_read_bytes_more`): what the block of a file holds all of is one copy,
+   and no call when it is small. */
+static inline int sg_read_bytes(sg_reader* r, uint8_t* to, int64_t len, int64_t* got) {
+    if (len <= r->len - r->at && !r->sock) {
+        r->checked = r->done;
+        sg_move(to, r->block + r->at, (size_t)len);
+        r->at += len;
+        r->done += len;
+        *got = len;
+        return 0;
+    }
+    return sg_read_bytes_more(r, to, len, got);
 }
 /* `readSome`: what the block holds, or, when it is empty, what one read of the system gives; at
    most `len` bytes, `*got` says how many (0 at the end). */
@@ -1463,7 +1476,7 @@ static inline sg_writer sg_move_writer(sg_writer* w) {
 }
 /* The bytes as they are: a standard stream writes them at once, a file puts them into its block,
    or, when they are 64 KB or more, writes the block and then them straight. */
-static int sg_writer_bytes(sg_writer* w, const uint8_t* bytes, int64_t len) {
+static int sg_writer_bytes_more(sg_writer* w, const uint8_t* bytes, int64_t len) {
     if (sg_failed(w)) return sg_failed(w);
     if (len == 0) return 0;
     if (w->std) {
@@ -1479,6 +1492,16 @@ static int sg_writer_bytes(sg_writer* w, const uint8_t* bytes, int64_t len) {
     code = sg_writer_put(w, bytes, len);
     if (code) w->failed = code;
     return code;
+}
+/* The bytes as they are (see `sg_writer_bytes_more`): what the block of a file has room for, short
+   of the 64 KB at which it is written out, is one copy, and no call when it is small. */
+static inline int sg_writer_bytes(sg_writer* w, const uint8_t* bytes, int64_t len) {
+    if (!w->std && !sg_failed(w) && w->buf.len + len < 65536 && w->buf.len + len <= w->buf.cap) {
+        sg_move(w->buf.ptr + w->buf.len, bytes, (size_t)len);
+        w->buf.len += len;
+        return 0;
+    }
+    return sg_writer_bytes_more(w, bytes, len);
 }
 /* A window of bytes, as an item of a `List<read byte[]>` lies in memory: the layout of `iovec`. */
 typedef struct { const uint8_t* ptr; int64_t len; } sg_wpiece;

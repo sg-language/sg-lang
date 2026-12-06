@@ -43,16 +43,6 @@ without one has not been looked at since 27 November 2026.
   through a table for each value, a value that owns its text), partly a check (UTF-8), partly the lock that
   keeps two tasks safe.
 
-- **A small read through a contract of a stream** (`IReader`, `IWriter`, choices 2944 to 2951; measured on 6
-  December 2026 in [the library against Rust and Zig](library.md#streams)): 100 MB copied file to file 16
-  bytes at a time takes 0.083 s against Zig's 0.059 s, 1.4 times, and Rust's 0.088 s. Zig's `Io.Reader` holds
-  a buffer in front of its table of functions, so a small read is a copy and the table is reached once a
-  block; SG and Rust call through the table for each read, into the buffer of the stream behind it.
-  Candidates: a reader of the library that holds a block over any `IReader*`, for the code that reads in
-  small pieces (a `StreamReader` holds one, but only over a file or a connection); nothing in the contract
-  itself, which is one call for what the caller asks. **Why:** how the contract is made, as Rust's is; no
-  check is behind it.
-
 - **Two calls through a contract over memory** (the same measurement): a reader of the program over 100 MB
   in memory copied into a writer of the program that adds the bytes up, 64 bytes at a time, takes 13.3 ms in
   SG against 9.8 ms in Rust, beside the 10 ms both take to read the file: about 2 ns more for each round of

@@ -1,0 +1,92 @@
+// A few bytes are moved with no call of the library, both ends read before either is written: by
+// `copyFrom`, by a read out of the block of a file and by a write into it. Every length from 0 to
+// 130 is tried, against the same bytes counted one at a time: two windows of one list that lie over
+// each other, forward and back, and a file written and read back in pieces of every length. The
+// folder is the first word of the command line.
+
+// The byte the place `i` of the pattern holds.
+byte pattern(nint i) {
+    return (byte)((i * 31 + 7) % 251)
+}
+
+// How many copies between two windows of one list went wrong, and how many were made.
+void windows() {
+    var shifts = nint[9] { 0, 1, 3, 8, 16, 17, 33, 64, 70 }
+    var list = List<byte>.repeat(0, 220)
+    nint made = 0
+    nint wrong = 0
+    for length in 0..131 {
+        for shift in shifts {
+            for back in 0..2 {
+                for i in 0..220 {
+                    list[i] = pattern(i)
+                }
+                nint from = back == 0 ? 10 : 10 + shift
+                nint to = back == 0 ? 10 + shift : 10
+                list[to..to + length].copyFrom(list[from..from + length])
+                var same = true
+                for i in 0..220 {
+                    var inside = i >= to && i < to + length
+                    byte expected = inside ? pattern(from + i - to) : pattern(i)
+                    if list[i] != expected {
+                        same = false
+                    }
+                }
+                made += 1
+                if !same {
+                    wrong += 1
+                    print($"a copy of {length} from {from} to {to} went wrong")
+                }
+            }
+        }
+    }
+    print($"windows: {made} copies, {wrong} wrong")
+}
+
+// A file written in pieces of every length, eight times over so that its block goes out on the
+// way, and read back in pieces whose lengths go the other way.
+Result<void, IoError> pieces(read string folder) {
+    var path = Path.join(read folder, "pieces.bin")
+    var writer = try File.create(read path)
+    var piece = List<byte>.repeat(0, 131)
+    nint total = 0
+    for _ in 0..8 {
+        for length in 0..131 {
+            for i in 0..length {
+                piece[i] = pattern(total + i)
+            }
+            try writer.writeBytes(piece[0..length])
+            total += length
+        }
+    }
+    try writer.close()
+
+    var reader = try File.open(read path)
+    var buffer = List<byte>.repeat(0, 131)
+    nint at = 0
+    nint wrong = 0
+    nint length = 130
+    while at < total {
+        nint want = length.min(total - at)
+        var got = try reader.readBytes(ref buffer[0..want])
+        if got != want {
+            wrong += 1
+        }
+        for i in 0..got {
+            if buffer[i] != pattern(at + i) {
+                wrong += 1
+            }
+        }
+        at += got
+        length = length == 0 ? 130 : length - 1
+    }
+    var after = try reader.readBytes(ref buffer[..])
+    print($"pieces: {total} bytes written, {at} read back, {wrong} wrong, {after} after the end")
+    return Ok()
+}
+
+Result<void, IoError> main(List<string> args) {
+    windows()
+    try pieces(read args[0])
+    return Ok()
+}
