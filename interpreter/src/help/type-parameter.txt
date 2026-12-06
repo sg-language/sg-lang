@@ -793,6 +793,6 @@ WHAT THE COMPILER REFUSES
 
 SEE ALSO
      sg help where, sg help struct, sg help union, sg help interface, sg help
-     list, sg help nullable, sg help read, sg help async
+     list, sg help func, sg help nullable, sg help read, sg help async
 
      https://sg-lang.org/reference/type-parameter.html

@@ -106,7 +106,7 @@ C	library type	Types of the library	a type of the library, in Memory and C		http
 CancellationSource	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#cancellationsource-and-cancellationtoken
 CancellationToken	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#cancellationsource-and-cancellationtoken
 Cancelled	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#cancellationsource-and-cancellationtoken
-CFunc	library type	Types of the library	a type of the language, on the page of export		https://sg-lang.org/reference/export#called-from-sg-and-kept-as-a-cfunc
+CFunc	library type	Types of the library	a pointer to a function as C calls it: an export function of SG or a function of C, called inside unsafe, and null where C has none	cfunc	https://sg-lang.org/reference/cfunc
 Channel	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#channelt-and-sendert
 Clock	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#clock
 Command	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#command
@@ -137,7 +137,7 @@ File	library type	Types of the library	a type of the library, in Files and folde
 FileChange	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#watching-a-folder
 FileInfo	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#whole-files
 FileKind	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#directory
-Func	library type	Types of the library	a type of the library, in Collections		https://sg-lang.org/library/collections#listt
+Func	library type	Types of the library	the type of a function as a value: Func<int, bool> holds the address of a named function that takes an int and returns a bool	func	https://sg-lang.org/reference/func
 Gzip	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression
 GzipReader	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression#over-any-reader-gzipreader
 HashMap	library type	Types of the library	a type of the library, in Collections		https://sg-lang.org/library/collections#hashmapk-v

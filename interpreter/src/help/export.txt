@@ -632,7 +632,7 @@ WHAT THE COMPILER REFUSES
      other one has.
 
 SEE ALSO
-     sg help extern, sg help unsafe, sg help raw, sg help struct, sg help
-     pointer, sg help sg-build
+     sg help extern, sg help unsafe, sg help raw, sg help cfunc, sg help
+     struct, sg help pointer, sg help sg-build
 
      https://sg-lang.org/reference/export.html

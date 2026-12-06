@@ -2,7 +2,7 @@
 name: extern
 kind: keyword
 summary: Declares the functions of a C library, or of a C file beside the program, to call inside unsafe.
-see: unsafe, raw, export, struct, public, use, vector
+see: unsafe, raw, export, CFunc, struct, public, use, vector
 learn: ../docs/learn/book/11-c.md#calling-a-function-of-c
 ---
 
