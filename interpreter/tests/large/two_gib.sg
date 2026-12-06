@@ -21,7 +21,7 @@ long drain(TcpStream from) {
     var block = List<byte>.repeat(0, 1048576)
     long total = 0
     while true {
-        match from.receive(ref block) {
+        match from.readBytes(ref block) {
             Ok(n) => {
                 if n == 0 {
                     return total
@@ -37,12 +37,12 @@ long drain(TcpStream from) {
 
 // Sends and lets the connection go, which the other side sees as its end.
 Result<void, IoError> sent(TcpStream to, read byte[] bytes) {
-    try to.send(bytes)
+    try to.writeBytes(bytes)
     return Ok()
 }
 
 Result<void, IoError> sentPieces(TcpStream to, read List<read byte[]> pieces) {
-    try to.sendPieces(pieces)
+    try to.writePieces(pieces)
     return Ok()
 }
 
@@ -89,12 +89,12 @@ Result<void, IoError> main(List<string> args) {
             var c = try TcpStream.connect(read $"127.0.0.1:{l.port()}".toString())
             var s = try l.accept()
             if which == "receive" {
-                try c.send("hi".asBytes())
+                try c.writeBytes("hi".asBytes())
                 var b = List<byte>.repeat(0, big)
-                var n = try s.receive(ref b)
+                var n = try s.readBytes(ref b)
                 print($"receive: {n} {b[0]} {b[1]} {b[2]}")
             } else if which == "reader" {
-                try c.send("hi".asBytes())
+                try c.writeBytes("hi".asBytes())
                 var b = List<byte>.repeat(0, big)
                 var r = s.reader()
                 var n = try r.readSome(ref b)

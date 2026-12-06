@@ -39,8 +39,8 @@ Result<void, IoError> serve(TcpListener listener, int count) {
                 break
             }
         }
-        try conn.send(head.asBytes())
-        try conn.send(read body)
+        try conn.writeBytes(head.asBytes())
+        try conn.writeBytes(read body)
     }
     return Ok()
 }

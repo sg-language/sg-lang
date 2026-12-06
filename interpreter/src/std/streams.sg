@@ -1,7 +1,7 @@
 // The contracts of a stream of bytes, which the language holds so that what reads and what writes
-// can be written apart and put together: `IReader` and `IWriter`, and the async side of reading,
-// `IAsyncReader`. A `StreamReader` and a `StreamWriter` have them, and so does any struct, union or
-// enum of a program or a package that names one and writes its methods. A function that takes a
+// can be written apart and put together: `IReader` and `IWriter`, and their async sides,
+// `IAsyncReader` and `IAsyncWriter`. A `StreamReader` and a `StreamWriter` have them, and so does
+// any struct, union or enum of a program or a package that names one and writes its methods. A function that takes a
 // `ref IReader` reads a file, the standard input, and a reader that unpacks what another reader
 // reads, with the same code.
 
@@ -28,6 +28,16 @@ public interface IAsyncReader {
     async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None)
 }
 
+// The async side of `IWriter`: the same, without holding the thread while the bytes go. A token
+// that is cancelled ends a write or a flush with `IoError.Cancelled`; closing is not cancelled, so
+// `closeAsync` takes no token. An interface over `IClosable` whose closing is `closeAsync` is closed
+// with it: `try await writer.closeAsync()` before an `IAsyncWriter*` ends.
+public interface IAsyncWriter : IClosable {
+    async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None)
+    async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None)
+    async Result<void, IoError> closeAsync(this)
+}
+
 // What a `StreamReader` does for `IReader` and `IAsyncReader`: the functions the table of a
 // `StreamReader` for those interfaces holds, each with the reader as its first parameter. Never
 // built, and not named by a program: the compiler finds them by the names of the methods.
@@ -41,7 +51,7 @@ struct StreamReaderAs {
     }
 }
 
-// What a `StreamWriter` does for `IWriter`, the same way.
+// What a `StreamWriter` does for `IWriter` and `IAsyncWriter`, the same way.
 struct StreamWriterAs {
     Result<void, IoError> writeBytes(ref StreamWriter writer, read byte[] bytes) {
         return writer.writeBytes(bytes)
@@ -53,5 +63,88 @@ struct StreamWriterAs {
 
     Result<void, IoError> close(StreamWriter writer) {
         return writer.close()
+    }
+
+    async Result<void, IoError> writeBytesAsync(ref StreamWriter writer, read byte[] bytes, read CancellationToken token) {
+        return await writer.writeBytesAsync(bytes, read token)
+    }
+
+    async Result<void, IoError> flushAsync(ref StreamWriter writer, read CancellationToken token) {
+        return await writer.flushAsync(read token)
+    }
+
+    async Result<void, IoError> closeAsync(StreamWriter writer) {
+        return await writer.closeAsync()
+    }
+}
+
+// What a `TcpStream` does for the four contracts, the same way. A connection keeps nothing back, so
+// `flush` has nothing to send on, and `close` ends it as the end of its variable does: neither fails.
+struct TcpStreamAs {
+    Result<nint, IoError> readBytes(ref TcpStream stream, ref byte[] buffer) {
+        return stream.readBytes(ref buffer)
+    }
+
+    async Result<nint, IoError> readBytesAsync(ref TcpStream stream, ref byte[] buffer, read CancellationToken token) {
+        return await stream.readBytesAsync(ref buffer, read token)
+    }
+
+    Result<void, IoError> writeBytes(ref TcpStream stream, read byte[] bytes) {
+        return stream.writeBytes(bytes)
+    }
+
+    Result<void, IoError> flush(ref TcpStream stream) {
+        return Ok()
+    }
+
+    Result<void, IoError> close(TcpStream stream) {
+        return Ok()
+    }
+
+    async Result<void, IoError> writeBytesAsync(ref TcpStream stream, read byte[] bytes, read CancellationToken token) {
+        return await stream.writeBytesAsync(bytes, read token)
+    }
+
+    async Result<void, IoError> flushAsync(ref TcpStream stream, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    async Result<void, IoError> closeAsync(TcpStream stream) {
+        return Ok()
+    }
+}
+
+// What a `UnixStream` does for the four contracts, the same way. As a `TcpStream`.
+struct UnixStreamAs {
+    Result<nint, IoError> readBytes(ref UnixStream stream, ref byte[] buffer) {
+        return stream.readBytes(ref buffer)
+    }
+
+    async Result<nint, IoError> readBytesAsync(ref UnixStream stream, ref byte[] buffer, read CancellationToken token) {
+        return await stream.readBytesAsync(ref buffer, read token)
+    }
+
+    Result<void, IoError> writeBytes(ref UnixStream stream, read byte[] bytes) {
+        return stream.writeBytes(bytes)
+    }
+
+    Result<void, IoError> flush(ref UnixStream stream) {
+        return Ok()
+    }
+
+    Result<void, IoError> close(UnixStream stream) {
+        return Ok()
+    }
+
+    async Result<void, IoError> writeBytesAsync(ref UnixStream stream, read byte[] bytes, read CancellationToken token) {
+        return await stream.writeBytesAsync(bytes, read token)
+    }
+
+    async Result<void, IoError> flushAsync(ref UnixStream stream, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    async Result<void, IoError> closeAsync(UnixStream stream) {
+        return Ok()
     }
 }

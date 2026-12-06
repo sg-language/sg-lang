@@ -5,11 +5,11 @@
 
 // Sends `text` and reads it back.
 async Result<string, IoError> roundTrip(ref TcpStream conn, read string text) {
-    try await conn.sendAsync(text.asBytes())
+    try await conn.writeBytesAsync(text.asBytes())
     var buffer = byte[64](0)
     nint got = 0
     while got < text.length() {
-        var n = try await conn.receiveAsync(ref buffer[got..])
+        var n = try await conn.readBytesAsync(ref buffer[got..])
         if n == 0 {
             return Error(IoError.ConnectionReset)
         }

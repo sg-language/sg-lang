@@ -1,0 +1,22 @@
+// A connection is read and written, with the names every stream has (choice 2951): the names of
+// a datagram are not the names of a connection.
+Result<void, IoError> run() {
+    var conn = try TcpStream.connect("127.0.0.1:9")
+    var buffer = byte[8]
+    _ = try conn.receive(ref buffer)
+    return Ok()
+}
+
+Result<void, IoError> send(read UnixStream conn) {
+    try conn.send("bytes".asBytes())
+    return Ok()
+}
+
+async Result<void, IoError> pieces(read TcpStream conn, read List<read byte[]> pieces) {
+    try await conn.sendPiecesAsync(read pieces)
+    return Ok()
+}
+
+void main() {
+    _ = run()
+}

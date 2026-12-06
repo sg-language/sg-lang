@@ -2,7 +2,7 @@
 async Result<void, IoError> answer(TcpStream conn) {
     var pieces = List<read byte[]>()
     pieces.add("ok\n".asBytes())
-    try conn.sendPieces(read pieces)
+    try conn.writePieces(read pieces)
     return Ok()
 }
 

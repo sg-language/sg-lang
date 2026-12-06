@@ -1,6 +1,6 @@
 Result<nint, IoError> fill(ref TcpStream conn) {
     var buffer = byte[16](0)
-    return conn.receive(read buffer)
+    return conn.readBytes(read buffer)
 }
 
 void main() {

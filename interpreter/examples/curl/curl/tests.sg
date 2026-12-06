@@ -69,18 +69,18 @@ Result<bool, IoError> handle(ref TcpStream conn) {
         while reader.readLine(ref line) is Ok(true) {
         }
     } else if path == "/long" {
-        _ = conn.send("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".asBytes())
+        _ = conn.writeBytes("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".asBytes())
         var block = byte[500](65)
         for _ in 0..4 {
-            _ = conn.send(block[..])
+            _ = conn.writeBytes(block[..])
         }
     } else if path == "/binary" {
-        _ = conn.send("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n".asBytes())
+        _ = conn.writeBytes("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n".asBytes())
         var bytes = byte[2] { 255, 254 }
-        _ = conn.send(bytes[..])
+        _ = conn.writeBytes(bytes[..])
     } else {
         var text = answer(read method, read path, read kind, read body)
-        _ = conn.send(text.asBytes())
+        _ = conn.writeBytes(text.asBytes())
     }
     return Ok(path == "/stop")
 }

@@ -934,10 +934,10 @@ pub enum Callee {
     /// `Memory.free(p)`, `Memory.copy(source, target, count)`.
     Memory(MemoryCall),
     /// `TcpListener.bind(address)`, `listener.accept()`, `TcpStream.connect(address)`,
-    /// `stream.receive(ref buffer)` and the other functions of the network.
+    /// `stream.readBytes(ref buffer)` and the other functions of the network.
     Net(NetCall),
-    /// `listener.acceptAsync()`, `TcpStream.connectAsync(address)`, `stream.receiveAsync(ref
-    /// buffer)`, `stream.sendAsync(bytes)`: the same work as a task. A token may come last.
+    /// `listener.acceptAsync()`, `TcpStream.connectAsync(address)`, `stream.readBytesAsync(ref
+    /// buffer)`, `stream.writeBytesAsync(bytes)`: the same work as a task. A token may come last.
     NetAsync(NetCall),
     /// A method of an interface of the program's own, called on a value of the interface
     /// (`read IShape`, `ref IShape`, `IShape*`): the full name of the interface, the place of
@@ -1260,12 +1260,12 @@ pub enum NetCall {
     UnixBind,
     /// `UnixStream.connect(path)`: a connection to the listener at a path; nothing is looked up.
     UnixConnect,
-    /// `stream.receive(ref buffer)`: what has come, as many bytes as the buffer holds at
+    /// `stream.readBytes(ref buffer)`: what has come, as many bytes as the buffer holds at
     /// most; gives how many, `0` at the end.
     Receive,
-    /// `stream.send(bytes)`: all the bytes go out.
+    /// `stream.writeBytes(bytes)`: all the bytes go out.
     Send,
-    /// `stream.sendPieces(read pieces)`: the bytes of every window of a `List<read byte[]>`
+    /// `stream.writePieces(read pieces)`: the bytes of every window of a `List<read byte[]>`
     /// go out, in order, with as few calls of the system as it takes (`writev`).
     SendPieces,
     /// `stream.reader()`, `stream.reader(limit)`: a `StreamReader` that reads the connection

@@ -14,11 +14,11 @@ public void say(string line) {
 async Result<void, IoError> echo(TcpStream conn) {
     var buffer = byte[1024](0)
     while true {
-        var n = try await conn.receiveAsync(ref buffer)
+        var n = try await conn.readBytesAsync(ref buffer)
         if n == 0 {
             return Ok()
         }
-        try await conn.sendAsync(buffer[0..n])
+        try await conn.writeBytesAsync(buffer[0..n])
     }
 }
 

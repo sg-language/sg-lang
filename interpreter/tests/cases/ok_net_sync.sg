@@ -6,23 +6,23 @@ Result<nint, IoError> serve(TcpListener listener) {
     var buffer = byte[4](0)
     nint total = 0
     while true {
-        var n = try conn.receive(ref buffer)
+        var n = try conn.readBytes(ref buffer)
         if n == 0 {
             break
         }
         total += n
-        try conn.send(buffer[0..n])
+        try conn.writeBytes(buffer[0..n])
     }
     return Ok(total)
 }
 
 Result<void, IoError> ask(read string address, read string message) {
     var conn = try TcpStream.connect(address)
-    try conn.send(message.asBytes())
+    try conn.writeBytes(message.asBytes())
     var buffer = byte[64](0)
     nint got = 0
     while got < message.length() {
-        got += try conn.receive(ref buffer[got..])
+        got += try conn.readBytes(ref buffer[got..])
     }
     print(string.fromUtf8(buffer[0..got]) ?? "not text")
     return Ok()

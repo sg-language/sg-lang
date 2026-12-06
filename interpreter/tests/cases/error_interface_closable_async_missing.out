@@ -1,0 +1,9 @@
+error: `Sum` is `ISink`, so it needs a `closeAsync` method
+  --> error_interface_closable_async_missing.sg:8:14
+ 8 | struct Sum : ISink {
+   |              ^^^^^
+  `ISink` declares it here:
+  --> error_interface_closable_async_missing.sg:5:31
+ 5 |     async Result<int, string> closeAsync(this)
+   |                               ^^^^^^^^^^
+  hint: `async Result<int, string> closeAsync(this) { ... }`

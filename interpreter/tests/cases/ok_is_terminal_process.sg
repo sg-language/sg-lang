@@ -14,7 +14,7 @@ void tellWriter(read string what, read StreamWriter w) {
 
 Result<void, IoError> serve(TcpListener listener) {
     var conn = try listener.accept()
-    try conn.send(read "over the network\n".asBytes())
+    try conn.writeBytes(read "over the network\n".asBytes())
     return Ok()
 }
 

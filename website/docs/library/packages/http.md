@@ -49,11 +49,11 @@ async Result<void, IoError> main() {
     var client = try await TcpStream.connectAsync(read address)
     var accepted = try await listener.acceptAsync()
     var server = serve(accepted)
-    try await client.sendAsync("GET /hello HTTP/1.1\r\nHost: here\r\nUser-Agent: curl\r\n\r\nDELETE /hello HTTP/1.1\r\nHost: here\r\nConnection: close\r\n\r\n".asBytes())
+    try await client.writeBytesAsync("GET /hello HTTP/1.1\r\nHost: here\r\nUser-Agent: curl\r\n\r\nDELETE /hello HTTP/1.1\r\nHost: here\r\nConnection: close\r\n\r\n".asBytes())
     var got = List<byte>()
     var buffer = byte[4096](0)
     while true {
-        var n = try await client.receiveAsync(ref buffer[..])
+        var n = try await client.readBytesAsync(ref buffer[..])
         if n == 0 {
             break
         }

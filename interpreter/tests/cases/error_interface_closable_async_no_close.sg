@@ -1,0 +1,8 @@
+// An interface of async methods over `IClosable` declares how it is closed: a `close`, or a
+// `closeAsync` (choice 2947).
+interface ISink : IClosable {
+    async void put(ref this, int value)
+}
+
+void main() {
+}

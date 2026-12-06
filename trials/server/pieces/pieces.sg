@@ -6,7 +6,7 @@
 Result<void, IoError> sink(TcpListener listener) {
     var conn = try listener.accept()
     var buffer = List<byte>.repeat(0, 262144)
-    while try conn.receive(ref buffer[..]) > 0 {
+    while try conn.readBytes(ref buffer[..]) > 0 {
     }
     return Ok()
 }
@@ -23,12 +23,12 @@ Result<long, IoError> sendAll(read string address, bool copy, nint size, long co
             out.clear()
             out.addAll(head[..])
             out.addAll(body[..])
-            try conn.send(read out)
+            try conn.writeBytes(read out)
         } else {
             pieces.clear()
             pieces.add(head[..])
             pieces.add(body[..])
-            try conn.sendPieces(read pieces)
+            try conn.writePieces(read pieces)
         }
     }
     return Ok(start.elapsed().nanoseconds())

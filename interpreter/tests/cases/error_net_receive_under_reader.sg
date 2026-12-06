@@ -5,7 +5,7 @@ Result<void, IoError> talk(TcpStream conn) {
     var line = ""
     _ = try reader.readLine(ref line)
     var buffer = byte[16](0)
-    _ = try conn.receive(ref buffer)
+    _ = try conn.readBytes(ref buffer)
     _ = try reader.readLine(ref line)
     return Ok()
 }

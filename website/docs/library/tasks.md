@@ -261,11 +261,11 @@ async Result<void, IoError> serve(TcpStream conn, int idleLimit) {
     var buffer = byte[4096](0)
     while true {
         idle.cancelAfter(idleLimit)
-        var n = try await conn.receiveAsync(ref buffer, read token)
+        var n = try await conn.readBytesAsync(ref buffer, read token)
         if n == 0 {
             return Ok()
         }
-        try await conn.sendAsync(buffer[0..n])
+        try await conn.writeBytesAsync(buffer[0..n])
     }
 }
 

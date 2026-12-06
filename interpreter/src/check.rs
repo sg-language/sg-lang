@@ -2230,7 +2230,7 @@ fn interface_callers(prog: &mut Program, names: &Names) {
     }
     // The streams of the language have the contracts of its own module: what does their methods
     // is a struct of that module, counted with the types that have the interface.
-    for stream in [Ty::Reader(false), Ty::Writer] {
+    for stream in Ty::with_contracts() {
         let (owner, said) = stream.contracts().expect("a stream has its contracts");
         for full in said.iter().filter(|full| names.interfaces.contains_key(**full)) {
             for under in &names.interfaces[*full].all {
@@ -2546,7 +2546,8 @@ fn unwritten_methods(src: &str, body: Span, signatures: &[String]) -> Option<(Sp
 
 /// What an interface over `IClosable` and over `ISendable` asks (choices 2923, 2924). One over
 /// `IClosable` declares the `close(this)` that gives a `Result`, since a value behind it is
-/// closed through it. A type that names one over `ISendable` goes to another task: the checker
+/// closed through it; one that declares no `close` may declare an async `closeAsync(this)` that
+/// gives one instead, which is how the async side of a contract is closed (choice 2947). A type that names one over `ISendable` goes to another task: the checker
 /// looks into it, as it does where a value is given to a task.
 fn interfaces_asked(prog: &Program, names: &Names, structs: &Structs, enums: &Enums) -> Res<()> {
     for decl in &prog.interfaces {
@@ -2555,13 +2556,27 @@ fn interfaces_asked(prog: &Program, names: &Names, structs: &Structs, enums: &En
         if !known.language.contains(&"IClosable") {
             continue;
         }
-        let close = known.methods.iter().map(|(of, place)| &names.interfaces[of].own[*place]).find(|method| method.name == "close");
-        let shaped = close.is_some_and(|method| method.sig.this == Some(This::Value) && matches!(method.sig.ret, Ty::Result(..)) && !method.sig.is_async);
-        if !shaped {
-            let at = close.map_or(decl.name_span, |method| method.name_span);
-            return Err(Diag::error(at, format!("`{short}` is `IClosable`, so it declares a `close` that takes the value and says how closing went"))
-                .note(format!("a value behind an `{short}*` is closed through the interface before it ends"))
-                .hint("`Result<void, E> close(this)`, with the error type closing gives"));
+        let declared = |name: &str| known.methods.iter().map(|(of, place)| &names.interfaces[of].own[*place]).find(|method| method.name == name);
+        let (close, waited) = (declared("close"), declared("closeAsync"));
+        let takes = |method: &Declared, is_async: bool| method.sig.this == Some(This::Value) && matches!(method.sig.ret, Ty::Result(..)) && method.sig.is_async == is_async;
+        match (close, waited) {
+            (Some(close), _) if takes(close, false) => {}
+            (None, Some(waited)) if takes(waited, true) => {}
+            (None, Some(waited)) => {
+                return Err(Diag::error(waited.name_span, format!("`{short}` is `IClosable`, so its `closeAsync` is async, takes the value and says how closing went"))
+                    .note(format!("a value behind an `{short}*` is closed through the interface before it ends"))
+                    .hint("`async Result<void, E> closeAsync(this)`, with the error type closing gives"));
+            }
+            _ => {
+                let at = close.map_or(decl.name_span, |method| method.name_span);
+                let diag = Diag::error(at, format!("`{short}` is `IClosable`, so it declares a `close` that takes the value and says how closing went"))
+                    .note(format!("a value behind an `{short}*` is closed through the interface before it ends"));
+                let all_async = close.is_none() && !known.methods.is_empty() && known.methods.iter().all(|(of, place)| names.interfaces[of].own[*place].sig.is_async);
+                return Err(match all_async {
+                    true => diag.hint("`Result<void, E> close(this)`, with the error type closing gives; an interface of async methods may be closed by one instead: `async Result<void, E> closeAsync(this)`"),
+                    false => diag.hint("`Result<void, E> close(this)`, with the error type closing gives"),
+                });
+            }
         }
     }
     let typed = prog.structs.iter().map(|decl| (&decl.name, &decl.interfaces, false)).chain(prog.enums.iter().map(|decl| (&decl.name, &decl.interfaces, true)));
@@ -3185,7 +3200,7 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
         promises(&decl.name, decl.name_span, Ty::Enum(decl.name.clone()), &decl.methods, &info.methods, fields, &sets)?;
     }
 
-    disposal_rules(prog, &structs, &copyable)?;
+    disposal_rules(prog, &structs, &copyable, names)?;
     async_method_rules(prog)?;
     default_method_rules(prog)?;
     public_defaults(prog, &structs, names)?;
@@ -4920,6 +4935,20 @@ fn is_process(ty: &Ty) -> bool {
 
 const PROCESS: &str = "std.Process";
 
+/// The method that closes a value of a type that is closed before it ends: `close`, and
+/// `closeAsync` for a type or an interface whose only closing is async (choice 2947).
+fn closes_with(ty: &Ty, structs: &Structs, names: &Names) -> &'static str {
+    let has_close = match ty {
+        Ty::Struct(name) => structs.get(name).is_none_or(|info| info.methods.contains_key("close")),
+        Ty::Ptr(inner) => match &**inner {
+            Ty::Interface(name) => names.interfaces.get(name).is_none_or(|known| known.methods.iter().any(|(of, place)| names.interfaces[of].own[*place].name == "close")),
+            _ => true,
+        },
+        _ => true,
+    };
+    if has_close { "close" } else { "closeAsync" }
+}
+
 fn closable<'s>(ty: &'s Ty, structs: &Structs, names: &Names) -> Option<Option<&'s str>> {
     match ty {
         Ty::Writer => Some(None),
@@ -4937,7 +4966,7 @@ fn closable<'s>(ty: &'s Ty, structs: &Structs, names: &Names) -> Option<Option<&
 /// `: IDisposable` and `: IClosable` on a struct of the program: `dispose` is the one method that
 /// runs when the last owner ends, written as `void dispose(ref this)`, and only there; `close`
 /// takes the value and says how closing went.
-fn disposal_rules(prog: &Program, structs: &Structs, copyable: &Said) -> Res<()> {
+fn disposal_rules(prog: &Program, structs: &Structs, copyable: &Said, names: &Names) -> Res<()> {
     for decl in &prog.structs {
         let info = &structs[&decl.name];
         let short = short_name(&decl.name);
@@ -4971,7 +5000,11 @@ fn disposal_rules(prog: &Program, structs: &Structs, copyable: &Said) -> Res<()>
             }
             (None, None) => {}
         }
-        if let Some(span) = said("IClosable") {
+        // A type that is `IClosable` by an interface of its own that is over it (choice 2921)
+        // writes the closing that interface declares, a `close` or a `closeAsync` (choice 2947),
+        // which is held where the methods of the interface are.
+        let written = |span: &Span| !names.inherited.iter().any(|(at, language, _)| at == span && *language == "IClosable");
+        if let Some(span) = said("IClosable").filter(written) {
             let close = info.methods.get("close");
             let shaped = close.is_some_and(|sig| sig.this == Some(This::Value) && sig.holder.is_none() && matches!(sig.ret, Ty::Result(..)) && !sig.is_async);
             if !shaped {
@@ -8973,14 +9006,15 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let name = &var.name;
-            let hint = match (self.is_async, own) {
-                (true, None) => format!("`try await {name}.closeAsync()`; to drop the error on purpose, `_ = await {name}.closeAsync()`"),
+            let with = closes_with(&var.declared, self.structs, self.names);
+            let hint = match (self.is_async, own, with) {
+                (true, None, _) | (_, _, "closeAsync") => format!("`try await {name}.closeAsync()`; to drop the error on purpose, `_ = await {name}.closeAsync()`"),
                 _ => format!("`try {name}.close()`; to drop the error on purpose, `_ = {name}.close()`"),
             };
             let ends = if var.param { "the function ends" } else { "its block ends" };
             let lost = match own {
-                None => "an error writing its buffer",
-                Some(_) => "the error its `close` gives",
+                None => "an error writing its buffer".to_string(),
+                Some(_) => format!("the error its `{with}` gives"),
             };
             let diag = match (exit, var.moved.whole.is_some()) {
                 (_, true) => Diag::error(var.at, format!("`{name}` is closed on some paths but not on all of them, so {lost} could be lost"))
@@ -11654,13 +11688,14 @@ impl<'a> Checker<'a> {
                         let (structs, names) = (self.structs, self.names);
                         let var = self.var(name, target.span)?;
                         if let Some(own) = closable(&var.declared, structs, names).filter(|_| var.moved.whole.is_none() || var.moved.partly) {
-                            let hint = match (is_async, own) {
-                                (true, None) => format!("close it first: `try await {name}.closeAsync()`; to drop the error on purpose, `_ = await {name}.closeAsync()`"),
+                            let with = closes_with(&var.declared, structs, names);
+                            let hint = match (is_async, own, with) {
+                                (true, None, _) | (_, _, "closeAsync") => format!("close it first: `try await {name}.closeAsync()`; to drop the error on purpose, `_ = await {name}.closeAsync()`"),
                                 _ => format!("close it first: `try {name}.close()`; to drop the error on purpose, `_ = {name}.close()`"),
                             };
                             let msg = match own {
                                 None => format!("`{name}` is given another writer while the one it holds is still open, so an error writing its buffer would be lost"),
-                                Some(short) => format!("`{name}` is given another `{short}` while the one it holds is not closed, so the error its `close` gives would be lost"),
+                                Some(short) => format!("`{name}` is given another `{short}` while the one it holds is not closed, so the error its `{with}` gives would be lost"),
                             };
                             return Err(Diag::error(target.span, msg).related(var.at, "it is declared here").hint(hint));
                         }
@@ -17125,7 +17160,7 @@ impl<'a> Checker<'a> {
             return Ok(binds);
         }
         // As with a `match`: a value with no name that is owned and holds no borrow lends the
-        // names only itself, whatever its call was lent (`conn.receive(ref buf[..]) is Ok(n)`).
+        // names only itself, whatever its call was lent (`conn.readBytes(ref buf[..]) is Ok(n)`).
         let lent_nothing = mode.is_none() && !self.holds(&ty) && store_path(subject).is_none() && raw_pointer(subject).is_none() && !self.through_borrow(subject);
         self.borrows.binds = match lent_nothing {
             true if unnamed_owner(base_of(subject)) => vec![Loan { root: UNNAMED, path: String::new(), mutable: *by_ref, held: false, span: base_of(subject).span }],
@@ -21352,11 +21387,11 @@ impl<'a> Checker<'a> {
     }
 
     /// The methods of a `TcpListener` (`accept`, `acceptAsync`, `port`) and of a `TcpStream`
-    /// (`receive`, `send` and their async versions, `reader`). A listener takes connections
-    /// through a `read` borrow. A stream receives through a `ref`, since what comes is taken
-    /// from it, and sends through a `read` borrow, so that it sends while a reader made with
-    /// `reader()` borrows it; a reader holds that borrow, so `receive` cannot take bytes from
-    /// under it. Neither is done through a `shared` stream, which several tasks may own.
+    /// (`readBytes`, `writeBytes`, `writePieces` and their async versions, `reader`). A listener
+    /// takes connections through a `read` borrow. A stream is read through a `ref`, since what
+    /// comes is taken from it, and written through a `read` borrow, so that it sends while a
+    /// reader made with `reader()` borrows it; a reader holds that borrow, so `readBytes` cannot
+    /// take bytes from under it. Neither is done through a `shared` stream, which several tasks may own.
     /// An async method lends what it is called on, so it is awaited where it is written.
     /// `shared`: the stream is reached through a `shared` value that is not `checked`.
     #[allow(clippy::too_many_arguments)]
@@ -21390,21 +21425,21 @@ impl<'a> Checker<'a> {
         let (call, params, ty) = match (target, base) {
             (Ty::Listener(_), "accept") => (NetCall::Accept, Vec::new(), io(stream)),
             (Ty::Listener(Net::Tcp), "port") if !is_async => (NetCall::Port, Vec::new(), Ty::Int(IntTy::Int)),
-            (Ty::Socket(_), "receive") => (NetCall::Receive, vec![bytes(Ty::Ref)], io(Ty::Int(IntTy::Nint))),
-            (Ty::Socket(_), "send") => (NetCall::Send, vec![bytes(Ty::Read)], io(Ty::Void)),
-            (Ty::Socket(_), "sendPieces") => (NetCall::SendPieces, vec![Ty::Read(Box::new(Ty::List(Box::new(bytes(Ty::Read)))))], io(Ty::Void)),
+            (Ty::Socket(_), "readBytes") => (NetCall::Receive, vec![bytes(Ty::Ref)], io(Ty::Int(IntTy::Nint))),
+            (Ty::Socket(_), "writeBytes") => (NetCall::Send, vec![bytes(Ty::Read)], io(Ty::Void)),
+            (Ty::Socket(_), "writePieces") => (NetCall::SendPieces, vec![Ty::Read(Box::new(Ty::List(Box::new(bytes(Ty::Read)))))], io(Ty::Void)),
             _ => {
                 let known: &[&str] = match target {
                     Ty::Listener(Net::Tcp) => &["accept", "acceptAsync", "port"],
                     Ty::Listener(Net::Unix) => &["accept", "acceptAsync"],
-                    Ty::Socket(Net::Unix) => &["receive", "receiveAsync", "send", "sendAsync", "sendPieces", "sendPiecesAsync", "reader", "closeSending"],
-                    _ => &["receive", "receiveAsync", "send", "sendAsync", "sendPieces", "sendPiecesAsync", "reader", "closeSending", "setNoDelay", "setKeepAlive", "remoteAddress", "localAddress"],
+                    Ty::Socket(Net::Unix) => &["readBytes", "readBytesAsync", "writeBytes", "writeBytesAsync", "writePieces", "writePiecesAsync", "reader", "closeSending"],
+                    _ => &["readBytes", "readBytesAsync", "writeBytes", "writeBytesAsync", "writePieces", "writePiecesAsync", "reader", "closeSending", "setNoDelay", "setKeepAlive", "remoteAddress", "localAddress"],
                 };
                 let diag = Diag::error(name_span, format!("`{target}` has no method `{name}`"));
                 let other = match (target, base) {
-                    (Ty::Socket(_), "recv" | "readBytes" | "readSome") => Some(if is_async { "receiveAsync" } else { "receive" }),
-                    (Ty::Socket(_), "write" | "writeBytes" | "writeAll" | "sendAll") => Some(if is_async { "sendAsync" } else { "send" }),
-                    (Ty::Socket(_), "writev" | "sendVectored" | "writeVectored" | "sendAllPieces") => Some(if is_async { "sendPiecesAsync" } else { "sendPieces" }),
+                    (Ty::Socket(_), "receive" | "recv" | "read" | "readSome") => Some(if is_async { "readBytesAsync" } else { "readBytes" }),
+                    (Ty::Socket(_), "send" | "write" | "writeAll" | "sendAll") => Some(if is_async { "writeBytesAsync" } else { "writeBytes" }),
+                    (Ty::Socket(_), "sendPieces" | "writev" | "sendVectored" | "writeVectored" | "sendAllPieces") => Some(if is_async { "writePiecesAsync" } else { "writePieces" }),
                     _ => None,
                 };
                 return Err(match (target, base) {
@@ -21412,7 +21447,12 @@ impl<'a> Checker<'a> {
                         .note("the connection is closed where it ends")
                         .hint("`closeSending()` closes the side that sends, and the connection still receives"),
                     (_, "close" | "shutdown" | "dispose") => diag.note(format!("a `{target}` has nothing to lose: it is closed when it ends")),
-                    (Ty::Listener(_), "receive" | "send") => diag.note(format!("a `{target}` takes connections: `listener.accept()` gives a `{stream}`, which receives and sends")),
+                    (Ty::Socket(_), "flush") => diag.note(format!("a `{target}` keeps nothing back: what is written goes out as it is written")),
+                    (Ty::Socket(_), "receive" | "send" | "sendPieces") => {
+                        let close = other.expect("each has its name of a stream");
+                        diag.note(format!("a `{target}` is a stream of bytes, read and written as a file is; a `UdpSocket`, whose messages come whole, receives and sends")).meant(close)
+                    }
+                    (Ty::Listener(_), "readBytes" | "writeBytes" | "receive" | "send") => diag.note(format!("a `{target}` takes connections: `listener.accept()` gives a `{stream}`, which is read and written")),
                     (Ty::Socket(net), "accept") => diag.note(match net {
                         Net::Tcp => "a `TcpListener` takes connections: `TcpListener.bind(address)`, then `listener.accept()`",
                         Net::Unix => "a `UnixListener` takes connections: `UnixListener.bind(path)`, then `listener.accept()`",
@@ -21458,7 +21498,7 @@ impl<'a> Checker<'a> {
         } else if call == NetCall::SendPieces {
             let conn = &self.src[recv.span.start..recv.span.end];
             let send = if is_async { "await " } else { "" };
-            let hint = format!("one run of bytes goes out with `send`: `{send}{conn}.send{}(...)`", if is_async { "Async" } else { "" });
+            let hint = format!("one run of bytes goes out with `writeBytes`: `{send}{conn}.writeBytes{}(...)`", if is_async { "Async" } else { "" });
             self.args(name, given, &params, span).map_err(|diag| match given.first().map(|arg| arg.ty.strip_borrow()) {
                 Some(Ty::List(item) | Ty::Slice(item)) if **item == Ty::Int(IntTy::Byte) => diag.hint(hint),
                 _ => diag,
@@ -21469,8 +21509,8 @@ impl<'a> Checker<'a> {
         if let Some(token) = token.first_mut() {
             self.token_arg(token)?;
         }
-        // `send` goes through a `read` borrow, so that a reader may borrow the stream while
-        // it sends; not through a `shared` one, which tasks on other threads may own.
+        // `writeBytes` goes through a `read` borrow, so that a reader may borrow the stream
+        // while it sends; not through a `shared` one, which tasks on other threads may own.
         if matches!(call, NetCall::Send | NetCall::SendPieces) {
             if shared {
                 return Err(Diag::error(recv.span, format!("`{name}` cannot go through a `shared` connection: several tasks could send on it at once"))
@@ -21537,6 +21577,58 @@ impl<'a> Checker<'a> {
         args.insert(0, Expr { kind: ExprKind::Borrow { mutable: false, expr: Box::new(stream) }, span, ty, moved: false });
         *callee = Callee::Static { owner, name: inner.to_string() };
         Ok(ret)
+    }
+
+    /// `flush`, `close`, `flushAsync` and `closeAsync` of a connection where a generic function
+    /// asks for `IWriter` or `IAsyncWriter` (choice 2950): a connection keeps nothing back and is
+    /// closed where it ends, so it has them through the contract only, and the function of the
+    /// language's own module that does the method for the table does it here too
+    /// (`TcpStreamAs.flush(ref stream)`), given the connection first: lent with `ref`, or handed
+    /// over to the one that closes.
+    #[allow(clippy::too_many_arguments)]
+    fn socket_contract(
+        &mut self,
+        recv: &mut Expr,
+        recv_ty: &Ty,
+        target: &Ty,
+        writable: bool,
+        borrowed: bool,
+        is_place: bool,
+        name: &str,
+        sig: &FuncSig,
+        args: &mut Vec<Expr>,
+        callee: &mut Callee,
+        span: Span,
+        awaited: bool,
+    ) -> Res<Ty> {
+        let (owner, _) = target.contracts().expect("a connection has its contracts");
+        let this = match &sig.params[0] {
+            Ty::Ref(_) => This::Ref,
+            _ => This::Value,
+        };
+        self.takes_this(recv, recv_ty, target, this, name, writable, borrowed, is_place)?;
+        if this == This::Ref {
+            self.touch(recv, Access::Write);
+        }
+        let written = Expr { kind: ExprKind::Var(STD_MODULE.to_string()), span: recv.span, ty: Ty::Void, moved: false };
+        let stream = std::mem::replace(recv, written);
+        let at = stream.span;
+        let first = match this {
+            This::Ref => Expr { kind: ExprKind::Borrow { mutable: true, expr: Box::new(stream) }, span: at, ty: Ty::Ref(Box::new(target.clone())), moved: false },
+            _ => stream,
+        };
+        args.insert(0, first);
+        self.fill_defaults(name, sig, args, span)?;
+        self.args(name, &mut args[1..], &sig.params[1..], span)?;
+        *callee = Callee::Static { owner: owner.to_string(), name: name.to_string() };
+        if !sig.is_async {
+            return Ok(sig.ret.clone());
+        }
+        if !awaited {
+            let text = &self.src[span.start..span.end];
+            return Err(Diag::error(span, format!("`{name}` is awaited where it is written")).hint_fix(span, format!("await {text}")));
+        }
+        Ok(Ty::Task(Box::new(sig.ret.clone())))
     }
 
     /// `stream.lockAsync(token)` and `stream.lockSharedAsync(token)`: done by the language's own
@@ -22517,6 +22609,15 @@ impl<'a> Checker<'a> {
         if *target == Ty::Char && name == "category" {
             self.note_routed(name_span, target, name);
             return self.char_category(recv, args, callee, span);
+        }
+        // A connection in a copy of a generic function that asks for a contract of a stream
+        // (choice 2950): the `flush` and the `close` of the contract, which a connection has
+        // through it alone, are done by the language's own module.
+        if matches!(target, Ty::Socket(_)) && matches!(name, "flush" | "close" | "flushAsync" | "closeAsync") && COPY.with(|copy| copy.borrow().is_some()) {
+            if let Some(sig) = target.contracts().and_then(|(owner, _)| self.methods_of(owner).get(name)) {
+                self.note_routed(name_span, target, name);
+                return self.socket_contract(recv, &recv_ty, target, writable, borrowed, is_place, name, sig, args, callee, span, awaited);
+            }
         }
         if matches!(target, Ty::Listener(_) | Ty::Socket(_)) {
             return self.net_method(recv, target, writable, shared, name, name_span, args, callee, span, awaited);

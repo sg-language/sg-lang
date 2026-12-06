@@ -37,7 +37,7 @@ async void served(TcpStream stream, HttpOptions options, bool readBody) {
 async Result<void, IoError> answers(ref TcpStream client, List<byte> got) {
     var buffer = byte[4096](0)
     while true {
-        match await client.receiveAsync(ref buffer[..]) {
+        match await client.readBytesAsync(ref buffer[..]) {
             Ok(0) => break
             Ok(n) => got.addAll(buffer[0..n])
             // A server that closes on bytes it has not read resets the connection on some
@@ -64,13 +64,13 @@ async Result<void, IoError> run(read TcpListener listener, read string name, rea
     server.add(served(accepted, options, readBody))
     var got = List<byte>()
     for i in 0..parts.length() {
-        _ = await client.sendAsync(parts[i].asBytes())
+        _ = await client.writeBytesAsync(parts[i].asBytes())
         // A server that does not read bodies answers as soon as the head has come, and may
         // then close on bytes it has not read, which resets the connection: Windows drops
         // what had come and was not yet read when it does, so that answer is read at once.
         if i == 0 && !readBody {
             var buffer = byte[4096](0)
-            match await client.receiveAsync(ref buffer[..]) {
+            match await client.readBytesAsync(ref buffer[..]) {
                 Ok(n) => got.addAll(buffer[0..n])
                 Error(_) => {}
             }

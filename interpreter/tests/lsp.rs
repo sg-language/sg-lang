@@ -2433,6 +2433,24 @@ fn renames_a_name_everywhere_the_program_writes_it() {
     assert_eq!(client.finish(), 0);
 }
 
+/// A method that an interface of the language's own module names (`readBytes` of `IReader`) is
+/// not renamed in the type that writes it: the interface is in a file no one edits.
+#[test]
+fn does_not_rename_a_method_of_a_contract_of_the_language() {
+    let dir = folder("does_not_rename_contract");
+    let text = "struct Zeros : IReader {\n    nint left\n\n    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {\n        nint count = this.left.min(buffer.length())\n        this.left -= count\n        return Ok(count)\n    }\n\n    nint rest(read this) {\n        return this.left\n    }\n}\n\nvoid main() {\n    var zeros = Zeros { left = 3 }\n    print(zeros.rest())\n}\n";
+    let path = dir.join("main.sg");
+    std::fs::write(&path, text).unwrap();
+    let uri = sg::lsp::path_to_uri(&path);
+    let mut client = Client::start();
+    client.open(&uri, text);
+    assert_eq!(client.diagnostics(&uri), Vec::<Json>::new());
+    let why = client.rename(&uri, text, "readBytes", 0, "readSome").unwrap_err();
+    assert!(why.contains("a method of `IReader` of the language's own module"), "{why}");
+    assert!(client.rename(&uri, text, "rest", 0, "remaining").is_ok());
+    assert_eq!(client.finish(), 0);
+}
+
 /// What C knows by its name, and the methods the language calls by theirs, are not renamed.
 #[test]
 fn does_not_rename_what_is_called_by_its_name() {

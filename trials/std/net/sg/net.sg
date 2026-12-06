@@ -37,11 +37,11 @@ async Result<void, IoError> echoBack(TcpStream conn, nint size, long total) {
     var buffer = List<byte>.repeat(0, size)
     long left = total
     while left > 0 {
-        var n = try await conn.receiveAsync(ref buffer[0..size])
+        var n = try await conn.readBytesAsync(ref buffer[0..size])
         if n == 0 {
             return Error(IoError.ConnectionReset)
         }
-        try await conn.sendAsync(buffer[0..n])
+        try await conn.writeBytesAsync(buffer[0..n])
         left -= n
     }
     return Ok()
@@ -65,10 +65,10 @@ async Result<long, IoError> ask(TcpStream conn, nint size, int rounds) {
     long sum = 0
     for round in 0..rounds {
         message[size - 1] = (byte)(round & 255)
-        try await conn.sendAsync(message[0..size])
+        try await conn.writeBytesAsync(message[0..size])
         nint got = 0
         while got < size {
-            var n = try await conn.receiveAsync(ref back[got..size])
+            var n = try await conn.readBytesAsync(ref back[got..size])
             if n == 0 {
                 return Error(IoError.ConnectionReset)
             }
@@ -77,7 +77,7 @@ async Result<long, IoError> ask(TcpStream conn, nint size, int rounds) {
         sum += back[size - 1]
     }
     // The end: the server has let the connection go.
-    if try await conn.receiveAsync(ref back[0..size]) != 0 {
+    if try await conn.readBytesAsync(ref back[0..size]) != 0 {
         return Error(IoError.ConnectionReset)
     }
     return Ok(sum)
@@ -106,11 +106,11 @@ Result<void, IoError> echoBackBlocking(TcpStream conn, nint size, long total) {
     var buffer = List<byte>.repeat(0, size)
     long left = total
     while left > 0 {
-        var n = try conn.receive(ref buffer[0..size])
+        var n = try conn.readBytes(ref buffer[0..size])
         if n == 0 {
             return Error(IoError.ConnectionReset)
         }
-        try conn.send(buffer[0..n])
+        try conn.writeBytes(buffer[0..n])
         left -= n
     }
     return Ok()
@@ -134,10 +134,10 @@ Result<long, IoError> askBlocking(TcpStream conn, nint size, int rounds) {
     long sum = 0
     for round in 0..rounds {
         message[size - 1] = (byte)(round & 255)
-        try conn.send(message[0..size])
+        try conn.writeBytes(message[0..size])
         nint got = 0
         while got < size {
-            var n = try conn.receive(ref back[got..size])
+            var n = try conn.readBytes(ref back[got..size])
             if n == 0 {
                 return Error(IoError.ConnectionReset)
             }
@@ -145,7 +145,7 @@ Result<long, IoError> askBlocking(TcpStream conn, nint size, int rounds) {
         }
         sum += back[size - 1]
     }
-    if try conn.receive(ref back[0..size]) != 0 {
+    if try conn.readBytes(ref back[0..size]) != 0 {
         return Error(IoError.ConnectionReset)
     }
     return Ok(sum)
@@ -175,8 +175,8 @@ async Result<void, IoError> serveConnect(TcpListener listener, long count) {
     var buffer = byte[1](0)
     for _ in 0..count {
         var conn = try await listener.acceptAsync()
-        var n = try await conn.receiveAsync(ref buffer)
-        try await conn.sendAsync(buffer[0..n])
+        var n = try await conn.readBytesAsync(ref buffer)
+        try await conn.writeBytesAsync(buffer[0..n])
     }
     return Ok()
 }
@@ -190,10 +190,10 @@ async Result<long, IoError> connectAsync(long count) {
     long bytes = 0
     for _ in 0..count {
         var conn = try await TcpStream.connectAsync(read address)
-        try await conn.sendAsync(message[0..1])
-        bytes += try await conn.receiveAsync(ref buffer)
+        try await conn.writeBytesAsync(message[0..1])
+        bytes += try await conn.readBytesAsync(ref buffer)
         // The end: the server has let the connection go.
-        bytes += try await conn.receiveAsync(ref buffer)
+        bytes += try await conn.readBytesAsync(ref buffer)
     }
     try await server
     return Ok(bytes)
@@ -203,8 +203,8 @@ Result<void, IoError> serveConnectBlocking(TcpListener listener, long count) {
     var buffer = byte[1](0)
     for _ in 0..count {
         var conn = try listener.accept()
-        var n = try conn.receive(ref buffer)
-        try conn.send(buffer[0..n])
+        var n = try conn.readBytes(ref buffer)
+        try conn.writeBytes(buffer[0..n])
     }
     return Ok()
 }
@@ -218,9 +218,9 @@ Result<long, IoError> connectBlocking(long count) {
     long bytes = 0
     for _ in 0..count {
         var conn = try TcpStream.connect(read address)
-        try conn.send(message[0..1])
-        bytes += try conn.receive(ref buffer)
-        bytes += try conn.receive(ref buffer)
+        try conn.writeBytes(message[0..1])
+        bytes += try conn.readBytes(ref buffer)
+        bytes += try conn.readBytes(ref buffer)
     }
     try server.wait()
     return Ok(bytes)
@@ -241,7 +241,7 @@ async Result<void, IoError> sendStream(string address, long total, nint size) {
     }
     long sent = 0
     while sent < total {
-        try await conn.sendAsync(buffer[0..size])
+        try await conn.writeBytesAsync(buffer[0..size])
         sent += size
     }
     return Ok()
@@ -256,7 +256,7 @@ async Result<Streamed, IoError> streamAsync(long megabytes, nint size) {
     long bytes = 0
     long sum = 0
     while true {
-        var n = try await conn.receiveAsync(ref buffer[0..size])
+        var n = try await conn.readBytesAsync(ref buffer[0..size])
         if n == 0 {
             break
         }
@@ -279,7 +279,7 @@ Result<void, IoError> sendStreamBlocking(string address, long total, nint size) 
     }
     long sent = 0
     while sent < total {
-        try conn.send(buffer[0..size])
+        try conn.writeBytes(buffer[0..size])
         sent += size
     }
     return Ok()
@@ -294,7 +294,7 @@ Result<Streamed, IoError> streamBlocking(long megabytes, nint size) {
     long bytes = 0
     long sum = 0
     while true {
-        var n = try conn.receive(ref buffer[0..size])
+        var n = try conn.readBytes(ref buffer[0..size])
         if n == 0 {
             break
         }
@@ -325,7 +325,7 @@ async Result<void, IoError> sendLines(string address, List<byte> text) {
         if end > text.length() {
             end = text.length()
         }
-        try await conn.sendAsync(text[at..end])
+        try await conn.writeBytesAsync(text[at..end])
         at = end
     }
     return Ok()
@@ -359,7 +359,7 @@ Result<void, IoError> sendLinesBlocking(string address, List<byte> text) {
         if end > text.length() {
             end = text.length()
         }
-        try conn.send(text[at..end])
+        try conn.writeBytes(text[at..end])
         at = end
     }
     return Ok()

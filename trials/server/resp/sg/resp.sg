@@ -258,12 +258,12 @@ async Result<void, IoError> serve(TcpStream conn, shared Store store, int idleLi
             var used = serveAll(read store, reader.buffered(), ref starts, ref ends, ref out)
             if used < 0 {
                 putText(ref out, "-ERR Protocol error\r\n")
-                try await conn.sendAsync(read out, read token)
+                try await conn.writeBytesAsync(read out, read token)
                 return Ok()
             }
             reader.consume(used)
             if out.length() > 0 {
-                try await conn.sendAsync(read out, read token)
+                try await conn.writeBytesAsync(read out, read token)
             }
             if idle is not null && used > 0 {
                 idle.cancelAfter(idleLimit)

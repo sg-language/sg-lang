@@ -392,15 +392,15 @@ ends on one thread; [Slower than C](slower-than-c.md) keeps the case. <!-- site:
 
 `trials/server/pieces/pieces.sg` and `pieces.c` send a head of 100 bytes and a body of 4 KB 200,000 times, or of
 64 KB 30,000 times, over the loopback to a thread that reads and lets them go: after copying the two into one
-buffer, and with `sendPieces` in SG and `writev` in C (1740). Linux in the virtual machine of the servers, the
+buffer, and with `writePieces` in SG and `writev` in C (1740). Linux in the virtual machine of the servers, the
 nanoseconds of one message, medians of four runs, the sender and the reader on cores 0-3:
 
-| Body | SG, copy and `send` | SG, `sendPieces` | C, copy and `send` | C, `writev` |
+| Body | SG, copy and `writeBytes` | SG, `writePieces` | C, copy and `send` | C, `writev` |
 |---|---|---|---|---|
 | 4 KB | 877 | 852 | 873 | 849 |
 | 64 KB | 8,922 | 5,382 | 8,888 | 5,558 |
 
-With a body of 64 KB the copy is two fifths of the time, and `sendPieces` takes it away, as `writev` does in C;
+With a body of 64 KB the copy is two fifths of the time, and `writePieces` takes it away, as `writev` does in C;
 with 4 KB the call of the system is most of it, and the four are within 3%. Neither server of the server lane
 sends this way: the store reads a value under the lock of its map, and the body of the HTTP server is 4 bytes.
 

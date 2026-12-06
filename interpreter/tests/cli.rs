@@ -3075,11 +3075,11 @@ Result<void, IoError> main() {
     letGo(clients)
     var again = try TcpStream.connect(read address)
     var other = try listener.accept()
-    try again.send("ping".asBytes())
+    try again.writeBytes("ping".asBytes())
     var buffer = byte[4](0)
     nint got = 0
     while got < 4 {
-        var n = try other.receive(ref buffer[got..])
+        var n = try other.readBytes(ref buffer[got..])
         if n == 0 {
             break
         }

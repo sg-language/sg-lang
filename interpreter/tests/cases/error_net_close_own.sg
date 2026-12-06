@@ -1,0 +1,16 @@
+// The `flush` and the `close` of `IWriter` are a connection's through the contract (choice
+// 2950): on the connection itself there is nothing to send on and nothing to lose.
+Result<void, IoError> run() {
+    var conn = try TcpStream.connect("127.0.0.1:9")
+    try conn.flush()
+    return Ok()
+}
+
+Result<void, IoError> end(TcpStream conn) {
+    try conn.close()
+    return Ok()
+}
+
+void main() {
+    _ = run()
+}

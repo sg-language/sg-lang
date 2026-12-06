@@ -5,11 +5,11 @@
 Result<void, IoError> echo(TcpStream conn) {
     var buffer = byte[64](0)
     while true {
-        var n = try conn.receive(ref buffer)
+        var n = try conn.readBytes(ref buffer)
         if n == 0 {
             return Ok()
         }
-        try conn.send(buffer[0..n])
+        try conn.writeBytes(buffer[0..n])
     }
 }
 
@@ -31,10 +31,10 @@ Result<long, IoError> client(string address, int rounds) {
     var buffer = byte[64](0)
     long sum = 0
     for _ in 0..rounds {
-        try conn.send(message[0..64])
+        try conn.writeBytes(message[0..64])
         nint got = 0
         while got < 64 {
-            got += try conn.receive(ref buffer[got..])
+            got += try conn.readBytes(ref buffer[got..])
         }
         sum += buffer[63]
     }

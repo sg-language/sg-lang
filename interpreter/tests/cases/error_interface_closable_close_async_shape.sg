@@ -1,0 +1,9 @@
+// The `closeAsync` that closes an interface over `IClosable` is async, takes the value and gives
+// a `Result` (choice 2947).
+interface ISink : IClosable {
+    async void put(ref this, int value)
+    async void closeAsync(ref this)
+}
+
+void main() {
+}

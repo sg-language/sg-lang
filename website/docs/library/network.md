@@ -6,7 +6,7 @@ sidebar_position: 12
 
 # The network
 
-`TcpListener` takes connections at a port and `TcpStream` is one connection, which receives and sends bytes.
+`TcpListener` takes connections at a port and `TcpStream` is one connection, a stream of bytes that is read and written.
 `UnixListener` and `UnixStream` are the same at a path of the machine, for a server that nothing reaches over
 the network. `UdpSocket` sends and receives datagrams, each a message of its own, and `SocketAddress` is where a
 socket is. The four types of a connection are built into the language; `UdpSocket`, `Received` and
@@ -15,7 +15,7 @@ socket is. The four types of a connection are built into the language; `UdpSocke
 A socket has no `close`: it is closed where it ends, as a file is. Each call gives a `Result` with an `IoError`;
 those of the network are `ConnectionRefused`, `ConnectionReset`, `AddressInUse`, `AddressNotAvailable`,
 `HostNotFound`, `MessageTooLong` and `LineTooLong` (see [`IoError`](./files.md#ioerror)). Nothing is kept in a
-buffer of the program's: a `send` gives all its bytes to the system before it returns.
+buffer of the program's: a `writeBytes` gives all its bytes to the system before it returns.
 
 ## `TcpListener`
 
@@ -36,11 +36,11 @@ no name up, so it never waits and has no async version; a name, or a text that i
 | Signature | What it does |
 |---|---|
 | `Result<TcpStream, IoError> TcpStream.connect(read string address)` | Connects to `host:port`; a name is looked up and each of its addresses tried in turn |
-| `Result<nint, IoError> receive(ref this, ref byte[] buffer)` | What has come, at most what the buffer holds: how many bytes, 0 once the other side has closed its sending |
-| `Result<void, IoError> send(read this, read byte[] bytes)` | Sends all the bytes |
-| `Result<void, IoError> sendPieces(read this, read List<read byte[]> pieces)` | Sends the pieces one after another, in as few calls of the system as it can (`writev`) |
+| `Result<nint, IoError> readBytes(ref this, ref byte[] buffer)` | What has come, at most what the buffer holds: how many bytes, 0 once the other side has closed its sending |
+| `Result<void, IoError> writeBytes(read this, read byte[] bytes)` | Sends all the bytes |
+| `Result<void, IoError> writePieces(read this, read List<read byte[]> pieces)` | Sends the pieces one after another, in as few calls of the system as it can (`writev`) |
 | `StreamReader reader(read this)`, `reader(read this, nint limit)` | A reader of what comes, with a block of its own: `readLine`, `lines()`, `readText` and the rest of a [`StreamReader`](./files.md#streamreader) |
-| `Result<void, IoError> closeSending(read this)` | Closes the side that sends: the other side reads the end, and this one still receives |
+| `Result<void, IoError> closeSending(read this)` | Closes the side that sends: the other side reads the end, and this one still reads |
 | `Result<void, IoError> setNoDelay(read this, bool on)` | Whether a small send goes out at once (`TCP_NODELAY`), as on every connection when it is made; `false` asks for Nagle's wait |
 | `Result<void, IoError> setKeepAlive(read this, Duration? idle)` | After `idle` with no byte either way, the system asks whether the other side is still there, and again as often; `null` turns it off |
 | `SocketAddress localAddress(read this)` | The address of this side |
@@ -51,16 +51,23 @@ In an async function, awaited, each with a token that may come last:
 | Signature | What it does |
 |---|---|
 | `TcpStream.connectAsync(read string address)` | What `connect` gives |
-| `receiveAsync(ref this, ref byte[] buffer)`, `sendAsync(read this, read byte[] bytes)`, `sendPiecesAsync(read this, read List<read byte[]> pieces)` | What `receive`, `send` and `sendPieces` give |
+| `readBytesAsync(ref this, ref byte[] buffer)`, `writeBytesAsync(read this, read byte[] bytes)`, `writePiecesAsync(read this, read List<read byte[]> pieces)` | What `readBytes`, `writeBytes` and `writePieces` give |
 
-A stream receives through `ref`, since what comes is taken from it, and sends through `read`, so that it sends
-while its reader borrows it. The reader holds that borrow, so a `receive` while the reader is still used is an
+A stream is read through `ref`, since what comes is taken from it, and written through `read`, so that it sends
+while its reader borrows it. The reader holds that borrow, so a `readBytes` while the reader is still used is an
 error of the compiler. A line or a text the reader reads that is longer than 64 KB, or than the `limit` given, is
-`LineTooLong`, and so is every read after it. Neither `send` nor `reader()` goes through a `shared` stream,
-which several tasks may own. A send after `closeSending()` is `ConnectionReset`, as is one after the other side
+`LineTooLong`, and so is every read after it. Neither `writeBytes` nor `reader()` goes through a `shared` stream,
+which several tasks may own. A write after `closeSending()` is `ConnectionReset`, as is one after the other side
 has gone; a second `closeSending()` does nothing. `setKeepAlive` rounds the time up to whole seconds, and a time
 of none is `InvalidInput`. `closeSending`, `setNoDelay`, `setKeepAlive` and the two addresses wait for nothing,
 so an async function calls them as they are.
+
+A connection is a stream of bytes as a file is, so it has [the contracts of a stream](./files.md#the-contracts-of-a-stream):
+it goes where a `ref IReader`, a `ref IWriter`, a `ref IAsyncReader` or a `ref IAsyncWriter` is asked for, and
+`new conn` where an owner of one is. Its names are those of every stream; `receive` and `send` are a datagram's
+([`UdpSocket`](#udpsocket)), whose messages come whole. Through `IWriter` a connection has a `flush`, which has
+nothing to send on, and a `close`, which ends it and never fails; a connection owned as an `IWriter*` is closed
+before it ends, as every writer behind the contract is, and a `TcpStream` of its own still ends by itself.
 
 ```sg
 Result<void, IoError> main() {
@@ -69,19 +76,19 @@ Result<void, IoError> main() {
     var client = try TcpStream.connect(read address)
     var server = try listener.accept()
     print(try client.remoteAddress() == server.localAddress())
-    try client.send("ping\n".asBytes())
-    try client.send("pong\n".asBytes())
+    try client.writeBytes("ping\n".asBytes())
+    try client.writeBytes("pong\n".asBytes())
     try client.closeSending()
     var reader = server.reader()
     var line = ""
     while try reader.readLine(ref line) {
-        try server.send($"got {line}\n".toString().asBytes())
+        try server.writeBytes($"got {line}\n".toString().asBytes())
     }
     try server.closeSending()
     var buffer = byte[64](0)
     nint got = 0
     while true {
-        var n = try client.receive(ref buffer[got..])
+        var n = try client.readBytes(ref buffer[got..])
         if n == 0 {
             break
         }
@@ -102,7 +109,7 @@ got pong
 
 The connection is made before the listener accepts it: the system keeps it until `accept` takes it. The
 client closes its side after two lines, so the server's reader reads the end; the server answers each line and
-closes its own side, which the client's `receive` reads as 0.
+closes its own side, which the client's `readBytes` reads as 0.
 
 The same work the async way: each wait gives the thread to another task, and `echo` runs while `run` connects.
 
@@ -111,11 +118,11 @@ async Result<void, IoError> echo(TcpListener listener) {
     var conn = try await listener.acceptAsync()
     var buffer = byte[64](0)
     while true {
-        var n = try await conn.receiveAsync(ref buffer)
+        var n = try await conn.readBytesAsync(ref buffer)
         if n == 0 {
             return Ok()
         }
-        try await conn.sendAsync(buffer[..n])
+        try await conn.writeBytesAsync(buffer[..n])
     }
 }
 
@@ -124,7 +131,7 @@ async Result<void, IoError> run() {
     var address = $"127.0.0.1:{listener.port()}".toString()
     var server = echo(listener)
     var conn = try await TcpStream.connectAsync(read address)
-    try await conn.sendAsync("echo".asBytes())
+    try await conn.writeBytesAsync("echo".asBytes())
     try conn.closeSending()
     var reader = conn.reader()
     print(try await reader.readTextAsync())
@@ -162,15 +169,15 @@ macOS, 107 on Linux and Windows) is `TooLong`. Windows has these sockets since W
 | Signature | What it does |
 |---|---|
 | `Result<UnixStream, IoError> UnixStream.connect(read string path)` | Connects to the path a `UnixListener` listens at |
-| `Result<nint, IoError> receive(ref this, ref byte[] buffer)` | What has come, as for a `TcpStream` |
-| `Result<void, IoError> send(read this, read byte[] bytes)` | Sends all the bytes |
-| `Result<void, IoError> sendPieces(read this, read List<read byte[]> pieces)` | Sends the pieces one after another |
+| `Result<nint, IoError> readBytes(ref this, ref byte[] buffer)` | What has come, as for a `TcpStream` |
+| `Result<void, IoError> writeBytes(read this, read byte[] bytes)` | Sends all the bytes |
+| `Result<void, IoError> writePieces(read this, read List<read byte[]> pieces)` | Sends the pieces one after another |
 | `StreamReader reader(read this)`, `reader(read this, nint limit)` | A reader of what comes |
 | `Result<void, IoError> closeSending(read this)` | Closes the side that sends |
 | `UnixStream.connectAsync(read string path)` | In an async function, awaited: what `connect` gives |
-| `receiveAsync(ref this, ref byte[] buffer)`, `sendAsync(read this, read byte[] bytes)`, `sendPiecesAsync(read this, read List<read byte[]> pieces)` | In an async function, awaited: what `receive`, `send` and `sendPieces` give |
+| `readBytesAsync(ref this, ref byte[] buffer)`, `writeBytesAsync(read this, read byte[] bytes)`, `writePiecesAsync(read this, read List<read byte[]> pieces)` | In an async function, awaited: what `readBytes`, `writeBytes` and `writePieces` give |
 
-A `UnixStream` is received from and sent on as a [`TcpStream`](#tcpstream) is, but has no address of the
+A `UnixStream` is read and written as a [`TcpStream`](#tcpstream) is, and has the same contracts, but has no address of the
 network and no option of TCP. A connect never waits for room: a full listener, and a file that is not a socket,
 refuse at once, and a path where nothing is is `NotFound`.
 
@@ -179,7 +186,7 @@ Result<void, IoError> talk(read string path) {
     var listener = try UnixListener.bind(path)
     var client = try UnixStream.connect(path)
     var server = try listener.accept()
-    try client.send("hello".asBytes())
+    try client.writeBytes("hello".asBytes())
     try client.closeSending()
     var reader = server.reader()
     print(try reader.readText())

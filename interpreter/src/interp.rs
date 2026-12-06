@@ -4984,6 +4984,12 @@ impl<'a, 'e> Interp<'a, 'e> {
                     first = true;
                     self.methods[Ty::Writer.contracts().expect("a writer has its contracts").0][name]
                 }
+                // A connection of either kind is one value here, and the functions of either
+                // do the same.
+                Value::Socket(_) => {
+                    first = true;
+                    self.methods[Ty::Socket(crate::types::Net::Tcp).contracts().expect("a connection has its contracts").0][name]
+                }
                 _ => unreachable!("a value of an interface is of a type that has it"),
             },
         };

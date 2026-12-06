@@ -320,7 +320,7 @@ async Result<void, IoError> serve(TcpStream conn, int idleLimit) {
         out.clear()
         var used = serveAll(reader.buffered(), ref out)
         if out.length() > 0 {
-            try await conn.sendAsync(read out, read token)
+            try await conn.writeBytesAsync(read out, read token)
         }
         if used < 0 {
             return Ok()

@@ -21,7 +21,7 @@ Result<int, IoError> serve(TcpListener listener) {
         if text == "count" {
             break
         }
-        try conn.send($"{text.length()}\n".toString().asBytes())
+        try conn.writeBytes($"{text.length()}\n".toString().asBytes())
     }
     return words(ref reader)
 }
@@ -29,13 +29,13 @@ Result<int, IoError> serve(TcpListener listener) {
 Result<void, IoError> ask(read string address) {
     var conn = try TcpStream.connect(address)
     var reader = conn.reader()
-    try conn.send("one two\nthree\n\nfour five six\r\n".asBytes())
+    try conn.writeBytes("one two\nthree\n\nfour five six\r\n".asBytes())
     var line = ""
     for _ in 0..4 {
         _ = try reader.readLine(ref line)
         print(line)
     }
-    try conn.send("count\na b c\nd e\n".asBytes())
+    try conn.writeBytes("count\na b c\nd e\n".asBytes())
     return Ok()
 }
 
@@ -53,7 +53,7 @@ Result<string, IoError> whole(TcpListener listener, nint limit) {
 
 Result<void, IoError> send(read string address, read string text) {
     var conn = try TcpStream.connect(address)
-    try conn.send(text.asBytes())
+    try conn.writeBytes(text.asBytes())
     return Ok()
 }
 
