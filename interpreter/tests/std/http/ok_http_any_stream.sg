@@ -1,0 +1,249 @@
+// `HttpConnection` serves any `IStream` (choice 2997): a stream of the test's own, whose requests
+// lie in memory and come a few bytes at each read, and a `UnixStream`. What the connection writes
+// is kept and shown when the stream is closed, so the answers are seen to be the same however the
+// bytes come, while the writes that carry them change: answers to requests that came together go
+// out together. A part of an answer of 16 KB or more goes out as pieces. `closeAsync` and `close`
+// close the stream once, after sending what waits, and give the first error of the two. The
+// connection is generic in its stream (choice 3006): a stream chosen at run time is served through a
+// struct that passes each call to an `IStream*`. A stream and its connection go to a task of their
+// own (choice 3005).
+
+// Requests in memory, given `step` bytes at each read at most; what is written is kept and counted.
+// `failClose`: closing fails, as the close of a stream that says goodbye to the other side may.
+struct Script : IStream {
+    List<byte> input
+    nint at
+    nint step
+    List<byte> output
+    int writes
+    int pieces
+    bool failClose
+
+    public Script create(read string requests, nint step, bool failClose = false) {
+        var input = List<byte>()
+        input.addAll(requests.asBytes())
+        return Script { input = input, at = 0, step = step, output = List<byte>(), writes = 0, pieces = 0, failClose = failClose }
+    }
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        nint count = buffer.length().min(this.step).min(this.input.length() - this.at)
+        buffer[0..count].copyFrom(this.input[this.at..this.at + count])
+        this.at += count
+        return Ok(count)
+    }
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return this.readBytes(ref buffer)
+    }
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        this.output.addAll(bytes)
+        this.writes += 1
+        return Ok()
+    }
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        return this.writeBytes(bytes)
+    }
+
+    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        for piece in pieces {
+            this.output.addAll(piece)
+        }
+        this.pieces += 1
+        return Ok()
+    }
+
+    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        return this.writePieces(read pieces)
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public Result<void, IoError> close(this) {
+        return this.closing("close")
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        return this.closing("closeAsync")
+    }
+
+    // Shows what was written: the status line and the body of each answer, a long body by its
+    // length. A body ends with no line break, so the status line of the answer after it follows it.
+    Result<void, IoError> closing(this, read string how) {
+        print($"  {how} of the stream: {this.writes} writes, {this.pieces} of pieces, {this.output.length()} bytes")
+        var text = string.fromUtf8(read this.output) ?? "(not UTF-8)"
+        for line in text.split("\r\n") {
+            if line.startsWith("HTTP/") || line.startsWith("/") {
+                print($"    {line}")
+            } else if line.startsWith("xxxx") {
+                var x = line.indexOf("HTTP/") ?? line.length()
+                print($"    x * {x}{line[x..]}")
+            }
+        }
+        if this.failClose {
+            return Error(IoError.ConnectionReset)
+        }
+        return Ok()
+    }
+}
+
+// Three requests and one that closes: a body of a length, a large answer sent in parts, and a body
+// in chunks.
+const string Requests = "POST /a HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\n\r\nabcGET /big HTTP/1.1\r\nHost: a\r\n\r\nPOST /c HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n0\r\n\r\nGET /d HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"
+
+// A stream chosen at run time: the type of a connection's stream is known where the connection is
+// compiled (choice 3006), so one behind an `IStream*` is served through a struct of the program's
+// own that passes each call on.
+struct AnyStream : IStream {
+    IStream* inner
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        return this.inner.readBytes(ref buffer)
+    }
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return await this.inner.readBytesAsync(ref buffer, read token)
+    }
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        return this.inner.writeBytes(bytes)
+    }
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        return await this.inner.writeBytesAsync(bytes, read token)
+    }
+
+    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        return this.inner.writePieces(read pieces)
+    }
+
+    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        return await this.inner.writePiecesAsync(read pieces, read token)
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return this.inner.flush()
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return await this.inner.flushAsync(read token)
+    }
+
+    public Result<void, IoError> close(this) {
+        return this.inner.close()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        return await this.inner.closeAsync()
+    }
+}
+
+async Result<void, IoError> serve<S>(S stream) where S : IStream {
+    var conn = HttpConnection(stream)
+    while try await conn.receiveHeadAsync() {
+        if !try await conn.receiveBodyAsync() {
+            break
+        }
+        var target = conn.request().target().clone()
+        if target == "/big" {
+            var big = "x".repeat(20000)
+            try await conn.beginAsync(200, "text/plain", (long)big.length())
+            try await conn.writeAsync(big.asBytes())
+            try await conn.endAsync()
+        } else {
+            var text = $"{target} body {conn.request().body().length()}".toString()
+            try await conn.respondAsync(200, "text/plain", text.asBytes())
+        }
+    }
+    try await conn.closeAsync()
+    return Ok()
+}
+
+// The same without async: the calls wait on the thread.
+Result<void, IoError> serveWaiting<S>(S stream) where S : IStream {
+    var conn = HttpConnection(stream)
+    while try conn.receiveHead() {
+        if !try conn.receiveBody() {
+            break
+        }
+        var text = $"{conn.request().target()} body {conn.request().body().length()}".toString()
+        try conn.respond(200, "text/plain", text.asBytes())
+    }
+    try conn.close()
+    return Ok()
+}
+
+// The calls that wait, on a thread of their own.
+Result<void, IoError> waiting() {
+    print("waiting on the thread, a byte at a read:")
+    try serveWaiting(Script("POST /w HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\n\r\nokGET /x HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", 1))
+    match serveWaiting(Script("GET /y HTTP/1.1\r\nHost: a\r\n\r\n", 4096, true)) {
+        Ok => print("  served")
+        Error(cause) => print($"  close gives {cause}")
+    }
+    return Ok()
+}
+
+// HTTP over a socket of the machine: the client sends two requests and reads to the end.
+async Result<void, IoError> overUnix(read string folder) {
+    var path = $"{folder}/http.sock".toString()
+    var listener = try UnixListener.bind(read path)
+    var client = try await UnixStream.connectAsync(read path)
+    var accepted = try await listener.acceptAsync()
+    // A stream goes to another task, and so does the connection that holds it (choice 3005).
+    var server = serve(accepted)
+    try await client.writeBytesAsync("GET /one HTTP/1.1\r\nHost: a\r\n\r\nGET /two HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n".asBytes())
+    var got = List<byte>()
+    var buffer = byte[4096](0)
+    while true {
+        var n = try await client.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            break
+        }
+        got.addAll(buffer[0..n])
+    }
+    try await server
+    var text = string.fromUtf8(read got) ?? "(not UTF-8)"
+    for line in text.split("\r\n") {
+        if line.startsWith("HTTP/") || line.startsWith("/") {
+            print($"  {line}")
+        }
+    }
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    for step in (List<nint> { 4096, 7, 1 }) {
+        if step == 1 {
+            print("a byte at a read:")
+        } else {
+            print($"{step} bytes at a read at most:")
+        }
+        try await serve(Script(Requests, step))
+    }
+
+    print("a stream whose closing fails:")
+    match await serve(Script("GET /e HTTP/1.1\r\nHost: a\r\n\r\n", 4096, true)) {
+        Ok => print("  served")
+        Error(cause) => print($"  closeAsync gives {cause}")
+    }
+
+    print("a stream chosen at run time, a byte at a read:")
+    var chosen = AnyStream { inner = new Script("GET /f HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", 1) }
+    try await serve(chosen)
+
+    try await Task.run(waiting)
+
+    print("over a UnixStream:")
+    var folder = try await Directory.createTempAsync()
+    try await overUnix(read folder)
+    try await Directory.deleteAllAsync(read folder)
+    return Ok()
+}

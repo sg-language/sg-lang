@@ -1,0 +1,9 @@
+error: `owned` is not closed at this `return`, so the error its `closeAsync` gives would be lost
+  --> error_stream_contract_stream_not_closed_async.sg:6:5
+ 6 |     return Ok()
+   |     ^^^^^^^^^^^
+  it is made here:
+  --> error_stream_contract_stream_not_closed_async.sg:4:14
+ 4 |     IStream* owned = new stream
+   |              ^^^^^
+  hint: `try await owned.closeAsync()`; to drop the error on purpose, `_ = await owned.closeAsync()`

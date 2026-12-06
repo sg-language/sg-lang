@@ -21,6 +21,7 @@ async Result<void, IoError> serve(TcpStream stream, HttpOptions options, bool re
         try await conn.respondAsync(200, "text/plain", text.asBytes())
     }
     print($"  server: closed, refused {conn.refused() ?? 0}")
+    try await conn.closeAsync()
     return Ok()
 }
 

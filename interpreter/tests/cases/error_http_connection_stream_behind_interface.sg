@@ -1,0 +1,12 @@
+// A stream behind an `IStream*` is of a type known only when the program runs, and the connection
+// is compiled for the type of its stream (choice 3006): a struct of the program's own that passes
+// each call on is served instead.
+async Result<void, IoError> serve(IStream* stream) {
+    var conn = HttpConnection(stream)
+    try await conn.closeAsync()
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    return Ok()
+}

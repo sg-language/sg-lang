@@ -63,8 +63,9 @@ of none is `InvalidInput`. `closeSending`, `setNoDelay`, `setKeepAlive` and the 
 so an async function calls them as they are.
 
 A connection is a stream of bytes as a file is, so it has [the contracts of a stream](./files.md#the-contracts-of-a-stream):
-it goes where a `ref IReader`, a `ref IWriter`, a `ref IAsyncReader` or a `ref IAsyncWriter` is asked for, and
-`new conn` where an owner of one is. Its names are those of every stream; `receive` and `send` are a datagram's
+it goes where a `ref IReader`, a `ref IWriter`, a `ref IAsyncReader`, a `ref IAsyncWriter` or a `ref IStream`
+is asked for, and `new conn` where an owner of one is. `IStream` is all four with `writePieces`, a stream read
+and written both ways, and is what an [`HttpConnection`](./http.md#httpconnection) serves. Its names are those of every stream; `receive` and `send` are a datagram's
 ([`UdpSocket`](#udpsocket)), whose messages come whole. Through `IWriter` a connection has a `flush`, which has
 nothing to send on, and a `close`, which ends it and never fails; a connection owned as an `IWriter*` is closed
 before it ends, as every writer behind the contract is, and a `TcpStream` of its own still ends by itself.

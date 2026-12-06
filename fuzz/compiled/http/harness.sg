@@ -1,15 +1,16 @@
-// The module `std.http` fuzzed compiled, through a real connection (choice 2680): the module reads a
-// request only from a `TcpStream`, and keeps that one way in. For each input a server listens on
-// 127.0.0.1, a client sends it the input after its first byte, closes its sending and reads what
-// comes back to the end, while the server reads requests and answers each, looking at what each
-// says, until the connection ends. Each request ends read, refused or with an `IoError`, never with a
-// panic. The first byte chooses the limits: the defaults, or limits small enough to be reached.
+// The module `std.http` fuzzed compiled, through a real connection (choice 2680), the way a server
+// meets its requests; the module serves any `IStream` since choice 2997. For each input a server
+// listens on 127.0.0.1, a client sends it the input after its first byte, closes its sending and
+// reads what comes back to the end, while the server reads requests and answers each, looking at
+// what each says, until the connection ends. Each request ends read, refused or with an `IoError`,
+// never with a panic. The first byte chooses the limits: the defaults, or limits small enough to be
+// reached.
 
 extern {
     void sgFuzzInput(raw byte target)
 }
 
-void lookAt(read HttpRequest request) {
+void lookAt(read HttpRequest<TcpStream> request) {
     _ = request.method().length()
     _ = request.target().length()
     _ = request.host().length()
@@ -35,6 +36,7 @@ Result<void, IoError> serve(TcpListener listener, HttpOptions options) {
         try conn.respond(200, "text/plain", $"{length}".toString().asBytes())
     }
     _ = conn.refused()
+    try conn.close()
     return Ok()
 }
 

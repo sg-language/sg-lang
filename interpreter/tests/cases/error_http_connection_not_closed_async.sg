@@ -1,0 +1,14 @@
+// An `HttpConnection` owns its stream, so it is closed before it ends (choice 2997); it has both a
+// `close` and a `closeAsync`, and in an async function the hint is the one that does not hold the
+// thread.
+async Result<void, IoError> serve(TcpStream stream) {
+    var conn = HttpConnection(stream)
+    while try await conn.receiveHeadAsync() {
+        try await conn.respondAsync(200, "text/plain", "ok".asBytes())
+    }
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    return Ok()
+}

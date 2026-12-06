@@ -13,6 +13,7 @@ async Result<void, IoError> parts(TcpStream stream) {
         try await conn.writeAsync("two".asBytes())
         try await conn.endAsync()
     }
+    try await conn.closeAsync()
     return Ok()
 }
 
@@ -30,6 +31,7 @@ async Result<void, IoError> closes(TcpStream stream) {
             conn.closeAfterAnswer()
         }
     }
+    try await conn.closeAsync()
     return Ok()
 }
 
@@ -50,6 +52,7 @@ async Result<void, IoError> headers(TcpStream stream) {
         told("a type with a line break", await conn.respondAsync(200, "text/plain\r\nx-sneaked: 1", "no".asBytes()))
         try await conn.respondAsync(201, "", "made".asBytes())
     }
+    try await conn.closeAsync()
     return Ok()
 }
 
@@ -61,6 +64,7 @@ async Result<void, IoError> continues(TcpStream stream) {
             try await conn.respondAsync(200, "text/plain", $"got {body}".toString().asBytes())
         }
     }
+    try await conn.closeAsync()
     return Ok()
 }
 
@@ -72,6 +76,7 @@ async Result<void, IoError> waits(TcpStream stream, HttpOptions options, Cancell
         Ok(false) => print($"  closed, refused {conn.refused() ?? 0}, after the limit: {from.elapsed().milliseconds() >= 150}")
         Error(cause) => print($"  the caller's token: {cause}")
     }
+    try await conn.closeAsync()
     return Ok()
 }
 

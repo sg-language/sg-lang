@@ -27,7 +27,7 @@ static STD_FILES: &[(&str, &str, &[&str])] = &[
     ("random.sg", include_str!("std/random.sg"), &["Random", "SecureRandom"]),
     ("atomic.sg", include_str!("std/atomic.sg"), &["MemoryOrder"]),
     ("log.sg", include_str!("std/log.sg"), &["Log", "LogLevel"]),
-    ("streams.sg", include_str!("std/streams.sg"), &["IReader", "IWriter", "IAsyncReader", "IAsyncWriter", "ISeekableReader", "MemoryReader", "MemoryWriter"]),
+    ("streams.sg", include_str!("std/streams.sg"), &["IReader", "IWriter", "IAsyncReader", "IAsyncWriter", "ISeekableReader", "IStream", "MemoryReader", "MemoryWriter"]),
 ];
 
 include!(concat!(env!("OUT_DIR"), "/std_names.rs"));

@@ -1,0 +1,12 @@
+// An `HttpConnection` is generic in the type of its stream (choice 3006), so it takes the stream as
+// itself; one behind an `IStream*` is no type of a stream, and a struct of the program's own that
+// passes each call to it is served instead.
+async Result<void, IoError> serve(TcpStream stream) {
+    var conn = HttpConnection(new stream)
+    try await conn.closeAsync()
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    return Ok()
+}

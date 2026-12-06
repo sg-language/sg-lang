@@ -443,6 +443,23 @@ one before the checks when run after it, 1.5% ahead when run first.
 
 <!-- site: end -->
 
+### Over any stream
+
+Since 6 December 2026 the module serves any `IStream`, a `TcpStream`, a `UnixStream` or a stream of a program's
+own. Before it was built that way, three copies of the module were built into the server of the lane by one
+compiler and run in turn, the order turned each round, 8 rounds, the median; answers a second, and the
+processor's ticks for each thousand answers:
+
+| Case | A `TcpStream` | An `IStream*` | `HttpConnection<S> where S : IStream` |
+|---|---|---|---|
+| 50 connections kept open | 1,278,618/s, 2.106 | 1,264,943/s, 2.136 | 1,278,524/s, 2.117 |
+| 1,000 connections kept open | 1,223,092/s, 2.254 | 1,202,884/s, 2.294 | 1,224,186/s, 2.253 |
+
+A read and a write through the table of an `IStream*` cost 1.4 to 1.8% of the processor's time for each
+answer, so the connection is generic in the type of its stream and calls it with no table. Built so, the
+server against the one before it, 8 rounds the same way: 1,280,942 and 1,275,231 answers a second with 50
+connections, 1,212,813 and 1,221,442 with 1,000, the median of each round's ratio 1.000 and 1.006.
+
 ### Against hyper
 
 What the module answers to requests on the edges of HTTP/1.1 is set beside what hyper 1 answers to the

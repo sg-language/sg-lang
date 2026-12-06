@@ -1,0 +1,43 @@
+4096 bytes at a read at most:
+  closeAsync of the stream: 1 writes, 1 of pieces, 20454 bytes
+    HTTP/1.1 200 OK
+    /a body 3HTTP/1.1 200 OK
+    x * 20000HTTP/1.1 200 OK
+    /c body 2HTTP/1.1 200 OK
+    /d body 0
+7 bytes at a read at most:
+  closeAsync of the stream: 3 writes, 1 of pieces, 20454 bytes
+    HTTP/1.1 200 OK
+    /a body 3HTTP/1.1 200 OK
+    x * 20000HTTP/1.1 200 OK
+    /c body 2HTTP/1.1 200 OK
+    /d body 0
+a byte at a read:
+  closeAsync of the stream: 3 writes, 1 of pieces, 20454 bytes
+    HTTP/1.1 200 OK
+    /a body 3HTTP/1.1 200 OK
+    x * 20000HTTP/1.1 200 OK
+    /c body 2HTTP/1.1 200 OK
+    /d body 0
+a stream whose closing fails:
+  closeAsync of the stream: 1 writes, 0 of pieces, 110 bytes
+    HTTP/1.1 200 OK
+    /e body 0
+  closeAsync gives connection reset
+a stream chosen at run time, a byte at a read:
+  closeAsync of the stream: 1 writes, 0 of pieces, 129 bytes
+    HTTP/1.1 200 OK
+    /f body 0
+waiting on the thread, a byte at a read:
+  close of the stream: 2 writes, 0 of pieces, 239 bytes
+    HTTP/1.1 200 OK
+    /w body 2HTTP/1.1 200 OK
+    /x body 0
+  close of the stream: 1 writes, 0 of pieces, 110 bytes
+    HTTP/1.1 200 OK
+    /y body 0
+  close gives connection reset
+over a UnixStream:
+  HTTP/1.1 200 OK
+  /one body 0HTTP/1.1 200 OK
+  /two body 0

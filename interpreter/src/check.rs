@@ -4986,17 +4986,23 @@ fn is_process(ty: &Ty) -> bool {
 const PROCESS: &str = "std.os.Process";
 
 /// The method that closes a value of a type that is closed before it ends: `close`, and
-/// `closeAsync` for a type or an interface whose only closing is async (choice 2947).
-fn closes_with(ty: &Ty, structs: &Structs, names: &Names) -> &'static str {
-    let has_close = match ty {
-        Ty::Struct(name) => structs.get(name).is_none_or(|info| info.methods.contains_key("close")),
-        Ty::Ptr(inner) => match &**inner {
-            Ty::Interface(name) => names.interfaces.get(name).is_none_or(|known| known.methods.iter().any(|(of, place)| names.interfaces[of].own[*place].name == "close")),
-            _ => true,
+/// `closeAsync` for a type or an interface whose only closing is async (choice 2947), and in an
+/// async function for one that has both, as an `HttpConnection` and an `IStream*` do (choice
+/// 2997), so that closing does not hold the thread there.
+fn closes_with(ty: &Ty, structs: &Structs, names: &Names, in_async: bool) -> &'static str {
+    let declares = |name: &str, method: &str| names.interfaces.get(name).is_some_and(|known| known.methods.iter().any(|(of, place)| names.interfaces[of].own[*place].name == method));
+    let (has_close, has_waited) = match ty {
+        Ty::Struct(name) => match structs.get(name) {
+            Some(info) => (info.methods.contains_key("close"), info.methods.get("closeAsync").is_some_and(|sig| sig.is_async && sig.this == Some(This::Value))),
+            None => (true, false),
         },
-        _ => true,
+        Ty::Ptr(inner) => match &**inner {
+            Ty::Interface(name) => (!names.interfaces.contains_key(name) || declares(name, "close"), declares(name, "closeAsync")),
+            _ => (true, false),
+        },
+        _ => (true, false),
     };
-    if has_close { "close" } else { "closeAsync" }
+    if !has_close || (in_async && has_waited) { "closeAsync" } else { "close" }
 }
 
 fn closable<'s>(ty: &'s Ty, structs: &Structs, names: &Names) -> Option<Option<&'s str>> {
@@ -6625,7 +6631,22 @@ fn lacks_own(at: Span, of: &str, param: &str, ty: &Ty, wanted: &str, clause: Opt
                 false => diag.hint(format!("`{short} : {interface}`, with {}", methods.join(", "))),
             }
         }
-        _ => diag.note("only a struct, a union or an enum of the program has an interface of the program, by naming it after its `:`"),
+        // A value that has it, given behind a pointer (`new stream`): the type in the place is the
+        // value's own (choice 3006).
+        Ty::Ptr(inner) if names.has_own(inner, wanted) => diag.hint(format!("a `{inner}` is `{interface}`: give it as itself, without `new`")),
+        // An interface behind a pointer holds a value of any type, and the type in the place of a
+        // type parameter is known where the code is compiled.
+        Ty::Ptr(inner) if matches!(&**inner, Ty::Interface(_)) => diag
+            .note("the type in the place of a type parameter is known where the code is compiled, and a value behind an interface may be of any type")
+            .hint(format!("a struct of the program that names `{interface}` and passes each call to the `{ty}` it holds")),
+        _ => {
+            // The types of the language a library interface is on, as `TcpStream` is `IStream`.
+            let of_language: Vec<String> = Ty::with_contracts().iter().filter(|known| names.has_own(known, wanted)).map(|known| format!("`{known}`")).collect();
+            match of_language.is_empty() {
+                true => diag.note("only a struct, a union or an enum of the program has an interface of the program, by naming it after its `:`"),
+                false => diag.note(format!("the types that are `{interface}`: {}, and a struct, a union or an enum that names it after its `:`", of_language.join(", "))),
+            }
+        }
     }
 }
 
@@ -9212,7 +9233,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let name = &var.name;
-            let with = closes_with(&var.declared, self.structs, self.names);
+            let with = closes_with(&var.declared, self.structs, self.names, self.is_async);
             let hint = match (self.is_async, own, with) {
                 (true, None, _) | (_, _, "closeAsync") => format!("`try await {name}.closeAsync()`; to drop the error on purpose, `_ = await {name}.closeAsync()`"),
                 _ => format!("`try {name}.close()`; to drop the error on purpose, `_ = {name}.close()`"),
@@ -11943,7 +11964,7 @@ impl<'a> Checker<'a> {
                         let (structs, names) = (self.structs, self.names);
                         let var = self.var(name, target.span)?;
                         if let Some(own) = closable(&var.declared, structs, names).filter(|_| var.moved.whole.is_none() || var.moved.partly) {
-                            let with = closes_with(&var.declared, structs, names);
+                            let with = closes_with(&var.declared, structs, names, is_async);
                             let hint = match (is_async, own, with) {
                                 (true, None, _) | (_, _, "closeAsync") => format!("close it first: `try await {name}.closeAsync()`; to drop the error on purpose, `_ = await {name}.closeAsync()`"),
                                 _ => format!("close it first: `try {name}.close()`; to drop the error on purpose, `_ = {name}.close()`"),

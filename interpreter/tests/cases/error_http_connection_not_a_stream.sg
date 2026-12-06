@@ -1,0 +1,11 @@
+// What is no stream is told which types are: the connections of the language, and a type of the
+// program that names `IStream`.
+async Result<void, IoError> serve(TcpListener listener) {
+    var conn = HttpConnection(listener)
+    try await conn.closeAsync()
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    return Ok()
+}

@@ -8,6 +8,14 @@
 //         ...
 //         try await conn.respondAsync(200, "text/plain", body)
 //     }
+//     try await conn.closeAsync()
+//
+// A connection serves any `IStream` (choice 2997): a `TcpStream`, a `UnixStream`, or a stream of
+// the program's own, as a test's bytes in memory or a package's TLS. It is generic in the type of
+// its stream (choice 3006), so a read and a write are calls of that type, with no table: one
+// through a table cost 1.5 per cent of the processor's time for each answer. It owns the stream,
+// so it is `IClosable`: `closeAsync` sends the answers that wait and closes the stream, and says
+// how it went.
 //
 // A request is read where it lies in the connection's block, with nothing copied: the method,
 // the target and every header are places in it (1767). The module keeps connections open (1.0
@@ -60,8 +68,8 @@ public struct HttpOptions : ICopyable {
 
 // A request where it lies in the block of its connection: what `conn.request()` gives, until the
 // connection reads again.
-public struct HttpRequest<from conn> {
-    read HttpConnection conn
+public struct HttpRequest<from conn, S> where S : IStream {
+    read HttpConnection<S> conn
 
     // `GET`, `POST`: a token, as the request wrote it.
     public read string method(read this) from conn {
@@ -133,8 +141,8 @@ public struct HttpRequest<from conn> {
 
 // ---- the connection
 
-public struct HttpConnection {
-    TcpStream stream
+public struct HttpConnection<S> : IClosable where S : IStream {
+    S stream
     HttpOptions options
     // What has come from the client: the request being served starts at `start`, and the bytes
     // up to `filled` have come.
@@ -180,7 +188,7 @@ public struct HttpConnection {
     // The time limits of the calls made without a token (1785).
     CancellationSource limit
 
-    public HttpConnection create(TcpStream stream, HttpOptions options = HttpOptions {}) {
+    public HttpConnection<S> create(S stream, HttpOptions options = HttpOptions {}) {
         options.check()
         return HttpConnection {
             stream = stream, options = options, block = List<byte>.repeat(0, 4096), start = 0, filled = 0,
@@ -192,7 +200,7 @@ public struct HttpConnection {
     }
 
     // The request being served, where it lies; a panic when none is.
-    public HttpRequest request(read this) from this {
+    public HttpRequest<S> request(read this) from this {
         if this.headStop == 0 {
             panic("no request is being served: `receiveHeadAsync()` gives one")
         }
@@ -210,6 +218,28 @@ public struct HttpConnection {
     // answer, the connection ends without waiting for another request.
     public void closeAfterAnswer(ref this) {
         this.keep = false
+    }
+
+    // Sends the answers that wait, within `idleTimeout` as `flushAsync` does, then closes the
+    // stream, and gives the first error of the two (choice 2997). An answer begun and not ended is
+    // cut where it stands, as when the client goes.
+    public async Result<void, IoError> closeAsync(this) {
+        var sent = await this.sendOutAsync(read CancellationToken.None)
+        var closed = await this.stream.closeAsync()
+        if sent is Error(_) {
+            return sent
+        }
+        return closed
+    }
+
+    // As `closeAsync`, waiting on the thread; without the time limit.
+    public Result<void, IoError> close(this) {
+        var sent = this.flush()
+        var closed = this.stream.close()
+        if sent is Error(_) {
+            return sent
+        }
+        return closed
     }
 
     // ---- receiving a head

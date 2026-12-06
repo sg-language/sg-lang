@@ -1,0 +1,10 @@
+// The same without async: the hint is `close`.
+Result<void, IoError> serve(TcpStream stream) {
+    var conn = HttpConnection(stream)
+    while try conn.receiveHead() {
+        try conn.respond(200, "text/plain", "ok".asBytes())
+    }
+    return Ok()
+}
+
+void main() {}

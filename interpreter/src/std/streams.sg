@@ -1,7 +1,8 @@
 // The contracts of a stream of bytes, which the language holds so that what reads and what writes
 // can be written apart and put together: `IReader` and `IWriter`, and their async sides,
-// `IAsyncReader` and `IAsyncWriter`, with `ISeekableReader` for what is read from any place. A
-// `StreamReader` and a `StreamWriter` have them, and so does any struct, union or enum of a
+// `IAsyncReader` and `IAsyncWriter`, with `ISeekableReader` for what is read from any place and
+// `IStream` for a connection, read and written both ways. A `StreamReader` and a `StreamWriter`
+// have them, a `TcpStream` and a `UnixStream` too, and so does any struct, union or enum of a
 // program or a package that names one and writes its methods. A function that takes a `ref
 // IReader` reads a file, the standard input, bytes in memory, and a reader that unpacks what
 // another reader reads, with the same code. `MemoryReader` and `MemoryWriter` are the streams of
@@ -46,6 +47,16 @@ public interface IAsyncWriter : IClosable {
 // place; a pipe or the standard input gives `NotSeekable`.
 public interface ISeekableReader : IReader {
     Result<long, IoError> seek(ref this, SeekFrom to)
+}
+
+// A stream read and written both ways, as a connection is (choice 2997): the four contracts, and
+// `writePieces`, which sends the bytes of every piece in turn as one write would, so an answer's
+// head and its body go out together without being copied into one buffer first. A `TcpStream`
+// and a `UnixStream` have it; what serves HTTP takes one. It goes to another task, as a
+// connection does (choice 3005), so a type that carries a borrow is no `IStream`.
+public interface IStream : IReader, IWriter, IAsyncReader, IAsyncWriter, ISendable {
+    Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces)
+    async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None)
 }
 
 // Bytes in memory, read as a stream (choice 2994): what reads a file reads them, and a test gives
@@ -196,8 +207,9 @@ struct StreamWriterAs {
     }
 }
 
-// What a `TcpStream` does for the four contracts, the same way. A connection keeps nothing back, so
-// `flush` has nothing to send on, and `close` ends it as the end of its variable does: neither fails.
+// What a `TcpStream` does for the four contracts and `IStream`, the same way. A connection keeps
+// nothing back, so `flush` has nothing to send on, and `close` ends it as the end of its variable
+// does: neither fails.
 struct TcpStreamAs {
     Result<nint, IoError> readBytes(ref TcpStream stream, ref byte[] buffer) {
         return stream.readBytes(ref buffer)
@@ -209,6 +221,14 @@ struct TcpStreamAs {
 
     Result<void, IoError> writeBytes(ref TcpStream stream, read byte[] bytes) {
         return stream.writeBytes(bytes)
+    }
+
+    Result<void, IoError> writePieces(ref TcpStream stream, read List<read byte[]> pieces) {
+        return stream.writePieces(read pieces)
+    }
+
+    async Result<void, IoError> writePiecesAsync(ref TcpStream stream, read List<read byte[]> pieces, read CancellationToken token) {
+        return await stream.writePiecesAsync(read pieces, read token)
     }
 
     Result<void, IoError> flush(ref TcpStream stream) {
@@ -232,7 +252,7 @@ struct TcpStreamAs {
     }
 }
 
-// What a `UnixStream` does for the four contracts, the same way. As a `TcpStream`.
+// What a `UnixStream` does for the four contracts and `IStream`, the same way. As a `TcpStream`.
 struct UnixStreamAs {
     Result<nint, IoError> readBytes(ref UnixStream stream, ref byte[] buffer) {
         return stream.readBytes(ref buffer)
@@ -244,6 +264,14 @@ struct UnixStreamAs {
 
     Result<void, IoError> writeBytes(ref UnixStream stream, read byte[] bytes) {
         return stream.writeBytes(bytes)
+    }
+
+    Result<void, IoError> writePieces(ref UnixStream stream, read List<read byte[]> pieces) {
+        return stream.writePieces(read pieces)
+    }
+
+    async Result<void, IoError> writePiecesAsync(ref UnixStream stream, read List<read byte[]> pieces, read CancellationToken token) {
+        return await stream.writePiecesAsync(read pieces, read token)
     }
 
     Result<void, IoError> flush(ref UnixStream stream) {

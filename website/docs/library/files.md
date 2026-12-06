@@ -675,12 +675,14 @@ to the output
 
 Four [interfaces](../../words/interface.md) of the language say what a stream of bytes does, so that what
 reads and what writes are written apart and put together: `IReader` and `IWriter`, and their async sides,
-`IAsyncReader` and `IAsyncWriter`; a fifth, `ISeekableReader`, is a reader that moves. A `StreamReader` is
+`IAsyncReader` and `IAsyncWriter`; a fifth, `ISeekableReader`, is a reader that moves, and a sixth,
+`IStream`, is a stream read and written both ways, as a connection is. A `StreamReader` is
 an `IReader`, an `IAsyncReader` and an `ISeekableReader` (the reader of a connection is no
 `ISeekableReader`: it has no place), a `StreamWriter` is an `IWriter` and an `IAsyncWriter`, a connection
-([`TcpStream`](./network.md#tcpstream), [`UnixStream`](./network.md#unixstream)) is the four, and a struct,
-a union or an enum of a program or of a package is one by naming it and writing its methods. A
-[`Compressor`](./compression.md#streams) is an `IWriter` and a `Decompressor` an `IReader`.
+([`TcpStream`](./network.md#tcpstream), [`UnixStream`](./network.md#unixstream)) is the four and an
+`IStream`, and a struct, a union or an enum of a program or of a package is one by naming it and writing its
+methods. A [`Compressor`](./compression.md#streams) is an `IWriter` and a `Decompressor` an `IReader`; an
+[`HttpConnection`](./http.md#httpconnection) serves any `IStream`.
 
 | Interface | Its methods | What they do |
 |---|---|---|
@@ -693,6 +695,8 @@ a union or an enum of a program or of a package is one by naming it and writing 
 | | `async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None)` | What `flush` does, the same way |
 | | `async Result<void, IoError> closeAsync(this)` | What `close` does, the same way; closing is not cancelled, so it takes no token |
 | `ISeekableReader : IReader` | `Result<long, IoError> seek(ref this, SeekFrom to)` | Goes to a place and gives it, as [`seek`](#streamreader) does; a place before the start is `InvalidInput` |
+| `IStream : IReader, IWriter, IAsyncReader, IAsyncWriter, ISendable` | `Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces)` | The bytes of every piece in turn, as one write of them all would be; a connection sends them with one call of the system (`writev`), without copying them into one buffer first |
+| | `async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None)` | What `writePieces` does, without holding the thread |
 
 A function takes the contract as the type of its parameter, `ref IReader`, and is then written once for a
 file, the standard input, a connection, bytes in memory and a reader that wraps another reader. `readBytes`
@@ -700,7 +704,9 @@ may give fewer bytes than the buffer holds, so what needs a count of bytes reads
 contract a `StreamReader` gives what is there, as its `readSome` does, so a pipe or a connection is read as its
 bytes come; called on the reader itself, `readBytes` fills the buffer. A writer
 behind an `IWriter*` is closed before it ends, as a `StreamWriter` is, so the error of its last bytes is
-never lost; one behind an `IAsyncWriter*` is closed with `try await writer.closeAsync()`. In an async
+never lost; one behind an `IAsyncWriter*` is closed with `try await writer.closeAsync()`, and so is one
+behind an `IStream*` in an async function. An `IStream` goes to another task, as a connection does, so a
+type that carries a borrow is none. In an async
 function a read goes through `IAsyncReader` and a write through `IAsyncWriter`: behind an `IReader` or an
 `IWriter` may be a file, whose read and write hold their thread.
 
