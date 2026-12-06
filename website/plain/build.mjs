@@ -922,8 +922,10 @@ nothing installs the manual pages. What it prints for <code>read</code>: <a href
   const dir = join(plain, '..', '..', 'interpreter', 'src', 'help');
   const stdDir = join(plain, '..', '..', 'interpreter', 'src', 'std');
   const declared = new Set();
-  for (const file of readdirSync(stdDir).filter((f) => f.endsWith('.sg'))) {
-    for (const found of readFileSync(join(stdDir, file), 'utf8').matchAll(/^public (?:struct|enum|union) ([A-Za-z0-9]+)/gm)) declared.add(found[1]);
+  // The files at the top of `std` and those of the modules inside it (`files/path.sg`).
+  const stdFiles = readdirSync(stdDir, { recursive: true }).filter((f) => f.endsWith('.sg'));
+  for (const file of stdFiles) {
+    for (const found of readFileSync(join(stdDir, file), 'utf8').matchAll(/^public (?:struct|enum|union|interface) ([A-Za-z0-9]+)/gm)) declared.add(found[1]);
   }
   const NUMBERS = new Set(['T', 'byte', 'sbyte', 'short', 'ushort', 'int', 'uint', 'long', 'ulong', 'nint', 'nuint', 'float', 'double']);
   // A type as the checker names it to the server: a number is `number`, `List<T>` is `List`.

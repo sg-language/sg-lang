@@ -38,8 +38,9 @@ const COMPILER_NAMES: &[&str] = &["System", "Clock", "Entropy"];
 
 /// Whether `name` is kept for the language's own module, so that no package and no folder of a
 /// program is given it (choice 2636): what the compiler's own calls are written with, every
-/// name the module declares at the top that starts with a capital (`LogFrom`, `Civil`), and the
-/// types the modules inside `std` give (`Json`, `Hex`; choice 2964).
+/// name a file of `std` or of a module inside it declares at the top that starts with a capital
+/// (`LogFrom`, `Civil`, `UnicodeHiddenRanges`; choice 2970), and the types the modules inside
+/// `std` give (`Json`, `Hex`; choice 2964).
 pub fn is_std_name(name: &str) -> bool {
     COMPILER_NAMES.contains(&name) || STD_NAMES.contains(&name) || std_module_of_type(name).is_some()
 }
@@ -93,18 +94,41 @@ pub fn is_std_source_folder(folder: &Path) -> bool {
     folder.file_name().is_some_and(|name| name == STD_MODULE) && STD_FILES.iter().all(|(name, _, _)| folder.join(name).is_file())
 }
 
+/// The folder of the sources of the language's own module that `file` is one of: the folder it
+/// lies in, or for a file of a module inside `std` (`std/files/path.sg`, choice 2964) the folder
+/// above that.
+pub fn std_source_root(file: &Path) -> Option<PathBuf> {
+    let folder = file.parent()?;
+    if is_std_source_folder(folder) {
+        return Some(folder.to_path_buf());
+    }
+    let above = folder.parent()?;
+    let name = folder.file_name()?.to_str()?;
+    (is_std_source_folder(above) && STD_MODULES.iter().any(|inner| inner.name == name)).then(|| above.to_path_buf())
+}
+
 /// The language's own module read from its sources in `folder` (choice 2512), as an editor shows
-/// them while they are written: every `.sg` file there, by its path, from `open` when the editor
-/// holds it, all in the module `std`, so that the calls only the module may make are allowed and
-/// its files see what each other keep to the module.
+/// them while they are written: every `.sg` file there, in the module `std`, and the files of the
+/// modules inside it, each in its module (`std.files`), by their paths, from `open` when the
+/// editor holds them, so that the calls only `std` may make are allowed and its files see what
+/// each other keep to themselves.
 pub fn load_std_over(folder: &Path, open: &HashMap<PathBuf, String>) -> Result<Sources, String> {
     let mut sources = Sources { text: String::new(), files: Vec::new(), root: Some(folder.to_path_buf()), lib_dirs: Vec::new(), map: Arc::default(), packages: Vec::new(), name: STD_MODULE.to_string(), only_test: None };
+    let read = |file: &Path| match open.get(file) {
+        Some(text) => Ok(text.clone()),
+        None => crate::reading::source(file, Some(folder)),
+    };
     for file in sg_files(folder) {
-        let text = match open.get(&file) {
-            Some(text) => text.clone(),
-            None => crate::reading::source(&file, Some(folder))?,
-        };
+        let text = read(&file)?;
         sources.add(file.to_string_lossy().into_owned(), STD_MODULE, &text, true, std_map());
+    }
+    for inner in STD_MODULES {
+        let map = std_module_map(inner);
+        for (name, _, _) in inner.files {
+            let file = folder.join(name);
+            let text = read(&file)?;
+            sources.add(file.to_string_lossy().into_owned(), inner.module, &text, true, map.clone());
+        }
     }
     Ok(sources)
 }
@@ -1119,7 +1143,8 @@ mod tests {
     #[test]
     fn std_names_are_those_declared() {
         let mut declared = std::collections::BTreeSet::new();
-        for (file, text, _) in STD_FILES {
+        let modules = STD_MODULES.iter().flat_map(|inner| inner.files.iter());
+        for (file, text, _) in STD_FILES.iter().chain(modules) {
             let program = crate::parser::parse(text).unwrap_or_else(|_| panic!("{file} is read"));
             let names = program.structs.iter().map(|decl| &decl.name)
                 .chain(program.enums.iter().map(|decl| &decl.name))
@@ -1127,7 +1152,8 @@ mod tests {
                 .chain(program.aliases.iter().map(|decl| &decl.name))
                 .chain(program.consts.iter().map(|decl| &decl.name))
                 .chain(program.statics.iter().map(|decl| &decl.name))
-                .chain(program.funcs.iter().map(|func| &func.name).filter(|name| !name.contains('.')));
+                // A function of C declared in an `extern` block (`WSAStartup`) has C's name, not one of SG.
+                .chain(program.funcs.iter().filter(|func| func.foreign.is_none()).map(|func| &func.name).filter(|name| !name.contains('.')));
             // What the parser makes of its own (`LogFrom#init`) has a `#`, which no name written has.
             declared.extend(names.filter(|name| name.starts_with(|c: char| c.is_ascii_uppercase()) && !name.contains('#')).cloned());
         }

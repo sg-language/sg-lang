@@ -772,10 +772,7 @@ fn analyse(open: &Opened) -> Vec<Analysis> {
     for path in paths {
         // A file of the sources of the language's own module is read with the whole module
         // (choice 2512).
-        let root = match path.parent() {
-            Some(folder) if crate::source::is_std_source_folder(folder) => folder.to_path_buf(),
-            _ => program_of(path),
-        };
+        let root = crate::source::std_source_root(path).unwrap_or_else(|| program_of(path));
         match programs.iter_mut().find(|program| program.root == root) {
             Some(program) => program.open.push(path.clone()),
             None => programs.push(Read { root, open: vec![path.clone()], sources: None }),
@@ -1370,10 +1367,7 @@ impl Asked {
             (text, texts, root)
         };
         let at = Lines::of(&text).offset(&text, line, column);
-        let root = root.unwrap_or_else(|| match path.parent() {
-            Some(folder) if crate::source::is_std_source_folder(folder) => folder.to_path_buf(),
-            _ => program_of(&path),
-        });
+        let root = root.unwrap_or_else(|| crate::source::std_source_root(&path).unwrap_or_else(|| program_of(&path)));
         let every = reads_every_module(&root);
         Some(Asked { path, text, texts, root, every, cache, at })
     }
