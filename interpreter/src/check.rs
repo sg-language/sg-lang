@@ -9287,7 +9287,7 @@ impl<'a> Checker<'a> {
     /// set apart only for their names (choice 2972). A program sees none of it.
     fn inside(&self, owner: &str) -> bool {
         let module = module_of(owner);
-        module == self.module || (crate::source::names_std(module) && crate::source::names_std(&self.module))
+        module == self.module || (crate::source::names_std(module) && crate::source::names_std(self.module))
     }
 
     fn not_public(&self, member: &str, owner: &str, span: Span) -> Diag {
