@@ -3238,7 +3238,12 @@ fn the_library_is_as_the_compiler_says() {
             let writes_unsafe = text.split(|c: char| !c.is_alphanumeric()).any(|word| word == "unsafe");
             assert_eq!(writes_unsafe, name == "netoptions", "{} writes `unsafe`: {writes_unsafe}", path.display());
             for line in text.lines() {
-                let Some(rest) = line.strip_prefix("public struct ").or_else(|| line.strip_prefix("public enum ")).or_else(|| line.strip_prefix("public union ")).or_else(|| line.strip_prefix("public interface ")) else { continue };
+                let Some(rest) = line.strip_prefix("public struct ").or_else(|| line.strip_prefix("public enum ")).or_else(|| line.strip_prefix("public union ")).or_else(|| line.strip_prefix("public interface ")) else {
+                    // What a module gives is its types, seen with no line (choice 2965): a function
+                    // at the top would have no name a program could write.
+                    assert!(!line.starts_with("public "), "{}: `{line}` is public and no type", path.display());
+                    continue;
+                };
                 public.push(rest.split(|c: char| !c.is_alphanumeric()).next().unwrap().to_string());
             }
         }
@@ -3250,5 +3255,15 @@ fn the_library_is_as_the_compiler_says() {
         let mut types: Vec<String> = library.types.iter().map(|ty| ty.to_string()).collect();
         types.sort();
         assert_eq!(public, types, "the public types of the module `{}`", library.module);
+    }
+    // Every type is seen from every module by its name alone: no two modules give one name, and
+    // none gives a name of the language's own module or of a type the compiler has.
+    let mut seen = std::collections::HashSet::new();
+    for name in sg::source::std_types() {
+        assert!(seen.insert(name), "`{name}` is given twice");
+    }
+    for name in sg::source::LIBRARY.iter().flat_map(|library| library.types.iter().copied()) {
+        assert!(seen.insert(name), "`{name}` is given twice");
+        assert!(!sg::check::is_language_type(name), "`{name}` is a type the compiler has");
     }
 }

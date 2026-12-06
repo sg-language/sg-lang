@@ -5,8 +5,6 @@
 // the list as it was, also when the error comes after a block of bytes was added; long texts cross
 // the blocks the functions write through.
 
-use std.encoding
-
 void hex(read string text) {
     match Hex.decode(text) {
         Ok(bytes) => print($"hex {text}: {bytes}")

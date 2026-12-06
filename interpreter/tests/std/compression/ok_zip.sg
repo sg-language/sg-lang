@@ -3,8 +3,6 @@
 // every machine, the names a writer refuses, the limit of a read, `copyTo`, and `ZipReader.of`.
 // The folder is the first word of the command line.
 
-use std.compression
-
 string text() {
     var text = string.withCapacity(4000)
     for i in 0..100 {

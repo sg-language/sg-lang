@@ -728,7 +728,12 @@ impl Names {
         };
         if let Some((from, name)) = written.rsplit_once('.') {
             if !self.known(written) {
-                return Ok(None);
+                // `std.Json`: a type of the library is written as one of the language's own
+                // module is, beside a type of the program with its name (choices 2251, 2965).
+                return match crate::source::library_of_type(name).filter(|_| from == STD_MODULE).map(|module| format!("{module}.{name}")) {
+                    Some(kept) if self.known(&kept) && self.public.contains(&kept) => Ok(Some(kept)),
+                    _ => Ok(None),
+                };
             }
             if let Some(file) = file {
                 if !file.map.reaches(from) {
@@ -768,6 +773,15 @@ impl Names {
             let full = format!("{STD_MODULE}.{written}");
             if self.known(&full) {
                 return Ok(Some(full));
+            }
+        }
+        // So are the types of the modules of the library, which come with the language (choice
+        // 2965): what such a module keeps to itself is not seen.
+        if found.is_empty() {
+            if let Some(full) = crate::source::library_of_type(written).map(|module| format!("{module}.{written}")) {
+                if self.known(&full) && self.public.contains(&full) {
+                    return Ok(Some(full));
+                }
             }
         }
         match found.len() {
@@ -825,11 +839,7 @@ impl Names {
             let full = format!("{module}.{written}");
             self.known(&full) && self.public.contains(&full) && !file.uses.iter().any(|(used, _)| used == *module)
         });
-        match module {
-            Some(module) => Some(format!("`use {}` at the top of the file", file.map.written(module))),
-            // A type of a module of the library no file of the program names (choice 2966).
-            None => crate::source::library_of_type(written).map(|module| format!("`{written}` is in `{module}`, a module of the language's library: `use {module}` at the top of the file")),
-        }
+        module.map(|module| format!("`use {}` at the top of the file", file.map.written(module)))
     }
 }
 
@@ -1042,7 +1052,7 @@ pub fn language_type(ty: &Ty) -> Option<String> {
         Ty::Listener(_) | Ty::Socket(_) | Ty::CString => return Some(ty.to_string()),
         // A type of the program by its full name, which the index knows it by; one of the language's
         // own module as its page names it.
-        Ty::Struct(full) | Ty::Enum(full) => full.strip_prefix("std.").unwrap_or(full),
+        Ty::Struct(full) | Ty::Enum(full) => crate::source::of_language(full).unwrap_or(full),
         _ => return None,
     };
     Some(name.to_string())
@@ -2712,11 +2722,8 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
         for (module, span) in &file.uses {
             // `use std.time` is told as `use std` is (choice 2696): no folder of a program is
             // named `std`, so the line can only mean the language's own module.
-            if crate::source::names_std(module) && file.module != STD_MODULE && crate::source::library_module(module).is_none() {
-                return Err(match nearest(module, crate::source::LIBRARY.iter().map(|library| library.module)) {
-                    Some(close) => Diag::error(*span, format!("there is no module named `{module}`")).hint(format!("`use {close}`")).guess(*span, close),
-                    None => crate::source::use_of_std(*span),
-                });
+            if crate::source::names_std(module) && file.module != STD_MODULE {
+                return Err(crate::source::use_of_std(*span, module));
             }
             let map = &file.map;
             if names.modules.contains(module) && map.reaches(module) {
@@ -9343,6 +9350,11 @@ impl<'a> Checker<'a> {
             Some(file) => Some(file.map.full(&path)).filter(|full| file.map.reaches(full))?,
             None => path,
         };
+        // The module the files of a module of the library are is no name a program writes: its
+        // types are written alone, or as `std.Json` (choice 2965).
+        if crate::source::library_module(&full).is_some() {
+            return None;
+        }
         self.names.modules.contains(&full).then_some(full)
     }
 
@@ -9660,7 +9672,12 @@ impl<'a> Checker<'a> {
         }
         if let Some(position) = info.open.iter().position(|open| !open) {
             let field = &info.fields[position].0;
-            let diag = Diag::error(span, format!("`{field}` is not public, so a `{short}` cannot be {how} outside the `{}` module", module_of(name)));
+            // A type of the library is of no module a program names (choice 2965).
+            let place = match crate::source::of_library(name) {
+                true => "the language's library".to_string(),
+                false => format!("the `{}` module", module_of(name)),
+            };
+            let diag = Diag::error(span, format!("`{field}` is not public, so a `{short}` cannot be {how} outside {place}"));
             return Err(match info.methods.get("create") {
                 Some(create) if create.public && how.starts_with("built") => diag.hint(format!("`{short}({})`", create.param_names.join(", "))),
                 _ => diag,

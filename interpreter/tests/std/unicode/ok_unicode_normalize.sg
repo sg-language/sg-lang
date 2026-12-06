@@ -3,8 +3,6 @@
 // C and D; KC and KD also make one of what differs only in how it is shown. Hangul is decomposed and
 // composed by its own rule. A long run of marks is put in order without quadratic time (1613).
 
-use std.unicode
-
 // The codes of a text: `"é"` is `00E9`.
 string codes(read string text) {
     var out = string.withCapacity(0)

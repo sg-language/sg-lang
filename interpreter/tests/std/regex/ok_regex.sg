@@ -3,8 +3,6 @@
 // `findAll`, `captures` by number and by name, `replaceAll` and `split`; the syntax, the flags,
 // the classes of Unicode, and case folded as Go folds it.
 
-use std.regex
-
 static Regex Date = Regex.of("""(?<year>\d{4})-(?<month>\d\d)-(?<day>\d\d)""")
 
 void found(read string pattern, read string text) {

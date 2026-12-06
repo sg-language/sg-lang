@@ -7,8 +7,6 @@
 // is by all four forms; a second word `lines` leaves these out, for a run interpreted, which takes a
 // minute over them.
 
-use std.unicode
-
 // The text a column writes as codes: `0044 0307` is `"D\u{307}"`.
 string text(read string column) {
     var out = string.withCapacity(column.length())

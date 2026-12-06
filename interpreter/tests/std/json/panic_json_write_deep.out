@@ -1,5 +1,5 @@
 258
 panic: JSON nested deeper than 128 cannot be written: `toJson(JsonOptions { maxDepth = ... })` writes deeper
-  --> json/tests/panic_json_write_deep.sg:17:11
- 17 |     print(value.toJson().length())
+  --> json/panic_json_write_deep.sg:15:11
+ 15 |     print(value.toJson().length())
     |           ^^^^^^^^^^^^^^

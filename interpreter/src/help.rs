@@ -63,7 +63,7 @@ pub fn members() -> impl Iterator<Item = Member> {
 /// The rows of a member: of one name, a row for each way it is written.
 pub fn member(owner: &str, name: &str) -> Vec<Member> {
     // A type of the language's own module is named on its page without it: `IoError`.
-    let owner = owner.strip_prefix("std.").unwrap_or(owner);
+    let owner = crate::source::without_std(owner).unwrap_or(owner);
     members().filter(|member| member.owner == owner && member.name == name).collect()
 }
 

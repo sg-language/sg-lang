@@ -244,7 +244,7 @@ impl Index {
 
 /// The types of the language's own module are written without it.
 fn plain(text: String) -> String {
-    text.replace("std.", "")
+    crate::source::plain(&text)
 }
 
 struct Builder<'a> {

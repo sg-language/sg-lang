@@ -424,7 +424,8 @@ pub fn offered(root: &Path, every: bool, texts: HashMap<PathBuf, String>, path: 
     let context = context(text, start, at)?;
     let Holed { index, file, text: checked, visible, mut modules, sources } = holed(root, every, texts, path, read, (start, end, HOLE), cache)?;
     if context == Context::Module {
-        modules.extend(sources.files[file].map.packages.iter().map(|(written, _)| written.clone()));
+        // A module of the library is among those a file reaches, and no `use` line names it (2965).
+        modules.extend(sources.files[file].map.packages.iter().map(|(written, _)| written.clone()).filter(|written| crate::source::library_module(written).is_none()));
         if sources.files[file].map.prefix.is_empty() {
             let folder = if root.is_dir() { root.to_path_buf() } else { root.parent().map(Path::to_path_buf).unwrap_or_default() };
             folders(&folder, "", 0, &mut modules);
@@ -1065,7 +1066,7 @@ pub fn items(index: &Index, file: usize, context: &Context, visible: &[usize], m
                 offer.push(Item { label: name.to_string(), kind: TYPE_PARAMETER, detail: format!("type parameter {name}"), doc: String::new(), sort: format!("0{:05}", 40_000 + at) });
             }
             for (at, (name, ty)) in index.hole_scope.iter().flatten().enumerate() {
-                let shown = format!("{ty} {name}").replace("std.", "");
+                let shown = crate::source::plain(&format!("{ty} {name}"));
                 offer.push(Item { label: name.clone(), kind: VARIABLE, detail: shown, doc: String::new(), sort: format!("0{at:05}") });
             }
             for (at, id) in index.hole_globals.iter().enumerate() {
@@ -1090,7 +1091,8 @@ pub fn items(index: &Index, file: usize, context: &Context, visible: &[usize], m
             }
             // The types of the language's own module, seen from every module, also those of
             // its files the program does not read yet.
-            for name in crate::source::std_types() {
+            // So are the types of the modules of the library (choice 2965).
+            for name in crate::source::std_types().chain(crate::source::library_types()) {
                 offer.push(Item { label: name.to_string(), kind: CLASS, detail: format!("type {name}"), doc: String::new(), sort: format!("3{name}") });
             }
             // A module, written in front of one of its names.

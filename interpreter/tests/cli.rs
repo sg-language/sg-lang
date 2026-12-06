@@ -1762,7 +1762,7 @@ fn refuses_a_frame_no_stack_holds() {
 /// that names `--help`, and a command line that reads runs the program.
 #[test]
 fn a_command_line_read_or_exit() {
-    const GIFCROP: &str = "use commandline\n\nvoid main(List<string> args) {\n    var cl = CommandLine(\"gifcrop\", \"Crops GIF images.\")\n    cl.flag(\"verbose\", 'v', \"Print each step\")\n    cl.option(\"output\", 'o', \"FILE\", \"Where to write\")\n    cl.positional(\"input\", \"The GIF to read\")\n    cl.version(\"1.2.0\")\n    var a = cl.parseOrExit(read args)\n    print($\"{a.positional(\"input\")} -> {a.option(\"output\") ?? \"out.gif\"}, verbose {a.flag(\"verbose\")}\")\n}\n";
+    const GIFCROP: &str = "void main(List<string> args) {\n    var cl = CommandLine(\"gifcrop\", \"Crops GIF images.\")\n    cl.flag(\"verbose\", 'v', \"Print each step\")\n    cl.option(\"output\", 'o', \"FILE\", \"Where to write\")\n    cl.positional(\"input\", \"The GIF to read\")\n    cl.version(\"1.2.0\")\n    var a = cl.parseOrExit(read args)\n    print($\"{a.positional(\"input\")} -> {a.option(\"output\") ?? \"out.gif\"}, verbose {a.flag(\"verbose\")}\")\n}\n";
     const HELP: &str = "Crops GIF images.\n\nUsage: gifcrop [options] <input>\n\nArguments:\n  <input>              The GIF to read\n\nOptions:\n  -v, --verbose        Print each step\n  -o, --output FILE    Where to write\n  -h, --help           Print this help\n      --version        Print the version\n";
     let dir = work("a_command_line_read_or_exit");
     write(&dir, "gifcrop.sg", GIFCROP);
@@ -1951,9 +1951,7 @@ fn a_regex_dfa_that_gives_up() {
     if !has_compiler() {
         return;
     }
-    const PROGRAM: &str = r#"use regex
-
-void main() {
+    const PROGRAM: &str = r#"void main() {
     var text = string.withCapacity(60000)
     uint x = 1
     for _ in 0..60000 {
@@ -3529,6 +3527,17 @@ fn the_lock_fits_the_project() {
     assert!(code == 1 && err.contains("example.com/bob/utf has no version that fits `example.com/bob/utf@2`: its versions are 1.0.0, 1.1.0"), "{err}");
     let (code, _, err) = run(&["add", "example.com/bob/nothing"]);
     assert!(code == 1 && err.contains("example.com/bob/nothing is not in the mirror SG_MIRROR names"), "{err}");
+    // What was an official package (choice 2266) comes with the language (choice 2964): `sg add`
+    // of its address, a `require` line that still takes it and `sg lock` are told so, and nothing
+    // is fetched (choice 2967).
+    let (code, _, err) = run(&["add", "sg-lang.org/json"]);
+    assert!(code == 1 && err.contains("`json` comes with the language and is no package: there is nothing to add; `Json`, `JsonValue` and its other types are seen from every module"), "{err}");
+    write(&program_dir, "sg.project", "require json sg-lang.org/json 0.1.0\n");
+    std::fs::remove_file(program_dir.join("sg.lock")).unwrap();
+    for words in [&["main.sg"][..], &["lock"]] {
+        let (code, out, err) = run(words);
+        assert!(code != 0 && out.is_empty() && err.contains("sg.project:1: `json` comes with the language and is no package: take the line away, and its `local` line and the `use json` lines of the files"), "{words:?}: {err}");
+    }
 }
 
 /// What git lists is checked before a file is written (choices 1573, 1574): a link, a

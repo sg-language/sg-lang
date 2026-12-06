@@ -1,4 +1,4 @@
-error: `names` is not public, so an `Arguments` cannot be built field by field outside the `commandline` module
-  --> commandline/tests/error_command_line_fields.sg:4:13
- 4 |     var a = Arguments { names = List<string>() }
-   |             ^^^^^^^^^
+error: `names` is not public, so a `CommandLineArguments` cannot be built field by field outside the language's library
+  --> commandline/error_command_line_fields.sg:2:13
+ 2 |     var a = CommandLineArguments { names = List<string>() }
+   |             ^^^^^^^^^^^^^^^^^^^^

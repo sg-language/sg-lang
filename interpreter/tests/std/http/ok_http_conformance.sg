@@ -4,8 +4,6 @@
 // with the method, the target, the host and the length of the body; it reads the body only for
 // a target that starts with `/body`.
 
-use std.http
-
 async Result<void, IoError> serve(TcpStream stream) {
     var conn = HttpConnection(stream, HttpOptions { idleTimeout = 5000, headTimeout = 5000 })
     while try await conn.receiveHeadAsync() {

@@ -45,9 +45,7 @@ fuzz_target!(|data: &[u8]| {
         false => String::new(),
     };
     let program = format!(
-        "use std.compression
-
-void main() {{
+        "void main() {{
     match ZipReader.open({input:?}) {{
         Ok(zip) => {{
             var reader = zip

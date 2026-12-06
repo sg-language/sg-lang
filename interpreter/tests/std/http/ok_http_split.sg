@@ -4,8 +4,6 @@
 // counts from the first byte of a head however slowly the rest comes; `bodyTimeout` (choice 2617)
 // counts from when a body is first read, whether the program reads it or lets it go.
 
-use std.http
-
 // `readBody` false answers each request without reading its body, which the connection then
 // reads and lets go of before the next.
 async Result<void, IoError> serve(TcpStream stream, HttpOptions options, bool readBody) {

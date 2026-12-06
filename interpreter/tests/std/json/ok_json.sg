@@ -2,8 +2,6 @@
 // by hand, written back on one line or indented, compared and copied. The same interpreted and
 // compiled.
 
-use std.json
-
 struct Point : ICopyable {
     double x
     double y

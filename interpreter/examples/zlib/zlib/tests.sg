@@ -1,5 +1,3 @@
-use std.compression
-
 test "what is compressed comes back" {
     var text = "abc".repeat(1000)
     var packed = try compress(text.asBytes())

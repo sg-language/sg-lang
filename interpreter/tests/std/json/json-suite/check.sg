@@ -3,8 +3,6 @@
 // refused; `i_`: the RFC leaves it to the reader, and SG's rules (1437, 1441) decide below. Two `y_`
 // files have a name twice in one object, which SG refuses.
 
-use std.json
-
 // The `i_` files SG reads: a whole number beyond a `long` is a `Number`, and an exponent below
 // what a `double` holds rounds to 0. Every other `i_` file is refused: an exponent beyond a
 // `double`, half of a surrogate pair, text that is not UTF-8, a byte order mark, nesting past 128.

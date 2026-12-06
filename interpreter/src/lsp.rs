@@ -707,10 +707,17 @@ fn std_folder(state: &mut State) -> Option<PathBuf> {
 /// from the cache (`<cache>/std/<sha256>/time.sg`, choice 2479) is read as `<built-in>/std/time.sg`,
 /// of whichever version of `sg` wrote it: what differs from the text read is not answered.
 fn read_as(path: &Path, cache: &[PathBuf]) -> PathBuf {
-    let of_std = cache.iter().any(|folder| path.parent().and_then(Path::parent) == Some(folder.join("std").as_path()));
-    match (of_std, path.file_name().and_then(|name| name.to_str())) {
-        (true, Some(name)) => PathBuf::from(format!("<built-in>/std/{name}")),
-        _ => path.to_path_buf(),
+    // What follows the folder of the version: `time.sg`, or `json/json.sg` for a file of a module
+    // of the library (choice 2964).
+    let inside = cache.iter().find_map(|folder| {
+        let mut parts = path.strip_prefix(folder.join("std")).ok()?.components();
+        parts.next()?;
+        let names: Option<Vec<&str>> = parts.map(|part| part.as_os_str().to_str()).collect();
+        names.filter(|names| matches!(names.len(), 1 | 2)).map(|names| names.join("/"))
+    });
+    match inside {
+        Some(name) => PathBuf::from(format!("<built-in>/std/{name}")),
+        None => path.to_path_buf(),
     }
 }
 
@@ -1210,13 +1217,13 @@ fn at_cursor(state: &Arc<Mutex<State>>, method: &str, params: &Json) -> Option<J
                             doc = told;
                             (named.span, signatures)
                         }
-                        None => (named.span, full.replace("std.", "")),
+                        None => (named.span, crate::source::plain(full)),
                     },
                 },
                 // No name: the smallest expression the cursor is in, when it is on a letter of it.
                 None => {
                     let (span, ty) = index.type_at(file, at).filter(|_| seen.indexed.get(at..).and_then(|rest| rest.chars().next()).is_some_and(|c| !c.is_whitespace()))?;
-                    (*span, ty.to_string().replace("std.", ""))
+                    (*span, crate::source::plain(&ty.to_string()))
                 }
             };
             let span = seen.shift.span_to_new(span)?;

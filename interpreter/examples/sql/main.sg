@@ -4,7 +4,6 @@
 // address the program runs on both, one after the other. Its tests: `sg test examples/sql`.
 // SQLite is found as it is for `examples/sqlite`.
 use memory
-use std.sql
 use sqlite
 
 Result<void, DbError> main(List<string> args) {
@@ -16,13 +15,13 @@ Result<void, DbError> main(List<string> args) {
     try jobs(read drivers, "memory:")
 
     // An address no driver takes, and what each driver says of a statement it cannot run.
-    match sql.open(read drivers, "postgres://localhost/jobs") {
+    match Sql.open(read drivers, "postgres://localhost/jobs") {
         Ok(_) => print("opened")
         Error(e) => print(e)
     }
     var addresses = List<string> { "sqlite::memory:", "memory:" }
     for address in read addresses {
-        var db = try sql.open(read drivers, address)
+        var db = try Sql.open(read drivers, address)
         match db.execute("insert into jobs values (?, ?)", read DbValue[2] { DbValue.Text("frontend"), DbValue.Null }) {
             Ok(changed) => print($"{changed} row changed")
             Error(e) => print($"{address} {e}")
@@ -32,7 +31,7 @@ Result<void, DbError> main(List<string> args) {
 }
 
 Result<void, DbError> jobs(read List<IDriver*> drivers, read string address) {
-    var db = try sql.open(drivers, address)
+    var db = try Sql.open(drivers, address)
     print($"{address}")
 
     _ = try db.execute("create table jobs (title text not null, salary integer)")

@@ -3,9 +3,6 @@
 // errors of data that is not what it says, the limit, and a gzip file written and read as a
 // stream. The folder is the first word of the command line.
 
-use std.compression
-use std.encoding
-
 string sample() {
     var text = string.withCapacity(4000)
     for i in 0..120 {

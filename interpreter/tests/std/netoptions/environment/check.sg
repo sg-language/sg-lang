@@ -1,5 +1,3 @@
-use std.netoptions
-
 // `check.sg broadcast`: a send to 255.255.255.255 is refused until `setBroadcast(true)`.
 // `check.sg multicast <interface or -> <loop or noloop>`: two sockets of one port, made by
 // `bindShared`, both get a datagram sent to the group they joined; with `loop`, a datagram sent after

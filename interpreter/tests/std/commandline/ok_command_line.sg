@@ -1,8 +1,6 @@
 // The command line read as declared (choices 1410, 1423-1433): GNU's ways of writing, the words in
 // their places, and each error with its message.
 
-use std.commandline
-
 CommandLine gifcrop() {
     var cl = CommandLine("gifcrop", "Crops GIF images.")
     cl.flag("verbose", 'v', "Print each step")

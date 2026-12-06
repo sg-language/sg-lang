@@ -12,8 +12,6 @@
 // archive. There is no call that unpacks a whole archive to the disk: each entry is read, and the
 // program writes it where it decides.
 
-use std.unicode
-
 // Why an archive could not be read or written.
 public union ZipError : IEquatable, IFormattable {
     // No end of a central directory: the bytes are not a zip archive.

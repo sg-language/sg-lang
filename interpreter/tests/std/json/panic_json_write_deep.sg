@@ -1,8 +1,6 @@
 // A value nested deeper than 128 is a panic in writing, as `Json.parse` would refuse what is
 // written; `toJson` with a larger `maxDepth` writes it.
 
-use std.json
-
 void main() {
     var text = string.withCapacity(300)
     for _ in 0..129 {

@@ -1,8 +1,6 @@
 // An answer begun with a length (choice 1865): `content-length` with no chunks, kept open for
 // HTTP/1.0 too, the body left out for HEAD, and an end before the length closes the connection.
 
-use std.http
-
 async Result<void, IoError> serve(TcpStream stream) {
     var conn = HttpConnection(stream)
     while try await conn.receiveHeadAsync() {

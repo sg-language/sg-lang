@@ -144,7 +144,7 @@ public struct RegexError : IEquatable, IFormattable {
 }
 
 // Where a pattern matched: the bytes from `start` up to `end`.
-public struct Match : ICopyable, IEquatable, IFormattable {
+public struct RegexMatch : ICopyable, IEquatable, IFormattable {
     public readonly nint start
     public readonly nint end
 
@@ -164,7 +164,7 @@ public struct Match : ICopyable, IEquatable, IFormattable {
 }
 
 // Where each group of a pattern matched, group 0 being the whole match.
-public struct Captures {
+public struct RegexCaptures {
     // Two for each group, -1 for a group that took no part.
     List<nint> slots
     // The name of each group, empty for one without.
@@ -172,7 +172,7 @@ public struct Captures {
 
     // Where group `group` matched; `null` for a group that took no part, or that the pattern does
     // not have.
-    public Match? get(read this, nint group) {
+    public RegexMatch? get(read this, nint group) {
         if group < 0 || 2 * group + 1 >= this.slots.length() {
             return null
         }
@@ -180,11 +180,11 @@ public struct Captures {
         if start < 0 {
             return null
         }
-        return Match { start = start, end = this.slots[2 * group + 1] }
+        return RegexMatch { start = start, end = this.slots[2 * group + 1] }
     }
 
     // Where the group named `name` matched; `null` when it took no part, or no group has that name.
-    public Match? named(read this, read string name) {
+    public RegexMatch? named(read this, read string name) {
         for i in 1..this.names.length() {
             if this.names[i] == name {
                 return this.get(i)
@@ -428,33 +428,33 @@ public struct Regex : IFormattable {
 
     // The first match, leftmost, and of those the one the pattern prefers (`a|ab` takes `a`, `a+`
     // takes as many as there are, `a+?` one).
-    public Match? find(read this, read string text) {
+    public RegexMatch? find(read this, read string text) {
         return regexFirst(this, text.asBytes())
     }
 
     // The first match in bytes, its places counted in bytes.
-    public Match? findBytes(read this, read byte[] text) {
+    public RegexMatch? findBytes(read this, read byte[] text) {
         return regexFirst(this, text)
     }
 
     // Every match, one after the other, none overlapping; an empty match right after another
     // match is left out, as Go does.
-    public List<Match> findAll(read this, read string text) {
+    public List<RegexMatch> findAll(read this, read string text) {
         return regexEvery(this, text.asBytes())
     }
 
     // Every match in bytes; an empty match is never inside a character of UTF-8.
-    public List<Match> findAllBytes(read this, read byte[] text) {
+    public List<RegexMatch> findAllBytes(read this, read byte[] text) {
         return regexEvery(this, text)
     }
 
     // Where each group matched in the first match; `null` when there is no match.
-    public Captures? captures(read this, read string text) {
+    public RegexCaptures? captures(read this, read string text) {
         return regexCaptures(this, text.asBytes())
     }
 
     // Where each group matched in the first match in bytes.
-    public Captures? capturesBytes(read this, read byte[] text) {
+    public RegexCaptures? capturesBytes(read this, read byte[] text) {
         return regexCaptures(this, text)
     }
 
@@ -538,12 +538,12 @@ bool regexIsMatch(read Regex re, read byte[] text) {
 }
 
 // `find` and `findBytes`.
-Match? regexFirst(read Regex re, read byte[] text) {
+RegexMatch? regexFirst(read Regex re, read byte[] text) {
     if re.literal {
         var m = regexMachine(re, 0)
         return regexFindAt(re, text, 0, ref m)
     }
-    Match? found = null
+    RegexMatch? found = null
     lock re.cache as c {
         var m = c.two.take() ?? regexMachine(re, 2)
         found = regexNext(re, ref c, text, 0, ref m)
@@ -553,8 +553,8 @@ Match? regexFirst(read Regex re, read byte[] text) {
 }
 
 // `findAll` and `findAllBytes`.
-List<Match> regexEvery(read Regex re, read byte[] text) {
-    var all = List<Match>()
+List<RegexMatch> regexEvery(read Regex re, read byte[] text) {
+    var all = List<RegexMatch>()
     lock re.cache as c {
         var m = c.two.take() ?? regexMachine(re, 2)
         regexAll(re, ref c, text, ref m, ref all)
@@ -564,7 +564,7 @@ List<Match> regexEvery(read Regex re, read byte[] text) {
 }
 
 // `captures` and `capturesBytes`.
-Captures? regexCaptures(read Regex re, read byte[] text) {
+RegexCaptures? regexCaptures(read Regex re, read byte[] text) {
     var slots = List<nint>()
     bool matched = false
     lock re.cache as c {
@@ -579,7 +579,7 @@ Captures? regexCaptures(read Regex re, read byte[] text) {
     for name in read re.names {
         names.add(name.clone())
     }
-    return Captures { slots = slots, names = names }
+    return RegexCaptures { slots = slots, names = names }
 }
 
 // The bytes of the character a search reads at `position`; 1 past the end and for a byte that
@@ -2962,7 +2962,7 @@ int regexDfaFind(read Regex re, ref RegexCache c, read byte[] text, nint from, r
 }
 
 // The next match from `from`, by the DFAs, or by Pike's machine `m` when they gave up.
-Match? regexNext(read Regex re, ref RegexCache c, read byte[] text, nint from, ref RegexMachine m) {
+RegexMatch? regexNext(read Regex re, ref RegexCache c, read byte[] text, nint from, ref RegexMachine m) {
     if re.literal {
         return regexFindAt(re, text, from, ref m)
     }
@@ -2971,7 +2971,7 @@ Match? regexNext(read Regex re, ref RegexCache c, read byte[] text, nint from, r
         if at < 0 {
             return null
         }
-        return Match { start = at, end = at + re.inner.length() }
+        return RegexMatch { start = at, end = at + re.inner.length() }
     }
     nint start = 0
     nint end = 0
@@ -2980,14 +2980,14 @@ Match? regexNext(read Regex re, ref RegexCache c, read byte[] text, nint from, r
         return null
     }
     if found == 1 {
-        return Match { start = start, end = end }
+        return RegexMatch { start = start, end = end }
     }
     return regexFindAt(re, text, from, ref m)
 }
 
 // The matches of `findAll` added to `all`, one after the other, none overlapping; an empty match
 // right after another match is left out, as Go does.
-void regexAll(read Regex re, ref RegexCache c, read byte[] text, ref RegexMachine m, ref List<Match> all) {
+void regexAll(read Regex re, ref RegexCache c, read byte[] text, ref RegexMachine m, ref List<RegexMatch> all) {
     nint position = 0
     nint previousEnd = -1
     while position <= text.length() {
@@ -3071,7 +3071,7 @@ bool regexRun(read Regex re, read byte[] text, nint start, bool any, nint slotCo
     return regexSearch(re, text, start, -1, any, ref m, ref found)
 }
 
-Match? regexFindAt(read Regex re, read byte[] text, nint start, ref RegexMachine m) {
+RegexMatch? regexFindAt(read Regex re, read byte[] text, nint start, ref RegexMachine m) {
     if re.literal {
         if start > text.length() {
             return null
@@ -3080,13 +3080,13 @@ Match? regexFindAt(read Regex re, read byte[] text, nint start, ref RegexMachine
         if at is null {
             return null
         }
-        return Match { start = start + at, end = start + at + re.prefix.length() }
+        return RegexMatch { start = start + at, end = start + at + re.prefix.length() }
     }
     var slots = List<nint>()
     if !regexSearch(re, text, start, -1, false, ref m, ref slots) {
         return null
     }
-    return Match { start = slots[0], end = slots[1] }
+    return RegexMatch { start = slots[0], end = slots[1] }
 }
 
 bool regexWordByte(byte b) {

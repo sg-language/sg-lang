@@ -164,7 +164,7 @@ pub fn check(prog: &Program, fields: &Fields) -> Res<()> {
     // What the language's own functions read that changes while no `lock` block ends: the
     // conditions of `when` do not call them.
     let mut outside: HashMap<&str, &'static str> = HashMap::new();
-    for (name, body) in bodies.iter().filter(|(name, _)| name.starts_with(STD_PREFIX)) {
+    for (name, body) in bodies.iter().filter(|(name, _)| in_std(name)) {
         let mut found = None;
         walk_block(body, &mut |expr| found = found.or_else(|| unwoken_here(expr).map(|(_, what)| what)), &mut |_| {});
         if let Some(what) = found {
@@ -174,7 +174,7 @@ pub fn check(prog: &Program, fields: &Fields) -> Res<()> {
     loop {
         let found: Vec<(&str, &'static str)> = scans
             .iter()
-            .filter(|(name, _)| name.starts_with(STD_PREFIX) && !outside.contains_key(*name))
+            .filter(|(name, _)| in_std(name) && !outside.contains_key(*name))
             .filter_map(|(name, scan)| scan.calls.iter().find_map(|(callee, _)| outside.get(callee.as_str())).map(|what| (*name, *what)))
             .collect();
         if found.is_empty() {
@@ -386,14 +386,17 @@ fn channel_loops<'a>(block: &'a Block, each: &mut dyn FnMut(&'a Stmt)) {
     }
 }
 
-/// The full names of the functions of the language's own module start with it.
-const STD_PREFIX: &str = "std.";
+/// Whether a function is of the language's own module, by its full name. One of a module of the
+/// library is not: it is written as a package is, and looked into as the program's own are.
+fn in_std(name: &str) -> bool {
+    crate::source::of_language(name).is_some()
+}
 
 /// Whether this is the end of a value of the language's own module, which does not hold the
 /// thread: a `Process` let go of is stopped before it is waited for, so the wait is over at once.
 /// (It may still wait, for a lock block: the rule of locks counts it.)
 fn ends_at_once(name: &str) -> bool {
-    name.starts_with(STD_PREFIX) && name.ends_with(".dispose")
+    in_std(name) && name.ends_with(".dispose")
 }
 
 /// What a function of the language's own module does at the end of its calls that holds the
@@ -480,7 +483,7 @@ const DISK: [&str; 19] = [
 /// A function as a message names it: as the program writes it, `Directory.list` and `File.info`
 /// for those of the language's own module, the name alone for the program's own.
 fn shown(name: &str) -> String {
-    match (name.strip_prefix(STD_PREFIX), file_alias(name)) {
+    match (crate::source::of_language(name), file_alias(name)) {
         (_, Some(alias)) => format!("File.{alias}"),
         (Some(_), None) => shown_std(name),
         (None, None) => short_name(name).to_string(),
@@ -1187,7 +1190,7 @@ fn explained(diag: Diag, name: &str, waits: &HashMap<String, Why>) -> Diag {
     for _ in 0..waits.len() {
         // What a function of the language's own module does inside is not shown: the message
         // says what it does, at the call the program wrote.
-        if at.starts_with(STD_PREFIX) {
+        if in_std(&at) {
             let what = match inner_hold(&at, waits).as_deref() {
                 Some("`System.run`" | "`System.wait`") => "waits for another program to end".to_string(),
                 Some("`System.udpSend`" | "`System.udpReceive`") => "waits for the network".to_string(),

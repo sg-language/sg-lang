@@ -2,8 +2,6 @@
 // written in the program is checked when it runs, as one made then is (choice 2271). The folder is
 // the first word of the command line.
 
-use std.compression
-
 Result<void, IoError> main(List<string> args) {
     var path = Path.join(read args[0], "x.z")
     var writer = Zlib.writer(try File.create(read path), -1)

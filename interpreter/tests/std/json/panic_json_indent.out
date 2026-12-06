@@ -2,6 +2,6 @@
  1
 ]
 panic: JSON cannot be indented by -2 spaces
-  --> json/tests/panic_json_indent.sg:8:11
- 8 |     print(value.toJson(JsonOptions { indent = -2 }))
+  --> json/panic_json_indent.sg:6:11
+ 6 |     print(value.toJson(JsonOptions { indent = -2 }))
    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

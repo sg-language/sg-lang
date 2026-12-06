@@ -224,7 +224,7 @@ pub fn at_cursor(root: &Path, every: bool, texts: HashMap<PathBuf, String>, path
             if !matches!(symbol.kind, SymbolKind::Function | SymbolKind::Method | SymbolKind::Variant) {
                 return None;
             }
-            let label = symbol.shown.replace("std.", "");
+            let label = crate::source::plain(&symbol.shown);
             let parameters = parameters(&label, &symbol.name)?;
             vec![Signature { label, parameters, doc: crate::lsp::markdown_text(&symbol.doc) }]
         }

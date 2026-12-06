@@ -1,5 +1,3 @@
-use std.commandline
-
 void main() {
     var cl = CommandLine("tool", "")
     cl.option("Output", 'o', "FILE", "Where to write")

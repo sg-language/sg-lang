@@ -7,7 +7,7 @@
 # `interpreter/tests/cases` and `interpreter/examples`, or, for `regex`, from the patterns of
 # RE2's search tests, each with a line break after it, or, for `inflate`, from those programs
 # compressed by gzip, each after the byte that says gzip, or, for `zip`, from the archives of
-# `packages/compression/tests/zip-suite`, or, for `lsp`, from those programs each opened in a session of an
+# `interpreter/tests/std/compression/zip-suite`, or, for `lsp`, from those programs each opened in a session of an
 # editor (`lsp-seeds.pl`), or, for `project`, from the `sg.project` files of the repository and lines of a
 # lock, or, for `fmt`, from the cases of `interpreter/tests/fmt`, each after its `sg.format` and a NUL
 # byte, and the programs. JOBS sets how many run at once (6). It runs as the user
@@ -32,14 +32,14 @@ mkdir -p "$corpus" /data/artifacts/$TARGET
 if [ -z "$(ls -A "$corpus")" ] && [ "$TARGET" = regex ]; then
   i=0
   while IFS= read -r line; do i=$((i + 1)); printf "%s\nabc 123 aaa\n" "${line:1:${#line}-2}" > "$corpus/seed-$i"; done \
-    < <(grep "^\"" ~/work/packages/regex/tests/regex-suite/re2-search.txt)
+    < <(grep "^\"" ~/work/interpreter/tests/std/regex/regex-suite/re2-search.txt)
 elif [ -z "$(ls -A "$corpus")" ] && [ "$TARGET" = inflate ]; then
   i=0
   while IFS= read -r -d "" file; do i=$((i + 1)); { printf "\\002"; gzip -9c "$file"; } > "$corpus/seed-$i"; done \
     < <(find ~/work/interpreter/tests/cases -name "ok_*.sg" -size -8k -print0)
 elif [ -z "$(ls -A "$corpus")" ] && [ "$TARGET" = zip ]; then
-  cp ~/work/packages/compression/tests/zip-suite/go/*.zip ~/work/packages/compression/tests/zip-suite/made/*.zip \
-    ~/work/packages/compression/tests/zip-suite/others/*.zip "$corpus/"
+  cp ~/work/interpreter/tests/std/compression/zip-suite/go/*.zip ~/work/interpreter/tests/std/compression/zip-suite/made/*.zip \
+    ~/work/interpreter/tests/std/compression/zip-suite/others/*.zip "$corpus/"
 elif [ -z "$(ls -A "$corpus")" ] && [ "$TARGET" = lsp ]; then
   find ~/work/interpreter/tests/cases ~/work/interpreter/examples -name "*.sg" -size -16k -print0 | xargs -0 perl ~/work/fuzz/lsp-seeds.pl "$corpus"
 elif [ -z "$(ls -A "$corpus")" ] && [ "$TARGET" = project ]; then

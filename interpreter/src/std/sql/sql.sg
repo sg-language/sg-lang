@@ -77,14 +77,16 @@ public interface IRows {
     read DbValue value(read this, nint column)
 }
 
-// Opens `address` with the first of `drivers` whose scheme stands before its first `:`.
-public Result<IConnection*, DbError> open(read List<IDriver*> drivers, read string address) {
-    for driver in read drivers {
-        var scheme = driver.scheme()
-        nint length = scheme.length()
-        if address.length() > length && address[length] == ':' && address.startsWith(scheme) {
-            return driver.open(address)
+public struct Sql {
+    // Opens `address` with the first of `drivers` whose scheme stands before its first `:`.
+    public Result<IConnection*, DbError> open(read List<IDriver*> drivers, read string address) {
+        for driver in read drivers {
+            var scheme = driver.scheme()
+            nint length = scheme.length()
+            if address.length() > length && address[length] == ':' && address.startsWith(scheme) {
+                return driver.open(address)
+            }
         }
+        return Error(DbError.NoDriver(address.clone()))
     }
-    return Error(DbError.NoDriver(address.clone()))
 }

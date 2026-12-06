@@ -1,7 +1,5 @@
 // A `maxDepth` below 1 is a panic: there is no value of 0 that means "the default".
 
-use std.json
-
 void main() {
     var value = JsonValue.Array(List<JsonValue> { JsonValue.Integer(1) })
     print(value.toJson(JsonOptions { maxDepth = 1 }))

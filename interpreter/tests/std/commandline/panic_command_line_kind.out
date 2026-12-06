@@ -1,4 +1,4 @@
 panic: `option("verbose")` asks a name declared with `flag`: ask it with `flag("verbose")`
-  --> commandline/tests/panic_command_line_kind.sg:8:11
- 8 |     print(a.option("verbose") ?? "none")
+  --> commandline/panic_command_line_kind.sg:6:11
+ 6 |     print(a.option("verbose") ?? "none")
    |           ^^^^^^^^^^^^^^^^^^^

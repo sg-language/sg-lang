@@ -4,8 +4,6 @@
 // the time limits of the module, a token of the caller (choices 1776 to 1785), and a connection
 // the server closes itself (1793).
 
-use std.http
-
 async Result<void, IoError> parts(TcpStream stream) {
     var conn = HttpConnection(stream)
     while try await conn.receiveHeadAsync() {

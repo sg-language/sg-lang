@@ -10,8 +10,6 @@
 // character and SG, as Go, does not. Left out besides: a text that is not UTF-8, which is no
 // `string`, and `\p{Greek}`, a script of Unicode, which `\p` does not name yet (choice 1471).
 
-use std.regex
-
 // The bytes of a text written as Go quotes it: `"a\x00é"`.
 List<byte> unquote(read string line) {
     var out = List<byte>()

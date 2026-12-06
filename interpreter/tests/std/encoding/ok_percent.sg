@@ -1,8 +1,6 @@
 // Percent-encoding (choice 1867): what is not unreserved as `%` and two upper-case digits, and back,
 // strictly, as bytes that need not be UTF-8.
 
-use std.encoding
-
 void show(read string text) {
     match Percent.decode(text) {
         Ok(bytes) => print($"{text} -> {Hex.encode(read bytes)}")

@@ -3,8 +3,6 @@
 // requests come pipelined, in one send; after `/b` the server closes the connection itself
 // (choice 1793), its answer held for the request after it sent first.
 
-use std.http
-
 Result<void, IoError> serve(TcpListener listener) {
     var stream = try listener.accept()
     var conn = HttpConnection(stream)

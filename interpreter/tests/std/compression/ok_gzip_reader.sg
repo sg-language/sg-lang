@@ -4,8 +4,6 @@
 // file, bytes in memory and another `GzipReader`; its errors are those an `IoError` can say. The
 // folder is the first word of the command line.
 
-use std.compression
-
 // Written once for every reader and every writer.
 Result<long, IoError> copy(ref IReader source, ref IWriter target) {
     var buffer = byte[4096]

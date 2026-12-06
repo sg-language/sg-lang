@@ -219,7 +219,7 @@ public struct CommandLine {
     }
 
     // The arguments read as declared, or why they could not be, or the help or the version asked for.
-    public Result<Arguments, CommandLineError> parse(read this, read string[] args) {
+    public Result<CommandLineArguments, CommandLineError> parse(read this, read string[] args) {
         var values = List<List<string>>()
         for _ in 0..this.names.length() {
             values.add(List<string>())
@@ -315,13 +315,13 @@ public struct CommandLine {
             names.add(this.names[k].clone())
             kinds.add(this.kinds[k])
         }
-        return Ok(Arguments { names = names, kinds = kinds, values = values })
+        return Ok(CommandLineArguments { names = names, kinds = kinds, values = values })
     }
 
     // The arguments, or the program ends: the help or the version printed to the output with 0, an
     // error to the standard error with 2, as `gifcrop: missing <input>` and
     // `Try 'gifcrop --help'.`.
-    public Arguments parseOrExit(read this, read string[] args) {
+    public CommandLineArguments parseOrExit(read this, read string[] args) {
         match this.parse(args) {
             Ok(arguments) => return arguments
             Error(HelpAsked(text)) => {
@@ -401,7 +401,7 @@ public struct CommandLine {
 // The command line as it was read: `a.flag("verbose")`, `a.option("output")`, `a.options("include")`,
 // `a.positional("input")`, `a.rest()`. Asking a name that was not declared, or declared as
 // something else, is a panic: it is the program's mistake, not the user's.
-public struct Arguments {
+public struct CommandLineArguments {
     List<string> names
     List<ArgumentKind> kinds
     List<List<string>> values

@@ -6,8 +6,6 @@
 // again and again, which goes the usual way from the place it would. What it prints was checked
 // against Go's `regexp`.
 
-use std.regex
-
 void show(read string pattern, read string text) {
     var re = Regex.compile(read pattern) ?? panic("a pattern")
     var first = "none"

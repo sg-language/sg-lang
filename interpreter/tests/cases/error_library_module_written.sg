@@ -1,0 +1,6 @@
+// A type of the library is written alone, `Json`, or as `std.Json` beside a type of the program
+// with its name (choice 2965). The module its files are is not a name a program writes.
+
+void main() {
+    print(std.json.Json.parse("[1]") is Ok(_))
+}

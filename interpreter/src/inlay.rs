@@ -29,7 +29,7 @@ pub struct TypeHint {
 /// of its own: `List`, `Duration`.
 fn language_name(ty: &Ty) -> Option<&str> {
     Some(match ty {
-        Ty::Struct(full) | Ty::Enum(full) => full.strip_prefix("std.")?,
+        Ty::Struct(full) | Ty::Enum(full) => crate::source::without_std(full)?,
         Ty::List(_) => "List",
         Ty::Map(..) => "HashMap",
         Ty::Set(_) => "HashSet",

@@ -29,9 +29,7 @@ fuzz_target!(|data: &[u8]| {
         false => String::new(),
     };
     let program = format!(
-        "use std.compression
-
-void main() {{
+        "void main() {{
     var data = {bytes}
     match {format}.decompress(read data, 1 << 20) {{
         Ok(opened) => _ = opened.length()

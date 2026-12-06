@@ -1,0 +1,7 @@
+public struct HttpRequest {
+    public string path
+}
+
+public string route(read string path) {
+    return $"route {path}".toString()
+}

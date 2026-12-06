@@ -3,8 +3,6 @@
 // and a valid DEFLATE stream whose long codes meet the end of the reader's block in each way the
 // inflater may hold its bits there. The folder is the first word of the command line.
 
-use std.compression
-
 // Bits written low first, as DEFLATE packs them.
 struct BitWriter {
     List<byte> out

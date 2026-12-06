@@ -3,8 +3,6 @@
 // groups of a search take room for the threads alive, and the states of the DFAs are emptied by
 // the bytes they hold. And a repetition after `\Q...\E` repeats its last character, as in Go.
 
-use std.regex
-
 void show(read string pattern, read string text) {
     match Regex.compile(read pattern) {
         Ok(re) => print($"{pattern} on \"{text}\": {re.findAll(read text)}")

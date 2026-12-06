@@ -1,8 +1,6 @@
 // A request that is not answered before the next is read is a panic: the client would wait for
 // an answer that never comes.
 
-use std.http
-
 async Result<void, IoError> serve(TcpStream stream) {
     var conn = HttpConnection(stream)
     while try await conn.receiveHeadAsync() {

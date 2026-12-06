@@ -1,7 +1,5 @@
 // A part past the length an answer was begun with is a mistake of the program (choice 1865).
 
-use std.http
-
 async Result<void, IoError> serve(TcpStream stream) {
     var conn = HttpConnection(stream)
     while try await conn.receiveHeadAsync() {

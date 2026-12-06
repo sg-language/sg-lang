@@ -1,7 +1,5 @@
 // A limit below 0 is a panic: no data opens into fewer than 0 bytes (choice 1466).
 
-use std.compression
-
 void main(List<string> args) {
     nint limit = -1 + (nint)args.length() * 0
     var packed = Gzip.compress("abc".asBytes(), 6)

@@ -4,8 +4,6 @@
 // compares it with `expected.txt`, interpreted and compiled. The suite's folder is the first word
 // of the command line.
 
-use std.compression
-
 Result<void, IoError> main(List<string> args) {
     for folder in (List<string> { "go", "made", "others" }) {
         var path = Path.join(args[0], read folder)

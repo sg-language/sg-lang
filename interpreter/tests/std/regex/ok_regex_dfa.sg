@@ -5,8 +5,6 @@
 // for in any case; a `Regex` in a `static` searched by several tasks at once. What it prints was
 // checked against Go's `regexp`.
 
-use std.regex
-
 static Regex Word = Regex.of("""\b[a-z]+\b""")
 
 // 12,000 letters `a` and `b`, the same as Go makes them with the same numbers.

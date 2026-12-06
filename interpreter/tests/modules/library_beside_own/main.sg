@@ -1,0 +1,13 @@
+// A folder of the program may have the name of a module of the library (choice 2965): `http` is
+// the program's own module, named with `use`, and `HttpOptions` is still the library's, seen with
+// no line. A type the program's module gives under a name of the library comes first (1456).
+
+use http
+
+void main() {
+    print(route("/"))
+    var options = HttpOptions { }
+    print(options.maxHeadBytes > 0)
+    var request = HttpRequest { path = "/about" }
+    print(request.path)
+}

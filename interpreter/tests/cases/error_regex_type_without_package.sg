@@ -1,8 +1,0 @@
-// The type of an official package written where a type is (choice 2273): the hint names the
-// package `regex` that holds `Regex`.
-void count(read Regex pattern) {
-    print(pattern)
-}
-
-void main() {
-}

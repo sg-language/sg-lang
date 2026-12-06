@@ -18,9 +18,6 @@ use crate::waits::walk_block;
 
 type Res<T> = Result<T, Diag>;
 
-/// The full names of the functions of the language's own module start with it.
-const STD_PREFIX: &str = "std.";
-
 /// What every error says of a program built this way.
 const NOTE: &str = "a program built with `--freestanding` runs where there is no operating system: what needs one is done through the machine itself, with raw memory and `Memory.writeVolatile`, or through a C file beside the program";
 
@@ -216,7 +213,7 @@ pub(crate) fn hold(prog: &Program, declared: &[(Span, Ty)], rule: &Rule) -> Res<
     for (owner, methods) in prog.structs.iter().map(|decl| (&decl.name, &decl.methods)).chain(prog.enums.iter().map(|decl| (&decl.name, &decl.methods))) {
         bodies.extend(methods.iter().map(|method| (format!("{owner}.{}", method.name), method)));
     }
-    let mut scans: Vec<(String, Body, bool)> = bodies.iter().map(|(name, func)| (name.clone(), scan(&func.body, func.is_async, func.name_span, rule), name.starts_with(STD_PREFIX))).collect();
+    let mut scans: Vec<(String, Body, bool)> = bodies.iter().map(|(name, func)| (name.clone(), scan(&func.body, func.is_async, func.name_span, rule), crate::source::of_language(name).is_some())).collect();
     if rule.tests {
         scans.extend(prog.tests.iter().map(|test| (String::new(), scan(&test.body, false, test.name_span, rule), false)));
     }
@@ -285,5 +282,5 @@ fn inner(name: &str, need: &HashMap<String, Why>) -> String {
 
 /// A function of the language's own module as the program names it: `Instant.now`.
 fn shown(name: &str) -> &str {
-    name.strip_prefix(STD_PREFIX).unwrap_or(name)
+    crate::source::without_std(name).unwrap_or(name)
 }

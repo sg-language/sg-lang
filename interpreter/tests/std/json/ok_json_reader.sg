@@ -1,8 +1,6 @@
 // `JsonReader` (choice 1814): the tokens of JSON values one after another, a number as it is
 // written, a name given twice, and a text fed a few bytes at a time with `more`.
 
-use std.json
-
 string show(read JsonToken t) {
     match t {
         BeginArray => return "["

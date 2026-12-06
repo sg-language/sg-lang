@@ -21,9 +21,7 @@ fuzz_target!(|data: &[u8]| {
     let Ok(input) = std::str::from_utf8(data) else { return };
     let (pattern, text) = input.split_once('\n').unwrap_or((input, ""));
     let program = format!(
-        "use std.regex
-
-void main() {{
+        "void main() {{
     var pattern = {}
     var text = {}
     match Regex.compile(read pattern) {{

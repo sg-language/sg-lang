@@ -1,9 +1,8 @@
-use std.sql
 use sqlite
 
 Result<void, DbError> main(List<string> args) {
     var drivers = List<IDriver*> { new SqliteDriver() }
-    var db = try sql.open(read drivers, "sqlite::memory:")
+    var db = try Sql.open(read drivers, "sqlite::memory:")
     long count = long.parse(args[0]) ?? 1000000
     _ = try db.execute("create table t (id integer primary key, word text, n integer)")
     var start = Instant.now()

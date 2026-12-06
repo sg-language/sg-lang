@@ -1,0 +1,4 @@
+error: there is no variable named `json`
+  --> error_library_module_written.sg:5:11
+ 5 |     print(std.json.Json.parse("[1]") is Ok(_))
+   |           ^^^^^^^^

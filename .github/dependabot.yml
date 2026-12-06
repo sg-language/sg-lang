@@ -10,7 +10,7 @@
 # library is measured against, `tokio` and hyper for the servers, with `tokio-util` for the file server, a server of
 # hyper that the conformance of HTTP is compared with, and `clap` and `lexopt` for the command line; the Zig versions
 # use only Zig's library and PCRE2 of the system), the Rust side of the
-# differential test of `Regex` (`packages/regex/tests/regex-suite/differ/rust`, `regex`), the
+# differential test of `Regex` (`interpreter/tests/std/regex/regex-suite/differ/rust`, `regex`), the
 # interpreter, which has no dependencies today and is watched for the day it gets one, and the images the tests on
 # Linux, the fuzzing and the server lane run in (`docker`: each `Containerfile` names its image by tag and digest, and
 # Dependabot moves both, choice 2671).
@@ -91,7 +91,7 @@ updates:
       - /trials/std/unicode/rust
       - /trials/std/zip/rust
       - /trials/wc/rust
-      - /packages/regex/tests/regex-suite/differ/rust
+      - /interpreter/tests/std/regex/regex-suite/differ/rust
     schedule:
       interval: monthly
     # A pull request for each folder with something to update, at most five open at once.

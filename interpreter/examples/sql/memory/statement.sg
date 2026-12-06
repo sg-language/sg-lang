@@ -1,6 +1,5 @@
 // The four statements the driver knows, read from their text. A `?` takes the next value given with the
 // statement, in order.
-use std.sql
 
 struct Filter {
     string column

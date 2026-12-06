@@ -5,9 +5,6 @@
 // text is bytes that may not be UTF-8, searched with `isMatchBytes`, `findAllBytes` and
 // `capturesBytes` (choice 1840).
 
-use std.encoding
-use std.regex
-
 List<byte> decoded(read string digits) {
     return Hex.decode(read digits) ?? panic("not hex")
 }
@@ -20,7 +17,7 @@ void found(ref string out, bool matched) {
     }
 }
 
-void write(ref string out, read List<Match> all, Captures? caps) {
+void write(ref string out, read List<RegexMatch> all, RegexCaptures? caps) {
     bool first = true
     for m in read all {
         if !first {

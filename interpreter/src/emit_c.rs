@@ -4475,6 +4475,15 @@ impl<'a> Emitter<'a> {
         if known(&own) {
             return Some(own);
         }
+        // A `public` type of a module the file names with `use` comes before the language's, as
+        // the checker has it (choice 1456): `Duration` of `use shop` is the shop's.
+        let public = |full: &str| {
+            let alias = || self.aliases.get(full).map(|decl| decl.public).or_else(|| self.interfaces.get(full).map(|decl| decl.public));
+            self.structs.get(full).map(|decl| decl.public).or_else(|| self.enums.get(full).map(|decl| decl.public)).or_else(alias) == Some(true)
+        };
+        if let Some(used) = file.uses.iter().map(|(used, _)| format!("{used}.{name}")).find(|full| public(full)) {
+            return Some(used);
+        }
         // The built-in `TextError`, `NumberError`, `IoError` and `Cancelled` are seen from every
         // module with nothing written.
         if name == "TextError" || name == "NumberError" || name == "IoError" || name == "Cancelled" {
@@ -4487,11 +4496,8 @@ impl<'a> Emitter<'a> {
                 return Some(full);
             }
         }
-        let public = |full: &str| {
-            let alias = || self.aliases.get(full).map(|decl| decl.public).or_else(|| self.interfaces.get(full).map(|decl| decl.public));
-            self.structs.get(full).map(|decl| decl.public).or_else(|| self.enums.get(full).map(|decl| decl.public)).or_else(alias) == Some(true)
-        };
-        file.uses.iter().map(|(used, _)| format!("{used}.{name}")).find(|full| public(full))
+        // And those of the modules of the library, written alone or as `std.Json` (choice 2965).
+        crate::source::library_of_type(name.strip_prefix("std.").unwrap_or(name)).map(|module| format!("{module}.{}", short_name(name))).filter(|full| public(full))
     }
 
     /// A type as it is written in a signature or a field.
@@ -7041,7 +7047,7 @@ impl<'a> Emitter<'a> {
                 None => short_name(&func.name).to_string(),
             };
             let full = owner.map_or_else(|| func.name.clone(), |owner| format!("{owner}.{}", func.name));
-            self.func_bodies.push((name.clone(), if full.starts_with("std.") { format!("std:{shown}") } else { shown }, body.clone()));
+            self.func_bodies.push((name.clone(), if crate::source::of_language(&full).is_some() { format!("std:{shown}") } else { shown }, body.clone()));
         }
         // What the function was given by value and still owns at its end.
         if !ends_by_leaving(&func.body) {

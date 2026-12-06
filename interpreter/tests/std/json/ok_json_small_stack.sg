@@ -4,7 +4,6 @@
 // objects 1,000 deep, whole and broken far down: one level too deep, cut, followed by more text, a
 // wrong byte, a wrong closer, a name given twice with a number and with an object; and arrays
 // alone written with an indent, each line as far in as it is deep.
-use std.json
 
 string nested(nint depth, bool objects) {
     var text = string.withCapacity(depth * 40)

@@ -2,8 +2,6 @@
 // name of an entry of a zip archive shown in an error (`UnicodeCategory.hides`, as `Log` escapes
 // them). The folder is the first word of the command line.
 
-use std.compression
-
 Result<void, ZipError> main(List<string> args) {
     var key = "a\u{61c}b\u{e0041}c\u{206a}d\u{ad}e\u{180e}f\u{fff9}g\u{34f}h\u{3164}i\u{2066}j\u{85}k\u{2028}l\u{263a}\u{fe0f}"
     var text = $"{key}\u{1b}[2J".toString()
