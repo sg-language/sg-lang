@@ -44,9 +44,9 @@ without one has not been looked at since 27 November 2026.
   keeps two tasks safe.
 
 - **Two calls through a contract over memory** (the same measurement): a reader of the program over 100 MB
-  in memory copied into a writer of the program that adds the bytes up, 64 bytes at a time, takes 13.3 ms in
-  SG against 9.8 ms in Rust, beside the 10 ms both take to read the file: about 2 ns more for each round of
-  two calls through a table, 64 bytes copied and 64 added up. Not found yet: the sum kept in a local variable
+  in memory copied into a writer of the program that adds the bytes up, 64 bytes at a time, takes 23.8 ms in
+  SG against 21.5 ms in Rust, of which both take about 10 ms to read the file: about 1.5 ns more for each
+  round of two calls through a table, 64 bytes copied and 64 added up. Not found yet: the sum kept in a local variable
   changes nothing; what is left to look at is the `Result` with an `IoError` in it that comes back in memory
   where Rust's comes back in two registers, the three windows cut with their checks, and whether the C
   compiler sees through the table where Rust's does. **Why:** not known yet.

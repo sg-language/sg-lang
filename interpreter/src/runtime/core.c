@@ -2873,7 +2873,10 @@ static void sg_room(sg_string* out, int64_t count) {
 /* At most 64 bytes moved with no call: both ends are read before either is written, so the two
    places may lie over each other, as `memmove` allows. The copy of macOS's library takes twice the
    time for fewer than 64 bytes (16 bytes: 3.9 ns against 1.9 ns, M3 Max), and glibc's the same time.
-   A build that is not optimised calls the library, where each line here would be a call. */
+   A build that is not optimised calls the library, where each line here would be a call. `sg_put`
+   keeps the library's: with this in it the compiler no longer places it where it is called, and a
+   program that writes many short texts lost more there than a copy gains (10,000,000 numbers
+   written out: 0.134 s to 0.155 s). */
 static inline void sg_move_small(void* to_, const void* from_, size_t n) {
 #if defined(__OPTIMIZE__)
     uint8_t* to = to_;
@@ -2906,8 +2909,7 @@ static inline void sg_move(void* to, const void* from, size_t n) {
 static void sg_put(sg_string* out, const void* bytes, int64_t count) {
     if (count <= 0) return;
     sg_room(out, count);
-    if (count <= 64) sg_move_small(out->ptr + out->len, bytes, (size_t)count);
-    else memcpy(out->ptr + out->len, bytes, (size_t)count);
+    memcpy(out->ptr + out->len, bytes, (size_t)count);
     out->len += count;
 }
 /* `string.withCapacity(n)`: an empty text with room for `n` bytes; none is taken for 0. */

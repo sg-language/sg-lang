@@ -570,15 +570,15 @@ and `Box<dyn Write>`; Zig is `Io.Reader` and `Io.Writer`, whose interface holds 
 of its table of functions, so a small read there is a copy out of the interface's buffer and reaches the table
 only when it is empty, where SG and Rust call through the table for each 16 bytes, into the buffer of the
 stream behind it. That call is not what a small read costs: with one for each read and each write SG takes
-the time Zig takes. It took 0.083 s, 1.4 times Zig's, while each of those 16 bytes was copied by the library
-of C, whose copy on macOS takes twice the time for fewer than 64 bytes (3.9 ns against 1.9 ns for 16); the
-runtime now moves that few with no call, and a read or a write the block of a file holds all of is one such
-copy. A reader and a writer of the program that keep a block of their own over the two contracts gained
-nothing, held as themselves or behind the contracts. With 64 KB at a time the three
-are the disk's time. Over memory SG loses to Rust by 1.1 times, about 2 ns for each round of two calls through
-a table, 64 bytes copied and 64 added up. Why is not found yet: keeping the sum in a local variable, the first
-thing looked at, changes nothing ([slower than C](slower-than-c.md)). The reader that wraps another is fastest
-in SG.
+the time Zig takes. What a small read costs is its copy: the copy of C's library on macOS takes twice the time
+for fewer than 64 bytes that the same bytes take moved in place (3.9 ns against 1.9 ns for 16), so the runtime
+moves that few with no call, and a read the block of a file holds all of, or a write it has room for, is one
+such copy. A reader and a writer of the program that keep a block of their own over the two contracts gain
+nothing, held as themselves or behind the contracts. With 64 KB at a time the three are the disk's time. Over
+memory SG loses to Rust by 1.1 times (23.8 ms against 21.5 ms, the best of twenty), about 1.5 ns for each
+round of two calls through a table, 64 bytes copied and 64 added up. Why is not found yet: keeping the sum in
+a local variable, the first thing looked at, changes nothing ([slower than C](slower-than-c.md)). The reader
+that wraps another is fastest in SG.
 
 ## sql
 

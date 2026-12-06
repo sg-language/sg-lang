@@ -994,9 +994,9 @@ static int sg_read_bytes_more(sg_reader* r, uint8_t* to, int64_t len, int64_t* g
     return code;
 }
 /* Bytes into `to` (see `sg_read_bytes_more`): what the block of a file holds all of is one copy,
-   and no call when it is small. */
+   and no call when it is small. No bytes asked for take the long way, which touches no pointer. */
 static inline int sg_read_bytes(sg_reader* r, uint8_t* to, int64_t len, int64_t* got) {
-    if (len <= r->len - r->at && !r->sock) {
+    if (len > 0 && len <= r->len - r->at && !r->sock) {
         r->checked = r->done;
         sg_move(to, r->block + r->at, (size_t)len);
         r->at += len;
@@ -1494,9 +1494,10 @@ static int sg_writer_bytes_more(sg_writer* w, const uint8_t* bytes, int64_t len)
     return code;
 }
 /* The bytes as they are (see `sg_writer_bytes_more`): what the block of a file has room for, short
-   of the 64 KB at which it is written out, is one copy, and no call when it is small. */
+   of the 64 KB at which it is written out, is one copy, and no call when it is small. No bytes
+   given take the long way, which touches no pointer. */
 static inline int sg_writer_bytes(sg_writer* w, const uint8_t* bytes, int64_t len) {
-    if (!w->std && !sg_failed(w) && w->buf.len + len < 65536 && w->buf.len + len <= w->buf.cap) {
+    if (len > 0 && !w->std && !sg_failed(w) && w->buf.len + len < 65536 && w->buf.len + len <= w->buf.cap) {
         sg_move(w->buf.ptr + w->buf.len, bytes, (size_t)len);
         w->buf.len += len;
         return 0;
