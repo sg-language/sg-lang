@@ -1013,6 +1013,15 @@ pub(crate) fn set_length(file: &std::fs::File, length: u64) -> std::io::Result<(
     file.set_len(length)
 }
 
+/// The file of `Log.toFile(path)` (choice 3009): opened to be written at its end, as compiled
+/// code opens it, made if it is not there with only its owner to read and write it (0600, less
+/// what the mask of the process takes away); never the terminal that controls the program.
+pub(crate) fn open_log(path: &str) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    const O_NOCTTY: i32 = if cfg!(target_os = "linux") { 0o400 } else { 0x20000 };
+    std::fs::OpenOptions::new().append(true).create(true).mode(0o600).custom_flags(O_NOCTTY).open(crate::names::os_of(path))
+}
+
 /// `Directory.sync(path)`: the folder opened and put on the disk as a file is (`fsync`, and
 /// `F_FULLFSYNC` on macOS), so that a name made, renamed or removed in it stays. A path that is a
 /// file is `NotDirectory`, as compiled code's `O_DIRECTORY` gives it.

@@ -1002,6 +1002,13 @@ pub(crate) fn set_length(file: &std::fs::File, length: u64) -> std::io::Result<(
     }
 }
 
+/// The file of `Log.toFile(path)` (choice 3009): opened with only the right to append
+/// (`FILE_APPEND_DATA`), made if it is not there with the rights of its folder; others may read,
+/// rename and delete it meanwhile, as Rust shares every file it opens.
+pub(crate) fn open_log(path: &str) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new().append(true).create(true).open(crate::names::os_of(path)).map_err(|error| refine(path, error))
+}
+
 /// `Directory.sync(path)`: Windows keeps the names of a folder with the files themselves, so
 /// there is nothing to do but to tell a path that is not a folder.
 pub(crate) fn sync_folder(path: &str) -> std::io::Result<()> {

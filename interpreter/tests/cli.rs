@@ -77,33 +77,39 @@ trait Finished {
 
 impl Finished for Command {
     fn finished(&mut self) -> Output {
-        use std::io::Read;
-        let mut child = self.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-        let take = |pipe: Option<Box<dyn Read + Send>>| {
-            std::thread::spawn(move || {
-                let mut bytes = Vec::new();
-                if let Some(mut pipe) = pipe {
-                    let _ = pipe.read_to_end(&mut bytes);
-                }
-                bytes
-            })
-        };
-        let out = take(child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
-        let err = take(child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
-        let start = std::time::Instant::now();
-        let status = loop {
-            if let Some(status) = child.try_wait().unwrap() {
-                break status;
-            }
-            if start.elapsed() > PROGRAM_LIMIT {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("{:?} {:?} did not end within {} s", self.get_program(), self.get_args().collect::<Vec<_>>(), PROGRAM_LIMIT.as_secs());
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        };
-        Output { status, stdout: out.join().unwrap(), stderr: err.join().unwrap() }
+        let child = self.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        ended(child, &format!("{:?} {:?}", self.get_program(), self.get_args().collect::<Vec<_>>()))
     }
+}
+
+/// What a child started with its output and its standard error piped did, read as it runs; one
+/// that does not end within `PROGRAM_LIMIT` is killed, and the test fails saying so.
+fn ended(mut child: std::process::Child, label: &str) -> Output {
+    use std::io::Read;
+    let take = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut bytes);
+            }
+            bytes
+        })
+    };
+    let out = take(child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+    let err = take(child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+    let start = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if start.elapsed() > PROGRAM_LIMIT {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("{label} did not end within {} s", PROGRAM_LIMIT.as_secs());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    Output { status, stdout: out.join().unwrap(), stderr: err.join().unwrap() }
 }
 
 /// Whether there is a C compiler: the commands that compile are tried only then.
@@ -1911,6 +1917,63 @@ fn log_level_from_the_environment() {
             let (code, out, err) = ran(&command.output().unwrap());
             assert_eq!((code, out, log_lines(&err)), (0, format!("{level}\n"), lines.clone()), "{way:?} with SG_LOG={value:?}");
         }
+    }
+}
+
+/// A program that logs into the file its first word names, reads a line of its input, logs two
+/// lines more, then logs into the file of its second word, and with a third word into that one.
+#[cfg(unix)]
+const LOG_FAILS: &str = "Result<void, IoError> main(List<string> args) {\n    try Log.toFile(read args[0])\n    Log.info(\"one\")\n    var line = \"\"\n    _ = try Stdin.readLine(ref line)\n    Log.info(\"two\")\n    Log.info(\"three\")\n    try Log.toFile(read args[1])\n    Log.info(\"four\")\n    if args.length() > 2 {\n        try Log.toFile(read args[2])\n        Log.info(\"five\")\n    }\n    print(\"done\")\n    return Ok()\n}\n";
+
+/// A file of the log that stops taking lines (choice 3010): its lines go to the standard error, the
+/// first of a run told there in a line of `Log`'s own that names the file, and the program goes
+/// on; a file opened again takes them, and a run after that is told again. A pipe whose reader is
+/// gone gives its error, not the signal that would end the program; a full disk (`/dev/full`, on
+/// Linux) gives its own. The same interpreted and compiled.
+#[cfg(unix)]
+#[test]
+fn a_log_file_that_fails() {
+    use std::io::Write;
+    let dir = work("a_log_file_that_fails");
+    let fifo = dir.join("pipe");
+    let good = dir.join("good.log");
+    assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+    let told = |cause: &str, path: &Path| format!("WARN  the log cannot write to its file ({}: {cause}); its lines go to the standard error until it can", path.display());
+    let mut warnings = Vec::new();
+    for (mut command, way) in both_ways(&dir, &[("logfails", LOG_FAILS)]) {
+        let _ = std::fs::remove_file(&good);
+        // The reader of the pipe is a shell of its own, which reads the first line and ends: an
+        // end opened here would be copied into a child another test starts with `fork` while it
+        // was open, and the pipe would have a reader after this one let it go.
+        let reader = Command::new("sh").arg("-c").arg("IFS= read -r line < \"$0\" && printf '%s\\n' \"$line\"").arg(&fifo).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let mut child = command.arg(&fifo).arg(&good).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let read = ended(reader, &format!("{way}: the reader of the pipe"));
+        assert!(read.status.success(), "{way}: {}", text(&read.stderr));
+        assert_eq!(log_lines(&text(&read.stdout)), ["INFO  one"], "{way}");
+        // Nobody reads the pipe any more: the next lines find no reader.
+        child.stdin.take().unwrap().write_all(b"go\n").unwrap();
+        let (code, out, err) = ran(&ended(child, &way));
+        assert_eq!((code, out.as_str()), (0, "done\n"), "{way}: {err}");
+        let lines = log_lines(&err);
+        assert_eq!(lines.len(), 3, "{way}: {err}");
+        let cause = lines[0].strip_prefix(&format!("WARN  the log cannot write to its file ({}: ", fifo.display())).and_then(|rest| rest.split_once(')')).map(|(cause, _)| cause.to_string());
+        let cause = cause.unwrap_or_else(|| panic!("{way}: {err}"));
+        assert_eq!(lines, [told(&cause, &fifo), "INFO  two".into(), "INFO  three".into()], "{way}");
+        assert_eq!(log_lines(&std::fs::read_to_string(&good).unwrap()), ["INFO  four"], "{way}");
+        warnings.push(lines[0].clone());
+    }
+    assert!(warnings.windows(2).all(|pair| pair[0] == pair[1]), "{warnings:?}");
+
+    #[cfg(target_os = "linux")]
+    for (mut command, way) in both_ways(&dir, &[("logfails", LOG_FAILS)]) {
+        let _ = std::fs::remove_file(&good);
+        let full = Path::new("/dev/full");
+        let (code, out, err) = ran(&command.arg(full).arg(&good).arg(full).stdin(Stdio::null()).finished());
+        assert_eq!((code, out.as_str()), (0, "done\n"), "{way}: {err}");
+        let lines = log_lines(&err);
+        let expected = [told("no space left", full), "INFO  one".into(), "INFO  two".into(), "INFO  three".into(), told("no space left", full), "INFO  five".into()];
+        assert_eq!(lines, expected, "{way}");
+        assert_eq!(log_lines(&std::fs::read_to_string(&good).unwrap()), ["INFO  four"], "{way}");
     }
 }
 

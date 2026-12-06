@@ -1281,6 +1281,9 @@ struct Shared<'e> {
     world: RefCell<World<'e>>,
     input: RefCell<crate::input::Input>,
     test_err: RefCell<String>,
+    /// The file the lines of `Log` go to, once `Log.toFile` opened one (choice 3009); the
+    /// standard error while there is none.
+    log_file: RefCell<Option<LogFile>>,
     sched: Sched,
     /// The functions of C the program calls (see `ffi`).
     ffi: crate::ffi::Library,
@@ -1291,6 +1294,14 @@ struct Shared<'e> {
     sources: &'e crate::source::Sources,
     /// The values of SG an `export` function gave C to keep (`T*`), by the address C holds.
     handles: RefCell<HashMap<usize, Handle>>,
+}
+
+/// The file of `Log` (choice 3009), opened to be written at its end, and its path, which the
+/// error of a line it did not take names (3010). Each line is one write with nothing kept
+/// back, so nothing is lost when the run ends without closing it.
+struct LogFile {
+    file: std::fs::File,
+    path: Rc<String>,
 }
 
 /// A value of SG that C holds: an `export` function gave it as a `T*`, and C gives it back,
@@ -3762,7 +3773,7 @@ impl Frame {
 fn shared<'a>(out: &'a mut dyn Write, mut world: World<'a>, ffi: crate::ffi::Library, sources: &'a crate::source::Sources) -> Shared<'a> {
     let source = std::mem::replace(&mut world.input, Box::new(std::io::empty()));
     let input = crate::input::Input::new(source, world.input_waits);
-    Shared { out: RefCell::new(out), world: RefCell::new(world), input: RefCell::new(input), test_err: RefCell::new(String::new()), sched: Sched::new(), ffi, children: RefCell::new(HashMap::new()), sources, handles: RefCell::new(HashMap::new()) }
+    Shared { out: RefCell::new(out), world: RefCell::new(world), input: RefCell::new(input), test_err: RefCell::new(String::new()), log_file: RefCell::new(None), sched: Sched::new(), ffi, children: RefCell::new(HashMap::new()), sources, handles: RefCell::new(HashMap::new()) }
 }
 
 pub fn run_program<'a>(prog: &'a Program, sources: &'a crate::source::Sources, out: &'a mut dyn Write, world: World<'a>) -> Result<(), Stop> {
@@ -3868,6 +3879,8 @@ fn run_each_test<'a>(interp: &mut Interp<'a, '_>, prog: &'a Program, sources: &c
         // statics not used yet, as each compiled test runs in a process of its own.
         interp.consts.drop_statics();
         interp.io.test_err.borrow_mut().clear();
+        // The lines of `Log` go to the standard error again, as in a process of its own.
+        *interp.io.log_file.borrow_mut() = None;
         interp.io.sched.lock().panicked = false;
         open_streams();
         let first = LIVE.with(|live| live.borrow().next);
@@ -9947,6 +9960,43 @@ impl<'a, 'e> Interp<'a, 'e> {
         Ok(failed_at(result, &paths))
     }
 
+    /// `System.logWrite(line, at, end, colour, standardError)`: a line of `Log`, its end of line
+    /// in it, into the file of the log when there is one (choice 3009), as one write; else, or
+    /// with `standardError`, to the standard error as `printError` writes, the level
+    /// `line[at..end]` coloured when `colour` is not empty. A line the file does not take is
+    /// written nowhere, and the error names the file (3010): `Log` tells it and writes the line
+    /// to the standard error.
+    fn log_write(&mut self, values: &[Value]) -> Res<Value> {
+        let (Value::Str(line), Value::Int(_, at), Value::Int(_, end), Value::Str(colour), Value::Bool(standard_error)) = (&values[0], &values[1], &values[2], &values[3], &values[4]) else {
+            unreachable!("the checker makes the arguments a text, two numbers, a text and a `bool`")
+        };
+        if !standard_error {
+            if let Some(log) = self.io.log_file.borrow_mut().as_mut() {
+                return Ok(match log.file.write_all(line.as_bytes()) {
+                    Ok(()) => ok(Value::Void),
+                    Err(error) => failed(io_named(io_cause(Some(&error), error.raw_os_error()), std::slice::from_ref(&log.path))),
+                });
+            }
+        }
+        let (at, end) = (usize::try_from(*at).unwrap_or(0), usize::try_from(*end).unwrap_or(0));
+        let shown = match (colour.is_empty(), line.get(..at), line.get(at..end), line.get(end..)) {
+            (false, Some(head), Some(level), Some(rest)) => format!("{head}{colour}{level}\u{1b}[0m{rest}"),
+            _ => line.to_string(),
+        };
+        if self.in_test {
+            self.io.test_err.borrow_mut().push_str(&shown);
+            return Ok(ok(Value::Void));
+        }
+        // What was printed comes first, and a standard error whose reader is gone ends the
+        // program, as with `printError`.
+        self.flush_out()?;
+        let written = self.io.world.borrow_mut().err.write_all(shown.as_bytes());
+        match written {
+            Err(error) if cfg!(unix) && error.kind() == std::io::ErrorKind::BrokenPipe => Err(output_failed(error)),
+            _ => Ok(ok(Value::Void)),
+        }
+    }
+
     /// `system` with the arguments worked out, before the paths are named in its error.
     fn system_values(&mut self, call: SystemCall, values: Vec<Value>, args: &'a [Expr]) -> Res<Value> {
         let text = |at: usize| match &values[at] {
@@ -9972,6 +10022,13 @@ impl<'a, 'e> Interp<'a, 'e> {
         }
         if call == SystemCall::ColourTerminal {
             return Ok(Value::Bool(self.io.world.borrow().err_colour));
+        }
+        if call == SystemCall::LogToStandardError {
+            *self.io.log_file.borrow_mut() = None;
+            return Ok(Value::Void);
+        }
+        if call == SystemCall::LogWrite {
+            return self.log_write(&values);
         }
         if call == SystemCall::CharCategory {
             let Value::Char(c) = values[0] else { unreachable!("the checker makes it a `char`") };
@@ -10213,6 +10270,12 @@ impl<'a, 'e> Interp<'a, 'e> {
             SystemCall::RemoveDirectory => done(std::fs::remove_dir(os(0)).map(|()| Value::Void)),
             SystemCall::RemoveAll => done(remove_all(&text(0)).map(|()| Value::Void)),
             SystemCall::SyncDirectory => done(crate::sys::sync_folder(&text(0)).map(|()| Value::Void)),
+            // The file before is closed once the new one is open: a path that does not open
+            // leaves the lines where they went (choice 3009).
+            SystemCall::LogToFile => done(crate::sys::open_log(&text(0)).map(|file| {
+                *self.io.log_file.borrow_mut() = Some(LogFile { file, path: Rc::new(text(0)) });
+                Value::Void
+            })),
             SystemCall::List => {
                 let mut found = Vec::new();
                 let listed = std::fs::read_dir(os(0)).and_then(|entries| {
@@ -10316,6 +10379,8 @@ impl<'a, 'e> Interp<'a, 'e> {
             | SystemCall::RootClose
             | SystemCall::OpenTemp
             | SystemCall::ColourTerminal
+            | SystemCall::LogToStandardError
+            | SystemCall::LogWrite
             | SystemCall::StackLow
             | SystemCall::CharCategory
             | SystemCall::NameBytes

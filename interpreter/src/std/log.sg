@@ -1,6 +1,7 @@
 // Lines of a log, written to the standard error: `Log.info($"listening on {port}")` writes
 // `2026-11-19T20:15:03.123Z INFO  listening on 8080`, the time in UTC to the millisecond. Written
-// in SG and brought along by the language (choices 1412, 1416, 1417, 1447-1455).
+// in SG and brought along by the language (choices 1412, 1416, 1417, 1447-1455). `Log.toFile(path)`
+// writes them to the end of a file instead (3009-3011).
 //
 // The compiler writes `Log.debug(text)` as `if Log.isOn(LogLevel.Debug) { Log.debug(text) }`, so
 // the text of a level that is off is never built: a call inside it does not run either (1447).
@@ -26,6 +27,9 @@ static atomic int LogFrom = atomic logStartLevel()
 // The level is coloured: the standard error is a terminal, and neither `NO_COLOR` nor
 // `TERM=dumb` asks for no colour (1455).
 static bool LogColour = logColourOn()
+// A line did not go into the file of the log, and none has since: the first such line was told,
+// and the lines go to the standard error until the file takes one again (choice 3010).
+static atomic bool LogFailing = atomic false
 
 public struct Log {
     public void trace(read string message) {
@@ -63,16 +67,45 @@ public struct Log {
     public bool isOn(LogLevel level) {
         return level != LogLevel.Off && (int)(byte)level >= LogFrom.load(MemoryOrder.Relaxed)
     }
+
+    // From now on, lines are written to the end of the file at `path`, made if it is not there
+    // with only its owner to read and write it, in place of the standard error (choice 3009).
+    // Each line is one write that nothing keeps back, so the file needs no closing, and lines that
+    // several programs append to it do not mix. Called again, it opens the file again: a log moved
+    // away (logrotate's `create`) is started anew so, on a signal the program listens for. A path
+    // that does not open gives its error, and the lines go where they went.
+    public Result<void, IoError> toFile(read string path) {
+        try System.logToFile(path)
+        LogFailing.store(false, MemoryOrder.Relaxed)
+        return Ok()
+    }
+
+    // The same, for an async function: the file is opened on a thread of input and output while
+    // the task waits (choices 1871, 3012), as a server that listens for its signal opens it again.
+    public async Result<void, IoError> toFileAsync(read string path, read CancellationToken token = CancellationToken.None) {
+        try await System.logToFileAsync(path, read token)
+        LogFailing.store(false, MemoryOrder.Relaxed)
+        return Ok()
+    }
+
+    // From now on, lines are written to the standard error again; the file is closed.
+    public void toStandardError() {
+        System.logToStandardError()
+        LogFailing.store(false, MemoryOrder.Relaxed)
+    }
 }
 
 void logWrite(LogLevel level, read string message) {
     if Log.isOn(level) {
-        logLine(level, message)
+        logLine(level, message, false)
     }
 }
 
-// The line is made whole, then written at once, so that lines of tasks never mix.
-void logLine(LogLevel level, read string message) {
+// The line is made whole, then written at once, so that lines of tasks never mix: where the lines
+// go, or with `standardError` to the standard error. A line the file of the log does not take goes
+// to the standard error, and the first of a run of them is told there first (choice 3010): the
+// program goes on, as a server whose disk is full should.
+void logLine(LogLevel level, read string message, bool standardError) {
     var line = string.withCapacity(message.length() + 48)
     var now = DateTime.now()
     long seconds = floorDivide(now.ns, 1000000000)
@@ -102,17 +135,30 @@ void logLine(LogLevel level, read string message) {
         }
         Off => return
     }
-    if LogColour {
-        line.write(colour)
-        line.write(name.trimEnd())
-        line.write("\u{1b}[0m")
-        line.write(name[name.trimEnd().length()..])
-    } else {
-        line.write(name)
+    // The level is coloured only where it goes to the standard error, so the runtime puts the
+    // colour around `line[at..end]` there and nowhere else (1455).
+    if !LogColour {
+        colour = ""
     }
+    nint at = line.length()
+    nint end = at + name.trimEnd().length()
+    line.write(name)
     line.write(' ')
     logEscaped(ref line, message)
-    printError(line)
+    line.write('\n')
+    match System.logWrite(read line, at, end, read colour, standardError) {
+        Ok => {
+            if !standardError && LogFailing.load(MemoryOrder.Relaxed) {
+                LogFailing.store(false, MemoryOrder.Relaxed)
+            }
+        }
+        Error(error) => {
+            if !LogFailing.exchange(true, MemoryOrder.Relaxed) {
+                logLine(LogLevel.Warn, read $"the log cannot write to its file ({error}); its lines go to the standard error until it can".toString(), true)
+            }
+            _ = System.logWrite(read line, at, end, read colour, true)
+        }
+    }
 }
 
 // The text with a backslash and every character that is not seen or that drives a terminal
@@ -183,7 +229,7 @@ int logStartLevel() {
     quoted.write('"')
     quoted.write(given)
     quoted.write('"')
-    logLine(LogLevel.Warn, read $"SG_LOG is {quoted}, which is not a level (trace, debug, info, warn, error, off); Info is used".toString())
+    logLine(LogLevel.Warn, read $"SG_LOG is {quoted}, which is not a level (trace, debug, info, warn, error, off); Info is used".toString(), false)
     return (int)(byte)LogLevel.Info
 }
 

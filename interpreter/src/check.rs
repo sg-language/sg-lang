@@ -21434,6 +21434,7 @@ impl<'a> Checker<'a> {
                 "rootMake" => (SystemCall::RootMake, vec![Ty::Int(IntTy::Long), text()], io(Ty::Void)),
                 "rootRemove" => (SystemCall::RootRemove, vec![Ty::Int(IntTy::Long), text(), Ty::Bool], io(Ty::Void)),
                 "openTemp" => (SystemCall::OpenTemp, vec![text()], io(Ty::Writer)),
+                "logToFile" => (SystemCall::LogToFile, vec![text()], io(Ty::Void)),
                 _ => return None,
             })
         };
@@ -21459,6 +21460,8 @@ impl<'a> Checker<'a> {
             "unmap" => (SystemCall::Unmap, vec![Ty::Raw(Box::new(Ty::Int(IntTy::Byte))), Ty::Int(IntTy::Long)], Ty::Void),
             "variable" => (SystemCall::Variable, vec![text(), Ty::Ref(Box::new(Ty::List(Box::new(Ty::Int(IntTy::Byte)))))], Ty::Bool),
             "colourTerminal" => (SystemCall::ColourTerminal, Vec::new(), Ty::Bool),
+            "logToStandardError" => (SystemCall::LogToStandardError, Vec::new(), Ty::Void),
+            "logWrite" => (SystemCall::LogWrite, vec![text(), Ty::Int(IntTy::Nint), Ty::Int(IntTy::Nint), text(), Ty::Bool], io(Ty::Void)),
             "stackLow" => (SystemCall::StackLow, Vec::new(), Ty::Bool),
             "charCategory" => (SystemCall::CharCategory, vec![Ty::Char], Ty::Int(IntTy::Int)),
             "nameBytes" => (SystemCall::NameBytes, vec![text(), Ty::Ref(Box::new(Ty::List(Box::new(Ty::Int(IntTy::Byte)))))], Ty::Void),

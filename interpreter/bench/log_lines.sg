@@ -1,0 +1,15 @@
+// A million lines of `Log` that are on, each made whole and written at once: to the standard
+// error, or, with a path given, to the end of that file (`Log.toFile`, choice 3009). Each line is
+// one write of the system either way, with the time, the level and the message escaped.
+Result<void, IoError> main(List<string> args) {
+    if args.length() > 0 {
+        try Log.toFile(read args[0])
+    }
+    long sum = 0
+    for i in 0..1000000 {
+        Log.info($"step {i}, sum {sum}")
+        sum = sum.wrappingAdd(i ^ (sum >> 3))
+    }
+    print(sum)
+    return Ok()
+}

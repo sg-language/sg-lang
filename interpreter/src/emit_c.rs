@@ -7296,6 +7296,9 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(bodies, "    case {n}: goto sg_r{n};");
             }
             bodies.push_str("    }\n");
+        } else if unwound.is_none() {
+            // An async function with no `await` and nothing to drop may never read its frame.
+            bodies.push_str("    (void)sg_f;\n");
         }
         bodies.push_str(&hoisted.text);
         bodies.push_str("}\n");
@@ -11476,6 +11479,27 @@ impl<'a> Emitter<'a> {
             SystemCall::ColourTerminal => {
                 self.made.insert("io".to_string());
                 ("sg_system_colour", Vec::new(), "return sg_sys_colour();".to_string())
+            }
+            // Where the lines of `Log` go (choices 3009 and 3010).
+            SystemCall::LogToFile => {
+                self.made.insert("io".to_string());
+                ("sg_system_log_to_file", vec![text()], plain("sg_log_open(a0)"))
+            }
+            SystemCall::LogToStandardError => {
+                self.made.insert("io".to_string());
+                ("sg_system_log_to_standard_error", Vec::new(), "sg_log_to(-1, NULL, 0);".to_string())
+            }
+            SystemCall::LogWrite => {
+                self.made.insert("io".to_string());
+                (
+                    "sg_system_log_write",
+                    vec![text(), Ty::Int(IntTy::Nint), Ty::Int(IntTy::Nint), text(), Ty::Bool],
+                    format!(
+                        "uint8_t* path = NULL; int64_t n = 0; int code = sg_log_write(a0, a1, a2, a3, a4, &path, &n); \
+                         if (code) {{ {gives} failed = ({gives}){{ .tag = 1, .u.v1 = {{ sg_io_at(sg_io_error(code), (sg_str){{ path, n }}) }} }}; \
+                         free(path); return failed; }} return ({gives}){{ .tag = 0 }};"
+                    ),
+                )
             }
             SystemCall::CharCategory => {
                 self.made.insert("unicode".to_string());
