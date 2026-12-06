@@ -1,8 +1,7 @@
-// The package `commandline` fuzzed compiled (choice 2679): the input, as a text, is a command line, a
+// The module `std.commandline` fuzzed compiled (choice 2679): the input, as a text, is a command line, a
 // word a line, read by a declaration that has a flag, an option, a word in its place, the words left
 // and `--version`; it ends with the arguments or a `CommandLineError`, never a panic, and the
 // arguments read are looked at as a program would.
-use commandline
 
 extern {
     void sgFuzzInput(raw byte target)

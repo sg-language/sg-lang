@@ -10,7 +10,7 @@ sidebar_position: 12
 `UnixListener` and `UnixStream` are the same at a path of the machine, for a server that nothing reaches over
 the network. `UdpSocket` sends and receives datagrams, each a message of its own, and `SocketAddress` is where a
 socket is. The four types of a connection are built into the language; `UdpSocket`, `Received` and
-`SocketAddress` are written in SG in the module `std`.
+`SocketAddress` are written in SG in `std.net`, inside the module `std`.
 
 A socket has no `close`: it is closed where it ends, as a file is. Each call gives a `Result` with an `IoError`;
 those of the network are `ConnectionRefused`, `ConnectionReset`, `AddressInUse`, `AddressNotAvailable`,
@@ -238,7 +238,7 @@ who sent it. Every method goes through `read`, so a `shared` socket serves sever
 is connected, a `send` or a `receive` may say `ConnectionRefused` when nobody listens at the other end. A buffer
 as long as the longest message the program takes keeps `MessageTooLong` away; a buffer with no room at all takes
 only a datagram of no bytes. Broadcast, the time to live, the sizes of the buffers, a shared port and multicast are
-in the official package [`netoptions`](./packages/netoptions.md).
+in [`UdpOptions` and `Multicast`](./netoptions.md).
 
 ## `SocketAddress`
 

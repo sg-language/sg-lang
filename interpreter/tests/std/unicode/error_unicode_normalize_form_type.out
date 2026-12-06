@@ -1,0 +1,4 @@
+error: expected `NormalizationForm`, found `string`
+  --> unicode/error_unicode_normalize_form_type.sg:4:37
+ 4 |     print(Unicode.isNormalized("x", "NFC"))
+   |                                     ^^^^^

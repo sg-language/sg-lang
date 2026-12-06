@@ -1062,7 +1062,7 @@ impl fmt::Display for Ty {
             Ty::Null => f.write_str("null"),
             // The types of the language's own module are named without it, as they are written.
             Ty::Struct(name) | Ty::Enum(name) | Ty::Distinct(name, _) => {
-                let name = name.strip_prefix("std.").unwrap_or(name);
+                let name = crate::source::without_std(name).unwrap_or(name);
                 match name.contains(OPEN) && !NAMING.with(std::cell::Cell::get) {
                     true => f.write_str(&name.replace(OPEN, "")),
                     false => f.write_str(name),

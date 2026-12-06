@@ -150,10 +150,6 @@ for (const id of ['library', 'benchmarks', 'about']) {
   const folder = join(docs, id);
   if (existsSync(folder)) for (const src of ordered(folder)) sectionPages[id].push(addDoc(src, id));
 }
-// The official packages (choice 2266): a group of their own in the library, each taken by a `require`.
-if (existsSync(join(docs, 'library/packages'))) {
-  sectionPages.library.push({ group: 'Official packages', pages: ordered(join(docs, 'library/packages')).map((src) => addDoc(src, 'library')) });
-}
 const statusPage = addDoc(join(docs, 'status.md'), null);
 
 // ---------------------------------------------------------------------------------------------------------
@@ -215,7 +211,7 @@ for (const page of wordPages) {
 
 // The types of the library: every heading of a library page that names a type, as ## `List<T>`.
 for (const page of sectionPages.library.flatMap((entry) => (entry.group ? entry.pages : [entry]))) {
-  if (page.url === 'library/index.html' || page.url === 'library/packages/index.html') {
+  if (page.url === 'library/index.html') {
     continue;
   }
   names.push({ name: page.title, kind: 'module', summary: page.description, url: page.url });
@@ -926,8 +922,10 @@ nothing installs the manual pages. What it prints for <code>read</code>: <a href
   const dir = join(plain, '..', '..', 'interpreter', 'src', 'help');
   const stdDir = join(plain, '..', '..', 'interpreter', 'src', 'std');
   const declared = new Set();
-  for (const file of readdirSync(stdDir).filter((f) => f.endsWith('.sg'))) {
-    for (const found of readFileSync(join(stdDir, file), 'utf8').matchAll(/^public (?:struct|enum|union) ([A-Za-z0-9]+)/gm)) declared.add(found[1]);
+  // The files at the top of `std` and those of the modules inside it (`files/path.sg`).
+  const stdFiles = readdirSync(stdDir, { recursive: true }).filter((f) => f.endsWith('.sg'));
+  for (const file of stdFiles) {
+    for (const found of readFileSync(join(stdDir, file), 'utf8').matchAll(/^public (?:struct|enum|union|interface) ([A-Za-z0-9]+)/gm)) declared.add(found[1]);
   }
   const NUMBERS = new Set(['T', 'byte', 'sbyte', 'short', 'ushort', 'int', 'uint', 'long', 'ulong', 'nint', 'nuint', 'float', 'double']);
   // A type as the checker names it to the server: a number is `number`, `List<T>` is `List`.

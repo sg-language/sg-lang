@@ -1,2 +1,0 @@
-require json sg-lang.org/json 0.1.0
-local json ../../../packages/json

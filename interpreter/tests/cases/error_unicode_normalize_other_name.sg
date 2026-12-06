@@ -1,5 +1,5 @@
 // Rust's `nfc()` and Go's `norm.NFC` are `Unicode.normalize(text, NormalizationForm.C)` of the
-// official package `unicode` (choice 2293).
+// library (choices 2293 and 2964).
 
 void main() {
     print("x".nfkc())

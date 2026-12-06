@@ -1,0 +1,3 @@
+public struct Duration : IFormattable {
+    public int days
+}

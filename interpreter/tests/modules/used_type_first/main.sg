@@ -1,0 +1,16 @@
+// A `public` type of a module named with `use` comes before a type of the language's own module
+// with its name (choice 1456), in the interpreter and in compiled code: `Duration` is the shop's
+// here, and `std.Duration` is still the language's.
+
+use shop
+
+void show(read Duration d) {
+    print(d.days)
+}
+
+void main() {
+    Duration d = Duration { days = 3 }
+    show(read d)
+    print(d)
+    print(std.Duration.fromMilliseconds(2000))
+}

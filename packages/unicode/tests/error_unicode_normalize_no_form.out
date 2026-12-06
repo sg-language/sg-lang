@@ -1,4 +1,0 @@
-error: `normalize` takes 2 arguments, 1 given
-  --> unicode/tests/error_unicode_normalize_no_form.sg:6:11
- 6 |     print(Unicode.normalize("x"))
-   |           ^^^^^^^^^^^^^^^^^^^^^^

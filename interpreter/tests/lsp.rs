@@ -2202,7 +2202,7 @@ fn goes_into_the_language_own_module() {
     // A hover writes nothing.
     assert!(client.shown(&uri, text, "join", 0).is_some());
     assert!(!cache.join("std").exists(), "a hover wrote the files");
-    let source = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("std").join("path.sg")).unwrap();
+    let source = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("std").join("files").join("path.sg")).unwrap();
     let (line, column) = {
         let at = source.find("public string join(").unwrap() + "public string ".len();
         (source[..at].matches('\n').count() as u64, (at - source[..at].rfind('\n').map_or(0, |end| end + 1)) as u64)
@@ -2212,7 +2212,9 @@ fn goes_into_the_language_own_module() {
     let path = sg::lsp::uri_to_path(&found.0).unwrap();
     assert_eq!((found.1, found.2, found.3), (line, column, column + 4));
     assert_eq!(path.file_name().and_then(|name| name.to_str()), Some("path.sg"));
-    let folder_of_std = path.parent().unwrap().to_path_buf();
+    // `Path` is of the module `std.files`, in the folder of its name (choice 2975).
+    assert_eq!(path.parent().and_then(|folder| folder.file_name()).and_then(|name| name.to_str()), Some("files"));
+    let folder_of_std = path.parent().unwrap().parent().unwrap().to_path_buf();
     // On Windows the cache is named verbatim, `\\?\D:\...`, and the editor gets it without that.
     assert_eq!(folder_of_std.parent(), Some(sg::lsp::without_verbatim(&cache).join("std").as_path()));
     assert!(folder_of_std.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with("sha256-") && name.len() == 7 + 64));
@@ -2223,7 +2225,8 @@ fn goes_into_the_language_own_module() {
     assert_eq!(client.goes("textDocument/definition", &uri, text, "Path", 0).map(|found| (found.0, found.1)), Some((found.0.clone(), struct_line)));
     // Every file of the module is there, and a second going-to writes nothing again.
     let names: std::collections::HashSet<String> = std::fs::read_dir(&folder_of_std).unwrap().flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).collect();
-    assert!(["time.sg", "files.sg", "path.sg", "process.sg", "log.sg"].iter().all(|name| names.contains(*name)), "{names:?}");
+    assert!(["time.sg", "log.sg", "files", "os", "json"].iter().all(|name| names.contains(*name)), "{names:?}");
+    assert!(folder_of_std.join("files").join("files.sg").is_file() && folder_of_std.join("os").join("process.sg").is_file());
     assert_eq!(std::fs::read_dir(cache.join("std")).unwrap().count(), 1);
     assert_eq!(client.goes("textDocument/definition", &uri, text, "join", 0).map(|found| found.0), Some(found.0.clone()));
     // Opened in the editor, the file of the module shows nothing, and is answered about.
@@ -2245,19 +2248,28 @@ fn goes_into_the_language_own_module() {
 }
 
 /// The sources of the language's own module, opened from the repository of SG, are checked as
-/// the module (choice 2512): what only the module may call (`System`, `Clock`, `Entropy`) and
-/// what its files keep to it are allowed, a name is gone to in the file beside that declares it,
-/// and a mistake written there is shown there. A folder named `std` that does not hold the
-/// module is read as any other.
+/// the module (choice 2512), the files of the modules inside it as those modules (`std.os`,
+/// choice 2964): what only `std` may call (`System`, `Clock`, `Entropy`) and what its files keep
+/// to it are allowed, a name is gone to in the file beside that declares it, and a mistake
+/// written there is shown there. A folder named `std` that does not hold the module is read as
+/// any other.
 #[test]
 fn checks_the_sources_of_the_language_own_module_as_the_module() {
     let std_sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("std");
     let uri_of = |name: &str| sg::lsp::path_to_uri(&std_sources.join(name));
     let text_of = |name: &str| std::fs::read_to_string(std_sources.join(name)).unwrap();
     let mut client = Client::start();
-    let mut names: Vec<String> = std::fs::read_dir(&std_sources).unwrap().flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).filter(|name| name.ends_with(".sg")).collect();
+    let mut names: Vec<String> = Vec::new();
+    for entry in std::fs::read_dir(&std_sources).unwrap().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        match entry.path().is_dir() {
+            true => names.extend(std::fs::read_dir(entry.path()).unwrap().flatten().map(|inner| format!("{name}/{}", inner.file_name().to_string_lossy())).filter(|inner| inner.ends_with(".sg"))),
+            false if name.ends_with(".sg") => names.push(name),
+            false => {}
+        }
+    }
     names.sort();
-    assert!(names.len() >= 14, "{names:?}");
+    assert!(names.len() >= 25 && names.iter().any(|name| name == "os/signals.sg"), "{names:?}");
     for name in &names {
         client.open(&uri_of(name), &text_of(name));
         let found = client.diagnostics(&uri_of(name));
@@ -2267,9 +2279,9 @@ fn checks_the_sources_of_the_language_own_module_as_the_module() {
     let declared = time.find("long floorDivide(").unwrap() + "long ".len();
     let found = client.goes("textDocument/definition", &uri_of("log.sg"), &log, "floorDivide", 0).expect("the function in time.sg");
     assert_eq!((found.0, found.1), (uri_of("time.sg"), time[..declared].matches('\n').count() as u64));
-    let signals = text_of("signals.sg");
+    let signals = text_of("os/signals.sg");
     let broken = format!("{signals}\nvoid broken() {{\n    int count = \"many\"\n}}\n");
-    let found = client.diagnostics_after(&uri_of("signals.sg"), &broken);
+    let found = client.diagnostics_after(&uri_of("os/signals.sg"), &broken);
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].get("range").get("start").get("line").as_u64(), Some(signals.matches('\n').count() as u64 + 2));
     assert_eq!(client.finish(), 0);

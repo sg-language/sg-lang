@@ -107,18 +107,18 @@ fn given(path: &Path, work: &Path) -> Given {
     Given { args, input, dir }
 }
 
-/// The folder of the official packages (choice 2267). The `tests` folder of each holds programs of
-/// one file, as `tests/cases` does, which take the package by the `local` line of the `sg.project`
-/// beside them.
-fn packages_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("packages")
+/// The folder of the programs that test the modules inside `std` (choice 2964): a folder for
+/// each module, `tests/std/json`, with programs of one file, as `tests/cases` has, each naming the
+/// module with `use std.json`.
+fn library_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("std")
 }
 
-/// The programs of one file that test the official packages.
-fn package_cases() -> Vec<PathBuf> {
+/// The programs of one file that test the modules inside `std`.
+fn library_cases() -> Vec<PathBuf> {
     let mut found = Vec::new();
-    for entry in std::fs::read_dir(packages_root()).unwrap() {
-        let Ok(tests) = std::fs::read_dir(entry.unwrap().path().join("tests")) else { continue };
+    for entry in std::fs::read_dir(library_root()).unwrap() {
+        let Ok(tests) = std::fs::read_dir(entry.unwrap().path()) else { continue };
         for test in tests {
             let path = test.unwrap().path();
             if path.extension().is_some_and(|ext| ext == "sg") {
@@ -130,10 +130,10 @@ fn package_cases() -> Vec<PathBuf> {
     found
 }
 
-/// Whether `path` is a program that tests an official package: read with its `sg.project`, and
-/// its paths written from the folder of the packages (`json/tests/ok_json.sg`, `json/json.sg`).
-fn in_package(path: &Path) -> bool {
-    path.starts_with(packages_root())
+/// Whether `path` is a program that tests a module inside `std`: read from its folder, and its
+/// path written from the folder of those tests (`json/ok_json.sg`).
+fn in_library(path: &Path) -> bool {
+    path.starts_with(library_root())
 }
 
 /// The output a program is held to: `name.out`, or on Windows `name.windows.out` where the output
@@ -442,8 +442,8 @@ fn run_file(path: &Path) -> String {
     }
     let mut out = Vec::new();
     let mut err = Vec::new();
-    // A program that tests a package is read with its `sg.project`, and the packages it names.
-    if in_package(path) {
+    // A program that tests a module inside `std` is read from its folder.
+    if in_library(path) {
         let mut sources = sg::load(path, false).unwrap();
         if !name.starts_with("error_") {
             sources.lib_dirs = test_lib_dirs();
@@ -461,9 +461,9 @@ fn run_file(path: &Path) -> String {
             Err(sg::Stop::Exit(code)) => text.push_str(&exit_line(Some(code as i32))),
             Err(other) => text.push_str(&format!("{other:?}\n")),
         }
-        // On Windows the folder is written with `\` (`D:\a\packages\`) and the place of a panic, after
+        // On Windows the folder is written with `\` (`D:\a\tests\std\`) and the place of a panic, after
         // `with_slashes`, with `/`: both forms are taken away.
-        let within = format!("{}/", packages_root().display()).replace('\\', "/");
+        let within = format!("{}/", library_root().display()).replace('\\', "/");
         let text = with_slashes(&text.replace(&given.dir.display().to_string(), "{dir}")).replace(&within, "");
         return default_compiler(&log_times(&text));
     }
@@ -781,7 +781,7 @@ fn golden() {
         }
     }
     files.sort();
-    files.extend(package_cases());
+    files.extend(library_cases());
     assert!(!files.is_empty());
 
     // Each program runs with numbers, truths and characters kept as their bytes, and again
@@ -893,8 +893,8 @@ fn compiled() {
         }
     }
     files.sort();
-    // The programs that test the official packages.
-    files.extend(package_cases().into_iter().filter(|path| !path.file_name().unwrap().to_string_lossy().starts_with("tests_")));
+    // The programs that test the modules inside `std`.
+    files.extend(library_cases().into_iter().filter(|path| !path.file_name().unwrap().to_string_lossy().starts_with("tests_")));
     // Programs with modules: the programs of one file next to the modules, and the folders
     // that are programs.
     let modules = root.join("tests/modules");
@@ -963,11 +963,11 @@ fn compiled() {
         let release = path.parent().is_some_and(|dir| dir.ends_with("release"));
         // A program with modules is read from its folder; the folder it is in is left out of
         // the paths in its panic messages, as in the `modules` test.
-        let with_modules = path.is_dir() || path.starts_with(&modules) || in_package(path);
+        let with_modules = path.is_dir() || path.starts_with(&modules) || in_library(path);
         let (sources, golden, within) = match with_modules {
             true => {
                 let golden = if path.is_dir() { path.join("main.out") } else { path.with_extension("out") };
-                let within = if in_package(path) { packages_root() } else { path.parent().unwrap().to_path_buf() };
+                let within = if in_library(path) { library_root() } else { path.parent().unwrap().to_path_buf() };
                 (sg::load(path, false).unwrap(), golden, format!("{}/", within.display()))
             }
             false => (sg::Sources::single(&std::fs::read_to_string(path).unwrap(), &name), path.with_extension("out"), String::new()),
@@ -985,7 +985,7 @@ fn compiled() {
         };
         done.failures.extend(compiled_after_all(&name));
         let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
-        let stem = if in_package(path) { format!("package-{stem}") } else if with_modules { format!("modules-{stem}") } else { stem };
+        let stem = if in_library(path) { format!("package-{stem}") } else if with_modules { format!("modules-{stem}") } else { stem };
         let (c_file, binary) = (work.join(format!("{stem}.c")), program_at(&work, &stem));
         // A program with tasks or `locked` values runs on several threads, and so does one that
         // listens for signals (their relay is a thread).
@@ -3207,44 +3207,65 @@ impl Terminal {
     }
 }
 
-/// The official packages (choices 2266-2275): the table of the compiler that says which package a
-/// type is in (`OFFICIAL_PACKAGES`, for the hint of 2273) names each package of `packages/` and
-/// exactly the public types of its root files; each has the `package` line of its address; and none
-/// writes `unsafe`, so that a program takes them without allowing it, but `netoptions`, which calls
-/// the system's functions of sockets on a socket's handle (choice 2323) and whose tests allow it.
+/// The modules inside `std` (choices 2964, 2972 to 2976): the table of the compiler (`STD_MODULES`),
+/// which holds their files and says which module a type is in (for the hint of 2966), names each
+/// folder of `src/std/`, every file of SG in it, and exactly the public types of those files, each
+/// file brought by types of its module; and each has its tests in `tests/std/`, but those that
+/// were files of `std` itself, tested in `tests/cases` with the rest of it. A module writes
+/// `unsafe` as the files of `std` do (choice 2970).
 #[test]
-fn official_packages_are_as_the_compiler_says() {
-    let root = packages_root();
+fn the_modules_of_std_are_as_the_compiler_says() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("std");
     let mut folders: Vec<String> = std::fs::read_dir(&root).unwrap().map(|entry| entry.unwrap().path()).filter(|path| path.is_dir()).map(|path| path.file_name().unwrap().to_string_lossy().into_owned()).collect();
     folders.sort();
-    let mut listed: Vec<String> = sg::source::OFFICIAL_PACKAGES.iter().map(|(name, _)| name.to_string()).collect();
+    let mut listed: Vec<String> = sg::source::STD_MODULES.iter().map(|inner| inner.name.to_string()).collect();
     listed.sort();
-    assert_eq!(folders, listed, "the folders of `packages/` and `OFFICIAL_PACKAGES`");
-    for (name, types) in sg::source::OFFICIAL_PACKAGES {
+    assert_eq!(folders, listed, "the folders of `src/std/` and `STD_MODULES`");
+    for inner in sg::source::STD_MODULES {
+        let name = inner.name;
+        assert_eq!(inner.module, format!("std.{name}"));
+        let in_cases = ["files", "os", "hash"].contains(&name);
+        assert_eq!(library_root().join(name).is_dir(), !in_cases, "the tests of {name} in `tests/std/`");
         let folder = root.join(name);
-        let project = std::fs::read_to_string(folder.join("sg.project")).unwrap();
-        assert!(project.lines().any(|line| line == format!("package sg-lang.org/{name}")), "{name}: {project}");
         let mut public = Vec::new();
+        let mut files = Vec::new();
         for entry in std::fs::read_dir(&folder).unwrap() {
             let path = entry.unwrap().path();
             if path.extension().is_none_or(|ext| ext != "sg") {
                 continue;
             }
+            files.push(format!("{name}/{}", path.file_name().unwrap().to_string_lossy()));
             let text = std::fs::read_to_string(&path).unwrap();
-            let writes_unsafe = text.split(|c: char| !c.is_alphanumeric()).any(|word| word == "unsafe");
-            assert_eq!(writes_unsafe, *name == "netoptions", "{} writes `unsafe`: {writes_unsafe}", path.display());
             for line in text.lines() {
-                let Some(rest) = line.strip_prefix("public struct ").or_else(|| line.strip_prefix("public enum ")).or_else(|| line.strip_prefix("public union ")).or_else(|| line.strip_prefix("public interface ")) else { continue };
+                let Some(rest) = line.strip_prefix("public struct ").or_else(|| line.strip_prefix("public enum ")).or_else(|| line.strip_prefix("public union ")).or_else(|| line.strip_prefix("public interface ")) else {
+                    // What a module gives is its types, seen with no line (choice 2965): a function
+                    // at the top would have no name a program could write.
+                    assert!(!line.starts_with("public "), "{}: `{line}` is public and no type", path.display());
+                    continue;
+                };
                 public.push(rest.split(|c: char| !c.is_alphanumeric()).next().unwrap().to_string());
             }
         }
-        if *name == "netoptions" {
-            let tests = std::fs::read_to_string(folder.join("tests/sg.project")).unwrap();
-            assert!(tests.lines().any(|line| line == "require netoptions sg-lang.org/netoptions 0.1.0 unsafe"), "{tests}");
+        files.sort();
+        for (file, _, brought_by) in inner.files {
+            assert!(!brought_by.is_empty() && brought_by.iter().all(|ty| inner.types.contains(ty)), "{file} is brought by types of its module");
         }
+        let mut held: Vec<String> = inner.files.iter().map(|(file, _, _)| file.to_string()).collect();
+        held.sort();
+        assert_eq!(files, held, "the files of `src/std/{name}/` and those `STD_MODULES` holds");
         public.sort();
-        let mut types: Vec<String> = types.iter().map(|ty| ty.to_string()).collect();
+        let mut types: Vec<String> = inner.types.iter().map(|ty| ty.to_string()).collect();
         types.sort();
-        assert_eq!(public, types, "the public types of the package `{name}`");
+        assert_eq!(public, types, "the public types of the module `{}`", inner.module);
+    }
+    // Every type is seen from every module by its name alone: no two modules give one name, and
+    // none gives a name of the language's own module or of a type the compiler has.
+    let mut seen = std::collections::HashSet::new();
+    for name in sg::source::std_types() {
+        assert!(seen.insert(name), "`{name}` is given twice");
+    }
+    for name in sg::source::STD_MODULES.iter().flat_map(|inner| inner.types.iter().copied()) {
+        assert!(seen.insert(name), "`{name}` is given twice");
+        assert!(!sg::check::is_language_type(name), "`{name}` is a type the compiler has");
     }
 }

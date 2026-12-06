@@ -1,0 +1,13 @@
+// A function that came with the compiler as a package and needs an operating system is told at the
+// call the program wrote, with what it does, as one of the language's own module is (choice 2969):
+// a `Regex` keeps a cache behind a lock of the system.
+extern {
+    void board_write(raw byte text, nuint length)
+}
+
+export void start() {
+    var re = Regex.of("[a-z]+")
+}
+
+void onPanic(read string message) {
+}

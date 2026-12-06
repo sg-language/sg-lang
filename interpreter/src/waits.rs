@@ -164,7 +164,7 @@ pub fn check(prog: &Program, fields: &Fields) -> Res<()> {
     // What the language's own functions read that changes while no `lock` block ends: the
     // conditions of `when` do not call them.
     let mut outside: HashMap<&str, &'static str> = HashMap::new();
-    for (name, body) in bodies.iter().filter(|(name, _)| name.starts_with(STD_PREFIX)) {
+    for (name, body) in bodies.iter().filter(|(name, _)| in_std(name)) {
         let mut found = None;
         walk_block(body, &mut |expr| found = found.or_else(|| unwoken_here(expr).map(|(_, what)| what)), &mut |_| {});
         if let Some(what) = found {
@@ -174,7 +174,7 @@ pub fn check(prog: &Program, fields: &Fields) -> Res<()> {
     loop {
         let found: Vec<(&str, &'static str)> = scans
             .iter()
-            .filter(|(name, _)| name.starts_with(STD_PREFIX) && !outside.contains_key(*name))
+            .filter(|(name, _)| in_std(name) && !outside.contains_key(*name))
             .filter_map(|(name, scan)| scan.calls.iter().find_map(|(callee, _)| outside.get(callee.as_str())).map(|what| (*name, *what)))
             .collect();
         if found.is_empty() {
@@ -386,14 +386,17 @@ fn channel_loops<'a>(block: &'a Block, each: &mut dyn FnMut(&'a Stmt)) {
     }
 }
 
-/// The full names of the functions of the language's own module start with it.
-const STD_PREFIX: &str = "std.";
+/// Whether a function comes with the compiler, by its full name: of the language's own module or of
+/// a module inside `std`, which are looked into alike (choice 2969).
+fn in_std(name: &str) -> bool {
+    crate::source::of_core(name)
+}
 
 /// Whether this is the end of a value of the language's own module, which does not hold the
 /// thread: a `Process` let go of is stopped before it is waited for, so the wait is over at once.
 /// (It may still wait, for a lock block: the rule of locks counts it.)
 fn ends_at_once(name: &str) -> bool {
-    name.starts_with(STD_PREFIX) && name.ends_with(".dispose")
+    in_std(name) && name.ends_with(".dispose")
 }
 
 /// What a function of the language's own module does at the end of its calls that holds the
@@ -413,45 +416,45 @@ fn inner_hold(name: &str, waits: &HashMap<String, Why>) -> Option<String> {
 /// The methods of the language's own module that hold the thread and have an async version,
 /// named with `Async` after them.
 const ASYNC_METHODS: [&str; 23] = [
-    "std.Command.run",
-    "std.Command.output",
-    "std.Command.status",
-    "std.Process.wait",
-    "std.UdpSocket.sendTo",
-    "std.UdpSocket.receiveFrom",
-    "std.UdpSocket.send",
-    "std.UdpSocket.receive",
-    "std.SignalListener.next",
-    "std.DirectoryWatcher.next",
-    "std.DirectoryRoot.open",
-    "std.DirectoryRoot.openRegular",
-    "std.DirectoryRoot.create",
-    "std.DirectoryRoot.openAppend",
-    "std.DirectoryRoot.openWrite",
-    "std.DirectoryRoot.info",
-    "std.DirectoryRoot.linkInfo",
-    "std.DirectoryRoot.exists",
-    "std.DirectoryRoot.list",
-    "std.DirectoryRoot.createDirectory",
-    "std.DirectoryRoot.delete",
-    "std.DirectoryRoot.deleteDirectory",
-    "std.DirectoryRoot.openRoot",
+    "std.os.Command.run",
+    "std.os.Command.output",
+    "std.os.Command.status",
+    "std.os.Process.wait",
+    "std.net.UdpSocket.sendTo",
+    "std.net.UdpSocket.receiveFrom",
+    "std.net.UdpSocket.send",
+    "std.net.UdpSocket.receive",
+    "std.os.SignalListener.next",
+    "std.files.DirectoryWatcher.next",
+    "std.files.DirectoryRoot.open",
+    "std.files.DirectoryRoot.openRegular",
+    "std.files.DirectoryRoot.create",
+    "std.files.DirectoryRoot.openAppend",
+    "std.files.DirectoryRoot.openWrite",
+    "std.files.DirectoryRoot.info",
+    "std.files.DirectoryRoot.linkInfo",
+    "std.files.DirectoryRoot.exists",
+    "std.files.DirectoryRoot.list",
+    "std.files.DirectoryRoot.createDirectory",
+    "std.files.DirectoryRoot.delete",
+    "std.files.DirectoryRoot.deleteDirectory",
+    "std.files.DirectoryRoot.openRoot",
 ];
 
 /// The functions of the language's own module that hold the thread and have an async version.
 const ASYNC_FUNCTIONS: [&str; 12] = [
-    "std.SocketAddress.lookup",
-    "std.Directory.create",
-    "std.Directory.createAll",
-    "std.Directory.delete",
-    "std.Directory.deleteAll",
-    "std.Directory.sync",
-    "std.Directory.list",
-    "std.Directory.exists",
-    "std.Directory.createTemp",
-    "std.Directory.watch",
-    "std.Directory.watchAll",
-    "std.Directory.openRoot",
+    "std.net.SocketAddress.lookup",
+    "std.files.Directory.create",
+    "std.files.Directory.createAll",
+    "std.files.Directory.delete",
+    "std.files.Directory.deleteAll",
+    "std.files.Directory.sync",
+    "std.files.Directory.list",
+    "std.files.Directory.exists",
+    "std.files.Directory.createTemp",
+    "std.files.Directory.watch",
+    "std.files.Directory.watchAll",
+    "std.files.Directory.openRoot",
 ];
 
 /// The calls of the file system the language's own module makes, which wait for the disk (1871).
@@ -480,10 +483,10 @@ const DISK: [&str; 19] = [
 /// A function as a message names it: as the program writes it, `Directory.list` and `File.info`
 /// for those of the language's own module, the name alone for the program's own.
 fn shown(name: &str) -> String {
-    match (name.strip_prefix(STD_PREFIX), file_alias(name)) {
+    match (crate::source::of_core(name), file_alias(name)) {
         (_, Some(alias)) => format!("File.{alias}"),
-        (Some(_), None) => shown_std(name),
-        (None, None) => short_name(name).to_string(),
+        (true, None) => shown_std(name),
+        (false, None) => short_name(name).to_string(),
     }
 }
 
@@ -491,12 +494,12 @@ fn shown(name: &str) -> String {
 /// `File.createTempPath` are.
 fn file_alias(full: &str) -> Option<&'static str> {
     match full {
-        "std.FileInfo.of" => Some("info"),
-        "std.FileInfo.isFile" => Some("exists"),
-        "std.FileInfo.makeTemp" => Some("createTempPath"),
-        "std.FileInfo.openTemp" => Some("openTemp"),
-        "std.FileInfo.ofLink" => Some("linkInfo"),
-        "std.MappedFile.open" => Some("mapRead"),
+        "std.files.FileInfo.of" => Some("info"),
+        "std.files.FileInfo.isFile" => Some("exists"),
+        "std.files.FileInfo.makeTemp" => Some("createTempPath"),
+        "std.files.FileInfo.openTemp" => Some("openTemp"),
+        "std.files.FileInfo.ofLink" => Some("linkInfo"),
+        "std.files.MappedFile.open" => Some("mapRead"),
         _ => None,
     }
 }
@@ -1187,7 +1190,7 @@ fn explained(diag: Diag, name: &str, waits: &HashMap<String, Why>) -> Diag {
     for _ in 0..waits.len() {
         // What a function of the language's own module does inside is not shown: the message
         // says what it does, at the call the program wrote.
-        if at.starts_with(STD_PREFIX) {
+        if in_std(&at) {
             let what = match inner_hold(&at, waits).as_deref() {
                 Some("`System.run`" | "`System.wait`") => "waits for another program to end".to_string(),
                 Some("`System.udpSend`" | "`System.udpReceive`") => "waits for the network".to_string(),

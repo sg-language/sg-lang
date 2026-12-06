@@ -13,11 +13,11 @@ use std::sync::Mutex;
 use sg::index::{Index, Origin, SymbolKind, Target};
 
 /// The programs of the repository: each `ok_` case of the tests, each folder with a `main.sg`
-/// and each file that is a program of its own among the examples, the trials and the packages.
+/// and each file that is a program of its own among the examples, the trials and the tests of the modules inside `std`.
 fn programs() -> Vec<PathBuf> {
     let interpreter = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut found: Vec<PathBuf> = std::fs::read_dir(interpreter.join("tests").join("cases")).unwrap().flatten().map(|entry| entry.path()).filter(|path| path.extension().is_some_and(|ext| ext == "sg") && path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("ok_"))).collect();
-    let mut folders = vec![interpreter.join("examples"), interpreter.join("..").join("trials"), interpreter.join("..").join("packages")];
+    let mut folders = vec![interpreter.join("examples"), interpreter.join("..").join("trials"), interpreter.join("tests").join("std")];
     while let Some(folder) = folders.pop() {
         let Ok(entries) = std::fs::read_dir(&folder) else { continue };
         let entries: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();

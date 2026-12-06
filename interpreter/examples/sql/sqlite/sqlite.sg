@@ -1,7 +1,6 @@
 // SQLite as a driver of `sql`. The functions of C stay inside this module: the program that takes the
 // driver writes no `unsafe`. `execute` keeps the statement it ran, to run it again when the next text is
 // the same; `query` gives its statement to the rows, which step through it as they are read.
-use sql
 
 extern "sqlite3" {
     struct sqlite3

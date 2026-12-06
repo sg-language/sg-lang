@@ -1,0 +1,5 @@
+5
+panic: compression level 12: a level is 0 (stored as it is) to 9 (smallest)
+  --> compression/panic_compress_level.sg:6:11
+ 6 |     print(Deflate.compress("abc".asBytes(), level).length())
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

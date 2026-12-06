@@ -1,0 +1,5 @@
+{"id":2}
+panic: the JSON object has a member named "id" already
+  --> json/panic_json_add_twice.sg:8:5
+ 8 |     o.add("id", JsonValue.Integer(3))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

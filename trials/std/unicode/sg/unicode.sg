@@ -11,8 +11,6 @@
 // `nfc` and `nfd` print how many lines they wrote. A file that cannot be read or written is told on
 // the standard error, with exit code 1; a wrong use, with 2.
 
-use unicode
-
 // The place of a category in the counts, in the order of `UnicodeCategory`.
 nint place(UnicodeCategory c) {
     match c {

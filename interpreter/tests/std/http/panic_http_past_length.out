@@ -1,0 +1,4 @@
+panic: a part of 2 bytes where the answer's length leaves 1
+  --> http/panic_http_past_length.sg:8:19
+ 8 |         try await conn.writeAsync("de".asBytes())
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Fuzzes an official package compiled, in the container, without the network (choice 2679):
-#   fuzz/compiled.sh json 3600      # the package (a folder of fuzz/compiled) and how many seconds
-# `sg` is built from the repository, and the program `fuzz/compiled/<package>/harness.sg` with it, as a
+# Fuzzes a module inside `std` compiled, in the container, without the network (choice 2679):
+#   fuzz/compiled.sh json 3600      # the module (a folder of fuzz/compiled) and how many seconds
+# `sg` is built from the repository, and the program `fuzz/compiled/<module>/harness.sg` with it, as a
 # library under libFuzzer's counters and the address and undefined-behaviour sanitizers (a debug build,
 # whose overflow is a panic, at -O1); `driver.c` gives it the input. The repository is given
 # read-only and copied in. The corpus and what is found stay in the volume `sg-fuzz-data`:
-# /data/corpus/compiled-<package> and /data/artifacts/compiled-<package>. The first run starts the
-# corpus from what fuzz/compiled/<package>/seeds.sh writes. JOBS sets how many run at once (6).
+# /data/corpus/compiled-<module> and /data/artifacts/compiled-<module>. The first run starts the
+# corpus from what fuzz/compiled/<module>/seeds.sh writes. JOBS sets how many run at once (6).
 set -euo pipefail
-package=${1:?the package: json, encoding, unicode, commandline or http}
+package=${1:?the module: json, encoding, unicode, commandline or http}
 seconds=${2:-3600}
 jobs=${JOBS:-6}
 cd "$(dirname "$0")/.."

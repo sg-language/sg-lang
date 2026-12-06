@@ -1,2 +1,0 @@
-require sql sg-lang.org/sql 0.1.0
-local sql ..

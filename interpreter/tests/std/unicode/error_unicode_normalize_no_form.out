@@ -1,0 +1,4 @@
+error: `normalize` takes 2 arguments, 1 given
+  --> unicode/error_unicode_normalize_no_form.sg:4:11
+ 4 |     print(Unicode.normalize("x"))
+   |           ^^^^^^^^^^^^^^^^^^^^^^

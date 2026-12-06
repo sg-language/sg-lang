@@ -1,0 +1,5 @@
+error: `Regex.of` needs an operating system: a `locked` value is taken with a lock of the system, and this program is built without one
+  a program built with `--freestanding` runs where there is no operating system: what needs one is done through the machine itself, with raw memory and `Memory.writeVolatile`, or through a C file beside the program
+  --> error_core_needs_system.sg:9:20
+ 9 |     var re = Regex.of("[a-z]+")
+   |                    ^^

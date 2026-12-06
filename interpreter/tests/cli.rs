@@ -1176,8 +1176,8 @@ fn a_stack_that_overflows_is_told() {
 }
 
 /// Where the system gives no thread a stack of 1 GB, compiled code runs `main` on the stack it
-/// has; `ok_json_small_stack` of the package `json` on 1 MB of it reads and writes the deep part of
-/// its texts with the list of `Json.parse` and `toJson` (choices 1832, 2279), and prints what it
+/// has; `ok_json_small_stack` of the module `std.json` on 1 MB of it reads and writes the deep part
+/// of its texts with the list of `Json.parse` and `toJson` (choices 1832, 2970), and prints what it
 /// prints on 1 GB. That the stack is that small is seen from a recursion a million calls deep,
 /// which fits 1 GB.
 #[cfg(target_os = "linux")]
@@ -1187,11 +1187,10 @@ fn json_compiled_reads_deep_texts_on_a_small_stack() {
         return;
     }
     let dir = work("json_compiled_reads_deep_texts_on_a_small_stack");
-    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("packages/json/tests");
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/std/json");
     let source = std::fs::read_to_string(tests.join("ok_json_small_stack.sg")).unwrap();
     let expected = std::fs::read_to_string(tests.join("ok_json_small_stack.out")).unwrap();
     write(&dir, "json.sg", &source);
-    takes_package(&dir, "json");
     write(&dir, "fits.sg", "int sum(int n) {\n    if n == 0 {\n        return 0\n    }\n    return sum(n - 1) + 1\n}\n\nvoid main() {\n    print(sum(1000000))\n}\n");
     // 800 MB of address space leaves no room for a stack of 1 GB.
     let small = |stem: &str| {
@@ -1763,11 +1762,10 @@ fn refuses_a_frame_no_stack_holds() {
 /// that names `--help`, and a command line that reads runs the program.
 #[test]
 fn a_command_line_read_or_exit() {
-    const GIFCROP: &str = "use commandline\n\nvoid main(List<string> args) {\n    var cl = CommandLine(\"gifcrop\", \"Crops GIF images.\")\n    cl.flag(\"verbose\", 'v', \"Print each step\")\n    cl.option(\"output\", 'o', \"FILE\", \"Where to write\")\n    cl.positional(\"input\", \"The GIF to read\")\n    cl.version(\"1.2.0\")\n    var a = cl.parseOrExit(read args)\n    print($\"{a.positional(\"input\")} -> {a.option(\"output\") ?? \"out.gif\"}, verbose {a.flag(\"verbose\")}\")\n}\n";
+    const GIFCROP: &str = "void main(List<string> args) {\n    var cl = CommandLine(\"gifcrop\", \"Crops GIF images.\")\n    cl.flag(\"verbose\", 'v', \"Print each step\")\n    cl.option(\"output\", 'o', \"FILE\", \"Where to write\")\n    cl.positional(\"input\", \"The GIF to read\")\n    cl.version(\"1.2.0\")\n    var a = cl.parseOrExit(read args)\n    print($\"{a.positional(\"input\")} -> {a.option(\"output\") ?? \"out.gif\"}, verbose {a.flag(\"verbose\")}\")\n}\n";
     const HELP: &str = "Crops GIF images.\n\nUsage: gifcrop [options] <input>\n\nArguments:\n  <input>              The GIF to read\n\nOptions:\n  -v, --verbose        Print each step\n  -o, --output FILE    Where to write\n  -h, --help           Print this help\n      --version        Print the version\n";
     let dir = work("a_command_line_read_or_exit");
     write(&dir, "gifcrop.sg", GIFCROP);
-    takes_package(&dir, "commandline");
     let mut ways: Vec<(Vec<String>, &str)> = vec![(vec![env!("CARGO_BIN_EXE_sg").into(), "gifcrop.sg".into()], "interpreted")];
     if has_compiler() {
         assert_eq!(ran(&sg(&dir, &["build", "gifcrop.sg"])), (0, String::new(), String::new()));
@@ -1790,11 +1788,11 @@ fn a_command_line_read_or_exit() {
     }
 }
 
-/// Every parsing case of JSONTestSuite (`packages/json/tests/json-suite`, choice 1442), read by `Json.parse`
+/// Every parsing case of JSONTestSuite (`tests/std/json/json-suite`, choice 1442), read by `Json.parse`
 /// interpreted and compiled: each `y_` read, each `n_` refused, each `i_` as SG's rules decide.
 #[test]
 fn a_json_suite() {
-    let suite = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("packages/json/tests/json-suite");
+    let suite = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/std/json/json-suite");
     let cases = suite.join("test_parsing").to_string_lossy().into_owned();
     let check = suite.join("check.sg").to_string_lossy().into_owned();
     let dir = work("a_json_suite");
@@ -1808,11 +1806,11 @@ fn a_json_suite() {
     }
 }
 
-/// RE2's search tests (`packages/regex/tests/regex-suite`, choice 1468), run by `Regex` interpreted and
+/// RE2's search tests (`tests/std/regex/regex-suite`, choice 1468), run by `Regex` interpreted and
 /// compiled: the leftmost match and the match of the whole text, with the groups.
 #[test]
 fn a_regex_suite() {
-    let suite = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("packages/regex/tests/regex-suite");
+    let suite = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/std/regex/regex-suite");
     let cases = suite.join("re2-search.txt").to_string_lossy().into_owned();
     let check = suite.join("check.sg").to_string_lossy().into_owned();
     let dir = work("a_regex_suite");
@@ -1826,13 +1824,13 @@ fn a_regex_suite() {
     }
 }
 
-/// Unicode's normalization tests (`packages/unicode/tests/normalization-suite`, choice 1614), run by
+/// Unicode's normalization tests (`tests/std/unicode/normalization-suite`, choice 1614), run by
 /// `Unicode.normalize(text, form)` and `Unicode.isNormalized(text, form)` of the package `unicode`
 /// (choice 2290): compiled, every line and every other code point; interpreted, the lines (the
 /// interpreter runs the same SG, and takes a minute over the million other code points).
 #[test]
 fn a_normalization_suite() {
-    let suite = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("packages/unicode/tests/normalization-suite");
+    let suite = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/std/unicode/normalization-suite");
     let cases = suite.join("NormalizationTest.txt").to_string_lossy().into_owned();
     let check = suite.join("check.sg").to_string_lossy().into_owned();
     let dir = work("a_normalization_suite");
@@ -1847,12 +1845,12 @@ fn a_normalization_suite() {
     }
 }
 
-/// The archives of `packages/compression/tests/zip-suite` (choice 1512): Go's `archive/zip/testdata`, archives made wrong
+/// The archives of `tests/std/compression/zip-suite` (choice 1512): Go's `archive/zip/testdata`, archives made wrong
 /// on purpose by `make.py`, and archives of Python and Info-ZIP, read by `ZipReader` interpreted
 /// and compiled; what it prints is `expected.txt`.
 #[test]
 fn a_zip_suite() {
-    let suite = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("packages/compression/tests/zip-suite");
+    let suite = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/std/compression/zip-suite");
     let check = suite.join("check.sg").to_string_lossy().into_owned();
     let folder = suite.to_string_lossy().into_owned();
     let expected = std::fs::read_to_string(suite.join("expected.txt")).unwrap();
@@ -1864,14 +1862,6 @@ fn a_zip_suite() {
         let run = Command::new(&out).arg(&folder).current_dir(&dir).stdin(Stdio::null()).finished();
         assert_eq!(ran(&run), (0, expected, String::new()), "compiled");
     }
-}
-
-/// Gives the program in `dir` the official package `name` from `packages/` of the repository: an
-/// `sg.project` with its `require` line and a `local` line to its folder.
-fn takes_package(dir: &Path, name: &str) {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("packages").join(name);
-    let local = sg::project::local_folder(dir, &folder).expect("a folder written from the program's");
-    write(dir, "sg.project", &format!("require {name} sg-lang.org/{name} 0.1.0\nlocal {name} {local}\n"));
 }
 
 const LOGS: &str = "void main() {\n    print(Log.level())\n    Log.debug(\"debug\")\n    Log.warn(\"warn\")\n}\n";
@@ -1961,9 +1951,7 @@ fn a_regex_dfa_that_gives_up() {
     if !has_compiler() {
         return;
     }
-    const PROGRAM: &str = r#"use regex
-
-void main() {
+    const PROGRAM: &str = r#"void main() {
     var text = string.withCapacity(60000)
     uint x = 1
     for _ in 0..60000 {
@@ -1985,7 +1973,6 @@ void main() {
 "#;
     let dir = work("a_regex_dfa_that_gives_up");
     write(&dir, "many.sg", PROGRAM);
-    takes_package(&dir, "regex");
     let out = program(&dir, "many").to_string_lossy().into_owned();
     assert_eq!(ran(&sg(&dir, &["build", "many.sg", "--release", "-o", &out])), (0, String::new(), String::new()));
     let run = Command::new(&out).current_dir(&dir).stdin(Stdio::null()).finished();
@@ -3169,7 +3156,7 @@ fn a_client_out_of_local_ports() {
 /// What `net address` prints of the addresses of `the_trial_of_net`, as Rust and Zig print it.
 const ADDRESSES: &str = "addresses 5\nv6 3\nports 74138\ncharacters 75\nsum 299\ninvalid 3\n";
 
-/// Every module of `std`, and every file of an official package (choice 2266), is measured against
+/// Every file of `std`, at its top and in the modules inside it (choice 2964), is measured against
 /// Rust and Zig before it is done (1553, 1636): it has a part of its own (`## json`) in
 /// `benchmarks/library.md`, which holds the measurements, or is named in its list of those not
 /// measured yet, which the slices empty. A file a tool makes (its first line `// Made by`, the tables
@@ -3183,9 +3170,9 @@ fn every_module_of_std_is_measured() {
         .find_map(|line| line.strip_prefix("Not measured yet: "))
         .expect("the section names the modules not measured yet");
     let waiting: Vec<&str> = waiting.trim_end_matches('.').split(", ").map(|name| name.trim_matches('`')).collect();
-    let packages = root.join("..").join("packages");
-    let mut folders: Vec<PathBuf> = std::fs::read_dir(&packages).unwrap().map(|entry| entry.unwrap().path()).filter(|path| path.is_dir()).collect();
-    folders.push(root.join("src").join("std"));
+    let std = root.join("src").join("std");
+    let mut folders: Vec<PathBuf> = std::fs::read_dir(&std).unwrap().map(|entry| entry.unwrap().path()).filter(|path| path.is_dir()).collect();
+    folders.push(std);
     let mut modules: Vec<String> = folders
         .iter()
         .flat_map(|folder| std::fs::read_dir(folder).unwrap())
@@ -3196,7 +3183,10 @@ fn every_module_of_std_is_measured() {
         .collect();
     modules.sort();
     for module in &modules {
-        let measured = section.contains(&format!("\n## {module}\n"));
+        // The general category is measured in the part of `unicode`, as it was while its file at the
+        // top of `std` had that name (choice 2973).
+        let part = if module == "category" { "unicode" } else { module.as_str() };
+        let measured = section.contains(&format!("\n## {part}\n"));
         let listed = waiting.contains(&module.as_str());
         assert!(
             measured != listed,
@@ -3205,7 +3195,7 @@ fn every_module_of_std_is_measured() {
         );
     }
     for name in &waiting {
-        assert!(modules.iter().any(|m| m == name), "`{name}` in the list is not a module of std or a file of an official package");
+        assert!(modules.iter().any(|m| m == name), "`{name}` in the list is not a file of `std` or of a module inside it");
     }
 }
 
@@ -3540,6 +3530,17 @@ fn the_lock_fits_the_project() {
     assert!(code == 1 && err.contains("example.com/bob/utf has no version that fits `example.com/bob/utf@2`: its versions are 1.0.0, 1.1.0"), "{err}");
     let (code, _, err) = run(&["add", "example.com/bob/nothing"]);
     assert!(code == 1 && err.contains("example.com/bob/nothing is not in the mirror SG_MIRROR names"), "{err}");
+    // What was an official package (choice 2266) comes with the language (choice 2964): `sg add`
+    // of its address, a `require` line that still takes it and `sg lock` are told so, and nothing
+    // is fetched (choice 2967).
+    let (code, _, err) = run(&["add", "sg-lang.org/json"]);
+    assert!(code == 1 && err.contains("`json` comes with the language and is no package: there is nothing to add; `Json`, `JsonValue` and its other types are seen from every module"), "{err}");
+    write(&program_dir, "sg.project", "require json sg-lang.org/json 0.1.0\n");
+    std::fs::remove_file(program_dir.join("sg.lock")).unwrap();
+    for words in [&["main.sg"][..], &["lock"]] {
+        let (code, out, err) = run(words);
+        assert!(code != 0 && out.is_empty() && err.contains("sg.project:1: `json` comes with the language and is no package: take the line away, and its `local` line and the `use json` lines of the files"), "{words:?}: {err}");
+    }
 }
 
 /// What git lists is checked before a file is written (choices 1573, 1574): a link, a
@@ -4718,11 +4719,11 @@ fn help_has_every_page_of_the_site() {
 }
 
 /// What the network of the machine decides about datagrams (choices 2317, 2324-2326), run by
-/// `packages/netoptions/tests/environment/check.sg` interpreted and compiled, each check on the
+/// `tests/std/net/environment/check.sg` interpreted and compiled, each check on the
 /// machines where it can be seen; one that cannot is said, with why, on the standard error.
 #[test]
 fn datagrams_on_this_machine() {
-    let env = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("packages/netoptions/tests/environment");
+    let env = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/std/net/environment");
     let check = env.join("check.sg").to_string_lossy().into_owned();
     let dir = work("datagrams_on_this_machine");
     let built = has_compiler().then(|| {

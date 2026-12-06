@@ -224,7 +224,7 @@ pub fn is_local_folder(folder: &str) -> bool {
 }
 
 /// The folder `to` as a `local` line in `from` writes it: from there, with `/` and `..`
-/// (`../packages/json`). None when the two have no root in common (two drives) or a name is not
+/// (`../packages/shop`). None when the two have no root in common (two drives) or a name is not
 /// UTF-8.
 pub fn local_folder(from: &Path, to: &Path) -> Option<String> {
     let (from, to) = (std::fs::canonicalize(from).ok()?, std::fs::canonicalize(to).ok()?);

@@ -101,10 +101,10 @@ jobs:
       - name: Tests
         run: cargo test --release
       # The files of the repository in the layout of `sg fmt` with its defaults (choice 2461): the
-      # language's own, the packages, the trials, the examples and the benches, and their names
+      # language's own, at the top of `std` and inside it, the trials, the examples and the benches, and their names
       # held to the naming rule (2475). Only here: on Windows a checkout may end lines with CRLF.
       - name: Layout and names
-        run: ./target/release/sg fmt --check src/std ../packages ../trials examples bench
+        run: ./target/release/sg fmt --check src/std tests/std ../trials examples bench
       # The extension for VS Code (`editors/vscode`), with the `sg` built above: its packages as
       # the lockfile pins them, no script of theirs run; every snippet written out and given to
       # `sg fmt --check` and `sg test`; the colours of the grammars against the files that record

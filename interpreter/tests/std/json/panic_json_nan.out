@@ -1,0 +1,5 @@
+1.5
+panic: JSON has no NaN: only finite numbers can be written
+  --> json/panic_json_nan.sg:8:11
+ 8 |     print(array.toJson())
+   |           ^^^^^^^^^^^^^^

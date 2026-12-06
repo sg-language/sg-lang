@@ -1,0 +1,4 @@
+error: `names` is not public, so a `CommandLineArguments` cannot be built field by field outside `std`
+  --> commandline/error_command_line_fields.sg:2:13
+ 2 |     var a = CommandLineArguments { names = List<string>() }
+   |             ^^^^^^^^^^^^^^^^^^^^

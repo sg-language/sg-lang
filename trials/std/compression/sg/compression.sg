@@ -12,8 +12,6 @@
 // file that cannot be read or opened is told on the standard error, with exit code 1; a wrong use,
 // with 2.
 
-use compression
-
 Result<void, IoError> compress(read string path, read string out) {
     var source = try File.open(read path)
     var writer = Gzip.writer(try File.create(read out), 6)

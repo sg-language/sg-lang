@@ -70,14 +70,17 @@ fn system_names(root: &str) {
     std::fs::write(Path::new(&std::env::var("OUT_DIR").unwrap()).join("c_system_names.bin"), out).unwrap();
 }
 
-/// The names the files of `src/std/` declare at the top that start with a capital: a line with
+/// The names the files of `src/std/` and of its folders, the modules inside it, declare at the top
+/// that start with a capital (a module inside `std` is `std`, choice 2970): a line with
 /// nothing before it declares a type (`struct`, `union`, `enum`, `interface`, `alias`: the word after),
 /// a `const` or a `static` (the word before `=`), or a function (the word before `(`). The test
 /// `std_names_are_those_declared` reads the same files with the parser.
 fn std_names(root: &str) {
     println!("cargo:rerun-if-changed=src/std");
     let std = Path::new(root).join("src").join("std");
-    let mut files: Vec<_> = std::fs::read_dir(&std).unwrap().map(|entry| entry.unwrap().path()).filter(|path| path.extension().is_some_and(|e| e == "sg")).collect();
+    let mut folders: Vec<_> = std::fs::read_dir(&std).unwrap().map(|entry| entry.unwrap().path()).filter(|path| path.is_dir()).collect();
+    folders.push(std.clone());
+    let mut files: Vec<_> = folders.iter().flat_map(|folder| std::fs::read_dir(folder).unwrap()).map(|entry| entry.unwrap().path()).filter(|path| path.extension().is_some_and(|e| e == "sg")).collect();
     files.sort();
     let mut names = std::collections::BTreeSet::new();
     let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';

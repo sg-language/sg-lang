@@ -1,3 +1,0 @@
-// The package this program tests, from the folder it is in.
-require regex sg-lang.org/regex 0.1.0
-local regex ../..

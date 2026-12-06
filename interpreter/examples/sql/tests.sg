@@ -1,12 +1,11 @@
 // What a program may count on whichever driver it is given: each test runs on SQLite and on the tables
 // in memory, and asks the same of both.
 use memory
-use sql
 use sqlite
 
 Result<IConnection*, DbError> connect(read string address) {
     var drivers = List<IDriver*> { new SqliteDriver(), new MemoryDriver() }
-    return sql.open(read drivers, address)
+    return Sql.open(read drivers, address)
 }
 
 List<string> addresses() {

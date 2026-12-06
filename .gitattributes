@@ -9,12 +9,12 @@ interpreter/tests/fmt/crlf.out -text
 interpreter/tests/fmt/no_final_line_end_crlf.sg -text
 interpreter/tests/fmt/no_final_line_end_crlf.out -text
 # The cases of JSONTestSuite are kept byte for byte: some hold \r, a byte order mark or bytes that are not UTF-8.
-packages/json/tests/json-suite/test_parsing/** -text
+interpreter/tests/std/json/json-suite/test_parsing/** -text
 # RE2's search tests are kept byte for byte: two texts hold a raw control byte.
-packages/regex/tests/regex-suite/re2-search.txt -text
+interpreter/tests/std/regex/regex-suite/re2-search.txt -text
 # The archives of the zip suite are kept byte for byte.
-packages/compression/tests/zip-suite/go/** -text
-packages/compression/tests/zip-suite/made/** -text
-packages/compression/tests/zip-suite/others/** -text
+interpreter/tests/std/compression/zip-suite/go/** -text
+interpreter/tests/std/compression/zip-suite/made/** -text
+interpreter/tests/std/compression/zip-suite/others/** -text
 # Unicode's normalization tests are kept byte for byte, as their SHA-256 says.
-packages/unicode/tests/normalization-suite/NormalizationTest.txt -text
+interpreter/tests/std/unicode/normalization-suite/NormalizationTest.txt -text

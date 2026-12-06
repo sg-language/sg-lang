@@ -707,10 +707,17 @@ fn std_folder(state: &mut State) -> Option<PathBuf> {
 /// from the cache (`<cache>/std/<sha256>/time.sg`, choice 2479) is read as `<built-in>/std/time.sg`,
 /// of whichever version of `sg` wrote it: what differs from the text read is not answered.
 fn read_as(path: &Path, cache: &[PathBuf]) -> PathBuf {
-    let of_std = cache.iter().any(|folder| path.parent().and_then(Path::parent) == Some(folder.join("std").as_path()));
-    match (of_std, path.file_name().and_then(|name| name.to_str())) {
-        (true, Some(name)) => PathBuf::from(format!("<built-in>/std/{name}")),
-        _ => path.to_path_buf(),
+    // What follows the folder of the version: `time.sg`, or `json/json.sg` for a file of a module
+    // inside `std` (choice 2964).
+    let inside = cache.iter().find_map(|folder| {
+        let mut parts = path.strip_prefix(folder.join("std")).ok()?.components();
+        parts.next()?;
+        let names: Option<Vec<&str>> = parts.map(|part| part.as_os_str().to_str()).collect();
+        names.filter(|names| matches!(names.len(), 1 | 2)).map(|names| names.join("/"))
+    });
+    match inside {
+        Some(name) => PathBuf::from(format!("<built-in>/std/{name}")),
+        None => path.to_path_buf(),
     }
 }
 
@@ -765,10 +772,7 @@ fn analyse(open: &Opened) -> Vec<Analysis> {
     for path in paths {
         // A file of the sources of the language's own module is read with the whole module
         // (choice 2512).
-        let root = match path.parent() {
-            Some(folder) if crate::source::is_std_source_folder(folder) => folder.to_path_buf(),
-            _ => program_of(path),
-        };
+        let root = crate::source::std_source_root(path).unwrap_or_else(|| program_of(path));
         match programs.iter_mut().find(|program| program.root == root) {
             Some(program) => program.open.push(path.clone()),
             None => programs.push(Read { root, open: vec![path.clone()], sources: None }),
@@ -1210,13 +1214,13 @@ fn at_cursor(state: &Arc<Mutex<State>>, method: &str, params: &Json) -> Option<J
                             doc = told;
                             (named.span, signatures)
                         }
-                        None => (named.span, full.replace("std.", "")),
+                        None => (named.span, crate::source::plain(full)),
                     },
                 },
                 // No name: the smallest expression the cursor is in, when it is on a letter of it.
                 None => {
                     let (span, ty) = index.type_at(file, at).filter(|_| seen.indexed.get(at..).and_then(|rest| rest.chars().next()).is_some_and(|c| !c.is_whitespace()))?;
-                    (*span, ty.to_string().replace("std.", ""))
+                    (*span, crate::source::plain(&ty.to_string()))
                 }
             };
             let span = seen.shift.span_to_new(span)?;
@@ -1363,10 +1367,7 @@ impl Asked {
             (text, texts, root)
         };
         let at = Lines::of(&text).offset(&text, line, column);
-        let root = root.unwrap_or_else(|| match path.parent() {
-            Some(folder) if crate::source::is_std_source_folder(folder) => folder.to_path_buf(),
-            _ => program_of(&path),
-        });
+        let root = root.unwrap_or_else(|| crate::source::std_source_root(&path).unwrap_or_else(|| program_of(&path)));
         let every = reads_every_module(&root);
         Some(Asked { path, text, texts, root, every, cache, at })
     }

@@ -1,0 +1,25 @@
+# http
+
+The module `std.http`, inside the language's own module (see [`std`](../README.md)). The server's side of HTTP/1.1 (RFC 9112) on a `TcpStream`: the program pulls a request, looks at it and answers it, in an ordinary task; what is malformed or too large is refused by the module.
+
+Types: `HttpConnection`, `HttpRequest`, `HttpOptions`. Every method, with programs that run: [HTTP](https://sg-lang.org/library/http) on the site.
+
+## Naming its types
+
+The types are seen from every file of a program, with no `require` line and no `use` line
+(see [`std`](../README.md#naming-a-type)).
+
+## What is here
+
+- `http.sg`: the module.
+- `interpreter/tests/std/http/`: programs of one file, each with the `.out` file of what it prints. `cargo test`
+  in `interpreter/` runs each interpreted and compiled, under the
+  sanitizers; `sg <name>.sg` there runs one, and `UPDATE_GOLDEN=1 cargo test --release --test golden` writes the
+  `.out` files again.
+- The conformance test of `trials/server/http/conformance` and the stand of `trials/server` (`the_servers_stand` in `interpreter/tests/cli.rs`).
+
+The `Date` of an answer is written from `DateTime.now()` and the wait of a lingering close counted by an `Instant`, the public clocks of `std` (choice 2281).
+
+## Licence
+
+MIT or Apache 2.0, as the repository.

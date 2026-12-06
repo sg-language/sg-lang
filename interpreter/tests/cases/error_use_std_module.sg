@@ -1,0 +1,8 @@
+// The modules inside `std` come with the language, and their types are seen with no line, as
+// those of `std` itself are (choice 2965): a `use` line that names one is told so.
+
+use std.json
+
+void main() {
+    print(Json.parse("[1]") is Ok(_))
+}

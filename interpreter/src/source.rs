@@ -25,18 +25,8 @@ pub const STD_MODULE: &str = "std";
 static STD_FILES: &[(&str, &str, &[&str])] = &[
     ("time.sg", include_str!("std/time.sg"), &["Duration", "Instant", "DateTime", "DateTimeOffset", "DayOfWeek", "DateError"]),
     ("random.sg", include_str!("std/random.sg"), &["Random", "SecureRandom"]),
-    ("files.sg", include_str!("std/files.sg"), &["Directory", "DirectoryEntry", "DirectoryRoot", "DirectoryWatcher", "FileChange", "FileInfo", "FileKind", "MappedFile", "SeekFrom"]),
-    ("path.sg", include_str!("std/path.sg"), &["Path"]),
-    ("environment.sg", include_str!("std/environment.sg"), &["Environment", "VariableError"]),
-    ("process.sg", include_str!("std/process.sg"), &["Command", "Process", "Pipeline", "ExitStatus", "ProcessError", "ProcessChange"]),
-    ("terminal.sg", include_str!("std/terminal.sg"), &["Terminal", "TerminalSize", "RawMode"]),
-    ("net.sg", include_str!("std/net.sg"), &["SocketAddress", "UdpSocket", "Received"]),
-    ("signals.sg", include_str!("std/signals.sg"), &["Signal", "Signals", "SignalListener"]),
     ("atomic.sg", include_str!("std/atomic.sg"), &["MemoryOrder"]),
-    ("checksum.sg", include_str!("std/checksum.sg"), &["Crc32", "Adler32"]),
-    ("hash.sg", include_str!("std/hash.sg"), &["Sha256", "Hmac", "Bytes"]),
     ("log.sg", include_str!("std/log.sg"), &["Log", "LogLevel"]),
-    ("unicode.sg", include_str!("std/unicode.sg"), &["UnicodeCategory"]),
     ("streams.sg", include_str!("std/streams.sg"), &["IReader", "IWriter", "IAsyncReader", "IAsyncWriter"]),
 ];
 
@@ -47,10 +37,12 @@ include!(concat!(env!("OUT_DIR"), "/std_names.rs"));
 const COMPILER_NAMES: &[&str] = &["System", "Clock", "Entropy"];
 
 /// Whether `name` is kept for the language's own module, so that no package and no folder of a
-/// program is given it (choice 2636): what the compiler's own calls are written with, and every
-/// name the module declares at the top that starts with a capital (`LogFrom`, `Civil`).
+/// program is given it (choice 2636): what the compiler's own calls are written with, every
+/// name a file of `std` or of a module inside it declares at the top that starts with a capital
+/// (`LogFrom`, `Civil`, `UnicodeHiddenRanges`; choice 2970), and the types the modules inside
+/// `std` give (`Json`, `Hex`; choice 2964).
 pub fn is_std_name(name: &str) -> bool {
-    COMPILER_NAMES.contains(&name) || STD_NAMES.contains(&name)
+    COMPILER_NAMES.contains(&name) || STD_NAMES.contains(&name) || std_module_of_type(name).is_some()
 }
 
 /// Whether a module written after `use` is the language's own or is looked for inside it: `std`,
@@ -61,9 +53,22 @@ pub fn names_std(module: &str) -> bool {
 
 /// What a line that names the language's own module is told (choices 545, 2696, 2697): the
 /// module is seen with no line.
-pub fn use_of_std(span: Span) -> crate::diag::Diag {
-    crate::diag::Diag::error(span, "`std` is the language's own module, and its types are seen from every module")
-        .hint("take the line away: `Duration`, `Instant` and `DateTime` need no `use`")
+pub fn use_of_std(span: Span, module: &str) -> crate::diag::Diag {
+    let diag = crate::diag::Diag::error(span, "`std` is the language's own module, and its types are seen from every module");
+    // `use std.json`: the types of a module inside `std` are seen so too (choice 2965).
+    match std_module(module) {
+        Some(inner) => diag.hint(no_line_for(inner)),
+        None => diag.hint("take the line away: `Duration`, `Instant` and `DateTime` need no `use`"),
+    }
+}
+
+/// The hint of a `use` line that names a module inside `std`, `use std.json` or `use json`
+/// (choices 2965, 2967): "take the line away: `Json`, `JsonValue` and the other types of `std`
+/// need no `use`". The module itself is not named: a message writes `std.json` as `json`, which
+/// is the line it refuses.
+pub fn no_line_for(inner: &StdModule) -> String {
+    let types: Vec<String> = inner.types.iter().take(2).map(|name| format!("`{name}`")).collect();
+    format!("take the line away: {} and the other types of `std` need no `use`", types.join(", "))
 }
 
 /// What a line that names a module as another language does is told beside its mistake (choices
@@ -79,7 +84,7 @@ fn std_map() -> Arc<ModuleMap> {
 /// The files of the language's own module, a name and its text each, as they are written to the
 /// disk for an editor to open (choice 2479).
 pub fn std_files() -> Vec<(&'static str, &'static str)> {
-    STD_FILES.iter().map(|(name, text, _)| (*name, *text)).collect()
+    STD_FILES.iter().map(|(name, text, _)| (*name, *text)).chain(STD_MODULES.iter().flat_map(|inner| inner.files.iter().map(|(name, text, _)| (*name, *text)))).collect()
 }
 
 /// Whether `folder` holds the sources of the language's own module, as `interpreter/src/std` of
@@ -89,18 +94,41 @@ pub fn is_std_source_folder(folder: &Path) -> bool {
     folder.file_name().is_some_and(|name| name == STD_MODULE) && STD_FILES.iter().all(|(name, _, _)| folder.join(name).is_file())
 }
 
+/// The folder of the sources of the language's own module that `file` is one of: the folder it
+/// lies in, or for a file of a module inside `std` (`std/files/path.sg`, choice 2964) the folder
+/// above that.
+pub fn std_source_root(file: &Path) -> Option<PathBuf> {
+    let folder = file.parent()?;
+    if is_std_source_folder(folder) {
+        return Some(folder.to_path_buf());
+    }
+    let above = folder.parent()?;
+    let name = folder.file_name()?.to_str()?;
+    (is_std_source_folder(above) && STD_MODULES.iter().any(|inner| inner.name == name)).then(|| above.to_path_buf())
+}
+
 /// The language's own module read from its sources in `folder` (choice 2512), as an editor shows
-/// them while they are written: every `.sg` file there, by its path, from `open` when the editor
-/// holds it, all in the module `std`, so that the calls only the module may make are allowed and
-/// its files see what each other keep to the module.
+/// them while they are written: every `.sg` file there, in the module `std`, and the files of the
+/// modules inside it, each in its module (`std.files`), by their paths, from `open` when the
+/// editor holds them, so that the calls only `std` may make are allowed and its files see what
+/// each other keep to themselves.
 pub fn load_std_over(folder: &Path, open: &HashMap<PathBuf, String>) -> Result<Sources, String> {
     let mut sources = Sources { text: String::new(), files: Vec::new(), root: Some(folder.to_path_buf()), lib_dirs: Vec::new(), map: Arc::default(), packages: Vec::new(), name: STD_MODULE.to_string(), only_test: None };
+    let read = |file: &Path| match open.get(file) {
+        Some(text) => Ok(text.clone()),
+        None => crate::reading::source(file, Some(folder)),
+    };
     for file in sg_files(folder) {
-        let text = match open.get(&file) {
-            Some(text) => text.clone(),
-            None => crate::reading::source(&file, Some(folder))?,
-        };
+        let text = read(&file)?;
         sources.add(file.to_string_lossy().into_owned(), STD_MODULE, &text, true, std_map());
+    }
+    for inner in STD_MODULES {
+        let map = std_module_map(inner);
+        for (name, _, _) in inner.files {
+            let file = folder.join(name);
+            let text = read(&file)?;
+            sources.add(file.to_string_lossy().into_owned(), inner.module, &text, true, map.clone());
+        }
     }
     Ok(sources)
 }
@@ -111,27 +139,204 @@ pub fn std_file_name(path: &str) -> Option<&str> {
     path.strip_prefix("<built-in>/std/")
 }
 
-/// The official packages (choice 2266): once in the language's own module, now each a package of
-/// its own at `sg-lang.org/<name>`, with the types it gives. A program that names one of these types
-/// and has no such package is told which `require` line brings it (choice 2273).
-pub const OFFICIAL_PACKAGES: &[(&str, &[&str])] = &[
-    ("json", &["Json", "JsonValue", "JsonObject", "JsonOptions", "JsonError", "JsonErrorKind", "JsonReader", "JsonToken"]),
-    ("regex", &["Regex", "RegexError", "RegexErrorKind", "Match", "Captures"]),
-    ("compression", &["Deflate", "Zlib", "Gzip", "Compressor", "Decompressor", "GzipReader", "CompressError", "ZipReader", "ZipWriter", "ZipEntry", "ZipMethod", "ZipError"]),
-    ("http", &["HttpConnection", "HttpRequest", "HttpOptions"]),
-    ("encoding", &["Hex", "Base64", "Percent", "DecodeError"]),
-    ("commandline", &["CommandLine", "Arguments", "CommandLineError"]),
-    ("unicode", &["Unicode", "NormalizationForm"]),
-    ("netoptions", &["UdpOptions", "Multicast"]),
-    ("sql", &["DbValue", "DbError", "IDriver", "IConnection", "IRows"]),
+/// A module inside the language's own module (choice 2964): written in SG, with the privileges of
+/// `std` (choice 2970), its files read each when a file names one of its types. Its `public` types
+/// are seen from every module with nothing written, as the types of `std` are (choice 2965); what
+/// it keeps to itself stays in it.
+pub struct StdModule {
+    /// The folder of its files in `src/std/`.
+    pub name: &'static str,
+    /// The module its files are, `std.json`. No file writes it: it keeps the names of one module
+    /// apart from those of another and of the files of `std` itself.
+    pub module: &'static str,
+    /// Its files, each by its path from `src/std/`, its text and the types that bring it: a file
+    /// is read when a file of the program, of `std` or of a module names one of them, as a file at
+    /// the top of `std` is.
+    pub files: &'static [(&'static str, &'static str, &'static [&'static str])],
+    /// The types it gives every file.
+    pub types: &'static [&'static str],
+}
+
+/// The modules inside `std` (choices 2964, 2972 to 2976). Those of `json` to `sql` were the official
+/// packages of choices 2266 and 2287, each taken by a `require` line and a `use` line; `files`,
+/// `os`, `net`, `hash` and the category of `unicode` were files of `std` itself. A file names their
+/// types with no line (choice 2965).
+pub static STD_MODULES: &[StdModule] = &[
+    StdModule { name: "json", module: "std.json", files: &[("json/json.sg", include_str!("std/json/json.sg"), JSON)], types: JSON },
+    StdModule { name: "regex", module: "std.regex", files: &[("regex/regex.sg", include_str!("std/regex/regex.sg"), REGEX)], types: REGEX },
+    StdModule {
+        name: "compression",
+        module: "std.compression",
+        files: &[
+            ("compression/compression.sg", include_str!("std/compression/compression.sg"), &["Deflate", "Zlib", "Gzip", "Compressor", "Decompressor", "GzipReader", "CompressError", "ZipReader", "ZipWriter"]),
+            ("compression/zip.sg", include_str!("std/compression/zip.sg"), &["ZipReader", "ZipWriter", "ZipEntry", "ZipMethod", "ZipError"]),
+        ],
+        types: &["Deflate", "Zlib", "Gzip", "Compressor", "Decompressor", "GzipReader", "CompressError", "ZipReader", "ZipWriter", "ZipEntry", "ZipMethod", "ZipError"],
+    },
+    StdModule { name: "http", module: "std.http", files: &[("http/http.sg", include_str!("std/http/http.sg"), HTTP)], types: HTTP },
+    StdModule { name: "encoding", module: "std.encoding", files: &[("encoding/encoding.sg", include_str!("std/encoding/encoding.sg"), ENCODING)], types: ENCODING },
+    StdModule { name: "commandline", module: "std.commandline", files: &[("commandline/commandline.sg", include_str!("std/commandline/commandline.sg"), COMMAND_LINE)], types: COMMAND_LINE },
+    StdModule {
+        name: "unicode",
+        module: "std.unicode",
+        files: &[
+            ("unicode/category.sg", include_str!("std/unicode/category.sg"), &["UnicodeCategory"]),
+            ("unicode/tables.sg", include_str!("std/unicode/tables.sg"), &["Unicode", "NormalizationForm"]),
+            ("unicode/unicode.sg", include_str!("std/unicode/unicode.sg"), &["Unicode", "NormalizationForm"]),
+        ],
+        types: &["Unicode", "NormalizationForm", "UnicodeCategory"],
+    },
+    StdModule {
+        name: "net",
+        module: "std.net",
+        files: &[
+            ("net/net.sg", include_str!("std/net/net.sg"), &["SocketAddress", "UdpSocket", "Received"]),
+            ("net/options.sg", include_str!("std/net/options.sg"), &["UdpOptions", "Multicast"]),
+        ],
+        types: &["SocketAddress", "UdpSocket", "Received", "UdpOptions", "Multicast"],
+    },
+    StdModule { name: "sql", module: "std.sql", files: &[("sql/sql.sg", include_str!("std/sql/sql.sg"), SQL)], types: SQL },
+    StdModule {
+        name: "files",
+        module: "std.files",
+        files: &[
+            ("files/files.sg", include_str!("std/files/files.sg"), &["Directory", "DirectoryEntry", "DirectoryRoot", "DirectoryWatcher", "FileChange", "FileInfo", "FileKind", "MappedFile", "SeekFrom"]),
+            ("files/path.sg", include_str!("std/files/path.sg"), &["Path"]),
+        ],
+        types: &["Directory", "DirectoryEntry", "DirectoryRoot", "DirectoryWatcher", "FileChange", "FileInfo", "FileKind", "MappedFile", "SeekFrom", "Path"],
+    },
+    StdModule {
+        name: "os",
+        module: "std.os",
+        files: &[
+            ("os/environment.sg", include_str!("std/os/environment.sg"), &["Environment", "VariableError"]),
+            ("os/process.sg", include_str!("std/os/process.sg"), &["Command", "Process", "Pipeline", "ExitStatus", "ProcessError", "ProcessChange"]),
+            ("os/signals.sg", include_str!("std/os/signals.sg"), &["Signal", "Signals", "SignalListener"]),
+            ("os/terminal.sg", include_str!("std/os/terminal.sg"), &["Terminal", "TerminalSize", "RawMode"]),
+        ],
+        types: &["Environment", "VariableError", "Command", "Process", "Pipeline", "ExitStatus", "ProcessError", "ProcessChange", "Signal", "Signals", "SignalListener", "Terminal", "TerminalSize", "RawMode"],
+    },
+    StdModule {
+        name: "hash",
+        module: "std.hash",
+        files: &[("hash/checksum.sg", include_str!("std/hash/checksum.sg"), &["Crc32", "Adler32"]), ("hash/hash.sg", include_str!("std/hash/hash.sg"), &["Sha256", "Hmac", "Bytes"])],
+        types: &["Crc32", "Adler32", "Sha256", "Hmac", "Bytes"],
+    },
 ];
 
-/// The version of the official packages a hint writes on the `require` line it gives.
-pub const OFFICIAL_VERSION: &str = "0.1.0";
+const JSON: &[&str] = &["Json", "JsonValue", "JsonObject", "JsonOptions", "JsonError", "JsonErrorKind", "JsonReader", "JsonToken"];
+const REGEX: &[&str] = &["Regex", "RegexError", "RegexErrorKind", "RegexMatch", "RegexCaptures"];
+const HTTP: &[&str] = &["HttpConnection", "HttpRequest", "HttpOptions"];
+const ENCODING: &[&str] = &["Hex", "Base64", "Percent", "DecodeError"];
+const COMMAND_LINE: &[&str] = &["CommandLine", "CommandLineArguments", "CommandLineError"];
+const SQL: &[&str] = &["Sql", "DbValue", "DbError", "IDriver", "IConnection", "IRows"];
 
-/// The official package that gives the type `name`.
-pub fn official_package(name: &str) -> Option<&'static str> {
-    OFFICIAL_PACKAGES.iter().find(|(_, types)| types.contains(&name)).map(|(package, _)| *package)
+/// The module inside `std` kept as `module`, `std.json`.
+pub fn std_module(module: &str) -> Option<&'static StdModule> {
+    STD_MODULES.iter().find(|inner| inner.module == module)
+}
+
+/// The module inside `std` that gives the type `name`, as it is kept: `std.json` for `Json`.
+pub fn std_module_of_type(name: &str) -> Option<&'static str> {
+    STD_MODULES.iter().find(|inner| inner.types.contains(&name)).map(|inner| inner.module)
+}
+
+/// The name a type of `std` is kept by, whichever file of it gives the type: `std.Duration`, and
+/// `std.files.FileInfo` for a type of a module inside it (choice 2972).
+pub fn std_type(name: &str) -> String {
+    match std_module_of_type(name) {
+        Some(module) => format!("{module}.{name}"),
+        None => format!("{STD_MODULE}.{name}"),
+    }
+}
+
+/// Every type the modules inside `std` give.
+pub fn std_module_types() -> impl Iterator<Item = &'static str> {
+    STD_MODULES.iter().flat_map(|inner| inner.types.iter().copied())
+}
+
+/// The module inside `std` that was the official package at `address` (`sg-lang.org/json`): a
+/// `require` line and `sg add` that still name it are told it needs no line (choice 2967).
+pub fn std_module_once_at(address: &str) -> Option<&'static StdModule> {
+    let name = address.strip_prefix("sg-lang.org/")?;
+    STD_MODULES.iter().find(|inner| inner.name == name)
+}
+
+/// What a line that still takes a module inside `std` as a package is told (choice 2967).
+pub fn comes_with_the_language(inner: &StdModule) -> String {
+    format!("`{}` comes with the language and is no package: take the line away, and its `local` line and the `use {}` lines of the files; {}", inner.name, inner.name, seen_with_no_line(inner))
+}
+
+/// What `sg add` of the address a module inside `std` had as a package is told (choice 2967).
+pub fn nothing_to_add(inner: &StdModule) -> String {
+    format!("`{}` comes with the language and is no package: there is nothing to add; {}", inner.name, seen_with_no_line(inner))
+}
+
+/// The first types of a module inside `std`, and that no line is written for them.
+fn seen_with_no_line(inner: &StdModule) -> String {
+    let types: Vec<String> = inner.types.iter().take(2).map(|name| format!("`{name}`")).collect();
+    format!("{} and its other types are seen from every module", types.join(", "))
+}
+
+/// A name as a program writes it, where it is kept with a module that comes with the language in
+/// front: `Duration` for `std.Duration`, `Json.parse` for `std.json.Json.parse`. `None` for a name
+/// of the program or of a package. The types of the modules inside `std` are written as those of the
+/// language's own module are, with no module (choice 2965).
+pub fn without_std(full: &str) -> Option<&str> {
+    let rest = full.strip_prefix("std.")?;
+    Some(match rest.split_once('.') {
+        Some((module, name)) if STD_MODULES.iter().any(|inner| inner.name == module) => name,
+        _ => rest,
+    })
+}
+
+/// A text that names types with the module that comes with the language in front, as a program
+/// writes them: `List<Json>` for `List<std.json.Json>`.
+pub fn plain(text: &str) -> String {
+    if !text.contains("std.") {
+        return text.to_string();
+    }
+    STD_MODULES.iter().fold(text.to_string(), |text, inner| text.replace(&format!("{}.", inner.module), "")).replace("std.", "")
+}
+
+/// The same for a name of the language's own module alone: `Duration` for `std.Duration`, and
+/// `None` for `std.json.Json`, which a module inside `std` declares.
+pub fn of_language(full: &str) -> Option<&str> {
+    full.strip_prefix("std.").filter(|_| !in_std_module(full))
+}
+
+/// Whether the name `full` comes with the compiler: of the language's own module (`std.Writer`) or
+/// of a module inside `std` (`std.json.Json.parse`). Both are held to the rules a program meets
+/// only where the program calls into them, as `Writer` is (choice 2969): what waits, what needs an
+/// operating system and what allocates is told at the program's call, and a function of either that
+/// nothing calls is left out.
+pub fn of_core(full: &str) -> bool {
+    full.starts_with("std.")
+}
+
+/// Whether the name `full` is of a module inside `std`: `std.json.Json`, `std.json.Json.parse`.
+pub fn in_std_module(full: &str) -> bool {
+    full.strip_prefix("std.").and_then(|rest| rest.split_once('.')).is_some_and(|(module, _)| STD_MODULES.iter().any(|inner| inner.name == module))
+}
+
+/// Every module inside `std` as it is kept, for the files that reach it: all of them.
+fn std_module_names() -> Vec<(String, String)> {
+    STD_MODULES.iter().map(|inner| (inner.module.to_string(), inner.module.to_string())).collect()
+}
+
+/// How a file of a program with no package writes the names of modules: its own. The modules of
+/// the library are among those it reaches, for their types.
+pub fn program_map() -> Arc<ModuleMap> {
+    static MAP: std::sync::OnceLock<Arc<ModuleMap>> = std::sync::OnceLock::new();
+    MAP.get_or_init(|| Arc::new(ModuleMap { prefix: String::new(), packages: std_module_names(), every_package: Arc::new(STD_MODULES.iter().map(|inner| inner.module.to_string()).collect()), language: false })).clone()
+}
+
+/// How a file of a module inside `std` writes the names of modules: as a package does, its own
+/// module in front, reaching the language's own module and the other modules inside `std`. It
+/// is not a file of the language's own module, so the calls only that module makes are refused
+/// in it as they are in a package.
+fn std_module_map(inner: &StdModule) -> Arc<ModuleMap> {
+    Arc::new(ModuleMap { prefix: inner.module.to_string(), packages: std_module_names(), every_package: program_map().every_package.clone(), language: false })
 }
 
 /// The functions of the built-in `File` that the language's own module does the work of
@@ -258,37 +463,50 @@ impl Sources {
 
     /// A program that is one text.
     pub fn single(src: &str, path: &str) -> Sources {
-        let file = SourceFile { path: path.to_string(), module: String::new(), start: 0, end: src.len(), tested: true, map: Arc::default(), lines: std::sync::OnceLock::new() };
+        let file = SourceFile { path: path.to_string(), module: String::new(), start: 0, end: src.len(), tested: true, map: program_map(), lines: std::sync::OnceLock::new() };
         let name = Path::new(path).file_stem().map_or_else(|| "program".to_string(), |stem| stem.to_string_lossy().into_owned());
-        let mut sources = Sources { text: src.to_string(), files: vec![file], root: None, lib_dirs: Vec::new(), map: Arc::default(), packages: Vec::new(), name, only_test: None };
+        let mut sources = Sources { text: src.to_string(), files: vec![file], root: None, lib_dirs: Vec::new(), map: program_map(), packages: Vec::new(), name, only_test: None };
         sources.add_std();
         sources
     }
 
-    /// The files of the language's own module, after the files of the program, each when one of
-    /// them names a type of it.
+    /// The files that come with the language, after the files of the program: each file of `std`
+    /// and of a module inside it when a file names one of its types, of the program or of one
+    /// read before (a `ZipReader` names `Unicode`, a `FileInfo` a `DateTime`), until nothing more
+    /// is named.
     fn add_std(&mut self) {
         let mut named = HashSet::new();
         for file in &self.files {
             names_in(&self.text[..file.end], file.start, &mut named);
         }
-        if named.contains("File") && STD_FILE_CALLS.iter().any(|name| named.contains(*name)) {
-            named.insert("FileInfo".to_string());
-        }
-        if STD_READER_CALLS.iter().any(|name| named.contains(*name)) && (named.contains("File") || named.contains("StreamReader") || named.contains("StreamWriter")) {
-            named.insert("FileInfo".to_string());
-        }
-        if STD_STREAM_CALLS.iter().any(|name| named.contains(*name)) {
-            named.insert("SocketAddress".to_string());
-        }
-        if STD_CHAR_CALLS.iter().any(|name| named.contains(*name)) {
-            named.insert("UnicodeCategory".to_string());
-        }
-        // A file of the module may name a type of another (a `FileInfo` holds a `DateTime`), so
-        // the names of each file brought are looked at too, until nothing more is named.
+        let mut taken: Vec<Vec<bool>> = STD_MODULES.iter().map(|inner| vec![false; inner.files.len()]).collect();
         let mut added = vec![false; STD_FILES.len()];
+        let maps: Vec<Arc<ModuleMap>> = STD_MODULES.iter().map(std_module_map).collect();
         loop {
             let mut more = false;
+            if named.contains("File") && STD_FILE_CALLS.iter().any(|name| named.contains(*name)) {
+                named.insert("FileInfo".to_string());
+            }
+            if STD_READER_CALLS.iter().any(|name| named.contains(*name)) && (named.contains("File") || named.contains("StreamReader") || named.contains("StreamWriter")) {
+                named.insert("FileInfo".to_string());
+            }
+            if STD_STREAM_CALLS.iter().any(|name| named.contains(*name)) {
+                named.insert("SocketAddress".to_string());
+            }
+            if STD_CHAR_CALLS.iter().any(|name| named.contains(*name)) {
+                named.insert("UnicodeCategory".to_string());
+            }
+            for (at, inner) in STD_MODULES.iter().enumerate() {
+                for (part, (file, text, types)) in inner.files.iter().enumerate() {
+                    if !taken[at][part] && types.iter().any(|name| named.contains(*name)) {
+                        taken[at][part] = true;
+                        more = true;
+                        let start = self.add(format!("<built-in>/std/{file}"), inner.module, text, false, maps[at].clone());
+                        let file = &self.files[start];
+                        names_in(&self.text[..file.end], file.start, &mut named);
+                    }
+                }
+            }
             for (at, (file, text, types)) in STD_FILES.iter().enumerate() {
                 if !added[at] && types.iter().any(|name| named.contains(*name)) {
                     added[at] = true;
@@ -622,7 +840,7 @@ pub fn load_over(path: &Path, every_module: bool, open: &HashMap<PathBuf, String
         Some(text) => Ok(text.clone()),
         None => crate::reading::source(path, within),
     };
-    let mut sources = Sources { text: String::new(), files: Vec::new(), root: None, lib_dirs: Vec::new(), map: Arc::default(), packages: Vec::new(), name: program_name(path), only_test: None };
+    let mut sources = Sources { text: String::new(), files: Vec::new(), root: None, lib_dirs: Vec::new(), map: program_map(), packages: Vec::new(), name: program_name(path), only_test: None };
     let (root, root_files) = if path.is_dir() {
         let files = sg_files(path);
         if files.is_empty() {
@@ -639,8 +857,8 @@ pub fn load_over(path: &Path, every_module: bool, open: &HashMap<PathBuf, String
     sources.root = Some(root.clone());
     if let Some(project) = project::read(&root)? {
         sources.packages = packages(&project, &base)?;
-        let every: Arc<Vec<String>> = Arc::new(sources.packages.iter().map(|package| package.name.clone()).collect());
-        sources.map = Arc::new(ModuleMap { prefix: String::new(), packages: sources.packages.iter().filter(|package| package.named).map(|package| (package.name.clone(), package.name.clone())).collect(), every_package: every.clone(), language: false });
+        let every: Arc<Vec<String>> = Arc::new(sources.packages.iter().map(|package| package.name.clone()).chain(STD_MODULES.iter().map(|inner| inner.module.to_string())).collect());
+        sources.map = Arc::new(ModuleMap { prefix: String::new(), packages: sources.packages.iter().filter(|package| package.named).map(|package| (package.name.clone(), package.name.clone())).chain(std_module_names()).collect(), every_package: every.clone(), language: false });
         for package in &mut sources.packages {
             Arc::get_mut(&mut package.map).expect("not shared yet").every_package = every.clone();
         }
@@ -709,6 +927,11 @@ pub fn load_over(path: &Path, every_module: bool, open: &HashMap<PathBuf, String
                 if !file.map.reaches(&module) {
                     continue;
                 }
+                // A module inside `std` is no folder: its files come with the compiler, when
+                // one of its types is named.
+                if names_std(&module) {
+                    continue;
+                }
                 if exists(&module) {
                     wanted.push(module);
                     continue;
@@ -771,6 +994,9 @@ fn packages(project: &Project, base: &Path) -> Result<Vec<Package>, String> {
     };
     let mut found: Vec<Found> = Vec::new();
     for require in &project.requires {
+        if let Some(inner) = std_module_once_at(&require.address) {
+            return Err(format!("{}: {}", at(require.line), comes_with_the_language(inner)));
+        }
         if holds_modules(base, &require.name) {
             return Err(format!("{}: the folder `{}` beside the program has the name of the package `{}`: one of them is named otherwise", at(require.line), require.name, require.name));
         }
@@ -848,6 +1074,7 @@ fn packages(project: &Project, base: &Path) -> Result<Vec<Package>, String> {
             }
             names.push((needed.name.clone(), given.name.clone()));
         }
+        names.extend(std_module_names());
         let map = Arc::new(ModuleMap { prefix: package.name.clone(), packages: names, every_package: Arc::default(), language: false });
         packages.push(Package {
             name: package.name.clone(),
@@ -916,7 +1143,8 @@ mod tests {
     #[test]
     fn std_names_are_those_declared() {
         let mut declared = std::collections::BTreeSet::new();
-        for (file, text, _) in STD_FILES {
+        let modules = STD_MODULES.iter().flat_map(|inner| inner.files.iter());
+        for (file, text, _) in STD_FILES.iter().chain(modules) {
             let program = crate::parser::parse(text).unwrap_or_else(|_| panic!("{file} is read"));
             let names = program.structs.iter().map(|decl| &decl.name)
                 .chain(program.enums.iter().map(|decl| &decl.name))
@@ -924,7 +1152,8 @@ mod tests {
                 .chain(program.aliases.iter().map(|decl| &decl.name))
                 .chain(program.consts.iter().map(|decl| &decl.name))
                 .chain(program.statics.iter().map(|decl| &decl.name))
-                .chain(program.funcs.iter().map(|func| &func.name).filter(|name| !name.contains('.')));
+                // A function of C declared in an `extern` block (`WSAStartup`) has C's name, not one of SG.
+                .chain(program.funcs.iter().filter(|func| func.foreign.is_none()).map(|func| &func.name).filter(|name| !name.contains('.')));
             // What the parser makes of its own (`LogFrom#init`) has a `#`, which no name written has.
             declared.extend(names.filter(|name| name.starts_with(|c: char| c.is_ascii_uppercase()) && !name.contains('#')).cloned());
         }

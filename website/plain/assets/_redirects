@@ -5,19 +5,12 @@
 /docs/*      /:splat              301
 /search      /reference/          301
 
-# The pages of the modules that became official packages (choices 2276, 2294) moved under /library/packages/.
-/library/json          /library/packages/json          301
-/library/regex         /library/packages/regex         301
-/library/compression   /library/packages/compression   301
-/library/zip           /library/packages/zip           301
-/library/http          /library/packages/http          301
-/library/encoding      /library/packages/encoding      301
-/library/command-line  /library/packages/commandline   301
-
-# Package addresses: `sg` fetches the package `sg-lang.org/NAME` from `https://sg-lang.org/NAME`, and git's
-# first request there is led to the repository of the package (choice 2268); git takes the rest from it.
-# A package gets its line here when it becomes a repository of its own, at the preview, and only once `sg`
-# itself knows the repository and the commit each official name stands for (choice 2669).
+# The pages that were under /library/packages/ while their modules were packages, and the page
+# of the command line under its first name.
+/library/packages               /library/                 301
+/library/packages/              /library/                 301
+/library/packages/:page         /library/:page            301
+/library/command-line           /library/commandline      301
 
 # Pages that left the site for the repository (choice 2316): the site keeps what a developer using SG needs, and
 # the history of the project, the map of the repository and the list of what is still slower are kept there.
