@@ -1,0 +1,108 @@
+// What only the driver in memory does: the tests of what both drivers do are beside `main.sg`.
+use sql
+
+Result<IConnection*, DbError> opened() {
+    return MemoryDriver().open("memory:")
+}
+
+bool refused(ref IConnection db, read string text) {
+    return db.execute(text) is Error(Statement(_))
+}
+
+test "the words of a statement in any case, its names as they are written in lower case" {
+    var db = try opened()
+    _ = try db.execute("CREATE TABLE Jobs (Title TEXT NOT NULL, Salary_2 INTEGER)")
+    _ = try db.execute("INSERT INTO JOBS VALUES ('a', 1)")
+    var rows = try db.query("SeLeCt TITLE, salary_2 FROM jobs WHERE Title = 'a'")
+    assert(try rows.next())
+    assert(rows.name(0) == "title" && rows.name(1) == "salary_2")
+}
+
+test "the text of a statement, read to its last byte" {
+    var db = try opened()
+    _ = try db.execute("create table t (a, b)")
+    assert(refused(ref db, "create table"))
+    assert(refused(ref db, "create table u"))
+    assert(refused(ref db, "create table u ()"))
+    assert(refused(ref db, "create table u (a,)"))
+    assert(refused(ref db, "create table u (a not)"))
+    assert(refused(ref db, "create table u (a varchar(20))"))
+    assert(refused(ref db, "create table u (a) b"))
+    assert(refused(ref db, "insert into t values ()"))
+    assert(refused(ref db, "insert into t values (1,)"))
+    assert(refused(ref db, "insert into t values (1 2)"))
+    assert(refused(ref db, "insert into t values (1, 2) 3"))
+    assert(refused(ref db, "insert into t values (a, 2)"))
+    assert(refused(ref db, "insert into t values (99999999999999999999, 2)"))
+    assert(refused(ref db, "insert into t values (1.2.3, 2)"))
+    assert(refused(ref db, "insert into t values (1e, 2)"))
+    assert(refused(ref db, "insert into t values (-, 2)"))
+    assert(refused(ref db, "insert into t values (1, 2);"))
+    assert(refused(ref db, "insert into t values (1, 'ğ' %)"))
+    assert(refused(ref db, "delete t"))
+    assert(refused(ref db, "delete from t where"))
+    assert(refused(ref db, "delete from t where a"))
+    assert(refused(ref db, "delete from t where a ="))
+    assert(refused(ref db, "delete from t where a = 1 and b = 2"))
+    assert(refused(ref db, "update t set a = 1"))
+    assert(db.query("select from t") is Error(Statement(_)))
+    assert(db.query("select a, from t") is Error(Statement(_)))
+    assert(db.query("select a b from t") is Error(Statement(_)))
+    assert(db.query("select * from") is Error(Statement(_)))
+    assert(db.query("select *, a from t") is Error(Statement(_)))
+    assert(db.execute("insert into t values (1, 2)") is Ok(n) && n == 1)
+    assert(db.execute("  insert\n\tinto t\r\nvalues(-1,+2)") is Error(Statement(message)) && message == "a character no statement of this driver has, at byte 28")
+    assert(db.execute("select * from t") is Error(Statement(message)) && message == "a select gives rows: run it with query")
+    assert(db.execute("drop table t") is Error(Statement(message)) && message == "expected create, insert, select or delete, found drop")
+    assert(db.execute("insert into t values (1") is Error(Statement(message)) && message == "expected `,` or `)`, found the end of the statement")
+}
+
+test "a column keeps the value it is given, whatever its type says" {
+    var db = try opened()
+    _ = try db.execute("create table t (n integer, word text)")
+    _ = try db.execute("insert into t values (?, ?)", read List<DbValue> { DbValue.Text("12"), DbValue.Integer(7) })
+    var rows = try db.query("select n, word from t")
+    assert(try rows.next())
+    assert(rows.value(0) is Text(n) && n == "12")
+    assert(rows.value(1) is Integer(word) && word == 7)
+}
+
+test "each connection has tables of its own" {
+    var first = try opened()
+    var second = try opened()
+    _ = try first.execute("create table t (n)")
+    assert(refused(ref second, "insert into t values (1)"))
+    _ = try second.execute("create table t (n)")
+    _ = try second.execute("insert into t values (1)")
+    var rows = try first.query("select * from t")
+    assert(!(try rows.next()))
+}
+
+test "the rows of a query are those the table had when it ran" {
+    var db = try opened()
+    _ = try db.execute("create table t (n)")
+    _ = try db.execute("insert into t values (1)")
+    _ = try db.execute("insert into t values (2)")
+    var rows = try db.query("select n from t")
+    assert(try db.execute("delete from t") == 2)
+    _ = try db.execute("insert into t values (3)")
+    assert(try rows.next())
+    assert(rows.value(0) is Integer(n) && n == 1)
+    assert(try rows.next())
+    assert(!(try rows.next()))
+}
+
+test "a statement nested a thousand deep is only a long statement" {
+    var db = try opened()
+    var text = string.withCapacity(8192)
+    for _ in 0..1000 {
+        text.write("((((")
+    }
+    assert(refused(ref db, read text))
+    var quotes = string.withCapacity(8192)
+    quotes.write("insert into t values ('")
+    for _ in 0..100000 {
+        quotes.write("''")
+    }
+    assert(refused(ref db, read quotes))
+}

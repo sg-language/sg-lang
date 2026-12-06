@@ -1,0 +1,62 @@
+// One program on two databases: the contracts come from the package `sql`, and SQLite and the tables
+// kept in memory are two drivers, each a module here with a type that implements `IDriver`. Which one
+// runs is chosen by the address: `sg examples/sql sqlite:app.db`, `sg examples/sql memory:`. Without an
+// address the program runs on both, one after the other. Its tests: `sg test examples/sql`.
+// SQLite is found as it is for `examples/sqlite`.
+use sql
+use memory
+use sqlite
+
+Result<void, DbError> main(List<string> args) {
+    var drivers = List<IDriver*> { new SqliteDriver(), new MemoryDriver() }
+    if args.length() > 0 {
+        return jobs(read drivers, read args[0])
+    }
+    try jobs(read drivers, "sqlite::memory:")
+    try jobs(read drivers, "memory:")
+
+    // An address no driver takes, and what each driver says of a statement it cannot run.
+    match sql.open(read drivers, "postgres://localhost/jobs") {
+        Ok(_) => print("opened")
+        Error(e) => print(e)
+    }
+    var addresses = List<string> { "sqlite::memory:", "memory:" }
+    for address in read addresses {
+        var db = try sql.open(read drivers, address)
+        match db.execute("insert into jobs values (?, ?)", read DbValue[2] { DbValue.Text("frontend"), DbValue.Null }) {
+            Ok(changed) => print($"{changed} row changed")
+            Error(e) => print($"{address} {e}")
+        }
+    }
+    return Ok()
+}
+
+Result<void, DbError> jobs(read List<IDriver*> drivers, read string address) {
+    var db = try sql.open(drivers, address)
+    print($"{address}")
+
+    _ = try db.execute("create table jobs (title text not null, salary integer)")
+    var titles = List<string> { "backend", "frontend", "intern" }
+    var salaries = List<DbValue> { DbValue.Integer(90000), DbValue.Integer(85000), DbValue.Null }
+    for i in 0..titles.length() {
+        _ = try db.execute("insert into jobs values (?, ?)", read DbValue[2] { DbValue.Text(titles[i].clone()), salaries[i].clone() })
+    }
+
+    var rows = try db.query("select title, salary from jobs")
+    while try rows.next() {
+        print($"  {rows.value(0)}: {rows.value(1)}")
+    }
+
+    var one = try db.query("select * from jobs where salary = ?", read DbValue[1] { DbValue.Integer(85000) })
+    while try one.next() {
+        print($"  {one.name(0)} = {one.value(0)}, {one.name(1)} = {one.value(1)}")
+    }
+
+    match db.execute("insert into jobs values (null, 1)") {
+        Ok(_) => print("  a job without a title")
+        Error(Constraint(message)) => print($"  refused: {message}")
+        Error(e) => return Error(e)
+    }
+    print($"  {try db.execute("delete from jobs where title = 'intern'")} row deleted")
+    return Ok()
+}

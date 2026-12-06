@@ -1,0 +1,30 @@
+use sqlite
+
+Result<void, SqliteError> main(List<string> args) {
+    var db = try Database.open(":memory:")
+    long count = long.parse(args[0]) ?? 1000000
+    try db.execute("create table t (id integer primary key, word text, n integer)")
+    var start = Instant.now()
+    try db.execute("begin")
+    var insert = try db.prepare("insert into t (word, n) values (?, ?)")
+    for i in 0..count {
+        try insert.bindText(1, read $"word {i}".toString())
+        try insert.bindLong(2, i)
+        _ = try insert.step()
+        insert.reset(false)
+    }
+    try db.execute("commit")
+    var inserted = start.elapsed().milliseconds()
+    start = Instant.now()
+    var select = try db.prepare("select word, n from t")
+    long sum = 0
+    long bytes = 0
+    while try select.step() {
+        var word = try select.columnText(0)
+        bytes += (word ?? "").length()
+        sum += select.columnLong(1)
+    }
+    print($"{sum} {bytes}")
+    print($"insert {inserted} ms, read {start.elapsed().milliseconds()} ms")
+    return Ok()
+}

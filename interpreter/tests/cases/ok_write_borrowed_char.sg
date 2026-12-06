@@ -1,0 +1,46 @@
+// A `char` a `match` looks at through a borrow is written into a text as the character it is, in a
+// `format` method and by `write` of a text.
+union Token : IFormattable {
+    Word(string text)
+    Symbol(char sign)
+    Small(byte b)
+    Flag(bool on)
+
+    void format(read this, ref Formatter f) {
+        match this {
+            Word(text) => f.write(text)
+            Symbol(sign) => f.write(sign)
+            Small(b) => f.write(b)
+            Flag(on) => f.write(on)
+        }
+    }
+}
+
+void add(ref string text, read char sign) {
+    text.write(sign)
+}
+
+void main() {
+    print(Token.Word("word"))
+    print(Token.Symbol('x'))
+    print(Token.Symbol('ğ'))
+    print(Token.Small(7))
+    print(Token.Flag(true))
+    var text = string.withCapacity(4)
+    var token = Token.Symbol('y')
+    match read token {
+        Symbol(sign) => text.write(sign)
+        _ => {}
+    }
+    match ref token {
+        Symbol(sign) => {
+            sign = '€'
+            text.write(sign)
+        }
+        _ => {}
+    }
+    var mark = '!'
+    add(ref text, read mark)
+    print(text)
+    print(token)
+}

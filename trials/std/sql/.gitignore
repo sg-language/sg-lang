@@ -1,0 +1,4 @@
+# Copied in and built by run.sh.
+contract/sqlite/
+direct/sqlite/
+build/

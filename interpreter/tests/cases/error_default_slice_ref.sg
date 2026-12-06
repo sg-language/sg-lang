@@ -1,0 +1,8 @@
+// A `ref` slice has no default value, as no `ref` parameter has.
+void sort(ref long[] xs = {}) {
+    xs.sort()
+}
+
+void main() {
+    sort()
+}

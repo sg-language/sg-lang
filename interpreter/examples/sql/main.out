@@ -1,0 +1,17 @@
+sqlite::memory:
+  backend: 90000
+  frontend: 85000
+  intern: null
+  title = frontend, salary = 85000
+  refused: NOT NULL constraint failed: jobs.title
+  1 row deleted
+memory:
+  backend: 90000
+  frontend: 85000
+  intern: null
+  title = frontend, salary = 85000
+  refused: NOT NULL constraint failed: jobs.title
+  1 row deleted
+no driver for postgres://localhost/jobs
+sqlite::memory: no such table: jobs
+memory: no such table: jobs

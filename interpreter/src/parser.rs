@@ -1979,6 +1979,23 @@ impl<'a> Parser<'a> {
             return Err(Diag::error(assign, "a `ref` parameter has no default value: there would be nothing for the function to change")
                 .note("a call that leaves an argument out is given a value, and a `ref` parameter is given a place"));
         }
+        // `read T[] items = {}`: a slice of no items (choice 2957). A slice owns nothing, so there is
+        // no value of its own to write: the call is given an empty list, lent, as it is where a
+        // `read List<T>` has the default `List<T>()`.
+        if ty.suffixes.last() == Some(&Suffix::Slice) {
+            if *self.peek() == Tok::LBrace && *self.peek_at(1) == Tok::RBrace {
+                let (open, close) = (self.bump().span, self.bump().span);
+                let mut item = ty.clone();
+                item.mode = None;
+                item.suffixes.pop();
+                let list = TypeExpr { mode: None, holder: None, checked: false, locked: false, atomic: None, raw: 0, vector: false, name: "List".into(), args: vec![item], suffixes: Vec::new(), span: ty.span };
+                let span = Span::new(open.start, close.end);
+                return Ok(FieldDefault::Expr(Expr { kind: ExprKind::Collection { ty: list, args: Vec::new(), items: None }, span, ty: Ty::Void, moved: false }));
+            }
+            return Err(Diag::error(self.span(), "the default value of a slice is `{}`, a slice of no items")
+                .note("a slice looks at items something else owns, and a default value is written where nothing owns any; a call that leaves the argument out gives the function no items")
+                .hint(format!("`{} {param} = {{}}`", &self.src[ty.span.start..ty.span.end])));
+        }
         let visible: Vec<(String, String)> = self.visible.iter().flatten().cloned().collect();
         self.in_const = true;
         let init = self.expr();

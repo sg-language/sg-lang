@@ -1,0 +1,338 @@
+// What a program may count on whichever driver it is given: each test runs on SQLite and on the tables
+// in memory, and asks the same of both.
+use sql
+use memory
+use sqlite
+
+Result<IConnection*, DbError> connect(read string address) {
+    var drivers = List<IDriver*> { new SqliteDriver(), new MemoryDriver() }
+    return sql.open(read drivers, address)
+}
+
+List<string> addresses() {
+    return List<string> { "sqlite::memory:", "memory:" }
+}
+
+// Whether two values are the same value: the same kind, and what it carries bit for bit.
+bool identical(read DbValue a, read DbValue b) {
+    match a {
+        Null => return b is Null
+        Integer(x) => match b {
+            Integer(y) => return x == y
+            _ => return false
+        }
+        Real(x) => match b {
+            Real(y) => return x.toBits() == y.toBits()
+            _ => return false
+        }
+        Text(x) => match b {
+            Text(y) => return x == y
+            _ => return false
+        }
+        Bytes(x) => match b {
+            Bytes(y) => return x == y
+            _ => return false
+        }
+    }
+}
+
+bool isStatement(Result<long, DbError> result) {
+    match result {
+        Error(Statement(_)) => return true
+        _ => return false
+    }
+}
+
+// The rows of a query, each value written as `print` writes it, the columns joined with `|`.
+Result<List<string>, DbError> lines(ref IConnection db, read string text, read DbValue[] args = {}) {
+    var found = List<string>()
+    var rows = try db.query(text, args)
+    while try rows.next() {
+        var line = string.withCapacity(32)
+        for i in 0..rows.columns() {
+            if i > 0 {
+                line.write('|')
+            }
+            line.write(rows.value(i))
+        }
+        found.add(line)
+    }
+    return Ok(found)
+}
+
+test "every kind of value comes back as it went in" {
+    var bytes = List<byte>()
+    for i in 0..256 {
+        bytes.add((byte)i)
+    }
+    var large = string.withCapacity(1 << 20)
+    for _ in 0..(1 << 16) {
+        large.write("çay ve simit, ")
+    }
+    var values = List<DbValue> {
+        DbValue.Null,
+        DbValue.Integer(0), DbValue.Integer(-1), DbValue.Integer(long.MaxValue), DbValue.Integer(long.MinValue),
+        DbValue.Real(0.1), DbValue.Real(-2.5e-300), DbValue.Real(double.MaxValue), DbValue.Real(double.Infinity),
+        DbValue.Text(""), DbValue.Text("O'Brien's \"blend\""), DbValue.Text("a zero\u{0}byte inside"), DbValue.Text("naïve 茶 🍵"),
+        DbValue.Text(large),
+        DbValue.Bytes(List<byte>()), DbValue.Bytes(bytes)
+    }
+    for address in addresses() {
+        var db = try connect(read address)
+        assert(try db.execute("create table kept (v)") == 0)
+        for i in 0..values.length() {
+            assert(try db.execute("insert into kept values (?)", read List<DbValue> { values[i].clone() }) == 1)
+        }
+        var rows = try db.query("select v from kept")
+        assert(rows.columns() == 1)
+        assert(rows.name(0) == "v")
+        nint at = 0
+        while try rows.next() {
+            assert(identical(rows.value(0), values[at]))
+            at += 1
+        }
+        assert(at == values.length())
+        // After the last row there is none, however often it is asked.
+        assert(!(try rows.next()))
+        assert(!(try rows.next()))
+    }
+}
+
+test "values written in the statement" {
+    for address in addresses() {
+        var db = try connect(read address)
+        _ = try db.execute("CREATE TABLE written (a, b, c, d)")
+        _ = try db.execute("Insert Into written Values (-12, 1.5, 'O''Brien', NULL)")
+        _ = try db.execute("insert into written values (9223372036854775807, 1e3, '', null)")
+        var found = try lines(ref db, "select * from written")
+        assert(found.length() == 2)
+        assert(found[0] == "-12|1.5|O'Brien|null")
+        assert(found[1] == "9223372036854775807|1000||null")
+        var rows = try db.query("SELECT d, a FROM written")
+        assert(rows.columns() == 2 && rows.name(0) == "d" && rows.name(1) == "a")
+    }
+}
+
+test "where chooses the rows, and a null equals nothing" {
+    for address in addresses() {
+        var db = try connect(read address)
+        _ = try db.execute("create table t (name, n)")
+        _ = try db.execute("insert into t values ('one', 1)")
+        _ = try db.execute("insert into t values ('uno', 1)")
+        _ = try db.execute("insert into t values ('two', 2)")
+        _ = try db.execute("insert into t values ('none', null)")
+        assert((try lines(ref db, "select name from t where n = 1")).length() == 2)
+        assert((try lines(ref db, "select name from t where n = ?", read List<DbValue> { DbValue.Integer(2) }))[0] == "two")
+        // A whole number equals the same number written with a point.
+        assert((try lines(ref db, "select name from t where n = 2.0"))[0] == "two")
+        assert((try lines(ref db, "select name from t where n = null")).length() == 0)
+        assert((try lines(ref db, "select name from t where n = ?", read List<DbValue> { DbValue.Null })).length() == 0)
+        assert((try lines(ref db, "select name from t where name = 'TWO'")).length() == 0)
+        assert((try lines(ref db, "select n from t where name = ?", read List<DbValue> { DbValue.Text("two") }))[0] == "2")
+    }
+}
+
+test "execute gives the rows changed" {
+    for address in addresses() {
+        var db = try connect(read address)
+        assert(try db.execute("create table t (n)") == 0)
+        for i in 0..10 {
+            assert(try db.execute("insert into t values (?)", read List<DbValue> { DbValue.Integer((long)(i % 3)) }) == 1)
+        }
+        // A statement that changes no row gives 0, not the count of the one before it.
+        assert(try db.execute("create table other (n)") == 0)
+        assert(try db.execute("delete from t where n = 7") == 0)
+        assert(try db.execute("delete from t where n = 0") == 4)
+        assert(try db.execute("delete from t") == 6)
+        assert((try lines(ref db, "select * from t")).length() == 0)
+    }
+}
+
+test "a statement that cannot run is an error that says why" {
+    for address in addresses() {
+        var db = try connect(read address)
+        _ = try db.execute("create table t (a, b not null)")
+        assert(isStatement(db.execute("insert into missing values (1)")))
+        assert(isStatement(db.execute("insert into t values (1)")))
+        assert(isStatement(db.execute("insert into t values (1, 2, 3)")))
+        assert(isStatement(db.execute("create table t (a)")))
+        assert(isStatement(db.execute("create table u (a, a)")))
+        assert(isStatement(db.execute("")))
+        assert(isStatement(db.execute("   ")))
+        assert(isStatement(db.execute("insert into t values (1, 'no end)")))
+        assert(isStatement(db.execute("insert into t values (1, 2")))
+        assert(isStatement(db.execute("insert t values (1, 2)")))
+        assert(isStatement(db.execute("frobnicate the table")))
+        assert(isStatement(db.execute("delete from t where missing = 1")))
+        assert(isStatement(db.execute("insert into t values (1, 2)\u{0}; delete from t")))
+        // A select gives rows, so it is not run with execute; nothing but a select is run with query.
+        assert(isStatement(db.execute("select * from t")))
+        match db.query("insert into t values (1, 2)") {
+            Error(Statement(_)) => {}
+            _ => panic("an insert run with query")
+        }
+        match db.query("select missing from t") {
+            Error(Statement(_)) => {}
+            _ => panic("a column that is not there")
+        }
+        assert((try lines(ref db, "select * from t")).length() == 0)
+    }
+}
+
+test "a value for each ?, no more and no fewer" {
+    for address in addresses() {
+        var db = try connect(read address)
+        _ = try db.execute("create table t (a, b)")
+        var one = List<DbValue> { DbValue.Integer(1) }
+        var three = List<DbValue> { DbValue.Integer(1), DbValue.Integer(2), DbValue.Integer(3) }
+        assert(isStatement(db.execute("insert into t values (?, ?)")))
+        assert(isStatement(db.execute("insert into t values (?, ?)", read one)))
+        assert(isStatement(db.execute("insert into t values (?, ?)", read three)))
+        assert(isStatement(db.execute("insert into t values (1, 2)", read one)))
+        match db.query("select * from t where a = ?") {
+            Error(Statement(_)) => {}
+            _ => panic("a ? without a value")
+        }
+        assert((try lines(ref db, "select * from t")).length() == 0)
+    }
+}
+
+test "one statement in a text" {
+    for address in addresses() {
+        var db = try connect(read address)
+        _ = try db.execute("create table t (a)")
+        assert(isStatement(db.execute("insert into t values (1); insert into t values (2)")))
+        assert(isStatement(db.execute("insert into t values (1); delete from t")))
+        assert((try lines(ref db, "select * from t")).length() == 0)
+    }
+}
+
+test "a column that must hold a value refuses a null" {
+    for address in addresses() {
+        var db = try connect(read address)
+        _ = try db.execute("create table t (name text not null, n integer)")
+        match db.execute("insert into t values (?, 1)", read List<DbValue> { DbValue.Null }) {
+            Error(Constraint(message)) => assert(message == "NOT NULL constraint failed: t.name")
+            _ => panic("a null where none may be")
+        }
+        assert(try db.execute("insert into t values ('', null)") == 1)
+    }
+}
+
+// The rows of a query whose connection ended before they were read.
+Result<IRows*, DbError> orphans(read string address) {
+    var db = try connect(read address)
+    _ = try db.execute("create table t (n)")
+    for i in 0..100 {
+        _ = try db.execute("insert into t values (?)", read List<DbValue> { DbValue.Integer((long)i) })
+    }
+    return db.query("select n from t")
+}
+
+test "rows are read after their connection ended" {
+    for address in addresses() {
+        var rows = try orphans(read address)
+        long sum = 0
+        while try rows.next() {
+            match rows.value(0) {
+                Integer(n) => sum += n
+                _ => panic("not a whole number")
+            }
+        }
+        assert(sum == 4950)
+    }
+}
+
+test "two queries of one connection are read side by side" {
+    for address in addresses() {
+        var db = try connect(read address)
+        _ = try db.execute("create table t (n)")
+        for i in 0..5 {
+            _ = try db.execute("insert into t values (?)", read List<DbValue> { DbValue.Integer((long)i) })
+        }
+        var outer = try db.query("select n from t")
+        nint pairs = 0
+        while try outer.next() {
+            var inner = try db.query("select n from t where n = ?", read List<DbValue> { outer.value(0).clone() })
+            while try inner.next() {
+                assert(identical(inner.value(0), outer.value(0)))
+                pairs += 1
+            }
+        }
+        assert(pairs == 5)
+    }
+}
+
+test "many rows, and a wide table" {
+    for address in addresses() {
+        var db = try connect(read address)
+        _ = try db.execute("create table t (n, word)")
+        for i in 0..20000 {
+            _ = try db.execute("insert into t values (?, ?)", read List<DbValue> { DbValue.Integer((long)i), DbValue.Text($"row {i}".toString()) })
+        }
+        var rows = try db.query("select word, n from t")
+        long seen = 0
+        while try rows.next() {
+            assert(identical(rows.value(1), read DbValue.Integer(seen)))
+            seen += 1
+        }
+        assert(seen == 20000)
+        assert(try db.execute("delete from t where n = 19999") == 1)
+        assert(try db.execute("delete from t") == 19999)
+
+        var create = string.withCapacity(4096)
+        var insert = string.withCapacity(4096)
+        var values = List<DbValue>()
+        create.write("create table wide (")
+        insert.write("insert into wide values (")
+        for i in 0..500 {
+            create.write(i > 0 ? ", " : "")
+            create.write($"c{i}")
+            insert.write(i > 0 ? ", ?" : "?")
+            values.add(DbValue.Integer((long)i))
+        }
+        create.write(")")
+        insert.write(")")
+        _ = try db.execute(read create)
+        assert(try db.execute(read insert, read values) == 1)
+        var wide = try db.query("select * from wide")
+        assert(try wide.next())
+        assert(wide.columns() == 500)
+        assert(wide.name(499) == "c499")
+        assert(identical(wide.value(499), read DbValue.Integer(499)))
+    }
+}
+
+// What a task does with a connection it is given: the rows it finds.
+Result<nint, DbError> counted(IConnection* db) {
+    _ = try db.execute("insert into t values (2)")
+    return Ok((try lines(ref db, "select * from t")).length())
+}
+
+test "a connection goes to another task" {
+    for address in addresses() {
+        var db = try connect(read address)
+        _ = try db.execute("create table t (n)")
+        _ = try db.execute("insert into t values (1)")
+        var task = Task.run(counted, db)
+        assert(try task.wait() == 2)
+    }
+}
+
+test "an address chooses its driver by what stands before the first colon" {
+    var refused = List<string> { "", "sqlite", "memory", "sqlitex:a.db", "SQLITE::memory:", "sql:memory:", ":memory:", "postgres://localhost/db" }
+    for address in refused {
+        match connect(read address) {
+            Error(NoDriver(named)) => assert(named == address)
+            _ => panic($"a driver took {address}")
+        }
+    }
+    match connect("memory:jobs") {
+        Error(CannotConnect(_)) => {}
+        _ => panic("a database in memory with a name")
+    }
+    match connect("sqlite:") {
+        Error(CannotConnect(_)) => {}
+        _ => panic("SQLite without a path")
+    }
+}

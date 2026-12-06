@@ -1,0 +1,395 @@
+// SQLite as a driver of `sql`. The functions of C stay inside this module: the program that takes the
+// driver writes no `unsafe`. `execute` keeps the statement it ran, to run it again when the next text is
+// the same; `query` gives its statement to the rows, which step through it as they are read.
+use sql
+
+extern "sqlite3" {
+    struct sqlite3
+    struct sqlite3_stmt
+    int sqlite3_threadsafe()
+    int sqlite3_open_v2(read CString filename, ref raw sqlite3 db, int flags, raw byte vfs)
+    int sqlite3_close_v2(raw sqlite3 db)
+    raw byte sqlite3_errmsg(raw sqlite3 db)
+    raw byte sqlite3_errstr(int code)
+    int sqlite3_system_errno(raw sqlite3 db)
+    int sqlite3_db_config(raw sqlite3 db, int op, ...)
+    int sqlite3_changes(raw sqlite3 db)
+    int sqlite3_total_changes(raw sqlite3 db)
+    int sqlite3_prepare_v2(raw sqlite3 db, raw byte sql, int bytes, ref raw sqlite3_stmt statement, ref raw byte tail)
+    int sqlite3_finalize(raw sqlite3_stmt statement)
+    int sqlite3_step(raw sqlite3_stmt statement)
+    int sqlite3_reset(raw sqlite3_stmt statement)
+    int sqlite3_clear_bindings(raw sqlite3_stmt statement)
+    int sqlite3_bind_parameter_count(raw sqlite3_stmt statement)
+    int sqlite3_bind_int64(raw sqlite3_stmt statement, int index, long value)
+    int sqlite3_bind_double(raw sqlite3_stmt statement, int index, double value)
+    int sqlite3_bind_text(raw sqlite3_stmt statement, int index, raw byte text, int bytes, CFunc<raw void, void> destructor)
+    int sqlite3_bind_blob(raw sqlite3_stmt statement, int index, raw byte data, int bytes, CFunc<raw void, void> destructor)
+    int sqlite3_bind_zeroblob(raw sqlite3_stmt statement, int index, int bytes)
+    int sqlite3_bind_null(raw sqlite3_stmt statement, int index)
+    int sqlite3_column_count(raw sqlite3_stmt statement)
+    raw byte sqlite3_column_name(raw sqlite3_stmt statement, int column)
+    int sqlite3_column_type(raw sqlite3_stmt statement, int column)
+    long sqlite3_column_int64(raw sqlite3_stmt statement, int column)
+    double sqlite3_column_double(raw sqlite3_stmt statement, int column)
+    raw byte sqlite3_column_text(raw sqlite3_stmt statement, int column)
+    raw byte sqlite3_column_blob(raw sqlite3_stmt statement, int column)
+    int sqlite3_column_bytes(raw sqlite3_stmt statement, int column)
+}
+
+public struct SqliteDriver : IDriver {
+    public SqliteDriver create() {
+        return SqliteDriver {}
+    }
+
+    public read string scheme(read this) {
+        return "sqlite"
+    }
+
+    // `sqlite:` and the path of a file, made if it is not there; `sqlite::memory:` for a database that
+    // lives as long as its connection.
+    public Result<IConnection*, DbError> open(read this, read string address) {
+        var path = address["sqlite:".length()..]
+        if path.length() == 0 {
+            return Error(DbError.CannotConnect("no path after sqlite:"))
+        }
+        // The rows of a query may be read on one thread while the connection is used on another, so
+        // SQLite has to guard the connection itself.
+        if unsafe sqlite3_threadsafe() == 0 {
+            return Error(DbError.CannotConnect("this SQLite was built without threads"))
+        }
+        var name = CString.from(path) ?? return Error(DbError.CannotConnect("a zero byte inside the path"))
+        raw sqlite3 db = null
+        // 0x10006: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX.
+        var code = unsafe sqlite3_open_v2(read name, ref db, 0x10006, null)
+        if code != 0 {
+            if db == null {
+                return Error(DbError.CannotConnect(codeText(code)))
+            }
+            // SQLite makes a connection even when it cannot open, to say why.
+            var message = lastText(db)
+            _ = unsafe sqlite3_close_v2(db)
+            return Error(DbError.CannotConnect(message))
+        }
+        // 1010: SQLITE_DBCONFIG_DEFENSIVE, which takes an `int` and an `int*` after `...`: SQL cannot
+        // write what SQLite keeps for itself.
+        raw int unused = null
+        code = unsafe sqlite3_db_config(db, 1010, (int)1, unused)
+        if code != 0 {
+            var message = lastText(db)
+            _ = unsafe sqlite3_close_v2(db)
+            return Error(DbError.CannotConnect(message))
+        }
+        return Ok(new SqliteConnection { handle = new shared Handle { db = db }, kept = null, keptText = "" })
+    }
+}
+
+// The connection of SQLite, closed when its last owner ends: the `SqliteConnection`, and the rows of
+// each query still read. It may go to another task: it is opened with SQLite's own lock around every call.
+struct Handle : IDisposable, unsafe ISendable {
+    raw sqlite3 db
+
+    void dispose(ref this) {
+        _ = unsafe sqlite3_close_v2(this.db)
+    }
+}
+
+string lastText(raw sqlite3 db) {
+    var text = unsafe string.fromCString(sqlite3_errmsg(db)) ?? "a message that is not UTF-8"
+    return text.clone()
+}
+
+string codeText(int code) {
+    var text = unsafe string.fromCString(sqlite3_errstr(code)) ?? "a message that is not UTF-8"
+    return text.clone()
+}
+
+// What SQLite says went wrong, as an error of `sql`.
+DbError failure(raw sqlite3 db, int code) {
+    // The first byte of a code is its kind; the rest says more (SQLITE_CONSTRAINT_UNIQUE is 19 | 8 << 8).
+    var kind = code & 0xFF
+    if kind == 19 {
+        return DbError.Constraint(lastText(db))
+    }
+    if kind == 13 {
+        return DbError.Io(IoError.NoSpace)
+    }
+    if kind == 10 {
+        var number = unsafe sqlite3_system_errno(db)
+        if number != 0 {
+            return DbError.Io(IoError.fromErrno(number))
+        }
+    }
+    return DbError.Statement(lastText(db))
+}
+
+// SQLITE_TRANSIENT: `(sqlite3_destructor_type)-1`, a pointer no function lies at. SQLite copies what is
+// bound with it, so the value may end after the call.
+CFunc<raw void, void> transient() {
+    nint minusOne = -1
+    return unsafe (CFunc<raw void, void>)(raw void)minusOne
+}
+
+// The one statement in `text`, with `args` bound to its `?`.
+Result<raw sqlite3_stmt, DbError> prepare(raw sqlite3 db, read string text, read DbValue[] args) {
+    if text.length() >= (nint)int.MaxValue {
+        return Error(DbError.Statement("a statement too long for SQLite"))
+    }
+    // SQLite reads a text up to its zero byte, so one inside would hide what follows it.
+    if text.asBytes().indexOf(0) is not null {
+        return Error(DbError.Statement("a zero byte inside the statement"))
+    }
+    // SQLite says where the first statement ends by an address inside the text, which has to stay where
+    // it is until that is looked at: a copy in memory of C's, zero after its last byte.
+    var copy = Memory.allocate<byte>(text.length() + 1)
+    if text.length() > 0 {
+        var room = unsafe Memory.viewRef(copy, text.length())
+        room.copyFrom(text.asBytes())
+    }
+    var prepared = prepareCopy(db, copy, args)
+    unsafe Memory.free(copy)
+    return prepared
+}
+
+Result<raw sqlite3_stmt, DbError> prepareCopy(raw sqlite3 db, raw byte text, read DbValue[] args) {
+    raw sqlite3_stmt statement = null
+    raw byte tail = null
+    var code = unsafe sqlite3_prepare_v2(db, text, -1, ref statement, ref tail)
+    if code != 0 {
+        return Error(failure(db, code))
+    }
+    if statement == null {
+        return Error(DbError.Statement("no statement in the text"))
+    }
+    // What follows the first statement is not run in silence: a second statement is an error.
+    raw sqlite3_stmt second = null
+    raw byte rest = null
+    code = unsafe sqlite3_prepare_v2(db, tail, -1, ref second, ref rest)
+    if code != 0 || second != null {
+        var error = code != 0 ? failure(db, code) : DbError.Statement("more than one statement in the text")
+        _ = unsafe sqlite3_finalize(second)
+        _ = unsafe sqlite3_finalize(statement)
+        return Error(error)
+    }
+    match bindAll(db, statement, args) {
+        Ok => return Ok(statement)
+        Error(error) => {
+            _ = unsafe sqlite3_finalize(statement)
+            return Error(error)
+        }
+    }
+}
+
+// Binds `args` to the `?` of `statement`, a value for each.
+Result<void, DbError> bindAll(raw sqlite3 db, raw sqlite3_stmt statement, read DbValue[] args) {
+    nint wanted = unsafe sqlite3_bind_parameter_count(statement)
+    if wanted != args.length() {
+        return Error(DbError.Statement($"the statement has {wanted} ? but {args.length()} values were given with it".toString()))
+    }
+    for i in 0..args.length() {
+        var code = bind(statement, (int)i + 1, args[i])
+        if code != 0 {
+            return Error(failure(db, code))
+        }
+    }
+    return Ok()
+}
+
+// Binds `value` to the `?` at `index`, counted from 1, and gives the code of SQLite.
+int bind(raw sqlite3_stmt statement, int index, read DbValue value) {
+    match value {
+        Null => return unsafe sqlite3_bind_null(statement, index)
+        Integer(number) => return unsafe sqlite3_bind_int64(statement, index, number)
+        Real(number) => return unsafe sqlite3_bind_double(statement, index, number)
+        Text(text) => {
+            if text.length() > (nint)int.MaxValue {
+                return 18
+            }
+            // An empty text has no address, and no address is how SQLite is given a null.
+            if text.length() == 0 {
+                var empty = List<byte> { 0 }
+                return unsafe sqlite3_bind_text(statement, index, empty.pointer(), 0, transient())
+            }
+            return unsafe sqlite3_bind_text(statement, index, text.asBytes().pointer(), (int)text.length(), transient())
+        }
+        Bytes(data) => {
+            if data.length() > (nint)int.MaxValue {
+                return 18
+            }
+            if data.length() == 0 {
+                return unsafe sqlite3_bind_zeroblob(statement, index, 0)
+            }
+            return unsafe sqlite3_bind_blob(statement, index, data.pointer(), (int)data.length(), transient())
+        }
+    }
+}
+
+struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
+    shared Handle handle
+    // The statement `execute` ran last and its text: a loop that runs one insert a million times
+    // prepares it once. `null` until the first. Nothing else reaches it, so it goes where the connection
+    // goes.
+    raw sqlite3_stmt kept
+    string keptText
+
+    public Result<long, DbError> execute(ref this, read string text, read DbValue[] args = {}) {
+        var db = this.handle.db
+        if this.kept != null && this.keptText == text {
+            try bindAll(db, this.kept, args)
+        } else {
+            var statement = try prepare(db, text, args)
+            if unsafe sqlite3_column_count(statement) != 0 {
+                _ = unsafe sqlite3_finalize(statement)
+                return Error(DbError.Statement("a statement that gives rows: run it with query"))
+            }
+            _ = unsafe sqlite3_finalize(this.kept)
+            this.kept = statement
+            this.keptText = text.clone()
+        }
+        var before = unsafe sqlite3_total_changes(db)
+        var code = unsafe sqlite3_step(this.kept)
+        // The error is read before the statement is made ready to run again, and what was bound is let
+        // go of: SQLite holds a copy of each text and of each run of bytes.
+        Result<long, DbError> result = Ok(0)
+        if code != 101 {
+            result = Error(failure(db, code))
+        } else if unsafe sqlite3_total_changes(db) != before {
+            // `sqlite3_changes` keeps the count of the last statement that changed rows, so one that
+            // changes none (`create table`) would give the count of the statement before it.
+            result = Ok((long)unsafe sqlite3_changes(db))
+        }
+        _ = unsafe sqlite3_reset(this.kept)
+        _ = unsafe sqlite3_clear_bindings(this.kept)
+        return result
+    }
+
+    void dispose(ref this) {
+        _ = unsafe sqlite3_finalize(this.kept)
+    }
+
+    public Result<IRows*, DbError> query(ref this, read string text, read DbValue[] args = {}) {
+        var db = this.handle.db
+        var statement = try prepare(db, text, args)
+        nint count = unsafe sqlite3_column_count(statement)
+        if count == 0 {
+            _ = unsafe sqlite3_finalize(statement)
+            return Error(DbError.Statement("a statement that gives no rows: run it with execute"))
+        }
+        var names = List<string>.withCapacity(count)
+        for i in 0..count {
+            var name = unsafe string.fromCString(sqlite3_column_name(statement, (int)i)) ?? "?"
+            names.add(name.clone())
+        }
+        var row = List<DbValue>.withCapacity(count)
+        for _ in 0..count {
+            row.add(DbValue.Null)
+        }
+        return Ok(new SqliteRows { handle = share this.handle, statement = statement, names = names, row = row, live = false, done = false })
+    }
+}
+
+struct SqliteRows : IRows, IDisposable {
+    // One more owner of the connection: the rows are read to their end also after the program let go
+    // of the `IConnection*` they came from.
+    shared Handle handle
+    raw sqlite3_stmt statement
+    List<string> names
+    // A value for each column, those of the row `next` stopped at while `live` is true. They are kept
+    // from row to row: a text is written over the text of the row before it, which takes no memory
+    // once the longest one was read.
+    List<DbValue> row
+    bool live
+    bool done
+
+    public Result<bool, DbError> next(ref this) {
+        this.live = false
+        if this.done {
+            return Ok(false)
+        }
+        var code = unsafe sqlite3_step(this.statement)
+        if code != 100 {
+            this.done = true
+            if code == 101 {
+                return Ok(false)
+            }
+            return Error(failure(this.handle.db, code))
+        }
+        for i in 0..this.row.length() {
+            match this.column(i) {
+                Ok => {}
+                Error(error) => {
+                    this.done = true
+                    return Error(error)
+                }
+            }
+        }
+        this.live = true
+        return Ok(true)
+    }
+
+    // Puts `text` at its place in `row`: over the text that is there, or as a text of its own.
+    void keep(ref this, nint place, read string text) {
+        match ref this.row[place] {
+            Text(kept) => {
+                kept.clear()
+                kept.write(text)
+                return
+            }
+            _ => {}
+        }
+        this.row[place] = DbValue.Text(text.clone())
+    }
+
+    // Reads the column of the row the statement stands at into its place in `row`. What SQLite lends
+    // is copied: its own bytes are good only until the next step.
+    Result<void, DbError> column(ref this, nint place) {
+        var column = (int)place
+        var kind = unsafe sqlite3_column_type(this.statement, column)
+        if kind == 3 {
+            var p = unsafe sqlite3_column_text(this.statement, column)
+            nint count = unsafe sqlite3_column_bytes(this.statement, column)
+            if p == null || count == 0 {
+                this.keep(place, "")
+                return Ok()
+            }
+            match string.fromUtf8(unsafe Memory.view(p, count)) {
+                Ok(text) => this.keep(place, text)
+                Error(_) => return Error(DbError.Statement($"the column {this.names[place]} holds a text that is not UTF-8".toString()))
+            }
+        } else if kind == 1 {
+            this.row[place] = DbValue.Integer(unsafe sqlite3_column_int64(this.statement, column))
+        } else if kind == 2 {
+            this.row[place] = DbValue.Real(unsafe sqlite3_column_double(this.statement, column))
+        } else if kind == 5 {
+            this.row[place] = DbValue.Null
+        } else {
+            var bytes = List<byte>()
+            var p = unsafe sqlite3_column_blob(this.statement, column)
+            nint count = unsafe sqlite3_column_bytes(this.statement, column)
+            if p != null && count > 0 {
+                bytes.addAll(unsafe Memory.view(p, count))
+            }
+            this.row[place] = DbValue.Bytes(bytes)
+        }
+        return Ok()
+    }
+
+    public nint columns(read this) {
+        return this.names.length()
+    }
+
+    public read string name(read this, nint column) {
+        return read this.names[column]
+    }
+
+    public read DbValue value(read this, nint column) {
+        if !this.live {
+            panic("no row to read a value of: next() gives true while there is one")
+        }
+        return read this.row[column]
+    }
+
+    void dispose(ref this) {
+        _ = unsafe sqlite3_finalize(this.statement)
+    }
+}

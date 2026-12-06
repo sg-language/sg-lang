@@ -1,0 +1,3 @@
+// The contracts from the official package; the driver of SQLite is copied beside this file by `run.sh`.
+require sql sg-lang.org/sql 0.1.0
+local sql ../../../../packages/sql

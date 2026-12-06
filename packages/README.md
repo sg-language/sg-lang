@@ -4,7 +4,8 @@ The packages the language's authors write, test and keep in step with SG, and wh
 they left `std` in the two-hundred-and-first slice (choices 2266-2286,
 [decisions of 28 November 2026](../design/decisions/2026-11-28.md#slice-201)) and the two-hundred-and-second
 (choices 2287-2295, [the same day](../design/decisions/2026-11-28.md#slice-202)); `netoptions` was written as one,
-for the options of a datagram socket (choices 2317-2329, [29 November 2026](../design/decisions/2026-11-29.md#datagrams-rest)).
+for the options of a datagram socket (choices 2317-2329, [29 November 2026](../design/decisions/2026-11-29.md#datagrams-rest)),
+and `sql` for the contracts of a database (choices 2955-2960, [6 December 2026](../design/decisions/2026-12-06.md#a-database-behind-three-interfaces)).
 
 | Folder | Address | What it gives | Page of the site |
 |---|---|---|---|
@@ -16,6 +17,7 @@ for the options of a datagram socket (choices 2317-2329, [29 November 2026](../d
 | [`commandline/`](commandline/README.md) | `sg-lang.org/commandline` | The command line, declared and read the GNU way | [The command line](https://sg-lang.org/library/packages/commandline) |
 | [`unicode/`](unicode/README.md) | `sg-lang.org/unicode` | The normal forms of Unicode (NFC, NFD, NFKC, NFKD) | [Normal forms of Unicode](https://sg-lang.org/library/packages/unicode) |
 | [`netoptions/`](netoptions/README.md) | `sg-lang.org/netoptions` | Broadcast, the time to live, the buffers, a shared port and multicast of a datagram socket | [Socket options](https://sg-lang.org/library/packages/netoptions) |
+| [`sql/`](sql/README.md) | `sg-lang.org/sql` | The contracts of a database: the interfaces a driver implements, and `open` by an address | [Databases](https://sg-lang.org/library/packages/sql) |
 
 Each is at version 0.1.0. `compression` uses `unicode` (two names in a zip archive are one when they differ only
 in their normal form): its `sg.project` has the `require` line, and a program that takes `compression` from a

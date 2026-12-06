@@ -363,6 +363,11 @@ both change `check.rs` and the meaning of `where`. Its order:
    [the library against Rust and Zig](../../benchmarks/library.md#streams).*
 5. **A database.** A package `sql` that holds only contracts, and two drivers: SQLite through C, and one in memory.
    The second program runs the same code on both, chosen by the address it is given.
+   *Built on 6 December 2026 (choices
+   [2955 to 2960](../decisions/2026-12-06.md#a-database-behind-three-interfaces)): the package `sql`, and the
+   two drivers as modules of `interpreter/examples/sql`. The values of a statement became a slice with the
+   default value `{}`, which a slice parameter may have since then, so the program writes a statement
+   without values with its text alone; the program as it runs is with the choices.*
 
 If either program reads worse than it would in Rust or C#, the direction is wrong, and it is changed before
 anything goes into `main`.

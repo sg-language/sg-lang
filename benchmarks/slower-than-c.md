@@ -27,6 +27,22 @@ without one has not been looked at since 27 November 2026.
 
 ## The library
 
+- **Rows of SQLite through the contracts of a database** (`IConnection` and `IRows` of the package `sql`,
+  choices 2955 to 2960; measured on 6 December 2026 with `sh trials/std/sql/run.sh`, an M3 Max, the best of
+  three runs): a million rows of a text and a number read back take 64 ms through the driver of
+  `interpreter/examples/sql`, against 47 ms in C with a connection opened with the same lock and 37 ms
+  without it, 1.4 and 1.7 times. Putting them in, one statement in one transaction, takes 324 ms against
+  308 ms and 292 ms, 1.05 and 1.1 times. On the read each row is a call of `next` and one of `value` for
+  each column through a table, a second look at the type of each column, the UTF-8 of each text checked
+  and the text copied into the `DbValue` the row keeps; C copies the bytes and checks nothing. On the
+  insert each call compares its text with the one kept, counts the `?`, and lets go of what was bound.
+  SQLite's lock around every call is the driver's choice, not the contract's: a connection is `ISendable`
+  and its rows are not, so two tasks may reach it at once. Candidates: a driver that takes the lock away
+  where it can show one task holds everything; a `value` that lends SQLite's own bytes for the time of a
+  row, which needs a text looked at where C keeps it. **Why:** partly how the contract is made (a call
+  through a table for each value, a value that owns its text), partly a check (UTF-8), partly the lock that
+  keeps two tasks safe.
+
 - **A small read through a contract of a stream** (`IReader`, `IWriter`, choices 2944 to 2951; measured on 6
   December 2026 in [the library against Rust and Zig](library.md#streams)): 100 MB copied file to file 16
   bytes at a time takes 0.083 s against Zig's 0.059 s, 1.4 times, and Rust's 0.088 s. Zig's `Io.Reader` holds

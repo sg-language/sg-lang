@@ -123,6 +123,7 @@ pub const OFFICIAL_PACKAGES: &[(&str, &[&str])] = &[
     ("commandline", &["CommandLine", "Arguments", "CommandLineError"]),
     ("unicode", &["Unicode", "NormalizationForm"]),
     ("netoptions", &["UdpOptions", "Multicast"]),
+    ("sql", &["DbValue", "DbError", "IDriver", "IConnection", "IRows"]),
 ];
 
 /// The version of the official packages a hint writes on the `require` line it gives.

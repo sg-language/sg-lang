@@ -13221,7 +13221,9 @@ impl<'a> Emitter<'a> {
     /// text that `out` points to.
     fn write_into(&mut self, out: &str, arg: &'a Expr) -> Res<String> {
         if matches!(arg.ty.strip_borrow(), Ty::Char) {
+            // A `char` looked at through a borrow, as a variant's value in a `match read`, is read there.
             let value = self.value(arg)?;
+            let value = if arg.ty.is_borrow() { format!("(*{value})") } else { value };
             return Ok(format!("sg_put_char({out}, {value})"));
         }
         let mut lines = Vec::new();

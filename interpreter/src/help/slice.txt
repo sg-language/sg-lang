@@ -29,6 +29,9 @@ SYNOPSIS
      read T[]?
             a slice, or null
 
+     read T[] xs = {}
+            a parameter that a call may leave out: no items
+
 DESCRIPTION
      A slice is a window onto items that something else owns: a list, an
      array, the bytes of a text, or another slice. It is a pointer and a

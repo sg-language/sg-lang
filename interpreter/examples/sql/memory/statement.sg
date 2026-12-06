@@ -1,0 +1,316 @@
+// The four statements the driver knows, read from their text. A `?` takes the next value given with the
+// statement, in order.
+use sql
+
+struct Filter {
+    string column
+    DbValue value
+}
+
+union Statement {
+    Create(string table, List<Column> columns)
+    Insert(string table, List<DbValue> values)
+    // No column named means every column of the table (`select *`).
+    Select(string table, List<string> columns, Filter? filter)
+    Delete(string table, Filter? filter)
+}
+
+union Token : IFormattable {
+    Word(string text)
+    Text(string text)
+    Integer(long value)
+    Real(double value)
+    Symbol(char sign)
+
+    void format(read this, ref Formatter f) {
+        match this {
+            Word(text) => f.write(text)
+            Text(text) => f.write($"'{text}'")
+            Integer(value) => f.write(value)
+            Real(value) => f.write(value)
+            Symbol(sign) => f.write(sign)
+        }
+    }
+}
+
+DbError wrong(string message) {
+    return DbError.Statement(message)
+}
+
+bool isLetter(byte b) {
+    return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b == '_'
+}
+
+bool isDigit(byte b) {
+    return b >= '0' && b <= '9'
+}
+
+// The text as tokens. A word is kept in lower case, since SQL does not tell `SELECT` from `select`; a
+// text stands between single quotes, a quote inside it written twice.
+Result<List<Token>, DbError> scan(read string text) {
+    var tokens = List<Token>()
+    var bytes = text.asBytes()
+    nint at = 0
+    while at < bytes.length() {
+        var b = bytes[at]
+        if b == ' ' || b == '\n' || b == '\t' || b == '\r' {
+            at += 1
+            continue
+        }
+        nint start = at
+        if isLetter(b) {
+            while at < bytes.length() && (isLetter(bytes[at]) || isDigit(bytes[at])) {
+                at += 1
+            }
+            tokens.add(Token.Word(text[start..at].toLower()))
+            continue
+        }
+        if isDigit(b) || b == '-' && at + 1 < bytes.length() && isDigit(bytes[at + 1]) {
+            at += 1
+            var whole = true
+            while at < bytes.length() && (isDigit(bytes[at]) || bytes[at] == '.' || bytes[at] == 'e' || bytes[at] == 'E'
+                    || (bytes[at] == '-' || bytes[at] == '+') && (bytes[at - 1] == 'e' || bytes[at - 1] == 'E')) {
+                if !isDigit(bytes[at]) {
+                    whole = false
+                }
+                at += 1
+            }
+            if whole {
+                match long.parse(text[start..at]) {
+                    Ok(value) => tokens.add(Token.Integer(value))
+                    Error(_) => return Error(wrong($"a number too large: {text[start..at]}".toString()))
+                }
+            } else {
+                match double.parse(text[start..at]) {
+                    Ok(value) => tokens.add(Token.Real(value))
+                    Error(_) => return Error(wrong($"not a number: {text[start..at]}".toString()))
+                }
+            }
+            continue
+        }
+        if b == '\'' {
+            var inside = string.withCapacity(16)
+            at += 1
+            var closed = false
+            while at < bytes.length() {
+                if bytes[at] == '\'' {
+                    if at + 1 < bytes.length() && bytes[at + 1] == '\'' {
+                        inside.write('\'')
+                        at += 2
+                        continue
+                    }
+                    closed = true
+                    at += 1
+                    break
+                }
+                // The bytes between two quotes are whole characters: a quote is never a part of one.
+                nint from = at
+                while at < bytes.length() && bytes[at] != '\'' {
+                    at += 1
+                }
+                inside.write(text[from..at])
+            }
+            if !closed {
+                return Error(wrong("a text that does not end: ' is missing"))
+            }
+            tokens.add(Token.Text(inside))
+            continue
+        }
+        if b == '(' || b == ')' || b == ',' || b == '=' || b == '*' || b == '?' {
+            tokens.add(Token.Symbol((char)b))
+            at += 1
+            continue
+        }
+        return Error(wrong($"a character no statement of this driver has, at byte {at}".toString()))
+    }
+    return Ok(tokens)
+}
+
+struct Parser {
+    List<Token> tokens
+    nint at
+    // How many of the values given with the statement its `?` have taken.
+    nint used
+
+    bool word(ref this, read string word) {
+        if this.at < this.tokens.length() {
+            match read this.tokens[this.at] {
+                Word(text) when text == word => {
+                    this.at += 1
+                    return true
+                }
+                _ => {}
+            }
+        }
+        return false
+    }
+
+    bool symbol(ref this, char sign) {
+        if this.at < this.tokens.length() {
+            match read this.tokens[this.at] {
+                Symbol(found) when found == sign => {
+                    this.at += 1
+                    return true
+                }
+                _ => {}
+            }
+        }
+        return false
+    }
+
+    DbError expected(read this, read string what) {
+        if this.at < this.tokens.length() {
+            return DbError.Statement($"expected {what}, found {this.tokens[this.at]}".toString())
+        }
+        return DbError.Statement($"expected {what}, found the end of the statement".toString())
+    }
+
+    Result<void, DbError> needWord(ref this, read string word) {
+        if !this.word(word) {
+            return Error(this.expected(word))
+        }
+        return Ok()
+    }
+
+    Result<void, DbError> needSymbol(ref this, char sign, read string what) {
+        if !this.symbol(sign) {
+            return Error(this.expected(what))
+        }
+        return Ok()
+    }
+
+    // The name of a table or of a column.
+    Result<string, DbError> name(ref this, read string what) {
+        if this.at < this.tokens.length() {
+            match read this.tokens[this.at] {
+                Word(text) => {
+                    this.at += 1
+                    return Ok(text.clone())
+                }
+                _ => {}
+            }
+        }
+        return Error(this.expected(what))
+    }
+
+    // A value written in the statement, or the one a `?` takes.
+    Result<DbValue, DbError> value(ref this, read DbValue[] args) {
+        if this.symbol('?') {
+            if this.used >= args.length() {
+                return Error(wrong($"the statement has more ? than the {args.length()} values given with it".toString()))
+            }
+            this.used += 1
+            return Ok(args[this.used - 1].clone())
+        }
+        if this.word("null") {
+            return Ok(DbValue.Null)
+        }
+        if this.at < this.tokens.length() {
+            match read this.tokens[this.at] {
+                Text(text) => {
+                    this.at += 1
+                    return Ok(DbValue.Text(text.clone()))
+                }
+                Integer(value) => {
+                    this.at += 1
+                    return Ok(DbValue.Integer(value))
+                }
+                Real(value) => {
+                    this.at += 1
+                    return Ok(DbValue.Real(value))
+                }
+                _ => {}
+            }
+        }
+        return Error(this.expected("a value"))
+    }
+
+    // `where column = value`, when it is written.
+    Result<Filter?, DbError> filter(ref this, read DbValue[] args) {
+        if !this.word("where") {
+            return Ok(null)
+        }
+        var column = try this.name("the name of a column")
+        try this.needSymbol('=', "=")
+        var value = try this.value(args)
+        return Ok(Filter { column = column, value = value })
+    }
+}
+
+// The statement in `text`, with `args` in the places of its `?`.
+Result<Statement, DbError> parse(read string text, read DbValue[] args) {
+    var p = Parser { tokens = try scan(text), at = 0, used = 0 }
+    var statement = try parseOne(ref p, args)
+    if p.at < p.tokens.length() {
+        return Error(p.expected("the end of the statement"))
+    }
+    if p.used != args.length() {
+        return Error(wrong($"the statement has {p.used} ? but {args.length()} values were given with it".toString()))
+    }
+    return Ok(statement)
+}
+
+Result<Statement, DbError> parseOne(ref Parser p, read DbValue[] args) {
+    if p.word("create") {
+        try p.needWord("table")
+        var table = try p.name("the name of a table")
+        try p.needSymbol('(', "(")
+        var columns = List<Column>()
+        while true {
+            var column = Column { name = try p.name("the name of a column"), required = false }
+            for i in 0..columns.length() {
+                if columns[i].name == column.name {
+                    return Error(wrong($"duplicate column name: {column.name}".toString()))
+                }
+            }
+            // What follows the name is the type, which the driver does not hold a value to, and `not null`.
+            while !p.symbol(',') {
+                if p.symbol(')') {
+                    columns.add(column)
+                    return Ok(Statement.Create(table, columns))
+                }
+                if p.word("not") {
+                    try p.needWord("null")
+                    column.required = true
+                } else {
+                    _ = try p.name("a type, `,` or `)`")
+                }
+            }
+            columns.add(column)
+        }
+    }
+    if p.word("insert") {
+        try p.needWord("into")
+        var table = try p.name("the name of a table")
+        try p.needWord("values")
+        try p.needSymbol('(', "(")
+        var values = List<DbValue>()
+        while true {
+            values.add(try p.value(args))
+            if p.symbol(')') {
+                return Ok(Statement.Insert(table, values))
+            }
+            try p.needSymbol(',', "`,` or `)`")
+        }
+    }
+    if p.word("select") {
+        var columns = List<string>()
+        if !p.symbol('*') {
+            while true {
+                columns.add(try p.name("the name of a column"))
+                if !p.symbol(',') {
+                    break
+                }
+            }
+        }
+        try p.needWord("from")
+        var table = try p.name("the name of a table")
+        return Ok(Statement.Select(table, columns, try p.filter(args)))
+    }
+    if p.word("delete") {
+        try p.needWord("from")
+        var table = try p.name("the name of a table")
+        return Ok(Statement.Delete(table, try p.filter(args)))
+    }
+    return Error(p.expected("create, insert, select or delete"))
+}

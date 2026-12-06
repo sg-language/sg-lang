@@ -1,0 +1,51 @@
+// A slice parameter may have one default value, `{}`: a call that leaves the argument out gives the
+// function no items (choice 2957). In a function, a method, an async function and through an interface.
+interface ISum {
+    long sum(read this, read long[] xs = {}, long start = 0)
+}
+
+struct Adder : ISum {
+    public long sum(read this, read long[] xs = {}, long start = 0) {
+        return total(xs, start)
+    }
+}
+
+long total(read long[] xs = {}, long start = 5) {
+    long sum = start
+    for x in xs {
+        sum += x
+    }
+    return sum
+}
+struct Bag {
+    List<string> words
+
+    public nint add(ref this, read string[] more = {}) {
+        for word in more {
+            this.words.add(word.clone())
+        }
+        return this.words.length()
+    }
+}
+
+async long later(read long[] xs = {}) {
+    return total(xs, 1)
+}
+
+async void main() {
+    var bag = Bag { words = List<string>() }
+    print(bag.add())
+    print(bag.add(read string[2] { "a", "b" }))
+    print(bag.add())
+    print(await later())
+    ISum* adder = new Adder {}
+    var list = List<long> { 1, 2, 3 }
+    print(adder.sum())
+    print(adder.sum(read list))
+    print(adder.sum(list[1..], 10))
+    var looked = read adder
+    print(looked.sum())
+    print(total())
+    print(total(read long[2] { 1, 2 }))
+    print(total(read long[2] { 1, 2 }, 0))
+}

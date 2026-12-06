@@ -1,0 +1,15 @@
+// A type gives the slice parameter of a method the default value its interface declares.
+interface ISum {
+    long sum(read this, read long[] xs = {})
+}
+
+struct Adder : ISum {
+    public long sum(read this, read long[] xs) {
+        return (long)xs.length()
+    }
+}
+
+void main() {
+    ISum* adder = new Adder {}
+    print(adder.sum())
+}

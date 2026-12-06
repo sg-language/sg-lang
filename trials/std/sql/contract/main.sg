@@ -1,0 +1,33 @@
+use sql
+use sqlite
+
+Result<void, DbError> main(List<string> args) {
+    var drivers = List<IDriver*> { new SqliteDriver() }
+    var db = try sql.open(read drivers, "sqlite::memory:")
+    long count = long.parse(args[0]) ?? 1000000
+    _ = try db.execute("create table t (id integer primary key, word text, n integer)")
+    var start = Instant.now()
+    _ = try db.execute("begin")
+    for i in 0..count {
+        _ = try db.execute("insert into t (word, n) values (?, ?)", read DbValue[2] { DbValue.Text($"word {i}".toString()), DbValue.Integer(i) })
+    }
+    _ = try db.execute("commit")
+    var inserted = start.elapsed().milliseconds()
+    start = Instant.now()
+    var rows = try db.query("select word, n from t")
+    long sum = 0
+    long bytes = 0
+    while try rows.next() {
+        match rows.value(0) {
+            Text(word) => bytes += word.length()
+            _ => {}
+        }
+        match rows.value(1) {
+            Integer(n) => sum += n
+            _ => {}
+        }
+    }
+    print($"{sum} {bytes}")
+    print($"insert {inserted} ms, read {start.elapsed().milliseconds()} ms")
+    return Ok()
+}
