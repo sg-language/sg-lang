@@ -1363,7 +1363,7 @@ pub const IO_ERROR: &str = "std.IoError";
 /// IsDirectory, NoSpace, InvalidText(long position), Other(int code), Cancelled(Cancelled
 /// cancelled), ConnectionRefused, ConnectionReset, AddressInUse, HostNotFound, LineTooLong,
 /// AlreadyExists, NotDirectory, DirectoryNotEmpty, InvalidInput, MessageTooLong, NotSeekable,
-/// TooLong, AddressNotAvailable, NotAFile, NotATerminal, OutsideRoot }`. The first four are what a program most often tells apart; `InvalidText` is a byte that is not UTF-8
+/// TooLong, AddressNotAvailable, NotAFile, NotATerminal, OutsideRoot, InvalidData }`. The first four are what a program most often tells apart; `InvalidText` is a byte that is not UTF-8
 /// where text was read, counted from the start of the file or of the input; `Other` keeps the
 /// code the system gave; `Cancelled` is async input or output whose token was cancelled, and
 /// lets `try` turn the error of `token.check()` into an `IoError`. The last four are the
@@ -1384,6 +1384,8 @@ pub const IO_ERROR: &str = "std.IoError";
 /// `NotATerminal`: the program has no terminal where one was asked for (`Terminal.giveTo`,
 /// `Command.foreground`), 2033. `OutsideRoot`: a path given to a `DirectoryRoot` leads out of its
 /// folder, by `..`, by starting at the root of the system, or through a link (2068).
+/// `InvalidData`: data that broke the rules of its format, as a reader that wraps another meets
+/// it (a gzip that is not one); no call of the system gives it (2952).
 /// It owns the path of the call that failed, which is not one of its variants' values: so it is
 /// not `ICopyable`, `==` and `match` do not see it, `e.path()` gives it, and it is written in front
 /// (`nope.txt: not found`, choices 2443 to 2451).
@@ -1391,7 +1393,7 @@ pub const IO_ERROR: &str = "std.IoError";
 /// errors are, followed by the number a variant carries (`invalid text at byte 812`,
 /// `system error 5`); `Cancelled` writes no field. The interpreter and compiled code write it
 /// from this table.
-pub const IO_ERROR_TEXTS: [&str; 23] = [
+pub const IO_ERROR_TEXTS: [&str; 24] = [
     "not found",
     "permission denied",
     "is a folder",
@@ -1415,6 +1417,7 @@ pub const IO_ERROR_TEXTS: [&str; 23] = [
     "not a file",
     "not a terminal",
     "outside the root",
+    "invalid data",
 ];
 
 fn io_error() -> EnumDecl {
@@ -1449,6 +1452,7 @@ fn io_error() -> EnumDecl {
         variant("NotAFile", Vec::new()),
         variant("NotATerminal", Vec::new()),
         variant("OutsideRoot", Vec::new()),
+        variant("InvalidData", Vec::new()),
     ];
     EnumDecl { public: true, name: IO_ERROR.to_string(), name_span: nowhere, sources: Vec::new(), generics: Vec::new(), made_of: None, interfaces, numbers: None, flags: None, variants, methods: Vec::new(), generic_methods: Vec::new() }
 }

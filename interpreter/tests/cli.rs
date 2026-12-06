@@ -2459,6 +2459,48 @@ fn the_trial_of_encoding() {
     assert_eq!(compiled(&["hex", "many"]).0, 2, "a wrong use");
 }
 
+/// The trial of the contracts of a stream (choices 2944 to 2954), run small: the SG program,
+/// interpreted and compiled, copies the text file to file through `IReader` and `IWriter` 64 KB and
+/// 16 bytes at a time, through a reader that wraps any reader and gives small letters as capitals,
+/// and adds up its bytes read from a reader of the program over memory.
+#[test]
+fn the_trial_of_streams() {
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("the_trial_of_streams");
+    let (text, _) = trial_inputs(&dir);
+    std::fs::write(dir.join("text.log"), &text).unwrap();
+    let trials = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("trials");
+    let source = trials.join("std").join("streams").join("sg").join("streams.sg").to_string_lossy().into_owned();
+    let built = program(&dir, "streams").to_string_lossy().into_owned();
+    assert_eq!(ran(&sg(&dir, &["build", &source, "--release", "-o", &built])), (0, String::new(), String::new()));
+    let compiled = |args: &[&str]| ran(&Command::new(&built).args(args).current_dir(&dir).stdin(Stdio::null()).finished());
+    let interpreted = |args: &[&str]| {
+        let mut words = vec![source.as_str()];
+        words.extend_from_slice(args);
+        ran(&sg(&dir, &words))
+    };
+    let copied = (0, format!("{}\n", text.len()), String::new());
+    let capitals = text.to_ascii_uppercase();
+    for (mode, expected) in [("copy", &text), ("small", &text), ("wrap", &capitals)] {
+        assert_eq!(interpreted(&[mode, "text.log", "interpreted.out"]), copied, "{mode}, interpreted");
+        assert_eq!(compiled(&[mode, "text.log", "compiled.out"]), copied, "{mode}, compiled");
+        assert!(std::fs::read(dir.join("interpreted.out")).unwrap() == *expected, "{mode}: what the interpreter wrote");
+        assert!(std::fs::read(dir.join("compiled.out")).unwrap() == *expected, "{mode}: what the compiled program wrote");
+    }
+    let sum: u64 = text.iter().map(|byte| u64::from(*byte)).sum();
+    let added = (0, format!("{} {sum}\n", text.len()), String::new());
+    assert_eq!(interpreted(&["memory", "text.log"]), added);
+    assert_eq!(compiled(&["memory", "text.log"]), added);
+    std::fs::write(dir.join("empty.log"), "").unwrap();
+    assert_eq!(compiled(&["copy", "empty.log", "compiled.out"]), (0, "0\n".to_string(), String::new()));
+    assert_eq!(compiled(&["memory", "empty.log"]), (0, "0 0\n".to_string(), String::new()));
+    assert_eq!(compiled(&["memory", "missing.log"]).0, 1, "a missing file");
+    assert_eq!(interpreted(&["memory", "missing.log"]).0, 1, "a missing file, interpreted");
+    assert_eq!(compiled(&["sum", "text.log"]).0, 2, "a wrong use");
+}
+
 /// The trial of the categories (`std`) and the normal forms (the package `unicode` since 2287) of
 /// Unicode (choices 1661, 1662), run small, on
 /// the first 1,907 lines of `trials/inputs/unicode.sg` with the seed 7: the SG program, interpreted

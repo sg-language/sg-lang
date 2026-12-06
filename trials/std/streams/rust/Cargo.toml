@@ -1,0 +1,10 @@
+[package]
+name = "streams"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Only the standard library: `Read` and `Write` behind `dyn`, a file behind `BufReader` and
+# `BufWriter`, as people write it.
+[dependencies]
+

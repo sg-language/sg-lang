@@ -1,0 +1,122 @@
+// `streams`: the contracts of a stream of bytes, `IReader` and `IWriter`, measured against Rust's
+// `dyn Read` and `dyn Write` and Zig's `Io.Reader` and `Io.Writer`. Four ways of using them:
+//
+//     streams copy IN OUT     IN copied to OUT through the contracts, 64 KB at a time
+//     streams small IN OUT    the same, 16 bytes at a time: a call through the contract for each
+//     streams wrap IN OUT     IN through a reader that wraps any reader and gives small letters
+//                             as capitals, 4 KB at a time
+//     streams memory IN       IN read whole, then read from a reader of the program over those
+//                             bytes into a writer of the program that adds them up, 64 bytes at
+//                             a time: nothing of the system between the calls
+//
+// Each prints how many bytes went through; `memory` their sum too. A file that cannot be read or
+// written is told on the standard error, with exit code 1; a wrong use, with 2.
+
+// Gives the small letters of any reader as capitals.
+struct Capitals : IReader {
+    IReader* inner
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        var got = try this.inner.readBytes(ref buffer)
+        for i in 0..got {
+            if buffer[i] >= 97 && buffer[i] <= 122 {
+                buffer[i] -= 32
+            }
+        }
+        return Ok(got)
+    }
+}
+
+// A reader over bytes in memory.
+struct Memory : IReader {
+    List<byte> held
+    nint at
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        nint count = (this.held.length() - this.at).min(buffer.length())
+        buffer[0..count].copyFrom(this.held[this.at..this.at + count])
+        this.at += count
+        return Ok(count)
+    }
+}
+
+// A writer that adds up what it is given.
+struct Sum : IWriter {
+    long count
+    ulong sum
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        for b in bytes {
+            this.sum += (ulong)b
+        }
+        this.count += (long)bytes.length()
+        return Ok()
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    public Result<void, IoError> close(this) {
+        return Ok()
+    }
+}
+
+// Written once for every reader and every writer.
+Result<long, IoError> copy(ref IReader source, ref IWriter target, nint size) {
+    var buffer = List<byte>.repeat(0, size)
+    long total = 0
+    while true {
+        var got = try source.readBytes(ref buffer[..])
+        if got == 0 {
+            try target.flush()
+            return Ok(total)
+        }
+        try target.writeBytes(buffer[0..got])
+        total += (long)got
+    }
+}
+
+Result<void, IoError> files(read string mode, read string input, read string output) {
+    IWriter* target = new (try File.create(read output))
+    long total = 0
+    if mode == "wrap" {
+        IReader* source = new Capitals { inner = new (try File.open(read input)) }
+        total = try copy(ref source, ref target, 4096)
+    } else {
+        IReader* source = new (try File.open(read input))
+        total = try copy(ref source, ref target, mode == "small" ? 16 : 65536)
+    }
+    try target.close()
+    print(total)
+    return Ok()
+}
+
+Result<void, IoError> memory(read string input) {
+    IReader* source = new Memory { held = try File.readBytes(read input), at = 0 }
+    var sum = Sum { count = 0, sum = 0 }
+    _ = try copy(ref source, ref sum, 64)
+    print($"{sum.count} {sum.sum}")
+    return sum.close()
+}
+
+void main(List<string> args) {
+    var known = (args.length() == 3 && (args[0] == "copy" || args[0] == "small" || args[0] == "wrap")) || (args.length() == 2 && args[0] == "memory")
+    if !known {
+        printError("usage: streams copy IN OUT | small IN OUT | wrap IN OUT | memory IN")
+        exit(2)
+    }
+    Result<void, IoError> result = Ok()
+    if args[0] == "memory" {
+        result = memory(read args[1])
+    } else {
+        result = files(read args[0], read args[1], read args[2])
+    }
+    match result {
+        Ok => {}
+        Error(cause) => {
+            printError($"streams: {cause}")
+            exit(1)
+        }
+    }
+}

@@ -7,7 +7,7 @@ its arithmetic checked, Zig with `ReleaseFast` and `ReleaseSafe`. The machine, t
 are in [How it is measured](method.md), and so are the rules of fairness (1554). `python3 trials/measure.py std/json`
 measures one module again.
 
-Not measured yet: `atomic`, `files`, `netoptions`, `process`, `regex`, `signals`, `streams`, `terminal`.
+Not measured yet: `atomic`, `files`, `netoptions`, `process`, `regex`, `signals`, `terminal`.
 
 <!-- site: leave out -->
 
@@ -543,3 +543,34 @@ ways, nothing is measured; the differences are these:
 | `/` | the folder `/` | no folder | no folder |
 | `a/..` | the name `..`, no extension | no name | the name `..`, the extension `.` |
 | `a/.profile` | no extension | no extension | no extension |
+
+## streams
+
+`trials/std/streams`: the contracts of a stream, `IReader` and `IWriter`, behind which a `copy` written once
+reads any reader and writes any writer, against Rust's `&mut dyn Read` and `&mut dyn Write` and Zig's
+`*Io.Reader` and `*Io.Writer`. 100 MB of the log copied file to file 64 KB at a time, and 16 bytes at a time,
+which is a call through the contract for each 16; through a reader that wraps any reader and gives small
+letters as capitals, 4 KB at a time; and, with nothing of the system between the calls, read from a reader of
+the program over bytes in memory into a writer of the program that adds them up, 64 bytes at a time. Apple M3
+Max, 6 December 2026:
+
+| Case | SG | SG, checked | Rust | Zig | Zig, safe |
+|---|---|---|---|---|---|
+| 100 MB, copied 64 KB at a time | 0.030 s, 1.9 MB | 0.030 s, 1.9 MB | 0.029 s, 2.0 MB | 0.030 s, 2.1 MB | 0.030 s, 2.2 MB |
+| 100 MB, copied 16 bytes at a time | 0.083 s, 2.0 MB | 0.088 s, 2.0 MB | 0.088 s, 1.9 MB | 0.059 s, 2.0 MB | 0.103 s, 2.2 MB |
+| 100 MB, through a reader that wraps one | 0.111 s, 2.0 MB | 0.114 s, 2.0 MB | 0.131 s, 1.9 MB | 0.126 s, 2.0 MB | 0.135 s, 2.2 MB |
+| 100 MB of memory, 64 bytes at a time | 0.026 s, 97.1 MB | 0.048 s, 97.1 MB | 0.022 s, 97.3 MB | 0.046 s, 97.2 MB | 0.054 s, 97.4 MB |
+| 2 MB, copied 16 bytes at a time | 0.004 s, 2.0 MB | 0.004 s, 2.0 MB | 0.004 s, 1.9 MB | 0.004 s, 2.0 MB | 0.005 s, 2.2 MB |
+| 2 MB of memory, 64 bytes at a time | 0.003 s, 3.7 MB | 0.003 s, 3.7 MB | 0.003 s, 3.8 MB | 0.003 s, 3.8 MB | 0.003 s, 3.9 MB |
+| Size, stripped | 68 KB | 68 KB | 385 KB | 345 KB | 442 KB |
+| Lines | 93 | 93 | 94 | 107 | 107 |
+
+Rust is the standard library alone, a file behind `BufReader` and `BufWriter` and those behind `Box<dyn Read>`
+and `Box<dyn Write>`; Zig is `Io.Reader` and `Io.Writer`, whose interface holds a buffer of its own in front
+of its table of functions. That buffer is why Zig wins the copy of 16 bytes at a time by 1.4 times: a small
+read is a copy out of the interface's buffer and reaches the table only when it is empty, where SG and Rust
+call through the table for each 16 bytes, into the buffer of the stream behind it. With 64 KB at a time the
+three are the disk's time. Over memory SG loses to Rust by 1.18 times: reading the 100 MB takes 10 ms of each,
+and the copy itself 13.3 ms in SG and 9.8 ms in Rust, about 2 ns for each round of two calls through a table,
+64 bytes copied and 64 added up. Why is not found yet: keeping the sum in a local variable, the first thing
+looked at, changes nothing ([slower than C](slower-than-c.md)). The reader that wraps another is fastest in SG.

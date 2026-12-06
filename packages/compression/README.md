@@ -2,7 +2,7 @@
 
 The official package `sg-lang.org/compression` (see [the official packages](../README.md)). DEFLATE (RFC 1951), zlib (RFC 1950) and gzip (RFC 1952), both ways, at once or as a stream, with zlib's bytes at every level and a limit on what is opened; and zip archives, read and written over the same DEFLATE, checked for Zip Slip and bombs before anything is read. Zip archives are in this package, not in one of their own, because they drive the inflater and the deflater from inside (choice 2282).
 
-Types: `Deflate`, `Zlib`, `Gzip`, `Compressor`, `Decompressor`, `CompressError`, `ZipReader`, `ZipWriter`, `ZipEntry`, `ZipMethod`, `ZipError`. Every method, with programs that run: [Compression](https://sg-lang.org/library/packages/compression) and [Zip archives](https://sg-lang.org/library/packages/zip) on the site.
+Types: `Deflate`, `Zlib`, `Gzip`, `Compressor`, `Decompressor`, `GzipReader` (the gzip of any reader, itself an `IReader`), `CompressError`, `ZipReader`, `ZipWriter`, `ZipEntry`, `ZipMethod`, `ZipError`. Every method, with programs that run: [Compression](https://sg-lang.org/library/packages/compression) and [Zip archives](https://sg-lang.org/library/packages/zip) on the site.
 
 ## Taking it
 

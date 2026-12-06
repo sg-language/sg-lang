@@ -117,7 +117,7 @@ pub fn std_file_name(path: &str) -> Option<&str> {
 pub const OFFICIAL_PACKAGES: &[(&str, &[&str])] = &[
     ("json", &["Json", "JsonValue", "JsonObject", "JsonOptions", "JsonError", "JsonErrorKind", "JsonReader", "JsonToken"]),
     ("regex", &["Regex", "RegexError", "RegexErrorKind", "Match", "Captures"]),
-    ("compression", &["Deflate", "Zlib", "Gzip", "Compressor", "Decompressor", "CompressError", "ZipReader", "ZipWriter", "ZipEntry", "ZipMethod", "ZipError"]),
+    ("compression", &["Deflate", "Zlib", "Gzip", "Compressor", "Decompressor", "GzipReader", "CompressError", "ZipReader", "ZipWriter", "ZipEntry", "ZipMethod", "ZipError"]),
     ("http", &["HttpConnection", "HttpRequest", "HttpOptions"]),
     ("encoding", &["Hex", "Base64", "Percent", "DecodeError"]),
     ("commandline", &["CommandLine", "Arguments", "CommandLineError"]),
