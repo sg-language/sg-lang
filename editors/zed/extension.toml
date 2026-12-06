@@ -11,7 +11,7 @@ repository = "https://github.com/sg-language/sg-lang"
 # the queries of `languages/sg` are written for: `node check.js` says when it is not.
 [grammars.sg]
 repository = "https://github.com/sg-language/sg-lang"
-rev = "bb07e8fe70fa2019eacb125e784fb5befbb3e3d4"
+rev = "5c10b57c80e8ff36ddd4032c15cf9a397971f3a6"
 path = "editors/tree-sitter-sg"
 
 # `sg lsp`, the language server inside `sg`. It also reads an `sg.format` open in the editor,
