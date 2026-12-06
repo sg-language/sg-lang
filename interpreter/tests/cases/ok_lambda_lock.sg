@@ -1,0 +1,20 @@
+// A lambda takes a lock of its own where no lock is held around the call (choice 3021).
+
+void each(read List<int> xs, read Func<read int, void> does) {
+    for x in read xs {
+        does(x)
+    }
+}
+
+void main() {
+    var xs = List<int> { 1, 2 }
+    var b = new shared locked 0
+    each(read xs, x => {
+        lock b as m {
+            m += x
+        }
+    })
+    lock b as n {
+        print(n)
+    }
+}

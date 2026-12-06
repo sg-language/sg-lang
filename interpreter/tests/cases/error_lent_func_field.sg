@@ -1,0 +1,13 @@
+// A `read Func` parameter is not put in a field (choice 3031).
+struct Holder {
+    Func<int, bool> f
+}
+
+bool put(read Func<int, bool> keep) {
+    var h = Holder { f = keep }
+    return h.f(1)
+}
+
+void main() {
+    print(put(x => x > 0))
+}

@@ -585,6 +585,10 @@ pub enum Value {
     Bytes(Rc<String>, usize, usize),
     /// The address of a named function: its name.
     Func(Rc<str>),
+    /// A lambda, lent to the call it was given to (choices 3013-3016): its number, and the
+    /// cells of the variables around it that it reaches, shared with the frame it was written
+    /// in, so what it writes there is written there.
+    Lambda(Rc<(usize, Vec<(String, Cell)>)>),
     /// `HashSet<T>`: the items, each under itself as the key.
     Set(Rc<RefCell<Table<Value>>>),
     /// What `format` writes into.
@@ -3795,7 +3799,7 @@ pub fn run_program<'a>(prog: &'a Program, sources: &'a crate::source::Sources, o
     let windows = Windows::of(prog);
     let libraries = libraries(prog);
     std::thread::scope(|scope| {
-        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: false, guards: Vec::new(), aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false };
+        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: false, guards: Vec::new(), aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new() };
         // A fault of the interpreter itself still ends the tasks that wait, so that the scope
         // does not wait for their threads forever; then it goes on as the fault it is.
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_main(&mut interp)));
@@ -3865,7 +3869,7 @@ pub fn run_tests<'a>(prog: &'a Program, sources: &'a crate::source::Sources, out
     let windows = Windows::of(prog);
     let libraries = libraries(prog);
     std::thread::scope(|scope| {
-        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: true, guards: Vec::new(), aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false };
+        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: true, guards: Vec::new(), aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new() };
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_each_test(&mut interp, prog, sources)));
         interp.end_fibers();
         result.unwrap_or_else(|crash| std::panic::resume_unwind(crash))
@@ -4071,6 +4075,8 @@ struct Interp<'a, 'e> {
     iter_call: Option<(&'a Func, Option<Value>, Vec<Value>, Span)>,
     /// The call `call` is given now is that one, to be run.
     iter_run: bool,
+    /// The lambdas met so far, by their numbers.
+    lambdas: HashMap<usize, &'a Lambda>,
 }
 
 /// A `for` over an iterator function, while the function runs: the frame of the function the
@@ -4263,7 +4269,7 @@ fn run_consts(prog: &Program, src: &str, given: &BTreeMap<String, (Ty, ConstVal)
     let windows = Windows::of(prog);
     let libraries = libraries(prog);
     std::thread::scope(|scope| {
-        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: false, guards: Vec::new(), aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false };
+        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: false, guards: Vec::new(), aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new() };
         let mut found = BTreeMap::new();
         for decl in decls {
             let name = decl.local.clone().unwrap_or_else(|| short_name(&decl.name).to_string());
@@ -5875,6 +5881,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             yields: Vec::new(),
             iter_call: None,
             iter_run: false,
+            lambdas: HashMap::new(),
         };
         let weak = Rc::downgrade(task);
         let name: Rc<str> = func.name.as_str().into();
@@ -6041,6 +6048,42 @@ impl<'a, 'e> Interp<'a, 'e> {
                 diag.hint = None;
                 Err(Unwind::Stop(stop))
             }
+            Err(other) => Err(other),
+        }
+    }
+
+    /// A run of a lambda: its body in a frame of its own, which sees the cells of what it
+    /// reaches and its parameters. Its parameters end where it ends, as a function's do; what
+    /// it reaches is the frame's it was written in, and stays.
+    fn run_lambda(&mut self, lambda: &(usize, Vec<(String, Cell)>), args: Vec<Value>, call_span: Span) -> Res<Value> {
+        let written = self.lambdas[&lambda.0];
+        if stack_spent() {
+            return Err(Diag::panic(call_span, "stack overflow: calls are nested deeper than the stack of this thread holds")
+                .note("last called: a lambda")
+                .into());
+        }
+        let mut frame = Frame { scopes: vec![Scope(lambda.1.clone()), Scope::default()], windows: Vec::new(), temps: Vec::new() };
+        for ((name, _), value) in written.params.iter().zip(args) {
+            frame.declare(name, value);
+        }
+        let result = self.block(&written.body, &mut frame);
+        let stops = matches!(result, Err(Unwind::Stop(_) | Unwind::Abandon)) && !unwinding_alone();
+        let mut ended = Ok(());
+        let mut params = frame.scopes.pop().expect("the scope of the parameters");
+        while let Some(slot) = params.pop() {
+            let_go_cell(slot);
+            if ended.is_ok() && !stops && !self.started.is_empty() {
+                ended = self.unwaited();
+            }
+        }
+        drop(frame);
+        ended?;
+        if !stops {
+            self.disposals()?;
+        }
+        match result {
+            Ok(Flow::Return(value)) | Err(Unwind::Return(value)) => Ok(value),
+            Ok(_) => Ok(Value::Void),
             Err(other) => Err(other),
         }
     }
@@ -6895,6 +6938,11 @@ impl<'a, 'e> Interp<'a, 'e> {
             ExprKind::Await(..) => self.await_value(expr, frame),
             ExprKind::FuncRef(name) if matches!(expr.ty, Ty::CFunc(..)) => Ok(Value::Raw(RawPtr { addr: self.io.ffi.address(name), block: None })),
             ExprKind::FuncRef(name) => Ok(Value::Func(name.as_str().into())),
+            ExprKind::Lambda(lambda) => {
+                self.lambdas.entry(lambda.id).or_insert(lambda);
+                let reached = lambda.reaches.iter().filter_map(|name| frame.scopes.iter().rev().find_map(|scope| scope.get(name)).map(|slot| (name.clone(), slot.clone()))).collect();
+                Ok(Value::Lambda(Rc::new((lambda.id, reached))))
+            }
             // C owns the memory of its variable, so it is not checked as a block.
             ExprKind::CVar(name) => Ok(Value::Raw(RawPtr { addr: self.io.ffi.variable(name), block: None })),
             ExprKind::Constant { ty, name } => Ok(constant(ty, name)),
@@ -7752,8 +7800,13 @@ impl<'a, 'e> Interp<'a, 'e> {
                 Ok(Value::Group(Rc::new(RefCell::new(Group { tasks: Vec::new(), limit }))))
             }
             Callee::Value => {
-                let Value::Func(target) = strip(frame.slot(name).borrow().clone()) else {
-                    unreachable!("the checker only lets a function value be called")
+                let target = match strip(frame.slot(name).borrow().clone()) {
+                    Value::Func(target) => target,
+                    Value::Lambda(lambda) => {
+                        let values = self.values(args, frame)?;
+                        return self.run_lambda(&lambda, values, expr.span);
+                    }
+                    _ => unreachable!("the checker only lets a function value be called"),
                 };
                 let func = self.funcs[&*target];
                 let values = self.values(args, frame)?;

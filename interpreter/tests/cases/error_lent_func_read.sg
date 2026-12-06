@@ -1,0 +1,19 @@
+// A named function goes to a `read Func` by its name (choice 3015).
+int countIf(read List<int> xs, read Func<read int, bool> keep) {
+    var n = 0
+    for x in read xs {
+        if keep(x) {
+            n += 1
+        }
+    }
+    return n
+}
+
+bool isBig(read int x) {
+    return x > 1
+}
+
+void main() {
+    var xs = List<int> { 1, 2 }
+    print(countIf(read xs, read isBig))
+}

@@ -1,0 +1,13 @@
+// A lambda does not wait (choice 3017).
+void each(read List<int> xs, read Func<read int, void> does) {
+    for x in read xs {
+        does(x)
+    }
+}
+
+async void main() {
+    var xs = List<int> { 1, 2 }
+    each(read xs, x => {
+        await Task.delay(1)
+    })
+}

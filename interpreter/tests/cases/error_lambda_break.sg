@@ -1,0 +1,17 @@
+// `break` in a lambda leaves only a loop inside the lambda (choices 3017 and 3030).
+void each(read List<int> xs, read Func<read int, void> does) {
+    for x in read xs {
+        does(x)
+    }
+}
+
+void main() {
+    var xs = List<int> { 1, 2 }
+    for i in 0..3 {
+        each(read xs, x => {
+            if x == i {
+                break
+            }
+        })
+    }
+}

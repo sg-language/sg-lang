@@ -32,3 +32,13 @@ Removed on 12 November. The measure, in the author's words: performance and simp
 |---|---|---|
 | Lambda notation (`o => ...`) and capture: borrowing without `new`, moving with `new`, the hidden `checked` on what a lambda writes to, `Func<...>*` as an owner, the rules for writing after a copy and for moving out of a lambda | A function value is the address of a named function (["Function value"](rules/types.md#function-value)). Data a rule needs is passed as a parameter or carried in an `enum` variant | A few more lines where a one-line lambda stood; in exchange no run-time check, no heap, and about ten rules fewer |
 | The list methods that take a lambda: `filter`, `map`, `any`, `forEach`, `removeAll`, `sortBy` | A `for` loop; `sort` with `IComparable` | The loop is written out. The machine code is the same or better |
+
+*Brought back in part on 7 December 2026 (choices 3013-3031):* a lambda that is only lent to a call,
+`x => x > limit`, written where a `read Func` parameter takes it. It reaches the variables around it
+as the other arguments of the call do, as `read` or as `ref`, for as long as the call runs, and is
+never kept, so none of the rules above came back: no `new`, no hidden `checked`, no owner of a
+function, no heap and no run-time check. Compiled, the call runs a copy of the function made for the
+lambda, which calls its body by its name ([Lambda](rules/types.md#lambda)). What stays out: a lambda
+kept in a variable, a field or a list, returned, or given to a task, so a queue of work, a callback
+kept for later or a handler of events is still a struct that implements an interface. The list
+methods that take a lambda come back with it, one by one.

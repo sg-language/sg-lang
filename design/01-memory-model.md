@@ -14,7 +14,8 @@ A later optimisation, only a note for now: for pointers whose lifetime is known 
 
 - A reference to a local variable can be taken with `&x`.
 - This reference only goes **down**: it becomes a function argument, or it is assigned to a local variable.
-- It cannot be written to a struct field, returned from a function, captured by a closure or put on the heap.
+- It cannot be written to a struct field, returned from a function, kept by a function value or put on the heap. A lambda
+  reaches it as one more argument of the call the lambda is given to, so it still only goes down.
 - Anything that has to live longer is allocated on the heap or in an arena and gets a generation-checked pointer.
 
 This check is not a borrow checker, it is a simple escape analysis: the compiler looks at where each `&` expression goes, with no lifetime notation and no inference. This is exactly Graydon's regret that "in Rust `&` should have been a parameter passing mode, not a first-class type". Hylo's `let`/`inout` parameters are the same idea. Zero runtime cost, none of Rust's noise, and stack use-after-return is impossible.

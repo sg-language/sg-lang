@@ -544,6 +544,16 @@ impl Opener<'_> {
                     }
                 }
             }
+            // The body of a lambda runs while the call it is given to does, as many times as
+            // that one calls it: what it reaches is reached as the body of a loop reaches it.
+            ExprKind::Lambda(lambda) => {
+                let why = self.why;
+                self.block(&mut lambda.body)?;
+                self.why = why;
+                if let Some(value) = &mut lambda.value {
+                    self.expr(value, Use::Value)?;
+                }
+            }
             ExprKind::Match { subject, arms, borrowed } => {
                 call = Some(self.borrowed.len());
                 let used = if *borrowed { Use::Lend } else { Use::Hold };

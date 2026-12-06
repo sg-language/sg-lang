@@ -1,0 +1,12 @@
+// A `read Func` parameter is not given where a `Func` is kept (choice 3031).
+void own(Func<int, bool> keep) {
+    print(keep(1))
+}
+
+void pass(read Func<int, bool> keep) {
+    own(keep)
+}
+
+void main() {
+    pass(x => x > 0)
+}

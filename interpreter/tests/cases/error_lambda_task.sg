@@ -1,0 +1,5 @@
+// A lambda is not given to a task (choice 3014).
+void main() {
+    var t = Task.run(() => 3)
+    print(t.wait())
+}

@@ -2129,6 +2129,8 @@ pub enum ExprKind {
 
     /// Built by the checker from the name of a function used as a value: `isPaid`.
     FuncRef(String),
+    /// `x => x > limit`: a function written as an argument (see `Lambda`).
+    Lambda(Box<Lambda>),
 
     /// Built by the checker from the name of a `const` (not one of text, which becomes the text
     /// itself): its full name. A value of its type, which no one changes, there for the whole run.
@@ -2238,6 +2240,32 @@ pub struct Arm {
     pub body: Block,
     pub value: Option<Expr>,
     pub span: Span,
+}
+
+/// `x => x > limit`, `(a, b) => a.compare(b)`, `() => { ... }`: a function written where it
+/// is given, as an argument for a `read Func` parameter, which it is lent to for the call
+/// (choices 3013-3016). It sees the names around it, borrowing what it reads with `read` and
+/// what it writes to with `ref` while the call runs.
+#[derive(Clone)]
+pub struct Lambda {
+    /// The names of its parameters, as written: their types and how they are taken come from
+    /// the `Func`.
+    pub params: Vec<(String, Span)>,
+    /// The statements of its body. Written without braces, a statement that gives no value
+    /// (`o => total += o.amount`) is here, and one that does is `value`.
+    pub body: Block,
+    /// What a body written without braces gives: `x > limit` in `x => x > limit`.
+    pub value: Option<Expr>,
+    /// Written with braces.
+    pub braced: bool,
+    /// The number of the lambda in the program, from 1, set by the checker.
+    pub id: usize,
+    /// The `Func` it is given as, set by the checker: the types of its parameters and what it
+    /// returns.
+    pub func: Ty,
+    /// The variables around it that its body names, `this` too, set by the checker: what it
+    /// reaches while it runs, by their names.
+    pub reaches: Vec<String>,
 }
 
 /// One arm of a `select`. The body is as a `match` arm's.

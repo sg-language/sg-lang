@@ -22,7 +22,8 @@ Three principles decide most questions:
 2. **What can be caught when compiling is not left to run time**, and an error whose fix is known comes with
    the fix.
 3. **Small and fast come first.** A feature has to pay for itself twice: in what it costs when the program
-   runs, and in what it costs to learn. Lambdas were taken out for that reason, and generics and
+   runs, and in what it costs to learn. Lambdas were taken out for that reason, and came back only as a
+   function lent to one call, which costs nothing when the program runs; generics and
    interfaces came in their smallest form: a function with type parameters, and an interface that holds
    the signatures of methods and nothing else.
 

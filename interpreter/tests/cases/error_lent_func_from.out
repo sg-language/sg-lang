@@ -1,0 +1,5 @@
+error: `keep` is not a borrowed parameter of `firstBig`
+  `keep` is a function lent to the call, which may be a lambda that lives only as long as the call: nothing the function returns comes from it
+  --> error_lent_func_from.sg:2:75
+ 2 | read int firstBig(read List<int> xs, read Func<read int, bool> keep) from keep {
+   |                                                                           ^^^^

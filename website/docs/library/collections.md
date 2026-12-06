@@ -146,8 +146,8 @@ It prints:
 
 ### An order of your own
 
-`sort` takes the order of the items' own `compare`. Any other order is a function of the program: there are no
-lambdas, so it has a name, and one type can have as many orders as it has functions.
+`sort` takes the order of the items' own `compare`. Any other order is a function of the program, given by its
+name, and one type can have as many orders as it has functions.
 
 ```sg
 struct Person {

@@ -117,6 +117,8 @@ module.exports = grammar({
     // `if ready {` (a value, then the block) parts from `Point { x = 1 }` (a type, then its
     // fields).
     [$._type_identifier, $._identifier],
+    // `(a, b)` in a call is a tuple, or the parameters of a lambda when `=>` follows.
+    [$._type_identifier, $._identifier, $.lambda_parameters],
 
     // The same for the name of a type of the language: `int? n = ...`, `int[3] xs = ...` and
     // `(int)x` on one side, `int.MaxValue` and a variable named `long` on the other.
@@ -905,7 +907,18 @@ module.exports = grammar({
       )),
     ),
 
-    argument_list: $ => seq('(', commaSepTrailing($._expression), ')'),
+    argument_list: $ => seq('(', commaSepTrailing(choice($._expression, $.lambda)), ')'),
+
+    // `x => x > limit`, `(a, b) => a + b`, `() => { ... }`: a function written where a call
+    // gives it to a `read Func` parameter. Its body is a block, or one statement, as the body
+    // of an arm of a `match` is.
+    lambda: $ => prec.right(seq(
+      field('parameters', choice($.identifier, $.lambda_parameters)),
+      '=>',
+      field('body', choice($.block, $._statement)),
+    )),
+
+    lambda_parameters: $ => seq('(', optional(commaSep1($.identifier)), ')'),
 
     // `a.b`, `a?.b`, and a function of a collection type: `List<byte>.repeat(0, n)`.
     member_expression: $ => prec(PREC.postfix, seq(

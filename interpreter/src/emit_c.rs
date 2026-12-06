@@ -737,6 +737,16 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         copies: Vec::new(),
         copies_asked: HashSet::new(),
         iter_site: None,
+        all_funcs: HashMap::new(),
+        lambdas: 0,
+        lent_copies: Vec::new(),
+        lent_asked: HashMap::new(),
+        lent_copy: None,
+        lent_depth: 0,
+        bound: HashMap::new(),
+        lent_called: None,
+        lambda_base: 0,
+        env_types: String::new(),
         side_protos: String::new(),
         side_bodies: String::new(),
         bodies_leave: HashSet::new(),
@@ -887,6 +897,21 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     for func in prog.funcs.iter().filter(|func| func.yields && func.foreign.is_none() && !prog.left_out.contains(&func.name)) {
         emitter.iter_funcs.insert(format!("f_{}", cname(&func.name)), (func, None));
     }
+    for func in prog.funcs.iter().filter(|func| func.foreign.is_none() && !prog.left_out.contains(&func.name)) {
+        emitter.all_funcs.insert(format!("f_{}", cname(&func.name)), (func, None));
+    }
+    for (owner, methods) in typed() {
+        for method in methods.iter().filter(|method| !prog.left_out.contains(&format!("{owner}.{}", method.name))) {
+            emitter.all_funcs.insert(method_cname(owner, &method.name), (method, Some(owner)));
+            if method.is_async {
+                emitter.all_funcs.insert(format!("a_init_{}", cname(&format!("{owner}.{}", method.name))), (method, Some(owner)));
+            }
+        }
+    }
+    // An async function awaited is called by what puts its arguments in its frame.
+    for func in prog.funcs.iter().filter(|func| func.is_async && func.foreign.is_none() && !prog.left_out.contains(&func.name)) {
+        emitter.all_funcs.insert(format!("a_init_{}", cname(&func.name)), (func, None));
+    }
     // The functions and the variables of C the program uses, the libraries it links and the C
     // files it takes in. What a C file gives is reached through functions written after it.
     let used = crate::ffi::used(prog, tests);
@@ -951,13 +976,33 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         }
     }
 
-    // The copies of the iterator functions, one for each loop that goes over one; a copy may
-    // hold such a loop itself, and ask for more.
-    while let Some((name, id)) = emitter.copies.pop() {
-        let (func, owner) = emitter.iter_funcs[&name];
-        emitter.copy = Some(id);
-        let written = emitter.func(func, owner, &mut protos, &mut bodies);
-        emitter.copy = None;
+    // The copies of the iterator functions, one for each loop that goes over one, and those of
+    // the functions given lambdas, one for each call; a copy may hold such a loop or call
+    // itself, and ask for more.
+    loop {
+        if let Some((name, id, lent)) = emitter.copies.pop() {
+            let (func, owner) = emitter.iter_funcs[&name];
+            emitter.copy = Some(id);
+            // A copy for a loop whose call gives the function lambdas holds them too.
+            emitter.lent_copy = (!lent.is_empty()).then(|| (format!("{name}_y{id}"), lent));
+            let written = emitter.func(func, owner, &mut protos, &mut bodies);
+            emitter.copy = None;
+            emitter.lent_copy = None;
+            emitter.bound.clear();
+            written?;
+            continue;
+        }
+        let Some(copy) = emitter.lent_copies.pop() else { break };
+        let (func, owner) = emitter.all_funcs[&copy.func];
+        emitter.lent_copy = Some((copy.name, copy.lent));
+        emitter.lent_depth = copy.depth;
+        let written = match func.is_async {
+            true => emitter.async_func(func, owner, &mut protos, &mut bodies),
+            false => emitter.func(func, owner, &mut protos, &mut bodies),
+        };
+        emitter.lent_copy = None;
+        emitter.lent_depth = 0;
+        emitter.bound.clear();
         written?;
     }
     // The tables of the interfaces the code holds values of, and what calls through them.
@@ -1221,6 +1266,8 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     }
     out.push_str(&emitter.types);
     out.push_str(&emitter.late_types);
+    // What the lambdas reach, before the frames, which may hold it while they wait.
+    out.push_str(&emitter.env_types);
     out.push_str(&emitter.frame_types());
     out.push('\n');
     out.push_str(&asserts);
@@ -2506,6 +2553,8 @@ fn may_leave(expr: &Expr) -> bool {
         ExprKind::Try { .. } | ExprKind::Return(_) | ExprKind::Match { .. } | ExprKind::Select { .. } => true,
         ExprKind::Await(inner) | ExprKind::Unsafe(inner) | ExprKind::RawCast { expr: inner, .. } => may_leave(inner),
         ExprKind::Int(..) | ExprKind::Float(..) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Char(_) | ExprKind::Null | ExprKind::Var(_) | ExprKind::FuncRef(_) | ExprKind::CVar(_) | ExprKind::Constant { .. } | ExprKind::Const(_) | ExprKind::Static(_) | ExprKind::Embed(_) | ExprKind::SizeOf { .. } | ExprKind::End => false,
+        // A `return` or a `try` in a lambda leaves the lambda.
+        ExprKind::Lambda(_) => false,
         ExprKind::Array { args, items, .. } => any(&mut args.iter().chain(items.iter().flatten())),
         ExprKind::AsSlice(inner)
         | ExprKind::AsInterface { inner, .. }
@@ -2805,6 +2854,28 @@ struct BodyFn {
     leaves: std::cell::Cell<bool>,
 }
 
+/// A lambda given to a `read Func` parameter, as the copy of the function it is given to sees it
+/// (choice 3019): the function of C its body is written as, which takes what the lambda reaches
+/// first, and the type of that, a pointer to a struct of the addresses of what it reaches.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Lent {
+    body: String,
+    env: String,
+}
+
+/// A copy of a function asked for by a call given lambdas: the function, the lambdas by the
+/// places of the parameters they are given to, the name of the copy, and how many copies deep
+/// it is asked from.
+/// The lambdas a call gives, by the places of the parameters they go to.
+type LentAt = Vec<(usize, Lent)>;
+
+struct LentCopy {
+    func: String,
+    lent: Vec<(usize, Lent)>,
+    name: String,
+    depth: usize,
+}
+
 struct NamedLoop {
     name: String,
     /// Where the loop is in `loops`.
@@ -3071,12 +3142,35 @@ struct Emitter<'a> {
     /// The copy being written holds a loop that gives the items of another function on.
     copy_passes: bool,
     /// The copies asked for and not written yet, and every one asked for so far: the name of
-    /// the function in C and the number of the body.
-    copies: Vec<(String, usize)>,
+    /// the function in C and the number of the body (and the lambdas the call gives it, by the
+    /// places of their parameters).
+    copies: Vec<(String, usize, LentAt)>,
     copies_asked: HashSet<(String, usize)>,
     /// The call being written is the one at the head of such a loop: the number of the body
     /// its copy gives to, and what the body reaches, as the last argument.
     iter_site: Option<(usize, String)>,
+    /// Every function and method of the program, by its name in C: a call given a lambda runs a
+    /// copy of the one it calls, made for that call (choice 3019).
+    all_funcs: HashMap<String, (&'a Func, Option<&'a str>)>,
+    /// How many lambdas have been written: the number of the next.
+    lambdas: usize,
+    /// The copies of functions given lambdas asked for and not written yet, and every one asked
+    /// for so far, by the function and its lambdas: the name of the copy.
+    lent_copies: Vec<LentCopy>,
+    lent_asked: HashMap<(String, Vec<(usize, Lent)>), String>,
+    /// The copy of a function given lambdas being written: its name, its lambdas, and how many
+    /// copies deep it is.
+    lent_copy: Option<(String, Vec<(usize, Lent)>)>,
+    lent_depth: usize,
+    /// In that copy, the parameters given a lambda, by their names in C.
+    bound: HashMap<String, Lent>,
+    /// The copy the call just written runs, when it was given lambdas.
+    lent_called: Option<String>,
+    /// The first scope of the lambda being written, a function of C of its own: what a `return`
+    /// in it drops down to.
+    lambda_base: usize,
+    /// The structs of what the lambdas reach (see `lambda_fn`).
+    env_types: String,
     /// The bodies written as functions, and what is declared for them.
     side_protos: String,
     side_bodies: String,
@@ -6967,10 +7061,12 @@ impl<'a> Emitter<'a> {
             Some(owner) => method_cname(owner, &func.name),
             None => format!("f_{}", cname(&func.name)),
         };
-        let name = match self.copy {
-            Some(id) => format!("{plain}_y{id}"),
-            None => plain.clone(),
+        let name = match (self.copy, &self.lent_copy) {
+            (Some(id), _) => format!("{plain}_y{id}"),
+            (None, Some((copy, _))) => copy.clone(),
+            (None, None) => plain.clone(),
         };
+        let lent = self.lent_copy.as_ref().map(|(_, lent)| lent.clone()).unwrap_or_default();
         let mut params = Vec::new();
         let mut scope = streams();
         if let Some(ty) = self.this_param(func, owner)? {
@@ -6981,8 +7077,16 @@ impl<'a> Emitter<'a> {
         // In a program that unwinds, a parameter the function owns is taken into a variable that
         // drops it by C's `cleanup`, as a panic unwinds the function too.
         let mut owned = Vec::new();
-        for param in &func.params {
+        for (position, param) in func.params.iter().enumerate() {
             let ty = self.written(&param.ty)?;
+            // In a copy made for a call given lambdas, a parameter given one is what that lambda
+            // reaches: a call through it is a call of the lambda's body (choice 3019).
+            if let Some((_, given)) = lent.iter().find(|(at, _)| *at == position) {
+                params.push(format!("{} v_{}", given.env, param.name));
+                self.bound.insert(format!("v_{}", param.name), given.clone());
+                scope.push(Local { name: param.name.clone(), cname: format!("v_{}", param.name), ty, gone: false, drop: None });
+                continue;
+            }
             let ctype = self.ctype(&ty, param.ty.span)?;
             match self.unwinds && self.droppable(&ty) {
                 true => {
@@ -7133,9 +7237,18 @@ impl<'a> Emitter<'a> {
     /// and starts it (see `sg_job_start`).
     fn async_func(&mut self, func: &'a Func, owner: Option<&str>, protos: &mut String, bodies: &mut String) -> Res<()> {
         let ret = self.written(&func.ret)?;
-        let name = match owner {
+        let plain = match owner {
             Some(owner) => cname(&format!("{owner}.{}", func.name)),
             None => cname(&func.name),
+        };
+        // A copy made for a call given lambdas (choice 3028) has a frame of its own.
+        let (name, lent) = match &self.lent_copy {
+            Some((copy, lent)) => {
+                let name = copy.strip_prefix("a_init_").expect("the copy of an async function is started by its `a_init_`").to_string();
+                let _ = writeln!(self.types, "typedef struct F_{name} F_{name};");
+                (name, lent.clone())
+            }
+            None => (plain.clone(), Vec::new()),
         };
         let mut params = Vec::new();
         let mut scope = streams();
@@ -7143,14 +7256,21 @@ impl<'a> Emitter<'a> {
             params.push((self.ctype(&ty, func.name_span)?, "v_this".to_string()));
             scope.push(Local { name: "this".to_string(), cname: "v_this".to_string(), ty, gone: false, drop: None });
         }
-        for param in &func.params {
+        for (position, param) in func.params.iter().enumerate() {
             let ty = self.written(&param.ty)?;
-            params.push((self.ctype(&ty, param.ty.span)?, format!("v_{}", param.name)));
+            // A parameter given a lambda is what that lambda reaches (see `func`).
+            match lent.iter().find(|(at, _)| *at == position) {
+                Some((_, given)) => {
+                    params.push((given.env.clone(), format!("v_{}", param.name)));
+                    self.bound.insert(format!("v_{}", param.name), given.clone());
+                }
+                None => params.push((self.ctype(&ty, param.ty.span)?, format!("v_{}", param.name))),
+            }
             scope.push(Local { name: param.name.clone(), cname: format!("v_{}", param.name), ty, gone: false, drop: None });
         }
         // A function of the language's own module keeps where the program called it in its
         // frame, as a function that does not wait has it as its last parameter.
-        self.at = self.tracked.contains(&format!("a_init_{name}"));
+        self.at = self.tracked.contains(&format!("a_init_{plain}"));
         if self.at {
             params.push(("const char*".to_string(), "sg_caller".to_string()));
         }
@@ -7164,6 +7284,8 @@ impl<'a> Emitter<'a> {
         }
         self.scopes = vec![scope];
         self.awaits = Some(vec![func.name_span]);
+        // A lambda written in it is named after its machine.
+        self.written_in = format!("a_poll_{name}");
         self.exit_blocks.clear();
         self.frame_drops.borrow_mut().clear();
         if self.unwinds {
@@ -8523,9 +8645,10 @@ impl<'a> Emitter<'a> {
     }
 
     /// The first scope of the function being written: of the body of a loop over an iterator
-    /// function, when that is what is written, which is a function of C of its own.
+    /// function, or of a lambda, when that is what is written, which is a function of C of its
+    /// own.
     fn floor(&self) -> usize {
-        self.body_fns.last().map_or(0, |body| body.base)
+        self.body_fns.last().map_or(self.lambda_base, |body| body.base)
     }
 
     /// The lines that leave the function being written with `value`, a value of C that is
@@ -8670,14 +8793,7 @@ impl<'a> Emitter<'a> {
         // function around it returns to and where a loop around that one is left, the place a
         // function of the language's module was called from, and what the body of the loop
         // over this function reaches, when this is a copy of an iterator function.
-        let mut reached: Vec<(String, String)> = Vec::new();
-        let named: Vec<(String, Ty)> = self.scopes.iter().flatten().filter(|local| !local.name.is_empty() && local.ty != Ty::Void && !local.cname.starts_with("(&sg_")).map(|local| (local.cname.clone(), local.ty.clone())).collect();
-        for (name, ty) in named {
-            if !reached.iter().any(|(other, _)| *other == name) && mentions(&text, &name) {
-                let ctype = self.ctype(&ty, iter.span)?;
-                reached.push((name, ctype));
-            }
-        }
+        let mut reached = self.reached_by(&text, iter.span)?;
         let (ret_slot, left_slot) = (format!("sg_yr{id}"), format!("sg_yl{id}"));
         let returns = mentions(&text, &ret_slot);
         let left = mentions(&text, &left_slot);
@@ -8762,6 +8878,177 @@ impl<'a> Emitter<'a> {
         }
         let _ = writeln!(out, "{pad}}}");
         Ok(())
+    }
+
+    /// The variables of the functions around it that the C code of a body written as a function
+    /// of its own names, with their C types: it reaches each by its address. A parameter given
+    /// a lambda, in a copy made for that, is what the lambda reaches.
+    fn reached_by(&mut self, text: &str, span: Span) -> Res<Vec<(String, String)>> {
+        let mut reached: Vec<(String, String)> = Vec::new();
+        let named: Vec<(String, Ty)> = self.scopes.iter().flatten().filter(|local| !local.name.is_empty() && local.ty != Ty::Void && !local.cname.starts_with("(&sg_")).map(|local| (local.cname.clone(), local.ty.clone())).collect();
+        for (name, ty) in named {
+            if !reached.iter().any(|(other, _)| *other == name) && mentions(text, &name) {
+                let ctype = match self.bound.get(&name) {
+                    Some(lent) => lent.env.clone(),
+                    None => self.ctype(&ty, span)?,
+                };
+                reached.push((name, ctype));
+            }
+        }
+        Ok(reached)
+    }
+
+    /// A lambda given to a call (choices 3013-3022): its body is written as a function of C of
+    /// its own, which takes what the lambda reaches of the functions around it, the addresses
+    /// of those variables, and then its parameters. The call runs a copy of the function it
+    /// calls, made for it, which calls the body by its name where it calls the parameter: the
+    /// C compiler puts the body there, as it does the body of a loop over an iterator function.
+    /// Gives the lambda as the copy sees it, and the value given for the parameter: the
+    /// addresses, in a struct on the stack.
+    /// What it reaches lies in a variable of the statement instead when it has to last while
+    /// the function around it waits (`lasting`): it is then in the frame of that function.
+    fn lambda_fn(&mut self, lambda: &'a Lambda, lasting: bool, span: Span) -> Res<(Lent, String)> {
+        let Ty::Func(params, ret) = &lambda.func else { unreachable!("the checker gives a lambda the function it is given as") };
+        self.lambdas += 1;
+        let body_name = format!("{}_lb{}", self.written_in, self.lambdas);
+        let ret_c = self.ctype(ret, span)?;
+        let mut takes = Vec::new();
+        let mut names = Vec::new();
+        for ((name, _), ty) in lambda.params.iter().zip(params) {
+            let ctype = self.ctype(ty, span)?;
+            self.temps += 1;
+            let cname = format!("v_{}_{}", local_cname(name), self.temps);
+            // A parameter the lambda owns is dropped by C's `cleanup` where a panic unwinds, as
+            // one of a function is.
+            let line = match self.unwinds && self.droppable(ty) {
+                true => {
+                    let attr = self.cleanup(&cname, ty);
+                    takes.push(format!("{ctype} sg_p_{cname}"));
+                    format!("{ctype} {cname}{attr} = sg_p_{cname};{}", unnamed(name, &cname))
+                }
+                false => {
+                    takes.push(format!("{ctype} {cname}"));
+                    unnamed(name, &cname).trim_start().to_string()
+                }
+            };
+            names.push((Local { name: name.clone(), cname, ty: ty.clone(), gone: false, drop: None }, line));
+        }
+        // The body is a function of its own: a `return` in it leaves it, a loop in it is its
+        // own, and what the statement around the call has computed so far waits for it.
+        let ret_was = std::mem::replace(&mut self.ret, (**ret).clone());
+        let body_fns = std::mem::take(&mut self.body_fns);
+        let loops = std::mem::take(&mut self.loops);
+        let loop_names = std::mem::take(&mut self.loop_names);
+        let copy = self.copy.take();
+        let awaits = self.awaits.take();
+        let in_test = std::mem::replace(&mut self.in_test, false);
+        let base = std::mem::replace(&mut self.lambda_base, self.scopes.len());
+        let break_to = self.break_to.take();
+        let unchecked = std::mem::take(&mut self.unchecked);
+        let pre = std::mem::take(&mut self.pre);
+        let post = std::mem::take(&mut self.post);
+        let guards_before = self.guard_decls.len();
+        let mut text = String::new();
+        let written = self.block_with(&lambda.body, 1, &mut text, names);
+        self.ret = ret_was;
+        self.body_fns = body_fns;
+        self.loops = loops;
+        self.loop_names = loop_names;
+        self.copy = copy;
+        self.awaits = awaits;
+        self.in_test = in_test;
+        self.lambda_base = base;
+        self.break_to = break_to;
+        self.unchecked = unchecked;
+        self.pre = pre;
+        self.post = post;
+        written?;
+        let guards: Vec<String> = self.guard_decls.drain(guards_before..).collect();
+        if !guards.is_empty() {
+            text.insert_str(0, &format!("    sg_guard {};\n", guards.iter().map(|name| format!("{name} = {{ 0 }}")).collect::<Vec<_>>().join(", ")));
+        }
+        // What the body reaches of the functions around it, and the place a function of the
+        // language's module was called from.
+        let mut reached = self.reached_by(&text, span)?;
+        if mentions(&text, "sg_caller") {
+            reached.push(("sg_caller".to_string(), "const char*".to_string()));
+        }
+        if let Some(to) = self.copy.filter(|_| mentions(&text, "sg_y")) {
+            reached.push(("sg_y".to_string(), format!("struct sg_E{to}*")));
+        }
+        // The longest names first: a name may be the start of another.
+        let mut order: Vec<usize> = (0..reached.len()).collect();
+        order.sort_by_key(|&at| std::cmp::Reverse(reached[at].0.len()));
+        for &at in &order {
+            text = reaching(&text, &reached[at].0, &format!("(*sg_e->p{at})"));
+        }
+        if self.debug {
+            text = nodebug_temps(&text);
+        }
+        let fields: String = reached.iter().enumerate().map(|(at, (_, ctype))| format!(" {ctype}* p{at};")).collect();
+        let env = format!("struct {body_name}_e");
+        let _ = writeln!(self.env_types, "{env} {{{fields} char sg_none; }};");
+        let takes: String = takes.iter().map(|take| format!(", {take}")).collect();
+        let head = format!("__attribute__((always_inline)) static inline {ret_c} {body_name}({env}* sg_e{takes})");
+        let _ = writeln!(self.side_protos, "{head};");
+        let mut side = std::mem::take(&mut self.side_bodies);
+        self.line_mark(span, &mut side);
+        let _ = writeln!(side, "{head} {{\n    (void)sg_e;\n{text}}}");
+        side.push_str(C_LINES);
+        side.push('\n');
+        self.side_bodies = side;
+        self.sigs.insert(body_name.clone(), params.clone());
+        let addresses: String = reached.iter().map(|(name, _)| format!("&({name}), ")).collect();
+        let lent = Lent { body: body_name, env: format!("{env}*") };
+        if lasting {
+            let temp = self.temp();
+            self.pre.push(format!("{env} {temp} = {{ {addresses}0 }};"));
+            return Ok((lent, format!("(&{temp})")));
+        }
+        Ok((lent, format!("(&({env}){{ {addresses}0 }})")))
+    }
+
+    /// An argument that gives a call a lambda: one written there, or, in a copy made for a
+    /// lambda, the parameter given it, passed on (`read keep`). Gives the lambda and its value.
+    fn lent_arg(&mut self, arg: &'a Expr, lasting: bool) -> Res<Option<(Lent, String)>> {
+        let arg = bare(arg);
+        let named = match &arg.kind {
+            ExprKind::Lambda(lambda) => return self.lambda_fn(lambda, lasting, arg.span).map(Some),
+            ExprKind::Borrow { mutable: false, expr } => match &bare(expr).kind {
+                ExprKind::Var(name) => name,
+                _ => return Ok(None),
+            },
+            ExprKind::Var(name) => name,
+            _ => return Ok(None),
+        };
+        if self.bound.is_empty() {
+            return Ok(None);
+        }
+        let cname = self.local(named).cname.clone();
+        Ok(self.bound.get(&cname).map(|lent| (lent.clone(), cname)))
+    }
+
+    /// The copy of the function `name` for a call that gives it lambdas, asked for if it was not
+    /// yet: one for each call, and the same one for a call from the copy itself that gives it
+    /// the same lambdas, as a function that calls itself does.
+    fn lent_copy_of(&mut self, name: &str, lent: Vec<(usize, Lent)>, span: Span) -> Res<String> {
+        if !self.all_funcs.contains_key(name) {
+            return Err(not_yet(span, "a lambda given to this function"));
+        }
+        let key = (name.to_string(), lent);
+        if let Some(copy) = self.lent_asked.get(&key) {
+            return Ok(copy.clone());
+        }
+        // The checker refuses a function that gives a new lambda to itself (choice 3020); this
+        // is the net under it.
+        let depth = self.lent_depth + 1;
+        if depth > 64 {
+            return Err(Diag::error(span, "the copies made for the lambdas of this call ask for one another more than 64 deep"));
+        }
+        let copy = format!("{name}_lc{}", self.lent_asked.len() + 1);
+        self.lent_asked.insert(key.clone(), copy.clone());
+        self.lent_copies.push(LentCopy { func: key.0, lent: key.1, name: copy.clone(), depth });
+        Ok(copy)
     }
 
     /// `break` (`leaves`) or `continue`, of the innermost loop or of the one named.
@@ -10238,7 +10525,16 @@ impl<'a> Emitter<'a> {
         // An argument can leave the function for as long as no argument before it owns anything.
         let mut taking = Taking { head: head && leading.is_empty(), handed: Vec::new() };
         let mut parts: Vec<Part> = leading;
+        // The lambdas given, by the places of the parameters they are given to.
+        let mut lent: Vec<(usize, Lent)> = Vec::new();
+        // An async function awaited holds what a lambda reaches while this one waits for it.
+        let lasting = self.awaits.is_some() && name.starts_with("a_init_");
         for (position, arg) in args.iter().enumerate() {
+            if let Some((given, value)) = self.lent_arg(arg, lasting)? {
+                parts.push(Part { ctype: given.env.clone(), value, effect: Effect::Reads, settled: true, pre: (self.pre.len(), self.pre.len()), leaves: false, span: arg.span, owns: None });
+                lent.push((position, given));
+                continue;
+            }
             let before = self.mark();
             let (value, ty) = match params.get(position) {
                 Some(want) => (self.first_as(arg, want, taking.head)?, want.clone()),
@@ -10263,17 +10559,28 @@ impl<'a> Emitter<'a> {
         }
         // The call at the head of a `for` over an iterator function runs the copy of the
         // function made for the body of that loop, and gives it what the body reaches.
+        let span = args.first().map_or(Span::new(0, 0), |arg| arg.span);
         let renamed = match over {
+            // The loop's copy is made for this call alone, with the lambdas it is given.
             Some((id, reaches)) => {
                 if self.copies_asked.insert((name.clone(), id)) {
-                    self.copies.push((name.clone(), id));
+                    self.copies.push((name.clone(), id, lent));
                 }
                 values.push(reaches);
                 Some(format!("{name}_y{id}"))
             }
+            // A call given lambdas runs the copy of the function made for them, through its
+            // door when the function has one.
+            None if !lent.is_empty() => {
+                let copy = self.lent_copy_of(&name, lent, span)?;
+                self.lent_called = Some(copy.clone());
+                Some(match renamed {
+                    Some(door) if door == format!("{name}_given") => format!("{copy}_given"),
+                    _ => copy,
+                })
+            }
             None => renamed,
         };
-        let span = args.first().map_or(Span::new(0, 0), |arg| arg.span);
         let called = self.handed_over(format!("{}({})", renamed.as_deref().unwrap_or(&name), values.join(", ")), gives, &taking.handed, span)?;
         Ok(sequence(&names, called))
     }
@@ -10331,6 +10638,9 @@ impl<'a> Emitter<'a> {
         let all = |list: &mut dyn Iterator<Item = &Expr>| list.map(|inner| self.effect(inner)).max().unwrap_or(Effect::Reads);
         match &expr.kind {
             ExprKind::Int(..) | ExprKind::Float(..) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Char(_) | ExprKind::Null | ExprKind::Var(_) | ExprKind::FuncRef(_) | ExprKind::CVar(_) | ExprKind::Constant { .. } | ExprKind::Const(_) | ExprKind::Embed(_) | ExprKind::SizeOf { .. } | ExprKind::End => Effect::Reads,
+            // A lambda does what its body does where the call it is given to runs it: the call
+            // is what acts.
+            ExprKind::Lambda(_) => Effect::Reads,
             // The first read of a static whose value is found then calls what finds it.
             ExprKind::Static(name) => match self.statics[name.as_str()].value {
                 Some(_) => Effect::Reads,
@@ -12009,6 +12319,7 @@ impl<'a> Emitter<'a> {
         };
         if let Some((name, method, args)) = awaited {
             let frame = self.temp();
+            let declared = self.pre.len();
             self.pre.push(format!("F_{name} {frame};"));
             let mut leading = vec![Part {
                 ctype: format!("F_{name}*"),
@@ -12024,7 +12335,17 @@ impl<'a> Emitter<'a> {
                 leading.push(self.method_receiver(recv, owner, this, whole)?);
             }
             self.site = Some(inner.span);
+            self.lent_called = None;
             let init = self.call_with(format!("a_init_{name}"), leading, args, head, &Ty::Void)?;
+            // Given lambdas, the call runs the copy made for them, in a frame of its own type.
+            let name = match self.lent_called.take() {
+                Some(copy) => {
+                    let copy = copy.strip_prefix("a_init_").expect("the copy of an async function is started by its `a_init_`").to_string();
+                    self.pre[declared] = format!("F_{copy} {frame};");
+                    copy
+                }
+                None => name,
+            };
             self.pre.push(format!("{init};"));
             self.resume_point(expr.span);
             self.pre.push(format!("if (!a_poll_{name}(&{frame})) return false;"));
@@ -14817,8 +15138,15 @@ impl<'a> Emitter<'a> {
                 }
                 // A call through a function value kept in a variable.
                 Callee::Value => {
+                    // In a copy made for a lambda, a call of the parameter given it is a call of
+                    // its body, given what it reaches first (choice 3019).
+                    let cname = self.local(name).cname.clone();
+                    if let Some(lent) = self.bound.get(&cname).cloned() {
+                        let reached = Part { ctype: lent.env, value: cname, effect: Effect::Reads, settled: true, pre: (self.pre.len(), self.pre.len()), leaves: false, span: expr.span, owns: None };
+                        return self.call_with(lent.body, vec![reached], args, head, &expr.ty);
+                    }
                     let local = self.local(name);
-                    let place = if local.ty.is_borrow() { format!("(*{})", local.cname) } else { local.cname.clone() };
+                    let place =if local.ty.is_borrow() { format!("(*{})", local.cname) } else { local.cname.clone() };
                     let (callee, ty) = match local.ty.strip_borrow() {
                         // A `Func<...>?` the checker knows to hold a function here, after `if f is
                         // not null` (choice 2980): the function of the pair; a `read Func<...>?`

@@ -1,0 +1,177 @@
+// A lambda goes to a `read Func` parameter, written where the call is (choices 3013-3016): its
+// parameters and their types come from the parameter, it reads and changes the variables
+// around it while the call runs, and the function it is given to calls it as any function.
+// Compiled, the call runs a copy of that function which calls the lambda's body by its name
+// (choice 3019): a lambda passed on as it is, or to the function itself, runs the same copy.
+
+struct Tree {
+    int value
+    List<Tree> kids
+}
+
+int countIf<T>(read List<T> xs, read Func<read T, bool> keep) {
+    var n = 0
+    for x in read xs {
+        if keep(x) {
+            n += 1
+        }
+    }
+    return n
+}
+
+// Passed on as it is, to a function and to itself.
+int passOn(read List<int> xs, read Func<read int, bool> keep) {
+    return countIf(read xs, keep)
+}
+
+void walk(read Tree t, read Func<read int, void> visit) {
+    visit(read t.value)
+    for k in read t.kids {
+        walk(read k, visit)
+    }
+}
+
+// A lambda written in a function given one, which calls the one it was given.
+int sumBy(read Tree t, read Func<read int, int> weigh) {
+    var total = 0
+    walk(read t, v => total += weigh(v))
+    return total
+}
+
+Result<int, string> sumChecked(read List<int> xs, read Func<read int, Result<int, string>> check) {
+    var total = 0
+    for x in read xs {
+        total += try check(x)
+    }
+    return Ok(total)
+}
+
+// A lambda that owns what it is given.
+void eachName(read List<string> names, read Func<string, void> take) {
+    for name in read names {
+        take(name.clone())
+    }
+}
+
+int fold(read List<int> xs, int start, read Func<int, int, int> step) {
+    var acc = start
+    for x in read xs {
+        acc = step(acc, x)
+    }
+    return acc
+}
+
+int twice(read Func<int> make) {
+    return make() + make()
+}
+
+// Two lambdas to one call.
+int best(read List<int> xs, read Func<read int, bool> keep, read Func<read int, int> score) {
+    var found = 0
+    for x in read xs {
+        if keep(x) && score(x) > found {
+            found = score(x)
+        }
+    }
+    return found
+}
+
+// A borrow it returns comes from what it was lent, never from the function it was given.
+read int firstOf(read List<int> xs, read Func<read int, bool> keep) {
+    for x in read xs {
+        if keep(x) {
+            return x
+        }
+    }
+    return read xs[0]
+}
+
+bool isOdd(read int x) {
+    return x % 2 == 1
+}
+
+struct Acc {
+    int total
+    List<int> seen
+
+    void add(ref this, read List<int> xs) {
+        each(read xs, x => {
+            this.total += x
+            this.seen.add(x * 10)
+        })
+    }
+
+    int countBig(read List<int> xs, read Func<read int, bool> keep) {
+        return countIf(read xs, keep)
+    }
+}
+
+void each(read List<int> xs, read Func<read int, void> does) {
+    for x in read xs {
+        does(x)
+    }
+}
+
+void main() {
+    var xs = List<int> { 1, 5, 7, 12 }
+    var limit = 4
+    print(countIf(read xs, x => x > limit))
+    print(passOn(read xs, x => x % 2 == 1))
+    var names = List<string> { "ab", "abc", "abcd" }
+    print(countIf(read names, s => s.length() >= 3))
+    // A lambda in a lambda, which reads the parameter of the one around it.
+    print(countIf(read xs, x => countIf(read names, s => s.length() == x) > 0 || x == limit + 3))
+    print(sumChecked(read xs, x => x < 10 ? Ok(x) : Error($"too big: {x}".toString())) ?? -1)
+    print(sumChecked(read xs, x => Ok(x * 2)) ?? -1)
+
+    var leaf1 = Tree { value = 3, kids = List<Tree>() }
+    var leaf2 = Tree { value = 4, kids = List<Tree>() }
+    var mid = Tree { value = 2, kids = List<Tree> { leaf1, leaf2 } }
+    var root = Tree { value = 1, kids = List<Tree> { mid } }
+    var sum = 0
+    walk(read root, v => sum += v)
+    print(sum)
+    print(sumBy(read root, v => v * v))
+
+    var joined = ""
+    eachName(read names, name => {
+        joined.write(name)
+        joined.write(";")
+    })
+    print(joined)
+    print(fold(read xs, 0, (a, b) => a + b))
+    print(fold(read xs, 1, (a, b) => a * b % 1000))
+    var made = 0
+    print(twice(() => {
+        made += 1
+        return made * 10
+    }))
+    print(best(read xs, x => x != 12, x => x * 3))
+    print(firstOf(read xs, x => x > 6))
+    // A named function goes to a `read Func` as it is (choice 3015).
+    print(countIf(read xs, isOdd))
+
+    // `break` and `continue` of the lambda's own loops; `return` leaves the lambda only.
+    print(countIf(read xs, x => {
+        var steps = 0
+        for i in 0..100 {
+            if i % 2 == 0 {
+                continue
+            }
+            if i > x {
+                break
+            }
+            steps += 1
+        }
+        if steps > 2 {
+            return true
+        }
+        return false
+    }))
+
+    var acc = Acc { total = 0, seen = List<int>() }
+    acc.add(read xs)
+    print(acc.total)
+    print(acc.seen[3])
+    print(Acc.countBig(read xs, x => x > acc.total / 5))
+}

@@ -1,0 +1,9 @@
+// A `read Func` parameter may be a lambda: it is called or given on, not kept (choice 3031).
+bool hold(read Func<int, bool> keep) {
+    var g = keep
+    return g(1)
+}
+
+void main() {
+    print(hold(x => x > 0))
+}

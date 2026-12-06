@@ -423,6 +423,12 @@ impl<'p> Pass<'p> {
                     }
                 }
             }
+            ExprKind::Lambda(lambda) => {
+                self.block(&lambda.body);
+                if let Some(value) = &lambda.value {
+                    self.expr(value);
+                }
+            }
         }
     }
 }

@@ -1,0 +1,10 @@
+error: `x` is already a local variable of a block around this one, and a new name cannot hide it
+  a name means one thing in a function: SG does not let an inner block declare it again, as C# does not
+  --> error_lambda_hides.sg:15:28
+ 15 |     print(countIf(read xs, x => x > 0))
+    |                            ^
+  it is declared here:
+  --> error_lambda_hides.sg:14:9
+ 14 |     var x = 3
+    |         ^
+  hint: give the new variable another name

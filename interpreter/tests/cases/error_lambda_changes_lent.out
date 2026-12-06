@@ -1,0 +1,10 @@
+error: `xs` cannot be changed here: the call this lambda is given to borrows it until it returns
+  the lambda runs inside the call, while the call holds what it was given
+  --> error_lambda_changes_lent.sg:10:24
+ 10 |     each(read xs, x => xs.add(x))
+    |                        ^^
+  it is lent to the call here:
+  --> error_lambda_changes_lent.sg:10:10
+ 10 |     each(read xs, x => xs.add(x))
+    |          ^^^^^^^
+  hint: keep what the lambda finds in a variable of its own, and use or change this after the call

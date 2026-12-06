@@ -1,0 +1,6 @@
+error: `keep` is a `read Func<int, bool>`, which is called or lent on to a call, and not used otherwise
+  a `read Func` parameter may be given a lambda, which lives only as long as the call it is given to: it is not kept, returned or given anywhere it could outlive the call, for a named function too, since the function cannot tell which it was given
+  --> error_lent_func_by_value.sg:7:9
+ 7 |     own(keep)
+   |         ^^^^
+  hint: call it, `keep(...)`, or give it on to a `read Func` parameter of a function of the program: `f(keep)`; a function that keeps a function takes a `Func<...>` and is given a named one

@@ -1,0 +1,16 @@
+// A parameter of a lambda hides no variable around it.
+int countIf(read List<int> xs, read Func<read int, bool> keep) {
+    var n = 0
+    for x in read xs {
+        if keep(x) {
+            n += 1
+        }
+    }
+    return n
+}
+
+void main() {
+    var xs = List<int> { 1 }
+    var x = 3
+    print(countIf(read xs, x => x > 0))
+}

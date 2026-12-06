@@ -1,0 +1,20 @@
+// A function that holds a lock while it calls the lambda it was given cannot be given one that
+// takes a lock (choice 3021).
+void each(read List<int> xs, read Func<read int, void> does, shared locked int guard) {
+    lock guard as g {
+        for x in read xs {
+            does(x)
+            g += 1
+        }
+    }
+}
+
+void main() {
+    var xs = List<int> { 1, 2 }
+    var b = new shared locked 0
+    each(read xs, x => {
+        lock b as n {
+            n += x
+        }
+    }, new shared locked 0)
+}

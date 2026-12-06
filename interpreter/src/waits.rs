@@ -86,11 +86,33 @@ pub fn check(prog: &Program, fields: &Fields) -> Res<()> {
             bodies.push((format!("{}.{}", decl.name, method.name), &method.body));
         }
     }
+    // The lambdas, each a body a call through a `read Func` may run (choice 3021), as a
+    // function whose address is taken may be: looked at after the others, and its `lock`
+    // blocks with the body it is written in.
+    let own = bodies.len();
+    let mut lambdas: Vec<(String, &Block, usize, Ty)> = Vec::new();
+    for body in bodies.iter().map(|(_, body)| *body).chain(prog.tests.iter().map(|test| &test.body)) {
+        walk_block(
+            body,
+            &mut |expr| {
+                if let (ExprKind::Lambda(lambda), Ty::Read(func)) = (&expr.kind, &expr.ty) {
+                    if let Ty::Func(params, ret) = &**func {
+                        lambdas.push((format!("{LAMBDA}{}", lambda.id), &lambda.body, params.len(), (**ret).clone()));
+                    }
+                }
+            },
+            &mut |_| {},
+        );
+    }
+    let mut taken: Vec<(String, usize, Ty)> = Vec::new();
+    for (name, body, params, ret) in lambdas {
+        taken.push((name.clone(), params, ret));
+        bodies.push((name, body));
+    }
     // What the language calls without a call written reaches these bodies too.
     let names: HashSet<String> = bodies.iter().map(|(name, _)| name.clone()).collect();
     let mut finder = Finder::new(fields, &names);
     let mut scans: HashMap<&str, Body> = HashMap::new();
-    let mut taken: Vec<(String, usize, Ty)> = Vec::new();
     for (name, body) in &bodies {
         let mut scan = Body::default();
         let mut lock = None;
@@ -158,13 +180,13 @@ pub fn check(prog: &Program, fields: &Fields) -> Res<()> {
         waits.extend(found);
     }
 
-    for (_, body) in &bodies {
+    for (_, body) in &bodies[..own] {
         locks_in(body, &waits, &taken, &exports, &mut finder)?;
     }
     // What the language's own functions read that changes while no `lock` block ends: the
     // conditions of `when` do not call them.
     let mut outside: HashMap<&str, &'static str> = HashMap::new();
-    for (name, body) in bodies.iter().filter(|(name, _)| in_std(name)) {
+    for (name, body) in bodies[..own].iter().filter(|(name, _)| in_std(name)) {
         let mut found = None;
         walk_block(body, &mut |expr| found = found.or_else(|| unwoken_here(expr).map(|(_, what)| what)), &mut |_| {});
         if let Some(what) = found {
@@ -182,7 +204,7 @@ pub fn check(prog: &Program, fields: &Fields) -> Res<()> {
         }
         outside.extend(found);
     }
-    for body in bodies.iter().map(|(_, body)| *body).chain(prog.tests.iter().map(|test| &test.body)) {
+    for body in bodies[..own].iter().map(|(_, body)| *body).chain(prog.tests.iter().map(|test| &test.body)) {
         whens_in(body, &outside)?;
     }
     // What gives the value of a static does not wait either: a task that finds it holds up
@@ -322,7 +344,7 @@ fn held_in(body: &Block, holds: &HashMap<String, Why>, taken: &[(String, usize, 
                 ExprKind::Call { name, name_span, callee: Callee::Plain, .. } => call(name, *name_span),
                 ExprKind::Call { args, name_span, callee: Callee::Value | Callee::FieldValue(_), .. }
                 | ExprKind::Method { args, name_span, callee: Callee::FieldValue(_), .. } => value_target(taken, holds, args.len(), &expr.ty).map(|target| {
-                    let diag = Diag::error(*name_span, format!("this function value could be `{}`, which holds the thread until it is done, and an async function does not hold its thread", short_name(&target)));
+                    let diag = Diag::error(*name_span, format!("this function value could be {}, which holds the thread until it is done, and an async function does not hold its thread", could_be(&target)));
                     explained(diag, &target, holds).note(NO_HOLD).hint(RUN_APART)
                 }),
                 _ if calls_c(expr).is_some() => exports.iter().find(|export| holds.contains_key(*export)).map(|target| {
@@ -482,7 +504,32 @@ const DISK: [&str; 19] = [
 
 /// A function as a message names it: as the program writes it, `Directory.list` and `File.info`
 /// for those of the language's own module, the name alone for the program's own.
+/// The name a lambda is looked at under, with its number after it (`Lambda::id`).
+const LAMBDA: &str = "#lambda";
+
+/// A lambda, named in a message.
+const LAMBDA_SHOWN: &str = "the lambda";
+
+/// A name as a message shows it: in quotes, but for a lambda.
+fn quoted(shown: &str) -> String {
+    match shown == LAMBDA_SHOWN {
+        true => shown.to_string(),
+        false => format!("`{shown}`"),
+    }
+}
+
+/// What a call through a function value could run, named in a message.
+fn could_be(target: &str) -> String {
+    match target.starts_with(LAMBDA) {
+        true => "a lambda given to the function".to_string(),
+        false => format!("`{}`", short_name(target)),
+    }
+}
+
 fn shown(name: &str) -> String {
+    if name.starts_with(LAMBDA) {
+        return LAMBDA_SHOWN.to_string();
+    }
     match (crate::source::of_core(name), file_alias(name)) {
         (_, Some(alias)) => format!("File.{alias}"),
         (true, None) => shown_std(name),
@@ -957,6 +1004,9 @@ pub(crate) fn walk_expr<'a>(expr: &'a Expr, each: &mut dyn FnMut(&'a Expr), lock
             walk_block(&arm.body, each, lock);
         }
     }
+    if let ExprKind::Lambda(lambda) = &expr.kind {
+        walk_block(&lambda.body, each, lock);
+    }
     children(expr, &mut |child| walk_expr(child, each, lock));
 }
 
@@ -1105,7 +1155,7 @@ fn inside(body: &Block, waits: &HashMap<String, Why>, taken: &[(String, usize, T
                 }),
                 ExprKind::Call { args, name_span, callee: Callee::Value | Callee::FieldValue(_), .. }
                 | ExprKind::Method { args, name_span, callee: Callee::FieldValue(_), .. } => value_target(taken, waits, args.len(), &expr.ty).map(|target| {
-                    let diag = Diag::error(*name_span, format!("this function value could be `{}`, which waits, and a `lock` block does not wait", short_name(&target)));
+                    let diag = Diag::error(*name_span, format!("this function value could be {}, which waits, and a `lock` block does not wait", could_be(&target)));
                     explained(diag, &target, waits).note(NO_WAIT).hint("call it before the block or after it")
                 }),
                 _ if calls_c(expr).is_some() => exports.iter().find(|export| waits.contains_key(*export)).map(|target| {
@@ -1166,7 +1216,7 @@ fn static_waits(decl: &StaticDecl, scan: &Body, waits: &HashMap<String, Why>, ta
                 true => "this call of C may call",
                 false => "this function value could be",
             };
-            explained(Diag::error(span, format!("the value of the static `{name}` is found where it is first used, and {what} `{}`, which waits", short_name(target))), target, waits)
+            explained(Diag::error(span, format!("the value of the static `{name}` is found where it is first used, and {what} {}, which waits", could_be(target))), target, waits)
         }
         Why::Holds(..) => unreachable!("a function waits by itself or through a call"),
     };
@@ -1202,16 +1252,16 @@ fn explained(diag: Diag, name: &str, waits: &HashMap<String, Why>) -> Diag {
                 None => "waits".to_string(),
             };
             let path = match chain.len() {
-                1 => format!("`{}` {what}", chain[0]),
-                _ => format!("{}, which {what}", chain.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>().join(" calls ")),
+                1 => format!("{} {what}", quoted(&chain[0])),
+                _ => format!("{}, which {what}", chain.iter().map(|name| quoted(name)).collect::<Vec<_>>().join(" calls ")),
             };
             return diag.note(path);
         }
         match &waits[&at] {
             Why::Holds(span, what) => {
                 let path = match chain.len() {
-                    1 => format!("`{}` does {what} here", chain[0]),
-                    _ => format!("{}, which does {what} here", chain.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>().join(" calls ")),
+                    1 => format!("{} does {what} here", quoted(&chain[0])),
+                    _ => format!("{}, which does {what} here", chain.iter().map(|name| quoted(name)).collect::<Vec<_>>().join(" calls ")),
                 };
                 return diag.related(*span, path);
             }
@@ -1224,8 +1274,8 @@ fn explained(diag: Diag, name: &str, waits: &HashMap<String, Why>) -> Diag {
                     How::Atomic => "waits on an atomic value",
                 };
                 let path = match chain.len() {
-                    1 => format!("`{}` {what} here", chain[0]),
-                    _ => format!("{} {what} here", chain.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>().join(" calls ")),
+                    1 => format!("{} {what} here", quoted(&chain[0])),
+                    _ => format!("{} {what} here", chain.iter().map(|name| quoted(name)).collect::<Vec<_>>().join(" calls ")),
                 };
                 return diag.related(*span, path);
             }

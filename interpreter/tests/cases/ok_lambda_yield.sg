@@ -1,0 +1,65 @@
+// A lambda goes to an iterator function (choice 3019): the copy made for the loop holds it, and
+// one that gives the items of another on gives the lambda on too. A lambda is given in the
+// body of a loop over an iterator function, and a lambda holds such a loop.
+
+yield read int filtered(read List<int> xs, read Func<read int, bool> keep) {
+    for x in read xs {
+        if keep(x) {
+            yield x
+        }
+    }
+}
+
+yield read int evens(read List<int> xs, read Func<read int, bool> keep) {
+    for x in filtered(read xs, keep) {
+        yield x
+    }
+}
+
+yield int upTo(int n) {
+    for i in 0..n {
+        yield i
+    }
+}
+
+int countOver(int n, read Func<read int, bool> keep) {
+    var found = 0
+    for i in upTo(n) {
+        if keep(read i) {
+            found += 1
+        }
+    }
+    return found
+}
+
+void main() {
+    var xs = List<int> { 1, 5, 2, 8, 3 }
+    var limit = 2
+    var total = 0
+    for x in filtered(read xs, x => x > limit) {
+        total += x
+    }
+    print(total)
+    for x in evens(read xs, x => x % 2 == 0) {
+        if x == 8 {
+            break
+        }
+        print(x)
+    }
+    print(countOver(10, i => i % 3 == 0))
+    var sum = 0
+    for i in upTo(8) {
+        sum += countOver(i, j => j < limit + 3)
+    }
+    print(sum)
+    print(countOver(6, i => {
+        var inner = 0
+        for j in upTo(i) {
+            if j == 2 {
+                break
+            }
+            inner += 1
+        }
+        return inner == 2
+    }))
+}

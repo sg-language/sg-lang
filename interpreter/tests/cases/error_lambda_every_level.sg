@@ -1,0 +1,19 @@
+// A function given a lambda gives the next level the same one, as it is (choice 3020).
+struct Tree {
+    int value
+    List<Tree> kids
+}
+
+void walk(read Tree t, read Func<read int, void> visit) {
+    visit(read t.value)
+    for k in read t.kids {
+        walk(read k, v => visit(v))
+    }
+}
+
+void main() {
+    var t = Tree { value = 1, kids = List<Tree>() }
+    var sum = 0
+    walk(read t, v => sum += v)
+    print(sum)
+}
