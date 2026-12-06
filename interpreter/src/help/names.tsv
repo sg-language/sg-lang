@@ -230,7 +230,7 @@ Files and folders	module	Modules of the library	File, StreamReader and StreamWri
 Hex, Base64 and percent	module	Modules of the library	Hex, Base64 and the percent-encoding of URLs, bytes written as text and read back, strictly		https://sg-lang.org/library/encoding
 HTTP	module	Modules of the library	HttpConnection, the server's side of HTTP/1.1, a request pulled and answered at a time, read where it lies, with the limits a server on the internet needs on from the start		https://sg-lang.org/library/http
 JSON	module	Modules of the library	Json, JsonValue and JsonObject, JSON read strictly into values, looked into, built, changed and written back		https://sg-lang.org/library/json
-Log	module	Modules of the library	Log and LogLevel, lines of a log written to the standard error, a level that is off costing almost nothing, and a message never read for anything in it		https://sg-lang.org/library/log
+Log	module	Modules of the library	Log and LogLevel, lines of a log written to the standard error or to a file, a level that is off costing almost nothing, and a message never read for anything in it		https://sg-lang.org/library/log
 Memory and C	module	Modules of the library	Memory for raw memory, the address of the items of a list for C, CString and string.fromCString for text, and C for errno and the last error of the system		https://sg-lang.org/library/memory
 Normal forms of Unicode	module	Modules of the library	Unicode.normalize and Unicode.isNormalized, a text in NFC, NFD, NFKC or NFKD		https://sg-lang.org/library/unicode
 Numbers	module	Modules of the library	the integer and fractional types, their constants, conversions, arithmetic that cannot panic, bits, math and parsing		https://sg-lang.org/library/numbers

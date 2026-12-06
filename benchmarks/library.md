@@ -339,6 +339,13 @@ calendar by hand. Each line is one write of the system in all three, which is mo
 is fixed when the program is compiled, so its lines that are off are not in the program; SG reads its level,
 which `SG_LOG` may set, as the program runs. <!-- site: leave out -->Before choice 1673 four tasks took 4.209 s on macOS, waiting in the kernel on the lock of C's stream.<!-- site: end -->
 
+`Log.toFile(path)` writes the lines to the end of a file itself. `interpreter/bench/log_lines.sg` writes a
+million lines at the level Info, to the standard error sent into a file and then with `Log.toFile`, built with
+`--release`, eleven rounds in turn, the median: 1.920 s and 1.861 s, the file 0.969 of the standard error,
+since a line goes out in one `write` with no stream of C around it. The cases above took the same time before
+and after the file came (1.000, 0.998 and 0.999).
+<!-- site: leave out -->Measured on 6 December 2026 against `main` at b3ca68f2, choices 3009 to 3012.<!-- site: end -->
+
 ## net
 
 `trials/std/net`: each program is the server and its clients at once, tasks of one process over the loopback,

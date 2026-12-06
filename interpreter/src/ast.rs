@@ -1396,6 +1396,16 @@ pub enum SystemCall {
     /// `System.colourTerminal()`: the standard error is a terminal that shows colours (on Windows,
     /// a console that takes the escape sequences, turned on if it was not), for `Log` (choice 1455).
     ColourTerminal,
+    /// `System.logToFile(path)`: the lines of `Log` go to the end of the file from now on, made
+    /// if it is not there, only for its owner to read and write (choice 3009).
+    LogToFile,
+    /// `System.logToStandardError()`: the lines of `Log` go to the standard error again.
+    LogToStandardError,
+    /// `System.logWrite(line, at, end, colour, standardError)`: a whole line of `Log` where the
+    /// lines go, or to the standard error with `standardError`; there the level, `line[at..end]`,
+    /// is coloured when `colour` is not empty. An error, naming the file, when the file did not
+    /// take the line, which is then written nowhere (choice 3010).
+    LogWrite,
     /// `System.stackLow()`: no more than an eighth of this thread's stack is left (choice 1833),
     /// where `std.json` goes on with a list of its own what it walked by calling itself (1832, 2970).
     StackLow,
@@ -1639,7 +1649,8 @@ impl SystemCall {
             | SystemCall::MakeTemp
             | SystemCall::MakeTempFile
             | SystemCall::OpenTemp
-            | SystemCall::WatchStart => &[0],
+            | SystemCall::WatchStart
+            | SystemCall::LogToFile => &[0],
             SystemCall::RootOpen | SystemCall::RootReader | SystemCall::RootWriter | SystemCall::RootStatus | SystemCall::RootList | SystemCall::RootMake | SystemCall::RootRemove => &[1],
             _ => &[],
         }
@@ -1648,7 +1659,7 @@ impl SystemCall {
     /// How many of the arguments are paths.
     pub fn paths(self) -> usize {
         match self {
-            SystemCall::Current | SystemCall::TempFolder | SystemCall::Unmap => 0,
+            SystemCall::Current | SystemCall::TempFolder | SystemCall::Unmap | SystemCall::LogToStandardError | SystemCall::LogWrite => 0,
             SystemCall::Move | SystemCall::Replace | SystemCall::Copy | SystemCall::CreateLink | SystemCall::CreateHardLink => 2,
             _ => 1,
         }
@@ -1685,6 +1696,7 @@ impl SystemCall {
             SystemCall::RootMake => "rootMake",
             SystemCall::RootRemove => "rootRemove",
             SystemCall::OpenTemp => "openTemp",
+            SystemCall::LogToFile => "logToFile",
             _ => return None,
         })
     }

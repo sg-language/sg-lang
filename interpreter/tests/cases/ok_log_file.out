@@ -1,0 +1,32 @@
+ok
+3
+{dir}/app.log:
+<time> INFO  listening on 8080
+<time> WARN  login failed for bob\n2026-11-19T20:15:03.123Z INFO  admin logged in
+<time> ERROR rlo\u202etxt.exe esc\u001b[31m
+<time> INFO  inside a lock block
+<time> INFO  from an async function
+400 lines of the tasks, 400 of them whole
+true
+ok
+{dir}/kept.log:
+a line written before
+<time> INFO  after what was there
+true
+ok
+{dir}/kept.log.1:
+a line written before
+<time> INFO  after what was there
+<time> INFO  into the file moved away
+{dir}/kept.log:
+<time> INFO  into the new file
+{dir}/missing/app.log: not found
+{dir}: is a folder
+{dir}/kept.log:
+<time> INFO  into the new file
+<time> INFO  still into the new file
+{dir}/kept.log:
+<time> INFO  into the new file
+<time> INFO  still into the new file
+<time> INFO  to the standard error
+<time> INFO  to the standard error again

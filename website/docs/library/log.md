@@ -1,13 +1,14 @@
 ---
 title: Log
-description: Log and LogLevel, lines of a log written to the standard error, a level that is off costing almost nothing, and a message never read for anything in it.
+description: Log and LogLevel, lines of a log written to the standard error or to a file, a level that is off costing almost nothing, and a message never read for anything in it.
 sidebar_position: 14
 ---
 
 # Log
 
-`Log` writes lines of a log to the standard error, each with the time in UTC and its level. It is written in
-SG in the module `std`. There is nothing to set up: the first line written makes it ready.
+`Log` writes lines of a log to the standard error, or to the end of a file, each with the time in UTC and its
+level. It is written in SG in the module `std`. There is nothing to set up: the first line written makes it
+ready.
 
 ```sg
 void main() {
@@ -39,6 +40,9 @@ there is nothing else on the line: no file, no line number, no fields of its own
 | `void Log.setLevel(LogLevel level)` | From now on, lines of `level` and above are written; `Off` writes none |
 | `LogLevel Log.level()` | The level lines are written from |
 | `bool Log.isOn(LogLevel level)` | Whether a line of `level` would be written |
+| `Result<void, IoError> Log.toFile(read string path)` | From now on, lines go to the end of the file; called again, it opens the file again |
+| `async Result<void, IoError> Log.toFileAsync(read string path, read CancellationToken token = CancellationToken.None)` | The same, from an async function |
+| `void Log.toStandardError()` | From now on, lines go to the standard error again |
 
 `LogLevel` is `Trace`, `Debug`, `Info`, `Warn`, `Error` or `Off`, in that order: `LogLevel.Warn >
 LogLevel.Info`. Any task may set the level, and every task's next line follows it.
@@ -132,6 +136,47 @@ file. A standard error whose reader is gone ends the program by `SIGPIPE` on Lin
 does; on Windows the line is lost. A line goes out when it is written: nothing waits in a buffer to be lost when the program
 stops.
 
+## Into a file
+
+`Log.toFile(path)` sends the lines to the end of a file in place of the standard error, and
+`Log.toStandardError()` sends them back. A file that is not there is made, and only its owner may read and
+write it (on Windows it takes the rights of its folder); a file that is there keeps what it holds and its
+rights.
+
+```sg
+Result<void, IoError> main() {
+    try Log.toFile("server.log")
+    Log.info("listening on 8080")
+    print(try File.readText("server.log"))
+    return Ok()
+}
+```
+
+It prints:
+
+```console
+2026-11-19T20:15:03.123Z INFO  listening on 8080
+```
+
+Each line is one write, as on the standard error, and nothing waits in a buffer: the file needs no
+closing, a line is in it however the program stops, and the lines of programs that append to one file do
+not mix. Its lines are never coloured.
+
+Calling `Log.toFile` again opens the file again: that is how a log is rotated. A tool such as `logrotate`
+moves the file away; the lines still go into the file that was moved until the program, on a signal it
+listens for, opens its path again and a new file is made. A path that does not open gives its error, and the
+lines go where they went. An async function opens it with `await Log.toFileAsync(path)`, since opening a file
+waits for the disk.
+
+When the file stops taking lines (a full disk), the program goes on: each line goes to the standard error
+instead, and the first of them is told there, naming the file and why. The next line tries the file again,
+so the lines go back into it once it has room.
+
+```console
+2026-11-19T20:15:03.123Z WARN  the log cannot write to its file (server.log: no space left); its lines go to the standard error until it can
+2026-11-19T20:15:03.123Z INFO  listening on 8080
+```
+
 ## Colours
 
 When the standard error is a terminal, the level is coloured: `ERROR` red, `WARN` yellow, `INFO` green,
@@ -146,5 +191,6 @@ million lines that are off take 0.05 seconds ([the tables](../benchmarks/library
 
 ## Not here yet
 
-Files and their rotation, fields of a structured log (JSON lines), a level for each module, and a way to
-force colours on. A program that needs them writes its own lines with `Stderr` or a `StreamWriter`.
+Fields of a structured log (JSON lines), lines kept in memory for a test to read, the logs of the system
+(syslog, the journal of systemd, the event log of Windows), a level for each module, and a way to force
+colours on. A program that needs them writes its own lines with `Stderr` or a `StreamWriter`.

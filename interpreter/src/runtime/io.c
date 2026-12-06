@@ -1330,6 +1330,98 @@ static int sg_write_pipe(int fd, const uint8_t* bytes, int64_t len) {
     return code;
 #endif
 }
+/* Where the lines of `Log` go (choice 3009): the standard error, or the file `Log.toFile` opened,
+   which the runtime holds as it holds the standard error. Each line is one write with nothing kept
+   back, so the file needs no closing: what was written is there however the program ends, and the
+   system closes it then. Its path is kept for the error of a line the file does not take (3010).
+   They change only under the lock of the standard error; whether there is a file is also read
+   without it, to know whether what was printed goes out first. */
+static bool sg_log_to_file = false;
+static int sg_log_fd = 0;
+static uint8_t* sg_log_path = NULL;
+static int64_t sg_log_path_len = 0;
+/* The lines go into `fd`, whose path is `path` (a block of `malloc` the log keeps while the file
+   is its, `SG_KEPT`), or with -1 to the standard error again; the file before is closed once no
+   line can go to it any more. */
+static void sg_log_to(int fd, uint8_t* path, int64_t len) {
+    if (path) SG_KEPT(1);
+    sg_err_hold(stderr);
+    bool had = __atomic_load_n(&sg_log_to_file, __ATOMIC_RELAXED);
+    int before = sg_log_fd;
+    uint8_t* before_path = sg_log_path;
+    sg_log_fd = fd;
+    sg_log_path = path;
+    sg_log_path_len = len;
+    __atomic_store_n(&sg_log_to_file, fd != -1, __ATOMIC_RELAXED);
+    sg_err_let_go(stderr);
+    if (had) sg_sys_close(before);
+    if (before_path) {
+        SG_KEPT(-1);
+        free(before_path);
+    }
+}
+/* `Log.toFile(path)`: the file opened to be written at its end, made if it is not there, only for
+   its owner to read and write (0600, less the mask of the process; on Windows with the rights of
+   its folder). Others may read, rename and delete it meanwhile, so that it can be moved away and
+   opened again. Never the terminal that controls the program; a pipe whose reader is gone gives
+   its line an error, not the signal. A path that does not open leaves the lines where they went. */
+static int sg_log_open(sg_str path) {
+    int fd = 0;
+#if defined(_WIN32)
+    int code = sg_sys_open(path, 2, &fd);
+    if (code) return code;
+#else
+    int code = 0;
+    char* name = sg_path(path, &code);
+    if (!name) return code;
+    do { fd = open(name, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOCTTY, 0600); } while (fd < 0 && errno == EINTR);
+    if (fd < 0) code = sg_os_error();
+    free(name);
+    if (fd < 0) return code;
+#if defined(F_SETNOSIGPIPE)
+    (void)fcntl(fd, F_SETNOSIGPIPE, 1);
+#endif
+#endif
+    uint8_t* kept = malloc(path.len > 0 ? (size_t)path.len : 1);
+    if (!kept) abort();
+    if (path.len > 0) memcpy(kept, path.ptr, (size_t)path.len);
+    sg_log_to(fd, kept, path.len);
+    return 0;
+}
+/* A line of `Log`, its end of line in it (choices 1451, 3009, 3010): into the file of the log as one
+   write while there is one; else, or with `standard_error`, to the standard error after what was
+   printed, the level `line[at..end]` coloured there when `colour` is not empty. A line the file
+   does not take is written nowhere: the code is given, with a copy of the file's path in `*path`,
+   and `Log` tells it and writes the line to the standard error. */
+static int sg_log_write(sg_str line, int64_t at, int64_t end, sg_str colour, bool standard_error, uint8_t** path, int64_t* len) {
+    if (standard_error || !__atomic_load_n(&sg_log_to_file, __ATOMIC_RELAXED)) sg_out_flush();
+    sg_err_hold(stderr);
+    if (!standard_error && __atomic_load_n(&sg_log_to_file, __ATOMIC_RELAXED)) {
+        int code = sg_write_pipe(sg_log_fd, line.ptr, line.len);
+        if (code) {
+            *path = malloc(sg_log_path_len > 0 ? (size_t)sg_log_path_len : 1);
+            if (!*path) abort();
+            if (sg_log_path_len > 0) memcpy(*path, sg_log_path, (size_t)sg_log_path_len);
+            *len = sg_log_path_len;
+        }
+        sg_err_let_go(stderr);
+        return code;
+    }
+    sg_file_sink s;
+    sg_sink_start(&s, stderr);
+    if (colour.len > 0 && 0 <= at && at <= end && end <= line.len) {
+        sg_sink_file(&s, (const char*)line.ptr, at);
+        sg_sink_file(&s, (const char*)colour.ptr, colour.len);
+        sg_sink_file(&s, (const char*)line.ptr + at, end - at);
+        sg_sink_file(&s, "\x1b[0m", 4);
+        sg_sink_file(&s, (const char*)line.ptr + end, line.len - end);
+    } else {
+        sg_sink_file(&s, (const char*)line.ptr, line.len);
+    }
+    sg_err_end(&s);
+    sg_err_let_go(stderr);
+    return 0;
+}
 static inline int sg_writer_put(sg_writer* w, const uint8_t* bytes, int64_t len) {
     return w->pipe ? sg_write_pipe(w->fd, bytes, len) : sg_write_all(w->fd, bytes, len);
 }

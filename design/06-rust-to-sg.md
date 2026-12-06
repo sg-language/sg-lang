@@ -795,7 +795,9 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 | `RUST_LOG=debug` | `SG_LOG=debug` | built | One level for the program, in any case; a value that is no level is told and `Info` is used |
 | `RUST_LOG=my_crate=debug`, targets | none | | One level for the whole program |
 | `env_logger`'s colours, `RUST_LOG_STYLE` | colours on a terminal, `NO_COLOR` | built | Only the level is coloured; no way to force colours on |
-| `log::info!(target: ..., key = value; ...)`, `tracing` spans | none yet | | No structured fields, files or rotation |
+| `env_logger::Builder::target(Target::Pipe(Box::new(file)))` | `Log.toFile(path)`, `Log.toFileAsync(path)` | built | The end of the file, made for its owner alone; each line one write, nothing to close or flush; called again it opens the file again, for a log moved away; `Log.toStandardError()` goes back. A line the file does not take goes to the standard error, the first told (3009-3012) |
+| a `Log` of your own given to `log::set_boxed_logger` | none | | No writer behind an interface: a static cannot hold one that owns a file (3008) |
+| `log::info!(target: ..., key = value; ...)`, `tracing` spans | none yet | | No structured fields; rotation is the file opened again |
 
 ## Regular expressions
 

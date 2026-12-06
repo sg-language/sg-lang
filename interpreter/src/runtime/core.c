@@ -3232,38 +3232,57 @@ static void sg_put_plain(sg_string* out, const char* bytes, int64_t n) {
 #include <os/lock.h>
 static os_unfair_lock sg_err_mx = OS_UNFAIR_LOCK_INIT;
 #endif
-static void sg_vprint(FILE* f, bool plain, const char* format, va_list args) {
-    sg_file_sink s;
-    sg_plain_sink shown = { sg_sink_file, &s, true, format, format + strlen(format), false };
-    sg_sink_start(&s, f);
+/* The lock of the standard error, held for a whole line: of `printError`, and of `Log` wherever
+   its lines go, so that the file of the log changes only between two lines (choice 3009). */
+static inline void sg_err_hold(FILE* f) {
 #if SG_THREADS && defined(_WIN32)
     _lock_file(f);
 #elif SG_THREADS && defined(__APPLE__)
+    (void)f;
     os_unfair_lock_lock(&sg_err_mx);
 #elif SG_THREADS
     flockfile(f);
+#else
+    (void)f;
 #endif
-    if (plain) sg_vlines(sg_sink_plain, &shown, format, args);
-    else sg_vlines(sg_sink_file, &s, format, args);
+}
+static inline void sg_err_let_go(FILE* f) {
+#if SG_THREADS && defined(_WIN32)
+    _unlock_file(f);
+#elif SG_THREADS && defined(__APPLE__)
+    (void)f;
+    os_unfair_lock_unlock(&sg_err_mx);
+#elif SG_THREADS
+    funlockfile(f);
+#else
+    (void)f;
+#endif
+}
+/* The line gathered in `s` written, under the lock: into a standard error whose reader is gone it
+   ends the program by `SIGPIPE`, as said above. */
+static void sg_err_end(sg_file_sink* s) {
 #if !SG_FREESTANDING && !defined(_WIN32)
     int kept = errno;
     errno = 0;
-    sg_sink_end(&s);
-    if (errno == EPIPE && ferror(f) && !__atomic_load_n(&sg_out_ended, __ATOMIC_ACQUIRE)) {
+    sg_sink_end(s);
+    if (errno == EPIPE && ferror(s->f) && !__atomic_load_n(&sg_out_ended, __ATOMIC_ACQUIRE)) {
         signal(SIGPIPE, SIG_DFL);
         raise(SIGPIPE);
     }
     errno = kept;
 #else
-    sg_sink_end(&s);
+    sg_sink_end(s);
 #endif
-#if SG_THREADS && defined(_WIN32)
-    _unlock_file(f);
-#elif SG_THREADS && defined(__APPLE__)
-    os_unfair_lock_unlock(&sg_err_mx);
-#elif SG_THREADS
-    funlockfile(f);
-#endif
+}
+static void sg_vprint(FILE* f, bool plain, const char* format, va_list args) {
+    sg_file_sink s;
+    sg_plain_sink shown = { sg_sink_file, &s, true, format, format + strlen(format), false };
+    sg_sink_start(&s, f);
+    sg_err_hold(f);
+    if (plain) sg_vlines(sg_sink_plain, &shown, format, args);
+    else sg_vlines(sg_sink_file, &s, format, args);
+    sg_err_end(&s);
+    sg_err_let_go(f);
 }
 /* `print(...)` of a line with widths, into the block of the output (`sg_out_put`), and
    `printError(...)`. A line without widths is written piece by piece where it is printed. */

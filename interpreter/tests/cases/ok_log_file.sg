@@ -1,0 +1,111 @@
+// The lines of `Log` into a file (choice 3009): `Log.toFile(path)` appends them to the file in place
+// of the standard error, each whole and as `Log` writes it; called again it opens the file again,
+// so a log moved away starts anew; a path that does not open leaves the lines where they went; and
+// `Log.toStandardError()` brings them back. A file it makes is its owner's alone; one that is there
+// keeps what it holds and its rights. The lines of tasks, of a `lock` block and of an async function
+// go in whole too.
+static locked List<int> Seen = List<int>()
+
+const string Shared = "a line that two tasks write into the file at the same time, whole each time"
+
+void said(Result<void, IoError> result) {
+    match result {
+        Ok => print("ok")
+        Error(cause) => print(cause)
+    }
+}
+
+// What the file holds, a line at a time, but the lines of the tasks, which are counted.
+Result<void, IoError> show(read string path) {
+    var text = try File.readText(path)
+    print($"{path}:")
+    int ofTasks = 0
+    int whole = 0
+    for line in text.lines() {
+        if line.endsWith(Shared) {
+            ofTasks += 1
+            if line.length() == 31 + Shared.length() && line.startsWith("20") && line[24..31] == " INFO  " {
+                whole += 1
+            }
+        } else {
+            print(line)
+        }
+    }
+    if ofTasks > 0 {
+        print($"{ofTasks} lines of the tasks, {whole} of them whole")
+    }
+    return Ok()
+}
+
+// Rights as Linux and macOS give them; Windows has only `0o666` and `0o444` for a file.
+void rights(read string path, int unix) {
+    match File.info(path) {
+        Ok(info) => print(info.permissions == (OperatingSystem.isWindows() ? 0o666 : unix))
+        Error(cause) => print(cause)
+    }
+}
+
+int logLines(int task) {
+    for _ in 0..200 {
+        Log.info(Shared)
+    }
+    return task
+}
+
+async void fromAsync() {
+    Log.info("from an async function")
+}
+
+Result<void, IoError> main(List<string> args) {
+    var dir = args[0].clone()
+    var path = Path.join(read dir, "app.log")
+
+    Log.info("to the standard error")
+    said(Log.toFile(read path))
+    Log.info("listening on 8080")
+    Log.warn("login failed for bob\n2026-11-19T20:15:03.123Z INFO  admin logged in")
+    Log.debug("not written: the level is Info")
+    Log.error("rlo\u{202e}txt.exe esc\u{1b}[31m")
+    lock Seen as s {
+        s.add(1)
+        Log.info("inside a lock block")
+    }
+    fromAsync().wait()
+    var a = Task.run(logLines, 1)
+    var b = Task.run(logLines, 2)
+    print(a.wait() + b.wait())
+    try show(read path)
+    rights(read path, 0o600)
+
+    // A file that is there keeps what it holds and its rights.
+    var kept = Path.join(read dir, "kept.log")
+    try File.writeText(read kept, "a line written before\n")
+    if !OperatingSystem.isWindows() {
+        try File.setPermissions(read kept, 0o640)
+    }
+    said(Log.toFile(read kept))
+    Log.info("after what was there")
+    try show(read kept)
+    rights(read kept, 0o640)
+
+    // Moved away, the file still takes the lines until it is opened again by its name.
+    var moved = Path.join(read dir, "kept.log.1")
+    try File.move(read kept, read moved)
+    Log.info("into the file moved away")
+    said(Log.toFile(read kept))
+    Log.info("into the new file")
+    try show(read moved)
+    try show(read kept)
+
+    // A path that does not open: its error, and the lines go where they went.
+    said(Log.toFile(read Path.join(read dir, "missing/app.log")))
+    said(Log.toFile(read dir))
+    Log.info("still into the new file")
+    try show(read kept)
+
+    // To the standard error again; the file keeps what it was given.
+    Log.toStandardError()
+    Log.info("to the standard error again")
+    try show(read kept)
+    return Ok()
+}
