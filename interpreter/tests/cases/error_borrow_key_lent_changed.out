@@ -1,0 +1,9 @@
+error: `input` cannot be changed here: `counts` borrows from it and is used again later
+  --> error_borrow_key_lent_changed.sg:13:5
+ 13 |     input.write(" gamma")
+    |     ^^^^^
+  `counts` borrowed it here:
+  --> error_borrow_key_lent_changed.sg:10:30
+ 10 |     var word = Word { text = input[0..5] }
+    |                              ^^^^^^^^^^^
+  hint: finish with `counts` before this line: a borrow ends at its last use

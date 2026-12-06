@@ -1,0 +1,7 @@
+error: a `HashMap` keeps values, and a `read int?` is a borrow
+  a list keeps borrows themselves: `List<read int?>`
+  nor is a copy: `int?` cannot be the key of a `HashMap`: it is not `IEquatable` and `IHashable`
+  integers, `bool`, `char`, `string` and the types written with `: IEquatable, IHashable` are
+  --> error_map_key_of_maybe_borrows.sg:4:26
+ 4 |     var counts = HashMap<read int?, int>()
+   |                          ^^^^^^^^^

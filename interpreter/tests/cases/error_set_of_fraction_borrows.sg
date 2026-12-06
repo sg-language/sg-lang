@@ -1,0 +1,5 @@
+// A borrow of a fractional number in a set: a copy is no item either, so the error says why
+// rather than hinting at one (choice 2989).
+void main() {
+    var seen = HashSet<read double>()
+}

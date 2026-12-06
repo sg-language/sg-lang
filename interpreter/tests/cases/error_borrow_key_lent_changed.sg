@@ -1,0 +1,15 @@
+// The copy of a key lent to `getOrAdd` borrows the text the key looks at: that text is not
+// changed while the map is used (choice 2988).
+struct Word<from source> : IEquatable, IHashable {
+    read string text
+}
+
+void main() {
+    var input = "alpha beta".clone()
+    var counts = HashMap<Word, int>()
+    var word = Word { text = input[0..5] }
+    var n = counts.getOrAdd(read word, 0)
+    n += 1
+    input.write(" gamma")
+    print(counts.length())
+}

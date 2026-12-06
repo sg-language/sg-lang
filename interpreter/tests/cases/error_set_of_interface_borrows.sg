@@ -1,0 +1,9 @@
+// A borrow of a value of an interface in a set: the value it owns, an `IShape*`, is no item
+// either, so the error says why rather than hinting at one (choice 2989).
+interface IShape {
+    double area(read this)
+}
+
+void main() {
+    var seen = HashSet<read IShape>()
+}

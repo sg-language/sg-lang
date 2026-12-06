@@ -1,0 +1,5 @@
+// A borrow of a number that may be missing as a key: an `int?` is no key either, so the error
+// says why rather than hinting at one (choice 2989).
+void main() {
+    var counts = HashMap<read int?, int>()
+}
