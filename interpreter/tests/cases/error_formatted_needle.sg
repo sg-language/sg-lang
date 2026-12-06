@@ -1,0 +1,7 @@
+// What a text is searched for is a `char` or a `read string`: a formatted text is not a `string`
+// until `.toString()` makes one, here as where a `read string` parameter is.
+void main() {
+    string line = "select 1"
+    int n = 1
+    print(line.startsWith($"select {n}"))
+}

@@ -566,6 +566,11 @@ void main() {
 type written, since nothing but the arguments of a call says what `T` is, not even the variable its value goes
 to.
 
+A default value may name a type parameter: `nint count<T>(T first, read List<T> more = List<T>())`. A call
+that leaves the argument out gets the value with the types of that call, so `count(3)` is given an empty
+`List<int>`. An argument left out says nothing of the types: when no argument that is written tells what `T`
+is, the call writes it.
+
 The type in the place of a type parameter is one a value has for itself: a number, a text, a struct, a union,
 an enum, a tuple, an array, a collection, a `T*`, a `T?`, a `shared T`. A borrow (`read T`, a slice) and a
 type that carries one are not, since the function may keep the value or return it; nor is a `Task`, which the

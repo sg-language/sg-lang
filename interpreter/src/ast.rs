@@ -740,6 +740,16 @@ pub enum FieldDefault {
     Expr(Expr),
 }
 
+impl FieldDefault {
+    /// The value, when it is kept as it is written.
+    pub fn written(&mut self) -> Option<&mut Expr> {
+        match self {
+            FieldDefault::Expr(value) => Some(value),
+            FieldDefault::Const(_) => None,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Func {
     pub public: bool,

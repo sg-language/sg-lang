@@ -1930,7 +1930,9 @@ Result<long, DbError> execute(ref this, read string text, read DbValue[] args = 
 A default is what the default value of a field can be, or `CancellationToken.None`, or, for a slice, `{}`: no
 items. It calls no function, so a call runs nothing it does not show. A call leaves arguments out only at its end, and there are no named arguments. A `ref`
 parameter has none, nor a function of C, nor a method the language calls by itself (`format`, `equals`, `hash`,
-`compare`, `dispose`). A call through a `Func` gives every argument.
+`compare`, `dispose`). A call through a `Func` gives every argument. A default may name a type parameter of its
+function, or of the generic struct or union its method is in (`read List<T> more = List<T>()`): the call that
+leaves the argument out gets it with the types of that call, and an argument left out says nothing of those types.
 
 ### Function values
 

@@ -112,6 +112,13 @@ pub(crate) fn in_expr(value: &mut Expr, names: &[String], first: usize) {
     expr(value, &mut Visit { ty: &mut |ty| placed(ty, names, first), expr: &mut |_| {} });
 }
 
+/// Whether a type written in an expression is the name of one of these type parameters.
+pub(crate) fn names_one(value: &mut Expr, names: &[String]) -> bool {
+    let mut found = false;
+    expr(value, &mut Visit { ty: &mut |ty| found |= ty.args.is_empty() && names.contains(&ty.name), expr: &mut |_| {} });
+    found
+}
+
 /// What is done with each type written and with each expression, as a body is walked.
 pub(crate) struct Visit<'v> {
     pub ty: &'v mut dyn FnMut(&mut TypeExpr),

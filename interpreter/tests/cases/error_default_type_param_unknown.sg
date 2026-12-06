@@ -1,0 +1,10 @@
+// An argument left out says nothing of the types of a call: a type parameter only its default
+// value names is written in the call.
+nint counted<T>(read List<T> items = List<T>()) {
+    return items.length()
+}
+
+void main() {
+    print(counted<int>())
+    print(counted())
+}

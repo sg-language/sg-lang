@@ -1,0 +1,79 @@
+// A default value may name a type parameter of its function, or of the struct its method is in:
+// in a call that leaves the argument out, the name is the type it is in that call, and not a type
+// parameter of that name where the call is written.
+List<T> withAll<T>(T first, read List<T> more = List<T>(), read T[] last = {}) {
+    var all = List<T> { first }
+    print(more.length() + last.length())
+    return all
+}
+
+nint counted<T>(T? one = null, read List<T> items = List<T>()) {
+    return items.length() + (one is null ? 0 : 1)
+}
+
+// `T` here is not the `T` of `counted`: the first call gives it `long`, the second this one.
+nint twice<T>(T item) {
+    return counted<long>() + counted<T>(item)
+}
+
+struct Stack<T> {
+    List<T> items = List<T>()
+
+    public nint push(ref this, read List<T> more = List<T>(), read T[] last = {}) {
+        return this.items.length() + more.length() + last.length()
+    }
+
+    public nint both<U>(read this, U first, read List<U> others = List<U>(), read T[] mine = {}) {
+        return this.items.length() + others.length() + mine.length() + 1
+    }
+
+    public Stack<T> empty(read List<T> first = List<T>()) {
+        var made = Stack<T> {}
+        _ = made.push(first)
+        return made
+    }
+}
+
+struct Bag {
+    int held
+
+    public nint take<T>(read this, read List<T> more = List<T>(), read T[] last = {}) {
+        return more.length() + last.length() + this.held
+    }
+
+    public nint none<T>(read T[] items = {}) {
+        return items.length()
+    }
+}
+
+union Maybe<T> {
+    Some(T value)
+    None
+
+    public nint among(read this, read List<T> others = List<T>()) {
+        return others.length() + (this is Some(_) ? 1 : 0)
+    }
+}
+
+void main() {
+    print(withAll(1))
+    print(withAll("a", read List<string>(), read string[2] { "b", "c" }))
+    print(withAll<long>(7, read List<long> { 8 }))
+    print(counted<char>())
+    print(counted<string>("x"))
+    print(twice(2.5))
+    var stack = Stack<int> {}
+    print(stack.push())
+    print(stack.push(read List<int> { 1, 2 }))
+    print(stack.push(read List<int>(), read int[1] { 3 }))
+    print(stack.both("u"))
+    print(stack.both<long>(4))
+    print(Stack<string>.empty().items.length())
+    print(Stack.empty(read List<long> { 5 }).items.length())
+    var bag = Bag { held = 10 }
+    print(bag.take<int>())
+    print(bag.take(read List<string> { "a" }))
+    print(Bag.none<double>())
+    Maybe<int> some = Maybe.Some(1)
+    print(some.among())
+}
