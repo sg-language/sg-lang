@@ -13,8 +13,8 @@ void main() {
     print(toHex(read hash.finish()))
 }
 
-// The bytes as lower-case hex digits (the package `sg-lang.org/encoding` has `Hex`; a test of `std`
-// takes no package).
+// The bytes as lower-case hex digits (`Hex` of the library writes them too; a test of `std`
+// stands on `std` alone).
 string toHex(read byte[] data) {
     var digits = "0123456789abcdef"
     var text = string.withCapacity(data.length() * 2)

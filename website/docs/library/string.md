@@ -291,9 +291,9 @@ ada and grace
 ## Normal forms
 
 What a reader takes for one text can be written in more than one way: `é` as one character, or as `e` and
-U+0301 COMBINING ACUTE ACCENT. The normal forms of Unicode (UAX #15), in which the two are one text, are in the
-official package `unicode`: `Unicode.normalize(read text, NormalizationForm.C)` and `Unicode.isNormalized`
-([Normal forms of Unicode](./packages/unicode.md)).
+U+0301 COMBINING ACUTE ACCENT. The normal forms of Unicode (UAX #15), in which the two are one text, are
+`Unicode`'s: `Unicode.normalize(read text, NormalizationForm.C)` and `Unicode.isNormalized`
+([Normal forms of Unicode](./unicode.md)).
 
 `c.category()` of every character of 100 MB of text in many writings takes 0.46 seconds on an Apple M3 Max,
 against 0.49 for Rust's ICU4X ([the tables](../benchmarks/library.md#unicode)).

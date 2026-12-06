@@ -1,5 +1,5 @@
-// Regular expressions (choices 1457-1481), written in SG: the official package
-// `sg-lang.org/regex` (choice 2266). The meaning is RE2's, as in Go and Rust: the time of a match
+// Regular expressions (choices 1457-1481), written in SG: the module `regex`
+// of the library (choices 2266 and 2964). The meaning is RE2's, as in Go and Rust: the time of a match
 // grows with the length of the text and never more, so no pattern can make a search take for ever;
 // there are no back references and no look-around, which would need it. A pattern is read into a
 // tree, the tree is made a program of a few kinds of steps (Thompson's construction), and the

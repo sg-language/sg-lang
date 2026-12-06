@@ -1,5 +1,5 @@
 error: type `string` has no method `nfkc`
-  the normal forms are in the official package `unicode`: add `require unicode sg-lang.org/unicode 0.1.0` to `sg.project` and `use unicode` at the top of the file
+  the normal forms are `Unicode`'s, a type of the library: it needs no `use`
   --> error_unicode_normalize_other_name.sg:5:15
  5 |     print("x".nfkc())
    |               ^^^^

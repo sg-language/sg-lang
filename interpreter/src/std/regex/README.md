@@ -1,39 +1,30 @@
 # regex
 
-The official package `sg-lang.org/regex` (see [the official packages](../README.md)). Regular expressions as RE2, Go's `regexp` and Rust's `regex` mean them: the time a match takes grows with the length of the text and no more. `Regex.of(pattern)` panics on a pattern that is not one, `Regex.compile(pattern)` gives a `Result`.
+The module `regex` of the library (see [the library](../README.md)). Regular expressions as RE2, Go's `regexp` and Rust's `regex` mean them: the time a match takes grows with the length of the text and no more. `Regex.of(pattern)` panics on a pattern that is not one, `Regex.compile(pattern)` gives a `Result`.
 
-Types: `Regex`, `Match`, `Captures`, `RegexError`, `RegexErrorKind`. Every method, with programs that run: [Regular expressions](https://sg-lang.org/library/packages/regex) on the site.
+Types: `Regex`, `RegexMatch` and `RegexCaptures` (`Match` and `Captures` until choice 2966), `RegexError`, `RegexErrorKind`. Every method, with programs that run: [Regular expressions](https://sg-lang.org/library/regex) on the site.
 
-## Taking it
+## Naming its types
 
-```text
-require regex sg-lang.org/regex 0.1.0
-```
-
-and `use regex` at the top of each file that names its types. Until the preview the package is taken from this
-folder with a `local` line beside it, the path from the program's `sg.project`:
-
-```text
-local regex ../sg-lang/packages/regex
-```
-
-The package writes no `unsafe`, so the `require` line needs none.
+The types are seen from every file of a program, with no `require` line and no `use` line
+(see [the library](../README.md#naming-a-type)).
 
 ## What is here
 
-- `regex.sg`: the package, with its `sg.project` (`package sg-lang.org/regex`).
-- `tests/`: programs of one file, each with the `.out` file of what it prints, beside an `sg.project` that takes
-  the package from `..`. `cargo test` in `interpreter/` runs each interpreted and compiled, under the
-  sanitizers; `sg <name>.sg` here runs one, and `UPDATE_GOLDEN=1 cargo test --release --test golden` writes the
+- `regex.sg`: the module.
+- `interpreter/tests/std/regex/`: programs of one file, each with the `.out` file of what it prints. `cargo test`
+  in `interpreter/` runs each interpreted and compiled, under the
+  sanitizers; `sg <name>.sg` there runs one, and `UPDATE_GOLDEN=1 cargo test --release --test golden` writes the
   `.out` files again.
-- `tests/regex-suite`: RE2's search tests, 1772 of 1888 cases (`a_regex_suite` in `interpreter/tests/cli.rs`), and `tests/regex-suite/differ`, the differential test against Rust's `regex` and PCRE2 (`python3 packages/regex/tests/regex-suite/differ/run.py --quick`).
+- `interpreter/tests/std/regex/regex-suite`: RE2's search tests, 1772 of 1888 cases (`a_regex_suite` in `interpreter/tests/cli.rs`), and `interpreter/tests/std/regex/regex-suite/differ`, the differential test against Rust's `regex` and PCRE2 (`python3 interpreter/tests/std/regex/regex-suite/differ/run.py --quick`).
 
-Since the package left `std` (choices 2270, 2280) a pattern written in the program is no longer checked when the program is compiled, and the DFA's table is read with the check of the index: 3 to 6 per cent of `grep`'s time over 100 MB, measured on the day.
+Since the module left `std` (choices 2270, 2280) a pattern written in the program is no longer checked when the program is compiled, as it is not now that it comes with the compiler again (choice 2964), and the DFA's table is read with the check of the index: 3 to 6 per cent of `grep`'s time over 100 MB, measured on the day.
 
 ## How it was decided and built
 
 Each row is a decision with its reason, in the order it was made, moved here from `design/rules/library.md`
-when the package left `std`; the choices are in [the records by day](../../design/decisions/README.md).
+when the module left `std` as a package (choice 2266; it comes with the compiler again since choice 2964, and the
+rows keep the names of their day); the choices are in [the records by day](../../../../design/decisions/README.md).
 
 | Topic | Decision | Reason |
 |---|---|---|

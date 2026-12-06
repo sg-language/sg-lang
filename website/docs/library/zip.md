@@ -1,7 +1,7 @@
 ---
 title: Zip archives
 description: ZipReader and ZipWriter, archives read and written as Go reads and writes them, checked for Zip Slip and bombs before anything is read.
-sidebar_position: 17
+sidebar_position: 19
 ---
 
 # Zip archives
@@ -9,8 +9,8 @@ sidebar_position: 17
 `ZipReader` reads a zip archive and `ZipWriter` writes one: entries stored as they are or compressed by
 DEFLATE, zip64 for archives and entries past 4 GB, names in UTF-8. They read and write what Go's
 `archive/zip`, Python's `zipfile` and `zip` read and write, and they are written in SG
-over the [compression](./compression.md) of `Deflate`, in the same official package `compression`: a program
-takes it with `require compression sg-lang.org/compression 0.1.0` in its `sg.project` and `use compression`.
+over the [compression](./compression.md) of `Deflate`. They come with the compiler: a program names their
+types with no `use` line.
 
 An archive is a list of names and bytes that someone else made, so reading one is where two old attacks
 land. A name such as `../../.bashrc` writes outside the folder a program unpacks into ("Zip Slip"), and a few
@@ -55,8 +55,6 @@ field of Unix time, so the same entries give the same bytes on every machine. A 
 reader refuses, so what SG writes SG reads; like a `StreamWriter`, a local one is closed before it ends.
 
 ```sg
-use compression
-
 Result<void, ZipError> write(read string path) {
     var when = DateTime.utc(2026, 11, 20, 12, 0, 0) ?? DateTime.fromUnixSeconds(0)
     var zip = ZipWriter.create(File.create(path) ?? panic("cannot write"))
@@ -115,7 +113,7 @@ notes/çay.txt: 11 bytes, 11 in the archive, 2026-11-20T12:00:00Z
 | `UnsupportedMethod(int code)` | The entry is compressed by another method than stored or deflated |
 | `Io(IoError error)` | Reading or writing the stream failed |
 
-A name is refused by the rule of [`Path.joinInside`](../files.md), part by part, so a name `ZipReader` gives
+A name is refused by the rule of [`Path.joinInside`](./files.md), part by part, so a name `ZipReader` gives
 is one `joinInside` takes: it is refused when it is empty, begins with `/`, holds a `\` or a `:`, has an empty
 part (`a//b`), a part `.` or `..`, a part that ends with `.` or a space (Windows would take them away: `x.txt.`
 is `x.txt` there), a control character (C0, DEL and C1), or a part that Windows keeps for a device (`CON`,
@@ -129,8 +127,6 @@ folded, NFD again). A name shown in an error has the characters a reader does no
 (`\u202e`).
 
 ```sg
-use compression
-
 void show(read string what, Result<void, ZipError> result) {
     match result {
         Ok => print($"{what}: written")
@@ -174,7 +170,7 @@ cannot forge what a program prints.
 ## How fast
 
 70,000 small entries are read in 31 ms and written in 96 ms on an Apple M3 Max, and a large entry opens at
-the speed of [`Deflate`](./compression.md#how-fast) ([the tables](../../benchmarks/library.md#zip)).
+the speed of [`Deflate`](./compression.md#how-fast) ([the tables](../benchmarks/library.md#zip)).
 
 Not yet: encryption, methods other than stored and deflated (bzip2, LZMA, Zstandard), the comments of an
 archive, the modes of Unix and links, and an archive held in memory.

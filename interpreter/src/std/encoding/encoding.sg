@@ -1,5 +1,5 @@
 // Bytes written as text and read back: hex and Base64 (RFC 4648) (choice 1407) and percent-encoding
-// (RFC 3986). Written in SG, the official package `sg-lang.org/encoding` (choice 2287). Reading is
+// (RFC 3986). Written in SG, the module `encoding` of the library (choices 2287 and 2964). Reading is
 // strict: a space, a line break, a character of another alphabet or padding where it cannot be is an
 // error with its place, never skipped, so that two programs cannot read one text as two different
 // sets of bytes.

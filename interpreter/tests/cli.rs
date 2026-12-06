@@ -3156,7 +3156,7 @@ fn a_client_out_of_local_ports() {
 /// What `net address` prints of the addresses of `the_trial_of_net`, as Rust and Zig print it.
 const ADDRESSES: &str = "addresses 5\nv6 3\nports 74138\ncharacters 75\nsum 299\ninvalid 3\n";
 
-/// Every module of `std`, and every file of an official package (choice 2266), is measured against
+/// Every module of `std`, and every file of a module of the library (choice 2964), is measured against
 /// Rust and Zig before it is done (1553, 1636): it has a part of its own (`## json`) in
 /// `benchmarks/library.md`, which holds the measurements, or is named in its list of those not
 /// measured yet, which the slices empty. A file a tool makes (its first line `// Made by`, the tables
@@ -3192,7 +3192,7 @@ fn every_module_of_std_is_measured() {
         );
     }
     for name in &waiting {
-        assert!(modules.iter().any(|m| m == name), "`{name}` in the list is not a module of std or a file of an official package");
+        assert!(modules.iter().any(|m| m == name), "`{name}` in the list is not a module of std or a file of a module of the library");
     }
 }
 

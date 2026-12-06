@@ -367,7 +367,10 @@ both change `check.rs` and the meaning of `where`. Its order:
    [2955 to 2960](../decisions/2026-12-06.md#a-database-behind-three-interfaces)): the package `sql`, and the
    two drivers as modules of `interpreter/examples/sql`. The values of a statement became a slice with the
    default value `{}`, which a slice parameter may have since then, so the program writes a statement
-   without values with its text alone; the program as it runs is with the choices.*
+   without values with its text alone; the program as it runs is with the choices. The same day the package
+   became a module of the library, named with no `use sql`, and its `open` is `Sql.open`
+   ([the library comes with the compiler](../decisions/2026-12-06.md#the-library-comes-with-the-compiler)); the
+   sketch below keeps the lines it was written with.*
 
 If either program reads worse than it would in Rust or C#, the direction is wrong, and it is changed before
 anything goes into `main`.

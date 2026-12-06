@@ -1,16 +1,15 @@
 ---
 title: Normal forms of Unicode
 description: Unicode.normalize and Unicode.isNormalized, a text in NFC, NFD, NFKC or NFKD.
-sidebar_position: 21
+sidebar_position: 23
 ---
 
 # Normal forms of Unicode
 
 What a reader takes for one text can be written in more than one way: `é` as one character, or as `e` and
 U+0301 COMBINING ACUTE ACCENT. The two are not equal as they are written; in a normal form of Unicode
-(UAX #15) they are one text. The forms are written in SG in the official package `unicode`: a program takes it
-with `require unicode sg-lang.org/unicode 0.1.0` in its `sg.project` and `use unicode` (see
-[Official packages](./index.md)).
+(UAX #15) they are one text. The forms are written in SG and come with the compiler: a program names `Unicode`
+with no `use` line.
 
 | Signature | What it gives |
 |---|---|
@@ -26,8 +25,6 @@ character, and ASCII is in every form. A long run of marks is put in order in a 
 `n log n`, never `n²`, so a text made to be slow is not.
 
 ```sg
-use unicode
-
 void main() {
     var composed = "é"
     var decomposed = "e\u{301}"
@@ -52,5 +49,5 @@ false
 The tables are those of Unicode 17.0, the version of the language's own (`char.isLetter`, `c.category()`).
 
 Compiled, each line of 100 MB of text in many writings goes into NFC in 0.83 seconds on an Apple M3 Max, a little
-faster than Rust's ICU4X ([the tables](../../benchmarks/library.md#unicode)). Run by the interpreter,
+faster than Rust's ICU4X ([the tables](../benchmarks/library.md#unicode)). Run by the interpreter,
 `sg program.sg`, the forms take far longer than compiled.

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Makes src/unicode_tables.rs, the Unicode tables of SG, and the tables of normalization of the
-official package `unicode` (packages/unicode/tables.sg, choice 2290), from the Unicode Character
+module `unicode` of the library (src/std/unicode/tables.sg, choices 2290 and 2964), from the Unicode Character
 Database.
 
     python3 -I tools/unicode_tables.py [folder]
@@ -33,7 +33,7 @@ FILES = {
     "DerivedNormalizationProps.txt": "71fd6a206a2c0cdd41feb6b7f656aa31091db45e9cedc926985d718397f9e488",
 }
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "unicode_tables.rs")
-OUT_SG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "packages", "unicode", "tables.sg")
+OUT_SG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "std", "unicode", "tables.sg")
 
 # The bits of a record (see src/unicode.rs).
 LETTER, NUMERIC, UPPER, LOWER, CONTROL, CASED, IGNORABLE = 1, 2, 4, 8, 16, 32, 64

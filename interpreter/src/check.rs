@@ -1268,7 +1268,7 @@ fn by_key_hint(name: &str) -> Option<&'static str> {
 }
 
 /// Where the normal forms of Unicode are (choice 2293).
-const UNICODE_PACKAGE: &str = "the normal forms are in the official package `unicode`: add `require unicode sg-lang.org/unicode 0.1.0` to `sg.project` and `use unicode` at the top of the file";
+const UNICODE_PACKAGE: &str = "the normal forms are `Unicode`'s, a type of the library: it needs no `use`";
 /// What a `StringBuilder` of C# is here.
 const STRING_BUILDER: &str = "a `string` is built where it is: `var text = \"\"`, then `text.write(...)`";
 
@@ -1294,7 +1294,7 @@ fn text_method_hint(diag: Diag, target: &Ty, name: &str) -> Diag {
         "isuppercase" | "is_uppercase" if !text => return named(diag, "isUpper"),
         "islowercase" | "is_lowercase" if !text => return named(diag, "isLower"),
         "casefold" | "tocasefold" | "fold" | "folded" | "tofoldcase" if text => return diag.hint("`foldCase()`: the text as it is compared without case"),
-        // The normal forms are the official package `unicode`'s (choice 2293).
+        // The normal forms are `Unicode`'s, of the library (choices 2293 and 2964).
         "normalize" | "nfc" | "nfd" | "nfkc" | "nfkd" | "tonfc" | "tonfd" | "tonfkc" | "tonfkd" | "normalise" | "normalized" if text => {
             let form = lower.trim_start_matches("to").trim_start_matches("nf").to_uppercase();
             let form = if matches!(form.as_str(), "C" | "D" | "KC" | "KD") { form } else { "C".to_string() };
@@ -2734,6 +2734,11 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
             }
             let written = map.written(module);
             let diag = Diag::error(*span, format!("there is no module named `{written}`"));
+            // `use json`, as it was written while the module was a package (choice 2967): its
+            // types are seen with no line.
+            if let Some([first, second, ..]) = crate::source::LIBRARY.iter().find(|library| library.name == written).map(|library| library.types) {
+                return Err(diag.hint(format!("take the line away: `{first}`, `{second}` and the other types of the library need no `use`")));
+            }
             let seen = || names.modules.iter().filter(|other| map.reaches(other) && crate::ast::internal_to(&file.module, other).is_none());
             let whose = match map.prefix.is_empty() {
                 true => "program",

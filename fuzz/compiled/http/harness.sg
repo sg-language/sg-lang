@@ -1,4 +1,4 @@
-// The package `http` fuzzed compiled, through a real connection (choice 2680): the package reads a
+// The module `http` of the library fuzzed compiled, through a real connection (choice 2680): the module reads a
 // request only from a `TcpStream`, and keeps that one way in. For each input a server listens on
 // 127.0.0.1, a client sends it the input after its first byte, closes its sending and reads what
 // comes back to the end, while the server reads requests and answers each, looking at what each
@@ -26,7 +26,7 @@ Result<void, IoError> serve(TcpListener listener, HttpOptions options) {
     var conn = HttpConnection(stream, options)
     while try conn.receiveHead() {
         lookAt(read conn.request())
-        // A body not read whole ends the connection, as the page of the package says: the client went,
+        // A body not read whole ends the connection, as the page of the module says: the client went,
         // or it was too large and answered 413.
         if !try conn.receiveBody() {
             break

@@ -1,6 +1,6 @@
 // Compression (choices 1465, 1466, 1482-1489): DEFLATE (RFC 1951), and the two formats around it,
 // zlib (RFC 1950) and gzip (RFC 1952), both ways, written in SG: the
-// official package `sg-lang.org/compression` (choice 2266), with the zip archives of `zip.sg`.
+// module `compression` of the library (choices 2266 and 2964), with the zip archives of `zip.sg`.
 //
 // The compressor is zlib's, step for step (deflate.c and trees.c of zlib 1.3.1, by Jean-loup Gailly
 // and Mark Adler, under the zlib licence below): the same hash of three bytes and its chains, the

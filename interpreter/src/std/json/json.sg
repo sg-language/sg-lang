@@ -1,5 +1,5 @@
 // JSON (RFC 8259) read into values and written back (choices 1411, 1434-1442). Written in SG, the
-// official package `sg-lang.org/json` (choice 2266). Reading is strict, as the RFC writes it: no comments, no trailing
+// module `json` of the library (choices 2266 and 2964). Reading is strict, as the RFC writes it: no comments, no trailing
 // commas, no NaN, no byte order mark, a key twice in one object is an error, a `\u` surrogate must
 // have its other half, and nesting stops at 128, in writing too, unless `JsonOptions` says another
 // depth (choices 1600, 1617-1619, 1623). A whole number that fits a `long` is an `Integer`,

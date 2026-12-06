@@ -1,46 +1,30 @@
 # compression
 
-The official package `sg-lang.org/compression` (see [the official packages](../README.md)). DEFLATE (RFC 1951), zlib (RFC 1950) and gzip (RFC 1952), both ways, at once or as a stream, with zlib's bytes at every level and a limit on what is opened; and zip archives, read and written over the same DEFLATE, checked for Zip Slip and bombs before anything is read. Zip archives are in this package, not in one of their own, because they drive the inflater and the deflater from inside (choice 2282).
+The module `compression` of the library (see [the library](../README.md)). DEFLATE (RFC 1951), zlib (RFC 1950) and gzip (RFC 1952), both ways, at once or as a stream, with zlib's bytes at every level and a limit on what is opened; and zip archives, read and written over the same DEFLATE, checked for Zip Slip and bombs before anything is read. Zip archives are in this package, not in one of their own, because they drive the inflater and the deflater from inside (choice 2282).
 
-Types: `Deflate`, `Zlib`, `Gzip`, `Compressor`, `Decompressor`, `GzipReader` (the gzip of any reader, itself an `IReader`), `CompressError`, `ZipReader`, `ZipWriter`, `ZipEntry`, `ZipMethod`, `ZipError`. Every method, with programs that run: [Compression](https://sg-lang.org/library/packages/compression) and [Zip archives](https://sg-lang.org/library/packages/zip) on the site.
+Types: `Deflate`, `Zlib`, `Gzip`, `Compressor`, `Decompressor`, `GzipReader` (the gzip of any reader, itself an `IReader`), `CompressError`, `ZipReader`, `ZipWriter`, `ZipEntry`, `ZipMethod`, `ZipError`. Every method, with programs that run: [Compression](https://sg-lang.org/library/compression) and [Zip archives](https://sg-lang.org/library/zip) on the site.
 
-## Taking it
+## Naming its types
 
-```text
-require compression sg-lang.org/compression 0.1.0
-```
-
-and `use compression` at the top of each file that names its types. Until the preview the package is taken from this
-folder with a `local` line beside it, the path from the program's `sg.project`:
-
-```text
-local compression ../sg-lang/packages/compression
-```
-
-The package writes no `unsafe`, so the `require` line needs none. It uses the package `unicode` (a name in a
-zip archive is compared in its normal form, choice 2291): taken from `sg.lock`, `unicode` comes with it; taken
-from a folder, the program names it beside it:
-
-```text
-require unicode sg-lang.org/unicode 0.1.0
-local unicode ../sg-lang/packages/unicode
-```
+The types are seen from every file of a program, with no `require` line and no `use` line
+(see [the library](../README.md#naming-a-type)). It names `Unicode` of the module `unicode`: a name in a zip archive is compared in its normal form (choice 2291).
 
 ## What is here
 
-- `compression.sg` and `zip.sg`, one module: the package, with its `sg.project` (`package sg-lang.org/compression`).
-- `tests/`: programs of one file, each with the `.out` file of what it prints, beside an `sg.project` that takes
-  the package from `..`. `cargo test` in `interpreter/` runs each interpreted and compiled, under the
-  sanitizers; `sg <name>.sg` here runs one, and `UPDATE_GOLDEN=1 cargo test --release --test golden` writes the
+- `compression.sg` and `zip.sg`, one module: the module.
+- `interpreter/tests/std/compression/`: programs of one file, each with the `.out` file of what it prints. `cargo test`
+  in `interpreter/` runs each interpreted and compiled, under the
+  sanitizers; `sg <name>.sg` there runs one, and `UPDATE_GOLDEN=1 cargo test --release --test golden` writes the
   `.out` files again.
-- `tests/zip-suite`: Go's `archive/zip/testdata`, archives made wrong on purpose by `make.py`, and archives of Python and Info-ZIP (`a_zip_suite` in `interpreter/tests/cli.rs`).
+- `interpreter/tests/std/compression/zip-suite`: Go's `archive/zip/testdata`, archives made wrong on purpose by `make.py`, and archives of Python and Info-ZIP (`a_zip_suite` in `interpreter/tests/cli.rs`).
 
 A level outside 0 to 9 is a panic when the program runs, one written in the program as well (choice 2271).
 
 ## How it was decided and built
 
 Each row is a decision with its reason, in the order it was made, moved here from `design/rules/library.md`
-when the package left `std`; the choices are in [the records by day](../../design/decisions/README.md).
+when the module left `std` as a package (choice 2266; it comes with the compiler again since choice 2964, and the
+rows keep the names of their day); the choices are in [the records by day](../../../../design/decisions/README.md).
 
 | Topic | Decision | Reason |
 |---|---|---|

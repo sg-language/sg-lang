@@ -1,36 +1,27 @@
 # commandline
 
-The official package `sg-lang.org/commandline` (see [the official packages](../README.md)). The command line of a program, declared and then read the GNU way: flags, options with a value, and the words in their places, with `--help` written for it.
+The module `commandline` of the library (see [the library](../README.md)). The command line of a program, declared and then read the GNU way: flags, options with a value, and the words in their places, with `--help` written for it.
 
-Types: `CommandLine`, `Arguments`, `CommandLineError`. Every function, with programs that run: [The command line](https://sg-lang.org/library/packages/commandline) on the site.
+Types: `CommandLine`, `CommandLineArguments` (`Arguments` until choice 2966), `CommandLineError`. Every function, with programs that run: [The command line](https://sg-lang.org/library/commandline) on the site.
 
-## Taking it
+## Naming its types
 
-```text
-require commandline sg-lang.org/commandline 0.1.0
-```
-
-and `use commandline` at the top of each file that names its types. Until the preview the package is taken from this
-folder with a `local` line beside it, the path from the program's `sg.project`:
-
-```text
-local commandline ../sg-lang/packages/commandline
-```
-
-The package writes no `unsafe`, so the `require` line needs none.
+The types are seen from every file of a program, with no `require` line and no `use` line
+(see [the library](../README.md#naming-a-type)).
 
 ## What is here
 
-- `commandline.sg`: the package, with its `sg.project` (`package sg-lang.org/commandline`).
-- `tests/`: programs of one file, each with the `.out` file of what it prints, beside an `sg.project` that takes
-  the package from `..`. `cargo test` in `interpreter/` runs each interpreted and compiled, under the
-  sanitizers; `sg <name>.sg` here runs one, and `UPDATE_GOLDEN=1 cargo test --release --test golden` writes the
+- `commandline.sg`: the module.
+- `interpreter/tests/std/commandline/`: programs of one file, each with the `.out` file of what it prints. `cargo test`
+  in `interpreter/` runs each interpreted and compiled, under the
+  sanitizers; `sg <name>.sg` there runs one, and `UPDATE_GOLDEN=1 cargo test --release --test golden` writes the
   `.out` files again.
 
 ## How it was decided and built
 
 Each row is a decision with its reason, in the order it was made, moved here from `design/rules/library.md` when the
-package left `std` (choice 2287); the choices are in [the records by day](../../design/decisions/README.md).
+module left `std` as a package (choice 2287; it comes with the compiler again since choice 2964, and the rows
+keep the names of their day); the choices are in [the records by day](../../../../design/decisions/README.md).
 
 | Topic | Decision | Reason |
 |---|---|---|

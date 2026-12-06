@@ -1,7 +1,7 @@
 ---
 title: Regular expressions
-description: Regex, Match and Captures, patterns matched in a time that grows with the text and no more, in the official package regex.
-sidebar_position: 15
+description: Regex, RegexMatch and RegexCaptures, patterns matched in a time that grows with the text and no more.
+sidebar_position: 17
 ---
 
 # Regular expressions
@@ -9,11 +9,9 @@ sidebar_position: 15
 `Regex` finds patterns in text. It means what RE2, Go's `regexp` and Rust's `regex` mean: the time a match
 takes grows with the length of the text and no more, so no pattern, and no text, can make a search take for
 ever. That leaves out back references (`\1`) and look-around (`(?=...)`), which would need it. It is written
-in SG in the official package `regex`: a program takes it with `require regex sg-lang.org/regex 0.1.0` in its `sg.project` and `use regex` (see [Official packages](./index.md)).
+in SG and comes with the compiler: a program names its types with no `use` line.
 
 ```sg
-use regex
-
 static Regex Date = Regex.of("""(?<year>\d{4})-(?<month>\d\d)-(?<day>\d\d)""")
 
 void main() {
@@ -36,15 +34,13 @@ from 20.11.2026 to 05.01.2027
 ## A pattern of the program, and one made when it runs
 
 `Regex.of` takes a pattern the program knows to be right, most often one written in it, and gives a `Regex`:
-a pattern that is not a regular expression is a panic when it runs (a package does not run while the program is
+a pattern that is not a regular expression is a panic when it runs (the library does not run while the program is
 compiled), so a program's own patterns are found wrong by its first test. Raw text,
 `"""..."""`, keeps the backslashes from doubling. Kept in a `static`, the pattern is compiled the first time
 the static is read, once, and any task may use it; tasks that share one take turns while it searches, and a
 task that should not wait keeps one of its own.
 
 ```sg panic
-use regex
-
 static Regex Numbers = Regex.of("""(\d+""")
 
 void main() {
@@ -60,8 +56,6 @@ A pattern made when the program runs, from its input or its command line, goes t
 gives a `Result<Regex, RegexError>`. The error says where the pattern stops being one.
 
 ```sg
-use regex
-
 void main() {
     var patterns = List<string> { """\w+@\w+\.com""", "a{2,1}", "(?=x)" }
     for pattern in patterns {
@@ -86,9 +80,9 @@ a{2,1}: column 2: invalid repeat count: at most 1000, and the second not below t
 | `Regex Regex.of(read string pattern)` | The pattern as a `Regex`; one that is not a regular expression is a panic |
 | `Result<Regex, RegexError> Regex.compile(read string pattern)` | A pattern made when the program runs |
 | `bool isMatch(read this, read string text)` | Whether the pattern matches anywhere in `text` |
-| `Match? find(read this, read string text)` | The first match; `null` when there is none |
-| `List<Match> findAll(read this, read string text)` | Every match, one after another, none overlapping |
-| `Captures? captures(read this, read string text)` | Where each group of the first match matched |
+| `RegexMatch? find(read this, read string text)` | The first match; `null` when there is none |
+| `List<RegexMatch> findAll(read this, read string text)` | Every match, one after another, none overlapping |
+| `RegexCaptures? captures(read this, read string text)` | Where each group of the first match matched |
 | `bool isMatchBytes(read this, read byte[] text)`, `findBytes`, `findAllBytes`, `capturesBytes` | The same in bytes that may not be UTF-8 ([below](#bytes)) |
 | `string replaceAll(read this, read string text, read string replacement)` | `text` with each match replaced |
 | `List<string> split(read this, read string text)` | The parts of `text` between the matches |
@@ -97,14 +91,12 @@ a{2,1}: column 2: invalid repeat count: at most 1000, and the second not below t
 
 ## Matches and groups
 
-A `Match` is where a match is: `start` and `end`, in bytes of the text. `m.of(text)` gives the text that
-matched, and `m.length()` its bytes. `captures` gives a `Captures`: `get(0)` is the whole match, `get(1)` the
-first group, `named("year")` the group of that name, each a `Match?` that is `null` for a group that took no
+A `RegexMatch` is where a match is: `start` and `end`, in bytes of the text. `m.of(text)` gives the text that
+matched, and `m.length()` its bytes. `captures` gives a `RegexCaptures`: `get(0)` is the whole match, `get(1)` the
+first group, `named("year")` the group of that name, each a `RegexMatch?` that is `null` for a group that took no
 part in the match.
 
 ```sg
-use regex
-
 void main() {
     var pair = Regex.of("""(?<key>\w+)\s*=\s*(?<value>\w+)?""")
     var line = "retries = 3"
@@ -136,8 +128,6 @@ In the replacement, `$1` or `${1}` is what group 1 matched, `$name` or `${name}`
 does not have is a panic that names it; a group that took no part writes nothing.
 
 ```sg
-use regex
-
 void main() {
     var swap = Regex.of("""(\w+)=(\w+)""")
     print(swap.replaceAll("a=1, b=2", "$2=$1"))
@@ -166,9 +156,6 @@ letter; an empty match is never inside a character. A text that is UTF-8 gives w
 `string` give. Rust's `regex::bytes` and PCRE2's `MATCH_INVALID_UTF` work the same way.
 
 ```sg
-use regex
-use encoding
-
 void main() {
     var line = Hex.decode("6b65793dff2076616c75653d3432") ?? panic("hex")
     var pair = Regex.of("""(\w+)=(\S+)""")
@@ -225,8 +212,6 @@ both), as in Perl and PCRE; and spaces in a count, `{ 2 , 3 }`, are read only un
 `ß` and `ẞ` are one, and `ı` and `İ` are not `i`, since no language is taken into account.
 
 ```sg
-use regex
-
 void main() {
     var word = Regex.of("""(?i)\bstra(ss|ß)e\b""")
     print(word.findAll("Straße, STRASSE, strasse, STRAẞE"))
@@ -248,7 +233,7 @@ a state of the automaton is made the first time a search needs it and kept in th
 up to about 2 MB for each DFA; past that its states are let go and made again. Plain text that every match
 holds is looked for first, so a text without it is passed over at the speed of a search for text. Over 100 MB
 of a log, `isMatchBytes` of `[a-z]+[0-9]+@example\.com (PUT|DELETE)` on each line takes about the time of Rust's
-`regex::bytes` ([grep](../../benchmarks/programs.md#grep)).
+`regex::bytes` ([grep](../benchmarks/programs.md#grep)).
 
 What a pattern may cost is bounded before it runs: its program has at most 100,000 steps, each repetition
 counted with every copy it writes (`x*` writes its `x` once, `x{1000}` a thousand times), so a pattern above

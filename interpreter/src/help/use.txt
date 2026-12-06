@@ -75,9 +75,9 @@ EXAMPLES
          1.5s
          logs/today.txt
 
-     Duration and Path are types of std, seen from every file. A type of an
-     official package, Json of json or Hex of encoding, needs its require line
-     in sg.project and use json.
+     Duration and Path are types of std, seen from every file, and so are the
+     types of the rest of the library: Json, Regex, Hex. use json and use
+     std.json are errors that say to take the line away.
 
    A name of your own, and the library's by its full name
          struct Path : IFormattable {

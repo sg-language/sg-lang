@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-INTERPRETER = HERE.parents[4] / "interpreter"
+INTERPRETER = HERE.parents[4]
 OUT = INTERPRETER / "target" / "regex-differ"
 SG = INTERPRETER / "target" / "release" / ("sg.exe" if os.name == "nt" else "sg")
 # The longest a program may take on one set of cases: far more than it does (about a minute for

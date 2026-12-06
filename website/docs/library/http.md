@@ -1,13 +1,13 @@
 ---
 title: HTTP
 description: HttpConnection, the server's side of HTTP/1.1, a request pulled and answered at a time, read where it lies, with the limits a server on the internet needs on from the start.
-sidebar_position: 18
+sidebar_position: 20
 ---
 
 # HTTP
 
-`HttpConnection` is the server's side of HTTP/1.1 (RFC 9112) on a `TcpStream`, written in SG in
-the official package `http`: a program takes it with `require http sg-lang.org/http 0.1.0` in its `sg.project` and `use http` (see [Official packages](./index.md)). There are no callbacks: the program pulls a request, looks at it, and answers it, so the
+`HttpConnection` is the server's side of HTTP/1.1 (RFC 9112) on a `TcpStream`, written in SG;
+it comes with the compiler, and a program names its types with no `use` line. There are no callbacks: the program pulls a request, looks at it, and answers it, so the
 connection is an ordinary loop in an ordinary task,
 and its errors, its time limits and its cancellation are those of every other task.
 
@@ -22,8 +22,6 @@ asked for, lets go of a body nobody read before the next request, and writes `da
 itself. What is malformed, ambiguous or too large it answers itself, and closes the connection.
 
 ```sg
-use http
-
 async Result<void, IoError> serve(TcpStream stream) {
     var conn = HttpConnection(stream)
     while try await conn.receiveHeadAsync() {
@@ -87,7 +85,7 @@ method not allowed
 
 (The `date` line each answer has is left out of what is printed, since it changes.) A server takes
 connections with a `TaskGroup` and gives each to a function like `serve`, as the [server of
-Tasks](../tasks.md) does.
+Tasks](./tasks.md) does.
 
 ## `HttpConnection`
 
@@ -209,7 +207,7 @@ call gives `IoError.Cancelled`, so the program can tell the server being stopped
 
 A call made without a token keeps the connection's own source of cancellation and sets it again before each
 wait, which costs one atomic write; a call given a token links a source to it for that call
-([`CancellationSource.linked`](../tasks.md#cancellationsource-and-cancellationtoken)). A server that has one
+([`CancellationSource.linked`](./tasks.md#cancellationsource-and-cancellationtoken)). A server that has one
 token for all its connections gives it to `receiveHeadAsync`, where most of the waiting is.
 
 ## Answers sent together
@@ -224,9 +222,9 @@ which has had no answer to them, asks again.
 ## How fast
 
 An HTTP server written on `HttpConnection`, with its limits on, answers within 2.2% of one written by hand
-on `TcpStream` ([the tables](../../benchmarks/library.md#http)). A server of files written on it answers files of
+on `TcpStream` ([the tables](../benchmarks/library.md#http)). A server of files written on it answers files of
 1 MB and more at the rate of the same server in C, and files of 1 KB at 0.71 times it
-([Servers](../../benchmarks/server.md#files)).
+([Servers](../benchmarks/server.md#files)).
 
 ## Not here yet
 

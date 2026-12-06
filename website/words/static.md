@@ -136,8 +136,6 @@ no task may change it.
 ### A pattern compiled once
 
 ```sg
-use regex
-
 static Regex Port = Regex.of("""port (\d+)""")
 
 void main() {

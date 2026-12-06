@@ -4,8 +4,8 @@
 when `Regex` changes, as the suites of `trials/jq/tests` are:
 
 ```sh
-python3 packages/regex/tests/regex-suite/differ/run.py          # about half an hour
-python3 packages/regex/tests/regex-suite/differ/run.py --quick  # about a minute
+python3 interpreter/tests/std/regex/regex-suite/differ/run.py          # about half an hour
+python3 interpreter/tests/std/regex/regex-suite/differ/run.py --quick  # about a minute
 ```
 
 It needs Rust, Zig and PCRE2 (`brew install pcre2`, or `-Dpcre2=/prefix` in `zig/build.zig`), and

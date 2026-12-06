@@ -1,33 +1,23 @@
-# netoptions
+| <a id="a-package-not-std"></a>A module of its own, not `std` | *Decided on 29 November 2026 (choices 2323, 2327, 2328), as a package; a module of the library since choice 2964, with the `unsafe` it writes.*# netoptions
 
-The official package `sg-lang.org/netoptions` (see [the official packages](../README.md)). What a datagram socket of
+The module `netoptions` of the library (see [the library](../README.md)). What a datagram socket of
 `std` does not set itself: sending to every host of a network (broadcast), the time to live of what it sends, the
 sizes of the system's buffers, a port that several programs share, and multicast.
 
-Types: `UdpOptions`, `Multicast`. Every function, with programs that run: [Socket options](https://sg-lang.org/library/packages/netoptions) on the site.
+Types: `UdpOptions`, `Multicast`. Every function, with programs that run: [Socket options](https://sg-lang.org/library/netoptions) on the site.
 
-## Taking it
+## Naming its types
 
-```text
-require netoptions sg-lang.org/netoptions 0.1.0 unsafe
-```
+The types are seen from every file of a program, with no `require` line and no `use` line
+(see [the library](../README.md#naming-a-type)).
 
-and `use netoptions` at the top of each file that names its types. Until the preview the package is taken from this
-folder with a `local` line beside it, the path from the program's `sg.project`:
-
-```text
-local netoptions ../sg-lang/packages/netoptions
-```
-
-The package calls the system's functions of sockets (`setsockopt`, `getsockopt`, `socket`, `bind`) on the socket's
-handle (`socket.handle()`, `unsafe UdpSocket.fromHandle`), inside `unsafe`, so the `require` line ends in `unsafe`:
-it is the one official package that does.
+The module calls the system's functions of sockets (`setsockopt`, `getsockopt`, `socket`, `bind`) on the socket's
+handle (`socket.handle()`, `unsafe UdpSocket.fromHandle`), inside `unsafe`: it is the one module of the library
+that writes it, and a program that names its types allows nothing for it.
 
 ## An example
 
 ```sg
-use netoptions
-
 Result<void, IoError> main() {
     var socket = try UdpOptions.bindShared(":5353")
     var group = try SocketAddress.parse("224.0.0.251:5353")
@@ -58,19 +48,19 @@ datagrams of the group, and `receiveFrom` takes the first.
 
 ## What is here
 
-- `netoptions.sg`: the package, with its `sg.project` (`package sg-lang.org/netoptions`).
-- `tests/`: programs of one file, each with the `.out` file of what it prints, beside an `sg.project` that takes
-  the package from `..` with `unsafe`. `cargo test` in `interpreter/` runs each interpreted and compiled, under the
-  sanitizers; `sg <name>.sg` here runs one, and `UPDATE_GOLDEN=1 cargo test --release --test golden` writes the
+- `netoptions.sg`: the module.
+- `interpreter/tests/std/netoptions/`: programs of one file, each with the `.out` file of what it prints. `cargo test`
+  in `interpreter/` runs each interpreted and compiled, under the
+  sanitizers; `sg <name>.sg` there runs one, and `UPDATE_GOLDEN=1 cargo test --release --test golden` writes the
   `.out` files again. They hold what every machine answers alike.
-- `tests/environment`: `check.sg`, what the network of the machine decides (broadcast, a group's datagrams reaching
+- `interpreter/tests/std/netoptions/environment`: `check.sg`, what the network of the machine decides (broadcast, a group's datagrams reaching
   two sockets of one port, the loop, a link-local address answered), run by `datagrams_on_this_machine` in
   `interpreter/tests/cli.rs` with what the machine has; a check that cannot run there says why.
 
 ## How it was decided and built
 
 Each row is a decision with its reason, in the order it was made; the choices are in
-[the records by day](../../design/decisions/2026-11-29.md#datagrams-rest).
+[the records by day](../../../../design/decisions/2026-11-29.md#datagrams-rest).
 
 | Topic | Decision | Reason |
 |---|---|---|

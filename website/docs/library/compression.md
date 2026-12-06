@@ -1,7 +1,7 @@
 ---
 title: Compression
 description: Deflate, Zlib and Gzip, both ways, at once or as a stream; zlib's bytes at every level, and a limit on what is opened.
-sidebar_position: 16
+sidebar_position: 18
 ---
 
 # Compression
@@ -9,8 +9,8 @@ sidebar_position: 16
 `Deflate`, `Zlib` and `Gzip` compress bytes and open them again. DEFLATE (RFC 1951) is the compression that
 zip archives and PNG images hold; zlib (RFC 1950) puts two bytes before it and an Adler-32 after it, as HTTP's
 `deflate` and many file formats do; gzip (RFC 1952) puts a header before it and a CRC-32 and the length after
-it, as `.gz` files and HTTP's `gzip` do. They are written in SG in
-the official package `compression`: a program takes it with `require compression sg-lang.org/compression 0.1.0` in its `sg.project` and `use compression` (see [Official packages](./index.md)).
+it, as `.gz` files and HTTP's `gzip` do. They are written in SG
+and comes with the compiler: a program names its types with no `use` line.
 
 The compressor is zlib's, written again in SG step for step: at every level from 0 (stored as it is) to 9
 (smallest) it gives the same bytes as zlib 1.3.1, so a file made by SG is the file `gzip` and every program that
@@ -33,8 +33,6 @@ as well. 6 is zlib's default, 1 the fastest that compresses, and 0 stores
 the bytes as they are, in blocks of the format. A limit below 0 is a panic.
 
 ```sg
-use compression
-
 Result<void, CompressError> main() {
     var text = "SG compresses what it is given, and opens it again. ".repeat(50)
     var packed = Gzip.compress(text.asBytes(), 6)
@@ -79,8 +77,6 @@ Bytes after the end are an error rather than passed over: they are often a secon
 of a stream cut and joined wrongly.
 
 ```sg
-use compression
-
 void show(Result<List<byte>, CompressError> result) {
     match result {
         Ok(bytes) => print($"{bytes.length()} bytes")
@@ -138,8 +134,6 @@ line, and a character of several bytes, is given whole wherever the blocks of th
 with no `\n` is a line.
 
 ```sg
-use compression
-
 Result<void, IoError> write(read string path) {
     var writer = Gzip.writer(try File.create(read path), 6)
     for i in 0..1000 {
@@ -186,7 +180,7 @@ the first: event 0
 ## Over any reader: `GzipReader`
 
 A `GzipReader` opens the gzip that any reader gives, and is a reader itself: it has
-[the contract `IReader`](../files.md#the-contracts-of-a-stream), so it goes where a `ref IReader` or an
+[the contract `IReader`](./files.md#the-contracts-of-a-stream), so it goes where a `ref IReader` or an
 `IReader*` is asked for. What reads a file then reads a gzip that comes from a file, from a connection, from
 bytes in memory, or from another reader that wraps one.
 
@@ -204,8 +198,6 @@ bytes a few at a time, as a connection does.
 The gzip of a connection, written to a file, by the `copy` that copies any reader to any writer:
 
 ```sg
-use compression
-
 // Written once for every reader and every writer.
 Result<long, IoError> copy(ref IReader source, ref IWriter target) {
     var buffer = byte[4096]
@@ -270,7 +262,7 @@ ends. `copy` knows neither that its reader opens gzip nor that the bytes come ov
 ## How fast
 
 On an Apple M3 Max text compresses at level 6 in zlib's time or less, and opens in 1.31 times zlib's time
-([the tables](../../benchmarks/library.md#compression)). A program that needs zlib's speed calls zlib through C,
+([the tables](../benchmarks/library.md#compression)). A program that needs zlib's speed calls zlib through C,
 as the [zlib example](https://github.com/sg-language/sg-lang/tree/main/interpreter/examples/zlib) does.
 
 [Zip archives](./zip.md) are built on `Deflate`.

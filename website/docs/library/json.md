@@ -1,13 +1,13 @@
 ---
 title: JSON
 description: Json, JsonValue and JsonObject, JSON read strictly into values, looked into, built, changed and written back.
-sidebar_position: 13
+sidebar_position: 16
 ---
 
 # JSON
 
 `Json.parse` reads a JSON text (RFC 8259) into a `JsonValue`, and `toJson` writes one back. It is written in
-SG in the official package `json`: a program takes it with `require json sg-lang.org/json 0.1.0` in its `sg.project` and `use json` (see [Official packages](./index.md)). Reading is strict: what the RFC does not allow is an error with its line and column,
+SG and comes with the compiler: a program names its types with no `use` line. Reading is strict: what the RFC does not allow is an error with its line and column,
 and so is a name given twice in one object, which the RFC leaves to the reader. Two programs that read one
 text never get two different values.
 
@@ -48,8 +48,6 @@ Nothing that looks into a value panics: the data comes from outside, and a missi
 thing. `?.` goes down a path and stops at the first `null`, and `??` gives what to use instead:
 
 ```sg
-use json
-
 void main() {
     var text = """
         {"user": {"name": "Ada", "id": 9007199254740993, "langs": ["en", "fr"]}, "score": 7.5}
@@ -117,8 +115,6 @@ Nothing turns a struct into JSON on its own: SG has no reflection and no macros.
 functions it needs, and decides there what a missing or wrong member means:
 
 ```sg
-use json
-
 struct Point : ICopyable {
     double x
     double y
@@ -188,8 +184,6 @@ called again once more is read; `rebase(n)` tells it the first `n` bytes it went
 refused is what `Json.parse` refuses, nested to the `maxDepth` of the `JsonOptions` given to `create`.
 
 ```sg
-use json
-
 string show(read JsonToken token) {
     match token {
         BeginArray => return "["
@@ -273,8 +267,6 @@ true
 `TrailingText`. `{e}` writes them on one line.
 
 ```sg
-use json
-
 void main() {
     var texts = List<string> {
         "[1, 2,]",
@@ -323,7 +315,7 @@ as `\u001b`). Other characters stay as they are, in UTF-8. Writing a `Number` th
 panic, since no JSON reader would take it.
 
 The reader is about 1.15 times as slow as cJSON on a document of 34 MB
-([against C](../../benchmarks/against-c.md)). `Json.parse` reads the whole text first, and the
+([against C](../benchmarks/against-c.md)). `Json.parse` reads the whole text first, and the
 values take more room than the text (`JsonReader`, above, reads a stream): about 10 to 30 bytes for each byte of it (a
 `JsonValue` takes 32 bytes, and each array and each object with members is a block of its own), so 10 MB of
 zeros in an array take about 170 MB, as a tree of values does in Go or Rust too. A program that reads JSON from outside bounds
@@ -339,8 +331,6 @@ writes and reads deeper. There is no upper bound: where the stack of the thread 
 `maxDepth = 3000000` reads and writes three million levels, as the memory of the value allows:
 
 ```sg
-use json
-
 void main() {
     var options = JsonOptions { maxDepth = 300 }
     var text = string.withCapacity(600)

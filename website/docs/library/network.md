@@ -238,7 +238,7 @@ who sent it. Every method goes through `read`, so a `shared` socket serves sever
 is connected, a `send` or a `receive` may say `ConnectionRefused` when nobody listens at the other end. A buffer
 as long as the longest message the program takes keeps `MessageTooLong` away; a buffer with no room at all takes
 only a datagram of no bytes. Broadcast, the time to live, the sizes of the buffers, a shared port and multicast are
-in the official package [`netoptions`](./packages/netoptions.md).
+in [`UdpOptions` and `Multicast`](./netoptions.md).
 
 ## `SocketAddress`
 

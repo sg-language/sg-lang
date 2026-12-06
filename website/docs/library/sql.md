@@ -1,36 +1,29 @@
 ---
 title: Databases
-description: DbValue, DbError and the three interfaces of a database, IDriver, IConnection and IRows; code written against them runs on every driver, chosen by an address.
-sidebar_position: 23
+description: Sql, DbValue, DbError and the three interfaces of a database, IDriver, IConnection and IRows; code written against them runs on every driver, chosen by an address.
+sidebar_position: 25
 ---
 
 # Databases
 
-The official package `sql` holds the contracts of a database and nothing else: three interfaces a driver
-implements, the value of a column, the error every driver gives, and `open`, which chooses a driver by the
+The library holds the contracts of a database and nothing else: three interfaces a driver
+implements, the value of a column, the error every driver gives, and `Sql.open`, which chooses a driver by the
 address. It holds no driver. Code written against `IConnection` runs on SQLite, on a server, or on tables kept
-in memory by a test, and nothing in it changes.
-
-```text
-// sg.project
-require sql sg-lang.org/sql 0.1.0
-```
-
-and `use sql` in the file that names its types (see [Official packages](./index.md)).
+in memory by a test, and nothing in it changes. The types come with the compiler, and a program names them
+with no `use` line.
 
 ## A program
 
 A driver is a package or a module of its own, with a type that implements `IDriver`. SG has no globals, so no
-driver registers itself: the program makes the drivers it has and gives them to `open`.
+driver registers itself: the program makes the drivers it has and gives them to `Sql.open`.
 
 ```sg nocheck
-use sql
 use sqlite
 use memory
 
 Result<void, DbError> main(List<string> args) {
     var drivers = List<IDriver*> { new SqliteDriver(), new MemoryDriver() }
-    var db = try sql.open(read drivers, read args[0])      // "sqlite:app.db" or "memory:"
+    var db = try Sql.open(read drivers, read args[0])      // "sqlite:app.db" or "memory:"
 
     _ = try db.execute("create table jobs (title text, salary integer)")
     _ = try db.execute("insert into jobs values (?, ?)", read DbValue[2] { DbValue.Text("backend"), DbValue.Integer(90000) })
@@ -56,7 +49,7 @@ SQLite through its library of C and tables kept in memory; they are examples of 
 
 | Signature | What it does |
 |---|---|
-| `Result<IConnection*, DbError> sql.open(read List<IDriver*> drivers, read string address)` | Opens the address with the first driver whose `scheme()` stands before its first `:` (`sqlite` for `sqlite:app.db`); `NoDriver` when none does |
+| `Result<IConnection*, DbError> Sql.open(read List<IDriver*> drivers, read string address)` | Opens the address with the first driver whose `scheme()` stands before its first `:` (`sqlite` for `sqlite:app.db`); `NoDriver` when none does |
 
 ## `IConnection`
 
@@ -93,8 +86,6 @@ It is `IClonable`, and `IFormattable`: `print` writes `null`, the number, the te
 bytes. A `match` reads what it carries:
 
 ```sg
-use sql
-
 long salary(read DbValue value) {
     match value {
         Integer(amount) => return amount
@@ -139,8 +130,6 @@ A driver is three types, one for each interface. This one keeps a list of texts:
 `query` gives them back, one to a row. Its rows are a copy, so they own what they need.
 
 ```sg
-use sql
-
 struct NotesDriver : IDriver {
     public read string scheme(read this) {
         return "notes"
@@ -194,7 +183,7 @@ struct NoteRows : IRows {
 
 Result<void, DbError> main() {
     var drivers = List<IDriver*> { new NotesDriver {} }
-    var db = try sql.open(read drivers, "notes:mine")
+    var db = try Sql.open(read drivers, "notes:mine")
     _ = try db.execute("add", read DbValue[1] { DbValue.Text("buy tea") })
     _ = try db.execute("add", read DbValue[1] { DbValue.Integer(42) })
     var rows = try db.query("all")
@@ -205,7 +194,7 @@ Result<void, DbError> main() {
         Ok(_) => print("added")
         Error(e) => print(e)
     }
-    match sql.open(read drivers, "postgres://localhost/notes") {
+    match Sql.open(read drivers, "postgres://localhost/notes") {
         Ok(_) => print("opened")
         Error(e) => print(e)
     }

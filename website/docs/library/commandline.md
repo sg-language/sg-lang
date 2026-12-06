@@ -1,16 +1,15 @@
 ---
 title: The command line
-description: CommandLine and Arguments, the flags, options and words a program takes, read the GNU way.
-sidebar_position: 20
+description: CommandLine and CommandLineArguments, the flags, options and words a program takes, read the GNU way.
+sidebar_position: 22
 ---
 
 # The command line
 
 `void main(List<string> args)` gets the words written after the program's name. `CommandLine` reads them
 the way most tools on Linux and macOS do: a program declares the flags, the options with a value and the
-words it takes, and gets them back by name, with `--help` written for it. It is written in SG in the official
-package `commandline`: a program takes it with `require commandline sg-lang.org/commandline 0.1.0` in its
-`sg.project` and `use commandline` (see [Official packages](./index.md)).
+words it takes, and gets them back by name, with `--help` written for it. It is written in SG
+and comes with the compiler: a program names its types with no `use` line.
 
 | Signature | What it does |
 |---|---|
@@ -20,8 +19,8 @@ package `commandline`: a program takes it with `require commandline sg-lang.org/
 | `void cl.positional(read string name, read string help)` | A word that must be given, the next one in order |
 | `void cl.rest(read string name, read string help)` | The words left after the declared ones, none or more; once, last |
 | `void cl.version(read string version)` | Adds `--version`, which prints the program's name and `version` |
-| `Arguments cl.parseOrExit(read string[] args)` | The arguments, or the program ends: the help or the version printed with the code 0, an error to the standard error with 2 |
-| `Result<Arguments, CommandLineError> cl.parse(read string[] args)` | The arguments, or why they could not be read; the help and the version are errors too |
+| `CommandLineArguments cl.parseOrExit(read string[] args)` | The arguments, or the program ends: the help or the version printed with the code 0, an error to the standard error with 2 |
+| `Result<CommandLineArguments, CommandLineError> cl.parse(read string[] args)` | The arguments, or why they could not be read; the help and the version are errors too |
 | `string cl.help()` | The text `--help` prints |
 | `bool a.flag(read string name)` | Whether the flag was given |
 | `read string? a.option(read string name)` | The value the option was given last, `null` when it was not |
@@ -33,8 +32,6 @@ Names are lower-case letters, digits and `-`; a short letter is an ASCII letter 
 help's own. The values are text: a program that wants a number reads it with `int.parse`.
 
 ```sg
-use commandline
-
 void main() {
     var cl = CommandLine("gifcrop", "Crops GIF images.")
     cl.flag("verbose", 'v', "Print each step")
@@ -108,8 +105,6 @@ A program that wants to do something else uses `parse`, which gives a `CommandLi
 `MissingArgument(name)` or `TooManyArguments(word)`. `{cause}` writes the same line `parseOrExit` writes.
 
 ```sg
-use commandline
-
 void main() {
     var cl = CommandLine("copy", "")
     cl.positional("from", "What to copy")

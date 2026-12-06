@@ -404,8 +404,8 @@ require zlib example.com/bo/zlib 1.2.0 unsafe
 `sg add` and `sg update` show which packages use `unsafe` and which libraries of C they link, and an update
 to a version that starts to use `unsafe` stops until you allow it.
 
-`sg` tells no one what you fetch or build: it sends no count and no telemetry, for the official packages
-too.
+`sg` tells no one what you fetch or build: it sends no count and no telemetry. The library that comes with the
+compiler (`Json`, `Regex`, `HttpConnection` and the rest) is fetched from nowhere.
 
 ## Type aliases: `alias`
 

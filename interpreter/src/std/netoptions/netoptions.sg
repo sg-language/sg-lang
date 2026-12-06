@@ -1,8 +1,8 @@
 // What a datagram socket of `std` does not set itself: sending to every host of a network
 // (broadcast), the time to live of what it sends, the sizes of the system's buffers, a port that
 // several programs share, and multicast. Each is one call of the system on the socket's handle
-// (`socket.handle()`), so this package declares the system's functions of sockets and calls them
-// inside `unsafe`; a program that takes it ends its `require` line in `unsafe`. The numbers the
+// (`socket.handle()`), so this module declares the system's functions of sockets and calls them
+// inside `unsafe`, the one module of the library that writes it (choices 2323 and 2964). The numbers the
 // systems give the options differ, and are set apart here by `OperatingSystem`.
 
 // A socket is a `long` here, as `handle()` gives it: a descriptor (`int`) on Linux and macOS, which

@@ -1,6 +1,6 @@
 # The library against Rust and Zig
 
-Each module of `std`, and each file of an official package, measured against the crates Rust's people use for
+Each module of `std`, and each file of a module of the library that comes with the compiler beside it, measured against the crates Rust's people use for
 the job and against Zig's own library, as the trials are (1553, 1629-1637): the time, the best of five runs after one to warm up; the most
 memory held; the size of the program stripped; and its lines. SG is built with `--release` and once more with
 its arithmetic checked, Zig with `ReleaseFast` and `ReleaseSafe`. The machine, the compilers and the flags
@@ -13,7 +13,8 @@ Not measured yet: `atomic`, `files`, `netoptions`, `process`, `regex`, `signals`
 
 JSON, regular expressions, compression, zip and HTTP were modules of `std` when they were measured; since the
 two-hundred-and-first slice (28 November 2026, choice 2266) they are the official packages `json`, `regex`,
-`compression` (with zip) and `http`, and the parts below keep their names of then. The move was measured
+`compression` (with zip) and `http`, and since 6 December 2026 (choice 2964) the modules of the library of those
+names, which come with the compiler again; the parts below keep their names of then. The move of slice 201 was measured
 against the build before it, the same trial programs compiled by both, best of five on macOS (choice 2275):
 
 | Trial | 1 MB | 10 MB | 100 MB |
@@ -233,7 +234,7 @@ Korean, Japanese, Arabic, Devanagari, emoji and ASCII; 43% of the characters pas
 the general category of each character; `nfc` writes each line of the text in NFD (made by Python's
 `unicodedata`, 121 MB) in NFC, and `nfd` each line of the text in NFD, each into a file that must be what
 Python makes; `check` asks of each line whether it is in NFC. Apple M3 Max, 28 November 2026, with the normal forms
-in the official package `unicode` (slice 202)<!-- site: leave out -->; the columns of SG measured again the same night with small functions written `static inline` (slice 203)<!-- site: end -->:
+in `Unicode` of the library<!-- site: leave out --> (the official package `unicode` then, slice 202); the columns of SG measured again the same night with small functions written `static inline` (slice 203)<!-- site: end -->:
 
 | Case | SG | SG, checked | Rust | Rust, `unicode-normalization` | Zig | Zig, safe |
 |---|---|---|---|---|---|---|

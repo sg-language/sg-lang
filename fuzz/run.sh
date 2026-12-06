@@ -47,7 +47,7 @@ elif [ -z "$(ls -A "$corpus")" ] && [ "$TARGET" = project ]; then
   while IFS= read -r -d "" file; do i=$((i + 1)); cp "$file" "$corpus/seed-$i"; done \
     < <(find ~/work -name sg.project -print0)
   sum=sha256-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
-  printf "// Written by \`sg\`.\nsg-lang.org/json 0.1.0 %s\nexample.com/a/b 2.10.3 %s unsafe c=z,m\n" $sum $sum > "$corpus/lock-1"
+  printf "// Written by \`sg\`.\nexample.com/json 0.1.0 %s\nexample.com/a/b 2.10.3 %s unsafe c=z,m\n" $sum $sum > "$corpus/lock-1"
 elif [ -z "$(ls -A "$corpus")" ] && [ "$TARGET" = fmt ]; then
   i=0
   for file in ~/work/interpreter/tests/fmt/*.sg; do

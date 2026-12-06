@@ -1,23 +1,16 @@
 ---
 title: Socket options
 description: UdpOptions and Multicast, broadcast, the time to live, the buffers, a shared port and multicast of a datagram socket.
-sidebar_position: 22
+sidebar_position: 24
 ---
 
 # Socket options
 
-A `UdpSocket` sends and receives datagrams as it is made. What it does not set itself is in the official package
-`netoptions`: sending to every host of a network, how far what it sends may go, how much the system keeps for it, a
+A `UdpSocket` sends and receives datagrams as it is made. What it does not set itself is in `UdpOptions` and
+`Multicast`: sending to every host of a network, how far what it sends may go, how much the system keeps for it, a
 port that several programs share, and multicast. Each is one call of the system on the socket's handle
-(`socket.handle()`), which the package makes inside `unsafe`, so a program allows it at the end of the `require`
-line:
-
-```text
-// sg.project
-require netoptions sg-lang.org/netoptions 0.1.0 unsafe
-```
-
-and writes `use netoptions` in the file that names its types (see [Official packages](./index.md)).
+(`socket.handle()`), which the library makes inside `unsafe` of its own: the program writes none and allows
+none. The two types come with the compiler, and a program names them with no `use` line.
 
 ## `UdpOptions`
 
@@ -31,8 +24,6 @@ and writes `use netoptions` in the file that names its types (see [Official pack
 | `Result<UdpSocket, IoError> UdpOptions.bindShared(read string address)` | A socket at `host:port`, as `UdpSocket.bind` takes it, that other sockets made by `bindShared` may share, of this program or of others |
 
 ```sg
-use netoptions
-
 Result<void, IoError> main() {
     var socket = try UdpSocket.bind("127.0.0.1:0")
     try UdpOptions.setTimeToLive(read socket, 16)
@@ -55,8 +46,6 @@ A port is shared only by the sockets `bindShared` made: `UdpSocket.bind` shares 
 they hold, and they are refused one it holds (`AddressInUse`, and `PermissionDenied` on Windows).
 
 ```sg
-use netoptions
-
 Result<void, IoError> main() {
     var first = try UdpOptions.bindShared("127.0.0.1:0")
     var port = first.port()
@@ -91,8 +80,6 @@ A group is an address that one datagram sent to reaches on every host that joine
 Several programs listen for mDNS on port 5353 at once, each with a shared port that joined the group:
 
 ```sg nocheck
-use netoptions
-
 Result<void, IoError> main() {
     var socket = try UdpOptions.bindShared(":5353")
     var group = try SocketAddress.parse("224.0.0.251:5353")
@@ -119,7 +106,7 @@ Result<void, IoError> main() {
 
 ## The handle
 
-A socket's handle reaches the system for whatever this package does not set. `socket.handle()` gives the socket of
+A socket's handle reaches the system for whatever the library does not set. `socket.handle()` gives the socket of
 the system as a `long` (a descriptor on Linux and macOS, a `SOCKET` on Windows); the `UdpSocket` still owns it and
 closes it. `unsafe UdpSocket.fromHandle(handle)` takes a datagram socket that a function of C made as the program's
 own, and gives `InvalidInput` for a handle that is not one, which it leaves open.

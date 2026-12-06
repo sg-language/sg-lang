@@ -742,6 +742,17 @@ owner of a `shared` value is `share x`, `x.clone()` on one being an error that s
 otherwise (and `File.createTempPath` gives the path that `createTemp` gave). The old names are errors whose hint is the
 new one. The job control and the pseudo terminals got a page of their own on the site.
 
+On 6 December the nine official packages came with the compiler (choices 2964-2968): `json`, `regex`,
+`compression`, `http`, `encoding`, `commandline`, `unicode`, `netoptions` and `sql` are modules of the library, in
+`src/std/<name>/` with their tests in `tests/std/<name>/`, and the folder `packages/` is gone. A program writes
+no `require` line and no `use` line for them: their types are seen from every file as `File` is, after the
+program's own and those of the modules it names, and `std.Json` reaches the library's past a `Json` of the
+program. A module is read only for a program that names one of its types, and keeps no privilege of `std`.
+`Match`, `Captures` and `Arguments` are `RegexMatch`, `RegexCaptures` and `CommandLineArguments`, the way into
+`sql` is `Sql.open`, and a project that still takes one as a package is told to take the line away. Compiled
+code looked for a type in `std` before the modules a file names with `use`, and a program with a `Duration` in
+a module of its own was refused by the C compiler; it looks as the checker does.
+
 ## Next
 
 Before the preview comes what it needs ([What the preview needs](../../design/decisions/2026-11-30.md#preview-needs),

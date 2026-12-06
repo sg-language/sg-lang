@@ -1,6 +1,6 @@
 // The normal forms of a text (UAX #15, choices 1599, 1611-1613): `Unicode.normalize(text, form)` and
-// `Unicode.isNormalized(text, form)`. Written in SG, the official package `sg-lang.org/unicode`
-// (choices 2287-2290); the tables are in tables.sg, made by interpreter/tools/unicode_tables.py.
+// `Unicode.isNormalized(text, form)`. Written in SG, the module `unicode` of the library
+// (choices 2287-2290 and 2964); the tables are in tables.sg, made by interpreter/tools/unicode_tables.py.
 //
 // Each code point has a record of normalization, found in three steps: its canonical combining
 // class, the bits of the quick checks, and where its full decompositions (canonical and
