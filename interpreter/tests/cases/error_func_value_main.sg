@@ -1,0 +1,8 @@
+// `main` is not a function value (choice 2981).
+void later(Func<void> f) {
+    f()
+}
+
+void main() {
+    later(main)
+}

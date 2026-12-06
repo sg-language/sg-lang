@@ -14776,7 +14776,15 @@ impl<'a> Emitter<'a> {
                 // A call through a function value kept in a variable.
                 Callee::Value => {
                     let local = self.local(name);
-                    let (callee, ty) = (if local.ty.is_borrow() { format!("(*{})", local.cname) } else { local.cname.clone() }, local.ty.strip_borrow().clone());
+                    let place = if local.ty.is_borrow() { format!("(*{})", local.cname) } else { local.cname.clone() };
+                    let (callee, ty) = match local.ty.strip_borrow() {
+                        // A `Func<...>?` the checker knows to hold a function here, after `if f is
+                        // not null` (choice 2980): the function of the pair; a `read Func<...>?`
+                        // points at the function itself.
+                        Ty::Nullable(inner) if lent_option(&local.ty).is_some() => (place, (**inner).clone()),
+                        Ty::Nullable(inner) => (format!("{place}.value"), (**inner).clone()),
+                        ty => (place, ty.clone()),
+                    };
                     let Ty::Func(params, _) = ty else { return Err(not_yet(expr.span, "this call")) };
                     self.sigs.insert(callee.clone(), params);
                     self.call(callee, None, args, false, &expr.ty)

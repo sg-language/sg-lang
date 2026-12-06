@@ -163,7 +163,8 @@ running clean
 ```
 
 A `Func<read string, void>?` is a function or `null`, tested as any `T?` is; below the test, `done` is the
-function.
+function. A local variable or a parameter is called by its own name below `if f is not null` too; a field is
+not narrowed, so it is copied to a local first.
 
 ### Checks that can fail
 
@@ -361,6 +362,38 @@ error: `abs` is a function of C, and a `Func` holds the address of a function of
 ```
 
 A function of C is held by a [`CFunc`](cfunc.md), and called through it inside `unsafe`.
+
+### A method
+
+```sg error
+struct Counter {
+    int n
+
+    int plus(read this, int by) {
+        return this.n + by
+    }
+}
+
+int apply(Func<read Counter, int, int> f) {
+    var counter = Counter { n = 1 }
+    return f(read counter, 2)
+}
+
+void main() {
+    print(apply(Counter.plus))
+}
+```
+
+```text
+error: `Counter.plus` is a method, and a method is not a function value
+  --> example.sg:15:17
+ 15 |     print(apply(Counter.plus))
+    |                 ^^^^^^^^^^^^
+  hint: a function at the top level that calls it is one: `int counterPlus(read Counter counter, int by) { return counter.plus(by) }`
+```
+
+`counter.plus`, the method bound to a value, is refused the same way; so are `print` and `main`, each with a
+message of its own.
 
 ### An async function
 

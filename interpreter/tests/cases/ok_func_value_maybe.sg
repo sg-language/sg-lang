@@ -1,0 +1,47 @@
+// A `Func<...>?` known to hold a function, after `is not null`, is called by its name, in a
+// variable and in a parameter lent with `read` or `ref` (choice 2980).
+int twice(int x) {
+    return x * 2
+}
+
+void shout(read string text) {
+    print($"{text}!")
+}
+
+int lent(read Func<int, int>? maybe) {
+    if maybe is not null {
+        return maybe(10)
+    }
+    return -1
+}
+
+void changed(ref Func<int, int>? maybe) {
+    if maybe is not null {
+        print(maybe(20))
+    }
+    maybe = null
+}
+
+void main() {
+    Func<int, int>? maybe = twice
+    if maybe is not null {
+        print(maybe(3))
+    }
+    Func<int, int>? none = null
+    if none is not null {
+        print(none(4))
+    }
+    print(lent(read maybe))
+    print(lent(read none))
+    changed(ref maybe)
+    print(maybe is null)
+    changed(ref maybe)
+
+    Func<read string, void>? say = shout
+    var names = List<string> { "a", "b" }
+    if say is not null {
+        for name in read names {
+            say(read name)
+        }
+    }
+}

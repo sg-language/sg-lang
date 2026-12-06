@@ -1,0 +1,16 @@
+// The hint is written with the parameters of the generic function, and with the types of the
+// `Func` expected where it is named (choice 2982).
+T larger<T>(T a, T b) where T : IComparable {
+    if a > b {
+        return a
+    }
+    return b
+}
+
+string pick(Func<string, string, string> choose) {
+    return choose("pear", "apple")
+}
+
+void main() {
+    print(pick(larger))
+}
