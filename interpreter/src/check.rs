@@ -1760,6 +1760,15 @@ fn type_param(name: &str) -> Option<Ty> {
     }
 }
 
+/// The type the default value of a parameter that holds `held` is written as: `held` itself, but
+/// for a slice, whose `{}` is an empty list of its items, lent to the call (choice 2957).
+fn default_holds(held: &Ty) -> std::borrow::Cow<'_, Ty> {
+    match held {
+        Ty::Slice(item) => std::borrow::Cow::Owned(Ty::List(item.clone())),
+        _ => std::borrow::Cow::Borrowed(held),
+    }
+}
+
 fn func_sig_of(func: &Func, names: &Names, owner: Option<&str>) -> Res<FuncSig> {
     let mut params = Vec::new();
     for param in &func.params {
@@ -1774,7 +1783,7 @@ fn func_sig_of(func: &Func, names: &Names, owner: Option<&str>) -> Res<FuncSig> 
                 }
                 ExprKind::Collection { ty: made, .. } => {
                     let made = resolve_type(made, names, false)?;
-                    if made != *held {
+                    if made != *default_holds(held) {
                         return Err(Diag::error(written.span, format!("expected `{held}`, found `{made}`")));
                     }
                 }
@@ -3621,7 +3630,7 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
             for (param, ty) in method.params.iter().zip(&declared.sig.params) {
                 if let Some(FieldDefault::Expr(written)) = &param.default {
                     let mut checker = Checker::new(&sets, &const_table, &structs, &enums, &sigs, Scope::default(), decl.name.clone(), names.module(decl.name_span));
-                    checker.typed(&mut written.clone(), ty.strip_borrow())?;
+                    checker.typed(&mut written.clone(), &default_holds(ty.strip_borrow()))?;
                 }
             }
         }
@@ -3722,7 +3731,7 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
             // A default written as it is, `Options {}` above all, is checked once here, where it
             // is written, and not only in the calls that leave the argument out.
             if let Some(FieldDefault::Expr(written)) = &param.default {
-                checker.typed(&mut written.clone(), ty.strip_borrow())?;
+                checker.typed(&mut written.clone(), &default_holds(ty.strip_borrow()))?;
             }
             if let Some(what) = std_stream(&param.name) {
                 return Err(Diag::error(param.span, format!("`{}` is {what} of the program, so a parameter cannot have its name", param.name)));

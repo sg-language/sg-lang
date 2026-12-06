@@ -1,0 +1,27 @@
+1
+5
+2
+1 column, note
+first
+null
+-7
+2.5
+çay
+3 bytes
+2
+3
+the last one is the whole number 3
+no driver for postgres://host/db
+no driver for notes
+no driver for note
+no driver for not:es
+no driver for 
+no driver for :
+cannot connect: note is closed
+notes knows only `notes`, not `select`
+a constraint: a note may not fail
+not found
+no driver for 
+2 bytes and 1 byte
+1
+no driver for notes:mine

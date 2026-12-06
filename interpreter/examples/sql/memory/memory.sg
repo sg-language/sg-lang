@@ -1,0 +1,215 @@
+// A driver that keeps its tables in memory and knows four statements: `create table`, `insert into`,
+// `select` and `delete`, the last two with `where column = value`. It stands where a database is not
+// wanted: in a test, or in a program run once. A table keeps the values it is given as they are, whatever
+// type its column was declared with; `not null` after a column is the one rule it holds a value to.
+use sql
+
+public struct MemoryDriver : IDriver {
+    public MemoryDriver create() {
+        return MemoryDriver {}
+    }
+
+    public read string scheme(read this) {
+        return "memory"
+    }
+
+    // `memory:` and nothing after it: every connection has tables of its own.
+    public Result<IConnection*, DbError> open(read this, read string address) {
+        if address != "memory:" {
+            return Error(DbError.CannotConnect($"{address}: a database in memory has no name".toString()))
+        }
+        return Ok(new MemoryConnection { tables = List<Table>() })
+    }
+}
+
+struct Column {
+    string name
+    bool required
+}
+
+struct Table {
+    string name
+    List<Column> columns
+    List<List<DbValue>> rows
+
+    Result<nint, DbError> column(read this, read string name) {
+        for i in 0..this.columns.length() {
+            if this.columns[i].name == name {
+                return Ok(i)
+            }
+        }
+        return Error(DbError.Statement($"no such column: {name}".toString()))
+    }
+}
+
+struct MemoryConnection : IConnection {
+    List<Table> tables
+
+    public Result<long, DbError> execute(ref this, read string text, read DbValue[] args = {}) {
+        match try parse(text, args) {
+            Create(name, columns) => {
+                if this.find(read name) is not null {
+                    return Error(DbError.Statement($"table {name} already exists".toString()))
+                }
+                this.tables.add(Table { name = name, columns = columns, rows = List<List<DbValue>>() })
+                return Ok(0)
+            }
+            Insert(name, values) => {
+                var table = try this.table(read name)
+                var columns = read this.tables[table].columns
+                if values.length() != columns.length() {
+                    return Error(DbError.Statement(
+                        $"table {name} has {columns.length()} columns but {values.length()} values were supplied".toString()))
+                }
+                for i in 0..values.length() {
+                    if columns[i].required && values[i] is Null {
+                        return Error(DbError.Constraint($"NOT NULL constraint failed: {name}.{columns[i].name}".toString()))
+                    }
+                }
+                this.tables[table].rows.add(values)
+                return Ok(1)
+            }
+            Delete(name, filter) => {
+                var table = try this.table(read name)
+                var kept = List<List<DbValue>>()
+                var chosen = try chosen(read this.tables[table], read filter)
+                var rows = this.tables[table].rows.replace(List<List<DbValue>>())
+                nint next = 0
+                nint at = 0
+                for row in rows {
+                    if next < chosen.length() && chosen[next] == at {
+                        next += 1
+                    } else {
+                        kept.add(row)
+                    }
+                    at += 1
+                }
+                this.tables[table].rows = kept
+                return Ok((long)chosen.length())
+            }
+            Select(_, _, _) => return Error(DbError.Statement("a select gives rows: run it with query"))
+        }
+    }
+
+    // The rows are copied when the query runs: what the table becomes after it does not reach them.
+    public Result<IRows*, DbError> query(ref this, read string text, read DbValue[] args = {}) {
+        match try parse(text, args) {
+            Select(name, wanted, filter) => {
+                var at = try this.table(read name)
+                var table = read this.tables[at]
+                var places = List<nint>()
+                var names = List<string>()
+                if wanted.length() == 0 {
+                    for i in 0..table.columns.length() {
+                        places.add(i)
+                        names.add(table.columns[i].name.clone())
+                    }
+                }
+                for column in wanted {
+                    places.add(try table.column(read column))
+                    names.add(column)
+                }
+                var rows = List<List<DbValue>>()
+                for i in try chosen(table, read filter) {
+                    var row = List<DbValue>()
+                    for place in read places {
+                        row.add(table.rows[i][place].clone())
+                    }
+                    rows.add(row)
+                }
+                return Ok(new MemoryRows { names = names, rows = rows, at = -1 })
+            }
+            _ => return Error(DbError.Statement("only a select gives rows: run this with execute"))
+        }
+    }
+
+    nint? find(read this, read string name) {
+        for i in 0..this.tables.length() {
+            if this.tables[i].name == name {
+                return i
+            }
+        }
+        return null
+    }
+
+    Result<nint, DbError> table(read this, read string name) {
+        return Ok(this.find(name) ?? return Error(DbError.Statement($"no such table: {name}".toString())))
+    }
+}
+
+// The places of the rows of `table` that `filter` lets through, in their order.
+Result<List<nint>, DbError> chosen(read Table table, read Filter? filter) {
+    var places = List<nint>()
+    match filter {
+        null => {
+            for i in 0..table.rows.length() {
+                places.add(i)
+            }
+        }
+        var given => {
+            var column = try table.column(read given.column)
+            for i in 0..table.rows.length() {
+                if equal(table.rows[i][column], read given.value) {
+                    places.add(i)
+                }
+            }
+        }
+    }
+    return Ok(places)
+}
+
+// `=` as SQL means it: a null equals nothing, itself neither, and a whole number equals the same number
+// written with a point.
+bool equal(read DbValue a, read DbValue b) {
+    match a {
+        Null => return false
+        Integer(x) => match b {
+            Integer(y) => return x == y
+            Real(y) => return (double)x == y
+            _ => return false
+        }
+        Real(x) => match b {
+            Integer(y) => return x == (double)y
+            Real(y) => return x == y
+            _ => return false
+        }
+        Text(x) => match b {
+            Text(y) => return x == y
+            _ => return false
+        }
+        Bytes(x) => match b {
+            Bytes(y) => return x == y
+            _ => return false
+        }
+    }
+}
+
+struct MemoryRows : IRows {
+    List<string> names
+    List<List<DbValue>> rows
+    nint at
+
+    public Result<bool, DbError> next(ref this) {
+        if this.at + 1 >= this.rows.length() {
+            this.at = this.rows.length()
+            return Ok(false)
+        }
+        this.at += 1
+        return Ok(true)
+    }
+
+    public nint columns(read this) {
+        return this.names.length()
+    }
+
+    public read string name(read this, nint column) {
+        return read this.names[column]
+    }
+
+    public read DbValue value(read this, nint column) {
+        if this.at < 0 || this.at >= this.rows.length() {
+            panic("no row to read a value of: next() gives true while there is one")
+        }
+        return read this.rows[this.at][column]
+    }
+}

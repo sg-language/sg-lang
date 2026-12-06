@@ -107,6 +107,8 @@ CString	library type	Types of the library	a type of the library, in Memory and C
 DateError	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#dateerror
 DateTime	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#datetime
 DateTimeOffset	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#datetimeoffset
+DbError	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/packages/sql#dberror
+DbValue	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/packages/sql#dbvalue
 DecodeError	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/packages/encoding#decodeerror
 Directory	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#directory
 Duration	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#duration
@@ -118,8 +120,11 @@ Hex	library type	Types of the library	a type of the library, in Hex, Base64 and 
 HttpConnection	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/packages/http#httpconnection
 HttpOptions	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/packages/http#httpoptions
 HttpRequest	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/packages/http#httprequest
+IConnection	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/packages/sql#iconnection
+IDriver	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/packages/sql#idriver-and-writing-a-driver
 Instant	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#instant
 IoError	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#ioerror
+IRows	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/packages/sql#irows
 List	library type	Types of the library	a list of items that grows, kept in one block of memory	list	https://sg-lang.org/reference/list
 Memory	library type	Types of the library	a type of the library, in Memory and C		https://sg-lang.org/library/memory#memory
 Multicast	library type	Types of the library	a type of the library, in Socket options		https://sg-lang.org/library/packages/netoptions#multicast
@@ -146,6 +151,7 @@ UnixStream	library type	Types of the library	a type of the library, in The netwo
 Collections	module	Modules of the library	arrays, slices, List, HashMap and HashSet, with all their methods		https://sg-lang.org/library/collections
 Compression	module	Modules of the library	deflate, Zlib and Gzip, both ways, at once or as a stream; zlib's bytes at every level, and a limit on what is opened		https://sg-lang.org/library/packages/compression
 CRC-32 and Adler-32	module	Modules of the library	crc32, the checksum of gzip, PNG and ZIP, and Adler32, the checksum of zlib, at once or piece by piece		https://sg-lang.org/library/checksum
+Databases	module	Modules of the library	DbValue, DbError and the three interfaces of a database, IDriver, IConnection and IRows; code written against them runs on every driver, chosen by an address		https://sg-lang.org/library/packages/sql
 Files and folders	module	Modules of the library	file, StreamReader and StreamWriter, the standard streams, Directory and watching a folder, Path, FileInfo and IoError		https://sg-lang.org/library/files
 Hex, Base64 and percent	module	Modules of the library	hex, Base64 and the percent-encoding of URLs, bytes written as text and read back, strictly		https://sg-lang.org/library/packages/encoding
 HTTP	module	Modules of the library	HttpConnection, the server's side of HTTP/1.1, a request pulled and answered at a time, read where it lies, with the limits a server on the internet needs on from the start		https://sg-lang.org/library/packages/http

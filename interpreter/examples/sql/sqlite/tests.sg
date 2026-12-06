@@ -1,0 +1,138 @@
+// What only SQLite does: the tests of what both drivers do are beside `main.sg`.
+use sql
+
+Result<IConnection*, DbError> inMemory() {
+    return SqliteDriver().open("sqlite::memory:")
+}
+
+// The values of the one column of the rows of a query.
+Result<List<DbValue>, DbError> column(ref IConnection db, read string text) {
+    var found = List<DbValue>()
+    var rows = try db.query(text)
+    while try rows.next() {
+        found.add(rows.value(0).clone())
+    }
+    return Ok(found)
+}
+
+// What a first connection leaves in the file at `address`.
+Result<void, DbError> writeKept(read string address) {
+    var db = try SqliteDriver().open(address)
+    _ = try db.execute("create table t (word text)")
+    assert(try db.execute("insert into t values ('kept')") == 1)
+    return Ok()
+}
+
+test "a file keeps what a connection wrote" {
+    var folder = try Directory.createTemp()
+    var address = $"sqlite:{Path.join(read folder, "kept.db")}".toString()
+    try writeKept(read address)
+    var db = try SqliteDriver().open(read address)
+    var found = try column(ref db, "select word from t")
+    assert(found.length() == 1 && found[0] is Text(word) && word == "kept")
+    try Directory.deleteAll(read folder)
+}
+
+test "a path SQLite cannot open is an error of the connection" {
+    var driver = SqliteDriver()
+    assert(driver.open("sqlite:/no/such/folder/of/this/test/a.db") is Error(CannotConnect(_)))
+    assert(driver.open("sqlite:a\u{0}b.db") is Error(CannotConnect(_)))
+    assert(driver.open("sqlite:") is Error(CannotConnect(_)))
+}
+
+test "SQL the driver in memory does not know" {
+    var db = try inMemory()
+    _ = try db.execute("create table t (id integer primary key, word text unique, n integer)")
+    assert(try db.execute("insert into t (word, n) values ('a', 1), ('b', 2), ('c', 3)") == 3)
+    assert(try db.execute("update t set n = n * 10 where n >= 2") == 2)
+    var sums = try column(ref db, "select sum(n) from t")
+    assert(sums[0] is Integer(sum) && sum == 51)
+    var words = try column(ref db, "select word from t order by n desc")
+    assert(words.length() == 3 && words[0] is Text(word) && word == "c")
+    // A statement that gives rows is run with query, whatever its first word is.
+    var made = try db.query("insert into t (word, n) values ('d', 4) returning id")
+    assert(try made.next())
+    assert(made.value(0) is Integer(id) && id == 4)
+}
+
+test "a value takes the type of its column, as SQLite has it" {
+    var db = try inMemory()
+    _ = try db.execute("create table t (n integer, word text)")
+    _ = try db.execute("insert into t values (?, ?)", read List<DbValue> { DbValue.Text("12"), DbValue.Integer(7) })
+    var rows = try db.query("select n, word from t")
+    assert(try rows.next())
+    assert(rows.value(0) is Integer(n) && n == 12)
+    assert(rows.value(1) is Text(word) && word == "7")
+}
+
+test "a row that breaks a rule of the table is a Constraint" {
+    var db = try inMemory()
+    _ = try db.execute("create table t (word text unique, n integer check (n > 0))")
+    _ = try db.execute("insert into t values ('a', 1)")
+    assert(db.execute("insert into t values ('a', 2)") is Error(Constraint(message)) && message == "UNIQUE constraint failed: t.word")
+    assert(db.execute("insert into t values ('b', 0)") is Error(Constraint(message)) && message.startsWith("CHECK constraint failed"))
+    assert((try column(ref db, "select n from t")).length() == 1)
+}
+
+test "a text that is not UTF-8 is an error, not a text" {
+    var db = try inMemory()
+    _ = try db.execute("create table t (word)")
+    _ = try db.execute("insert into t values ('fine')")
+    _ = try db.execute("insert into t values (cast(x'ff00' as text))")
+    _ = try db.execute("insert into t values ('never read')")
+    var rows = try db.query("select word from t")
+    assert(try rows.next())
+    assert(rows.next() is Error(Statement(message)) && message == "the column word holds a text that is not UTF-8")
+    // The rows end at the error.
+    assert(!(try rows.next()))
+    // The same bytes are read as bytes.
+    var bytes = try column(ref db, "select cast(word as blob) from t where word = cast(x'ff00' as text)")
+    assert(bytes.length() == 1 && bytes[0] is Bytes(data) && data.length() == 2 && data[0] == 0xFF && data[1] == 0)
+}
+
+// The rows of a query that fails while it is read, their connection ended before the first.
+Result<IRows*, DbError> failing() {
+    var db = try inMemory()
+    _ = try db.execute("create table t (n integer)")
+    _ = try db.execute("insert into t values (1)")
+    _ = try db.execute("insert into t values (?)", read List<DbValue> { DbValue.Integer(long.MinValue) })
+    return db.query("select abs(n) from t")
+}
+
+test "rows whose connection ended still say what SQLite met" {
+    var rows = try failing()
+    assert(try rows.next())
+    assert(rows.next() is Error(Statement(message)) && message == "integer overflow")
+}
+
+test "what follows the statement is read: a comment is nothing, a statement is an error" {
+    var db = try inMemory()
+    _ = try db.execute("create table t (n); ")
+    _ = try db.execute("insert into t values (1) -- the first")
+    _ = try db.execute("insert into t values (2); /* the second */  ")
+    assert(db.execute("insert into t values (3); drop table t") is Error(Statement(message)) && message == "more than one statement in the text")
+    assert(db.execute("insert into t values (3); not sql at all") is Error(Statement(_)))
+    assert(db.execute("-- nothing to run") is Error(Statement(message)) && message == "no statement in the text")
+    assert((try column(ref db, "select n from t")).length() == 2)
+}
+
+test "the schema of SQLite cannot be written from SQL" {
+    var db = try inMemory()
+    _ = try db.execute("create table t (n)")
+    _ = try db.execute("pragma writable_schema = on")
+    assert(db.execute("update sqlite_schema set sql = 'x' where name = 't'") is Error(_))
+}
+
+test "bytes of four megabytes" {
+    var db = try inMemory()
+    _ = try db.execute("create table t (data blob)")
+    var data = List<byte>.withCapacity(4 << 20)
+    for i in 0..(4 << 20) {
+        data.add((byte)(i * 31 >> 3 & 0xFF))
+    }
+    _ = try db.execute("insert into t values (?)", read List<DbValue> { DbValue.Bytes(data.clone()) })
+    var back = try column(ref db, "select data from t")
+    assert(back[0] is Bytes(found) && found == data)
+    var lengths = try column(ref db, "select length(data) from t")
+    assert(lengths[0] is Integer(n) && n == 4 << 20)
+}

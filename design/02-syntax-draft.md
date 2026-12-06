@@ -1924,10 +1924,11 @@ connect("example.org", 8080)                     // 8080, 3
 
 string toJson(read this, JsonOptions options = JsonOptions {})
 async Result<string, IoError> fetch(read string url, read CancellationToken token = CancellationToken.None)
+Result<long, DbError> execute(ref this, read string text, read DbValue[] args = {})
 ```
 
-A default is what the default value of a field can be, or `CancellationToken.None`; it calls no function, so a call
-runs nothing it does not show. A call leaves arguments out only at its end, and there are no named arguments. A `ref`
+A default is what the default value of a field can be, or `CancellationToken.None`, or, for a slice, `{}`: no
+items. It calls no function, so a call runs nothing it does not show. A call leaves arguments out only at its end, and there are no named arguments. A `ref`
 parameter has none, nor a function of C, nor a method the language calls by itself (`format`, `equals`, `hash`,
 `compare`, `dispose`). A call through a `Func` gives every argument.
 

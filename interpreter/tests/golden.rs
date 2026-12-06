@@ -671,6 +671,7 @@ fn modules() {
     entries.push(root.join("examples/shop"));
     entries.push(root.join("examples/zlib"));
     entries.push(root.join("examples/sqlite"));
+    entries.push(root.join("examples/sql"));
     entries.push(root.join("examples/curl"));
     entries.push(root.join("examples/headers"));
     entries.push(root.join("examples/shutdown"));
@@ -901,6 +902,7 @@ fn compiled() {
     programs.push(root.join("examples/shop"));
     programs.push(root.join("examples/zlib"));
     programs.push(root.join("examples/sqlite"));
+    programs.push(root.join("examples/sql"));
     programs.push(root.join("examples/curl"));
     programs.push(root.join("examples/headers"));
     programs.push(root.join("examples/shutdown"));
@@ -1605,6 +1607,7 @@ fn compiled_tests() {
     folders.push(root.join("examples/shop"));
     folders.push(root.join("examples/zlib"));
     folders.push(root.join("examples/sqlite"));
+    folders.push(root.join("examples/sql"));
     folders.push(root.join("examples/curl"));
     folders.push(root.join("examples/headers"));
     folders.push(root.join("examples/shutdown"));
@@ -3231,7 +3234,7 @@ fn official_packages_are_as_the_compiler_says() {
             let writes_unsafe = text.split(|c: char| !c.is_alphanumeric()).any(|word| word == "unsafe");
             assert_eq!(writes_unsafe, *name == "netoptions", "{} writes `unsafe`: {writes_unsafe}", path.display());
             for line in text.lines() {
-                let Some(rest) = line.strip_prefix("public struct ").or_else(|| line.strip_prefix("public enum ")).or_else(|| line.strip_prefix("public union ")) else { continue };
+                let Some(rest) = line.strip_prefix("public struct ").or_else(|| line.strip_prefix("public enum ")).or_else(|| line.strip_prefix("public union ")).or_else(|| line.strip_prefix("public interface ")) else { continue };
                 public.push(rest.split(|c: char| !c.is_alphanumeric()).next().unwrap().to_string());
             }
         }

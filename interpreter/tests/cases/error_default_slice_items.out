@@ -1,0 +1,6 @@
+error: the default value of a slice is `{}`, a slice of no items
+  a slice looks at items something else owns, and a default value is written where nothing owns any; a call that leaves the argument out gives the function no items
+  --> error_default_slice_items.sg:2:29
+ 2 | long total(read long[] xs = List<long>()) {
+   |                             ^^^^
+  hint: `read long[] xs = {}`

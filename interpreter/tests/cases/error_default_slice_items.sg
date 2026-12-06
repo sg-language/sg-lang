@@ -1,0 +1,8 @@
+// The default value of a slice parameter is `{}` and nothing else: a slice owns no items of its own.
+long total(read long[] xs = List<long>()) {
+    return (long)xs.length()
+}
+
+void main() {
+    print(total())
+}

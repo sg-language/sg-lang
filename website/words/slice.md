@@ -20,6 +20,7 @@ library: ../docs/library/collections.md#slices
 | `text.asBytes()` | the bytes of a text, as a `read byte[]` |
 | `s[i]`, `s.length()`, `s.get(i)`, `for x in s` | as on a list |
 | `read T[]?` | a slice, or `null` |
+| `read T[] xs = {}` | a parameter that a call may leave out: no items |
 
 ## What it means
 

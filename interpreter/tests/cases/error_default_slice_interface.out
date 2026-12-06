@@ -1,0 +1,10 @@
+error: `xs` has no default value, and the `sum` that `ISum` declares gives it one
+  a call that leaves the argument out means one thing, on the type and through the interface
+  --> error_default_slice_interface.sg:7:44
+ 7 |     public long sum(read this, read long[] xs) {
+   |                                            ^^
+  `ISum` declares it here:
+  --> error_default_slice_interface.sg:3:37
+ 3 |     long sum(read this, read long[] xs = {})
+   |                                     ^^
+  hint: `xs = {}`

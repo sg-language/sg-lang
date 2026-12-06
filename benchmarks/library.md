@@ -574,3 +574,26 @@ three are the disk's time. Over memory SG loses to Rust by 1.18 times: reading t
 and the copy itself 13.3 ms in SG and 9.8 ms in Rust, about 2 ns for each round of two calls through a table,
 64 bytes copied and 64 added up. Why is not found yet: keeping the sum in a local variable, the first thing
 looked at, changes nothing ([slower than C](slower-than-c.md)). The reader that wraps another is fastest in SG.
+
+## sql
+
+`trials/std/sql`: the package holds contracts and no driver, so what they cost is measured with one: the
+driver of SQLite of `interpreter/examples/sql` behind `IConnection` and `IRows`, against the module of
+`interpreter/examples/sqlite` called directly, and against the same program in C, which is what SQLite is
+written for. Neither Rust nor Zig is here: each would be measured through a binding of its own to the same
+library of C. A million rows of a text and a whole number put into a database in memory in one transaction,
+and read back with the text of each row copied. The driver opens its connection with SQLite's own lock around
+every call, since a connection may be given to another task; C is measured without the lock and with it.
+Apple M3 Max, 6 December 2026, the best of three runs, `sh trials/std/sql/run.sh`:
+
+| Case | SG, through the contracts | SG, the module called directly | C | C, with the lock |
+|---|---|---|---|---|
+| A million rows put in | 0.324 s | 0.289 s | 0.292 s | 0.308 s |
+| A million rows read back | 0.064 s | 0.093 s | 0.037 s | 0.047 s |
+
+Through the contracts the insert is 1.05 times C with the same lock: `execute` keeps the statement it ran and
+runs it again when the next text is the same, so the statement is prepared once, as in C, and the values are an
+array lent where it stands. The read is 1.4 times: each row is a call through a table for `next` and one for
+each value, the UTF-8 of each text is checked, and the text is copied into the value the row keeps, over the
+text of the row before it. Both are in [slower than C](slower-than-c.md#the-library). The module called
+directly reads slower than the driver because it copies a text byte by byte, which the driver does not.

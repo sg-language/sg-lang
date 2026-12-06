@@ -93,7 +93,8 @@ example.org:8080, 5 tries
 A call leaves arguments out only at its end, so a parameter after one with a default value needs one too;
 there are no named arguments. A default is a value known when the program is compiled, as a const is (a
 number, a text, a const, a struct of them), or `null`, an empty collection (`List<int>()`), a literal that
-gives no field (`Options {}`), or `CancellationToken.None`. It calls no function, so a call never runs what it
+gives no field (`Options {}`), or `CancellationToken.None`. A slice has one default value, `{}`, a slice of no
+items: `long total(read long[] numbers = {})`. A default calls no function, so a call never runs what it
 does not show:
 
 ```sg error
