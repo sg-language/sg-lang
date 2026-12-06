@@ -149,28 +149,28 @@ UdpSocket	library type	Types of the library	a type of the library, in The networ
 UnixListener	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#unixlistener
 UnixStream	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#unixstream
 Collections	module	Modules of the library	arrays, slices, List, HashMap and HashSet, with all their methods		https://sg-lang.org/library/collections
-Compression	module	Modules of the library	deflate, Zlib and Gzip, both ways, at once or as a stream; zlib's bytes at every level, and a limit on what is opened		https://sg-lang.org/library/compression
-CRC-32 and Adler-32	module	Modules of the library	crc32, the checksum of gzip, PNG and ZIP, and Adler32, the checksum of zlib, at once or piece by piece		https://sg-lang.org/library/checksum
-Databases	module	Modules of the library	sql, DbValue, DbError and the three interfaces of a database, IDriver, IConnection and IRows; code written against them runs on every driver, chosen by an address		https://sg-lang.org/library/sql
-Files and folders	module	Modules of the library	file, StreamReader and StreamWriter, the standard streams, Directory and watching a folder, Path, FileInfo and IoError		https://sg-lang.org/library/files
-Hex, Base64 and percent	module	Modules of the library	hex, Base64 and the percent-encoding of URLs, bytes written as text and read back, strictly		https://sg-lang.org/library/encoding
+Compression	module	Modules of the library	Deflate, Zlib and Gzip, both ways, at once or as a stream; zlib's bytes at every level, and a limit on what is opened		https://sg-lang.org/library/compression
+CRC-32 and Adler-32	module	Modules of the library	Crc32, the checksum of gzip, PNG and ZIP, and Adler32, the checksum of zlib, at once or piece by piece		https://sg-lang.org/library/checksum
+Databases	module	Modules of the library	Sql, DbValue, DbError and the three interfaces of a database, IDriver, IConnection and IRows; code written against them runs on every driver, chosen by an address		https://sg-lang.org/library/sql
+Files and folders	module	Modules of the library	File, StreamReader and StreamWriter, the standard streams, Directory and watching a folder, Path, FileInfo and IoError		https://sg-lang.org/library/files
+Hex, Base64 and percent	module	Modules of the library	Hex, Base64 and the percent-encoding of URLs, bytes written as text and read back, strictly		https://sg-lang.org/library/encoding
 HTTP	module	Modules of the library	HttpConnection, the server's side of HTTP/1.1, a request pulled and answered at a time, read where it lies, with the limits a server on the internet needs on from the start		https://sg-lang.org/library/http
-JSON	module	Modules of the library	json, JsonValue and JsonObject, JSON read strictly into values, looked into, built, changed and written back		https://sg-lang.org/library/json
-Log	module	Modules of the library	log and LogLevel, lines of a log written to the standard error, a level that is off costing almost nothing, and a message never read for anything in it		https://sg-lang.org/library/log
-Memory and C	module	Modules of the library	memory for raw memory, the address of the items of a list for C, CString and string.fromCString for text, and C for errno and the last error of the system		https://sg-lang.org/library/memory
-Normal forms of Unicode	module	Modules of the library	unicode.normalize and Unicode.isNormalized, a text in NFC, NFD, NFKC or NFKD		https://sg-lang.org/library/unicode
+JSON	module	Modules of the library	Json, JsonValue and JsonObject, JSON read strictly into values, looked into, built, changed and written back		https://sg-lang.org/library/json
+Log	module	Modules of the library	Log and LogLevel, lines of a log written to the standard error, a level that is off costing almost nothing, and a message never read for anything in it		https://sg-lang.org/library/log
+Memory and C	module	Modules of the library	Memory for raw memory, the address of the items of a list for C, CString and string.fromCString for text, and C for errno and the last error of the system		https://sg-lang.org/library/memory
+Normal forms of Unicode	module	Modules of the library	Unicode.normalize and Unicode.isNormalized, a text in NFC, NFD, NFKC or NFKD		https://sg-lang.org/library/unicode
 Numbers	module	Modules of the library	the integer and fractional types, their constants, conversions, arithmetic that cannot panic, bits, math and parsing		https://sg-lang.org/library/numbers
-Programs and the system	module	Modules of the library	command, Process, Pipeline and ExitStatus to run other programs, a raw terminal, OperatingSystem, Environment, and Signals		https://sg-lang.org/library/process
-Random numbers	module	Modules of the library	random, a fast generator that a seed sets, and SecureRandom, the random bytes of the system		https://sg-lang.org/library/random
-Regular expressions	module	Modules of the library	regex, RegexMatch and RegexCaptures, patterns matched in a time that grows with the text and no more		https://sg-lang.org/library/regex
-SHA-256 and HMAC	module	Modules of the library	sha256, Hmac.sha256 and Bytes.equalInConstantTime, the hash and the keyed tag of the standards		https://sg-lang.org/library/hash
+Programs and the system	module	Modules of the library	Command, Process, Pipeline and ExitStatus to run other programs, a raw terminal, OperatingSystem, Environment, and Signals		https://sg-lang.org/library/process
+Random numbers	module	Modules of the library	Random, a fast generator that a seed sets, and SecureRandom, the random bytes of the system		https://sg-lang.org/library/random
+Regular expressions	module	Modules of the library	Regex, RegexMatch and RegexCaptures, patterns matched in a time that grows with the text and no more		https://sg-lang.org/library/regex
+SHA-256 and HMAC	module	Modules of the library	Sha256, Hmac.sha256 and Bytes.equalInConstantTime, the hash and the keyed tag of the standards		https://sg-lang.org/library/hash
 Shells and terminals	module	Modules of the library	groups and sessions, a job put in front at the terminal, what became of a program with waitChange, and a program started at a pseudo terminal of its own		https://sg-lang.org/library/shells
 Socket options	module	Modules of the library	UdpOptions and Multicast, broadcast, the time to live, the buffers, a shared port and multicast of a datagram socket		https://sg-lang.org/library/netoptions
-Tasks	module	Modules of the library	task, TaskGroup, Channel and Sender, shared locked values, atomics and cancellation, with their signatures		https://sg-lang.org/library/tasks
+Tasks	module	Modules of the library	Task, TaskGroup, Channel and Sender, shared locked values, atomics and cancellation, with their signatures		https://sg-lang.org/library/tasks
 Text	module	Modules of the library	string, read string and char, with every method they have		https://sg-lang.org/library/string
 The command line	module	Modules of the library	CommandLine and CommandLineArguments, the flags, options and words a program takes, read the GNU way		https://sg-lang.org/library/commandline
 The network	module	Modules of the library	TcpListener and TcpStream, UnixListener and UnixStream for sockets of the machine, UdpSocket for datagrams, and SocketAddress		https://sg-lang.org/library/network
-Time	module	Modules of the library	duration, Instant, DateTime and DateTimeOffset, and the clocks under them		https://sg-lang.org/library/time
+Time	module	Modules of the library	Duration, Instant, DateTime and DateTimeOffset, and the clocks under them		https://sg-lang.org/library/time
 What every type has	module	Modules of the library	the methods the language gives a struct, a union, an enum, a T?, a bool, a shared T and any value, the variants of Result, and the functions of the language		https://sg-lang.org/library/types
 Zip archives	module	Modules of the library	ZipReader and ZipWriter, archives read and written as Go reads and writes them, checked for Zip Slip and bombs before anything is read		https://sg-lang.org/library/zip
 sg	command	Commands	runs a program in the interpreter, from a file or a folder; the words after it are the program's own	sg	https://sg-lang.org/reference/sg

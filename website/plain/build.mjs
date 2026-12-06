@@ -232,6 +232,26 @@ for (const page of sectionPages.library.flatMap((entry) => (entry.group ? entry.
 for (const entry of names) {
   if (['keyword', 'type', 'value', 'library-type'].includes(entry.kind)) nameOf.set(entry.name, entry);
 }
+// The names of the types of the language and the library, which keep their capital where a summary is made a line
+// (asLine): the types of the index, every public type a file of std declares (`Json`, `Crc32`), and every type whose
+// function a library page calls in code (`File.readText`, a type the compiler gives).
+// The public types the files of std declare: those at the top of `std` and those of the modules inside it
+// (`files/path.sg`).
+const stdTypes = new Set();
+{
+  const stdDir = join(plain, '..', '..', 'interpreter', 'src', 'std');
+  for (const file of readdirSync(stdDir, { recursive: true }).filter((f) => f.endsWith('.sg'))) {
+    for (const found of readFileSync(join(stdDir, file), 'utf8').matchAll(/^public (?:struct|enum|union|interface) ([A-Za-z0-9]+)/gm)) stdTypes.add(found[1]);
+  }
+}
+const typeNames = new Set([...names.filter((n) => n.kind === 'type' || n.kind === 'library-type').map((n) => n.name), ...stdTypes]);
+{
+  for (const page of sectionPages.library.flatMap((entry) => (entry.group ? entry.pages : [entry]))) {
+    for (const [, code] of page.body.matchAll(/`([^`\n]+)`/g)) {
+      for (const found of code.matchAll(/(?:^|[^A-Za-z0-9_.])([A-Z][A-Za-z0-9]*)(?:<[^>]*>)?\.[a-z]/g)) typeNames.add(found[1]);
+    }
+  }
+}
 // A command written alone in `code` in the text (`sg build`) is a link to its page too; not in a program,
 // where `sg` could be any name. `sg update`, `sg remove` and `sg lock` are on the page of `sg add`.
 const commandOf = new Map();
@@ -596,8 +616,13 @@ const roffInline = (md) =>
     .join('')
     .replace(/\n/g, ' ');
 // A summary as the line after a name: no full stop, and a small first letter where the first word is an ordinary
-// one (`The`, `A`), never in a name such as `CommandLine` or `List`'s own.
-const asLine = (summary) => summary.replace(/\.$/, '').replace(/^[A-Z](?=[a-z]*(?:[^A-Za-z<]|$))/, (c) => c.toLowerCase());
+// one (`The`, `A`, `Arrays`), never in a name such as `CommandLine`, `List`'s own or a type's (`Json`, `Crc32`).
+function asLine(summary) {
+  const line = summary.replace(/\.$/, '');
+  const word = line.match(/^[A-Za-z0-9]*/)[0];
+  if (!/^[A-Z][a-z]*(?:[^A-Za-z<]|$)/.test(line) || typeNames.has(word)) return line;
+  return line[0].toLowerCase() + line.slice(1);
+}
 const SECTION_NAME = { Forms: 'SYNOPSIS', 'What it means': 'DESCRIPTION', Examples: 'EXAMPLES' };
 // The name of a manual page with its section, `sg-build(1)`, and the title in the middle of its top line.
 const manRef = (page) => `${page.manName}(${page.manSection})`;
@@ -920,13 +945,7 @@ nothing installs the manual pages. What it prints for <code>read</code>: <a href
 // types the heading above the table names in code (## `Channel<T>` and `Sender<T>`), else the page's own.
 {
   const dir = join(plain, '..', '..', 'interpreter', 'src', 'help');
-  const stdDir = join(plain, '..', '..', 'interpreter', 'src', 'std');
-  const declared = new Set();
-  // The files at the top of `std` and those of the modules inside it (`files/path.sg`).
-  const stdFiles = readdirSync(stdDir, { recursive: true }).filter((f) => f.endsWith('.sg'));
-  for (const file of stdFiles) {
-    for (const found of readFileSync(join(stdDir, file), 'utf8').matchAll(/^public (?:struct|enum|union|interface) ([A-Za-z0-9]+)/gm)) declared.add(found[1]);
-  }
+  const declared = stdTypes;
   const NUMBERS = new Set(['T', 'byte', 'sbyte', 'short', 'ushort', 'int', 'uint', 'long', 'ulong', 'nint', 'nuint', 'float', 'double']);
   // A type as the checker names it to the server: a number is `number`, `List<T>` is `List`.
   const owner = (written) => {
