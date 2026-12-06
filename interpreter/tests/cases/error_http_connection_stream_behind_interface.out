@@ -1,0 +1,10 @@
+error: `HttpConnection` asks for an `IStream` type as `S`, and `IStream*` is not `IStream`
+  the type in the place of a type parameter is known where the code is compiled, and a value behind an interface may be of any type
+  --> error_http_connection_stream_behind_interface.sg:5:31
+ 5 |     var conn = HttpConnection(stream)
+   |                               ^^^^^^
+  asked for here:
+  --> <built-in>/std/http/http.sg:144:45
+ 144 | public struct HttpConnection<S> : IClosable where S : IStream {
+     |                                             ^^^^^^^^^^^^^^^^^
+  hint: a struct of the program that names `IStream` and passes each call to the `IStream*` it holds

@@ -21,6 +21,7 @@ async Result<void, IoError> serve(TcpStream stream) {
         var text = $"{req.method()} {req.target()} 1.{req.minorVersion()} host '{host}' body {length}".toString()
         try await conn.respondAsync(200, "text/plain", text.asBytes())
     }
+    try await conn.closeAsync()
     return Ok()
 }
 

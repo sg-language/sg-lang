@@ -6,7 +6,7 @@ sidebar_position: 20
 
 # HTTP
 
-`HttpConnection` is the server's side of HTTP/1.1 (RFC 9112) on a `TcpStream`, written in SG in
+`HttpConnection` is the server's side of HTTP/1.1 (RFC 9112) on any [`IStream`](./files.md#the-contracts-of-a-stream), a `TcpStream`, a `UnixStream` or a stream of a program's own, written in SG in
 `std.http`, inside the module `std`, and a program names its types with no `use` line. There are no callbacks: the program pulls a request, looks at it, and answers it, so the
 connection is an ordinary loop in an ordinary task,
 and its errors, its time limits and its cancellation are those of every other task.
@@ -37,6 +37,7 @@ async Result<void, IoError> serve(TcpStream stream) {
             try await conn.respondAsync(404, "text/plain", "not found\n".asBytes())
         }
     }
+    try await conn.closeAsync()
     return Ok()
 }
 
@@ -87,13 +88,26 @@ method not allowed
 connections with a `TaskGroup` and gives each to a function like `serve`, as the [server of
 Tasks](./tasks.md) does.
 
+The connection owns the stream it is given, so it is closed as a writer is: `closeAsync` sends the answers
+that wait and closes the stream, and says how it went; the compiler holds a program to it. Any `IStream` is
+served: a `UnixStream` the same way, and in a test a stream of the program's own that gives the requests
+from memory and keeps the answers, with no network. A connection, and the `HttpConnection` that holds it,
+goes to another task.
+
+`HttpConnection<S>` is generic in the type of its stream, `where S : IStream`, and the type is found from
+the stream given, so it is written only where a connection or a request is named: `ref
+HttpConnection<TcpStream> conn`, `read HttpRequest<TcpStream> req`. A read and a write are then calls of
+that type, with no table between: through a table they cost 1.5% of the processor's time for each answer
+([measured](../benchmarks/library.md#http)). A stream chosen when the program runs, behind an `IStream*`,
+is served through a struct of the program's own that names `IStream` and passes each call to it.
+
 ## `HttpConnection`
 
 | Signature | What it does |
 |---|---|
-| `HttpConnection(TcpStream stream, HttpOptions options = HttpOptions {})` | A connection, with the limits of `options` |
+| `HttpConnection<S>(S stream, HttpOptions options = HttpOptions {})`, `where S : IStream` | A connection over `stream`, which it owns, with the limits of `options` |
 | `async Result<bool, IoError> receiveHeadAsync(ref this, read CancellationToken token = None)` | Reads the head of the next request: `true` when there is one; `false` when the client has gone, a time limit ran out, or the request was refused |
-| `HttpRequest request(read this)` | The request being served, where it lies; a panic when none is |
+| `HttpRequest<S> request(read this)` | The request being served, where it lies; a panic when none is |
 | `async Result<bool, IoError> receiveBodyAsync(ref this, read CancellationToken token = None)` | Reads its body whole into the block, sending `100 Continue` first if the client waits for it; `false` as above, or when the body is over `maxBodyBytes` (answered 413) |
 | `Result<void, IoError> addHeader(ref this, read string name, read string value)` | A header of the next answer; `InvalidInput` for a name that is not a token, a value with a line break or another control byte, or `content-length`, `transfer-encoding`, `connection` and `date`, which the module writes |
 | `async Result<void, IoError> respondAsync(ref this, int status, read string contentType, read byte[] body, read CancellationToken token = None)` | Answers with a body of known length; `contentType` empty writes none; `InvalidInput` for a type with a line break |
@@ -103,9 +117,10 @@ Tasks](./tasks.md) does.
 | `async Result<void, IoError> flushAsync(ref this, read CancellationToken token = None)` | Sends the answers that wait for the next request (see below) |
 | `void closeAfterAnswer(ref this)` | Closes the connection once the request being served is answered: an answer not begun yet says `connection: close`, and the next `receiveHeadAsync` gives `false`; called after the answer, the connection ends without waiting for another request |
 | `int? refused(read this)` | The status the module refused a request with (400, 413, 414, 431, 501, 505), or `null` |
+| `async Result<void, IoError> closeAsync(this)` | Sends the answers that wait, within `idleTimeout`, then closes the stream; the first error of the two. An answer begun and not ended is cut where it stands |
 
 Each has a version that waits on the thread, without `Async` and without a token: `receiveHead`,
-`receiveBody`, `respond`, `begin`, `write`, `end`, `flush`. They have no time limits, since a blocking call of
+`receiveBody`, `respond`, `begin`, `write`, `end`, `flush`, `close`. They have no time limits, since a blocking call of
 the network has none to give them.
 
 An answer begun with a length says `content-length`, has no chunks, and keeps the connection,
@@ -129,7 +144,7 @@ connection itself, to be stopped or to send a client elsewhere, calls `closeAfte
 
 ## `HttpRequest`
 
-What `conn.request()` gives: a view of the request in the connection's block, `HttpRequest<from conn>`.
+What `conn.request()` gives: a view of the request in the connection's block, `HttpRequest<from conn, S>`.
 
 | Signature | What it does |
 |---|---|

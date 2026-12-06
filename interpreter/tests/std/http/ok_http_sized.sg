@@ -27,6 +27,7 @@ async Result<void, IoError> serve(TcpStream stream) {
             }
         }
     }
+    try await conn.closeAsync()
     return Ok()
 }
 

@@ -155,6 +155,7 @@ IoError	library type	Types of the library	a type of the library, in Files and fo
 IReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 IRows	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#irows
 ISeekableReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
+IStream	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 IWriter	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 Json	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#when-the-text-is-not-json
 JsonError	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#when-the-text-is-not-json

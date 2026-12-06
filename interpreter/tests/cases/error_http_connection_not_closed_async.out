@@ -1,0 +1,9 @@
+error: `conn` is not closed at this `return`, so the error its `closeAsync` gives would be lost
+  --> error_http_connection_not_closed_async.sg:9:5
+ 9 |     return Ok()
+   |     ^^^^^^^^^^^
+  it is made here:
+  --> error_http_connection_not_closed_async.sg:5:9
+ 5 |     var conn = HttpConnection(stream)
+   |         ^^^^
+  hint: `try await conn.closeAsync()`; to drop the error on purpose, `_ = await conn.closeAsync()`

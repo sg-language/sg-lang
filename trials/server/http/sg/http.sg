@@ -28,6 +28,7 @@ async Result<void, IoError> serve(TcpStream stream, HttpOptions options) {
             try await conn.respondAsync(404, "text/plain", "not found".asBytes())
         }
     }
+    try await conn.closeAsync()
     return Ok()
 }
 

@@ -26,6 +26,7 @@ async Result<void, IoError> serve(TcpStream stream) {
     if conn.refused() is not null {
         print($"  (refused {conn.refused() ?? 0})")
     }
+    try await conn.closeAsync()
     return Ok()
 }
 

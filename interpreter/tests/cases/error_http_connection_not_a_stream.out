@@ -1,0 +1,9 @@
+error: `HttpConnection` asks for an `IStream` type as `S`, and `TcpListener` is not `IStream`
+  the types that are `IStream`: `TcpStream`, `UnixStream`, and a struct, a union or an enum that names it after its `:`
+  --> error_http_connection_not_a_stream.sg:4:31
+ 4 |     var conn = HttpConnection(listener)
+   |                               ^^^^^^^^
+  asked for here:
+  --> <built-in>/std/http/http.sg:144:45
+ 144 | public struct HttpConnection<S> : IClosable where S : IStream {
+     |                                             ^^^^^^^^^^^^^^^^^

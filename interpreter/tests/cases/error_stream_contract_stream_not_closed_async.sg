@@ -1,0 +1,11 @@
+// An `IStream*` is closed before it ends, as every writer behind the contract is; it has both a
+// `close` and a `closeAsync` (choice 2997), and in an async function the hint is `closeAsync`.
+async Result<void, IoError> send(TcpStream stream) {
+    IStream* owned = new stream
+    try await owned.writeBytesAsync("hello".asBytes())
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    return Ok()
+}

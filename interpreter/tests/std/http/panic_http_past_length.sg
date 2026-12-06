@@ -8,6 +8,7 @@ async Result<void, IoError> serve(TcpStream stream) {
         try await conn.writeAsync("de".asBytes())
         try await conn.endAsync()
     }
+    try await conn.closeAsync()
     return Ok()
 }
 

@@ -1,0 +1,9 @@
+error: `conn` is not closed at this `return`, so the error its `close` gives would be lost
+  --> error_http_connection_not_closed.sg:7:5
+ 7 |     return Ok()
+   |     ^^^^^^^^^^^
+  it is made here:
+  --> error_http_connection_not_closed.sg:3:9
+ 3 |     var conn = HttpConnection(stream)
+   |         ^^^^
+  hint: `try conn.close()`; to drop the error on purpose, `_ = conn.close()`

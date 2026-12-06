@@ -21,6 +21,7 @@ Result<void, IoError> serve(TcpListener listener) {
             }
         }
     }
+    try conn.close()
     return Ok()
 }
 

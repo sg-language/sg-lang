@@ -6,6 +6,7 @@ async Result<void, IoError> serve(TcpStream stream) {
     while try await conn.receiveHeadAsync() {
         print(conn.request().target())
     }
+    try await conn.closeAsync()
     return Ok()
 }
 

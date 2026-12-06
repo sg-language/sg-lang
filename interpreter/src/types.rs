@@ -1002,9 +1002,9 @@ impl Ty {
             Ty::Reader(false) => Some(("std.StreamReaderAs", &["std.IReader", "std.IAsyncReader", "std.ISeekableReader"])),
             Ty::Reader(true) => Some(("std.StreamReaderAs", &["std.IReader", "std.IAsyncReader"])),
             Ty::Writer => Some(("std.StreamWriterAs", &["std.IWriter", "std.IAsyncWriter"])),
-            // A connection is read and written (choice 2949).
-            Ty::Socket(Net::Tcp) => Some(("std.TcpStreamAs", &["std.IReader", "std.IWriter", "std.IAsyncReader", "std.IAsyncWriter"])),
-            Ty::Socket(Net::Unix) => Some(("std.UnixStreamAs", &["std.IReader", "std.IWriter", "std.IAsyncReader", "std.IAsyncWriter"])),
+            // A connection is read and written (choice 2949), both ways as one `IStream` (choice 2997).
+            Ty::Socket(Net::Tcp) => Some(("std.TcpStreamAs", &["std.IReader", "std.IWriter", "std.IAsyncReader", "std.IAsyncWriter", "std.IStream"])),
+            Ty::Socket(Net::Unix) => Some(("std.UnixStreamAs", &["std.IReader", "std.IWriter", "std.IAsyncReader", "std.IAsyncWriter", "std.IStream"])),
             _ => None,
         }
     }

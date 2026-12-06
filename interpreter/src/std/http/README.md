@@ -1,6 +1,6 @@
 # http
 
-The module `std.http`, inside the language's own module (see [`std`](../README.md)). The server's side of HTTP/1.1 (RFC 9112) on a `TcpStream`: the program pulls a request, looks at it and answers it, in an ordinary task; what is malformed or too large is refused by the module.
+The module `std.http`, inside the language's own module (see [`std`](../README.md)). The server's side of HTTP/1.1 (RFC 9112) on any `IStream` (a `TcpStream`, a `UnixStream`, a stream of a program's own, choice 2997), generic in its type (choice 3006), which the connection owns and closes with `closeAsync`: the program pulls a request, looks at it and answers it, in an ordinary task; what is malformed or too large is refused by the module.
 
 Types: `HttpConnection`, `HttpRequest`, `HttpOptions`. Every method, with programs that run: [HTTP](https://sg-lang.org/library/http) on the site.
 

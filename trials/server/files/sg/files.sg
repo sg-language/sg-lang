@@ -176,7 +176,7 @@ read string typeOf(read string path) {
 
 // Reads what the request asks out of its view into `asked`: the status of an answer the request
 // gets at once (400, 405), or 0.
-int take(read HttpRequest req, ref Asked asked, ref List<byte> decoded) {
+int take(read HttpRequest<TcpStream> req, ref Asked asked, ref List<byte> decoded) {
     var get = req.method() == "GET"
     asked.head = req.method() == "HEAD"
     if !get && !asked.head {
@@ -224,7 +224,7 @@ int take(read HttpRequest req, ref Asked asked, ref List<byte> decoded) {
     return 0
 }
 
-async Result<void, IoError> fail(ref HttpConnection conn, int status) {
+async Result<void, IoError> fail(ref HttpConnection<TcpStream> conn, int status) {
     if status == 400 {
         try await conn.respondAsync(400, "text/plain", "bad request".asBytes())
     } else if status == 403 {
@@ -249,7 +249,7 @@ int statusOf(IoError cause) {
 
 // Answers a request whose path is checked, from the file at `full`. Only a regular file is opened:
 // a folder is `IsDirectory`, and a pipe, a device or a socket `NotAFile`, which is a 404.
-async Result<void, IoError> answer(ref HttpConnection conn, read Asked asked, read string full) {
+async Result<void, IoError> answer(ref HttpConnection<TcpStream> conn, read Asked asked, read string full) {
     match await File.openRegularAsync(full) {
         Ok(reader) => {
             match reader.info() {
@@ -264,7 +264,7 @@ async Result<void, IoError> answer(ref HttpConnection conn, read Asked asked, re
 
 // The same through a root: `under` is the path counted from the folder of the root, which no
 // link leads out of.
-async Result<void, IoError> answerInside(ref HttpConnection conn, read Asked asked, read DirectoryRoot root, read string under) {
+async Result<void, IoError> answerInside(ref HttpConnection<TcpStream> conn, read Asked asked, read DirectoryRoot root, read string under) {
     match await root.openRegularAsync(under) {
         Ok(reader) => {
             match reader.info() {
@@ -278,7 +278,7 @@ async Result<void, IoError> answerInside(ref HttpConnection conn, read Asked ask
 }
 
 // A folder asked without its `/` is sent there; one asked with it has no `index.html` that is a file.
-async Result<void, IoError> answerFolder(ref HttpConnection conn, read Asked asked) {
+async Result<void, IoError> answerFolder(ref HttpConnection<TcpStream> conn, read Asked asked) {
     if asked.path.endsWith('/') {
         return await fail(ref conn, 404)
     }
@@ -286,7 +286,7 @@ async Result<void, IoError> answerFolder(ref HttpConnection conn, read Asked ask
     return await conn.respondAsync(301, "text/plain", "moved permanently".asBytes())
 }
 
-async Result<void, IoError> answerFile(ref HttpConnection conn, read Asked asked, read string full, StreamReader reader, FileInfo info) {
+async Result<void, IoError> answerFile(ref HttpConnection<TcpStream> conn, read Asked asked, read string full, StreamReader reader, FileInfo info) {
     var modified = info.modified.toHttpDate()
     var since = asked.since
     if since is not null && info.modified.unixSeconds() <= since {
@@ -322,7 +322,7 @@ async Result<void, IoError> answerFile(ref HttpConnection conn, read Asked asked
 }
 
 // Sends `length` bytes of the file from `start`, in pieces.
-async Result<void, IoError> send(ref HttpConnection conn, bool head, read string type, StreamReader reader, int status, long start, long length) {
+async Result<void, IoError> send(ref HttpConnection<TcpStream> conn, bool head, read string type, StreamReader reader, int status, long start, long length) {
     try await conn.beginAsync(status, type, length)
     if !head {
         if start > 0 {
@@ -379,6 +379,7 @@ async Result<void, IoError> serve(TcpStream stream, HttpOptions options, string 
         }
         try await answer(ref conn, read asked, read full)
     }
+    try await conn.closeAsync()
     return Ok()
 }
 

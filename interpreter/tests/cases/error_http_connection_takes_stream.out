@@ -1,0 +1,9 @@
+error: `HttpConnection` asks for an `IStream` type as `S`, and `TcpStream*` is not `IStream`
+  --> error_http_connection_takes_stream.sg:5:31
+ 5 |     var conn = HttpConnection(new stream)
+   |                               ^^^^^^^^^^
+  asked for here:
+  --> <built-in>/std/http/http.sg:144:45
+ 144 | public struct HttpConnection<S> : IClosable where S : IStream {
+     |                                             ^^^^^^^^^^^^^^^^^
+  hint: a `TcpStream` is `IStream`: give it as itself, without `new`

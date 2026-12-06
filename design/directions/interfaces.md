@@ -28,8 +28,9 @@ the contracts of `std` are built, with their first program: `IReader`, `IWriter`
 The library is behind the contracts where it reads or writes a stream: bytes in memory are a `MemoryReader`
 and a `MemoryWriter`, a reader that moves is an `ISeekableReader`, and compression and zip take any stream,
 the `GzipReader` of the first program becoming the `Decompressor` of `Gzip.reader` (choices
-[2994 to 3004](../decisions/2026-12-06.md#the-library-behind-the-contracts-of-a-stream)); the server of HTTP
-is next ([the library behind the contracts](#the-library-behind-the-contracts)).
+[2994 to 3004](../decisions/2026-12-06.md#the-library-behind-the-contracts-of-a-stream)), and the server of
+HTTP serves any `IStream`, generic in its type, since a call through a table showed in its loop (choices
+[2997, 3005 and 3006](../decisions/2026-12-06.md#http-over-any-stream)).
 
 Decided on 5 December 2026:
 
@@ -469,7 +470,7 @@ library reads or writes a stream of bytes, it takes the contract, not a type of 
 | Streams in memory | `MemoryReader(List<byte>)`, an `IReader`, an `IAsyncReader` and an `ISeekableReader`; `MemoryWriter()`, an `IWriter` and an `IAsyncWriter`, whose `take(this)` gives its bytes and so closes it (2994) | 6 December 2026 |
 | Compression | `Deflate`, `Zlib` and `Gzip` read an `IReader*` and write an `IWriter*`. The `Decompressor` is an `IReader` and keeps `readSome` with its `CompressError`; the `Compressor` is an `IWriter`, and its `flush` is zlib's `Z_SYNC_FLUSH`, with zlib's bytes. `GzipReader` goes (2995). The decompressor opens what has come before it reads more, and gives the bytes opened before an error first (3001, 3002). Behind `IReader` a reader gives what is there: a `StreamReader` as its `readSome` does, the `Decompressor` what it has opened (3003). A gzip or a zip written into memory waits (3004) | 6 December 2026 |
 | Zip | `ZipReader.of(ISeekableReader*)`, `copyTo(ref IWriter)`, `ZipWriter.create(IWriter*)`, `addFrom(ref IReader)`. `ISeekableReader : IReader { seek }` is new, on a `StreamReader` of a file and on a `MemoryReader`, so an archive in memory is read (2996) | 6 December 2026 |
-| HTTP | `IStream : IReader, IWriter, IAsyncReader, IAsyncWriter`, with `writePieces` and `writePiecesAsync`; `HttpConnection` takes an `IStream*`, so it is `IClosable` and closed with `closeAsync`. Measured A/B against the server as it is; a loss brings the question back, with a generic connection as the other way (2997) | next |
+| HTTP | `IStream : IReader, IWriter, IAsyncReader, IAsyncWriter`, with `writePieces` and `writePiecesAsync` (2997), and `ISendable`, so a connection and what holds it go to another task (3005). `HttpConnection` owns its stream, so it is `IClosable` and closed with `closeAsync`. Measured A/B against the server as it was, a connection over an `IStream*` cost 1.5% of the processor's time for each answer, so it is generic, `HttpConnection<S> where S : IStream`, and costs nothing that shows; a stream chosen at run time goes through a struct of the program's own (3006) | 6 December 2026 |
 | A handler of HTTP | `IHttpHandler` waits for TLS and a client of HTTP, and comes with a program that routes (2998) | later |
 | Log | A writer of the log behind an interface, `ILogWriter` with `Log.setWriter`: a change of its own, its design first (2999) | later |
 | The rest | `hash`, `random`, `time`, `files` (no `IFileSystem`), `json`, `encoding`, `os`, `net`, `regex`, `unicode` and `commandline` stay as they are (3000) | |
