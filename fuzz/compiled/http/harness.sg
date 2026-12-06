@@ -1,16 +1,92 @@
-// The module `std.http` fuzzed compiled, through a real connection (choice 2680), the way a server
-// meets its requests; the module serves any `IStream` since choice 2997. For each input a server
-// listens on 127.0.0.1, a client sends it the input after its first byte, closes its sending and
-// reads what comes back to the end, while the server reads requests and answers each, looking at
-// what each says, until the connection ends. Each request ends read, refused or with an `IoError`,
-// never with a panic. The first byte chooses the limits: the defaults, or limits small enough to be
-// reached.
+// The module `std.http` fuzzed compiled, through a stream in memory (choice 3007, which took the
+// place of the connection on 127.0.0.1 of choice 2680): the connection reads the input after its
+// first byte as the requests of a client, answers each after looking at what it says, until the
+// input ends or a write fails. Each request ends read, refused or with an `IoError`, never with a
+// panic. The first byte chooses how:
+//   bit 0      the defaults of `HttpOptions`, or limits small enough to be reached
+//   bits 1-2   the most a read gives: all there is room for, 1, 7 or 64 bytes
+//   bit 3      the calls that wait on the thread, or the async ones
+//   bits 4-5   the form of the first answer; each request after takes the next of the four: a body of
+//              a known length; one of 17,000 bytes begun with its length and written as one part
+//              (async, it goes out as pieces); one begun without a length and written in two parts
+//              (chunks, or to the close for HTTP/1.0); one begun with a length of 10 and ended after
+//              4 bytes, which closes the connection
+//   bits 6-7   when a write fails, as it does when the client has gone: never, or once 0, 50 or 300
+//              bytes are written
 
 extern {
     void sgFuzzInput(raw byte target)
 }
 
-void lookAt(read HttpRequest<TcpStream> request) {
+// The client's side of the connection: the input, a read giving `step` bytes at most, and an end
+// when it ends; writes are counted, and fail once they would pass `failAfter` bytes (-1: never).
+struct Given : IStream {
+    List<byte> input
+    nint at
+    nint step
+    nint written
+    nint failAfter
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        nint count = buffer.length().min(this.step).min(this.input.length() - this.at)
+        buffer[0..count].copyFrom(this.input[this.at..this.at + count])
+        this.at += count
+        return Ok(count)
+    }
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return this.readBytes(ref buffer)
+    }
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        return this.wrote(bytes.length())
+    }
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        return this.wrote(bytes.length())
+    }
+
+    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        nint count = 0
+        for piece in pieces {
+            count += piece.length()
+        }
+        return this.wrote(count)
+    }
+
+    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        return this.writePieces(read pieces)
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public Result<void, IoError> close(this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        return Ok()
+    }
+
+    Result<void, IoError> wrote(ref this, nint count) {
+        if this.failAfter >= 0 && this.written + count > this.failAfter {
+            return Error(IoError.ConnectionReset)
+        }
+        this.written += count
+        return Ok()
+    }
+}
+
+const nint[4] Steps = { 0, 1, 7, 64 }
+const nint[4] FailAfter = { -1, 0, 50, 300 }
+
+void lookAt(read HttpRequest<Given> request) {
     _ = request.method().length()
     _ = request.target().length()
     _ = request.host().length()
@@ -22,9 +98,9 @@ void lookAt(read HttpRequest<TcpStream> request) {
     }
 }
 
-Result<void, IoError> serve(TcpListener listener, HttpOptions options) {
-    var stream = try listener.accept()
+Result<void, IoError> serve(Given stream, HttpOptions options, int form) {
     var conn = HttpConnection(stream, options)
+    var next = form
     while try conn.receiveHead() {
         lookAt(read conn.request())
         // A body not read whole ends the connection, as the page of the module says: the client went,
@@ -32,33 +108,69 @@ Result<void, IoError> serve(TcpListener listener, HttpOptions options) {
         if !try conn.receiveBody() {
             break
         }
-        var length = conn.request().body().length()
-        try conn.respond(200, "text/plain", $"{length}".toString().asBytes())
+        var length = $"{conn.request().body().length()}".toString()
+        if next == 0 {
+            try conn.respond(200, "text/plain", length.asBytes())
+        } else if next == 1 {
+            var big = "x".repeat(17000)
+            try conn.begin(200, "text/plain", (long)big.length())
+            try conn.write(big.asBytes())
+            try conn.end()
+        } else if next == 2 {
+            try conn.begin(200, "text/plain")
+            try conn.write("body ".asBytes())
+            try conn.write(length.asBytes())
+            try conn.end()
+        } else {
+            // Ended before its length: the connection closes, and the client sees the answer cut.
+            try conn.begin(200, "text/plain", 10)
+            try conn.write("abcd".asBytes())
+            if conn.end() is Error(_) {
+                break
+            }
+        }
+        next = (next + 1) % 4
     }
     _ = conn.refused()
     try conn.close()
     return Ok()
 }
 
-Result<void, IoError> exchange(read byte[] input, HttpOptions options) {
-    var listener = try TcpListener.bind("127.0.0.1:0")
-    var address = $"127.0.0.1:{listener.port()}".toString()
-    var server = Task.run(serve, listener, options)
-    var client = try TcpStream.connect(read address)
-    _ = client.writeBytes(input)
-    _ = client.closeSending()
-    var buffer = byte[4096](0)
-    while true {
-        match client.readBytes(ref buffer[..]) {
-            Ok(n) => {
-                if n == 0 {
-                    break
-                }
-            }
-            Error(_) => break
+// The same through the async calls, whose time limits are armed but never run out: the stream
+// gives what it has at once.
+async Result<void, IoError> serveAsync(Given stream, HttpOptions options, int form) {
+    var conn = HttpConnection(stream, options)
+    var next = form
+    while try await conn.receiveHeadAsync() {
+        lookAt(read conn.request())
+        if !try await conn.receiveBodyAsync() {
+            break
         }
+        var length = $"{conn.request().body().length()}".toString()
+        if next == 0 {
+            try await conn.respondAsync(200, "text/plain", length.asBytes())
+        } else if next == 1 {
+            var big = "x".repeat(17000)
+            try await conn.beginAsync(200, "text/plain", (long)big.length())
+            try await conn.writeAsync(big.asBytes())
+            try await conn.endAsync()
+        } else if next == 2 {
+            try await conn.beginAsync(200, "text/plain")
+            try await conn.writeAsync("body ".asBytes())
+            try await conn.writeAsync(length.asBytes())
+            try await conn.endAsync()
+        } else {
+            try await conn.beginAsync(200, "text/plain", 10)
+            try await conn.writeAsync("abcd".asBytes())
+            var ended = await conn.endAsync()
+            if ended is Error(_) {
+                break
+            }
+        }
+        next = (next + 1) % 4
     }
-    _ = server.wait()
+    _ = conn.refused()
+    try await conn.closeAsync()
     return Ok()
 }
 
@@ -68,13 +180,23 @@ export int sgFuzz(nint length) {
     }
     var bytes = List<byte>.repeat(0, length)
     unsafe sgFuzzInput(bytes.pointer())
+    var how = bytes[0]
     var options = HttpOptions {}
-    if bytes[0] % 2 == 1 {
+    if (how & 1) == 1 {
         options = HttpOptions { maxHeadBytes = 256, maxHeaders = 4, maxBodyBytes = 64, headTimeout = 2000, bodyTimeout = 2000, idleTimeout = 2000 }
     }
-    match exchange(bytes[1..], options) {
-        Ok => {}
-        Error(e) => panic($"the connection on 127.0.0.1 failed: {e}")
+    var step = Steps[(nint)((how >> 1) & 3)]
+    if step == 0 {
+        step = length
+    }
+    var form = (int)((how >> 4) & 3)
+    var stream = Given { input = bytes, at = 1, step = step, written = 0, failAfter = FailAfter[(nint)(how >> 6)] }
+    // An `IoError` is an answer the module may give: only a panic, a report of a sanitizer, a leak
+    // or a hang is a finding.
+    if (how & 8) == 0 {
+        _ = serve(stream, options, form)
+    } else {
+        _ = serveAsync(stream, options, form).wait()
     }
     return 0
 }
