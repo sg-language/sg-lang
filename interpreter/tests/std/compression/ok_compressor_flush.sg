@@ -1,0 +1,178 @@
+// A `Compressor` is a writer and a `Decompressor` a reader (choice 2995). `flush` is zlib's
+// Z_SYNC_FLUSH: the bytes of a stream written in pieces with flushes between them, a flush before
+// anything, one repeated with nothing between and one after a write of nothing, are the bytes zlib
+// 1.3.1 gives for the same calls (the lengths and the CRC-32 below are as zlib printed them), in
+// the three formats and at the levels of each kind of block. After each flush, what was written
+// opens into every byte given so far, and a reader over a connection gives each message a writer
+// flushed before it waits for the answer (choice 3001). The folder is the first word of the
+// command line.
+
+// Written once for every reader and every writer.
+Result<long, IoError> copy(ref IReader source, ref IWriter target) {
+    var buffer = byte[4096]
+    long total = 0
+    while true {
+        var got = try source.readBytes(ref buffer)
+        if got == 0 {
+            try target.flush()
+            return Ok(total)
+        }
+        try target.writeBytes(buffer[0..got])
+        total += (long)got
+    }
+}
+
+List<byte> text(int lines) {
+    var made = string.withCapacity((nint)lines * 52)
+    for i in 0..lines {
+        made.write($"{i}: the quick brown fox {i % 7} jumps over the lazy dog\n")
+    }
+    var bytes = List<byte>()
+    bytes.addAll(made.asBytes())
+    return bytes
+}
+
+Compressor writerOf(int format, IWriter* target, int level) {
+    if format == 0 {
+        return Deflate.writer(target, level)
+    }
+    if format == 1 {
+        return Zlib.writer(target, level)
+    }
+    return Gzip.writer(target, level)
+}
+
+Decompressor readerOf(int format, IReader* source, long limit) {
+    if format == 0 {
+        return Deflate.reader(source, limit)
+    }
+    if format == 1 {
+        return Zlib.reader(source, limit)
+    }
+    return Gzip.reader(source, limit)
+}
+
+// How many bytes the start of a stream, cut where it is, opens into before it ends.
+nint openedOf(int format, List<byte> start) {
+    var reader = readerOf(format, new MemoryReader(start), 1 << 30)
+    var buffer = byte[4096]
+    nint total = 0
+    while true {
+        match reader.readSome(ref buffer) {
+            Ok(count) => {
+                if count == 0 {
+                    return total
+                }
+                total += count
+            }
+            Error(_) => return total
+        }
+    }
+}
+
+// The calls of the test, given to a writer of `format` at `level` into a file; after each flush
+// with `check`, whether the file opens into all that was given.
+Result<string, IoError> written(read string folder, int format, int level, read List<byte> bytes, bool check) {
+    var path = Path.join(read folder, "flushed.bin")
+    var w = writerOf(format, new (try File.create(read path)), level)
+    var pieces = List<nint> { 0, 100, 3000, 3000, 3000, bytes.length() }
+    var all = true
+    for i in 0..pieces.length() - 1 {
+        try w.writeBytes(bytes[pieces[i]..pieces[i + 1]])
+        try w.flush()
+        if i == 2 {
+            // A flush with nothing between gives nothing.
+            try w.flush()
+        }
+        if check {
+            all = all && openedOf(format, try File.readBytes(read path)) == pieces[i + 1]
+        }
+    }
+    try w.close()
+    var stream = try File.readBytes(read path)
+    var back = readerOf(format, new MemoryReader(stream.clone()), 1 << 30)
+    var kept = MemoryWriter()
+    var opened = try copy(ref back, ref kept)
+    var same = kept.take() == bytes
+    var said = $"{stream.length()} {Crc32.of(read stream):x8}, opens: {opened} {same}".toString()
+    if check {
+        said.write($", every flush opens: {all}")
+    }
+    return Ok(said)
+}
+
+// Sends three questions in gzip over one connection, each flushed, and waits for each answer on
+// another before it sends the next: a reader that waited for more than was flushed would wait for
+// ever, and so would this.
+Result<void, IoError> ask(TcpListener listener) {
+    var questions = try listener.accept()
+    var answers = try listener.accept()
+    var packed = Gzip.writer(new questions, 6)
+    var answer = byte[1]
+    for i in 0..3 {
+        try packed.writeBytes($"question {i}\n".toString().asBytes())
+        try packed.flush()
+        var got = try answers.readBytes(ref answer)
+        print($"answered: {string.fromUtf8(answer[..got]) ?? "?"}")
+    }
+    return packed.close()
+}
+
+Result<void, IoError> main(List<string> args) {
+    var names = List<string> { "deflate", "zlib", "gzip" }
+    // Level 0 over more than the 65,535 bytes of a stored block; the levels of the fast and the
+    // lazy search over less.
+    var big = text(2000)
+    var small = text(400)
+    for format in 0..3 {
+        print($"{names[format]} 0: {try written(read args[0], format, 0, read big, format == 2)}")
+        for level in (List<int> { 1, 3, 4, 6, 9 }) {
+            print($"{names[format]} {level}: {try written(read args[0], format, level, read small, level == 6)}")
+        }
+    }
+
+    // A flush before anything is given: the header and the empty stored block.
+    var path = Path.join(read args[0], "empty.z")
+    var w = Zlib.writer(new (try File.create(read path)), 6)
+    try w.flush()
+    try w.close()
+    print(Hex.encode(read try File.readBytes(read path)))
+
+    // The compressor goes where a writer goes, and the decompressor where a reader goes: a copy of
+    // bytes in memory through gzip and back.
+    var gz = Path.join(read args[0], "copied.gz")
+    var source = MemoryReader(small.clone())
+    var packing = Gzip.writer(new (try File.create(read gz)), 6)
+    print($"copied in: {try copy(ref source, ref packing)}")
+    try packing.close()
+    IReader* unpacking = new (Gzip.reader(new (try File.open(read gz)), 1 << 20))
+    var out = MemoryWriter()
+    print($"copied out: {try copy(ref unpacking, ref out)}, the text: {out.take() == small}")
+
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var asking = Task.run(ask, listener)
+    var questions = try TcpStream.connect(read address)
+    var answers = try TcpStream.connect(read address)
+    var reader = Gzip.reader(new questions, 1 << 20)
+    var line = string.withCapacity(16)
+    nint count = 0
+    while true {
+        match reader.readLine(ref line) {
+            Ok(more) => {
+                if !more {
+                    break
+                }
+                print($"asked: {line}")
+                try answers.writeBytes($"{count}".toString().asBytes())
+                count += 1
+            }
+            Error(cause) => {
+                print(cause)
+                break
+            }
+        }
+    }
+    try asking.wait()
+    return Ok()
+}

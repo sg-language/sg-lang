@@ -387,7 +387,7 @@ line 2
 | `Result<bool, IoError> readLineBytes(ref this, ref List<byte> line)` | The same with the bytes of the line as they are, none checked to be UTF-8, for a search with `isMatchBytes` |
 | `Result<string, IoError> readText(ref this)` | All that is left |
 | `lines(ref this)` | Each line as a `Result<string, IoError>`, for a `for` |
-| `Result<nint, IoError> readBytes(ref this, ref byte[] buffer)` | Fills the buffer unless the end comes first; how many bytes |
+| `Result<nint, IoError> readBytes(ref this, ref byte[] buffer)` | Fills the buffer unless the end comes first; how many bytes. Behind [`IReader`](#the-contracts-of-a-stream) it gives what is there, as `readSome` |
 | `Result<nint, IoError> readSome(ref this, ref byte[] buffer)` | What the block holds, or what one read of the system gives; 0 at the end |
 | `Result<bool, IoError> fill(ref this)` | One more read of the system behind what the block holds; `false` at the end |
 | `read byte[] buffered(read this)` | What the block holds and has not been given out, lent where it lies |
@@ -675,10 +675,12 @@ to the output
 
 Four [interfaces](../../words/interface.md) of the language say what a stream of bytes does, so that what
 reads and what writes are written apart and put together: `IReader` and `IWriter`, and their async sides,
-`IAsyncReader` and `IAsyncWriter`. A `StreamReader` is an `IReader` and an `IAsyncReader`, a `StreamWriter`
-is an `IWriter` and an `IAsyncWriter`, a connection ([`TcpStream`](./network.md#tcpstream),
-[`UnixStream`](./network.md#unixstream)) is all four, and a struct, a union or an enum of a program or of a
-package is one by naming it and writing its methods.
+`IAsyncReader` and `IAsyncWriter`; a fifth, `ISeekableReader`, is a reader that moves. A `StreamReader` is
+an `IReader`, an `IAsyncReader` and an `ISeekableReader` (the reader of a connection is no
+`ISeekableReader`: it has no place), a `StreamWriter` is an `IWriter` and an `IAsyncWriter`, a connection
+([`TcpStream`](./network.md#tcpstream), [`UnixStream`](./network.md#unixstream)) is the four, and a struct,
+a union or an enum of a program or of a package is one by naming it and writing its methods. A
+[`Compressor`](./compression.md#streams) is an `IWriter` and a `Decompressor` an `IReader`.
 
 | Interface | Its methods | What they do |
 |---|---|---|
@@ -690,10 +692,13 @@ package is one by naming it and writing its methods.
 | `IAsyncWriter : IClosable` | `async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None)` | What `writeBytes` does, without holding the thread |
 | | `async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None)` | What `flush` does, the same way |
 | | `async Result<void, IoError> closeAsync(this)` | What `close` does, the same way; closing is not cancelled, so it takes no token |
+| `ISeekableReader : IReader` | `Result<long, IoError> seek(ref this, SeekFrom to)` | Goes to a place and gives it, as [`seek`](#streamreader) does; a place before the start is `InvalidInput` |
 
 A function takes the contract as the type of its parameter, `ref IReader`, and is then written once for a
 file, the standard input, a connection, bytes in memory and a reader that wraps another reader. `readBytes`
-may give fewer bytes than the buffer holds, so what needs a count of bytes reads until it has them. A writer
+may give fewer bytes than the buffer holds, so what needs a count of bytes reads until it has them. Behind the
+contract a `StreamReader` gives what is there, as its `readSome` does, so a pipe or a connection is read as its
+bytes come; called on the reader itself, `readBytes` fills the buffer. A writer
 behind an `IWriter*` is closed before it ends, as a `StreamWriter` is, so the error of its last bytes is
 never lost; one behind an `IAsyncWriter*` is closed with `try await writer.closeAsync()`. In an async
 function a read goes through `IAsyncReader` and a write through `IAsyncWriter`: behind an `IReader` or an
@@ -750,6 +755,56 @@ READ THROUGH A CONTRACT
 `copy` reads a `StreamReader` and a `Capitals` with the same code and writes to the standard output, which
 is an `IWriter` as every `StreamWriter` is. `Capitals` owns the reader it wraps through the contract, so it
 wraps a file here and would wrap any other reader.
+
+### Bytes in memory
+
+`MemoryReader` and `MemoryWriter` are streams of bytes in memory, so what reads and writes a file reads and
+writes them: a test gives a reader its bytes so, and an archive that came over the network is read where it
+lies.
+
+| Signature | What it does |
+|---|---|
+| `MemoryReader(List<byte> bytes)` | A reader of `bytes`, which it owns; an `IReader`, an `IAsyncReader` and an `ISeekableReader` |
+| `Result<nint, IoError> readBytes(ref this, ref byte[] buffer)` | What is left, as much as the buffer holds; 0 at the end |
+| `Result<long, IoError> seek(ref this, SeekFrom to)` | Goes to a place; one past the end is taken, and reads there give 0 |
+| `MemoryWriter()` | A writer into memory; an `IWriter` and an `IAsyncWriter`. Writing never fails |
+| `List<byte> take(this)` | The bytes written; the writer ends, which closes it |
+
+A `MemoryWriter` is closed as any writer is, and `take` closes it: it is used up there, so the writer is
+neither closed again nor forgotten. `close` lets its bytes go.
+
+```sg
+Result<long, IoError> copy(ref IReader source, ref IWriter target) {
+    var buffer = byte[3]
+    long total = 0
+    while true {
+        var got = try source.readBytes(ref buffer)
+        if got == 0 {
+            return Ok(total)
+        }
+        try target.writeBytes(buffer[0..got])
+        total += (long)got
+    }
+}
+
+Result<void, IoError> main() {
+    var bytes = List<byte>()
+    bytes.addAll("one two three".asBytes())
+    var source = MemoryReader(bytes)
+    var target = MemoryWriter()
+    print(try copy(ref source, ref target))
+    _ = try source.seek(SeekFrom.Start(4))
+    print(try copy(ref source, ref target))
+    print(string.fromUtf8(read target.take()) ?? "not text")
+    return Ok()
+}
+```
+
+```text
+13
+9
+one two threetwo three
+```
 
 ## `Directory`
 
@@ -1104,7 +1159,7 @@ A built-in enum, `IEquatable` and `IFormattable`. It is not `ICopyable`: it owns
 | `Cancelled(Cancelled cancelled)` | A token was cancelled |
 | `NotAFile` | `File.openRegular` or `File.mapRead` met a pipe, a device or a socket, and did not open it; a lock of a stream that is no file |
 | `OutsideRoot` | A path given to a `DirectoryRoot` leads out of its folder: by `..`, by starting at the root of the system, or through a link |
-| `InvalidData` | Data that broke the rules of its format, as a reader that wraps another reader meets it (a gzip that is not one, [`GzipReader`](./compression.md#over-any-reader-gzipreader)). No call of the system gives it: a program or a package does |
+| `InvalidData` | Data that broke the rules of its format, as a reader that wraps another reader meets it (a gzip that is not one, the [`Decompressor`](./compression.md#streams) of `Gzip.reader`). No call of the system gives it: a program or a package does |
 | `NotATerminal` | No terminal where one was asked for: `Terminal.giveTo` or `takeBack` in a program without one, a program put in front (`Command.foreground`), `Terminal.rawMode` of an input or `Terminal.size` of an output that is none |
 | `ConnectionRefused`, `ConnectionReset`, `AddressInUse`, `AddressNotAvailable`, `HostNotFound`, `LineTooLong`, `MessageTooLong` | The network's |
 

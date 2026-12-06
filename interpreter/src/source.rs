@@ -27,7 +27,7 @@ static STD_FILES: &[(&str, &str, &[&str])] = &[
     ("random.sg", include_str!("std/random.sg"), &["Random", "SecureRandom"]),
     ("atomic.sg", include_str!("std/atomic.sg"), &["MemoryOrder"]),
     ("log.sg", include_str!("std/log.sg"), &["Log", "LogLevel"]),
-    ("streams.sg", include_str!("std/streams.sg"), &["IReader", "IWriter", "IAsyncReader", "IAsyncWriter"]),
+    ("streams.sg", include_str!("std/streams.sg"), &["IReader", "IWriter", "IAsyncReader", "IAsyncWriter", "ISeekableReader", "MemoryReader", "MemoryWriter"]),
 ];
 
 include!(concat!(env!("OUT_DIR"), "/std_names.rs"));
@@ -168,10 +168,10 @@ pub static STD_MODULES: &[StdModule] = &[
         name: "compression",
         module: "std.compression",
         files: &[
-            ("compression/compression.sg", include_str!("std/compression/compression.sg"), &["Deflate", "Zlib", "Gzip", "Compressor", "Decompressor", "GzipReader", "CompressError", "ZipReader", "ZipWriter"]),
+            ("compression/compression.sg", include_str!("std/compression/compression.sg"), &["Deflate", "Zlib", "Gzip", "Compressor", "Decompressor", "CompressError", "ZipReader", "ZipWriter"]),
             ("compression/zip.sg", include_str!("std/compression/zip.sg"), &["ZipReader", "ZipWriter", "ZipEntry", "ZipMethod", "ZipError"]),
         ],
-        types: &["Deflate", "Zlib", "Gzip", "Compressor", "Decompressor", "GzipReader", "CompressError", "ZipReader", "ZipWriter", "ZipEntry", "ZipMethod", "ZipError"],
+        types: &["Deflate", "Zlib", "Gzip", "Compressor", "Decompressor", "CompressError", "ZipReader", "ZipWriter", "ZipEntry", "ZipMethod", "ZipError"],
     },
     StdModule { name: "http", module: "std.http", files: &[("http/http.sg", include_str!("std/http/http.sg"), HTTP)], types: HTTP },
     StdModule { name: "encoding", module: "std.encoding", files: &[("encoding/encoding.sg", include_str!("std/encoding/encoding.sg"), ENCODING)], types: ENCODING },

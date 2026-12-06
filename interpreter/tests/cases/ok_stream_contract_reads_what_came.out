@@ -1,0 +1,14 @@
+came: plain 0
+answered: 7 bytes
+came: plain 1
+answered: 7 bytes
+came: plain 2
+answered: 7 bytes
+came: 10 bytes, packed 0
+answered: 10 bytes
+came: 910 bytes, packed 1
+answered: 910 bytes
+came: 1810 bytes, packed 2
+answered: 1810 bytes
+then: ""
+filled: 6000, 4000, 0

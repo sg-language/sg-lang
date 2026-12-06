@@ -1,7 +1,24 @@
 // Zip archives that come with the language (choices 1467, 1490, 1491, 1501-1520, 1615): an archive
 // written by `ZipWriter` with every kind of entry and read back by `ZipReader`, the same bytes on
 // every machine, the names a writer refuses, the limit of a read, `copyTo`, and `ZipReader.of`.
-// The folder is the first word of the command line.
+// Through the contracts of a stream (choice 2996): an archive read from bytes in memory and from a
+// reader that gives a few bytes at a time, an entry copied into memory and into a compressor, and
+// one added from memory. The folder is the first word of the command line.
+
+// A reader that moves and gives at most `step` bytes at a time, as a slow source does.
+struct Trickle : ISeekableReader {
+    MemoryReader inner
+    nint step
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        nint count = buffer.length().min(this.step)
+        return this.inner.readBytes(ref buffer[..count])
+    }
+
+    public Result<long, IoError> seek(ref this, SeekFrom to) {
+        return this.inner.seek(to)
+    }
+}
 
 string text() {
     var text = string.withCapacity(4000)
@@ -22,7 +39,7 @@ Result<void, ZipError> write(read string path, read string streamed) {
     var when = DateTime.utc(2026, 11, 20, 13, 45, 31) ?? DateTime.fromUnixSeconds(0)
     var old = DateTime.utc(1975, 6, 1, 8, 0, 0) ?? DateTime.fromUnixSeconds(0)
     var target = File.create(path) ?? panic("cannot write the archive")
-    var zip = ZipWriter.create(target)
+    var zip = ZipWriter.create(new target)
     var body = text()
     try zip.addDirectory("docs", when)
     try zip.add("docs/stored.txt", body.asBytes(), ZipMethod.Stored, when)
@@ -31,6 +48,10 @@ Result<void, ZipError> write(read string path, read string streamed) {
     var source = File.open(streamed) ?? panic("cannot read the file to stream")
     try zip.addFrom("streamed.txt", ref source, ZipMethod.Deflated, when)
     try zip.add("empty", "".asBytes(), ZipMethod.Stored, when)
+    var held = List<byte>()
+    held.addAll("from memory\n".repeat(300).asBytes())
+    var memory = MemoryReader(held)
+    try zip.addFrom("memory.txt", ref memory, ZipMethod.Deflated, when)
     // What a reader would refuse is not written (1510).
     refused("../evil", zip.add("../evil", "x".asBytes(), ZipMethod.Stored, when))
     refused("C:\\evil", zip.add("C:\\evil", "x".asBytes(), ZipMethod.Stored, when))
@@ -43,6 +64,14 @@ Result<void, ZipError> write(read string path, read string streamed) {
     refused("decomposed", zip.add("c\u{327}ay/s\u{327}eker.txt", "x".asBytes(), ZipMethod.Stored, when))
     refused("decomposed, upper case", zip.add("C\u{327}AY/S\u{327}EKER.TXT", "x".asBytes(), ZipMethod.Stored, when))
     return zip.close()
+}
+
+// An error of writing as the error of an archive.
+Result<void, ZipError> zipped(Result<void, IoError> result) {
+    match result {
+        Ok => return Ok()
+        Error(e) => return Error(ZipError.Io(e))
+    }
 }
 
 Result<void, ZipError> main(List<string> args) {
@@ -84,10 +113,10 @@ Result<void, ZipError> main(List<string> args) {
 
     // Any reader of a file, from where it stands; bytes that are no archive are `NotZip`.
     var source = File.open(read path) ?? panic("cannot open")
-    var again = try ZipReader.of(source)
+    var again = try ZipReader.of(new source)
     print(again.entries().length())
     var plain = File.open(read streamed) ?? panic("cannot open")
-    match ZipReader.of(plain) {
+    match ZipReader.of(new plain) {
         Ok(_) => print("an archive")
         Error(e) => print(e)
     }
@@ -96,5 +125,41 @@ Result<void, ZipError> main(List<string> args) {
         Error(e) => print($"{e}, {e == ZipError.Io(IoError.NotFound)}")
     }
     print($"{ZipMethod.Stored} {ZipMethod.Deflated}")
+
+    // The archive as bytes in memory, read as it is read from the file; and the same through a
+    // reader that gives seven bytes at a time, which the reader asks again until it has them.
+    var inMemory = try ZipReader.of(new MemoryReader(bytes.clone()))
+    var memoryEntry = inMemory.entries()[6].clone()
+    var fromMemory = try inMemory.readBytes(read memoryEntry, 1 << 20)
+    print($"from memory: {inMemory.entries().length()} entries, {memoryEntry.name} {fromMemory.length()} {Crc32.of(read fromMemory):x8}")
+    var slow = try ZipReader.of(new Trickle { inner = MemoryReader(bytes.clone()), step = 7 })
+    var slowEntry = slow.entries()[2].clone()
+    var slowly = try slow.readBytes(read slowEntry, 1 << 20)
+    print($"seven bytes at a time: {slow.entries().length()} entries, the text: {slowly[..] == body.asBytes()}")
+    // `copyTo` into any writer: bytes in memory, and a compressor that writes gzip into a file.
+    var kept = MemoryWriter()
+    try slow.copyTo(read slowEntry, ref kept, 1 << 20)
+    var copied = kept.take()
+    print($"copied into memory: {copied[..] == body.asBytes()}")
+    var gzPath = Path.join(read args[0], "entry.gz")
+    var packed = Gzip.writer(new (File.create(read gzPath) ?? panic("cannot write the gzip")), 6)
+    try slow.copyTo(read slowEntry, ref packed, 1 << 20)
+    try zipped(packed.close())
+    var gz = File.readBytes(read gzPath) ?? panic("cannot read the gzip")
+    var opened = Gzip.decompress(read gz, 1 << 20) ?? List<byte>()
+    print($"copied into gzip: {opened[..] == body.asBytes()}")
+    // Bytes in memory that are no archive, and an archive cut short.
+    var notZip = List<byte>()
+    notZip.addAll(body.asBytes())
+    match ZipReader.of(new MemoryReader(notZip)) {
+        Ok(_) => print("an archive")
+        Error(e) => print(e)
+    }
+    var cut = List<byte>()
+    cut.addAll(bytes[..bytes.length() - 30])
+    match ZipReader.of(new MemoryReader(cut)) {
+        Ok(_) => print("an archive")
+        Error(e) => print(e)
+    }
     return Ok()
 }

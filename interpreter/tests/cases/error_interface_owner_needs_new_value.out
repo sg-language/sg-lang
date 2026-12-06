@@ -1,0 +1,5 @@
+error: expected `IWriter*`, found `StreamWriter`
+  --> error_interface_owner_needs_new_value.sg:6:30
+ 6 |     var packed = Gzip.writer(target, 6)
+   |                              ^^^^^^
+  hint: an `IWriter*` is made with `new`: `new target`

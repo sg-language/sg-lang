@@ -139,7 +139,6 @@ FileInfo	library type	Types of the library	a type of the library, in Files and f
 FileKind	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#directory
 Func	library type	Types of the library	the type of a function as a value: Func<int, bool> holds the address of a named function that takes an int and returns a bool	func	https://sg-lang.org/reference/func
 Gzip	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression
-GzipReader	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression#over-any-reader-gzipreader
 HashMap	library type	Types of the library	a type of the library, in Collections		https://sg-lang.org/library/collections#hashmapk-v
 HashSet	library type	Types of the library	a type of the library, in Collections		https://sg-lang.org/library/collections#hashsett
 Hex	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#hex
@@ -155,6 +154,7 @@ Instant	library type	Types of the library	a type of the library, in Time		https:
 IoError	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#ioerror
 IReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 IRows	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#irows
+ISeekableReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 IWriter	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 Json	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#when-the-text-is-not-json
 JsonError	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#when-the-text-is-not-json
@@ -169,6 +169,8 @@ LogLevel	library type	Types of the library	a type of the library, in Log		https:
 MappedFile	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#a-file-in-memory
 Memory	library type	Types of the library	a type of the library, in Memory and C		https://sg-lang.org/library/memory#memory
 MemoryOrder	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#atomic-t
+MemoryReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#bytes-in-memory
+MemoryWriter	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#bytes-in-memory
 Multicast	library type	Types of the library	a type of the library, in Socket options		https://sg-lang.org/library/netoptions#multicast
 NormalizationForm	library type	Types of the library	a type of the library, in Normal forms of Unicode		https://sg-lang.org/library/unicode
 NumberError	library type	Types of the library	a type of the library, in Numbers		https://sg-lang.org/library/numbers#numbers-from-text

@@ -4,7 +4,7 @@
 
 Result<void, IoError> main(List<string> args) {
     var path = Path.join(read args[0], "x.z")
-    var writer = Zlib.writer(try File.create(read path), -1)
+    var writer = Zlib.writer(new (try File.create(read path)), -1)
     try writer.close()
     return Ok()
 }

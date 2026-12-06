@@ -1,9 +1,11 @@
 // The contracts of a stream of bytes, which the language holds so that what reads and what writes
 // can be written apart and put together: `IReader` and `IWriter`, and their async sides,
-// `IAsyncReader` and `IAsyncWriter`. A `StreamReader` and a `StreamWriter` have them, and so does
-// any struct, union or enum of a program or a package that names one and writes its methods. A function that takes a
-// `ref IReader` reads a file, the standard input, and a reader that unpacks what another reader
-// reads, with the same code.
+// `IAsyncReader` and `IAsyncWriter`, with `ISeekableReader` for what is read from any place. A
+// `StreamReader` and a `StreamWriter` have them, and so does any struct, union or enum of a
+// program or a package that names one and writes its methods. A function that takes a `ref
+// IReader` reads a file, the standard input, bytes in memory, and a reader that unpacks what
+// another reader reads, with the same code. `MemoryReader` and `MemoryWriter` are the streams of
+// bytes in memory (choice 2994).
 
 // What bytes are read from. `readBytes` puts bytes into the buffer and gives how many: at least
 // one while there are more, never more than the buffer holds, and 0 at the end (and for a buffer
@@ -38,16 +40,132 @@ public interface IAsyncWriter : IClosable {
     async Result<void, IoError> closeAsync(this)
 }
 
-// What a `StreamReader` does for `IReader` and `IAsyncReader`: the functions the table of a
-// `StreamReader` for those interfaces holds, each with the reader as its first parameter. Never
-// built, and not named by a program: the compiler finds them by the names of the methods.
+// A reader that moves (choice 2996): `seek` goes to a place, as a `StreamReader`'s does, and gives
+// it; a place before the start is `InvalidInput`. What reads an archive from its end, as a zip
+// reader does, asks for it. A `StreamReader` has it, but the reader of a connection, which has no
+// place; a pipe or the standard input gives `NotSeekable`.
+public interface ISeekableReader : IReader {
+    Result<long, IoError> seek(ref this, SeekFrom to)
+}
+
+// Bytes in memory, read as a stream (choice 2994): what reads a file reads them, and a test gives
+// a reader its bytes so. It owns them; `readBytes` gives what is left, up to what the buffer
+// holds, so it fills the buffer until the end. It moves anywhere, as a file does, and never waits.
+public struct MemoryReader : ISeekableReader, IAsyncReader {
+    List<byte> bytes
+    // Where the next read begins, which may lie past the end after a seek.
+    long at
+
+    public MemoryReader create(List<byte> bytes) {
+        return MemoryReader { bytes = bytes, at = 0 }
+    }
+
+    // What comes next, as much as the buffer holds; 0 at the end.
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        long left = (long)this.bytes.length() - this.at
+        if left <= 0 {
+            return Ok(0)
+        }
+        nint from = (nint)this.at
+        nint count = buffer.length().min((nint)left)
+        buffer[0..count].copyFrom(this.bytes[from..from + count])
+        this.at += (long)count
+        return Ok(count)
+    }
+
+    // The same: bytes in memory are never waited for, so the token is never looked at.
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return this.readBytes(ref buffer)
+    }
+
+    // Goes to a place, counted from the start, from where the reader stands or from the end, and
+    // gives it. A place past the end is taken, and reads there give 0.
+    public Result<long, IoError> seek(ref this, SeekFrom to) {
+        long base = 0
+        long offset = 0
+        match to {
+            Start(at) => offset = at
+            Current(by) => {
+                base = this.at
+                offset = by
+            }
+            End(by) => {
+                base = (long)this.bytes.length()
+                offset = by
+            }
+        }
+        if offset < 0 && offset < -base {
+            return Error(IoError.InvalidInput)
+        }
+        if offset > 0 && base > long.MaxValue - offset {
+            return Error(IoError.InvalidInput)
+        }
+        this.at = base + offset
+        return Ok(this.at)
+    }
+}
+
+// Bytes in memory, written as a stream (choice 2994): what writes a file writes them. `take` gives
+// them and ends the writer, and so closes it; `close` lets them go. Writing never fails.
+public struct MemoryWriter : IWriter, IAsyncWriter {
+    List<byte> bytes
+
+    public MemoryWriter create() {
+        return MemoryWriter { bytes = List<byte>() }
+    }
+
+    // Adds the bytes at the end.
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        this.bytes.addAll(bytes)
+        return Ok()
+    }
+
+    // Nothing is held back, so nothing is sent on.
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    // Ends the writer and lets its bytes go.
+    public Result<void, IoError> close(this) {
+        return Ok()
+    }
+
+    // The same as `writeBytes`: nothing is waited for, so the token is never looked at.
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        return this.writeBytes(bytes)
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        return Ok()
+    }
+
+    // The bytes written; the writer ends, which closes it.
+    public List<byte> take(this) {
+        return this.bytes
+    }
+}
+
+// What a `StreamReader` does for `IReader`, `IAsyncReader` and `ISeekableReader`: the functions
+// the table of a `StreamReader` for those interfaces holds, each with the reader as its first
+// parameter. Never built, and not named by a program: the compiler finds them by the names of the
+// methods. Behind the contract a read gives what is there, as `readSome` does (choice 3003): what
+// the block holds, or what one read of the system gives, so a pipe or a connection is read as its
+// bytes come. The reader's own `readBytes` fills the buffer.
 struct StreamReaderAs {
     Result<nint, IoError> readBytes(ref StreamReader reader, ref byte[] buffer) {
-        return reader.readBytes(ref buffer)
+        return reader.readSome(ref buffer)
+    }
+
+    Result<long, IoError> seek(ref StreamReader reader, SeekFrom to) {
+        return reader.seek(to)
     }
 
     async Result<nint, IoError> readBytesAsync(ref StreamReader reader, ref byte[] buffer, read CancellationToken token) {
-        return await reader.readBytesAsync(ref buffer, read token)
+        return await reader.readSomeAsync(ref buffer, read token)
     }
 }
 

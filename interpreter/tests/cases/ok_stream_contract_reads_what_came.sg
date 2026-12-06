@@ -1,0 +1,67 @@
+// Behind `IReader` a reader gives what is there (choice 3003): the reader of a connection gives
+// each message as it comes, and so does the reader `Gzip.reader` gives over a connection, whose
+// writer flushes after each message. Each side waits for the answer to a message before it sends
+// the next, so a read that waited for its buffer to fill would wait for ever. Called on the
+// reader itself, `readBytes` fills the buffer, as it always did.
+
+// What came next through the contract, as text; "" at the end.
+Result<string, IoError> next(ref IReader source) {
+    var buffer = byte[4096]
+    var got = try source.readBytes(ref buffer)
+    return Ok((string.fromUtf8(buffer[0..got]) ?? "not text").clone())
+}
+
+// Three messages on one connection, each sent when the last is answered; then three in gzip on
+// another, answered on a third.
+Result<void, IoError> ask(TcpListener listener) {
+    var plain = try listener.accept()
+    var replies = plain.reader()
+    for i in 0..3 {
+        try plain.writeBytes($"plain {i}".toString().asBytes())
+        print($"answered: {try next(ref replies)}")
+    }
+    var questions = try listener.accept()
+    var answers = try listener.accept()
+    var packed = Gzip.writer(new questions, 6)
+    for i in 0..3 {
+        try packed.writeBytes($"packed {i}, {"and more ".repeat(i * 100)}".toString().asBytes())
+        try packed.flush()
+        print($"answered: {try next(ref answers)}")
+    }
+    return packed.close()
+}
+
+Result<void, IoError> main() {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var asking = Task.run(ask, listener)
+
+    var conn = try TcpStream.connect(read address)
+    var reader = conn.reader()
+    for _ in 0..3 {
+        var message = try next(ref reader)
+        print($"came: {message}")
+        try conn.writeBytes($"{message.length()} bytes".toString().asBytes())
+    }
+
+    var questions = try TcpStream.connect(read address)
+    var answers = try TcpStream.connect(read address)
+    var unpacked = Gzip.reader(new questions, 1 << 20)
+    for _ in 0..3 {
+        var message = try next(ref unpacked)
+        print($"came: {message.length()} bytes, {message[..8]}")
+        try answers.writeBytes($"{message.length()} bytes".toString().asBytes())
+    }
+    print($"then: \"{try next(ref unpacked)}\"")
+    try asking.wait()
+
+    // The reader's own `readBytes` fills the buffer unless the end comes first.
+    var path = Path.join(read Directory.temp(), "sg-reads-what-came.txt")
+    var digits = "0123456789".repeat(1000)
+    try File.writeText(read path, read digits)
+    var file = try File.open(read path)
+    var buffer = byte[6000]
+    print($"filled: {try file.readBytes(ref buffer)}, {try file.readBytes(ref buffer)}, {try file.readBytes(ref buffer)}")
+    try File.delete(read path)
+    return Ok()
+}

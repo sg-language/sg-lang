@@ -24,9 +24,8 @@ open into more is the error `TooLarge`, not memory run out.
 |---|---|
 | `List<byte> Gzip.compress(read byte[] data, int level)` | The data compressed at `level`, 0 to 9 |
 | `Result<List<byte>, CompressError> Gzip.decompress(read byte[] data, nint limit)` | The data opened, at most `limit` bytes |
-| `Compressor Gzip.writer(StreamWriter target, int level)` | A writer that compresses what it is given into `target` |
-| `Decompressor Gzip.reader(StreamReader source, long limit)` | A reader of what `source` holds, opened as it is read |
-| `GzipReader(IReader* source, long limit)` | The same over any reader, and a reader itself: [`GzipReader`](#over-any-reader-gzipreader) |
+| `Compressor Gzip.writer(IWriter* target, int level)` | A writer that compresses what it is given into `target`, any writer it owns |
+| `Decompressor Gzip.reader(IReader* source, long limit)` | A reader of what `source` holds, any reader it owns, opened as it is read |
 
 `Zlib` and `Deflate` have the same four. A level outside 0 to 9 is a panic, one written in the program
 as well. 6 is zlib's default, 1 the fastest that compresses, and 0 stores
@@ -114,28 +113,54 @@ corrupt compressed data at byte 11
 
 ## Streams
 
-`Compressor` compresses into a `StreamWriter` a piece at a time, with `writeBytes`, and `close` ends the
-stream, writes what is left and closes the writer; like a `StreamWriter`, a local one is closed before it ends
-(`IClosable`). At levels 1 to 9 the bytes are the same however the data is cut into pieces; at level 0 the stored
-blocks follow the pieces, as zlib's do.
+The writer and the reader take any stream they own: a file, a connection, bytes in memory, another compressor
+([the contracts of a stream](./files.md#the-contracts-of-a-stream)). `new` hands one over, as `Gzip.writer(new
+(try File.create(path)), 6)` hands over a file; the compressor closes it when it is closed, and the
+decompressor lets it go when it ends.
 
-`Decompressor` reads a `StreamReader` and gives what it opens with the calls a `StreamReader` has:
+`Compressor` compresses into its writer a piece at a time, and is a writer itself, an `IWriter`, so it goes where
+any writer goes:
+
+| Signature | What it does |
+|---|---|
+| `Result<void, IoError> writeBytes(ref this, read byte[] data)` | Compresses `data`; what is compressed goes to the target as it fills a block |
+| `Result<void, IoError> flush(ref this)` | Writes all that was given so far, at a whole byte, and flushes the target |
+| `Result<void, IoError> close(this)` | Ends the stream, writes what is left and closes the target |
+
+Like a `StreamWriter`, a local one is closed before it ends (`IClosable`). At levels 1 to 9 the bytes are the same
+however the data is cut into pieces; at level 0 the stored blocks follow the pieces, as zlib's do.
+
+`flush` is zlib's `Z_SYNC_FLUSH`, and gives zlib's bytes: what was given is compressed, the block is ended, and an
+empty stored block (`00 00 FF FF`) brings the stream to a whole byte, so that the reader at the other end opens
+every byte given so far before any more come. A protocol of questions and answers flushes after each question.
+It costs a few bytes and a little of the ratio each time; a flush with nothing given since the last one adds none.
+
+`Decompressor` reads its reader and gives what it opens with the calls a `StreamReader` has, and is a reader
+itself, an `IReader`:
 
 | Signature | What it does |
 |---|---|
 | `Result<nint, CompressError> readSome(ref this, ref byte[] buffer)` | What is opened next, as much as is ready; 0 at the end |
-| `Result<nint, CompressError> readBytes(ref this, ref byte[] buffer)` | Fills the buffer unless the end comes first; how many bytes |
+| `Result<nint, IoError> readBytes(ref this, ref byte[] buffer)` | What is opened next, as `readSome` gives it; 0 at the end. The reading of `IReader` |
 | `Result<bool, CompressError> readLine(ref this, ref string line)` | The next line into `line`, without its `\n` or `\r\n`; `false` at the end |
 | `Result<string, CompressError> readText(ref this)` | All that is left, as text |
 
 The limit counts every byte the reader opens; the bytes up to it are given, and asking for one more is
 `TooLarge`. A limit of `long.MaxValue` is no limit. The end of the stream must be the end of the source too. A
 line, and a character of several bytes, is given whole wherever the blocks of the stream end, and a last line
-with no `\n` is a line.
+with no `\n` is a line. The reader opens all that has come before it reads more, so a source that gives its
+bytes a few at a time, as a connection does, gives them as soon as they open; and when the data is wrong or cut
+short, the bytes opened before the error are given first, as zlib gives them, and the error at the next
+call, and at every call after it.
+
+`readBytes` is the reading of the contract, where an error is an `IoError`, which is all a reader can say there:
+data that is not what the format says, that ends early, whose checksum is not the one written after it, or that
+is followed by more bytes is `IoError.InvalidData`; more than the limit is `IoError.TooLong`; and an error of the
+reader it opens is that error. `readSome`, `readLine` and `readText` give a `CompressError`, which tells them apart.
 
 ```sg
 Result<void, IoError> write(read string path) {
-    var writer = Gzip.writer(try File.create(read path), 6)
+    var writer = Gzip.writer(new (try File.create(read path)), 6)
     for i in 0..1000 {
         try writer.writeBytes($"event {i}\n".toString().asBytes())
     }
@@ -143,7 +168,7 @@ Result<void, IoError> write(read string path) {
 }
 
 Result<nint, CompressError> count(StreamReader source) {
-    var reader = Gzip.reader(source, 1 << 20)
+    var reader = Gzip.reader(new source, 1 << 20)
     var line = string.withCapacity(32)
     nint lines = 0
     while try reader.readLine(ref line) {
@@ -177,23 +202,59 @@ the first: event 0
 1000 lines
 ```
 
-## Over any reader: `GzipReader`
+After a flush, what the writer wrote opens into all it was given, though the stream goes on; read before the
+stream is ended, the bytes come first and then the error that says the stream does not end there:
 
-A `GzipReader` opens the gzip that any reader gives, and is a reader itself: it has
-[the contract `IReader`](./files.md#the-contracts-of-a-stream), so it goes where a `ref IReader` or an
-`IReader*` is asked for. What reads a file then reads a gzip that comes from a file, from a connection, from
-bytes in memory, or from another reader that wraps one.
+```sg
+void next(ref Decompressor reader, ref string line) {
+    match reader.readLine(ref line) {
+        Ok(more) => {
+            if more {
+                print(line)
+            } else {
+                print("the end")
+            }
+        }
+        Error(cause) => print(cause)
+    }
+}
 
-| Signature | What it does |
-|---|---|
-| `GzipReader(IReader* source, long limit)` | A reader of the gzip `source` gives, which it owns; at most `limit` bytes in all |
-| `Result<nint, IoError> readBytes(ref this, ref byte[] buffer)` | What is opened next, as much as is ready; 0 at the end |
+Result<void, IoError> main() {
+    var path = "live.gz"
+    var writer = Gzip.writer(new (try File.create(read path)), 6)
+    try writer.writeBytes("the first line\n".asBytes())
+    try writer.flush()
+    var so = try File.readBytes(read path)
+    var reader = Gzip.reader(new MemoryReader(so), 1 << 20)
+    var line = string.withCapacity(32)
+    next(ref reader, ref line)
+    next(ref reader, ref line)
+    try writer.writeBytes("the second line\n".asBytes())
+    try writer.close()
+    var all = Gzip.reader(new (try File.open(read path)), 1 << 20)
+    for _ in 0..3 {
+        next(ref all, ref line)
+    }
+    try File.delete(read path)
+    return Ok()
+}
+```
 
-Behind the contract an error is an `IoError`, which is all a reader can say there: data that is not gzip, that
-ends early, whose checksum is not the one written after it, or that is followed by more bytes is
-`IoError.InvalidData`; more than the limit is `IoError.TooLong`; and an error of the reader it wraps is that
-error. `Gzip.reader`, over a file, gives a `CompressError`, which tells them apart. The source may give its
-bytes a few at a time, as a connection does.
+It prints:
+
+```text
+the first line
+the compressed data ends before its stream does
+the first line
+the second line
+the end
+```
+
+## Over any reader and any writer
+
+Since a `Decompressor` has [the contract `IReader`](./files.md#the-contracts-of-a-stream) and a `Compressor`
+the contract `IWriter`, what reads a file reads a gzip that comes from a file, from a connection, from bytes in
+memory, or from another reader that wraps one; and what writes a file writes one compressed.
 
 The gzip of a connection, written to a file, by the `copy` that copies any reader to any writer:
 
@@ -231,7 +292,7 @@ Result<void, IoError> main() {
     var server = Task.run(serve, listener)
 
     var conn = try TcpStream.connect(read address)
-    var unpacked = GzipReader(new conn, 1 << 20)
+    var unpacked = Gzip.reader(new conn, 1 << 20)
     var output = try File.create("events.txt")
     var total = try copy(ref unpacked, ref output)
     try output.close()
@@ -255,9 +316,10 @@ It prints:
 the first line: event 0
 ```
 
-`new conn` hands the connection to the `GzipReader`, which owns it as an `IReader*` and closes it where it
-ends. `copy` knows neither that its reader opens gzip nor that the bytes come over the network; given a
-`GzipReader` over `new (try File.open("events.gz"))` it would do the same for a file.
+`new conn` hands the connection to the reader, which owns it as an `IReader*` and closes it where it ends.
+`copy` knows neither that its reader opens gzip nor that the bytes come over the network; given
+`Gzip.reader(new (try File.open("events.gz")), limit)` it would do the same for a file, and given a
+`Gzip.writer` as its target it would compress what it copies.
 
 ## How fast
 

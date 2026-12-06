@@ -4,7 +4,7 @@ error: this is not the `readBytes` that `IReader` asks for
  4 |     public Result<int, IoError> readBytes(ref this, ref byte[] buffer) {
    |                                 ^^^^^^^^^
   `IReader` declares it here:
-  --> <built-in>/std/streams.sg:13:27
- 13 |     Result<nint, IoError> readBytes(ref this, ref byte[] buffer)
+  --> <built-in>/std/streams.sg:15:27
+ 15 |     Result<nint, IoError> readBytes(ref this, ref byte[] buffer)
     |                           ^^^^^^^^^
   hint: `public Result<nint, IoError> readBytes(ref this, ref byte[] buffer)`

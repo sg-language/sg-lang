@@ -998,7 +998,9 @@ impl Ty {
     /// for an interface holds those functions, and the interpreter calls them by their names.
     pub fn contracts(&self) -> Option<(&'static str, &'static [&'static str])> {
         match self {
-            Ty::Reader(_) => Some(("std.StreamReaderAs", &["std.IReader", "std.IAsyncReader"])),
+            // A reader moves (choice 2996), but the reader of a connection, which has no place.
+            Ty::Reader(false) => Some(("std.StreamReaderAs", &["std.IReader", "std.IAsyncReader", "std.ISeekableReader"])),
+            Ty::Reader(true) => Some(("std.StreamReaderAs", &["std.IReader", "std.IAsyncReader"])),
             Ty::Writer => Some(("std.StreamWriterAs", &["std.IWriter", "std.IAsyncWriter"])),
             // A connection is read and written (choice 2949).
             Ty::Socket(Net::Tcp) => Some(("std.TcpStreamAs", &["std.IReader", "std.IWriter", "std.IAsyncReader", "std.IAsyncWriter"])),

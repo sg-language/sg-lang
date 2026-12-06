@@ -37,8 +37,8 @@ true
 [line 450]
 600
 5890 true
-600 108
-the data opens into more bytes than the limit
+1000: too long, true
+1000: the data opens into more bytes than the limit, true
 true [ab]
 invalid text at byte 5
 invalid text at byte 5

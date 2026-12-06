@@ -14,7 +14,7 @@
 
 Result<void, IoError> compress(read string path, read string out) {
     var source = try File.open(read path)
-    var writer = Gzip.writer(try File.create(read out), 6)
+    var writer = Gzip.writer(new (try File.create(read out)), 6)
     var buffer = byte[65536]
     long total = 0
     while true {
@@ -31,7 +31,7 @@ Result<void, IoError> compress(read string path, read string out) {
 }
 
 Result<void, CompressError> decompress(read string path) {
-    var reader = Gzip.reader(try File.open(read path), long.MaxValue)
+    var reader = Gzip.reader(new (try File.open(read path)), long.MaxValue)
     var buffer = byte[65536]
     while true {
         nint count = try reader.readSome(ref buffer)

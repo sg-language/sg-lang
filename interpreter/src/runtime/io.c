@@ -1008,7 +1008,7 @@ static inline int sg_read_bytes(sg_reader* r, uint8_t* to, int64_t len, int64_t*
 }
 /* `readSome`: what the block holds, or, when it is empty, what one read of the system gives; at
    most `len` bytes, `*got` says how many (0 at the end). */
-static int sg_read_some(sg_reader* r, uint8_t* to, int64_t len, int64_t* got) {
+static int sg_read_some_more(sg_reader* r, uint8_t* to, int64_t len, int64_t* got) {
     *got = 0;
     r->checked = r->done;
 #if SG_NET
@@ -1047,6 +1047,20 @@ static int sg_read_some(sg_reader* r, uint8_t* to, int64_t len, int64_t* got) {
     r->done += n;
     *got = n;
     return 0;
+}
+/* The same, as `sg_read_bytes` does it: what the block of a file holds all of is one copy, and no
+   call when it is small, so a reader read a few bytes at a time through `IReader`, which gives
+   what is there (choice 3003), costs what `readBytes` costs. */
+static inline int sg_read_some(sg_reader* r, uint8_t* to, int64_t len, int64_t* got) {
+    if (len > 0 && len <= r->len - r->at && !r->sock) {
+        r->checked = r->done;
+        sg_move(to, r->block + r->at, (size_t)len);
+        r->at += len;
+        r->done += len;
+        *got = len;
+        return 0;
+    }
+    return sg_read_some_more(r, to, len, got);
 }
 /* The most `fill` lets the block hold: the longest line of the reader of a connection, 64 KB for
    a file, the input and the pipe of another program (1736). */
