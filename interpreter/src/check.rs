@@ -4282,7 +4282,7 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
     if whole && prog.freestanding {
         // The types the program writes in its signatures and its fields.
         let mut declared: Vec<(Span, Ty)> = Vec::new();
-        let own = |name: &str| module_of(name) != crate::source::STD_MODULE;
+        let own = |name: &str| !crate::source::of_core(name);
         let signature = |declared: &mut Vec<(Span, Ty)>, func: &Func, sig: &FuncSig| {
             declared.extend(func.params.iter().zip(&sig.params).map(|(param, ty)| (param.ty.span, ty.clone())));
             declared.push((func.ret.span, sig.ret.clone()));

@@ -1,0 +1,59 @@
+// The types that came with the compiler as packages are of the language as `Writer` is (choices 2964,
+// 2969): a program without an operating system uses those that need none, and what the rest of each
+// does (`print` in the help of `CommandLine`, the files of a zip archive) is left out of the C.
+// The machine of the test gives `board_write` and the memory.
+extern {
+    void board_write(raw byte text, nuint length)
+    raw byte board_memory()
+    nuint board_memory_size()
+}
+
+void write(read string text) {
+    var bytes = text.asBytes()
+    unsafe board_write(bytes.pointer(), (nuint)bytes.length())
+}
+
+void onPanic(read string message) {
+    write(read message)
+}
+
+struct Heap {
+    nuint used
+}
+
+raw Heap heap() {
+    return unsafe (raw Heap)board_memory()
+}
+
+raw byte allocate(nuint size, nuint align) {
+    var h = heap()
+    unsafe {
+        if h[0].used == 0 {
+            h[0].used = 64
+        }
+        var start = (h[0].used + align - 1) & ~(align - 1)
+        if start + size > board_memory_size() {
+            return null
+        }
+        h[0].used = start + size
+        return (raw byte)h + (nint)start
+    }
+}
+
+void release(raw byte block, nuint size, nuint align) {
+}
+
+export void start() {
+    write(read Hex.encode("Hi".asBytes()))
+    write(read "\n")
+    write(read Base64.encode("Hi".asBytes()))
+    write(read "\n")
+    write(read Unicode.normalize("e\u{301}", NormalizationForm.C))
+    write(read "\n")
+    var cl = CommandLine("tool", "Does a thing.")
+    cl.flag("verbose", 'v', "Says more")
+    match cl.parse(read string[2] { "-v", "file" }) {
+        Ok(_) => write(read "a word too many\n")
+        Error(e) => write(read $"{e}\n".toString())
+    }
+}

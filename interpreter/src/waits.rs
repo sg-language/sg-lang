@@ -386,10 +386,10 @@ fn channel_loops<'a>(block: &'a Block, each: &mut dyn FnMut(&'a Stmt)) {
     }
 }
 
-/// Whether a function is of the language's own module, by its full name. One of a module of the
-/// library is not: it is written as a package is, and looked into as the program's own are.
+/// Whether a function comes with the compiler, by its full name: of the language's own module or of
+/// a module of the library, which are looked into alike (choice 2969).
 fn in_std(name: &str) -> bool {
-    crate::source::of_language(name).is_some()
+    crate::source::of_core(name)
 }
 
 /// Whether this is the end of a value of the language's own module, which does not hold the
@@ -483,10 +483,10 @@ const DISK: [&str; 19] = [
 /// A function as a message names it: as the program writes it, `Directory.list` and `File.info`
 /// for those of the language's own module, the name alone for the program's own.
 fn shown(name: &str) -> String {
-    match (crate::source::of_language(name), file_alias(name)) {
+    match (crate::source::of_core(name), file_alias(name)) {
         (_, Some(alias)) => format!("File.{alias}"),
-        (Some(_), None) => shown_std(name),
-        (None, None) => short_name(name).to_string(),
+        (true, None) => shown_std(name),
+        (false, None) => short_name(name).to_string(),
     }
 }
 

@@ -7047,7 +7047,7 @@ impl<'a> Emitter<'a> {
                 None => short_name(&func.name).to_string(),
             };
             let full = owner.map_or_else(|| func.name.clone(), |owner| format!("{owner}.{}", func.name));
-            self.func_bodies.push((name.clone(), if crate::source::of_language(&full).is_some() { format!("std:{shown}") } else { shown }, body.clone()));
+            self.func_bodies.push((name.clone(), if crate::source::of_core(&full) { format!("std:{shown}") } else { shown }, body.clone()));
         }
         // What the function was given by value and still owns at its end.
         if !ends_by_leaving(&func.body) {

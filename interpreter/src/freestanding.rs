@@ -213,7 +213,7 @@ pub(crate) fn hold(prog: &Program, declared: &[(Span, Ty)], rule: &Rule) -> Res<
     for (owner, methods) in prog.structs.iter().map(|decl| (&decl.name, &decl.methods)).chain(prog.enums.iter().map(|decl| (&decl.name, &decl.methods))) {
         bodies.extend(methods.iter().map(|method| (format!("{owner}.{}", method.name), method)));
     }
-    let mut scans: Vec<(String, Body, bool)> = bodies.iter().map(|(name, func)| (name.clone(), scan(&func.body, func.is_async, func.name_span, rule), crate::source::of_language(name).is_some())).collect();
+    let mut scans: Vec<(String, Body, bool)> = bodies.iter().map(|(name, func)| (name.clone(), scan(&func.body, func.is_async, func.name_span, rule), crate::source::of_core(name))).collect();
     if rule.tests {
         scans.extend(prog.tests.iter().map(|test| (String::new(), scan(&test.body, false, test.name_span, rule), false)));
     }

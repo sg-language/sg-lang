@@ -217,6 +217,15 @@ pub fn of_language(full: &str) -> Option<&str> {
     full.strip_prefix("std.").filter(|_| !of_library(full))
 }
 
+/// Whether the name `full` comes with the compiler: of the language's own module (`std.Writer`) or
+/// of a module of the library (`std.json.Json.parse`). Both are held to the rules a program meets
+/// only where the program calls into them, as `Writer` is (choice 2969): what waits, what needs an
+/// operating system and what allocates is told at the program's call, and a function of either that
+/// nothing calls is left out.
+pub fn of_core(full: &str) -> bool {
+    full.starts_with("std.")
+}
+
 /// Whether the name `full` is of a module of the library: `std.json.Json`, `std.json.Json.parse`.
 pub fn of_library(full: &str) -> bool {
     full.strip_prefix("std.").and_then(|rest| rest.split_once('.')).is_some_and(|(module, _)| LIBRARY.iter().any(|library| library.name == module))
