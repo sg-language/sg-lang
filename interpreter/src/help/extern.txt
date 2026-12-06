@@ -530,7 +530,7 @@ WHAT THE COMPILER REFUSES
            hint: `extern "./native.c" { ... }`
 
 SEE ALSO
-     sg help unsafe, sg help raw, sg help export, sg help struct, sg help
-     public, sg help use, sg help vector
+     sg help unsafe, sg help raw, sg help export, sg help cfunc, sg help
+     struct, sg help public, sg help use, sg help vector
 
      https://sg-lang.org/reference/extern.html

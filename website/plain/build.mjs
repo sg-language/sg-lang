@@ -275,8 +275,8 @@ const compilerTypes = new Set();
 // Every other type of the language, which no heading names (`File`, `Json`, `Signal`), is a name of the index too,
 // so that `sg help File` finds it as `sg help List` does. Its line points to the place that tells of it most: on
 // the library page whose summary names it (`File` on that of files, not on the many that open one), else on the
-// library page whose code names it most, else on the page of a word (`CFunc` on that of `export`); on that page,
-// the part whose code names it most. A sentence that names it tells of it more than a table or a program that
+// library page whose code names it most, else on the page of a word that names it most; on that page, the part
+// whose code names it most. A sentence that names it tells of it more than a table or a program that
 // uses it, and weighs half as much again (`RegexMatch` is told of under "Matches and groups", and only returned
 // by the calls of the table above). A type of the language that no page names in code is a type nobody can learn
 // of, and stops the build.
@@ -849,7 +849,7 @@ const manCommand = (page) =>
 const REFERENCE_GROUPS = [
   ['Variables and values', ['const', 'false', 'interpolation', 'null', 'operators', 'static', 'this', 'true', 'var']],
   ['Control flow', ['break', 'conditional', 'continue', 'else', 'for', 'if', 'in', 'is', 'match', 'not', 'or', 'range', 'return', 'when', 'while', 'yield']],
-  ['Built-in types', ['array', 'bool', 'byte', 'char', 'double', 'float', 'index-from-end', 'int', 'list', 'long', 'nint', 'nuint', 'sbyte', 'short', 'slice', 'string', 'tuple', 'uint', 'ulong', 'ushort', 'void']],
+  ['Built-in types', ['array', 'bool', 'byte', 'char', 'double', 'float', 'func', 'index-from-end', 'int', 'list', 'long', 'nint', 'nuint', 'sbyte', 'short', 'slice', 'string', 'tuple', 'uint', 'ulong', 'ushort', 'void']],
   ['Your own types', ['alias', 'distinct', 'enum', 'flags', 'interface', 'readonly', 'struct', 'type-parameter', 'union', 'where', 'with']],
   ['Ownership and borrowing', ['as', 'checked', 'new', 'read', 'ref', 'same', 'share', 'shared', 'swap', 'weak']],
   ['Errors and null', ['not-implemented', 'null-coalescing', 'null-conditional', 'nullable', 'panic', 'try']],
@@ -857,7 +857,7 @@ const REFERENCE_GROUPS = [
   ['Modules', ['public', 'use']],
   ['Testing', ['assert', 'test']],
   ['Tasks', ['async', 'atomic', 'await', 'lock', 'locked']],
-  ['C and the machine', ['align', 'embed', 'export', 'extern', 'packed', 'pointer', 'raw', 'unsafe', 'vector']],
+  ['C and the machine', ['align', 'cfunc', 'embed', 'export', 'extern', 'packed', 'pointer', 'raw', 'unsafe', 'vector']],
   ['Commands', ['sg', 'sg-add', 'sg-build', 'sg-emit-c', 'sg-fmt', 'sg-help', 'sg-lsp', 'sg-test']],
 ];
 {

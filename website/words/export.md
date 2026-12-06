@@ -2,7 +2,7 @@
 name: export
 kind: keyword
 summary: Makes a function of SG that C calls by its name, or through a CFunc, a pointer to a function as C has it.
-see: extern, unsafe, raw, struct, T*, sg build
+see: extern, unsafe, raw, CFunc, struct, T*, sg build
 learn: ../docs/learn/book/11-c.md#being-called-by-c
 ---
 

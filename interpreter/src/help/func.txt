@@ -1,0 +1,394 @@
+NAME
+     Func - the type of a function as a value: Func<int, bool> holds the
+     address of a named function that takes an int and returns a bool
+
+SYNOPSIS
+     Func<int, bool>
+            a function that takes an int and returns a bool: the parameters,
+            then what it returns
+
+     Func<void>, Func<int, void>
+            one that takes nothing, and one that returns nothing
+
+     Func<read string, nint>, Func<ref List<int>, void>
+            one that is lent its arguments
+
+     Func<int, bool> keep = isEven, count(read xs, isEven)
+            the name of a function at the top level, as a value
+
+     keep(4), rule.check(x)
+            a call through the variable or the field that holds it
+
+     List<Func<int, int>>, Func<read string, void>?
+            kept in a collection, or missing
+
+     Task.run(work, 1000)
+            a task that runs the function it holds
+
+DESCRIPTION
+     A Func is the address of a function written at the top level of a file,
+     and nothing more. No data is kept with it, so it is ICopyable and needs
+     no heap: it is copied, kept in a field, a list or a static, and given to
+     another task as freely as a number. It is made by naming the function
+     where a Func is expected (Func<int, bool> keep = isEven, count(read xs,
+     isEven)), and called as the function is, by the name of the variable or
+     the field that holds it. One given by another expression, steps[0], is
+     kept in a variable first.
+
+     Its types are written in the order of the function's parameters, and the
+     last one is what it returns, void for nothing. They match exactly: a
+     function of long is no Func<int, int>, and a parameter taken with read or
+     ref is written so in the Func too. A call through it gives every
+     argument, since it does not know the default values of the function it
+     holds. What it returns is a value, not a borrow.
+
+     Only a function at the top level is a value. A method, a function of the
+     language (print) and main are not; nor is a generic function, which is
+     many functions, one for each list of types; nor an async function, which
+     a call starts as a task; nor an iterator function, which is called at the
+     head of a for. A function of C is a CFunc, a type of its own. There are
+     no lambdas and no closures: what a function needs comes in through its
+     parameters, so a Func holds no hidden state. A Func is not compared with
+     == and not written as text.
+
+     The checker follows the calls through a Func as it follows calls by name:
+     in a lock block, a call through one is refused when it could be a
+     function that waits. Task.run takes a Func where it takes the name of a
+     function.
+
+     A call through a Func costs what a call through a pointer to a function
+     costs in C. The C compiler can put the body of a function in place of a
+     call by name, and mostly cannot through a pointer: List.sortBy given the
+     name of a function calls it by name in compiled code, and one given in a
+     variable through its address.
+
+EXAMPLES
+   A test given to a function
+         bool isEven(int x) {
+             return x % 2 == 0
+         }
+
+         bool isLarge(int x) {
+             return x > 100
+         }
+
+         int countWhere(read List<int> items, Func<int, bool> keep) {
+             int count = 0
+             for item in read items {
+                 if keep(item) {
+                     count += 1
+                 }
+             }
+             return count
+         }
+
+         void main() {
+             var numbers = List<int> { 4, 7, 120, 99, 256, 3 }
+             print(countWhere(read numbers, isEven))
+             print(countWhere(read numbers, isLarge))
+             Func<int, bool> test = isEven
+             print(test(10))
+             test = isLarge
+             print(test(10))
+         }
+
+         3
+         2
+         true
+         false
+
+     countWhere is written once and given the test: isEven keeps 4, 120 and
+     256, isLarge 120 and 256. A variable of the type holds one function and
+     then another.
+
+   A table of operations
+         struct Op : ICopyable {
+             char sign
+             Func<long, long, long> apply
+         }
+
+         long plus(long a, long b) {
+             return a + b
+         }
+
+         long times(long a, long b) {
+             return a * b
+         }
+
+         static Op[2] ops = Op[2] { Op { sign = '+', apply = plus }, Op { sign = '*', apply = times } }
+
+         void main() {
+             for op in ops {
+                 print($"6 {op.sign} 7 = {op.apply(6, 7)}")
+             }
+             var first = ops[0]
+             var copy = first
+             print(copy.apply(1, 2))
+         }
+
+         6 + 7 = 13
+         6 * 7 = 42
+         3
+
+     A struct of a char and a Func is ICopyable, so the table is a static
+     written into the program, and copy is a second Op, not a move of the
+     first. op.apply(6, 7) calls through the field.
+
+   A function that may be missing
+         struct Job {
+             string name
+             Func<read string, void>? onDone
+         }
+
+         void announce(read string name) {
+             print($"{name} is done")
+         }
+
+         void main() {
+             var jobs = List<Job> {
+                 Job { name = "backup", onDone = announce },
+                 Job { name = "clean", onDone = null },
+             }
+             for job in read jobs {
+                 print($"running {job.name}")
+                 match job.onDone {
+                     null => print("  nobody waits for it")
+                     var done => done(read job.name)
+                 }
+             }
+         }
+
+         running backup
+         backup is done
+         running clean
+           nobody waits for it
+
+     A Func<read string, void>? is a function or null, tested as any T? is;
+     below the test, done is the function.
+
+   Checks that can fail
+         struct Rule {
+             string name
+             Func<int, Result<int, string>> check
+         }
+
+         Result<int, string> positive(int x) {
+             if x <= 0 {
+                 return Error($"{x} is not above zero".toString())
+             }
+             return Ok(x)
+         }
+
+         Result<int, string> small(int x) {
+             if x > 100 {
+                 return Error($"{x} is above 100".toString())
+             }
+             return Ok(x)
+         }
+
+         Result<int, string> checkAll(read List<Rule> rules, int x) {
+             for rule in read rules {
+                 _ = try rule.check(x)
+             }
+             return Ok(x)
+         }
+
+         void main() {
+             var rules = List<Rule> {
+                 Rule { name = "positive", check = positive },
+                 Rule { name = "small", check = small },
+             }
+             for x in (List<int> { 7, 700, -1 }) {
+                 match checkAll(read rules, x) {
+                     Ok(v) => print($"{v} passes")
+                     Error(why) => print(why)
+                 }
+             }
+         }
+
+         7 passes
+         700 is above 100
+         -1 is not above zero
+
+     A Func that returns a Result is opened with try as a call by name is: the
+     first check that fails ends checkAll with its error.
+
+   Lent arguments, and a task
+         void addOne(ref List<int> items) {
+             items.add((int)items.length() + 1)
+         }
+
+         nint lengthOf(read string text) {
+             return text.length()
+         }
+
+         long sumTo(long n) {
+             long total = 0
+             for i in 1..n + 1 {
+                 total += i
+             }
+             return total
+         }
+
+         void hello() {
+             print("hello")
+         }
+
+         void main() {
+             Func<ref List<int>, void> grow = addOne
+             var items = List<int>()
+             grow(ref items)
+             grow(ref items)
+             print(items)
+
+             Func<read string, nint> measure = lengthOf
+             var name = "wildcat"
+             print(measure(read name))
+
+             Func<long, long> work = sumTo
+             var task = Task.run(work, 1000000)
+             print(task.wait())
+
+             Func<void> say = hello
+             say()
+         }
+
+         [1, 2]
+         7
+         500000500000
+         hello
+
+     ref and read are written in the Func and at the call, as for the function
+     itself. Task.run takes a Func where it takes the name of a function, and
+     runs it on another thread.
+
+WHAT THE COMPILER REFUSES
+   A lambda
+         int apply(Func<int, int> f, int value) {
+             return f(value)
+         }
+
+         void main() {
+             print(apply(x => x * 2, 5))
+         }
+
+         error: there are no lambdas in the language
+           --> example.sg:6:17
+          6 |     print(apply(x => x * 2, 5))
+            |                 ^^^^
+           hint: write a function and pass its name: `apply(double, 5)`
+
+   Types that differ
+         long twice(long x) {
+             return x * 2
+         }
+
+         int apply(Func<int, int> f, int value) {
+             return f(value)
+         }
+
+         void main() {
+             print(apply(twice, 5))
+         }
+
+         error: expected `Func<int, int>`, found `Func<long, long>`
+           --> example.sg:10:17
+          10 |     print(apply(twice, 5))
+             |                 ^^^^^
+
+     5 would become a long in a call of twice by name; through a Func the
+     types are those written.
+
+   An argument left out
+         int add(int a, int b = 10) {
+             return a + b
+         }
+
+         void main() {
+             Func<int, int, int> f = add
+             print(add(1))
+             print(f(1))
+         }
+
+         error: `f` takes 2 arguments, 1 given
+           a call through a `Func` is given every argument: `f` does not know the default values of the function it holds
+           --> example.sg:8:11
+          8 |     print(f(1))
+            |           ^^^^
+
+   A function of C
+         extern {
+             int abs(int value)
+         }
+
+         void main() {
+             Func<int, int> f = abs
+             print(f(-3))
+         }
+
+         error: `abs` is a function of C, and a `Func` holds the address of a function of SG
+           --> example.sg:6:24
+          6 |     Func<int, int> f = abs
+            |                        ^^^
+           hint: wrap the call in a function of your own and use that
+
+     A function of C is held by a CFunc, and called through it inside unsafe.
+
+   An async function
+         async int later(int x) {
+             return x
+         }
+
+         async void main() {
+             Func<int, int> f = later
+             print(f(1))
+         }
+
+         error: `later` is async, and an async function is called by its name, not kept as a value
+           --> example.sg:6:24
+          6 |     Func<int, int> f = later
+            |                        ^^^^^
+           hint: call it: `later(...)` starts it as a task, `await later(...)` runs it here
+
+   A call that could wait, in a lock block
+         struct Counter {
+             int n
+         }
+
+         void slow(int x) {
+             var counter = new shared locked Counter { n = 0 }
+             lock counter as c {
+                 c.n += x
+             }
+         }
+
+         void run(Func<int, void> step, shared locked Counter counter) {
+             lock counter as c {
+                 step(1)
+             }
+         }
+
+         void main() {
+             var counter = new shared locked Counter { n = 0 }
+             run(slow, counter)
+         }
+
+         error: this function value could be `slow`, which waits, and a `lock` block does not wait
+           a task that holds a lock never waits, so it always lets the lock go: locks and waits cannot deadlock
+           --> example.sg:14:9
+          14 |         step(1)
+             |         ^^^^
+           `slow` takes a lock here:
+           --> example.sg:7:5
+          7 |     lock counter as c {
+            |     ^^^^^^^^^^^^^^^^^^^
+           hint: call it before the block or after it
+
+     The checker sees every function whose name is given as a Func<int, void>
+     in the program: slow is one, and it takes a lock.
+
+SEE ALSO
+     sg help cfunc, sg help type-parameter, sg help async, sg help yield, sg
+     help lock, sg help list
+
+     https://sg-lang.org/reference/func.html
