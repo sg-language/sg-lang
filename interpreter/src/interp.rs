@@ -1580,8 +1580,13 @@ fn open_streams() {
     let writer = |sink| cell(Value::Writer(Rc::new(RefCell::new(Writer { sink, buffer: Vec::new(), failed: None, seekable: false, pipe: false, both: false }))));
     let stdin = cell(Value::Reader(Rc::new(RefCell::new(Reader { file: None, net: None, pipe: None, done: 0, seekable: false }))));
     STREAMS.with(|streams| *streams.borrow_mut() = Some([stdin, writer(Sink::Stdout), writer(Sink::Stderr)]));
+    // What a run before this one on the thread left waiting for its `dispose` ends without it. The
+    // list is emptied before its values end, while nothing joins it: one of them may hold another
+    // value of an `IDisposable` type, which would be added to the list as it is cleared.
+    ENDING.with(|ending| ending.set(true));
+    let left = PENDING.with(|pending| std::mem::take(&mut *pending.borrow_mut()));
+    drop(left);
     ENDING.with(|ending| ending.set(false));
-    PENDING.with(|pending| pending.borrow_mut().clear());
 }
 
 /// What `Stdin`, `Stdout` or `Stderr` names: a `ref` to the stream.
@@ -3862,17 +3867,25 @@ fn run_each_test<'a>(interp: &mut Interp<'a, '_>, prog: &'a Program, sources: &c
             Ok(_) => Ok(Value::Void),
             Err(other) => Err(other),
         };
+        // What the test still holds ends as what a function holds does: the newest name first.
+        while let Some(mut scope) = frame.scopes.pop() {
+            while let Some(slot) = scope.pop() {
+                let_go_cell(slot);
+            }
+        }
         drop(frame);
         interp.guards.clear();
-        // A test that ended with an error leaves the tasks it did not wait for: they run now.
-        // One that stopped leaves the fibers that still wait: they end.
+        // A test that ended with an error leaves the tasks it did not wait for: they run now, and
+        // then the `dispose` of what it held, as where a function ends with an error: a compiled
+        // test is a function. One that stopped leaves the fibers that still wait: they end, and
+        // nothing is disposed of.
         let ended = match ended {
             Err(Unwind::Stop(stop)) => {
                 interp.started.clear();
                 interp.end_fibers();
                 Err(Unwind::Stop(stop))
             }
-            ended => match interp.unwaited() {
+            ended => match interp.unwaited().and_then(|()| interp.disposals()) {
                 Ok(()) => ended,
                 Err(stop) => {
                     interp.started.clear();

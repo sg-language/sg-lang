@@ -7889,6 +7889,10 @@
             "named": true
           },
           {
+            "type": "initializer_list",
+            "named": true
+          },
+          {
             "type": "integer_literal",
             "named": true
           },
