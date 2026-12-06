@@ -58,13 +58,14 @@
 - **Of zip archives (1501-1524)**: encryption (ZipCrypto, AES) and the methods other than stored and deflated
   (bzip2, LZMA, Zstandard); a reader of one entry as a stream (1511); the comments of the archive and of its
   entries; the mode of Unix and links (an entry that is a link reads as a file that holds its target); an
-  archive in memory, or one read from a source that cannot seek; adding to an archive that is written; a level
+  archive written into memory (the writer owns its target and closes it, so a `MemoryWriter` given to it goes
+  with its bytes), or one read from a source that cannot seek; adding to an archive that is written; a level
   other than 6; archives on several disks.
 - **Of compression (1482-1500)**: what a gzip header holds
-  (name, time, comment), given when a program asks for it; flushing in the middle of a stream (zlib's
-  `Z_SYNC_FLUSH`), a preset dictionary, zlib's strategies (`Z_RLE`, `Z_HUFFMAN_ONLY`) and its smaller windows
-  and memory levels; the `async` versions of a `Compressor` and a `Decompressor`; a `Decompressor` over a
-  `TcpStream` or another source than a `StreamReader`, which waits for interfaces or a push of bytes.
+  (name, time, comment), given when a program asks for it; the flushes in the middle of a stream other than
+  `Z_SYNC_FLUSH` (`Z_FULL_FLUSH`, `Z_PARTIAL_FLUSH`, `Z_BLOCK`), a preset dictionary, zlib's strategies
+  (`Z_RLE`, `Z_HUFFMAN_ONLY`) and its smaller windows and memory levels; the `async` versions of a
+  `Compressor` and a `Decompressor`; a gzip or a zip written into memory, for the reason above.
 - **Of regular expressions (1457-1481)**: matching bytes (`read byte[]`, 1470); the scripts of Unicode in
   `\p` (`\p{Greek}`) and its long names (`\p{Letter}`); POSIX's leftmost-longest match (1473); the groups of every match at once (Go's `FindAllStringSubmatch`), a
   replacement made by a function, and going over the matches without a list. The tests of Rust's `regex`,

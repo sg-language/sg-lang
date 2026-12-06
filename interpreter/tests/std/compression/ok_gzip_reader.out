@@ -9,10 +9,10 @@ two members: 8 bytes
 an empty text: 0 bytes
 not gzip: invalid data after 0 bytes
 nothing at all: invalid data after 0 bytes
-cut short: invalid data after 216969 bytes
-its checksum changed: invalid data after 446603 bytes
+cut short: invalid data after 217021 bytes
+its checksum changed: invalid data after 446604 bytes
 followed by more: invalid data after 446604 bytes
 more than the limit: too long after 1000 bytes
 the limit met exactly: 446604 bytes
-a source that breaks: connection reset after 216969 bytes
+a source that breaks: connection reset after 217021 bytes
 a connection that ends early: true

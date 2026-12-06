@@ -7,7 +7,7 @@ a file ending in /: invalid input
 a folder named as a file: two entries are named "empty/"
 decomposed: two entries are named "çay/şeker.txt"
 decomposed, upper case: two entries are named "ÇAY/ŞEKER.TXT"
-6105 bytes, CRC 3b67388d
+6273 bytes, CRC ec7b6dd4
 docs/ (0 bytes): method 0, 0 in the archive, folder true, 2026-11-20T13:45:31Z
   00000000 false
 docs/stored.txt (4790 bytes): method 0, 4790 in the archive, folder false, 2026-11-20T13:45:31Z
@@ -20,13 +20,21 @@ streamed.txt (4790 bytes): method 8, 282 in the archive, folder false, 2026-11-2
   295a529f true
 empty (0 bytes): method 0, 0 in the archive, folder false, 2026-11-20T13:45:31Z
   00000000 false
+memory.txt (3600 bytes): method 8, 38 in the archive, folder false, 2026-11-20T13:45:31Z
+  db02386e false
 docs/deflated.txt
 true
 the entry is larger than the limit, true
 true
 true
 0
-6
+7
 not a zip archive
 {dir}/missing.zip: not found, true
 Stored Deflated
+from memory: 7 entries, memory.txt 3600 db02386e
+seven bytes at a time: 7 entries, the text: true
+copied into memory: true
+copied into gzip: true
+not a zip archive
+not a zip archive

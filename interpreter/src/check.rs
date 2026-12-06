@@ -13732,6 +13732,13 @@ impl<'a> Checker<'a> {
             (_, Ty::Read(to) | Ty::Ref(to)) if !found.is_borrow() && (self.goes_as(&found, to) || matches!(&found, Ty::Ptr(inner) if self.goes_as(inner, to))) => {
                 lend(if matches!(expected, Ty::Ref(_)) { "ref" } else { "read" })
             }
+            // A value where an owner of an interface its type has goes: it is put on the heap
+            // with `new`, as any `T*` is made, and handed over (a reader given to `Gzip.reader`,
+            // choice 2995).
+            (_, Ty::Ptr(to)) if !found.is_borrow() && !matches!(found, Ty::Ptr(_)) && self.goes_as(&found, to) => match is_simple(expr) {
+                true => fixed(format!("a `{expected}` is made with `new`: `new {text}`"), format!("new {text}")),
+                false => fixed(format!("a `{expected}` is made with `new`: `new ({text})`"), format!("new ({text})")),
+            },
             // A type that does not name the interface.
             (Ty::Read(from) | Ty::Ref(from) | Ty::Ptr(from), Ty::Read(to) | Ty::Ref(to) | Ty::Ptr(to)) if matches!((peel(from), &**to), (Ty::Struct(_) | Ty::Enum(_), Ty::Interface(_))) => {
                 let (Ty::Struct(name) | Ty::Enum(name), Ty::Interface(interface)) = (peel(from), &**to) else { unreachable!("tested above") };

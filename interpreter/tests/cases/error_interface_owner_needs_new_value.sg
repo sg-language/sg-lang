@@ -1,0 +1,8 @@
+// A value where an owner of an interface its type has is asked for, in a variable: the hint
+// writes `new` in front of it (choice 2995).
+
+Result<void, IoError> main() {
+    var target = try File.create("a.gz")
+    var packed = Gzip.writer(target, 6)
+    return packed.close()
+}

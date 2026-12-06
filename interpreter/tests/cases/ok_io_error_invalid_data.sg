@@ -24,22 +24,10 @@ struct Pairs : IReader {
     }
 }
 
-struct Memory : IReader {
-    List<byte> held
-    nint at
-
-    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
-        nint count = (this.held.length() - this.at).min(buffer.length())
-        buffer[0..count].copyFrom(this.held[this.at..this.at + count])
-        this.at += count
-        return Ok(count)
-    }
-}
-
 Pairs pairs(read string text) {
     var held = List<byte>()
     held.addAll(text.asBytes())
-    return Pairs { inner = new Memory { held = held, at = 0 } }
+    return Pairs { inner = new MemoryReader(held) }
 }
 
 void tell(read string text) {

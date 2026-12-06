@@ -1,0 +1,7 @@
+// A value where an owner of an interface its type has is asked for: it is made with `new`, and
+// the hint writes it (choice 2995), with parentheses around what `new` cannot take as it is.
+
+Result<void, IoError> main() {
+    var zip = ZipWriter.create(try File.create("a.zip"))
+    return zip.close()
+}

@@ -1,7 +1,8 @@
-// A `GzipReader` opens the gzip any reader gives and is a reader itself, so the function that
-// copies a file to a file writes the gzip of a connection into a file: the first program of the
-// contracts of a stream. Its source is a connection of the network and one of the machine, a
-// file, bytes in memory and another `GzipReader`; its errors are those an `IoError` can say. The
+// The reader `Gzip.reader` gives opens the gzip any reader gives and is a reader itself (choice
+// 2995), so the function that copies a file to a file writes the gzip of a connection into a file:
+// the first program of the contracts of a stream. Its source is a connection of the network and
+// one of the machine, a file, bytes in memory given a few at a time and another such reader; its
+// errors are those an `IoError` can say, after the bytes opened before them (choice 3002). The
 // folder is the first word of the command line.
 
 // Written once for every reader and every writer.
@@ -34,24 +35,6 @@ struct Memory : IReader {
         buffer[0..count].copyFrom(this.held[this.at..this.at + count])
         this.at += count
         return Ok(count)
-    }
-}
-
-// A writer into memory.
-struct Kept : IWriter {
-    List<byte> bytes
-
-    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
-        this.bytes.addAll(bytes)
-        return Ok()
-    }
-
-    public Result<void, IoError> flush(ref this) {
-        return Ok()
-    }
-
-    public Result<void, IoError> close(this) {
-        return Ok()
     }
 }
 
@@ -93,12 +76,11 @@ Result<void, IoError> serveUnix(UnixListener listener, List<byte> packed) {
 }
 
 // What the copy of `source` gives, or the error that ended it.
-string outcome(GzipReader source) {
-    var kept = Kept { bytes = List<byte>() }
+string outcome(Decompressor source) {
+    var kept = MemoryWriter()
     var from = source
     var done = copy(ref from, ref kept)
-    var count = kept.bytes.length()
-    _ = kept.close()
+    var count = kept.take().length()
     match done {
         Ok(total) => return $"{total} bytes".toString()
         Error(cause) => return $"{cause} after {count} bytes".toString()
@@ -115,7 +97,7 @@ Result<void, IoError> main(List<string> args) {
     var address = $"127.0.0.1:{listener.port()}".toString()
     var server = Task.run(serve, listener, packed.clone())
     var conn = try TcpStream.connect(read address)
-    var unpacked = GzipReader(new conn, 1 << 30)
+    var unpacked = Gzip.reader(new conn, 1 << 30)
     var path = Path.join(read args[0], "from-a-connection.txt")
     var output = try File.create(read path)
     print($"from a connection to a file: {try copy(ref unpacked, ref output)}")
@@ -130,61 +112,57 @@ Result<void, IoError> main(List<string> args) {
     var socket = Path.join(read short, "g.sock")
     var local = try UnixListener.bind(read socket)
     var localServer = Task.run(serveUnix, local, packed.clone())
-    IReader* near = new GzipReader(new (try UnixStream.connect(read socket)), 1 << 30)
-    var kept = Kept { bytes = List<byte>() }
-    print($"from a socket of the machine: {try copy(ref near, ref kept)}, the text: {kept.bytes == plain}")
-    try kept.close()
+    IReader* near = new (Gzip.reader(new (try UnixStream.connect(read socket)), 1 << 30))
+    var kept = MemoryWriter()
+    print($"from a socket of the machine: {try copy(ref near, ref kept)}, the text: {kept.take() == plain}")
     try localServer.wait()
     try Directory.deleteAll(read short)
 
     // A file of gzip, and bytes in memory given seven at a time.
     var gz = Path.join(read args[0], "text.gz")
     try File.writeBytes(read gz, packed[..])
-    var fromFile = GzipReader(new (try File.open(read gz)), 1 << 30)
-    var again = Kept { bytes = List<byte>() }
-    print($"from a file: {try copy(ref fromFile, ref again)}, the text: {again.bytes == plain}")
-    try again.close()
-    var slow = GzipReader(new memory(packed[..], 7), 1 << 30)
-    var slowly = Kept { bytes = List<byte>() }
-    print($"from memory, seven bytes at a time: {try copy(ref slow, ref slowly)}, the text: {slowly.bytes == plain}")
-    try slowly.close()
+    var fromFile = Gzip.reader(new (try File.open(read gz)), 1 << 30)
+    var again = MemoryWriter()
+    print($"from a file: {try copy(ref fromFile, ref again)}, the text: {again.take() == plain}")
+    var slow = Gzip.reader(new memory(packed[..], 7), 1 << 30)
+    var slowly = MemoryWriter()
+    print($"from memory, seven bytes at a time: {try copy(ref slow, ref slowly)}, the text: {slowly.take() == plain}")
 
-    // Gzip in gzip: a `GzipReader` over a `GzipReader`.
+    // Gzip in gzip: a reader of gzip over a reader of gzip.
     var twice = Gzip.compress(packed[..], 9)
-    var inner = GzipReader(new memory(twice[..], 1000), 1 << 30)
-    var outer = GzipReader(new inner, 1 << 30)
-    var both = Kept { bytes = List<byte>() }
-    print($"gzip in gzip: {try copy(ref outer, ref both)}, the text: {both.bytes == plain}")
-    try both.close()
+    var inner = Gzip.reader(new memory(twice[..], 1000), 1 << 30)
+    var outer = Gzip.reader(new inner, 1 << 30)
+    var both = MemoryWriter()
+    print($"gzip in gzip: {try copy(ref outer, ref both)}, the text: {both.take() == plain}")
 
     // Two members one after the other are one stream, and an empty one gives nothing.
     var members = Gzip.compress("one, ".asBytes(), 6)
     members.addAll(Gzip.compress("two".asBytes(), 6)[..])
-    print($"two members: {outcome(GzipReader(new memory(members[..], 5), 100))}")
+    print($"two members: {outcome(Gzip.reader(new memory(members[..], 5), 100))}")
     var nothing = Gzip.compress("".asBytes(), 6)
-    print($"an empty text: {outcome(GzipReader(new memory(nothing[..], 5), 100))}")
+    print($"an empty text: {outcome(Gzip.reader(new memory(nothing[..], 5), 100))}")
 
     // What an `IoError` says of each way the data can be wrong.
-    print($"not gzip: {outcome(GzipReader(new memory("plain text, not gzip at all".asBytes(), 100), 100))}")
-    print($"nothing at all: {outcome(GzipReader(new memory("".asBytes(), 100), 100))}")
-    print($"cut short: {outcome(GzipReader(new memory(packed[0..packed.length() / 2], 4096), 1 << 30))}")
+    print($"not gzip: {outcome(Gzip.reader(new memory("plain text, not gzip at all".asBytes(), 100), 100))}")
+    print($"nothing at all: {outcome(Gzip.reader(new memory("".asBytes(), 100), 100))}")
+    print($"cut short: {outcome(Gzip.reader(new memory(packed[0..packed.length() / 2], 4096), 1 << 30))}")
     var changed = packed.clone()
     changed[changed.length() - 6] = changed[changed.length() - 6] ^ 1
-    print($"its checksum changed: {outcome(GzipReader(new memory(changed[..], 4096), 1 << 30))}")
+    print($"its checksum changed: {outcome(Gzip.reader(new memory(changed[..], 4096), 1 << 30))}")
     var followed = packed.clone()
     followed.addAll("more".asBytes())
-    print($"followed by more: {outcome(GzipReader(new memory(followed[..], 4096), 1 << 30))}")
-    print($"more than the limit: {outcome(GzipReader(new memory(packed[..], 4096), 1000))}")
-    print($"the limit met exactly: {outcome(GzipReader(new memory(packed[..], 4096), (long)plain.length()))}")
+    print($"followed by more: {outcome(Gzip.reader(new memory(followed[..], 4096), 1 << 30))}")
+    print($"more than the limit: {outcome(Gzip.reader(new memory(packed[..], 4096), 1000))}")
+    print($"the limit met exactly: {outcome(Gzip.reader(new memory(packed[..], 4096), (long)plain.length()))}")
     var breaking = memory(packed[0..packed.length() / 2], 4096)
     breaking.breaks = true
-    print($"a source that breaks: {outcome(GzipReader(new breaking, 1 << 30))}")
+    print($"a source that breaks: {outcome(Gzip.reader(new breaking, 1 << 30))}")
     var gone = try TcpListener.bind("127.0.0.1:0")
     var late = $"127.0.0.1:{gone.port()}".toString()
     var client = try TcpStream.connect(read late)
     var other = try gone.accept()
     try other.writeBytes(packed[0..100])
     _ = other
-    print($"a connection that ends early: {outcome(GzipReader(new client, 1 << 30)).startsWith("invalid data")}")
+    print($"a connection that ends early: {outcome(Gzip.reader(new client, 1 << 30)).startsWith("invalid data")}")
     return Ok()
 }

@@ -26,10 +26,10 @@ a program reads each entry and decides where it goes.
 | Signature | What it does |
 |---|---|
 | `Result<ZipReader, ZipError> ZipReader.open(read string path)` | The archive in the file at `path`, checked |
-| `Result<ZipReader, ZipError> ZipReader.of(StreamReader source)` | The archive a reader of a file holds (it seeks, so not a pipe) |
+| `Result<ZipReader, ZipError> ZipReader.of(ISeekableReader* source)` | The archive a reader that seeks holds, which it owns: a file or bytes in memory, not a pipe |
 | `read List<ZipEntry> entries(read this)` | The entries, in the order of the archive, where the reader keeps them |
 | `Result<List<byte>, ZipError> readBytes(ref this, read ZipEntry entry, nint limit)` | The bytes of an entry, at most `limit` |
-| `Result<void, ZipError> copyTo(ref this, read ZipEntry entry, ref StreamWriter target, long limit)` | Writes the bytes of an entry to `target`, a block at a time |
+| `Result<void, ZipError> copyTo(ref this, read ZipEntry entry, ref IWriter target, long limit)` | Writes the bytes of an entry to `target`, any writer, a block at a time |
 
 A `ZipEntry` has `name` (the path in the archive, with `/` between folders; a folder's ends in `/`), `size`
 (the bytes it opens into), `compressedSize`, `modified` (a `DateTime` in UTC), `isDirectory` and `method` (0
@@ -38,13 +38,42 @@ so nothing is copied to look at them; since reading an entry changes the reader,
 first copied out with `entry.clone()`: `for i in 0..zip.entries().length() { var entry =
 zip.entries()[i].clone() ... }`. A reader of an archive of 100,000 entries holds about 20 MB.
 
+The directory of an archive is at its end, so a reader seeks: it takes an
+[`ISeekableReader`](./files.md#the-contracts-of-a-stream), a `StreamReader` of a file or a `MemoryReader` of
+bytes in memory, handed over with `new`. An archive that came over the network or out of another archive is
+read where it lies:
+
+```sg
+Result<void, ZipError> main() {
+    var made = Path.join(read Directory.temp(), "made.zip")
+    var zip = ZipWriter.create(new (File.create(read made) ?? panic("cannot write")))
+    try zip.add("hello.txt", "hello from memory".asBytes(), ZipMethod.Deflated, DateTime.fromUnixSeconds(0))
+    try zip.close()
+    var bytes = File.readBytes(read made) ?? panic("cannot read")
+    _ = File.delete(read made)
+
+    var archive = try ZipReader.of(new MemoryReader(bytes))
+    var entry = archive.entries()[0].clone()
+    var kept = MemoryWriter()
+    try archive.copyTo(read entry, ref kept, 1 << 20)
+    print($"{entry.name}: {string.fromUtf8(read kept.take()) ?? "not text"}")
+    return Ok()
+}
+```
+
+It prints:
+
+```text
+hello.txt: hello from memory
+```
+
 ## Writing
 
 | Signature | What it does |
 |---|---|
-| `ZipWriter ZipWriter.create(StreamWriter target)` | A writer of an archive into `target` |
+| `ZipWriter ZipWriter.create(IWriter* target)` | A writer of an archive into `target`, any writer it owns: a file, a connection, a compressor |
 | `Result<void, ZipError> add(ref this, read string name, read byte[] data, ZipMethod method, DateTime modified)` | An entry that holds `data` |
-| `Result<void, ZipError> addFrom(ref this, read string name, ref StreamReader source, ZipMethod method, DateTime modified)` | An entry that holds what is left in `source`, read a block at a time |
+| `Result<void, ZipError> addFrom(ref this, read string name, ref IReader source, ZipMethod method, DateTime modified)` | An entry that holds what is left in `source`, any reader, read a block at a time |
 | `Result<void, ZipError> addDirectory(ref this, read string name, DateTime modified)` | A folder; the `/` is added when it is not there |
 | `Result<void, ZipError> close(this)` | Writes the central directory and closes `target` |
 
@@ -57,7 +86,7 @@ reader refuses, so what SG writes SG reads; like a `StreamWriter`, a local one i
 ```sg
 Result<void, ZipError> write(read string path) {
     var when = DateTime.utc(2026, 11, 20, 12, 0, 0) ?? DateTime.fromUnixSeconds(0)
-    var zip = ZipWriter.create(File.create(path) ?? panic("cannot write"))
+    var zip = ZipWriter.create(new (File.create(path) ?? panic("cannot write")))
     try zip.addDirectory("notes", when)
     try zip.add("notes/todo.txt", "write the reference\n".repeat(20).asBytes(), ZipMethod.Deflated, when)
     try zip.add("notes/çay.txt", "two sugars\n".asBytes(), ZipMethod.Stored, when)
@@ -136,7 +165,7 @@ void show(read string what, Result<void, ZipError> result) {
 
 Result<void, ZipError> main() {
     var when = DateTime.fromUnixSeconds(0)
-    var zip = ZipWriter.create(File.create("names.zip") ?? panic("cannot write"))
+    var zip = ZipWriter.create(new (File.create("names.zip") ?? panic("cannot write")))
     show("../escape", zip.add("../escape", "x".asBytes(), ZipMethod.Stored, when))
     show("aux.txt", zip.add("logs/aux.txt", "x".asBytes(), ZipMethod.Stored, when))
     show("a.txt", zip.add("a.txt", "x".repeat(5000).asBytes(), ZipMethod.Deflated, when))
@@ -173,4 +202,5 @@ cannot forge what a program prints.
 the speed of [`Deflate`](./compression.md#how-fast) ([the tables](../benchmarks/library.md#zip)).
 
 Not yet: encryption, methods other than stored and deflated (bzip2, LZMA, Zstandard), the comments of an
-archive, the modes of Unix and links, and an archive held in memory.
+archive, the modes of Unix and links, and an archive written into memory: the writer owns its target and
+closes it, so the bytes of a `MemoryWriter` given to it go with it.

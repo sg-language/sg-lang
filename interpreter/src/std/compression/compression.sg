@@ -32,7 +32,8 @@
 //   3. This notice may not be removed or altered from any source distribution.
 //
 // This file is such an altered version: zlib's C written again in SG, with only the parts these
-// formats need (no preset dictionary, no strategies, no flushing in the middle of a stream).
+// formats need (no preset dictionary, no strategies, and of the flushes in the middle of a stream
+// only Z_SYNC_FLUSH, choice 2995).
 
 // Why compressed data could not be opened.
 public union CompressError : IEquatable, IFormattable {
@@ -75,13 +76,13 @@ public struct Deflate {
     }
 
     // A reader of what `source` holds, opened as it is read; at most `limit` bytes in all.
-    public Decompressor reader(StreamReader source, long limit) {
-        return decompressorOf(DeflateRaw, new source, limit)
+    public Decompressor reader(IReader* source, long limit) {
+        return decompressorOf(DeflateRaw, source, limit)
     }
 
     // A writer that compresses what it is given at `level` into `target`; `close` ends the stream.
-    public Compressor writer(StreamWriter target, int level) {
-        return compressorOf(DeflateRaw, new target, level)
+    public Compressor writer(IWriter* target, int level) {
+        return compressorOf(DeflateRaw, target, level)
     }
 }
 
@@ -98,13 +99,13 @@ public struct Zlib {
     }
 
     // A reader of what `source` holds, opened as it is read; at most `limit` bytes in all.
-    public Decompressor reader(StreamReader source, long limit) {
-        return decompressorOf(DeflateZlib, new source, limit)
+    public Decompressor reader(IReader* source, long limit) {
+        return decompressorOf(DeflateZlib, source, limit)
     }
 
     // A writer that compresses what it is given at `level` into `target`; `close` ends the stream.
-    public Compressor writer(StreamWriter target, int level) {
-        return compressorOf(DeflateZlib, new target, level)
+    public Compressor writer(IWriter* target, int level) {
+        return compressorOf(DeflateZlib, target, level)
     }
 }
 
@@ -124,60 +125,35 @@ public struct Gzip {
     }
 
     // A reader of what `source` holds, opened as it is read; at most `limit` bytes in all.
-    public Decompressor reader(StreamReader source, long limit) {
-        return decompressorOf(DeflateGzip, new source, limit)
+    public Decompressor reader(IReader* source, long limit) {
+        return decompressorOf(DeflateGzip, source, limit)
     }
 
     // A writer that compresses what it is given at `level` into `target`; `close` ends the stream.
-    public Compressor writer(StreamWriter target, int level) {
-        return compressorOf(DeflateGzip, new target, level)
+    public Compressor writer(IWriter* target, int level) {
+        return compressorOf(DeflateGzip, target, level)
     }
 }
 
-// A reader of gzip over any reader, which is a reader itself: it goes where an `IReader` is asked
-// for, so what reads a file reads a gzip that comes from a file, from a connection or from another
-// reader that wraps one. It owns the reader it opens, and gives at most `limit` bytes in all.
-// Through the contract an error is an `IoError`: data that is not gzip, that ends early, that was
-// changed or that is followed by more is `InvalidData`; more than the limit is `TooLong`; an error
-// of the reader it wraps is that error. `Gzip.reader`, over a file, tells them apart.
-public struct GzipReader : IReader {
-    Decompressor opened
-
-    public GzipReader create(IReader* source, long limit) {
-        return GzipReader { opened = decompressorOf(DeflateGzip, source, limit) }
-    }
-
-    // What comes next, as much as is ready; how many bytes, 0 at the end.
-    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
-        match this.opened.readSome(ref buffer) {
-            Ok(count) => return Ok(count)
-            Error(cause) => return Error(asIoError(cause))
-        }
-    }
-}
-
-// What a `CompressError` is as an `IoError`, which is all a reader behind `IReader` can say.
-IoError asIoError(CompressError cause) {
-    match cause {
-        Io(error) => return error
-        TooLarge => return IoError.TooLong
-        _ => return IoError.InvalidData
-    }
-}
-
-// Compresses what it is given into a writer, a piece at a time. The bytes are the same as
-// those of compressing all of it at once, at levels 1 to 9; at level 0 the stored blocks follow
-// the pieces, as zlib's do. A local one is closed: `close` writes the end of the stream.
-public struct Compressor : IClosable {
+// Compresses what it is given into a writer, a piece at a time, and is a writer itself (choice
+// 2995): it goes where an `IWriter` is asked for. The bytes are the same as those of compressing
+// all of it at once, at levels 1 to 9; at level 0 the stored blocks follow the pieces, as zlib's
+// do. `flush` is zlib's `Z_SYNC_FLUSH`, with its bytes. A local one is closed: `close` writes the
+// end of the stream.
+public struct Compressor : IWriter {
     DeflateState state
     IWriter* target
+    // Nothing was given since the last flush, which zlib then does not repeat.
+    bool flushed
 
     // Compresses `data`; what is compressed is written to the target as it fills a block.
     public Result<void, IoError> writeBytes(ref this, read byte[] data) {
+        // zlib counts a call with no bytes too: a flush after it is made again.
+        this.flushed = false
         nint at = 0
         while at < data.length() {
             nint end = (at + 65536).min(data.length())
-            deflateRun(ref this.state, data[at..end], false)
+            deflateRun(ref this.state, data[at..end], DeflateNoFlush)
             at = end
             if this.state.out.length() >= 65536 {
                 try this.target.writeBytes(read this.state.out)
@@ -187,24 +163,45 @@ public struct Compressor : IClosable {
         return Ok()
     }
 
+    // Compresses all it was given, ends the block at a whole byte, writes it to the target and
+    // flushes the target, so that what reads the other end can open every byte given so far. It
+    // costs a few bytes each time; a flush with nothing given since the last one adds none.
+    public Result<void, IoError> flush(ref this) {
+        if !this.flushed {
+            var none = List<byte>()
+            deflateRun(ref this.state, read none, DeflateSyncFlush)
+            this.flushed = true
+        }
+        try this.target.writeBytes(read this.state.out)
+        this.state.out.clear()
+        return this.target.flush()
+    }
+
     // Ends the stream, writes what is left and closes the target.
     public Result<void, IoError> close(this) {
         var none = List<byte>()
-        deflateRun(ref this.state, read none, true)
+        deflateRun(ref this.state, read none, DeflateFinish)
         try this.target.writeBytes(read this.state.out)
         return this.target.close()
     }
 }
 
-// Reads what a reader holds, opened as it is read. It gives at most the limit it was made with,
-// and `TooLarge` past it.
-public struct Decompressor {
+// Reads what a reader holds, opened as it is read, and is a reader itself (choice 2995): it goes
+// where an `IReader` is asked for, so what reads a file reads what comes compressed from a file,
+// from a connection or from another reader that wraps one. It gives at most the limit it was made
+// with, and `TooLarge` past it.
+public struct Decompressor : IReader {
     Inflater inflater
     IReader* source
     // The bytes of `inflater.out` before this one have been given.
     nint given
     // The end of the stream was reached and counted.
     bool ended
+    // What stopped the opening, given once the bytes opened before it are (choice 3002), and every
+    // time after: the kind of the error the inflater gave (`FailedNot` while none), and the
+    // position a `Corrupt` says.
+    int failed
+    long failedAt
 
     // Fills `buffer` with what comes next, as much as is ready; how many bytes, 0 at the end.
     public Result<nint, CompressError> readSome(ref this, ref byte[] buffer) {
@@ -220,17 +217,17 @@ public struct Decompressor {
         return Ok(count)
     }
 
-    // Fills `buffer` unless the end comes first; how many bytes.
-    public Result<nint, CompressError> readBytes(ref this, ref byte[] buffer) {
-        nint filled = 0
-        while filled < buffer.length() {
-            nint count = try this.readSome(ref buffer[filled..])
-            if count == 0 {
-                break
-            }
-            filled += count
+    // What comes next, as much as is ready, as `readSome` gives it: how many bytes, 0 at the end. It
+    // is the reading of `IReader`, which gives what is there (choice 3003), so a copy over a
+    // connection passes on each message as it opens. An error is an `IoError`, which is all a
+    // reader can say there: data that is not what the format says, that ends early, that was
+    // changed or that is followed by more is `InvalidData`; more than the limit is `TooLong`; an
+    // error of the reader it opens is that error. `readSome` tells them apart.
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        match this.readSome(ref buffer) {
+            Ok(count) => return Ok(count)
+            Error(cause) => return Error(asIoError(cause))
         }
-        return Ok(filled)
     }
 
     // The next line into `line`, without its `\n` or `\r\n`; `false` at the end. Text that is not
@@ -313,9 +310,14 @@ public struct Decompressor {
 
     // Opens more of the stream, even when bytes that were not given wait: `true` when more of
     // them are ready than before, `false` at its end, `TooLarge` when what is asked for lies past
-    // the limit. A line or a character cut by what is ready asks for this.
+    // the limit. A line or a character cut by what is ready asks for this. The source is read only
+    // when what has come is all opened that can be, so the bytes a writer flushed are given
+    // before any more come (choice 3001); an error comes after the bytes opened before it (3002).
     Result<bool, CompressError> open(ref this) {
         nint waiting = this.ready() - this.given
+        if this.failed != FailedNot {
+            return Error(this.failure())
+        }
         if this.inflater.outBase + (long)this.inflater.outLen > this.inflater.limit {
             return Error(CompressError.TooLarge)
         }
@@ -334,9 +336,6 @@ public struct Decompressor {
                 }
                 return Ok(false)
             }
-            if !this.inflater.inEof && this.inflater.inEnd - this.inflater.inPos < InflateAhead {
-                try this.refill()
-            }
             nint stop = this.inflater.outLen + 65536
             // One byte past the limit is opened, to tell `TooLarge`; compared without adding it,
             // as a limit of `long.MaxValue` has no room for it.
@@ -344,20 +343,59 @@ public struct Decompressor {
             if allowed < (long)stop - 1 {
                 stop = (nint)allowed + 1
             }
-            try this.inflater.run(stop)
+            match this.inflater.run(stop) {
+                Ok => {}
+                Error(cause) => {
+                    this.keep(read cause)
+                    if this.ready() - this.given > waiting {
+                        return Ok(true)
+                    }
+                    return Error(cause)
+                }
+            }
             if this.ready() - this.given > waiting {
                 return Ok(true)
             }
             if this.inflater.outBase + (long)this.inflater.outLen > this.inflater.limit {
                 return Error(CompressError.TooLarge)
             }
+            if this.inflater.mode != InflateDone {
+                // All that has come is opened: more is read, or the end of the source.
+                try this.refill()
+            }
         }
     }
 
-    // Reads the source until `InflateAhead` bytes wait to be opened, or it ends. They are counted
-    // from where the reading is, past the bytes the bits hold: a source that gives a few bytes at
-    // a time (a connection) stops short of them otherwise, and the inflater would wait for ever
-    // for input that is never asked for.
+    // Keeps what the inflater gave, to give it again.
+    void keep(ref this, read CompressError cause) {
+        match cause {
+            Corrupt(position) => {
+                this.failed = FailedCorrupt
+                this.failedAt = position
+            }
+            ChecksumMismatch => this.failed = FailedChecksum
+            TrailingData => this.failed = FailedTrailing
+            _ => this.failed = FailedTruncated
+        }
+    }
+
+    // The error kept.
+    CompressError failure(read this) {
+        if this.failed == FailedCorrupt {
+            return CompressError.Corrupt(this.failedAt)
+        }
+        if this.failed == FailedChecksum {
+            return CompressError.ChecksumMismatch
+        }
+        if this.failed == FailedTrailing {
+            return CompressError.TrailingData
+        }
+        return CompressError.Truncated
+    }
+
+    // Reads the source once, after the bytes not yet opened: as much as it gives at once, or the
+    // end. Reading until a block's worth waited would wait for bytes a writer that flushed may
+    // never send before it hears back (choice 3001).
     Result<void, CompressError> refill(ref this) {
         // The whole bytes the bits still hold are kept too: a stored block gives them back.
         nint held = (nint)(this.inflater.bits >> 3)
@@ -367,17 +405,18 @@ public struct Decompressor {
         this.inflater.inBase += (long)start
         this.inflater.inPos = held
         this.inflater.inEnd = unread
-        while !this.inflater.inEof && this.inflater.inEnd - this.inflater.inPos < InflateAhead {
-            nint end = this.inflater.inEnd
-            match this.source.readBytes(ref this.inflater.input[end..]) {
-                Ok(count) => {
-                    if count == 0 {
-                        this.inflater.inEof = true
-                    }
-                    this.inflater.inEnd += count
+        if this.inflater.inEof {
+            return Ok()
+        }
+        nint end = this.inflater.inEnd
+        match this.source.readBytes(ref this.inflater.input[end..]) {
+            Ok(count) => {
+                if count == 0 {
+                    this.inflater.inEof = true
                 }
-                Error(error) => return Error(CompressError.Io(error))
+                this.inflater.inEnd += count
             }
+            Error(error) => return Error(CompressError.Io(error))
         }
         return Ok()
     }
@@ -396,6 +435,23 @@ public struct Decompressor {
         this.inflater.outBase += (long)cut
         this.inflater.counted -= cut
         this.given -= cut
+    }
+}
+
+// The errors the inflater gives, as a `Decompressor` keeps them: none, `Corrupt`, `Truncated`,
+// `ChecksumMismatch`, `TrailingData`. It gives no other.
+const int FailedNot = 0
+const int FailedCorrupt = 1
+const int FailedTruncated = 2
+const int FailedChecksum = 3
+const int FailedTrailing = 4
+
+// What a `CompressError` is as an `IoError`, which is all a reader behind `IReader` can say.
+IoError asIoError(CompressError cause) {
+    match cause {
+        Io(error) => return error
+        TooLarge => return IoError.TooLong
+        _ => return IoError.InvalidData
     }
 }
 
@@ -431,16 +487,16 @@ Decompressor decompressorOf(int format, IReader* source, long limit) {
     }
     var inflater = inflaterNew(format, limit)
     inflater.input = List<byte>.repeat(0, 65536)
-    return Decompressor { inflater = inflater, source = source, given = 0, ended = false }
+    return Decompressor { inflater = inflater, source = source, given = 0, ended = false, failed = FailedNot, failedAt = 0 }
 }
 
 Compressor compressorOf(int format, IWriter* target, int level) {
-    return Compressor { state = deflateNew(format, level, nint.MaxValue), target = target }
+    return Compressor { state = deflateNew(format, level, nint.MaxValue), target = target, flushed = false }
 }
 
 List<byte> deflateAll(int format, read byte[] data, int level) {
     var state = deflateNew(format, level, data.length())
-    deflateRun(ref state, data, true)
+    deflateRun(ref state, data, DeflateFinish)
     return state.out.replace(List<byte>())
 }
 
@@ -491,6 +547,12 @@ const int DeflateRaw = 0
 const int DeflateZlib = 1
 const int DeflateGzip = 2
 
+// What a run of the compressor does at the end of its input, by zlib's numbers: nothing more
+// (Z_NO_FLUSH), the block ended at a whole byte (Z_SYNC_FLUSH), or the stream ended (Z_FINISH).
+const int DeflateNoFlush = 0
+const int DeflateSyncFlush = 2
+const int DeflateFinish = 4
+
 // ---------------------------------------------------------------------------------------------
 // The compressor: zlib's deflate.c and trees.c, with zlib's defaults (a window of 15 bits, a
 // memLevel of 8: a hash of 15 bits and 16 K symbols to a block).
@@ -507,7 +569,8 @@ const nint DeflateMaxStored = 65535
 // Up to this many bytes in a stream, `deflateRestart` empties only the places of the hash they
 // filled; after more, all of it (1524).
 const long DeflateRestartScan = 1024
-// What a block-making function says: more input is needed, or the stream is finished.
+// What a block-making function says: more input is needed, the block was written at a flush, or
+// the stream is finished.
 const int DeflateNeedMore = 0
 const int DeflateBlockDone = 1
 const int DeflateFinishDone = 2
@@ -687,8 +750,6 @@ DeflateState deflateNew(int format, int level, nint size) {
     return s
 }
 
-// zlib's `deflate` with Z_NO_FLUSH (`finish` false) or Z_FINISH (true), given all the room it
-// wants for its output: the input is taken in, and with `finish` the stream is ended.
 // zlib's deflateReset, for DEFLATE alone: the state made ready for a new stream at its level, its
 // buffers kept (a zip archive compresses each entry so). The hash is emptied; what the window and
 // the chains still hold of the stream before is never reached from the hash, so the bytes are
@@ -732,18 +793,28 @@ void deflateRestart(ref DeflateState s) {
     initBlock(ref s)
 }
 
-void deflateRun(ref DeflateState s, read byte[] input, bool finish) {
+// zlib's `deflate` with Z_NO_FLUSH, Z_SYNC_FLUSH or Z_FINISH, given all the room it wants for
+// its output: the input is taken in; with Z_SYNC_FLUSH what it holds is written and an empty
+// stored block ends it at a whole byte, and with Z_FINISH the stream is ended. A Z_SYNC_FLUSH
+// with nothing given since the last one is not asked for (`Compressor.flush`), as zlib does not
+// repeat one.
+void deflateRun(ref DeflateState s, read byte[] input, int flush) {
     nint at = 0
-    if input.length() != 0 || s.lookahead != 0 || finish {
+    if input.length() != 0 || s.lookahead != 0 || flush != DeflateNoFlush {
+        int state = DeflateNeedMore
         if s.level == 0 {
-            _ = deflateStored(ref s, input, ref at, finish)
+            state = deflateStored(ref s, input, ref at, flush)
         } else if s.level <= 3 {
-            _ = deflateFast(ref s, input, ref at, finish)
+            state = deflateFast(ref s, input, ref at, flush)
         } else {
-            _ = deflateSlow(ref s, input, ref at, finish)
+            state = deflateSlow(ref s, input, ref at, flush)
+        }
+        if state == DeflateBlockDone && flush == DeflateSyncFlush {
+            // zlib's `_tr_stored_block(s, 0, 0, 0)`: the mark a reader finds at a whole byte.
+            storedHeader(ref s, 0, false)
         }
     }
-    if !finish {
+    if flush != DeflateFinish {
         return
     }
     if s.format == DeflateZlib {
@@ -950,11 +1021,11 @@ void flushBlock(ref DeflateState s, bool last) {
 }
 
 // zlib's `deflate_fast`, of levels 1 to 3: a match is taken as soon as it is found.
-int deflateFast(ref DeflateState s, read byte[] input, ref nint at, bool finish) {
+int deflateFast(ref DeflateState s, read byte[] input, ref nint at, int flush) {
     while true {
         if s.lookahead < DeflateMinLookahead {
             deflateFill(ref s, input, ref at)
-            if s.lookahead < DeflateMinLookahead && !finish {
+            if s.lookahead < DeflateMinLookahead && flush == DeflateNoFlush {
                 return DeflateNeedMore
             }
             if s.lookahead == 0 {
@@ -999,7 +1070,7 @@ int deflateFast(ref DeflateState s, read byte[] input, ref nint at, bool finish)
         }
     }
     s.insert = s.strstart.min(2)
-    if finish {
+    if flush == DeflateFinish {
         flushBlock(ref s, true)
         return DeflateFinishDone
     }
@@ -1011,11 +1082,11 @@ int deflateFast(ref DeflateState s, read byte[] input, ref nint at, bool finish)
 
 // zlib's `deflate_slow`, of levels 4 to 9: a match is taken only if the next place has no longer
 // one (the lazy search).
-int deflateSlow(ref DeflateState s, read byte[] input, ref nint at, bool finish) {
+int deflateSlow(ref DeflateState s, read byte[] input, ref nint at, int flush) {
     while true {
         if s.lookahead < DeflateMinLookahead {
             deflateFill(ref s, input, ref at)
-            if s.lookahead < DeflateMinLookahead && !finish {
+            if s.lookahead < DeflateMinLookahead && flush == DeflateNoFlush {
                 return DeflateNeedMore
             }
             if s.lookahead == 0 {
@@ -1074,7 +1145,7 @@ int deflateSlow(ref DeflateState s, read byte[] input, ref nint at, bool finish)
         s.matchAvailable = false
     }
     s.insert = s.strstart.min(2)
-    if finish {
+    if flush == DeflateFinish {
         flushBlock(ref s, true)
         return DeflateFinishDone
     }
@@ -1096,9 +1167,9 @@ void storedHeader(ref DeflateState s, nint length, bool last) {
 }
 
 // zlib's `deflate_stored`, of level 0, given all the room it wants for its output: blocks of up to
-// 65,535 bytes, written from the input when they are worth it (32 KB) or the stream ends, and
-// kept in the window until then.
-int deflateStored(ref DeflateState s, read byte[] input, ref nint at, bool finish) {
+// 65,535 bytes, written from the input when they are worth it (32 KB), at a flush or when the
+// stream ends, and kept in the window until then.
+int deflateStored(ref DeflateState s, read byte[] input, ref nint at, int flush) {
     nint minBlock = DeflateWSize
     bool last = false
     nint used = input.length() - at
@@ -1109,10 +1180,12 @@ int deflateStored(ref DeflateState s, read byte[] input, ref nint at, bool finis
         if length > left + available {
             length = left + available
         }
-        if length < minBlock && (!finish || length != left + available) {
+        // A block shorter than is worth it waits, but at a flush that takes all there is; the
+        // empty block of a flush is written by `deflateRun`.
+        if length < minBlock && ((length == 0 && flush != DeflateFinish) || flush == DeflateNoFlush || length != left + available) {
             break
         }
-        last = finish && length == left + available
+        last = flush == DeflateFinish && length == left + available
         storedHeader(ref s, length, last)
         if left > 0 {
             if left > length {
@@ -1159,6 +1232,10 @@ int deflateStored(ref DeflateState s, read byte[] input, ref nint at, bool finis
     if last {
         return DeflateFinishDone
     }
+    // At a flush, done when all the input was taken and the window holds nothing more.
+    if flush == DeflateSyncFlush && at == input.length() && s.strstart == s.blockStart {
+        return DeflateBlockDone
+    }
     nint have = DeflateWindowSize - s.strstart
     nint available = input.length() - at
     if available > have && s.blockStart >= DeflateWSize {
@@ -1182,9 +1259,9 @@ int deflateStored(ref DeflateState s, read byte[] input, ref nint at, bool finis
     have = (65536 - ((nint)(s.bitValid & 7) + 42 >> 3)).min(DeflateMaxStored)
     minBlock = have.min(DeflateWSize)
     nint left = s.strstart - s.blockStart
-    if left >= minBlock || (finish && available == 0 && left <= have) {
+    if left >= minBlock || ((left != 0 || flush == DeflateFinish) && flush != DeflateNoFlush && available == 0 && left <= have) {
         nint length = left.min(have)
-        last = finish && available == 0 && length == left
+        last = flush == DeflateFinish && available == 0 && length == left
         storedHeader(ref s, length, last)
         appendBytes(ref s.out, s.window[s.blockStart..s.blockStart + length])
         s.blockStart += length
@@ -1663,7 +1740,9 @@ void flushTrees(ref DeflateState s, nint start, nint storedLen, bool last) {
 // ---------------------------------------------------------------------------------------------
 // The decompressor.
 
-// How many bytes of input wait before a block's header is read: the longest header takes less.
+// How many bytes of an entry's data the zip reader reads ahead of the inflater: the longest header
+// of a block takes less. A stream read through a `Decompressor` is opened as far as what has come
+// allows, with no such wait (choice 3001).
 const nint InflateAhead = 2048
 
 // What comes next in the stream.
@@ -1909,10 +1988,19 @@ struct Inflater {
                     this.mode = InflateBlock
                 }
             } else if this.mode == InflateBlock {
-                if this.starved(InflateAhead) {
-                    return Ok()
+                // A header cut by the end of what has come is read again when more comes (3001).
+                nint pos = this.inPos
+                ulong hold = this.hold
+                int bits = this.bits
+                match this.blockHeader() {
+                    Ok => {}
+                    Error(cause) => {
+                        if this.waits(read cause, pos, hold, bits) {
+                            return Ok()
+                        }
+                        return Error(cause)
+                    }
                 }
-                try this.blockHeader()
             } else if this.mode == InflateStored {
                 if this.outLen >= stop {
                     return Ok()
@@ -1937,10 +2025,18 @@ struct Inflater {
                 }
                 this.mode = this.next()
             } else if this.mode == InflateTrailer {
-                if this.starved(16) {
-                    return Ok()
+                nint pos = this.inPos
+                ulong hold = this.hold
+                int bits = this.bits
+                match this.trailer() {
+                    Ok => {}
+                    Error(cause) => {
+                        if this.waits(read cause, pos, hold, bits) {
+                            return Ok()
+                        }
+                        return Error(cause)
+                    }
                 }
-                try this.trailer()
                 this.mode = InflateEnd
             } else if this.mode == InflateEnd {
                 if this.inPos < this.inEnd {
@@ -1976,6 +2072,19 @@ struct Inflater {
     // More input is to come, and fewer than `count` bytes of it are here.
     bool starved(read this, nint count) {
         return !this.inEof && this.inEnd - this.inPos < count
+    }
+
+    // Whether `cause` says only that the input ran out while more of it is to come: the reading
+    // goes back to where the part began (`pos`, `hold`, `bits`), to read it again when more has
+    // come (choice 3001). A part is read whole or not at all, so nothing else changed.
+    bool waits(ref this, read CompressError cause, nint pos, ulong hold, int bits) {
+        if this.inEof || cause != CompressError.Truncated {
+            return false
+        }
+        this.inPos = pos
+        this.hold = hold
+        this.bits = bits
+        return true
     }
 
     // Where the reading is, in bytes of the compressed input.
@@ -2285,7 +2394,8 @@ struct Inflater {
     // The symbols of a block of codes: `true` at its end, `false` when the output reached `stop` or
     // (with more input to come) the input ran short. The bits, the place in the input and the
     // length of the output are kept in locals while it runs, and the lists are looked at through
-    // slices, so the bytes it writes are never read back as their places.
+    // slices, so the bytes it writes are never read back as their places. What was opened before
+    // an error is kept (choice 3002).
     Result<bool, CompressError> codes(ref this, nint stop) {
         ulong hold = this.hold
         int bits = this.bits
@@ -2298,7 +2408,15 @@ struct Inflater {
         long before = this.outBase - this.memberStart
         bool ended = false
         bool starved = false
-        while !ended && !starved && this.outLen < stop {
+        // A symbol ran short of bits.
+        bool short = false
+        CompressError? failed = null
+        // Where a symbol begun near the end of what has come began, to begin it again when more
+        // comes. Only such a symbol can run short: one begun with 48 bits holds all it takes.
+        ulong holdAt = 0
+        int bitsAt = 0
+        nint posAt = 0
+        while !ended && !starved && failed is null && this.outLen < stop {
             // Each symbol gives at most 258 bytes, and a match copied eight bytes at a time writes
             // up to 7 past its end.
             if this.out.length() - this.outLen < 1024 {
@@ -2311,30 +2429,32 @@ struct Inflater {
             var lengths = this.lenTable[..]
             var distances = this.distTable[..]
             while size < limit {
-                // A whole symbol is held before it is begun: a length with its distance takes 48
-                // bits at most. With more input to come and fewer than 8 bytes of it here, it waits
-                // for them; only at the end of the input is a symbol begun with fewer bits.
+                // A whole symbol is held before it is begun when 8 bytes are there: a length with
+                // its distance takes 48 bits at most. With fewer, near the end of what has come, it
+                // is begun with the bits there are; when they run short, it is begun again when
+                // more comes (choice 3001), and at the end of the input it is `Truncated`.
                 if bits >= 48 {
                 } else if pos + 8 <= end {
                     hold = hold | (ulong.fromLittleEndian(input[pos..pos + 8]) << bits)
                     pos += (nint)((63 - bits) >> 3)
                     bits = bits | 56
-                } else if eof {
+                } else {
+                    holdAt = hold
+                    bitsAt = bits
+                    posAt = pos
                     while bits <= 56 && pos < end {
                         hold = hold | ((ulong)input[pos] << bits)
                         pos += 1
                         bits += 8
                     }
-                } else {
-                    starved = true
-                    break
                 }
                 uint entry = lengths[(nint)(hold & lenMask)]
                 uint op = entry >> 8 & 255
                 if op >= EntryLink {
                     int root = (int)(entry & 255)
                     if root > bits {
-                        return Error(CompressError.Truncated)
+                        short = true
+                        break
                     }
                     hold = hold >> root
                     bits -= root
@@ -2343,7 +2463,8 @@ struct Inflater {
                 }
                 int count = (int)(entry & 255)
                 if count > bits {
-                    return Error(CompressError.Truncated)
+                    short = true
+                    break
                 }
                 hold = hold >> count
                 bits -= count
@@ -2357,7 +2478,8 @@ struct Inflater {
                     int extra = (int)(op & 15)
                     if extra != 0 {
                         if extra > bits {
-                            return Error(CompressError.Truncated)
+                            short = true
+                            break
                         }
                         length += (nint)(hold & (((ulong)1 << extra) - 1))
                         hold = hold >> extra
@@ -2381,7 +2503,8 @@ struct Inflater {
                     if op >= EntryLink {
                         int root = (int)(entry & 255)
                         if root > bits {
-                            return Error(CompressError.Truncated)
+                            short = true
+                            break
                         }
                         hold = hold >> root
                         bits -= root
@@ -2390,25 +2513,29 @@ struct Inflater {
                     }
                     count = (int)(entry & 255)
                     if count > bits {
-                        return Error(CompressError.Truncated)
+                        short = true
+                        break
                     }
                     hold = hold >> count
                     bits -= count
                     if op < EntryBase || op >= EntryEnd {
-                        return Error(CompressError.Corrupt(this.inBase + (long)pos - (long)(bits >> 3) - 1))
+                        failed = CompressError.Corrupt(this.inBase + (long)pos - (long)(bits >> 3) - 1)
+                        break
                     }
                     nint dist = (nint)(entry >> 16)
                     extra = (int)(op & 15)
                     if extra != 0 {
                         if extra > bits {
-                            return Error(CompressError.Truncated)
+                            short = true
+                            break
                         }
                         dist += (nint)(hold & (((ulong)1 << extra) - 1))
                         hold = hold >> extra
                         bits -= extra
                     }
                     if (long)dist > before + (long)size {
-                        return Error(CompressError.Corrupt(this.inBase + (long)pos - (long)(bits >> 3) - 1))
+                        failed = CompressError.Corrupt(this.inBase + (long)pos - (long)(bits >> 3) - 1)
+                        break
                     }
                     nint from = size - dist
                     if dist >= 8 {
@@ -2432,13 +2559,28 @@ struct Inflater {
                     ended = true
                     break
                 }
-                return Error(CompressError.Corrupt(this.inBase + (long)pos - (long)(bits >> 3) - 1))
+                failed = CompressError.Corrupt(this.inBase + (long)pos - (long)(bits >> 3) - 1)
+                break
             }
             this.outLen = size
+            if short {
+                if eof {
+                    failed = CompressError.Truncated
+                } else {
+                    // The symbol that ran short is begun again when more has come.
+                    starved = true
+                    hold = holdAt
+                    bits = bitsAt
+                    pos = posAt
+                }
+            }
         }
         this.hold = hold
         this.bits = bits
         this.inPos = pos
+        if failed is not null {
+            return Error(failed)
+        }
         return Ok(ended)
     }
 

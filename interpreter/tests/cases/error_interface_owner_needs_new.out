@@ -1,0 +1,5 @@
+error: expected `IWriter*`, found `StreamWriter`
+  --> error_interface_owner_needs_new.sg:5:32
+ 5 |     var zip = ZipWriter.create(try File.create("a.zip"))
+   |                                ^^^^^^^^^^^^^^^^^^^^^^^^
+  hint: an `IWriter*` is made with `new`: `new (try File.create("a.zip"))`

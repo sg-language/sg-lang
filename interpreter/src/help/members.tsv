@@ -335,7 +335,7 @@ StreamReader	readLine	method	Result<bool, IoError> readLine(ref this, ref string
 StreamReader	readLineBytes	method	Result<bool, IoError> readLineBytes(ref this, ref List<byte> line)	The same with the bytes of the line as they are, none checked to be UTF-8, for a search with isMatchBytes	https://sg-lang.org/library/files#streamreader
 StreamReader	readText	method	Result<string, IoError> readText(ref this)	All that is left	https://sg-lang.org/library/files#streamreader
 StreamReader	lines	method	lines(ref this)	Each line as a Result<string, IoError>, for a for	https://sg-lang.org/library/files#streamreader
-StreamReader	readBytes	method	Result<nint, IoError> readBytes(ref this, ref byte[] buffer)	Fills the buffer unless the end comes first; how many bytes	https://sg-lang.org/library/files#streamreader
+StreamReader	readBytes	method	Result<nint, IoError> readBytes(ref this, ref byte[] buffer)	Fills the buffer unless the end comes first; how many bytes. Behind IReader it gives what is there, as readSome	https://sg-lang.org/library/files#streamreader
 StreamReader	readSome	method	Result<nint, IoError> readSome(ref this, ref byte[] buffer)	What the block holds, or what one read of the system gives; 0 at the end	https://sg-lang.org/library/files#streamreader
 StreamReader	fill	method	Result<bool, IoError> fill(ref this)	One more read of the system behind what the block holds; false at the end	https://sg-lang.org/library/files#streamreader
 StreamReader	buffered	method	read byte[] buffered(read this)	What the block holds and has not been given out, lent where it lies	https://sg-lang.org/library/files#streamreader
@@ -381,7 +381,7 @@ IoError	Other	variant	Other(int code)	Any other error of the system, by its numb
 IoError	Cancelled	variant	Cancelled(Cancelled cancelled)	A token was cancelled	https://sg-lang.org/library/files#ioerror
 IoError	NotAFile	variant	NotAFile	File.openRegular or File.mapRead met a pipe, a device or a socket, and did not open it; a lock of a stream that is no file	https://sg-lang.org/library/files#ioerror
 IoError	OutsideRoot	variant	OutsideRoot	A path given to a DirectoryRoot leads out of its folder: by .., by starting at the root of the system, or through a link	https://sg-lang.org/library/files#ioerror
-IoError	InvalidData	variant	InvalidData	Data that broke the rules of its format, as a reader that wraps another reader meets it (a gzip that is not one, GzipReader). No call of the system gives it: a program or a package does	https://sg-lang.org/library/files#ioerror
+IoError	InvalidData	variant	InvalidData	Data that broke the rules of its format, as a reader that wraps another reader meets it (a gzip that is not one, the Decompressor of Gzip.reader). No call of the system gives it: a program or a package does	https://sg-lang.org/library/files#ioerror
 IoError	NotATerminal	variant	NotATerminal	No terminal where one was asked for: Terminal.giveTo or takeBack in a program without one, a program put in front (Command.foreground), Terminal.rawMode of an input or Terminal.size of an output that is none	https://sg-lang.org/library/files#ioerror
 IoError	ConnectionRefused	variant	ConnectionRefused, ConnectionReset, AddressInUse, AddressNotAvailable, HostNotFound, LineTooLong, MessageTooLong	The network's	https://sg-lang.org/library/files#ioerror
 IoError	ConnectionReset	variant	ConnectionRefused, ConnectionReset, AddressInUse, AddressNotAvailable, HostNotFound, LineTooLong, MessageTooLong	The network's	https://sg-lang.org/library/files#ioerror

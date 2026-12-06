@@ -116,7 +116,7 @@ public struct ZipEntry : IFormattable {
 
 // Reads a zip archive: `ZipReader.open(path)`, then `entries()`, and `readBytes` or `copyTo` for each.
 public struct ZipReader {
-    StreamReader source
+    ISeekableReader* source
     List<ZipEntry> list
     // The inflater of every entry, made once: its buffers and the tables of the fixed codes are
     // kept from one entry to the next.
@@ -125,14 +125,15 @@ public struct ZipReader {
     // The archive in the file at `path`; what is wrong in it is found here (1503).
     public Result<ZipReader, ZipError> open(read string path) {
         match File.open(path) {
-            Ok(source) => return ZipReader.of(source)
+            Ok(source) => return ZipReader.of(new source)
             Error(error) => return Error(ZipError.Io(error))
         }
     }
 
-    // The archive `source` holds; the reader seeks in it, so it is a file (a pipe is `NotSeekable`).
-    // Bytes before the archive (a program that unpacks itself) are passed over.
-    public Result<ZipReader, ZipError> of(StreamReader source) {
+    // The archive `source` holds: a file, bytes in memory (a `MemoryReader`) or any reader that
+    // seeks, since the directory is read from the end (a pipe is `NotSeekable`). Bytes before the
+    // archive (a program that unpacks itself) are passed over.
+    public Result<ZipReader, ZipError> of(ISeekableReader* source) {
         var reader = ZipReader { source = source, list = List<ZipEntry>(), inflater = inflaterOf() }
         try reader.readDirectory()
         return Ok(reader)
@@ -206,7 +207,7 @@ public struct ZipReader {
 
     // Writes the bytes of `entry` to `target`, a block at a time; `TooLarge` when it opens into more
     // than `limit` bytes, and then nothing is written.
-    public Result<void, ZipError> copyTo(ref this, read ZipEntry entry, ref StreamWriter target, long limit) {
+    public Result<void, ZipError> copyTo(ref this, read ZipEntry entry, ref IWriter target, long limit) {
         if limit < 0 {
             panic($"a limit of {limit} bytes: it is 0 or more")
         }
@@ -332,17 +333,22 @@ public struct ZipReader {
         }
     }
 
-    // Fills `buffer` from where the source stands; `Truncated` when it ends first.
+    // Fills `buffer` from where the source stands; `Truncated` when it ends first. A reader may give
+    // fewer bytes than asked, so it is asked until the buffer is full.
     Result<void, ZipError> fill(ref this, ref byte[] buffer) {
-        match this.source.readBytes(ref buffer) {
-            Ok(count) => {
-                if count < buffer.length() {
-                    return Error(ZipError.Truncated)
+        nint filled = 0
+        while filled < buffer.length() {
+            match this.source.readBytes(ref buffer[filled..]) {
+                Ok(count) => {
+                    if count == 0 {
+                        return Error(ZipError.Truncated)
+                    }
+                    filled += count
                 }
-                return Ok()
+                Error(error) => return Error(ZipError.Io(error))
             }
-            Error(error) => return Error(ZipError.Io(error))
         }
+        return Ok()
     }
 
     // Finds the end of the central directory, reads the directory, and checks it (1503, 1507).
@@ -704,7 +710,7 @@ Result<void, ZipError> openedAs(Result<void, CompressError> result, read ZipEntr
 
 // Reads more of an entry's compressed data into `inflater`: no more than `left` bytes, the end
 // of its input when they are all read.
-Result<void, ZipError> feed(ref StreamReader source, ref Inflater inflater, ref long left) {
+Result<void, ZipError> feed(ref ISeekableReader source, ref Inflater inflater, ref long left) {
     if inflater.inEof || inflater.inEnd - inflater.inPos >= InflateAhead {
         return Ok()
     }
@@ -718,7 +724,7 @@ Result<void, ZipError> feed(ref StreamReader source, ref Inflater inflater, ref 
     while left > 0 && inflater.inEnd < InflateAhead {
         nint end = inflater.inEnd
         nint room = (nint)((long)(inflater.input.length() - end)).min(left)
-        match source.readSome(ref inflater.input[end..end + room]) {
+        match source.readBytes(ref inflater.input[end..end + room]) {
             Ok(count) => {
                 if count == 0 {
                     return Error(ZipError.Truncated)
@@ -902,11 +908,11 @@ read string withoutSlash(read string name) {
 
 // ---------------------------------------------------------------------------------------------
 
-// Writes a zip archive into a `StreamWriter`: `ZipWriter.create(target)`, `add` for each entry,
+// Writes a zip archive into any writer: `ZipWriter.create(target)`, `add` for each entry,
 // then `close`, which writes the central directory. A local one is closed. It refuses what a
 // reader refuses (1510), so what it writes can be read.
 public struct ZipWriter : IClosable {
-    StreamWriter target
+    IWriter* target
     // How many bytes are written: the place of the next entry.
     long at
     List<ZipRecord> records
@@ -914,8 +920,9 @@ public struct ZipWriter : IClosable {
     // The compressor of every entry, made once and restarted for each.
     DeflateState deflater
 
-    // A writer of an archive into `target`, which the archive begins at.
-    public ZipWriter create(StreamWriter target) {
+    // A writer of an archive into `target`, which the archive begins at: a file, a connection, a
+    // compressor or any other writer, since it never seeks.
+    public ZipWriter create(IWriter* target) {
         return ZipWriter { target = target, at = 0, records = List<ZipRecord>(), names = HashSet<string>(), deflater = deflateNew(DeflateRaw, 6, nint.MaxValue) }
     }
 
@@ -928,7 +935,7 @@ public struct ZipWriter : IClosable {
         record.offset = this.at
         if method == ZipMethod.Deflated {
             deflateRestart(ref this.deflater)
-            deflateRun(ref this.deflater, data, true)
+            deflateRun(ref this.deflater, data, DeflateFinish)
             record.compressedSize = (long)this.deflater.out.length()
             try this.header(read record)
             try this.putCompressed()
@@ -943,7 +950,7 @@ public struct ZipWriter : IClosable {
 
     // An entry `name` that holds what is left in `source`, read and written a block at a time; its
     // sizes and CRC-32 follow its data, in a data descriptor.
-    public Result<void, ZipError> addFrom(ref this, read string name, ref StreamReader source, ZipMethod method, DateTime modified) {
+    public Result<void, ZipError> addFrom(ref this, read string name, ref IReader source, ZipMethod method, DateTime modified) {
         try this.allowed(name, false)
         var record = recordOf(name, method, modified, 8)
         record.offset = this.at
@@ -955,7 +962,7 @@ public struct ZipWriter : IClosable {
         deflateRestart(ref this.deflater)
         while true {
             nint count = 0
-            match source.readSome(ref buffer) {
+            match source.readBytes(ref buffer) {
                 Ok(got) => count = got
                 Error(error) => return Error(ZipError.Io(error))
             }
@@ -968,7 +975,7 @@ public struct ZipWriter : IClosable {
                 try this.put(buffer[..count])
                 compressed += (long)count
             } else {
-                deflateRun(ref this.deflater, buffer[..count], count == 0)
+                deflateRun(ref this.deflater, buffer[..count], count == 0 ? DeflateFinish : DeflateNoFlush)
                 if this.deflater.out.length() >= 65536 || count == 0 {
                     compressed += (long)this.deflater.out.length()
                     try this.putCompressed()

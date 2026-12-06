@@ -11,7 +11,7 @@
 Result<void, ZipError> write(read string path, read string out) {
     var data = try File.readBytes(read path)
     var when = DateTime.utc(2026, 11, 20, 13, 45, 30) ?? panic("a time of 2026")
-    var zip = ZipWriter.create(try File.create(read out))
+    var zip = ZipWriter.create(new (try File.create(read out)))
     nint entries = 0
     nint at = 0
     while at < data.length() {
