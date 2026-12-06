@@ -1,0 +1,5 @@
+// A map keeps values; a borrow goes into one inside a struct that says what it borrows from
+// (choice 2984).
+void main() {
+    var names = HashMap<int, read string>()
+}

@@ -1,0 +1,9 @@
+// What a task gives goes back to another task, and a borrow does not (the thread rule,
+// choice 2984).
+read string first(read string text) from text {
+    return text
+}
+
+void main() {
+    Task<read string> task = Task.run(first, "a")
+}

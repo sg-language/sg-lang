@@ -261,6 +261,11 @@ is laid out as the array of pieces the system's `writev` takes, and `conn.writeP
 the system as it is. There is no `List<ref T>`. A list of windows gives a slice that may be missing,
 `read T[]?`, from `get` and `removeLast`.
 
+A `HashSet` and a `HashMap` keep values, not borrows: `HashMap<int, read string>` is a compile error. A borrow
+goes into a map inside a struct that says what it borrows from, `struct Word<from source> { read string text }`
+kept as a `HashMap<int, Word>`, and is followed as a list's borrows are. A `Task`, a `Channel` and a `Sender`
+never hold a borrow: what they carry goes to another task.
+
 ## `T[N]`
 
 An array has its length in its type and lies where it is kept: in a variable, or inside a struct.

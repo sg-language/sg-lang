@@ -1,0 +1,6 @@
+error: what a task gives goes back to the task that waits for it, and a `read string` cannot: a borrow does not go from one task to another
+  what goes to another task, comes back from one or is held by a `locked` value owns all it holds: no borrow, no `shared checked` value, no `Task`
+  --> error_task_gives_borrow.sg:8:10
+ 8 |     Task<read string> task = Task.run(first, "a")
+   |          ^^^^^^^^^^^
+  hint: give back the value itself: `Task<string>`

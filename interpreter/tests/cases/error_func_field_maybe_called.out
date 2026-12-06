@@ -1,0 +1,5 @@
+error: `onDone` is a `Func<read string, void>?` and may be `null`; a call needs a function
+  --> error_func_field_maybe_called.sg:14:9
+ 14 |     job.onDone(read job.name)
+    |         ^^^^^^
+  hint: a field is not narrowed: copy it and test the copy: `var onDone = job.onDone`, then `if onDone is not null { onDone(read job.name) }`

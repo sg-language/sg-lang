@@ -1,0 +1,6 @@
+error: a `HashMap` of `ref` borrows is not in the language
+  two `ref` borrows in one map could reach one place
+  --> error_map_of_ref_borrows.sg:3:34
+ 3 |     var counts = HashMap<string, ref int>()
+   |                                  ^^^^^^^
+  hint: keep the values themselves in the map
