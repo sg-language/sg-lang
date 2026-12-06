@@ -10,7 +10,7 @@ Result<void, IoError> talk(TcpStream conn) {
     var buffer = byte[16](0)
     read peer as p {
         print(p.received)
-        _ = try peer.conn.receive(ref buffer)
+        _ = try peer.conn.readBytes(ref buffer)
     }
     return Ok()
 }

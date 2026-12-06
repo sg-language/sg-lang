@@ -44,11 +44,11 @@ Result<void, IoError> exchange(read byte[] input, HttpOptions options) {
     var address = $"127.0.0.1:{listener.port()}".toString()
     var server = Task.run(serve, listener, options)
     var client = try TcpStream.connect(read address)
-    _ = client.send(input)
+    _ = client.writeBytes(input)
     _ = client.closeSending()
     var buffer = byte[4096](0)
     while true {
-        match client.receive(ref buffer[..]) {
+        match client.readBytes(ref buffer[..]) {
             Ok(n) => {
                 if n == 0 {
                     break

@@ -6,12 +6,12 @@ async Result<nint, IoError> echo(TcpStream conn) {
     var buffer = byte[8](0)
     nint total = 0
     while true {
-        var n = try await conn.receiveAsync(ref buffer)
+        var n = try await conn.readBytesAsync(ref buffer)
         if n == 0 {
             break
         }
         total += n
-        try await conn.sendAsync(buffer[0..n])
+        try await conn.writeBytesAsync(buffer[0..n])
     }
     return Ok(total)
 }
@@ -31,11 +31,11 @@ async Result<nint, IoError> serve(TcpListener listener, int count) {
 
 async Result<string, IoError> ask(string address, string message) {
     var conn = try await TcpStream.connectAsync(read address)
-    try await conn.sendAsync(message.asBytes())
+    try await conn.writeBytesAsync(message.asBytes())
     var buffer = byte[64](0)
     nint got = 0
     while got < message.length() {
-        var n = try await conn.receiveAsync(ref buffer[got..])
+        var n = try await conn.readBytesAsync(ref buffer[got..])
         if n == 0 {
             break
         }

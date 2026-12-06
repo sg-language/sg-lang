@@ -13,7 +13,7 @@ long work(long n) {
 async Result<nint, IoError> serve(TcpListener listener) {
     var conn = try await listener.acceptAsync()
     var buffer = byte[16](0)
-    var n = try await conn.receiveAsync(ref buffer)
+    var n = try await conn.readBytesAsync(ref buffer)
     return Ok(n)
 }
 
@@ -23,7 +23,7 @@ async Result<void, IoError> main() {
     var server = serve(listener)
     print(await Task.run(work, 1000000))
     var conn = try await TcpStream.connectAsync(read address)
-    try await conn.sendAsync("hello".asBytes())
+    try await conn.writeBytesAsync("hello".asBytes())
     print(try await server)
     return Ok()
 }

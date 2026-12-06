@@ -35,7 +35,7 @@
   full: a server could not answer a message of 100 bytes while it waits for 4 KB. When the network comes, a second read that
   gives what is ready (Rust's `read`, Go's `Read`, with a short count that is not the end) may be needed beside it; whether it
   is, and its name, are to be decided then. Noted on 14 November 2026. *For the network, settled on 15 November 2026:*
-  `stream.receive(ref buffer)` gives what has come (["The network, as written"](directions/async.md#the-network-as-written)); for a pipe or a terminal it is still open.
+  `stream.readBytes(ref buffer)` gives what has come (["The network, as written"](directions/async.md#the-network-as-written)); for a pipe or a terminal it is still open.
   *Settled for every reader on 15 November 2026, before the sixty-sixth slice:* `reader.readSome(ref buffer)` ("A read that
   gives what is there").
 - A variable given values that are never read: `var p = rect.corner` followed by `p.x = 0` and nothing more writes to a copy

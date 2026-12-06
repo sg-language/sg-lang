@@ -5,7 +5,7 @@
 async Result<nint, IoError> take(shared TcpListener listener) {
     var conn = try await listener.acceptAsync()
     var buffer = byte[16](0)
-    var n = try await conn.receiveAsync(ref buffer)
+    var n = try await conn.readBytesAsync(ref buffer)
     return Ok(n)
 }
 
@@ -28,7 +28,7 @@ async Result<string, IoError> giveUp(shared UdpSocket socket) {
 
 async Result<void, IoError> later(TcpStream conn, int round) {
     await Task.delay(2)
-    try await conn.sendAsync($"round {round}".toString().asBytes())
+    try await conn.writeBytesAsync($"round {round}".toString().asBytes())
     return Ok()
 }
 
@@ -50,7 +50,7 @@ async Result<void, IoError> main() {
     var clients = List<TcpStream>()
     for i in 0..3 {
         var client = try await TcpStream.connectAsync(read address)
-        try await client.sendAsync("seventeen"[..3 * i + 3].asBytes())
+        try await client.writeBytesAsync("seventeen"[..3 * i + 3].asBytes())
         clients.add(client)
     }
     nint taken = 0
@@ -87,7 +87,7 @@ async Result<void, IoError> main() {
         var near = try await TcpStream.connectAsync(read at)
         var far = try await again.acceptAsync()
         var sending = later(far, round)
-        var n = try await near.receiveAsync(ref buffer)
+        var n = try await near.readBytesAsync(ref buffer)
         try await sending
         var quiet = try UdpSocket.bind("127.0.0.1:0")
         var loud = try UdpSocket.bind("127.0.0.1:0")

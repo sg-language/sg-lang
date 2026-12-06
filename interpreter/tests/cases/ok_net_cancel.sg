@@ -12,18 +12,18 @@ async Result<void, IoError> main() {
     var conn = try await listener.acceptAsync()
     var buffer = byte[16](0)
     var waiting = CancellationSource.after(30)
-    match await conn.receiveAsync(ref buffer, read waiting.token()) {
+    match await conn.readBytesAsync(ref buffer, read waiting.token()) {
         Ok(n) => print($"received {n}")
         Error(cause) => print($"receive: {cause}")
     }
-    try await client.sendAsync("kept".asBytes())
+    try await client.writeBytesAsync("kept".asBytes())
     var gone = CancellationSource()
     gone.cancel()
-    match await conn.receiveAsync(ref buffer, read gone.token()) {
+    match await conn.readBytesAsync(ref buffer, read gone.token()) {
         Ok(n) => print($"received {n}")
         Error(cause) => print($"receive: {cause}")
     }
-    match await client.sendAsync("never".asBytes(), read gone.token()) {
+    match await client.writeBytesAsync("never".asBytes(), read gone.token()) {
         Ok => print("sent")
         Error(cause) => print($"send: {cause}")
     }
@@ -31,7 +31,7 @@ async Result<void, IoError> main() {
         Ok(_) => print("connected")
         Error(cause) => print($"connect: {cause}")
     }
-    var n = try await conn.receiveAsync(ref buffer, read CancellationToken.None)
+    var n = try await conn.readBytesAsync(ref buffer, read CancellationToken.None)
     print(string.fromUtf8(buffer[0..n]) ?? "not text")
     return Ok()
 }

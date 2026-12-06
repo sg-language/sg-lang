@@ -43,8 +43,8 @@ that is not `IEquatable` cannot be compared with `==`, and the error says which 
 
 The language has eight interfaces, and a program declares its own with `interface`
 ([below](#an-interface-of-the-program)). Its library has interfaces written the same way, the contracts of
-a stream of bytes, `IReader`, `IWriter` and `IAsyncReader`
-([Files and folders](../docs/library/files.md#the-contracts-of-a-stream-ireader-iwriter-iasyncreader)). An interface of the language is not the type of a value: a function
+a stream of bytes, `IReader`, `IWriter`, `IAsyncReader` and `IAsyncWriter`
+([Files and folders](../docs/library/files.md#the-contracts-of-a-stream)). An interface of the language is not the type of a value: a function
 cannot take "any `IFormattable` value" as a `read IFormattable`. A function written for any type asks for an
 interface with `where`, `void show<T>(read T value) where T : IFormattable`, and is compiled once for each
 type it is called with. Each use is checked where the compiler sees the type, and costs a plain call of that
@@ -157,7 +157,9 @@ is awaited where it is written too.
 
 When an `IShape*` ends, the value behind it ends as a value of its type does: its `dispose` runs, what it
 owns is let go of, and its memory is freed. A local `ISink*` whose interface is over `IClosable` is closed
-before it ends, as a local of an `IClosable` struct is; such an interface declares its `close(this)`. An
+before it ends, as a local of an `IClosable` struct is; such an interface declares its `close(this)`, or, in
+place of it, an async `closeAsync(this)` that gives a `Result`, and is then closed with
+`try await sink.closeAsync()`. An
 `IJob*` goes to another task when its interface is over `ISendable`, and any other owner of an interface stays
 in its task.
 

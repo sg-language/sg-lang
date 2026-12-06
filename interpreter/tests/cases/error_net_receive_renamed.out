@@ -1,0 +1,20 @@
+error: `TcpStream` has no method `receive`
+  a `TcpStream` is a stream of bytes, read and written as a file is; a `UdpSocket`, whose messages come whole, receives and sends
+  --> error_net_receive_renamed.sg:6:18
+ 6 |     _ = try conn.receive(ref buffer)
+   |                  ^^^^^^^
+  hint: `readBytes`
+
+error: `UnixStream` has no method `send`
+  a `UnixStream` is a stream of bytes, read and written as a file is; a `UdpSocket`, whose messages come whole, receives and sends
+  --> error_net_receive_renamed.sg:11:14
+ 11 |     try conn.send("bytes".asBytes())
+    |              ^^^^
+  hint: `writeBytes`
+
+error: `TcpStream` has no method `sendPiecesAsync`
+  a `TcpStream` is a stream of bytes, read and written as a file is; a `UdpSocket`, whose messages come whole, receives and sends
+  --> error_net_receive_renamed.sg:16:20
+ 16 |     try await conn.sendPiecesAsync(read pieces)
+    |                    ^^^^^^^^^^^^^^^
+  hint: `writePiecesAsync`

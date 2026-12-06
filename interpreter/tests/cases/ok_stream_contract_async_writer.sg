@@ -1,0 +1,139 @@
+// `IAsyncWriter`, the async side of `IWriter` (choice 2947): a file and the standard output have
+// it, and so does a type of the program that names it. It is over `IClosable` and closed with
+// `closeAsync`, which takes the writer: an owner of it is closed before it ends, with an `await`.
+
+// A writer into memory, which keeps what it was given until it is closed.
+struct Kept : IAsyncWriter {
+    string label
+    List<byte> bytes
+    int flushes
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        if await Task.delay(1, read token) is Error(cancelled) {
+            return Error(IoError.Cancelled(cancelled))
+        }
+        this.bytes.addAll(bytes)
+        return Ok()
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        this.flushes += 1
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        await Task.delay(1)
+        print($"{this.label} closed with {this.bytes.length()} bytes after {this.flushes} flushes")
+        return Ok()
+    }
+}
+
+// Wraps any async writer: what it is given goes on twice, and closing it closes what it wraps.
+struct Twice : IAsyncWriter {
+    IAsyncWriter* inner
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        try await this.inner.writeBytesAsync(bytes, read token)
+        try await this.inner.writeBytesAsync(bytes, read token)
+        return Ok()
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        try await this.inner.flushAsync(read token)
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        try await this.inner.closeAsync()
+        return Ok()
+    }
+}
+
+// Written once for every async writer.
+async Result<void, IoError> put(ref IAsyncWriter target, read string text, read CancellationToken token) {
+    try await target.writeBytesAsync(text.asBytes(), read token)
+    try await target.flushAsync(read token)
+    return Ok()
+}
+
+// The same for a type that is known: no table.
+async Result<void, IoError> known<W>(ref W target, read string text) where W : IAsyncWriter {
+    try await target.writeBytesAsync(text.asBytes())
+    return Ok()
+}
+
+Kept kept(read string label) {
+    return Kept { label = label.clone(), bytes = List<byte>(), flushes = 0 }
+}
+
+async Result<void, IoError> run() {
+    var none = CancellationToken.None
+    var path = try await File.createTempPathAsync()
+
+    // A file behind the contract, owned: closed through it.
+    IAsyncWriter* file = new (try await File.createAsync(read path))
+    try await put(ref file, "to a file\n", read none)
+    try await file.closeAsync()
+    print(try await File.readTextAsync(read path))
+
+    // A file that is lent, a part of it through the type that is known.
+    var output = try await File.openAppendAsync(read path)
+    try await put(ref output, "lent\n", read none)
+    try await known(ref output, "known\n")
+    try await output.closeAsync()
+    print(try await File.readTextAsync(read path))
+
+    // A type of the program, owned and lent, and a wrapper over one and over a file.
+    IAsyncWriter* memory = new kept("memory")
+    try await put(ref memory, "nine", read none)
+    try await put(ref memory, " bytes", read none)
+    try await memory.closeAsync()
+    var own = kept("own")
+    try await put(ref own, "abc", read none)
+    try await known(ref own, "def")
+    try await own.closeAsync()
+    IAsyncWriter* twice = new Twice { inner = new kept("wrapped") }
+    try await put(ref twice, "four", read none)
+    try await twice.closeAsync()
+    IAsyncWriter* doubled = new Twice { inner = new (try await File.createAsync(read path)) }
+    try await put(ref doubled, "twice ", read none)
+    try await doubled.closeAsync()
+    print(try await File.readTextAsync(read path))
+
+    // The standard output is lent as one.
+    try await put(ref Stdout, "to the output\n", read none)
+
+    // Writers of several types in one list, each closed in its turn.
+    var writers = List<IAsyncWriter*> { new kept("first"), new Twice { inner = new kept("second") }, new (try await File.createAsync(read path)) }
+    for writer in ref writers {
+        try await put(ref writer, "each", read none)
+    }
+    for writer in writers {
+        try await writer.closeAsync()
+    }
+    print(try await File.readTextAsync(read path))
+
+    // A token that is cancelled ends the write of either, and the writer is still closed.
+    var source = CancellationSource()
+    source.cancel()
+    IAsyncWriter* late = new kept("late")
+    match await put(ref late, "never written", read source.token()) {
+        Ok => print("written")
+        Error(cause) => print(cause)
+    }
+    try await late.closeAsync()
+    IAsyncWriter* closed = new (try await File.createAsync(read path))
+    match await put(ref closed, "never written", read source.token()) {
+        Ok => print("written")
+        Error(cause) => print(cause)
+    }
+    try await closed.closeAsync()
+    try await File.deleteAsync(read path)
+    return Ok()
+}
+
+void main() {
+    if run().wait() is Error(cause) {
+        print(cause)
+    }
+}

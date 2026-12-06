@@ -87,7 +87,7 @@ Result<string, IoError> count(ref StreamReader reader) {
 
 Result<void, IoError> send(TcpListener listener, List<byte> bytes) {
     var conn = try listener.accept()
-    try conn.send(read bytes)
+    try conn.writeBytes(read bytes)
     return Ok()
 }
 

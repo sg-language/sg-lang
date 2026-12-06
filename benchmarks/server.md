@@ -136,9 +136,9 @@ they kept a buffer of 4 KB of their own and moved what was left of a request to 
 | 100,000 idle connections | 4.98 KB each | 4.95 KB each |
 
 The reader costs nothing. A first build lost 7 to 10% of the answers and 0.2 KB for each idle connection:
-`fillAsync` tried a receive each time before it waited, where `receiveAsync` waits for the loop at once when the
+`fillAsync` tried a receive each time before it waited, where `readBytesAsync` waits for the loop at once when the
 last receive emptied the connection, and it kept a room of its own in the frame for its wait. Now the reader of
-a connection fills its block as `receiveAsync` receives, in the one room every call of the network shares, and
+a connection fills its block as `readBytesAsync` receives, in the one room every call of the network shares, and
 the fields of a reader lie with no room between them (96 bytes before, 72 now).
 
 <!-- site: end -->

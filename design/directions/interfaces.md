@@ -18,9 +18,11 @@ three forms `read I`, `ref I` and `I*` with the tables in compiled code (choices
 the default values of parameters (choices
 [2936 to 2941](../decisions/2026-12-06.md#async-methods-of-an-interface), the row
 ["Async methods of an interface, and default values"](../rules/types.md#async-methods-of-an-interface));
-the contracts of `std` are next, and their first part is built: `IReader`, `IWriter` and `IAsyncReader`, on
-`StreamReader`, `StreamWriter` and the standard streams (choices
-[2943 to 2946](../decisions/2026-12-06.md#the-contracts-of-a-stream-on-the-streams-of-the-language), the row
+the contracts of `std` are next, and are built but for their first program: `IReader`, `IWriter`,
+`IAsyncReader` and `IAsyncWriter`, on `StreamReader`, `StreamWriter`, the standard streams, `TcpStream` and
+`UnixStream` (choices
+[2943 to 2946](../decisions/2026-12-06.md#the-contracts-of-a-stream-on-the-streams-of-the-language) and
+[2947 to 2951](../decisions/2026-12-06.md#a-connection-is-a-reader-and-a-writer), the row
 ["The contracts of a stream"](../rules/input-output.md#the-contracts-of-a-stream)).
 
 Decided on 5 December 2026:
@@ -75,7 +77,7 @@ public interface IAsyncWriter : IClosable {
     async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes,
         read CancellationToken token = CancellationToken.None)
     async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None)
-    async Result<void, IoError> closeAsync(this, read CancellationToken token = CancellationToken.None)
+    async Result<void, IoError> closeAsync(this)                    // closing is not cancelled
 }
 ```
 
@@ -348,7 +350,11 @@ both change `check.rs` and the meaning of `where`. Its order:
    *Its first part was built on 6 December 2026 (choices
    [2943 to 2946](../decisions/2026-12-06.md#the-contracts-of-a-stream-on-the-streams-of-the-language)):
    `IReader`, `IWriter` and `IAsyncReader` in the language, on its streams, and a call through an interface
-   that reaches a method of a library. Waiting for answers: `IAsyncWriter`, the sockets and the program.*
+   that reaches a method of a library. Its second part the same day (choices
+   [2947 to 2951](../decisions/2026-12-06.md#a-connection-is-a-reader-and-a-writer)): `IAsyncWriter`, closed
+   with `closeAsync`; `TcpStream` and `UnixStream` behind the four contracts, a local connection still ending
+   by itself; and their `receive`, `send` and `sendPieces` named `readBytes`, `writeBytes` and `writePieces`.
+   Left: `IoError.InvalidData`, a `GzipReader` over any reader, and the first program.*
 5. **A database.** A package `sql` that holds only contracts, and two drivers: SQLite through C, and one in memory.
    The second program runs the same code on both, chosen by the address it is given.
 

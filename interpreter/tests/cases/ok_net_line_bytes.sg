@@ -5,7 +5,7 @@
 Result<void, IoError> send(TcpListener listener, string hex) {
     var conn = try listener.accept()
     var bytes = fromHex(read hex) ?? panic("hex")
-    try conn.send(read bytes)
+    try conn.writeBytes(read bytes)
     return Ok()
 }
 

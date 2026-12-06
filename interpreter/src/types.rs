@@ -999,14 +999,22 @@ impl Ty {
     pub fn contracts(&self) -> Option<(&'static str, &'static [&'static str])> {
         match self {
             Ty::Reader(_) => Some(("std.StreamReaderAs", &["std.IReader", "std.IAsyncReader"])),
-            Ty::Writer => Some(("std.StreamWriterAs", &["std.IWriter"])),
+            Ty::Writer => Some(("std.StreamWriterAs", &["std.IWriter", "std.IAsyncWriter"])),
+            // A connection is read and written (choice 2949).
+            Ty::Socket(Net::Tcp) => Some(("std.TcpStreamAs", &["std.IReader", "std.IWriter", "std.IAsyncReader", "std.IAsyncWriter"])),
+            Ty::Socket(Net::Unix) => Some(("std.UnixStreamAs", &["std.IReader", "std.IWriter", "std.IAsyncReader", "std.IAsyncWriter"])),
             _ => None,
         }
     }
 
+    /// The types of the language that have contracts.
+    pub fn with_contracts() -> [Ty; 4] {
+        [Ty::Reader(false), Ty::Writer, Ty::Socket(Net::Tcp), Ty::Socket(Net::Unix)]
+    }
+
     /// The type of the language whose contracts the struct `owner` does the methods of.
     pub fn of_contracts(owner: &str) -> Option<Ty> {
-        [Ty::Reader(false), Ty::Writer].into_iter().find(|ty| ty.contracts().is_some_and(|(named, _)| named == owner))
+        Ty::with_contracts().into_iter().find(|ty| ty.contracts().is_some_and(|(named, _)| named == owner))
     }
 
     /// What has the methods of a type behind an interface, by its full name: a struct, a union

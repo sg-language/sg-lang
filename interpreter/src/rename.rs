@@ -46,7 +46,15 @@ pub fn refused(index: &Index, id: usize) -> Option<String> {
         _ if name == "_" => Some("`_` takes a value and names nothing".to_string()),
         _ if symbol.kind == SymbolKind::Method && CALLED_BY_THE_LANGUAGE.contains(&name.as_str()) => Some(format!("the language calls `{name}` by its name")),
         _ if symbol.kind == SymbolKind::Function && symbol.full == "main" => Some("the program starts at `main`, by its name".to_string()),
-        _ => None,
+        // A method an interface of the language or of a package of the cache declares
+        // (`readBytes` of `IReader`) keeps the name that interface gives it.
+        _ => together(index, id).into_iter().map(|other| &index.symbols[other]).find(|other| matches!(other.origin, Origin::Std | Origin::CachedPackage)).map(|declared| {
+            let interface = declared.container.map_or("an interface", |owner| index.symbols[owner].name.as_str());
+            match declared.origin {
+                Origin::Std => format!("`{name}` is a method of `{interface}` of the language's own module, which names it"),
+                _ => format!("`{name}` is a method of `{interface}` of a package of the cache, which names it"),
+            }
+        }),
     }
 }
 

@@ -1,0 +1,6 @@
+error: `ISink` is `IClosable`, so its `closeAsync` is async, takes the value and says how closing went
+  a value behind an `ISink*` is closed through the interface before it ends
+  --> error_interface_closable_close_async_shape.sg:5:16
+ 5 |     async void closeAsync(ref this)
+   |                ^^^^^^^^^^
+  hint: `async Result<void, E> closeAsync(this)`, with the error type closing gives

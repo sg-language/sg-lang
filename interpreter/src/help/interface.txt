@@ -95,15 +95,16 @@ DESCRIPTION
 
      The language has eight interfaces, and a program declares its own with
      interface (below). Its library has interfaces written the same way, the
-     contracts of a stream of bytes, IReader, IWriter and IAsyncReader (Files
-     and folders). An interface of the language is not the type of a value: a
-     function cannot take "any IFormattable value" as a read IFormattable. A
-     function written for any type asks for an interface with where, void
-     show<T>(read T value) where T : IFormattable, and is compiled once for
-     each type it is called with. Each use is checked where the compiler sees
-     the type, and costs a plain call of that type's method when the program
-     runs. An interface of the program is asked for the same way, and is also
-     the type of a value: read IShape, ref IShape and IShape* (below).
+     contracts of a stream of bytes, IReader, IWriter, IAsyncReader and
+     IAsyncWriter (Files and folders). An interface of the language is not the
+     type of a value: a function cannot take "any IFormattable value" as a
+     read IFormattable. A function written for any type asks for an interface
+     with where, void show<T>(read T value) where T : IFormattable, and is
+     compiled once for each type it is called with. Each use is checked where
+     the compiler sees the type, and costs a plain call of that type's method
+     when the program runs. An interface of the program is asked for the same
+     way, and is also the type of a value: read IShape, ref IShape and IShape*
+     (below).
 
      The name of every interface starts with I and a capital letter, and no
      other type's does: a struct, a union, an enum, an alias, a distinct type
@@ -245,8 +246,10 @@ AN INTERFACE AS THE TYPE OF A VALUE
      does: its dispose runs, what it owns is let go of, and its memory is
      freed. A local ISink* whose interface is over IClosable is closed before
      it ends, as a local of an IClosable struct is; such an interface declares
-     its close(this). An IJob* goes to another task when its interface is over
-     ISendable, and any other owner of an interface stays in its task.
+     its close(this), or, in place of it, an async closeAsync(this) that gives
+     a Result, and is then closed with try await sink.closeAsync(). An IJob*
+     goes to another task when its interface is over ISendable, and any other
+     owner of an interface stays in its task.
 
      An interface that names Self outside this, as bool same(read this, read
      Self other), is asked of a type parameter and is not the type of a value:

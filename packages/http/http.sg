@@ -956,7 +956,7 @@ public struct HttpConnection {
         if this.out.length() == 0 {
             return Ok()
         }
-        try this.stream.send(read this.out)
+        try this.stream.writeBytes(read this.out)
         this.out.clear()
         return Ok()
     }
@@ -1223,7 +1223,7 @@ public struct HttpConnection {
         }
         if !token.canBeCancelled() {
             var mine = this.armed(ms)
-            match await this.stream.receiveAsync(ref this.block[this.filled..], read mine) {
+            match await this.stream.readBytesAsync(ref this.block[this.filled..], read mine) {
                 Ok(n) => return this.took(n)
                 Error(Cancelled(_)) => return Ok(false)
                 Error(e) => return Error(e)
@@ -1233,7 +1233,7 @@ public struct HttpConnection {
         if ms > 0 {
             linked.cancelAfter(ms)
         }
-        match await this.stream.receiveAsync(ref this.block[this.filled..], read linked.token()) {
+        match await this.stream.readBytesAsync(ref this.block[this.filled..], read linked.token()) {
             Ok(n) => return this.took(n)
             Error(Cancelled(c)) => {
                 if token.isCancelled() {
@@ -1254,7 +1254,7 @@ public struct HttpConnection {
     }
 
     Result<bool, IoError> fill(ref this) {
-        var n = try this.stream.receive(ref this.block[this.filled..])
+        var n = try this.stream.readBytes(ref this.block[this.filled..])
         return this.took(n)
     }
 
@@ -1266,13 +1266,13 @@ public struct HttpConnection {
             Result<void, IoError> sent = Ok()
             if !token.canBeCancelled() {
                 var mine = this.armed(this.options.idleTimeout)
-                sent = await this.stream.sendAsync(read this.out, read mine)
+                sent = await this.stream.writeBytesAsync(read this.out, read mine)
             } else {
                 var linked = CancellationSource.linked(read token)
                 if this.options.idleTimeout > 0 {
                     linked.cancelAfter(this.options.idleTimeout)
                 }
-                sent = await this.stream.sendAsync(read this.out, read linked.token())
+                sent = await this.stream.writeBytesAsync(read this.out, read linked.token())
             }
             this.out.clear()
             match sent {
@@ -1301,7 +1301,7 @@ public struct HttpConnection {
             var pieces = List<read byte[]>.withCapacity(2)
             pieces.add(this.out[..])
             pieces.add(part)
-            sent = await this.stream.sendPiecesAsync(read pieces, read mine)
+            sent = await this.stream.writePiecesAsync(read pieces, read mine)
         } else {
             var linked = CancellationSource.linked(read token)
             if this.options.idleTimeout > 0 {
@@ -1310,7 +1310,7 @@ public struct HttpConnection {
             var pieces = List<read byte[]>.withCapacity(2)
             pieces.add(this.out[..])
             pieces.add(part)
-            sent = await this.stream.sendPiecesAsync(read pieces, read linked.token())
+            sent = await this.stream.writePiecesAsync(read pieces, read linked.token())
         }
         this.out.clear()
         match sent {

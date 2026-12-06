@@ -12329,7 +12329,7 @@ impl<'a> Emitter<'a> {
         self.call(fname.to_string(), Some(receiver), args, head, &expr.ty)
     }
 
-    /// `await listener.acceptAsync()`, `await stream.receiveAsync(ref buffer)` and the other
+    /// `await listener.acceptAsync()`, `await stream.readBytesAsync(ref buffer)` and the other
     /// async calls of the network: a call in the frame (`sg_net_op`) that goes on while the
     /// socket is ready, and otherwise waits for it on the loop of the network, until it is done
     /// (see `NET_ASYNC_RUNTIME`). A token is looked at before the work, and a cancel ends a wait.

@@ -1,0 +1,17 @@
+// A type that names an interface closed with `closeAsync` writes it, as it writes every method
+// of the interface (choice 2947).
+interface ISink : IClosable {
+    async void put(ref this, int value)
+    async Result<int, string> closeAsync(this)
+}
+
+struct Sum : ISink {
+    int total
+
+    async void put(ref this, int value) {
+        this.total += value
+    }
+}
+
+void main() {
+}

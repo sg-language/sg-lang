@@ -37,7 +37,7 @@ static STD_FILES: &[(&str, &str, &[&str])] = &[
     ("hash.sg", include_str!("std/hash.sg"), &["Sha256", "Hmac", "Bytes"]),
     ("log.sg", include_str!("std/log.sg"), &["Log", "LogLevel"]),
     ("unicode.sg", include_str!("std/unicode.sg"), &["UnicodeCategory"]),
-    ("streams.sg", include_str!("std/streams.sg"), &["IReader", "IWriter", "IAsyncReader"]),
+    ("streams.sg", include_str!("std/streams.sg"), &["IReader", "IWriter", "IAsyncReader", "IAsyncWriter"]),
 ];
 
 include!(concat!(env!("OUT_DIR"), "/std_names.rs"));

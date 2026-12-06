@@ -31,11 +31,11 @@ Result<void, IoError> main() {
     var address = $"127.0.0.1:{listener.port()}".toString()
     var server = Task.run(serve, listener)
     var client = try TcpStream.connect(read address)
-    try client.send("POST /a HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\n\r\nabcGET /parts HTTP/1.1\r\nHost: a\r\n\r\nGET /b HTTP/1.1\r\nHost: a\r\n\r\nGET /never HTTP/1.1\r\nHost: a\r\n\r\n".asBytes())
+    try client.writeBytes("POST /a HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\n\r\nabcGET /parts HTTP/1.1\r\nHost: a\r\n\r\nGET /b HTTP/1.1\r\nHost: a\r\n\r\nGET /never HTTP/1.1\r\nHost: a\r\n\r\n".asBytes())
     var got = List<byte>()
     var buffer = byte[4096](0)
     while true {
-        var n = try client.receive(ref buffer[..])
+        var n = try client.readBytes(ref buffer[..])
         if n == 0 {
             break
         }

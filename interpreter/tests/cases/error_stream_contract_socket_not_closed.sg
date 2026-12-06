@@ -1,0 +1,16 @@
+// A connection owned as an `IWriter*` is closed before it ends, as every writer behind the
+// contract is: what holds it cannot know that a connection has nothing to lose (choice 2949).
+// A local `TcpStream` is closed where it ends, with nothing written.
+Result<void, IoError> run() {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var plain = try TcpStream.connect(read address)
+    try plain.writeBytes("ends by itself".asBytes())
+    IWriter* out = new (try TcpStream.connect(read address))
+    try out.writeBytes("kept".asBytes())
+    return Ok()
+}
+
+void main() {
+    _ = run()
+}

@@ -1,0 +1,29 @@
+// A local of a type that is closed with `closeAsync` is closed before it is given another value
+// (choice 2947), and before it ends.
+interface ISink : IClosable {
+    async void put(ref this, int value)
+    async Result<int, string> closeAsync(this)
+}
+
+struct Sum : ISink {
+    int total
+
+    async void put(ref this, int value) {
+        this.total += value
+    }
+
+    async Result<int, string> closeAsync(this) {
+        return Ok(this.total)
+    }
+}
+
+async void run() {
+    var sum = Sum { total = 0 }
+    await sum.put(1)
+    sum = Sum { total = 5 }
+    _ = await sum.closeAsync()
+}
+
+void main() {
+    run().wait()
+}

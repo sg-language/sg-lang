@@ -671,11 +671,13 @@ to the output
 0 lines of input
 ```
 
-## The contracts of a stream: `IReader`, `IWriter`, `IAsyncReader`
+## The contracts of a stream
 
-Three [interfaces](../../words/interface.md) of the language say what a stream of bytes does, so that what
-reads and what writes are written apart and put together. A `StreamReader` is an `IReader` and an
-`IAsyncReader`, a `StreamWriter` is an `IWriter`, and a struct, a union or an enum of a program or of a
+Four [interfaces](../../words/interface.md) of the language say what a stream of bytes does, so that what
+reads and what writes are written apart and put together: `IReader` and `IWriter`, and their async sides,
+`IAsyncReader` and `IAsyncWriter`. A `StreamReader` is an `IReader` and an `IAsyncReader`, a `StreamWriter`
+is an `IWriter` and an `IAsyncWriter`, a connection ([`TcpStream`](./network.md#tcpstream),
+[`UnixStream`](./network.md#unixstream)) is all four, and a struct, a union or an enum of a program or of a
 package is one by naming it and writing its methods.
 
 | Interface | Its methods | What they do |
@@ -685,13 +687,17 @@ package is one by naming it and writing its methods.
 | | `Result<void, IoError> flush(ref this)` | What the writer still holds goes on |
 | | `Result<void, IoError> close(this)` | The same, and the writer ends; how it went is told |
 | `IAsyncReader` | `async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None)` | What `readBytes` does, without holding the thread |
+| `IAsyncWriter : IClosable` | `async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None)` | What `writeBytes` does, without holding the thread |
+| | `async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None)` | What `flush` does, the same way |
+| | `async Result<void, IoError> closeAsync(this)` | What `close` does, the same way; closing is not cancelled, so it takes no token |
 
 A function takes the contract as the type of its parameter, `ref IReader`, and is then written once for a
-file, the standard input, bytes in memory and a reader that wraps another reader. `readBytes` may give fewer
-bytes than the buffer holds, so what needs a count of bytes reads until it has them. A writer behind an
-`IWriter*` is closed before it ends, as a `StreamWriter` is, so the error of its last bytes is never lost.
-In an async function a read goes through `IAsyncReader`: behind an `IReader` may be a file, whose read holds
-its thread.
+file, the standard input, a connection, bytes in memory and a reader that wraps another reader. `readBytes`
+may give fewer bytes than the buffer holds, so what needs a count of bytes reads until it has them. A writer
+behind an `IWriter*` is closed before it ends, as a `StreamWriter` is, so the error of its last bytes is
+never lost; one behind an `IAsyncWriter*` is closed with `try await writer.closeAsync()`. In an async
+function a read goes through `IAsyncReader` and a write through `IAsyncWriter`: behind an `IReader` or an
+`IWriter` may be a file, whose read and write hold their thread.
 
 ```sg
 // Gives the small letters of any reader as capitals.

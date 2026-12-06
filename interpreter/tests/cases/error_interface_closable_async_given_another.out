@@ -1,0 +1,9 @@
+error: `sum` is given another `Sum` while the one it holds is not closed, so the error its `closeAsync` gives would be lost
+  --> error_interface_closable_async_given_another.sg:23:5
+ 23 |     sum = Sum { total = 5 }
+    |     ^^^
+  it is declared here:
+  --> error_interface_closable_async_given_another.sg:21:9
+ 21 |     var sum = Sum { total = 0 }
+    |         ^^^
+  hint: close it first: `try await sum.closeAsync()`; to drop the error on purpose, `_ = await sum.closeAsync()`

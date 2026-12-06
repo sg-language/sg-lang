@@ -30,18 +30,18 @@ async Result<int, IoError> serve(TcpStream conn) {
 async Result<void, IoError> ask(string address) {
     var conn = try await TcpStream.connectAsync(read address)
     var first = List<byte> { 0, 3, 97, 98, 99 }
-    try await conn.sendAsync(first[..])
+    try await conn.writeBytesAsync(first[..])
     // A message of 5,000 bytes, longer than the first block of the reader, in three pieces.
     var long = List<byte>.repeat(121, 5002)
     long[0] = 19
     long[1] = 136
-    try await conn.sendAsync(long[0..1000])
-    try await conn.sendAsync(long[1000..4000])
-    try await conn.sendAsync(long[4000..])
+    try await conn.writeBytesAsync(long[0..1000])
+    try await conn.writeBytesAsync(long[1000..4000])
+    try await conn.writeBytesAsync(long[4000..])
     // Cut inside the length.
     var cut = List<byte> { 0, 4, 100, 101, 102, 103 }
-    try await conn.sendAsync(cut[0..1])
-    try await conn.sendAsync(cut[1..])
+    try await conn.writeBytesAsync(cut[0..1])
+    try await conn.writeBytesAsync(cut[1..])
     return Ok()
 }
 
@@ -49,7 +49,7 @@ async Result<void, IoError> ask(string address) {
 async Result<void, IoError> limited(read TcpListener listener, read string address) {
     var client = try await TcpStream.connectAsync(address)
     var conn = try await listener.acceptAsync()
-    try await client.sendAsync("forty bytes of text, more than sixteen..".asBytes())
+    try await client.writeBytesAsync("forty bytes of text, more than sixteen..".asBytes())
     var reader = conn.reader(16)
     while reader.buffered().length() < 16 {
         _ = try await reader.fillAsync()
@@ -60,7 +60,7 @@ async Result<void, IoError> limited(read TcpListener listener, read string addre
     }
     var held = reader.buffered().length()
     reader.consume(held)
-    try await client.sendAsync("next".asBytes())
+    try await client.writeBytesAsync("next".asBytes())
     var more = try await reader.fillAsync()
     print($"after consume: {more} {reader.buffered().length()}")
     return Ok()
@@ -76,7 +76,7 @@ async Result<void, IoError> cancelled(read TcpListener listener, read string add
         Ok(more) => print($"fill: {more}")
         Error(cause) => print($"fill: {cause}")
     }
-    try await client.sendAsync("late".asBytes())
+    try await client.writeBytesAsync("late".asBytes())
     _ = try await reader.fillAsync()
     print($"then: {string.fromUtf8(reader.buffered()) ?? "not text"}")
     return Ok()
@@ -104,8 +104,8 @@ async Result<void, IoError> lent(read TcpListener listener, read string address)
 async Result<void, IoError> sendSome(string address) {
     var client = try await TcpStream.connectAsync(read address)
     var bytes = List<byte>.repeat(1, 10000)
-    try await client.sendAsync(bytes[0..3000])
-    try await client.sendAsync(bytes[3000..])
+    try await client.writeBytesAsync(bytes[0..3000])
+    try await client.writeBytesAsync(bytes[3000..])
     return Ok()
 }
 

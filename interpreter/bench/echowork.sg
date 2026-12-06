@@ -5,7 +5,7 @@
 async Result<void, IoError> echo(TcpStream conn) {
     var buffer = byte[64](0)
     while true {
-        var n = try await conn.receiveAsync(ref buffer)
+        var n = try await conn.readBytesAsync(ref buffer)
         if n == 0 {
             return Ok()
         }
@@ -14,7 +14,7 @@ async Result<void, IoError> echo(TcpStream conn) {
             x = (x * 31 + i) % 1000003
         }
         buffer[0] = (byte)(x & 1)
-        try await conn.sendAsync(buffer[0..n])
+        try await conn.writeBytesAsync(buffer[0..n])
     }
 }
 
@@ -36,10 +36,10 @@ async Result<long, IoError> client(string address, int rounds) {
     var buffer = byte[64](0)
     long sum = 0
     for _ in 0..rounds {
-        try await conn.sendAsync(message[0..64])
+        try await conn.writeBytesAsync(message[0..64])
         nint got = 0
         while got < 64 {
-            got += try await conn.receiveAsync(ref buffer[got..])
+            got += try await conn.readBytesAsync(ref buffer[got..])
         }
         sum += buffer[63]
     }

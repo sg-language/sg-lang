@@ -1,6 +1,6 @@
 error: `conn` cannot be changed here: `reader` borrows from it and is used again later
   --> error_net_receive_under_reader.sg:8:13
- 8 |     _ = try conn.receive(ref buffer)
+ 8 |     _ = try conn.readBytes(ref buffer)
    |             ^^^^
   `reader` borrowed it here:
   --> error_net_receive_under_reader.sg:4:18

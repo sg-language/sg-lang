@@ -9,7 +9,7 @@ Result<void, IoError> serve(UnixListener listener) {
     var line = ""
     while try reader.readLine(ref line) {
         var answer = $"got {line}\n".toString()
-        try conn.send(answer.asBytes())
+        try conn.writeBytes(answer.asBytes())
     }
     return Ok()
 }
@@ -34,11 +34,11 @@ async Result<void, IoError> echoAsync(UnixListener listener) {
     var conn = try await listener.acceptAsync()
     var buffer = byte[64](0)
     while true {
-        var n = try await conn.receiveAsync(ref buffer)
+        var n = try await conn.readBytesAsync(ref buffer)
         if n == 0 {
             break
         }
-        try await conn.sendAsync(buffer[..n])
+        try await conn.writeBytesAsync(buffer[..n])
     }
     return Ok()
 }
@@ -48,12 +48,12 @@ async Result<void, IoError> talkAsync(read string path) {
     var pieces = List<read byte[]>()
     pieces.add("async ".asBytes())
     pieces.add("pieces".asBytes())
-    try await conn.sendPiecesAsync(read pieces)
+    try await conn.writePiecesAsync(read pieces)
     try conn.closeSending()
     var buffer = byte[64](0)
     nint got = 0
     while true {
-        var n = try await conn.receiveAsync(ref buffer[got..])
+        var n = try await conn.readBytesAsync(ref buffer[got..])
         if n == 0 {
             break
         }
@@ -93,7 +93,7 @@ Result<void, IoError> run(read string folder) {
     var pieces = List<read byte[]>()
     pieces.add("one\n".asBytes())
     pieces.add("two\n".asBytes())
-    try conn.sendPieces(read pieces)
+    try conn.writePieces(read pieces)
     try conn.closeSending()
     var reader = conn.reader()
     var line = ""
