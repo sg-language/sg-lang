@@ -121,7 +121,8 @@ EXAMPLES
 
               https://sg-lang.org/library/time#duration
 
-     The types and the modules of the library are names of the index; their
+     Every type of the language and the library, File and Json as much as
+     Duration, and every module of the library is a name of the index; their
      methods are on the pages of the library, on the site.
 
    A name it does not know

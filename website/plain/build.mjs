@@ -209,32 +209,51 @@ for (const page of wordPages) {
   names.push({ name: page.meta.name, kind: page.meta.kind, summary: page.meta.summary, url: page.url, page });
 }
 
-// The types of the library: every heading of a library page that names a type, as ## `List<T>`.
-for (const page of sectionPages.library.flatMap((entry) => (entry.group ? entry.pages : [entry]))) {
-  if (page.url === 'library/index.html') {
-    continue;
-  }
-  names.push({ name: page.title, kind: 'module', summary: page.description, url: page.url });
+// The parts of a page between its headings of level 2 and 3: the id of the heading above each ('' before the
+// first), the heading as written, the code of the part (its spans and the lines of its blocks), and the spans of
+// its sentences alone, those outside a table. A line of a block that begins with # is code, not a heading.
+function codeParts(page) {
   const slug = slugger();
-  for (const found of page.body.matchAll(/^(#{2,3}) (.+)$/gm)) {
-    const id = slug(plainText(found[2]));
-    const type = found[2].match(/^`((?:shared locked |atomic )?[A-Z][A-Za-z0-9]*)(<[^`]*>)?[^`]*`/);
-    if (!type || found[1] !== '##') continue;
-    const name = type[1];
-    if (name.length < 2) continue;
-    if (/^(shared locked|atomic)/.test(name)) continue;
-    if (names.some((n) => n.name === name)) continue;
-    // Until the type has a page of its own (as List has), its line says where it is.
-    const summary = `A type of the library, in ${page.title}.`;
-    names.push({ name, kind: 'library-type', summary, url: `${page.url}#${id}` });
+  const parts = [{ id: '', level: 0, heading: '', code: [], prose: [] }];
+  let block = false;
+  for (const line of page.body.split('\n')) {
+    if (/^\s*```/.test(line)) {
+      block = !block;
+      continue;
+    }
+    const heading = block ? null : line.match(/^(#{2,3}) (.+)$/);
+    if (heading) parts.push({ id: slug(plainText(heading[2])), level: heading[1].length, heading: heading[2], code: [], prose: [] });
+    else if (block) parts.at(-1).code.push(line);
+    else {
+      for (const [, code] of line.matchAll(/`([^`\n]+)`/g)) {
+        parts.at(-1).code.push(code);
+        if (!line.startsWith('|')) parts.at(-1).prose.push(code);
+      }
+    }
+  }
+  return parts;
+}
+
+const libraryPages = sectionPages.library.flatMap((entry) => (entry.group ? entry.pages : [entry])).filter((page) => page.url !== 'library/index.html');
+
+// The types of the library: every type a heading of a library page names in code, as ## `List<T>`, or both of
+// ## `Channel<T>` and `Sender<T>`.
+for (const page of libraryPages) {
+  names.push({ name: page.title, kind: 'module', summary: page.description, url: page.url });
+  for (const part of codeParts(page)) {
+    if (part.level !== 2) continue;
+    for (const [, code] of part.heading.matchAll(/`([^`]+)`/g)) {
+      const type = code.match(/^([A-Z][A-Za-z0-9]*)(<[^`]*>)?$/);
+      if (!type || type[1].length < 2) continue;
+      const name = type[1];
+      if (names.some((n) => n.name === name)) continue;
+      // Until the type has a page of its own (as List has), its line says where it is.
+      const summary = `A type of the library, in ${page.title}.`;
+      names.push({ name, kind: 'library-type', summary, url: `${page.url}#${part.id}` });
+    }
   }
 }
-for (const entry of names) {
-  if (['keyword', 'type', 'value', 'library-type'].includes(entry.kind)) nameOf.set(entry.name, entry);
-}
-// The names of the types of the language and the library, which keep their capital where a summary is made a line
-// (asLine): the types of the index, every public type a file of std declares (`Json`, `Crc32`), and every type whose
-// function a library page calls in code (`File.readText`, a type the compiler gives).
+
 // The public types the files of std declare: those at the top of `std` and those of the modules inside it
 // (`files/path.sg`).
 const stdTypes = new Set();
@@ -244,6 +263,56 @@ const stdTypes = new Set();
     for (const found of readFileSync(join(stdDir, file), 'utf8').matchAll(/^public (?:struct|enum|union|interface) ([A-Za-z0-9]+)/gm)) stdTypes.add(found[1]);
   }
 }
+// The types the compiler gives (`File`, `Atomic`, `C`), as its checker lists them.
+const compilerTypes = new Set();
+{
+  const check = readFileSync(join(plain, '..', '..', 'interpreter', 'src', 'check.rs'), 'utf8');
+  const list = check.match(/^(?:pub\(crate\) )?const BUILTIN_TYPES: &\[&str\] = &\[([^\]]*)\];/m);
+  if (!list) throw new Error('interpreter/src/check.rs: no `const BUILTIN_TYPES`, the list of the types the compiler gives');
+  for (const found of list[1].matchAll(/"([A-Za-z0-9]+)"/g)) compilerTypes.add(found[1]);
+}
+
+// Every other type of the language, which no heading names (`File`, `Json`, `Signal`), is a name of the index too,
+// so that `sg help File` finds it as `sg help List` does. Its line points to the place that tells of it most: on
+// the library page whose summary names it (`File` on that of files, not on the many that open one), else on the
+// library page whose code names it most, else on the page of a word (`CFunc` on that of `export`); on that page,
+// the part whose code names it most. A sentence that names it tells of it more than a table or a program that
+// uses it, and weighs half as much again (`RegexMatch` is told of under "Matches and groups", and only returned
+// by the calls of the table above). A type of the language that no page names in code is a type nobody can learn
+// of, and stops the build.
+{
+  const pagesOf = (list) => list.map((page) => ({ page, parts: codeParts(page) }));
+  const library = pagesOf(libraryPages);
+  const words = pagesOf(wordPages);
+  const count = (codes, type) => {
+    const word = new RegExp(`(?<![A-Za-z0-9_.])${type}(?![A-Za-z0-9_])`, 'g');
+    return codes.reduce((n, code) => n + (code.match(word)?.length ?? 0), 0);
+  };
+  const weight = (part, type) => 2 * count(part.code, type) + count(part.prose, type);
+  const most = (list, score) => list.reduce((best, item) => (score(item) > (best ? score(best) : 0) ? item : best), null);
+  const missing = [];
+  for (const type of [...compilerTypes, ...stdTypes].sort()) {
+    if (names.some((n) => n.name === type)) continue;
+    const inPage = ({ parts }) => parts.reduce((n, p) => n + weight(p, type), 0);
+    const summed = library.filter(({ page }) => new RegExp(`(?<![A-Za-z0-9_.])${type}(?![A-Za-z0-9_])`).test(page.description ?? ''));
+    const home = most(summed, (item) => inPage(item) + 1) ?? most(library, inPage) ?? most(words, inPage);
+    if (!home) {
+      missing.push(type);
+      continue;
+    }
+    const part = most(home.parts, (p) => weight(p, type)) ?? home.parts[0];
+    const summary = home.page.section === 'reference' ? `A type of the language, on the page of ${home.page.title}.` : `A type of the library, in ${home.page.title}.`;
+    names.push({ name: type, kind: 'library-type', summary, url: part.id ? `${home.page.url}#${part.id}` : home.page.url });
+  }
+  if (missing.length) throw new Error(`no page names in code these types of the language, which sg help would not find: ${missing.join(', ')}`);
+}
+
+for (const entry of names) {
+  if (['keyword', 'type', 'value', 'library-type'].includes(entry.kind)) nameOf.set(entry.name, entry);
+}
+// The names of the types of the language and the library, which keep their capital where a summary is made a line
+// (asLine): the types of the index, every public type a file of std declares (`Json`, `Crc32`), and every type whose
+// function a library page calls in code (`File.readText`, a type the compiler gives).
 const typeNames = new Set([...names.filter((n) => n.kind === 'type' || n.kind === 'library-type').map((n) => n.name), ...stdTypes]);
 {
   for (const page of sectionPages.library.flatMap((entry) => (entry.group ? entry.pages : [entry]))) {

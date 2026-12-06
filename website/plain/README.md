@@ -41,8 +41,11 @@ What it makes, and from what:
   link is shared (`og:title`) keep the page's own name; the front page's `og:title` is its title.
 - **Words.** `../words/` holds one Markdown file for each word that has a page of its own (`read.md`,
   `atomic.md`, `list.md`): its forms, what it means, examples from the simplest to the hardest, and what the
-  compiler refuses. `../words/index.txt` gives the line of every other name of the index. The types and modules
-  of the library come from the headings and pages of `../docs/library/`.
+  compiler refuses. `../words/index.txt` gives the line of every other name of the index. The modules of the
+  library come from the pages of `../docs/library/`, and its types from their headings. Every other type of the
+  language, one the compiler gives (`BUILTIN_TYPES` in `../../interpreter/src/check.rs`) or one a file of `std`
+  declares, is a name too, pointing to the part of a page that tells of it most; a type that no page names stops
+  the build.
 - **Programs on a word's page.** A ```` ```sg ```` block is a whole program, and the ```` ```text ```` after it
   what it prints; ```` ```sg error ```` must be refused and ```` ```sg panic ```` must stop, the text after
   either being how the message starts; ```` ```sg test ```` runs its tests. A program of several files, or one
