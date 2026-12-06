@@ -1,0 +1,6 @@
+error: a `HashSet` keeps values, and a `read byte[]` is a borrow
+  a list keeps borrows themselves: `List<read byte[]>`
+  --> error_set_of_window_borrows.sg:4:24
+ 4 |     var seen = HashSet<read byte[]>()
+   |                        ^^^^^^^^^^^
+  hint: keep a copy as the item: a `List<byte>`

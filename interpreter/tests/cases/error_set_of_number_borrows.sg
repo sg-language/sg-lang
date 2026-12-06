@@ -1,0 +1,5 @@
+// A borrow of a number in a set: the hint keeps the number itself, which costs no more than the
+// borrow (choice 2986).
+void main() {
+    var seen = HashSet<read int>()
+}

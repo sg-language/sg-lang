@@ -1,0 +1,125 @@
+// A struct that carries a borrow is a key of a map and an item of a set, compiled as it is
+// interpreted (choice 2986): what it borrows is hashed and compared, not where it lies.
+struct Point : IEquatable, IHashable, IFormattable {
+    int x
+    int y
+}
+
+struct Word<from source> : ICopyable, IEquatable, IHashable, IFormattable {
+    read string text
+    read string? note
+}
+
+struct At<from source> : IEquatable, IHashable {
+    read Point point
+}
+
+struct Spot<from source> : IEquatable, IHashable {
+    read Point? point
+}
+
+struct Pair<from source> : ICopyable, IEquatable, IHashable {
+    Word word
+    int n
+}
+
+struct Both<from source> : IEquatable, IHashable {
+    read (int, string) both
+}
+
+union Token<from source> : ICopyable, IEquatable, IHashable, IFormattable {
+    Name(read string text)
+    Number(int value)
+    End
+}
+
+void main() {
+    var input = "alpha beta gamma beta alpha delta".clone()
+
+    // Text and text that may be missing: a piece of the input and a literal are one key.
+    var words = HashSet<Word>()
+    _ = words.add(Word { text = input[0..5], note = null })
+    _ = words.add(Word { text = input[0..5], note = input[6..10] })
+    print(words.add(Word { text = "alpha", note = null }))
+    _ = words.add(Word { text = "", note = "" })
+    _ = words.add(Word { text = "", note = null })
+    print(words.length())
+    print(words.contains(Word { text = "alpha", note = "beta" }))
+    print(words.contains(Word { text = "alpha", note = "" }))
+    print(words.contains(Word { text = "", note = "" }))
+    print(words.remove(Word { text = "", note = null }))
+    print(words.length())
+    print(words.contains(Word { text = "", note = null }))
+
+    // A borrowed struct, and one that may be missing: two equal points are one key.
+    var p = Point { x = 3, y = 4 }
+    var q = Point { x = 3, y = 4 }
+    var r = Point { x = 4, y = 3 }
+    var at = HashSet<At>()
+    _ = at.add(At { point = read p })
+    _ = at.add(At { point = read q })
+    _ = at.add(At { point = read r })
+    print(at.length())
+    var spots = HashSet<Spot>()
+    _ = spots.add(Spot { point = read p })
+    _ = spots.add(Spot { point = null })
+    print(spots.contains(read Spot { point = read q }))
+    print(spots.contains(read Spot { point = null }))
+    print(spots.contains(read Spot { point = read r }))
+
+    // A struct that holds one, a value that is an owned string, and `[]` on a key that is there.
+    var pairs = HashMap<Pair, string>()
+    pairs.add(Pair { word = Word { text = input[6..10], note = null }, n = 1 }, "first".clone())
+    pairs[Pair { word = Word { text = "beta", note = null }, n = 1 }] = "second".clone()
+    pairs.add(Pair { word = Word { text = "beta", note = null }, n = 2 }, "third".clone())
+    print(pairs.length())
+    print(pairs.get(Pair { word = Word { text = "beta", note = null }, n = 1 }) ?? "none")
+    print(pairs.remove(Pair { word = Word { text = input[17..21], note = null }, n = 2 }) ?? "none")
+    print(pairs.remove(Pair { word = Word { text = input[6..10], note = null }, n = 2 }) ?? "none")
+
+    // A borrowed tuple.
+    var a = (1, "one".clone())
+    var b = (1, "one".clone())
+    var both = HashMap<Both, int>()
+    both.add(Both { both = read a }, 1)
+    print(both.get(read Both { both = read b }) ?? -1)
+
+    // A variant that carries one.
+    var tokens = HashSet<Token>()
+    _ = tokens.add(Token.Name(input[11..16]))
+    _ = tokens.add(Token.Name("gamma"))
+    _ = tokens.add(Token.Name(input[22..27]))
+    _ = tokens.add(Token.Number(5))
+    _ = tokens.add(Token.End)
+    _ = tokens.add(Token.End)
+    print(tokens.length())
+    print(tokens.contains(Token.Name("alpha")))
+
+    // Enough keys that the table grows many times, each counted where it is kept.
+    var counts = HashMap<Word, int>()
+    var text = "".clone()
+    for i in 0..20000 {
+        text.write("w")
+        text.write(i % 5000)
+        text.write(" ")
+    }
+    nint start = 0
+    for i in 0..text.length() {
+        if text[i] == ' ' {
+            var n = counts.getOrAdd(Word { text = text[start..i], note = null }, 0)
+            n += 1
+            start = i + 1
+        }
+    }
+    print(counts.length())
+    print(counts.get(Word { text = "w0", note = null }) ?? -1)
+    print(counts.get(Word { text = "w4999", note = null }) ?? -1)
+    print(counts.get(Word { text = "w5000", note = null }) ?? -1)
+    print(counts.get(Word { text = "w499", note = "9" }) ?? -1)
+
+    // A list of them as a key, looked up by a list made of other pieces.
+    var lists = HashSet<List<Word>>()
+    _ = lists.add(List<Word> { Word { text = input[0..5], note = null }, Word { text = "beta", note = null } })
+    print(lists.contains(read List<Word> { Word { text = "alpha", note = null }, Word { text = input[6..10], note = null } }))
+    print(lists.contains(read List<Word> { Word { text = "beta", note = null }, Word { text = "alpha", note = null } }))
+}

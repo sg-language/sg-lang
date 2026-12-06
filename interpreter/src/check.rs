@@ -5500,14 +5500,25 @@ fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
             _ if mode == Mode::Ref => Diag::error(arg.span, format!("a `{of}` of `ref` borrows is not in the language"))
                 .note(format!("two `ref` borrows in one {} could reach one place", if of == "HashSet" { "set" } else { "map" }))
                 .hint(format!("keep the values themselves in the {}", if of == "HashSet" { "set" } else { "map" })),
-            // A struct that carries a borrow is the value of a map in both ways of running; as
-            // a key or an item of a set, the C back end does not take one yet.
-            _ => Diag::error(arg.span, format!("a `{of}` keeps values, and a `{found}` is a borrow"))
-                .note(format!("a list keeps borrows themselves: `List<{found}>`"))
-                .hint(match role {
-                    "value" => format!("keep the borrow in a struct that says what it borrows from, which the map keeps and the borrow check follows: `struct Borrowed<from source> {{ {found} value }}`"),
-                    _ => format!("keep a copy as the {role}: a `{own}`"),
-                }),
+            // A struct that carries a borrow is a value, a key and an item of a set in both ways
+            // of running (2986). As a key it is `ICopyable`, which costs nothing for a borrow:
+            // a key is then given and looked up as it is, with no `read`. A number is copied,
+            // and a window, which is no key, is kept as a list.
+            _ => {
+                let held = match found.strip_borrow() {
+                    Ty::Nullable(inner) => &**inner,
+                    other => other,
+                };
+                let copied = role != "value" && matches!(held, Ty::Int(_) | Ty::Distinct(..) | Ty::Float(_) | Ty::Bool | Ty::Char | Ty::Slice(_) | Ty::Interface(_));
+                let keeper = if of == "HashSet" { "set" } else { "map" };
+                Diag::error(arg.span, format!("a `{of}` keeps values, and a `{found}` is a borrow"))
+                    .note(format!("a list keeps borrows themselves: `List<{found}>`"))
+                    .hint(match role {
+                        "value" => format!("keep the borrow in a struct that says what it borrows from, which the map keeps and the borrow check follows: `struct Borrowed<from source> {{ {found} value }}`"),
+                        _ if copied => format!("keep a copy as the {role}: a `{own}`"),
+                        _ => format!("keep the borrow in a struct that says what it borrows from, which the {keeper} keeps as {article} {role} and the borrow check follows: `struct Borrowed<from source> : ICopyable, IEquatable, IHashable {{ {found} {role} }}`", article = if role == "item" { "an" } else { "a" }),
+                    })
+            }
         };
         Err(diag)
     };

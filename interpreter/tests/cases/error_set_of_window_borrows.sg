@@ -1,0 +1,5 @@
+// A window is not `IHashable`, so no struct that holds one is a key: the hint keeps a list of
+// what it shows, which is looked up by a window (choices 1853, 2986).
+void main() {
+    var seen = HashSet<read byte[]>()
+}
