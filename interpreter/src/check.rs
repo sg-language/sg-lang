@@ -227,27 +227,17 @@ impl Instanced for StructInfo {
         // A default value written with a type parameter, `List<T> items = List<T>()`, reads it
         // as its place among the types of all copies, as a copy of a generic function does.
         let mut defaults = self.defaults.clone();
-        if defaults.iter().any(|default| matches!(default, Some(FieldDefault::Expr(_)))) {
-            let first = TYPE_ARGS.with(|types| {
-                let mut types = types.borrow_mut();
-                types.extend(known.args.iter().cloned());
-                types.len() - known.args.len()
-            });
-            let names: Vec<String> = self.generics.iter().map(|generic| generic.name.clone()).collect();
-            for default in defaults.iter_mut().flatten() {
-                if let FieldDefault::Expr(value) = default {
-                    crate::generic::in_expr(value, &names, first);
-                }
-            }
-        }
+        // What the signatures of the methods name is only named: a method is compiled for
+        // these types when it is called (`realize`).
+        let mut methods = crate::types::named_only(|| methods_instanced(&self.methods, given));
+        let written = defaults.iter_mut().chain(methods.values_mut().flat_map(|sig| &mut sig.defaults)).flatten();
+        type_params_placed(written.filter_map(FieldDefault::written).collect(), &self.generics, &known.args);
         StructInfo {
             fields: self.fields.iter().map(|(name, ty)| (name.clone(), ty.with_params(given))).collect(),
             open: self.open.clone(),
             readonly: self.readonly.clone(),
             defaults,
-            // What the signatures of the methods name is only named: a method is compiled for
-            // these types when it is called (`realize`).
-            methods: crate::types::named_only(|| self.methods.iter().map(|(name, sig)| (name.clone(), sig.instanced(given))).collect()),
+            methods,
             disposable: self.disposable,
             closable: self.closable,
             opaque: self.opaque,
@@ -263,10 +253,13 @@ impl Instanced for StructInfo {
 }
 
 impl Instanced for EnumInfo {
-    fn instanced(&self, _: &Instance, given: &dyn Fn(&str) -> Option<Ty>) -> Self {
+    fn instanced(&self, known: &Instance, given: &dyn Fn(&str) -> Option<Ty>) -> Self {
+        let mut methods = crate::types::named_only(|| methods_instanced(&self.methods, given));
+        let written = methods.values_mut().flat_map(|sig| &mut sig.defaults).flatten();
+        type_params_placed(written.filter_map(FieldDefault::written).collect(), &self.generics, &known.args);
         EnumInfo {
             variants: self.variants.iter().map(|(name, fields)| (name.clone(), fields.iter().map(|(field, ty)| (field.clone(), ty.with_params(given))).collect())).collect(),
-            methods: crate::types::named_only(|| self.methods.iter().map(|(name, sig)| (name.clone(), sig.instanced(given))).collect()),
+            methods,
             numbers: self.numbers,
             flags: self.flags.clone(),
             generics: Vec::new(),
@@ -277,6 +270,29 @@ impl Instanced for EnumInfo {
     fn type_params(&self) -> Option<&[Generic]> {
         (!self.generics.is_empty()).then_some(self.generics.as_slice())
     }
+}
+
+/// The methods of a generic struct or union written with types, each as it is with them.
+fn methods_instanced(methods: &HashMap<String, FuncSig>, given: &dyn Fn(&str) -> Option<Ty>) -> HashMap<String, FuncSig> {
+    methods.iter().map(|(name, sig)| (name.clone(), sig.instanced(given))).collect()
+}
+
+/// Default values written where type parameters are seen, each type parameter they name as the
+/// type it is for one list of types: its place among the types of all copies, as a copy of a
+/// generic function reads it. Those of the fields and of the parameters of the methods of a
+/// generic struct written with types, and those a call of a generic function leaves out, which
+/// are read in the call: there its type parameters are not seen, or others of their names are.
+fn type_params_placed(mut written: Vec<&mut Expr>, generics: &[Generic], types: &[Ty]) {
+    let names: Vec<String> = generics.iter().map(|generic| generic.name.clone()).collect();
+    if !written.iter_mut().any(|value| crate::generic::names_one(value, &names)) {
+        return;
+    }
+    let first = TYPE_ARGS.with(|all| {
+        let mut all = all.borrow_mut();
+        all.extend(types.iter().cloned());
+        all.len() - types.len()
+    });
+    written.into_iter().for_each(|value| crate::generic::in_expr(value, &names, first));
 }
 
 /// The names of the types written with each interface after `:`.
@@ -18757,6 +18773,17 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
+    /// The default values a call of a generic function leaves out, read as the function is with
+    /// the types of the call: a type parameter one of them names, `List<T>()`, is the type it is
+    /// in this call, and not a type parameter of that name where the call is written.
+    fn defaults_left_out(&mut self, left_out: &mut [Expr], params: &[Ty], generics: &[Generic], types: &[Ty]) -> Res<()> {
+        type_params_placed(left_out.iter_mut().collect(), generics, types);
+        for (value, param) in left_out.iter_mut().zip(params) {
+            self.typed(value, param)?;
+        }
+        Ok(())
+    }
+
     fn args(&mut self, name: &str, args: &mut [Expr], params: &[Ty], span: Span) -> Res<()> {
         takes(name, params.len(), args.len(), span)?;
         for (arg, param) in args.iter_mut().zip(params) {
@@ -19045,14 +19072,16 @@ impl<'a> Checker<'a> {
                 written_at.push(ty.span);
             }
         }
+        let written_args = args.len();
         self.fill_defaults(name, sig, args, span)?;
         takes(short, sig.params.len(), args.len(), span)?;
         let of = |ty: &Ty, given: &[Option<Ty>]| ty.with_params(&|param| generics.iter().position(|generic| generic.name == param).and_then(|place| given[place].clone()));
         // The arguments in their order. One whose parameter names a type parameter not found
-        // yet is read with nothing expected of it, and says what the type parameter is.
+        // yet is read with nothing expected of it, and says what the type parameter is. One
+        // left out says nothing: its default value is read after them, with the types found.
         let mut waiting: Vec<(usize, Ty)> = Vec::new();
         let mut from_arg: Vec<Option<Span>> = vec![None; generics.len()];
-        for (place, param) in sig.params.iter().enumerate() {
+        for (place, param) in sig.params.iter().enumerate().take(written_args) {
             let arg = &mut args[place];
             if !open_in(param, generics, &given) {
                 let expected = of(param, &given);
@@ -19086,6 +19115,7 @@ impl<'a> Checker<'a> {
             self.coerce(&mut args[place], found, &of(&sig.params[place], &given))?;
         }
         let params: Vec<Ty> = sig.params.iter().map(|param| of(param, &given)).collect();
+        self.defaults_left_out(&mut args[written_args..], &params[written_args..], generics, &types)?;
         self.types_meet(short, generics, &types, &|place| written_at.get(place).copied().or(from_arg[place]).unwrap_or(name_span))?;
         Ok((types, params))
     }
@@ -19181,7 +19211,6 @@ impl<'a> Checker<'a> {
                 None => Ok(None),
             };
         }
-        self.fill_defaults(name, sig, args, span)?;
         let (types, _) = self.generic_args(name, name, name_span, sig, written, args, span)?;
         let generics = &sig.generics;
         let mut made = sig.instanced(&|param| generics.iter().position(|generic| generic.name == param).map(|place| types[place].clone()));
@@ -19633,6 +19662,7 @@ impl<'a> Checker<'a> {
             Callee::Typed(types) => Some(types),
             _ => None,
         };
+        let written_args = args.len();
         self.fill_defaults(name, sig, args, span)?;
         takes(name, sig.params.len(), args.len(), span)?;
         let of = |ty: &Ty, given: &[Option<Ty>]| ty.with_params(&|param| generics.iter().position(|generic| generic.name == param).and_then(|place| given[place].clone()));
@@ -19652,8 +19682,10 @@ impl<'a> Checker<'a> {
                 from[of_owner + place] = ty.span;
             }
         }
+        // An argument left out says nothing of the types: its default value is read after
+        // those written, with the types found.
         let mut waiting: Vec<(usize, Ty)> = Vec::new();
-        for (place, param) in sig.params.iter().enumerate() {
+        for (place, param) in sig.params.iter().enumerate().take(written_args) {
             let arg = &mut args[place];
             if !open_in(param, generics, &given) {
                 self.typed(arg, &of(param, &given))?;
@@ -19690,6 +19722,7 @@ impl<'a> Checker<'a> {
                 return Err(not_a_type_argument(from[place], &generics[place].name, short, ty, why).hint(format!("write the types: `{short}<{all}>.{name}(...)`, with a type in the place of each name")));
             }
         }
+        type_params_placed(args[written_args..].iter_mut().collect(), generics, &types);
         let own_types = types.split_off(of_owner);
         self.types_meet(name, &sig.generics, &own_types, &|place| from[of_owner + place])?;
         from.truncate(of_owner);
@@ -19710,6 +19743,9 @@ impl<'a> Checker<'a> {
         };
         for (place, found) in waiting {
             self.coerce(&mut args[place], found, &sig.params[place])?;
+        }
+        for (value, param) in args.iter_mut().zip(&sig.params).skip(written_args) {
+            self.typed(value, param)?;
         }
         self.lent_twice(None, args, &sig.params)?;
         if !own_types.is_empty() {
@@ -23272,6 +23308,9 @@ impl<'a> Checker<'a> {
             Ty::Shared(inner, _) if **inner == Ty::Str => self.coerce(arg, found, &text),
             Ty::Int(IntTy::Byte) => Err(Diag::error(arg.span, format!("`{method}` looks for a `char` or a `read string`, found `byte`"))
                 .hint("the character of an ASCII byte: `(char)b`")),
+            // `$"..."` does not become a `string` on its own, here as where a `read string` goes.
+            Ty::Fmt => Err(Diag::error(arg.span, format!("`{method}` looks for a `char` or a `read string`, found `{found}`"))
+                .hint(format!("make the `string` and lend it: `read {}.toString()`; that is where the allocation shows", &self.src[arg.span.start..arg.span.end]))),
             _ => Err(Diag::error(arg.span, format!("`{method}` looks for a `char` or a `read string`, found `{found}`"))),
         }
     }

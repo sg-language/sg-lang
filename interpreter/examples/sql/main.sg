@@ -3,8 +3,8 @@
 // runs is chosen by the address: `sg examples/sql sqlite:app.db`, `sg examples/sql memory:`. Without an
 // address the program runs on both, one after the other. Its tests: `sg test examples/sql`.
 // SQLite is found as it is for `examples/sqlite`.
-use sql
 use memory
+use sql
 use sqlite
 
 Result<void, DbError> main(List<string> args) {
