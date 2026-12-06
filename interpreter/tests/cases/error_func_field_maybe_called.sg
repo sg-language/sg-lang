@@ -1,0 +1,15 @@
+// A `Func<...>?` kept in a field is not narrowed: it is copied to a variable, which is
+// tested and called (choice 2985).
+struct Job {
+    string name
+    Func<read string, void>? onDone
+}
+
+void announce(read string name) {
+    print($"{name} is done")
+}
+
+void main() {
+    var job = Job { name = "backup", onDone = announce }
+    job.onDone(read job.name)
+}

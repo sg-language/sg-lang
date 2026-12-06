@@ -74,6 +74,7 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 | `handlers[0](5)`, `(self.pick)(x)` | `var h = handlers[0]`, then `h(5)`; `this.pick(x)` | built | A `Func` is called by the name of a variable or a field; a call of what an item or another expression gives is an error whose hint writes the variable (2797) |
 | `apply(Counter::plus)`, `apply(max::<i32>)` | `int counterPlus(read Counter counter, int by) { return counter.plus(by) }`, then `apply(counterPlus)` | built | Only a function at the top level is a `Func`: naming a method, a function inside a struct, `print`, `main` or a generic function is an error whose hint writes such a function, with the parameters of the one named (2981, 2982) |
 | `if let Some(f) = maybe { f(3) }` on an `Option<fn(i32) -> i32>` | `if maybe is not null { maybe(3) }` | built | A `Func<int, int>?` in a local or a parameter is called by its name below the test, compiled too (2980); a field is copied to a local first |
+| `if let Some(f) = self.on_done { f(&self.name) }` | `var onDone = this.onDone`, then `if onDone is not null { onDone(read this.name) }` | built | A field is not narrowed; calling a `Func<...>?` field as it is is an error whose hint writes the copy (2985) |
 | macros (`macro_rules!`, `#[derive]`) | none | not in SG | What `#[derive]` gives is an interface after `:` (below) |
 
 ## Numbers
@@ -162,6 +163,8 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 |---|---|---|---|
 | `Vec<T>` | `List<T>` | built | |
 | `Vec<&T>`, `Vec<&[u8]>` | `List<read T>`, `List<read byte[]>` | built | Each source is followed on its own, not under one lifetime; `xs.clear()` on a local list lets go of all of them, so one list is filled again in every round of a loop, which a `Vec<&'a T>` cannot be. No `List<ref T>` (1732, 1733) |
+| `HashMap<K, &'a str>` | a struct that carries the borrow: `struct Word<from source> { read string text }`, then `HashMap<K, Word>` | built | A set and a map keep values; `HashMap<int, read string>` is an error whose hint writes the struct, and what the struct borrows is followed as in a list of borrows (2984) |
+| `HashSet<&'a str>`, `HashMap<&'a str, V>` | `HashSet<string>`, `HashMap<string, V>`, a copy of each | built | A borrow as an item or a key is an error whose hint keeps a copy (2984) |
 | `Vec::new()`, `vec![1, 2]` | `List<int>()`, `List<int> { 1, 2 }` | built | |
 | `vec![0u8; n]`, `vec![x; n]` | `List<byte>.repeat(0, n)`, `List<T>.repeat(x, n)` | built | The item is `ICopyable`; zeros come from `calloc`, as Rust's do |
 | `Vec::with_capacity(n)` | `List<T>.withCapacity(n)` | built | No `reserve` on a list made already |

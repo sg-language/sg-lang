@@ -1,0 +1,4 @@
+// A map of `ref` borrows is not in the language, as a list of them is not (choice 2984).
+void main() {
+    var counts = HashMap<string, ref int>()
+}

@@ -1,5 +1,11 @@
 // A `Func<...>?` known to hold a function, after `is not null`, is called by its name, in a
-// variable and in a parameter lent with `read` or `ref` (choice 2980).
+// variable and in a parameter lent with `read` or `ref` (choice 2980); one kept in a field is
+// copied to a variable first, which is tested (2985).
+struct Job {
+    string name
+    Func<read string, void>? onDone
+}
+
 int twice(int x) {
     return x * 2
 }
@@ -42,6 +48,14 @@ void main() {
     if say is not null {
         for name in read names {
             say(read name)
+        }
+    }
+
+    var jobs = List<Job> { Job { name = "backup", onDone = shout }, Job { name = "clean", onDone = null } }
+    for job in read jobs {
+        var onDone = job.onDone
+        if onDone is not null {
+            onDone(read job.name)
         }
     }
 }

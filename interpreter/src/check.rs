@@ -5481,10 +5481,35 @@ fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
                 .note("those of the language are `Result<T, E>`, `List<T>`, `HashMap<K, V>`, `HashSet<T>`, `Func<A, R>`, `Task<R>`, `Channel<T>` and `Sender<T>`; a struct of the program is, when it has type parameters: `struct Stack<T>`"));
         }
     }
-    let no_borrow = |arg: &TypeExpr, of: &str| match arg.mode {
-        Some(_) => Err(Diag::error(arg.span, format!("a `{of}` that holds borrows is not in the interpreter yet"))
-            .note("it needs the borrow check, which is not here yet")),
-        None => Ok(()),
+    // A borrow where a type of the language keeps values: a task and a channel by the thread
+    // rule, a set and a map because they keep values, which may carry a borrow (2984).
+    let no_borrow = |arg: &TypeExpr, of: &str, role: &str| -> Res<()> {
+        let Some(mode) = arg.mode else { return Ok(()) };
+        let found = resolve_type(arg, names, false)?;
+        let own = match found.strip_borrow() {
+            Ty::Slice(item) => format!("List<{item}>"),
+            inner => inner.to_string(),
+        };
+        let diag = match of {
+            "Task" => Diag::error(arg.span, format!("what a task gives goes back to the task that waits for it, and a `{found}` cannot: a borrow does not go from one task to another"))
+                .note(THREAD_RULE)
+                .hint(format!("give back the value itself: `Task<{own}>`")),
+            "Channel" | "Sender" => Diag::error(arg.span, format!("an item of a channel goes to another task, and a `{found}` cannot: {}", why_it_stays(&found, names)))
+                .note(THREAD_RULE)
+                .hint(format!("send the value itself: `{of}<{own}>`")),
+            _ if mode == Mode::Ref => Diag::error(arg.span, format!("a `{of}` of `ref` borrows is not in the language"))
+                .note(format!("two `ref` borrows in one {} could reach one place", if of == "HashSet" { "set" } else { "map" }))
+                .hint(format!("keep the values themselves in the {}", if of == "HashSet" { "set" } else { "map" })),
+            // A struct that carries a borrow is the value of a map in both ways of running; as
+            // a key or an item of a set, the C back end does not take one yet.
+            _ => Diag::error(arg.span, format!("a `{of}` keeps values, and a `{found}` is a borrow"))
+                .note(format!("a list keeps borrows themselves: `List<{found}>`"))
+                .hint(match role {
+                    "value" => format!("keep the borrow in a struct that says what it borrows from, which the map keeps and the borrow check follows: `struct Borrowed<from source> {{ {found} value }}`"),
+                    _ => format!("keep a copy as the {role}: a `{own}`"),
+                }),
+        };
+        Err(diag)
     };
     let mut resolved = match Ty::from_name(&ty.name).filter(|_| !own) {
         _ if param.is_some() => {
@@ -5531,7 +5556,7 @@ fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
                 return Err(Diag::error(ty.span, "`Task` is written with what the task returns: `Task<R>`")
                     .note("a task whose function returns nothing is a `Task<void>`"));
             };
-            no_borrow(result, "Task")?;
+            no_borrow(result, "Task", "result")?;
             Ty::Task(Box::new(resolve_type(result, names, true)?))
         }
         // The two ends of a channel. An item is never `null`, which `receive` gives at the end.
@@ -5539,7 +5564,7 @@ fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
             let [item] = ty.args.as_slice() else {
                 return Err(Diag::error(ty.span, format!("`{0}` is written with the type of its items: `{0}<T>`", ty.name)));
             };
-            no_borrow(item, &ty.name)?;
+            no_borrow(item, &ty.name, "item")?;
             let item_ty = resolve_type(item, names, false)?;
             if let Ty::Nullable(inner) = &item_ty {
                 return Err(Diag::error(item.span, format!("the items of a channel are not `{item_ty}`: `receive` gives `null` when the channel has ended, and a `null` item would read the same"))
@@ -5598,7 +5623,7 @@ fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
             let [item] = ty.args.as_slice() else {
                 return Err(Diag::error(ty.span, "`HashSet` is written with the type of its items: `HashSet<T>`"));
             };
-            no_borrow(item, "HashSet")?;
+            no_borrow(item, "HashSet", "item")?;
             let item_ty = resolve_type(item, names, false)?;
             if !has(&item_ty, &names.keys, false) || matches!(item_ty, Ty::Ptr(_) | Ty::Nullable(_) | Ty::Shared(..) | Ty::Weak(..)) {
                 return Err(not_a_key(item.span, &item_ty, "an item of a `HashSet`"));
@@ -5610,8 +5635,8 @@ fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
                 return Err(Diag::error(ty.span, "`HashMap` is written with two types: `HashMap<K, V>`")
                     .note("`K` is the key, `V` is what is kept under it"));
             };
-            no_borrow(key, "HashMap")?;
-            no_borrow(value, "HashMap")?;
+            no_borrow(key, "HashMap", "key")?;
+            no_borrow(value, "HashMap", "value")?;
             let key_ty = resolve_type(key, names, false)?;
             if !has(&key_ty, &names.keys, false) || matches!(key_ty, Ty::Ptr(_) | Ty::Nullable(_) | Ty::Shared(..) | Ty::Weak(..)) {
                 return Err(not_a_key(key.span, &key_ty, "the key of a `HashMap`"));
@@ -23437,7 +23462,16 @@ impl<'a> Checker<'a> {
                 let (Ty::Struct(owner) | Ty::Enum(owner)) = target else {
                     return Err(if name.starts_with("try") { diag.note(format!("`{name}` is not in the interpreter yet")) } else { diag });
                 };
-                if structs.get(owner).is_some_and(|info| info.fields.iter().any(|(field, _)| field == name)) {
+                if let Some((_, field)) = structs.get(owner).and_then(|info| info.fields.iter().find(|(field, _)| field == name)) {
+                    // A function that may be missing, kept in a field: a field is not narrowed, so
+                    // the call goes through a copy that is (2985).
+                    if let Ty::Nullable(inner) = field {
+                        if matches!(**inner, Ty::Func(..)) {
+                            let (text, call) = (self.src[recv.span.start..recv.span.end].trim(), &self.src[name_span.end..span.end]);
+                            return Err(Diag::error(name_span, format!("`{name}` is a `{field}` and may be `null`; a call needs a function"))
+                                .hint(format!("a field is not narrowed: copy it and test the copy: `var {name} = {text}.{name}`, then `if {name} is not null {{ {name}{call} }}`")));
+                        }
+                    }
                     return Err(diag.hint(format!("`{name}` is a field; read it without the parentheses")));
                 }
                 Err(match nearest(name, self.methods_of(owner).keys().map(String::as_str)) {

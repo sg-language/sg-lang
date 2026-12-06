@@ -1,0 +1,6 @@
+error: an item of a channel goes to another task, and a `read string` cannot: a `read string` is a borrow, and the task could outlive what it borrows from
+  what goes to another task, comes back from one or is held by a `locked` value owns all it holds: no borrow, no `shared checked` value, no `Task`
+  --> error_channel_item_borrow.sg:4:25
+ 4 |     var lines = Channel<read string>(4)
+   |                         ^^^^^^^^^^^
+  hint: send the value itself: `Channel<string>`

@@ -395,6 +395,34 @@ error: `Counter.plus` is a method, and a method is not a function value
 `counter.plus`, the method bound to a value, is refused the same way; so are `print` and `main`, each with a
 message of its own.
 
+### A field that may be `null`, called
+
+```sg error
+struct Job {
+    string name
+    Func<read string, void>? onDone
+}
+
+void announce(read string name) {
+    print($"{name} is done")
+}
+
+void main() {
+    var job = Job { name = "backup", onDone = announce }
+    job.onDone(read job.name)
+}
+```
+
+```text
+error: `onDone` is a `Func<read string, void>?` and may be `null`; a call needs a function
+  --> example.sg:12:9
+ 12 |     job.onDone(read job.name)
+    |         ^^^^^^
+  hint: a field is not narrowed: copy it and test the copy: `var onDone = job.onDone`, then `if onDone is not null { onDone(read job.name) }`
+```
+
+A `Func` field that is never `null` is called as it is: `job.onDone(read job.name)`.
+
 ### An async function
 
 ```sg error

@@ -1,0 +1,5 @@
+// An item of a channel goes to another task, and a borrow does not (the thread rule,
+// choice 2984).
+void main() {
+    var lines = Channel<read string>(4)
+}
