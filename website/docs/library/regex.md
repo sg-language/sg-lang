@@ -53,7 +53,9 @@ panic: invalid pattern (\d+: column 1: missing closing )
 ```
 
 A pattern made when the program runs, from its input or its command line, goes to `Regex.compile`, which
-gives a `Result<Regex, RegexError>`. The error says where the pattern stops being one.
+gives a `Result<Regex, RegexError>`. The error says where the pattern stops being one: its `column`, counted in
+characters from 1, and its `kind`, a `RegexErrorKind` such as `MissingParenthesis`, `InvalidRepeatCount` or
+`LookAround`, which a program can match on.
 
 ```sg
 void main() {

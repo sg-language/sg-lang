@@ -98,56 +98,127 @@ T*	sign	Signs	a pointer that owns a value on the heap	pointer	https://sg-lang.or
 x ?? y	sign	Signs	the value of x, or y when x is null or an error	null-coalescing	https://sg-lang.org/reference/null-coalescing
 x?.y	sign	Signs	a field or a method of x, or null when x is null	null-conditional	https://sg-lang.org/reference/null-conditional
 xs[^1]	sign	Signs	an index counted from the end: xs[^1] is the last item, xs[^n] is xs[xs.length() - n]	index-from-end	https://sg-lang.org/reference/index-from-end
+Adler32	library type	Types of the library	a type of the library, in CRC-32 and Adler-32		https://sg-lang.org/library/checksum#adler-32
+Atomic	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#atomic-t
 Base64	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#base64
+Bytes	library type	Types of the library	a type of the library, in SHA-256 and HMAC		https://sg-lang.org/library/hash#checking-a-tag
+C	library type	Types of the library	a type of the library, in Memory and C		https://sg-lang.org/library/memory#c
 CancellationSource	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#cancellationsource-and-cancellationtoken
+CancellationToken	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#cancellationsource-and-cancellationtoken
+Cancelled	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#cancellationsource-and-cancellationtoken
+CFunc	library type	Types of the library	a type of the language, on the page of export		https://sg-lang.org/reference/export#called-from-sg-and-kept-as-a-cfunc
 Channel	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#channelt-and-sendert
 Clock	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#clock
 Command	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#command
+CommandLine	library type	Types of the library	a type of the library, in The command line		https://sg-lang.org/library/commandline
+CommandLineArguments	library type	Types of the library	a type of the library, in The command line		https://sg-lang.org/library/commandline
+CommandLineError	library type	Types of the library	a type of the library, in The command line		https://sg-lang.org/library/commandline#when-the-words-are-wrong
+CompressError	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression#streams
+Compressor	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression#streams
+Crc32	library type	Types of the library	a type of the library, in CRC-32 and Adler-32		https://sg-lang.org/library/checksum
 CString	library type	Types of the library	a type of the library, in Memory and C		https://sg-lang.org/library/memory#cstring
 DateError	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#dateerror
 DateTime	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#datetime
 DateTimeOffset	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#datetimeoffset
+DayOfWeek	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#datetime
 DbError	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#dberror
 DbValue	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#dbvalue
 DecodeError	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#decodeerror
+Decompressor	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression#streams
+Deflate	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression
 Directory	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#directory
+DirectoryEntry	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#directory
+DirectoryRoot	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#a-folder-as-a-root
+DirectoryWatcher	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#watching-a-folder
 Duration	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#duration
 Environment	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#environment
 ExitStatus	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#exitstatus-and-processerror
+File	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#whole-files
+FileChange	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#watching-a-folder
+FileInfo	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#whole-files
+FileKind	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#directory
+Func	library type	Types of the library	a type of the library, in Collections		https://sg-lang.org/library/collections#listt
+Gzip	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression
+GzipReader	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression#over-any-reader-gzipreader
 HashMap	library type	Types of the library	a type of the library, in Collections		https://sg-lang.org/library/collections#hashmapk-v
 HashSet	library type	Types of the library	a type of the library, in Collections		https://sg-lang.org/library/collections#hashsett
 Hex	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#hex
+Hmac	library type	Types of the library	a type of the library, in SHA-256 and HMAC		https://sg-lang.org/library/hash#checking-a-tag
 HttpConnection	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpconnection
 HttpOptions	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpoptions
 HttpRequest	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httprequest
+IAsyncReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
+IAsyncWriter	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 IConnection	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#iconnection
 IDriver	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#idriver-and-writing-a-driver
 Instant	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#instant
 IoError	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#ioerror
+IReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 IRows	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#irows
+IWriter	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
+Json	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#when-the-text-is-not-json
+JsonError	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#when-the-text-is-not-json
+JsonErrorKind	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#when-the-text-is-not-json
+JsonObject	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#objects
+JsonOptions	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json
+JsonReader	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#tokens-one-after-another
+JsonToken	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#tokens-one-after-another
+JsonValue	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json
 List	library type	Types of the library	a list of items that grows, kept in one block of memory	list	https://sg-lang.org/reference/list
+LogLevel	library type	Types of the library	a type of the library, in Log		https://sg-lang.org/library/log
+MappedFile	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#a-file-in-memory
 Memory	library type	Types of the library	a type of the library, in Memory and C		https://sg-lang.org/library/memory#memory
+MemoryOrder	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#atomic-t
 Multicast	library type	Types of the library	a type of the library, in Socket options		https://sg-lang.org/library/netoptions#multicast
+NormalizationForm	library type	Types of the library	a type of the library, in Normal forms of Unicode		https://sg-lang.org/library/unicode
+NumberError	library type	Types of the library	a type of the library, in Numbers		https://sg-lang.org/library/numbers#numbers-from-text
 OperatingSystem	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#operatingsystem
 Path	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#path
 Percent	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#percent
 Pipeline	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#pipeline
 Process	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#process
+ProcessChange	library type	Types of the library	a type of the library, in Shells and terminals		https://sg-lang.org/library/shells#on-command-process-and-pipeline
+ProcessError	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#exitstatus-and-processerror
 Random	library type	Types of the library	a type of the library, in Random numbers		https://sg-lang.org/library/random#random
+RawMode	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#a-raw-terminal
+Received	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#udpsocket
+Regex	library type	Types of the library	a type of the library, in Regular expressions		https://sg-lang.org/library/regex#a-pattern-of-the-program-and-one-made-when-it-runs
+RegexCaptures	library type	Types of the library	a type of the library, in Regular expressions		https://sg-lang.org/library/regex#matches-and-groups
+RegexError	library type	Types of the library	a type of the library, in Regular expressions		https://sg-lang.org/library/regex#a-pattern-of-the-program-and-one-made-when-it-runs
+RegexErrorKind	library type	Types of the library	a type of the library, in Regular expressions		https://sg-lang.org/library/regex#a-pattern-of-the-program-and-one-made-when-it-runs
+RegexMatch	library type	Types of the library	a type of the library, in Regular expressions		https://sg-lang.org/library/regex#matches-and-groups
 Result	library type	Types of the library	a type of the library, in What every type has		https://sg-lang.org/library/types#resultt-e
 SecureRandom	library type	Types of the library	a type of the library, in Random numbers		https://sg-lang.org/library/random#securerandom
+SeekFrom	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#one-file-read-and-written
+Sender	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#channelt-and-sendert
+Sha256	library type	Types of the library	a type of the library, in SHA-256 and HMAC		https://sg-lang.org/library/hash
+Signal	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#signals
+SignalListener	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#signals
 Signals	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#signals
 SocketAddress	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#socketaddress
+Sql	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#a-program
 StreamReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#streamreader
 StreamWriter	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#streamwriter
 Task	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#taskr
 TaskGroup	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#taskgroup
 TcpListener	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#tcplistener
 TcpStream	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#tcpstream
+Terminal	library type	Types of the library	a type of the library, in Shells and terminals		https://sg-lang.org/library/shells#jobs-and-the-terminal
+TerminalSize	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#a-raw-terminal
+TextError	library type	Types of the library	a type of the library, in Memory and C		https://sg-lang.org/library/memory#cstring
 UdpOptions	library type	Types of the library	a type of the library, in Socket options		https://sg-lang.org/library/netoptions#udpoptions
 UdpSocket	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#udpsocket
+Unicode	library type	Types of the library	a type of the library, in Normal forms of Unicode		https://sg-lang.org/library/unicode
+UnicodeCategory	library type	Types of the library	a type of the library, in Text		https://sg-lang.org/library/string#char
 UnixListener	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#unixlistener
 UnixStream	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#unixstream
+VariableError	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#environment
+ZipEntry	library type	Types of the library	a type of the library, in Zip archives		https://sg-lang.org/library/zip#reading
+ZipError	library type	Types of the library	a type of the library, in Zip archives		https://sg-lang.org/library/zip#writing
+ZipMethod	library type	Types of the library	a type of the library, in Zip archives		https://sg-lang.org/library/zip#writing
+ZipReader	library type	Types of the library	a type of the library, in Zip archives		https://sg-lang.org/library/zip#reading
+ZipWriter	library type	Types of the library	a type of the library, in Zip archives		https://sg-lang.org/library/zip#writing
+Zlib	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression
 Collections	module	Modules of the library	arrays, slices, List, HashMap and HashSet, with all their methods		https://sg-lang.org/library/collections
 Compression	module	Modules of the library	Deflate, Zlib and Gzip, both ways, at once or as a stream; zlib's bytes at every level, and a limit on what is opened		https://sg-lang.org/library/compression
 CRC-32 and Adler-32	module	Modules of the library	Crc32, the checksum of gzip, PNG and ZIP, and Adler32, the checksum of zlib, at once or piece by piece		https://sg-lang.org/library/checksum

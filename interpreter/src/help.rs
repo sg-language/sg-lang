@@ -318,6 +318,20 @@ mod tests {
         }
     }
 
+    /// Every type of the language is a name of the index (choice 2978), not only those a heading of the library
+    /// names: the types the compiler gives (`File`, `Sender`), those of the files at the top of `std` and those
+    /// of the modules inside it (`Json`, `RegexErrorKind`), so `sg help` finds each by its name.
+    #[test]
+    fn every_type_of_the_language_is_a_name() {
+        let types = crate::check::BUILTIN_TYPES.iter().copied().chain(crate::source::std_types()).chain(crate::source::std_module_types());
+        for ty in types {
+            let shown = text(&[ty.to_string()]).unwrap_or_else(|_| panic!("{ty}: no name of the index, so `sg help {ty}` finds nothing"));
+            assert!(shown.contains(ty), "{ty}: `sg help {ty}` shows another name:\n{shown}");
+        }
+        let line = text(&["File".to_string()]).unwrap();
+        assert!(line.contains("File - a type of the library, in Files and folders") && line.contains("https://sg-lang.org/library/files#"), "{line}");
+    }
+
     #[test]
     fn rows_keep_to_78_columns() {
         for text in [overview(), index()] {

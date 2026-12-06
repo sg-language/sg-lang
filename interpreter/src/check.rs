@@ -38,8 +38,9 @@ pub const HOLE: &str = "sgCompletionHere_7f3a";
 /// know by these names. Only those of `RESERVED_TYPES` keep them: for the others a type of the
 /// program with the name is the program's, and the language's is written `std.File` (choice
 /// 2250), as for a type written in SG in the language's own module (`Duration`, 2192). A folder
-/// still cannot be named as one of them (1591, 2253).
-const BUILTIN_TYPES: &[&str] = &["Result", "List", "HashMap", "HashSet", "Func", "CFunc", "TextError", "NumberError", "IoError", "Cancelled", "File", "Stdin", "Stdout", "Stderr", "Task", "TaskGroup", "CancellationSource", "CancellationToken", "TcpListener", "TcpStream", "UnixListener", "UnixStream", "Memory", "C", "CString", "OperatingSystem", "Channel", "Sender", "Atomic"];
+/// still cannot be named as one of them (1591, 2253). The site reads this list: each of them is a
+/// name of the index of `sg help` (choice 2978).
+pub(crate) const BUILTIN_TYPES: &[&str] = &["Result", "List", "HashMap", "HashSet", "Func", "CFunc", "TextError", "NumberError", "IoError", "Cancelled", "File", "Stdin", "Stdout", "Stderr", "Task", "TaskGroup", "CancellationSource", "CancellationToken", "TcpListener", "TcpStream", "UnixListener", "UnixStream", "Memory", "C", "CString", "OperatingSystem", "Channel", "Sender", "Atomic"];
 
 /// The types no program can name again (choice 2250): the words of the language, whose values
 /// the syntax itself writes (the types of numbers, `bool`, `char`, `string`, `void`), and the
