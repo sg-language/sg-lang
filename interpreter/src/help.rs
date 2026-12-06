@@ -305,6 +305,19 @@ mod tests {
         }
     }
 
+    /// A line of the index begins small where its first word is an ordinary one, and keeps the capital of a
+    /// type that begins it (`Json.parse`, `File.open`, `Crc32.of`).
+    #[test]
+    fn a_line_keeps_the_capital_of_a_type() {
+        let summary = |name: &str| names().find(|n| n.name == name).unwrap_or_else(|| panic!("{name}: no name of the index")).summary;
+        for (name, start) in [("JSON", "Json, "), ("Files and folders", "File, "), ("CRC-32 and Adler-32", "Crc32, "), ("Normal forms of Unicode", "Unicode.normalize ")] {
+            assert!(summary(name).starts_with(start), "{name}: {}", summary(name));
+        }
+        for (name, start) in [("Collections", "arrays, "), ("Text", "string, "), ("alias", "gives ")] {
+            assert!(summary(name).starts_with(start), "{name}: {}", summary(name));
+        }
+    }
+
     #[test]
     fn rows_keep_to_78_columns() {
         for text in [overview(), index()] {
