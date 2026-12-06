@@ -1,0 +1,21 @@
+nested ends, within still here
+within ends
+outer ends, inner still here
+inner ends
+first ends
+FAIL  an error leaves the test while it holds values
+error: refused
+runs
+second ends
+ok    the test after it starts with nothing waiting
+FAIL  a panic disposes of nothing
+panic: assert failed: outer.name == "kept"
+  left:  "lost"
+  right: "kept"
+  --> tests_dispose_on_error.sg:44:5
+ 44 |     assert(outer.name == "kept")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+last ends, its inner still here
+its inner ends
+ok    and the test after a panic runs
+2 of 4 test(s) failed

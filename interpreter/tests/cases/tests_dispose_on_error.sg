@@ -1,0 +1,49 @@
+// A test that `try` leaves with an error is a function that ends: what it still holds ends,
+// the newest name first, and each `dispose` runs, before the next test starts. A test that
+// panics disposes of nothing. The same in the interpreter and in compiled code.
+struct Res : IDisposable {
+    string name
+
+    void dispose(ref this) {
+        print($"{this.name} ends")
+    }
+}
+
+// A value of an `IDisposable` type that holds another.
+struct Outer : IDisposable {
+    string name
+    Res inner
+
+    void dispose(ref this) {
+        print($"{this.name} ends, {this.inner.name} still here")
+    }
+}
+
+Result<void, string> refuse() {
+    return Error("refused")
+}
+
+test "an error leaves the test while it holds values" {
+    var first = Res { name = "first" }
+    var outer = Outer { name = "outer", inner = Res { name = "inner" } }
+    if first.name.length() > 0 {
+        var nested = Outer { name = "nested", inner = Res { name = "within" } }
+        try refuse()
+        print("not reached")
+    }
+    print("not reached")
+}
+
+test "the test after it starts with nothing waiting" {
+    var res = Res { name = "second" }
+    print("runs")
+}
+
+test "a panic disposes of nothing" {
+    var outer = Outer { name = "lost", inner = Res { name = "lost too" } }
+    assert(outer.name == "kept")
+}
+
+test "and the test after a panic runs" {
+    var outer = Outer { name = "last", inner = Res { name = "its inner" } }
+}

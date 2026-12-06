@@ -1454,3 +1454,32 @@ double total<T>(read List<T> all) where T : shapes.IShape, IFormattable {
     (block
       (return_statement
         (float_literal)))))
+
+================================================================================
+A slice parameter whose default value is no items
+================================================================================
+
+long total(read long[] xs = {}, long start = 5) {
+    return start
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    return_type: (primitive_type)
+    name: (identifier)
+    parameters: (parameter_list
+      (parameter
+        type: (reference_type
+          type: (slice_type
+            element: (primitive_type)))
+        name: (identifier)
+        default: (initializer_list))
+      (parameter
+        type: (primitive_type)
+        name: (identifier)
+        default: (integer_literal)))
+    body: (block
+      (return_statement
+        (identifier)))))

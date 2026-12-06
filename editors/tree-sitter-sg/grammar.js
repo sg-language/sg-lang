@@ -230,10 +230,11 @@ module.exports = grammar({
       ')',
     ),
 
+    // `int port = 80`; `read long[] items = {}`: the one default value of a slice, no items.
     parameter: $ => seq(
       field('type', $._type),
       field('name', $._name),
-      optional(seq('=', field('default', $._expression))),
+      optional(seq('=', field('default', choice($._expression, $.initializer_list)))),
     ),
 
     // `this`, `read this`, `ref this`, and `this` with the type that holds the struct:

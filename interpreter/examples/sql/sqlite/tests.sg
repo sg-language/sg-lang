@@ -23,12 +23,19 @@ Result<void, DbError> writeKept(read string address) {
     return Ok()
 }
 
+// What a later connection finds there. It ends with the function, as the first one did: the folder
+// of the file is removed after it, and Windows removes no file that is open.
+Result<List<DbValue>, DbError> readKept(read string address) {
+    var db = try SqliteDriver().open(address)
+    var found = try column(ref db, "select word from t")
+    return Ok(found)
+}
+
 test "a file keeps what a connection wrote" {
     var folder = try Directory.createTemp()
     var address = $"sqlite:{Path.join(read folder, "kept.db")}".toString()
     try writeKept(read address)
-    var db = try SqliteDriver().open(read address)
-    var found = try column(ref db, "select word from t")
+    var found = try readKept(read address)
     assert(found.length() == 1 && found[0] is Text(word) && word == "kept")
     try Directory.deleteAll(read folder)
 }
