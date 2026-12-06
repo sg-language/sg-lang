@@ -1,0 +1,7 @@
+error: a `HashSet` keeps values, and a `read IShape` is a borrow
+  a list keeps borrows themselves: `List<read IShape>`
+  nor is a copy: `IShape*` cannot be an item of a `HashSet`: it is not `IEquatable` and `IHashable`
+  integers, `bool`, `char`, `string` and the types written with `: IEquatable, IHashable` are
+  --> error_set_of_interface_borrows.sg:8:24
+ 8 |     var seen = HashSet<read IShape>()
+   |                        ^^^^^^^^^^^

@@ -1,0 +1,73 @@
+// A key that carries a borrow and is not `ICopyable` is lent to `getOrAdd`, which keeps a copy
+// of it when it is not there (choice 2988): the map holds what the key borrowed, not the
+// variable it was lent from, so the key may be built in the loop and gone at its end.
+struct Word<from source> : IEquatable, IHashable, IFormattable {
+    read string text
+    read string? note
+}
+
+struct Pair<from source> : IEquatable, IHashable {
+    Word word
+    int n
+}
+
+void main() {
+    var input = "alpha beta alpha gamma beta alpha".clone()
+
+    // A key of the loop's own block, lent each time.
+    var counts = HashMap<Word, int>()
+    nint start = 0
+    for i in 0..input.length() + 1 {
+        if i == input.length() || input[i] == ' ' {
+            var word = Word { text = input[start..i], note = null }
+            var n = counts.getOrAdd(read word, 0)
+            n += 1
+            start = i + 1
+        }
+    }
+    print(counts.length())
+    print(counts.get(read Word { text = "alpha", note = null }) ?? -1)
+    print(counts.get(read Word { text = "beta", note = null }) ?? -1)
+    print(counts.get(read Word { text = "gamma", note = null }) ?? -1)
+
+    // A key with no name, lent where it is built.
+    var n = counts.getOrAdd(read Word { text = input[6..10], note = input[0..5] }, 10)
+    n += 1
+    print(counts.get(read Word { text = "beta", note = "alpha" }) ?? -1)
+    print(counts.length())
+
+    // A key that holds one, and a value that owns its text.
+    var pairs = HashMap<Pair, string>()
+    for round in 0..3 {
+        var pair = Pair { word = Word { text = input[11..16], note = null }, n = round % 2 }
+        var value = pairs.getOrAdd(read pair, "".clone())
+        value.write(round)
+    }
+    print(pairs.length())
+    print(pairs.get(read Pair { word = Word { text = "alpha", note = null }, n = 0 }) ?? "none")
+    print(pairs.get(read Pair { word = Word { text = "alpha", note = null }, n = 1 }) ?? "none")
+
+    // Enough keys that the table grows many times, each lent from a key of the loop.
+    var text = "".clone()
+    for i in 0..30000 {
+        text.write("k")
+        text.write(i % 7000)
+        text.write(" ")
+    }
+    var many = HashMap<Word, int>()
+    start = 0
+    for i in 0..text.length() {
+        if text[i] == ' ' {
+            var word = Word { text = text[start..i], note = null }
+            var count = many.getOrAdd(read word, 0)
+            count += 1
+            start = i + 1
+        }
+    }
+    print(many.length())
+    print(many.get(read Word { text = "k0", note = null }) ?? -1)
+    print(many.get(read Word { text = "k1999", note = null }) ?? -1)
+    print(many.get(read Word { text = "k2000", note = null }) ?? -1)
+    print(many.get(read Word { text = "k6999", note = null }) ?? -1)
+    print(many.get(read Word { text = "k7000", note = null }) ?? -1)
+}

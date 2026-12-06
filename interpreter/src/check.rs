@@ -5511,13 +5511,31 @@ fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
                 };
                 let copied = role != "value" && matches!(held, Ty::Int(_) | Ty::Distinct(..) | Ty::Float(_) | Ty::Bool | Ty::Char | Ty::Slice(_) | Ty::Interface(_));
                 let keeper = if of == "HashSet" { "set" } else { "map" };
-                Diag::error(arg.span, format!("a `{of}` keeps values, and a `{found}` is a borrow"))
-                    .note(format!("a list keeps borrows themselves: `List<{found}>`"))
-                    .hint(match role {
-                        "value" => format!("keep the borrow in a struct that says what it borrows from, which the map keeps and the borrow check follows: `struct Borrowed<from source> {{ {found} value }}`"),
-                        _ if copied => format!("keep a copy as the {role}: a `{own}`"),
-                        _ => format!("keep the borrow in a struct that says what it borrows from, which the {keeper} keeps as {article} {role} and the borrow check follows: `struct Borrowed<from source> : ICopyable, IEquatable, IHashable {{ {found} {role} }}`", article = if role == "item" { "an" } else { "a" }),
-                    })
+                let diag = Diag::error(arg.span, format!("a `{of}` keeps values, and a `{found}` is a borrow")).note(format!("a list keeps borrows themselves: `List<{found}>`"));
+                match role {
+                    "value" => diag.hint(format!("keep the borrow in a struct that says what it borrows from, which the map keeps and the borrow check follows: `struct Borrowed<from source> {{ {found} value }}`")),
+                    _ if copied => {
+                        // A copy is a key only when its type is one (2989): a fractional number, a
+                        // value that may be missing and a value of an interface are none.
+                        let copy = match found.strip_borrow() {
+                            Ty::Slice(item) => Ty::List(item.clone()),
+                            interface @ Ty::Interface(_) => Ty::Ptr(Box::new(interface.clone())),
+                            other => other.clone(),
+                        };
+                        match is_key(&copy, names) {
+                            true => diag.hint(format!("keep a copy as the {role}: a `{own}`")),
+                            false => {
+                                let what = if of == "HashSet" { "an item of a `HashSet`" } else { "the key of a `HashMap`" };
+                                let refused = not_a_key(arg.span, &copy, what);
+                                let mut diag = diag.note(format!("nor is a copy: {}", refused.msg));
+                                diag.notes.extend(refused.notes);
+                                diag.hint = refused.hint;
+                                diag
+                            }
+                        }
+                    }
+                    _ => diag.hint(format!("keep the borrow in a struct that says what it borrows from, which the {keeper} keeps as {article} {role} and the borrow check follows: `struct Borrowed<from source> : ICopyable, IEquatable, IHashable {{ {found} {role} }}`", article = if role == "item" { "an" } else { "a" })),
+                }
             }
         };
         Err(diag)
@@ -5636,7 +5654,7 @@ fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
             };
             no_borrow(item, "HashSet", "item")?;
             let item_ty = resolve_type(item, names, false)?;
-            if !has(&item_ty, &names.keys, false) || matches!(item_ty, Ty::Ptr(_) | Ty::Nullable(_) | Ty::Shared(..) | Ty::Weak(..)) {
+            if !is_key(&item_ty, names) {
                 return Err(not_a_key(item.span, &item_ty, "an item of a `HashSet`"));
             }
             Ty::Set(Box::new(item_ty))
@@ -5649,7 +5667,7 @@ fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
             no_borrow(key, "HashMap", "key")?;
             no_borrow(value, "HashMap", "value")?;
             let key_ty = resolve_type(key, names, false)?;
-            if !has(&key_ty, &names.keys, false) || matches!(key_ty, Ty::Ptr(_) | Ty::Nullable(_) | Ty::Shared(..) | Ty::Weak(..)) {
+            if !is_key(&key_ty, names) {
                 return Err(not_a_key(key.span, &key_ty, "the key of a `HashMap`"));
             }
             Ty::Map(Box::new(key_ty), Box::new(resolve_type(value, names, false)?))
@@ -7556,6 +7574,11 @@ fn as_slice(from: &Ty, to: &Ty) -> bool {
         (Ty::List(item) | Ty::Array(item, _), Ty::Slice(wanted)) => item == wanted,
         _ => false,
     }
+}
+
+/// Whether a value of this type is a key of a `HashMap` and an item of a `HashSet`.
+fn is_key(ty: &Ty, names: &Names) -> bool {
+    has(ty, &names.keys, false) && !matches!(ty, Ty::Ptr(_) | Ty::Nullable(_) | Ty::Shared(..) | Ty::Weak(..))
 }
 
 fn not_a_key(span: Span, ty: &Ty, what: &str) -> Diag {
@@ -10426,6 +10449,22 @@ impl<'a> Checker<'a> {
     /// `adds`: the value goes into a collection beside what is there (`xs.add(v)`).
     fn stores(&mut self, target: &Expr, value: &Expr, adds: bool) -> Res<()> {
         let loans = self.loans_of(value, false);
+        self.stores_loans(target, value, loans, adds)
+    }
+
+    /// A copy of a value lent is put into a place (`counts.getOrAdd(read word, 0)` keeps a copy
+    /// of `word` as the key when it is not there, choice 2988): the copy holds what the value
+    /// borrowed, not the loan of the value, which ends with the call.
+    fn stores_copy(&mut self, target: &Expr, value: &Expr) -> Res<()> {
+        let loans = match &value.kind {
+            ExprKind::Borrow { expr: inner, .. } if inner.is_place() => self.held_by(inner, value.span),
+            ExprKind::Borrow { expr: inner, .. } => self.loans_of(inner, false),
+            _ => self.loans_of(value, false),
+        };
+        self.stores_loans(target, value, loans, true)
+    }
+
+    fn stores_loans(&mut self, target: &Expr, value: &Expr, loans: Vec<Loan>, adds: bool) -> Res<()> {
         self.kept_unnamed(&loans, value, "the place it is put into")?;
         // A place no variable of the function is (`map.getOrAdd(k, v).add(x)`, `pick(ref
         // all).add(x)`), or one behind a `ref` field (`w.items.add(x)`): what the value borrowed
@@ -23774,8 +23813,9 @@ impl<'a> Checker<'a> {
                 changes()?;
                 self.typed(&mut args[0], &self.table_key_param(key))?;
                 self.typed(&mut args[1], value)?;
+                // A key that is lent is copied in when it is not there (choice 2988).
                 if self.holds(key) {
-                    self.stores(recv, &args[0], true)?;
+                    self.stores_copy(recv, &args[0])?;
                 }
                 if self.holds(value) {
                     self.stores(recv, &args[1], true)?;

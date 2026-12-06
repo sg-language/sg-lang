@@ -1,0 +1,5 @@
+error: `counts` borrows from `input` here, but `input` is gone at the end of its block and `counts` is used after that
+  --> error_borrow_key_lent_outlives.sg:11:34
+ 11 |         var word = Word { text = input[0..5] }
+    |                                  ^^^^^^^^^^^
+  hint: declare `input` where `counts` is declared, so that it lives as long
