@@ -1,0 +1,9 @@
+error: a lambda does not wait: `await` is not written in one
+  the lambda runs inside the call it is given to, which calls it as a function that does not wait
+  --> error_lambda_await.sg:11:9
+ 11 |         await Task.delay(1)
+    |         ^^^^^^^^^^^^^^^^^^^
+  the lambda is written here:
+  --> error_lambda_await.sg:10:19
+ 10 |     each(read xs, x => {
+    |                   ^^^^^^

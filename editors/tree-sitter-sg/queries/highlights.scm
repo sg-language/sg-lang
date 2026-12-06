@@ -27,6 +27,12 @@
 (parameter
   name: (identifier) @variable.parameter)
 
+(lambda
+  parameters: (identifier) @variable.parameter)
+
+(lambda_parameters
+  (identifier) @variable.parameter)
+
 ; Functions, where they are declared and where they are called.
 (function_declaration
   name: (identifier) @function.definition)

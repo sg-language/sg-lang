@@ -337,8 +337,69 @@ It prints:
 3
 ```
 
-A `Func` is only the address of a named function. There are no lambdas and no closures, so a `Func` holds no
-hidden state, costs nothing to copy, and can go to another task freely. Writing one is an error that says so:
+A `Func` is only the address of a named function, so it holds no hidden state, costs nothing to copy, and can
+go to another task freely.
+
+### Lambdas
+
+A function needed for one call can be written in the call, as a lambda, where the parameter is a
+`read Func<...>`: a function lent to the call for as long as it runs.
+
+```sg
+int countWhere(read List<int> items, read Func<read int, bool> keep) {
+    int count = 0
+    for item in read items {
+        if keep(item) {
+            count += 1
+        }
+    }
+    return count
+}
+
+int fold(read List<int> items, int start, read Func<int, int, int> step) {
+    var value = start
+    for item in read items {
+        value = step(value, item)
+    }
+    return value
+}
+
+bool isEven(read int x) {
+    return x % 2 == 0
+}
+
+void main() {
+    var numbers = List<int> { 1, 2, 3, 4, 5, 6 }
+    int limit = 3
+    print(countWhere(read numbers, x => x > limit))
+    print(countWhere(read numbers, isEven))
+    print(fold(read numbers, 0, (sum, x) => sum + x))
+    int seen = 0
+    print(countWhere(read numbers, x => {
+        seen += 1
+        return x % 3 == 0
+    }))
+    print(seen)
+}
+```
+
+It prints:
+
+```text
+3
+3
+21
+2
+6
+```
+
+`x => x > limit` takes its parameter's type, `read int`, from the `Func`. It reads `limit`, and the last one
+changes `seen`: the lambda reaches the variables around it as if they were more arguments of the call, lent
+while the call runs, so the code around it does not change them meanwhile. `(sum, x) => ...` takes two, and
+`() => ...` none. A named function goes to the same parameter by its name.
+
+A lambda lives only as long as the call it is given to. It is written as an argument and nowhere else: not in a
+variable or a field, not returned, and not given to a `Func` the function could keep:
 
 ```sg error
 int apply(Func<int, int> f, int value) {
@@ -351,12 +412,18 @@ void main() {
 ```
 
 ```text
-error: there are no lambdas in the language
+error: a lambda is given to a `read Func<int, int>` parameter, and this one takes a `Func<int, int>` it may keep
+  a lambda is lent to the call it is given to and lives as long as the call: it is not kept, returned or given to a task
   --> example.sg:6:17
  6 |     print(apply(x => x * 2, 5))
-   |                 ^^^^
-  hint: write a function and pass its name: `apply(double, 5)`
+   |                 ^^^^^^^^^^
+  hint: write the parameter `read Func<int, int>`, or give the name of a function
 ```
+
+Inside a lambda, `return` leaves the lambda, and `break` and `continue` work in its own loops. Compiled, the
+call runs a copy of `countWhere` made for that lambda, which calls the lambda's body directly, so the loop costs
+what the loop written by hand costs. What a lambda cannot do, a struct can: a callback kept for later, or a
+queue of work, is a struct that implements an interface, with its state in its fields.
 
 The types of a `Func` must match exactly: a `Func<int, bool>` does not go where a `Func<int, int>` is
 expected. A `Func` can take borrows too: `Func<read string, nint>` is a function that looks at a text and

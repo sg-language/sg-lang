@@ -10,10 +10,18 @@
   (lock_statement)
   (match_arm)
   (select_arm)
+  (lambda)
 ] @local.scope
 
 (parameter
   name: (identifier) @local.definition)
+
+; `x => ...` and `(a, b) => ...`: the parameters of a lambda.
+(lambda
+  parameters: (identifier) @local.definition)
+
+(lambda_parameters
+  (identifier) @local.definition)
 
 (variable_declaration
   name: (identifier) @local.definition)

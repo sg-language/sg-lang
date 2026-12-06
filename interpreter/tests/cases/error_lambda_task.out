@@ -1,0 +1,6 @@
+error: a lambda is written as an argument, where a `read Func` parameter takes it
+  a lambda is lent to the call it is given to and lives as long as the call: it is not kept in a variable, a field or a list, returned or given to a task
+  --> error_lambda_task.sg:3:22
+ 3 |     var t = Task.run(() => 3)
+   |                      ^^^^^^^
+  hint: write a function at the top level and use its name

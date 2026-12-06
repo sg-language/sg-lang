@@ -1,0 +1,177 @@
+---
+name: x => ...
+kind: sign
+summary: A lambda: a function written where a call gives it to a read Func parameter, which reaches the variables around it while the call runs.
+see: Func, read, ref, return, f<T>, yield, lock
+learn: ../docs/learn/book/04-functions.md#lambdas
+---
+
+## Forms
+
+| Form | What it is |
+|---|---|
+| `x => x > limit` | one parameter, and the value it returns |
+| `(a, b) => a + b`, `() => 42` | several parameters, and none |
+| `x => { ... return ... }` | a block, which returns on every path where the `Func` returns a value |
+| `o => total += o.amount`, `x => list.add(x)` | an assignment or a call, where the `Func` returns nothing |
+| `void each(read List<int> xs, read Func<read int, void> does)` | the parameter that takes one: a `read Func<...>` |
+
+## What it means
+
+A lambda is a function written in a call, as an argument, where the parameter is a `read Func<...>`: a
+function lent to the call for as long as it runs. It is written nowhere else, not in a variable, a field or a
+list, not after `return`, and not given to a `Func` the function may keep or to `Task.run`, since it ends with
+the call. Its parameters take their types from the `Func`, `read` or not, and are not written.
+
+It reaches the variables around it, and `this`, as if each were one more argument of the call: one it only
+reads is lent as `read`, one it changes as `ref`. So the code around the call, and the call's other arguments,
+do not change them while it runs, and the lambda moves none of them out; `clone()` or `take()` does. A lambda
+written in a lambda reaches the parameters of the one around it.
+
+`return` leaves the lambda and gives its value, and `try` leaves it with the error. `break` and `continue` work
+only in a loop of the lambda's own: nothing inside a lambda leaves the code around it. A lambda does not
+`await`; it is written in an async function and given to a function that does not wait, or to an async
+function that is awaited.
+
+A named function goes to the same parameter by its name, `countIf(read xs, isOdd)`. The function given either
+calls it, or gives it on as it is to another `read Func` parameter, and does nothing else with it.
+
+Compiled, each call given a lambda runs a copy of the function it calls, made for that call, which calls the
+lambda's body by its name; the body reaches what it reaches through addresses kept on the stack. There is no
+heap and no call through a pointer, and the C compiler puts the body in place, so the loop runs as the loop
+written by hand. A function that gives the lambda on as it is, to itself too, runs the same copy. A call
+through an interface or through a `Func` is not given a lambda, since the function it runs is found only when
+the program runs.
+
+## Examples
+
+### Count, add up, fold
+
+```sg
+int countIf(read List<int> xs, read Func<read int, bool> keep) {
+    int n = 0
+    for x in read xs {
+        if keep(x) {
+            n += 1
+        }
+    }
+    return n
+}
+
+void each(read List<int> xs, read Func<read int, void> does) {
+    for x in read xs {
+        does(x)
+    }
+}
+
+int fold(read List<int> xs, int start, read Func<int, int, int> step) {
+    var value = start
+    for x in read xs {
+        value = step(value, x)
+    }
+    return value
+}
+
+void main() {
+    var xs = List<int> { 3, 8, 12, 5 }
+    var limit = 4
+    print(countIf(read xs, x => x > limit))
+    long total = 0
+    each(read xs, x => total += x)
+    print(total)
+    print(fold(read xs, 1, (a, b) => a * b))
+}
+```
+
+```text
+3
+28
+1440
+```
+
+The first lambda reads `limit`, the second adds to `total`, and the third takes two parameters.
+
+### A tree walked, the lambda given on
+
+```sg
+struct Node {
+    int value
+    List<Node> kids
+}
+
+void walk(read Node n, read Func<read int, void> visit) {
+    visit(read n.value)
+    for kid in read n.kids {
+        walk(read kid, visit)
+    }
+}
+
+void main() {
+    var leaf = Node { value = 3, kids = List<Node>() }
+    var root = Node { value = 1, kids = List<Node> { Node { value = 2, kids = List<Node> { leaf } } } }
+    int sum = 0
+    int deepest = 0
+    walk(read root, v => {
+        sum += v
+        if v > deepest {
+            deepest = v
+        }
+    })
+    print(sum)
+    print(deepest)
+}
+```
+
+```text
+6
+3
+```
+
+`walk` gives `visit` on to itself as it is, so the compiled walk is one copy, made for this lambda.
+
+## What the compiler refuses
+
+### A lambda kept
+
+```sg error
+void main() {
+    var big = x => x > 10
+}
+```
+
+```text
+error: a lambda is written as an argument, where a `read Func` parameter takes it
+  a lambda is lent to the call it is given to and lives as long as the call: it is not kept in a variable, a field or a list, returned or given to a task
+  --> example.sg:2:15
+ 2 |     var big = x => x > 10
+   |               ^^^^
+  hint: write a function at the top level and use its name
+```
+
+### A variable the call is lent, changed by the lambda
+
+```sg error
+void each(read List<int> xs, read Func<read int, void> does) {
+    for x in read xs {
+        does(x)
+    }
+}
+
+void main() {
+    var xs = List<int> { 1, 2 }
+    each(read xs, x => xs.add(x))
+}
+```
+
+```text
+error: `xs` cannot be changed here: the call this lambda is given to borrows it until it returns
+  the lambda runs inside the call, while the call holds what it was given
+  --> example.sg:9:24
+ 9 |     each(read xs, x => xs.add(x))
+   |                        ^^
+  it is lent to the call here:
+  --> example.sg:9:10
+ 9 |     each(read xs, x => xs.add(x))
+   |          ^^^^^^^
+  hint: keep what the lambda finds in a variable of its own, and use or change this after the call
+```

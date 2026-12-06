@@ -1,5 +1,6 @@
-error: there are no lambdas in the language
+error: a lambda is given to a `read Func<int, int>` parameter, and this one takes a `Func<int, int>` it may keep
+  a lambda is lent to the call it is given to and lives as long as the call: it is not kept, returned or given to a task
   --> error_lambda.sg:6:17
  6 |     print(apply(x => x * 2, 5))
-   |                 ^^^^
-  hint: write a function and pass its name: `apply(double, 5)`
+   |                 ^^^^^^^^^^
+  hint: write the parameter `read Func<int, int>`, or give the name of a function

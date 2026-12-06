@@ -1,0 +1,11 @@
+// What the call is lent is not changed by the lambda given to it (choice 3016).
+void each(read List<int> xs, read Func<read int, void> does) {
+    for x in read xs {
+        does(x)
+    }
+}
+
+void main() {
+    var xs = List<int> { 1, 2 }
+    each(read xs, x => xs.add(x))
+}

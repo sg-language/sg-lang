@@ -212,3 +212,18 @@ public interface IShape : shapes.INamed {
     //          ^ keyword
     //               ^ variable.special
 }
+
+int count(read List<int> xs, int limit) {
+    return countIf(read xs, x => x > limit)
+    //                      ^ variable.parameter
+    //                        ^ operator
+    //                           ^ variable.parameter
+    //                               ^ variable.parameter
+}
+
+int sum(read List<int> xs) {
+    return fold(read xs, 0, (a, b) => a + b)
+    //                       ^ variable.parameter
+    //                          ^ variable.parameter
+    //                                ^ variable.parameter
+}

@@ -1998,3 +1998,75 @@ void main() {
                     (primitive_type)))))
             (field_identifier))
           (argument_list))))))
+
+================================================================================
+Lambdas given to calls
+================================================================================
+
+void main() {
+    print(countIf(read xs, x => x > limit))
+    each(read xs, x => total += x)
+    print(fold(read xs, 0, (a, b) => a + b))
+    print(twice(() => {
+        return 1
+    }))
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (primitive_type)
+    (identifier)
+    (parameter_list)
+    (block
+      (call_expression
+        (identifier)
+        (argument_list
+          (call_expression
+            (identifier)
+            (argument_list
+              (borrow_expression
+                (identifier))
+              (lambda
+                (identifier)
+                (binary_expression
+                  (identifier)
+                  (identifier)))))))
+      (call_expression
+        (identifier)
+        (argument_list
+          (borrow_expression
+            (identifier))
+          (lambda
+            (identifier)
+            (assignment_statement
+              (identifier)
+              (identifier)))))
+      (call_expression
+        (identifier)
+        (argument_list
+          (call_expression
+            (identifier)
+            (argument_list
+              (borrow_expression
+                (identifier))
+              (integer_literal)
+              (lambda
+                (lambda_parameters
+                  (identifier)
+                  (identifier))
+                (binary_expression
+                  (identifier)
+                  (identifier)))))))
+      (call_expression
+        (identifier)
+        (argument_list
+          (call_expression
+            (identifier)
+            (argument_list
+              (lambda
+                (lambda_parameters)
+                (block
+                  (return_statement
+                    (integer_literal)))))))))))

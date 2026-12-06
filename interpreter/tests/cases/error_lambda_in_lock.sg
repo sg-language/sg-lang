@@ -1,0 +1,18 @@
+// A lambda that takes a lock is not given in a `lock` block (choice 3021).
+void each(read List<int> xs, read Func<read int, void> does) {
+    for x in read xs {
+        does(x)
+    }
+}
+
+void main() {
+    var xs = List<int> { 1, 2 }
+    var b = new shared locked 0
+    lock b as n {
+        each(read xs, x => {
+            lock b as m {
+                m += x
+            }
+        })
+    }
+}

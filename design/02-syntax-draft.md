@@ -22,7 +22,8 @@
 | `Result<T, E>`, `Err(e)` | `Result<T, E>`, `Error(e)` |
 | `x?` | `try x` |
 | `if let P = x` | `if x is P` |
-| `fn(A) -> B` (a function pointer; closures have no counterpart) | `Func<A, B>` |
+| `fn(A) -> B` (a function pointer) | `Func<A, B>` |
+| `impl Fn(A) -> B` given to a call, a closure written in it, `\|x\| x > limit` | `read Func<A, B>`, a lambda written in the call, `x => x > limit` |
 | `&[T]`, `&mut [T]` | `read T[]`, `ref T[]` |
 | `pub` | `public` |
 | `mod stock;` + file | folder, no declaration |
@@ -243,7 +244,7 @@ alive. On a single `shared T`, `.clone()` is an error whose hint is `share x` (2
 shares the elements.
 
 A counter shared by two tasks. `Task.run` starts a function in parallel and gives a `Task<R>`, as in C#; the function
-and its arguments are given apart, since there are no lambdas. Because a panic stops the process, there is no lock
+and its arguments are given apart, since a lambda is not given to a task. Because a panic stops the process, there is no lock
 poisoning and no `.unwrap()`:
 
 ```
@@ -1938,8 +1939,8 @@ leaves the argument out gets it with the types of that call, and an argument lef
 
 `Func<int, bool>` is the type of a function; the last parameter is the return type, and `Func<int, void>` returns
 nothing. A value of it is the address of a named function and nothing more: it can be copied, it needs no heap, and it
-carries no data. There is no lambda notation and nothing is captured (removed on 12 November 2026: capture brought a
-run-time check and about ten rules).
+carries no data. A function value captures nothing (removed on 12 November 2026: capture brought a run-time check and
+about ten rules); a lambda is lent to one call instead, below.
 
 ```
 bool isPaid(read Order o) {
@@ -1972,6 +1973,47 @@ union OrderRule {
 
 A method bound to an object (`validator.accepts`) is not a function value. The full example is "Order rules" in the
 [example programs](05-examples.md).
+
+### Lambdas
+
+A function needed for one call is written in the call, where a `read Func<...>` parameter takes it (7 December 2026):
+
+```
+int count(read List<Order> orders, read Func<read Order, bool> test) {
+    int n = 0
+    for o in read orders {
+        if test(o) {
+            n += 1
+        }
+    }
+    return n
+}
+
+long limit = 100
+print(count(read orders, o => o.amount > limit))   // reads `limit` while the call runs
+long total = 0
+each(read orders, o => total += o.amount)           // changes `total`, lent as `ref`
+print(fold(read xs, 0, (a, b) => a + b))            // two parameters
+print(count(read orders, o => {                     // a block, which returns on every path
+    if o.paid {
+        return o.amount > limit
+    }
+    return false
+}))
+print(count(read orders, isPaid))                   // a named function, by its name
+```
+
+The parameters and their types come from the `Func`. The lambda reaches the variables around it, and `this`, as more
+arguments of the call: what it reads is lent as `read`, what it changes as `ref`, checked against the call's other
+arguments, and none is moved out. It is written only as an argument: not in a variable, a field or a list, not
+returned, not given to a `Func` the function may keep or to `Task.run`. `return` and `try` leave the lambda;
+`break` and `continue` work only in a loop of its own; it does not `await`. The function given one only calls it or
+gives it on, as it is, to another `read Func` parameter. A call through an interface or a `Func` is not given one.
+
+Compiled, each call given a lambda runs a copy of the function it calls, made for it, that calls the lambda's body
+by its name; the body reaches what it reaches through addresses in a struct on the stack. So there is no heap, no
+call through a pointer, and the C compiler puts the body in place. The rules are in
+["Lambda"](rules/types.md#lambda) and ["Lent function"](rules/types.md#lent-function).
 
 ### Slices
 
@@ -2291,8 +2333,8 @@ _ = unsafe snprintf(buffer.pointer(), 64, read format, 30)    // error: (int)30,
 A function of SG that C calls is written with `export`: it takes and gives only what C has, and C sees its
 name as it is written, without its module. Its name is a `CFunc`, a pointer to a function as C calls it;
 a `Func` does not go to C. A `CFunc` that comes from C (from `dlsym`, or kept in a struct) is called inside
-`unsafe`, as every call through a `CFunc` is. There are no lambdas and no global variables, so the state a
-callback reaches goes through C's `void*`:
+`unsafe`, as every call through a `CFunc` is. A lambda is not given to C and there are no global variables, so the
+state a callback reaches goes through C's `void*`:
 
 ```
 extern {

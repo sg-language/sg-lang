@@ -2,7 +2,7 @@
 
 What a Rust programmer writes, and what SG writes for it. SG keeps Rust's promise (no use after free, no
 data race, no `null` that was not asked for) with C#'s way of writing, and leaves out what costs more
-complexity than it gives (closures, traits of your own, macros, lifetimes in the signature).
+complexity than it gives (closures that are kept, traits of your own, macros, lifetimes in the signature).
 
 The **Status** column says how far each line is:
 
@@ -70,7 +70,8 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 | `assert!(a == b)`, `assert_eq!(a, b)` | `assert(a == b)` | built | The message shows the expression and both sides |
 | `println!("{}", x)` | `print(x)` | built | Into an output that was closed (`program \| head`) Rust panics (exit code 101); SG ends by `SIGPIPE` on Linux and macOS, as C and Go do, and with 0 on Windows. Rust's `stdout` is a `LineWriter` behind a lock, written line by line; SG's compiled `print` gathers its lines in a block of 64 KB, as a `BufWriter` does, given on before `printError`, a call of C and the end, and line by line to a terminal (1545). Where it cannot write (a full disk) Rust panics, but drops silently what its block still holds at the end; SG ends with a message and 1 there too, interpreted and compiled (1547) |
 | `eprintln!("{}", x)` | `printError(x)` | built | A line is one write of the system, however long. Into a standard error that was closed, Rust's `eprintln!` panics; SG ends by `SIGPIPE` on Linux and macOS, as `print` does, and goes on without the line on Windows (1601) |
-| closures `\|x\| x + 1` | a named function | not in SG | A `Func` is the address of a named function |
+| a closure given to a call, `v.iter().filter(\|x\| **x > limit).count()` | a lambda given to a `read Func` parameter: `countIf(read xs, x => x > limit)`, `countIf` being a function of the program | built | It reaches `limit` by its address while the call runs, as `read` or as `ref`, and never outlives the call; compiled, the call runs a copy of the function that calls the lambda's body by its name, as a generic function monomorphised for an `impl Fn` would |
+| a closure kept, `Box<dyn Fn(i32) -> i32>`, `move \|x\| x + n` | a struct that implements an interface, its state in its fields; or a `Func`, the address of a named function | not in SG | A lambda is not kept in a variable, a field or a list, returned or given to a task |
 | `handlers[0](5)`, `(self.pick)(x)` | `var h = handlers[0]`, then `h(5)`; `this.pick(x)` | built | A `Func` is called by the name of a variable or a field; a call of what an item or another expression gives is an error whose hint writes the variable (2797) |
 | `apply(Counter::plus)`, `apply(max::<i32>)` | `int counterPlus(read Counter counter, int by) { return counter.plus(by) }`, then `apply(counterPlus)` | built | Only a function at the top level is a `Func`: naming a method, a function inside a struct, `print`, `main` or a generic function is an error whose hint writes such a function, with the parameters of the one named (2981, 2982) |
 | `if let Some(f) = maybe { f(3) }` on an `Option<fn(i32) -> i32>` | `if maybe is not null { maybe(3) }` | built | A `Func<int, int>?` in a local or a parameter is called by its name below the test, compiled too (2980); a field is copied to a local first |
@@ -199,7 +200,7 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 | `for x in v` / `&v` / `&mut v` | `for x in xs` / `read xs` / `ref xs` | built | |
 | `for x in f()? { }` | `for x in try f() { }` | built | |
 | `for (k, v) in &m` | `for e in read map` with `e.key`, `e.value` | built | |
-| `v.iter().map(...).filter(...)` | a `for` loop | not in SG | There are no closures |
+| `v.iter().map(...).filter(...)` | a `for` loop | not in SG | There are no chains of adapters: a lambda goes to one call, and a loop does the rest |
 
 ## Structs, unions, enums and methods
 
@@ -390,7 +391,7 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 | `extern "C" fn(*const c_void) -> c_int`, `Option<extern "C" fn(...)>` | `CFunc<raw void, int>` | built | May be `null`, as a pointer of C may; the name of an `export` function or of a function of C is one. Every call through it is inside `unsafe`; a `null` one is a panic, not a crash |
 | `transmute::<*mut c_void, extern "C" fn(...)>(dlsym(...))` | `unsafe (CFunc<int, int>)dlsym(...)` | built | From a `raw void`; back with `(raw void)f` |
 | `&mut state as *mut State as *mut c_void`, then `&mut *(data as *mut State)` | `unsafe Memory.addressOf(ref state)`, then `unsafe (ref State)data` | built | That the value lives and stays where it is while C keeps the address is the program's promise; the interpreter panics on a wrong type, a value that ended or moved, and an address it did not give |
-| a closure handed to C through a trampoline | an `export` function and a state reached through `void*` | not in SG | There are no closures; what a closure would capture is a struct whose address C gives back |
+| a closure handed to C through a trampoline | an `export` function and a state reached through `void*` | not in SG | A lambda is not given to C; what a closure would capture is a struct whose address C gives back |
 | `std::io::Error::last_os_error()` | `IoError.fromCode(C.lastError())` | built | The system's last error: `errno` on Linux and macOS, `GetLastError` on Windows; `C.setLastError(n)` sets it. Each call of C keeps it as it left it, beside `errno` |
 | `#[cfg(windows)] extern "system" { fn Sleep(ms: u32); }` | `extern { void Sleep(uint ms) }`, called in `if OperatingSystem.isWindows() { ... }` | built | Declared on every system; a function of C called only in the branch of another system is not linked there |
 | `std::io::Error::from_raw_os_error(errno())`, `errno::set_errno` | `IoError.fromErrno(C.errno())`, `C.setErrno(n)` | built | No `unsafe`; `errno` is read right after the call it belongs to. Rust has one function for both numbers, which on Windows differ; `IoError.fromCode(C.errno())` is an error |
@@ -816,7 +817,7 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 | `(?x)` | `(?x)` | built | Spaces and `#` comments outside a class passed over; in a class they stay, as in Perl and PCRE, where Rust passes over them there too (1822) |
 | `\p{Greek}`, `\p{Letter}` | none yet | | `\p` names the general categories by their short names |
 | `regex::bytes::Regex`, `re.is_match(&bytes)`, `re.find_iter(&bytes)` | `re.isMatchBytes(read bytes)`, `re.findAllBytes(read bytes)`, `findBytes`, `capturesBytes` | built | The same `Regex` searches text and bytes; a byte that is not UTF-8 matches nothing, and no empty match lies inside a character (Rust's `regex::bytes` gives one there) |
-| `replace_all(text, \|caps\| ...)` | none | | No closures |
+| `replace_all(text, \|caps\| ...)` | none | | Not yet: a replacement made by a lambda is planned |
 | `fancy-regex` (back references, look-around) | none | not planned | A match grows with the text and no more |
 
 ## Compression

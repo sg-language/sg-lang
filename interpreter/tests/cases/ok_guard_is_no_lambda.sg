@@ -1,0 +1,16 @@
+// A name before `=>` in the guard of an arm is no lambda.
+union Shape {
+    Rect(int w, int h)
+    Dot
+}
+
+void main() {
+    var big = true
+    Shape s = Shape.Rect(2, 3)
+    var area = match s {
+        Rect(w, h) when big => w * h
+        Rect(_, _) => 0
+        Dot => 0
+    }
+    print(area)
+}

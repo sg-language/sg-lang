@@ -1,0 +1,71 @@
+// A lambda in an async function goes to a function that does not wait (choice 3018), and a
+// lambda goes to an async function that is awaited (choice 3028): what the lambda reaches lies
+// in the frame of the function it is written in, which waits meanwhile.
+
+int countIf(read List<int> xs, read Func<read int, bool> keep) {
+    var n = 0
+    for x in read xs {
+        if keep(x) {
+            n += 1
+        }
+    }
+    return n
+}
+
+async int inner(read List<int> xs, read Func<read int, int> weigh) {
+    var total = 0
+    for x in read xs {
+        await Task.delay(1)
+        total += weigh(x)
+    }
+    return total
+}
+
+// Passed on as it is to an awaited call, and called from a lambda given to another.
+async int outer(read List<int> xs, read Func<read int, int> weigh) {
+    await Task.delay(1)
+    var a = await inner(read xs, weigh)
+    var b = await inner(read xs, x => weigh(x) * 2)
+    return a + b
+}
+
+struct Bank {
+    int calls
+
+    async int score(ref this, read List<int> xs) {
+        var bonus = 3
+        var got = await outer(read xs, x => {
+            this.calls += 1
+            return x + bonus
+        })
+        bonus = 100
+        return got + this.calls + bonus
+    }
+}
+
+async int work(int limit) {
+    var xs = List<int> { 1, 5, 9, 12 }
+    await Task.delay(1)
+    var seen = 0
+    var a = countIf(read xs, x => {
+        seen += 1
+        return x > limit
+    })
+    await Task.delay(1)
+    return a * 10 + seen
+}
+
+async void main() {
+    print(await work(4))
+    var xs = List<int> { 1, 2, 3 }
+    var seen = List<int>()
+    var r = await outer(read xs, x => {
+        seen.add(x)
+        return x * x
+    })
+    print(r)
+    print(seen.length())
+    var bank = Bank { calls = 0 }
+    print(await bank.score(read xs))
+    print(bank.calls)
+}

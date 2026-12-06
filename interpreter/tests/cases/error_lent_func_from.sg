@@ -1,0 +1,14 @@
+// Nothing a function returns comes from a `read Func` it is lent (choice 3014).
+read int firstBig(read List<int> xs, read Func<read int, bool> keep) from keep {
+    for x in read xs {
+        if keep(x) {
+            return x
+        }
+    }
+    return read xs[0]
+}
+
+void main() {
+    var xs = List<int> { 1, 5 }
+    print(firstBig(read xs, x => x > 2))
+}

@@ -315,5 +315,9 @@ fn expr(expr: &mut Expr, on: &mut Visit) {
                 block(&mut arm.body, on);
             }
         }
+        ExprKind::Lambda(lambda) => {
+            block(&mut lambda.body, on);
+            lambda.value.iter_mut().for_each(|value| self::expr(value, on));
+        }
     }
 }

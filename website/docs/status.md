@@ -42,7 +42,7 @@ loses as well as those it wins.
 
 A full standard library (its files, standard streams and connections are behind the contracts of a stream,
 `IReader` and `IWriter`, which a program's own types can have too; a database behind contracts of its own is
-next). Closures are left out on purpose: a function value is the
+next). A lambda is lent to the call it is written in and is never kept; a function value is the
 address of a named function. For now the reference of the language is the index of every name, under Reference at the top of each page, and the pages of the library are written by hand until `sg doc` makes them from the source. The full
 list of what is missing is kept in the repository:
 [Not here yet](https://github.com/sg-language/sg-lang/blob/main/interpreter/docs/not-here-yet.md).

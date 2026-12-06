@@ -3523,7 +3523,7 @@ impl<'a> Parser<'a> {
             let pattern = self.pattern(false)?;
             let guard = if matches!(self.peek(), Tok::Ident(word) if word == "when") {
                 self.bump();
-                Some(self.expr()?)
+                Some(self.expr_before_arrow()?)
             } else {
                 None
             };
@@ -3613,7 +3613,7 @@ impl<'a> Parser<'a> {
                     if ended { SelectOp::Ended } else { SelectOp::Cancelled }
                 }
                 _ => {
-                    let call = self.expr()?;
+                    let call = self.expr_before_arrow()?;
                     match self.at_word("as") {
                         true => {
                             self.bump();
@@ -4016,6 +4016,20 @@ impl<'a> Parser<'a> {
 
     /// `c ? a : b` binds loosest, then `a ?? b`; both group to the right, as in C#.
     fn expr(&mut self) -> Res<Expr> {
+        // A lambda is read where it is given, as an argument (`args`); anywhere else it is
+        // refused here, where it starts (choice 3014).
+        if self.lambda_ahead() {
+            let arrow = self.toks[self.i..].iter().find(|token| token.tok == Tok::FatArrow).map_or(self.span(), |token| token.span);
+            return Err(Diag::error(self.span().to(arrow), "a lambda is written as an argument, where a `read Func` parameter takes it")
+                .note("a lambda is lent to the call it is given to and lives as long as the call: it is not kept in a variable, a field or a list, returned or given to a task")
+                .hint("write a function at the top level and use its name"));
+        }
+        self.nest(|parser| parser.expr_in())
+    }
+
+    /// An expression that `=>` follows, where `flag =>` is no lambda: the guard of an arm of a
+    /// `match`, and what an arm of a `select` waits on.
+    fn expr_before_arrow(&mut self) -> Res<Expr> {
         self.nest(|parser| parser.expr_in())
     }
 
@@ -4783,11 +4797,10 @@ impl<'a> Parser<'a> {
         let args = self.bracketed(|p| {
             let mut args = Vec::new();
             while *p.peek() != Tok::RParen {
-                if matches!(p.peek(), Tok::Ident(_)) && *p.peek_at(1) == Tok::FatArrow {
-                    return Err(Diag::error(p.span().to(p.toks[p.i + 1].span), "there are no lambdas in the language")
-                        .hint("write a function and pass its name: `apply(double, 5)`"));
+                match p.lambda_ahead() {
+                    true => args.push(p.lambda()?),
+                    false => args.push(p.expr()?),
                 }
-                args.push(p.expr()?);
                 if !p.eat(&Tok::Comma) {
                     break;
                 }
@@ -4796,6 +4809,64 @@ impl<'a> Parser<'a> {
         })?;
         self.expect(Tok::RParen, "`)`")?;
         Ok(args)
+    }
+
+    /// Whether an argument starts with a lambda: `x =>`, `() =>` or `(a, b) =>`.
+    fn lambda_ahead(&self) -> bool {
+        match self.peek() {
+            Tok::Ident(_) => *self.peek_at(1) == Tok::FatArrow,
+            Tok::LParen if *self.peek_at(1) == Tok::RParen => *self.peek_at(2) == Tok::FatArrow,
+            Tok::LParen => {
+                let mut n = 1;
+                loop {
+                    if !matches!(self.peek_at(n), Tok::Ident(_)) {
+                        return false;
+                    }
+                    match self.peek_at(n + 1) {
+                        Tok::Comma => n += 2,
+                        Tok::RParen => return *self.peek_at(n + 2) == Tok::FatArrow,
+                        _ => return false,
+                    }
+                }
+            }
+            _ => false,
+        }
+    }
+
+    /// `x => x > limit`, `(a, b) => a.compare(b)`, `() => { ... }` (choice 3013). The body
+    /// after `=>` is a block in braces, or one line as the arm of a `match` is: a value, or a
+    /// statement that gives none (`o => total += o.amount`).
+    fn lambda(&mut self) -> Res<Expr> {
+        let start = self.span();
+        let mut params = Vec::new();
+        let mut param = |parser: &mut Self| -> Res<()> {
+            let (name, span) = parser.ident("the name of a parameter")?;
+            parser.declares(span, Named::Parameter);
+            params.push((name, span));
+            Ok(())
+        };
+        match self.eat(&Tok::LParen) {
+            true => {
+                while *self.peek() != Tok::RParen {
+                    param(self)?;
+                    if !self.eat(&Tok::Comma) {
+                        break;
+                    }
+                }
+                self.expect(Tok::RParen, "`)`")?;
+            }
+            false => param(self)?,
+        }
+        self.expect(Tok::FatArrow, "`=>`")?;
+        let (body, value, braced) = match self.peek() {
+            Tok::LBrace => (self.block()?, None, true),
+            _ => self.nest(|parser| match parser.stmt_or_tail(Tail::Always)? {
+                Ok(stmt) => Ok((std::iter::once(stmt).chain(parser.pending.drain(..)).collect(), None, false)),
+                Err(value) => Ok((Vec::new(), Some(value), false)),
+            })?,
+        };
+        let lambda = Lambda { params, body, value, braced, id: 0, func: Ty::Void, reaches: Vec::new() };
+        Ok(Expr { ty: Ty::Void, moved: false, kind: ExprKind::Lambda(Box::new(lambda)), span: Span::new(start.start, self.prev_end()) })
     }
 
     fn primary(&mut self) -> Res<Expr> {

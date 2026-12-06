@@ -1,0 +1,13 @@
+// A `read Func` parameter is not returned (choice 3031).
+Func<int, bool> back(read Func<int, bool> keep) {
+    return keep
+}
+
+bool isBig(int x) {
+    return x > 1
+}
+
+void main() {
+    var f = back(isBig)
+    print(f(2))
+}

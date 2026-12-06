@@ -1,0 +1,10 @@
+error: a lambda cannot move `last`, which it reaches from around it
+  the lambda may run many times, or none: what it moves would be gone for the next run, or not moved at all
+  --> error_lambda_moves.sg:16:39
+ 16 |     eachName(read names, name => keep(last))
+    |                                       ^^^^
+  the lambda is written here:
+  --> error_lambda_moves.sg:16:26
+ 16 |     eachName(read names, name => keep(last))
+    |                          ^^^^^^^^^^^^^^^^^^
+  hint: give it a copy (`last.clone()`), or take the value out and leave `null` in its place (`last.take()`)

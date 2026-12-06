@@ -1,5 +1,15 @@
 # Not here yet
 
+- **Of lambdas (3013-3031)**: a lambda kept in a variable, a field or a list, returned or given to a task
+  (3014, not taken: a struct that implements an interface does it, its state in its fields); a lambda given to
+  a call through an interface or through a `Func` (3031: the compiled call runs a copy of the function made for
+  the lambda, so the function has to be known where the call is written); `break`, `continue` or `return` of the
+  code around the lambda from inside it (3030, not taken); a lambda that awaits, and a `read async Func`
+  parameter (3029, next); the types of a generic function found from what a lambda returns, `map`, `sortByKey`
+  (3024); the methods of the library that take a lambda, `any`, `all`, `count`, `removeAll`, `find`,
+  `findIndex`, `filter`, `sortBy` (3023, next); a replacement of `Regex` made by a lambda, and the lazy argument
+  of `Log` (3025). A function that gives a new lambda to itself at every level deep is an error (3020): a lambda
+  given on as it is runs the same copy.
 - **Of the example of a declaration (2802-2811)**: an example inside a `//` comment, lines of one hidden from the
   reader, one that must fail to compile or is not run (2809, not taken); what an example prints compared with
   what it should (Go's `// Output:`, 2808, not taken); more than one example of a declaration (2804); the pages of
@@ -393,7 +403,7 @@
   module (`RUST_LOG=my_crate=debug`), the file and line of the call, and a way to force colours on (1412,
   1455). A writer of the log behind an interface is not coming: a static cannot hold one that owns a file
   (3008); `Log.toFile` writes a file, and rotation is the file opened again (3009). A general lazy argument,
-  of which `Log`'s is one case, would be a closure (1447).
+  of which `Log`'s is one case, would be a closure (1447); a lambda may do it (3025).
 - Copying (`clone`), `==`, `compare`, `hash` and the writing of a value go by recursion in compiled code, one frame
   or two for each level of a value that holds itself; the stack of 1 GB holds some thirty million levels (1821).
   Dropping such a value goes on from a list on the heap past 256 calls (2692), as the interpreter lets go of one

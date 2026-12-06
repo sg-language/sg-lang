@@ -96,6 +96,7 @@ T?	sign	Signs	a T that may be null; it is tested before it is used as a T	nullab
 T[]	sign	Signs	a slice: a window onto items that something else owns	slice	https://sg-lang.org/reference/slice
 T*	sign	Signs	a pointer that owns a value on the heap	pointer	https://sg-lang.org/reference/pointer
 x ?? y	sign	Signs	the value of x, or y when x is null or an error	null-coalescing	https://sg-lang.org/reference/null-coalescing
+x => ...	sign	Signs	a lambda: a function written where a call gives it to a read Func parameter, which reaches the variables around it while the call runs	lambda	https://sg-lang.org/reference/lambda
 x?.y	sign	Signs	a field or a method of x, or null when x is null	null-conditional	https://sg-lang.org/reference/null-conditional
 xs[^1]	sign	Signs	an index counted from the end: xs[^1] is the last item, xs[^n] is xs[xs.length() - n]	index-from-end	https://sg-lang.org/reference/index-from-end
 Adler32	library type	Types of the library	a type of the library, in CRC-32 and Adler-32		https://sg-lang.org/library/checksum#adler-32

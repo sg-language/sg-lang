@@ -1,0 +1,17 @@
+// A lambda reaches the variables around it while the call runs, and moves none of them out
+// (choice 3016).
+void eachName(read List<string> names, read Func<read string, void> look) {
+    for name in read names {
+        look(name)
+    }
+}
+
+void keep(string s) {
+    print(s)
+}
+
+void main() {
+    var names = List<string> { "a" }
+    var last = "x"
+    eachName(read names, name => keep(last))
+}

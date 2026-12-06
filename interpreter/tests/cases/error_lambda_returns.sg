@@ -1,0 +1,19 @@
+// A lambda that gives a value gives it on every path.
+int countIf(read List<int> xs, read Func<read int, bool> keep) {
+    var n = 0
+    for x in read xs {
+        if keep(x) {
+            n += 1
+        }
+    }
+    return n
+}
+
+void main() {
+    var xs = List<int> { 1 }
+    print(countIf(read xs, x => {
+        if x > 0 {
+            return true
+        }
+    }))
+}

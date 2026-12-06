@@ -1862,7 +1862,10 @@ fn func_sig_of(func: &Func, names: &Names, owner: Option<&str>) -> Res<FuncSig> 
         Some(This::Value) if own_source.is_some() => Some(Source { param: "this".to_string(), held: true }),
         _ => None,
     };
-    let lenders = param_names.iter().zip(&params).filter(|(_, ty)| lends(ty, names));
+    // A function lent to the call is not one (choice 3014): it may be a lambda, which lives
+    // only as long as the call.
+    let lent_func = |ty: &Ty| matches!(ty, Ty::Read(inner) if matches!(**inner, Ty::Func(..)));
+    let lenders = param_names.iter().zip(&params).filter(|(_, ty)| lends(ty, names) && !lent_func(ty));
     let borrowed: Vec<Source> = receiver
         .into_iter()
         .chain(lenders.map(|(name, ty)| Source { param: name.clone(), held: !ty.is_borrow() }))
@@ -1913,9 +1916,11 @@ fn func_sig_of(func: &Func, names: &Names, owner: Option<&str>) -> Res<FuncSig> 
                     }
                     let diag = Diag::error(span, format!("`{name}` is not a borrowed parameter of `{}`", func.name));
                     let by_value = param_names.contains(name) || (name == "this" && func.this == Some(This::Value));
-                    return Err(match by_value {
-                        true => diag.note(format!("`{name}` is taken by value and is gone when the function returns, so nothing can be borrowed from it")),
-                        false => diag,
+                    let lent = param_names.iter().position(|param| param == name).is_some_and(|at| lent_func(&params[at]));
+                    return Err(match (lent, by_value) {
+                        (true, _) => diag.note(format!("`{name}` is a function lent to the call, which may be a lambda that lives only as long as the call: nothing the function returns comes from it")),
+                        (false, true) => diag.note(format!("`{name}` is taken by value and is gone when the function returns, so nothing can be borrowed from it")),
+                        (false, false) => diag,
                     });
                 }
             },
@@ -2696,6 +2701,8 @@ fn declare(prog: &mut Program, src: &str, tests: bool, record: Option<Recorder>)
     WRITTEN_AS.with(|found| found.borrow_mut().clear());
     CALLED.with(|found| found.borrow_mut().clear());
     ITER_LOOPS.with(|found| found.borrow_mut().clear());
+    LENT_CALLS.with(|found| found.borrow_mut().clear());
+    LAMBDAS.with(|count| count.set(0));
     TYPE_ARGS.with(|found| found.borrow_mut().clear());
     WANTED.with(|found| found.borrow_mut().clear());
     PARAM_CLONES.with(|found| found.borrow_mut().clear());
@@ -4211,8 +4218,14 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
     // item on as it is (choice 2879): the loop is then no loop of its own, and an item costs
     // one call at any depth. A body that does more would be a function inside a function for
     // every level the functions are deep when the program runs, which no copy can be made for.
+    // So does a function given a lambda that leads back to the function the lambda is written
+    // in (choice 3020): the compiled call runs a copy of the function made for the lambda, and
+    // the copy holds the lambdas of the function, each a new one, for every level deep. One
+    // that gives the same lambda on as it is runs the same copy.
     let loops = ITER_LOOPS.with(|found| std::mem::take(&mut *found.borrow_mut()));
-    for (from, to, passes, at) in &loops {
+    let lent_calls = LENT_CALLS.with(|found| std::mem::take(&mut *found.borrow_mut()));
+    let edges: Vec<(usize, usize, bool, Span, bool)> = loops.iter().map(|&(from, to, passes, at)| (from, to, passes, at, false)).chain(lent_calls.iter().map(|&(from, to, passes, at)| (from, to, passes, at, true))).collect();
+    for (from, to, passes, at, lambda) in &edges {
         if *passes {
             continue;
         }
@@ -4220,16 +4233,21 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
         let mut next = 0;
         while let Some(&now) = reached.get(next) {
             next += 1;
-            for (_, further, _, _) in loops.iter().filter(|(start, ..)| *start == now) {
+            for (_, further, ..) in edges.iter().filter(|(start, ..)| *start == now) {
                 if !reached.contains(further) {
                     reached.push(*further);
                 }
             }
         }
         if reached.contains(from) {
-            found.at(Diag::error(*at, "an iterator function that goes over itself gives each item on as it is")
-                .note("the body of this loop does more than `yield` its item, and the function it goes over leads back to the function it is in: each level deep would run one more body for every item")
-                .hint("`for x in ... { yield x }`; what changes on the way down is given as a parameter and used where the item is first given"));
+            found.at(match lambda {
+                true => Diag::error(*at, "a lambda given to a function that leads back to the function the lambda is written in is a new one for every level deep")
+                    .note("the call runs a copy of the function made for the lambda, and the copy holds a lambda of its own for the next level, which needs a copy of its own: there is no end to them")
+                    .hint("give the parameter on as it is, `f(visit)`, and what changes on the way down as a parameter of its own"),
+                false => Diag::error(*at, "an iterator function that goes over itself gives each item on as it is")
+                    .note("the body of this loop does more than `yield` its item, and the function it goes over leads back to the function it is in: each level deep would run one more body for every item")
+                    .hint("`for x in ... { yield x }`; what changes on the way down is given as a parameter and used where the item is first given"),
+            });
             break;
         }
     }
@@ -4281,6 +4299,9 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
             fields.insert(interface.clone(), types.iter().map(held).collect());
         }
         if let Err(diag) = crate::waits::check(prog, &fields) {
+            found.at(diag);
+        }
+        if let Err(diag) = crate::lent::check(prog) {
             found.at(diag);
         }
         if let Err(diag) = statics_found(prog, src, structs, enums, &fields) {
@@ -6529,9 +6550,15 @@ thread_local! {
     static WRITTEN_AT: std::cell::RefCell<HashMap<String, Span>> = std::cell::RefCell::new(HashMap::new());
     /// The types the copies of generic functions were made with, for `Program::type_args`.
     static TYPE_ARGS: std::cell::RefCell<Vec<Ty>> = const { std::cell::RefCell::new(Vec::new()) };
-    /// Every `for` over an iterator function written in an iterator function: the function it
-    /// is in, the one it goes over, whether it only gives each item on, and where it is.
+    /// Every `for` over an iterator function: the function it is in, the one it goes over,
+    /// whether it only gives each item on, and where it is.
     static ITER_LOOPS: std::cell::RefCell<Vec<(usize, usize, bool, Span)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Every call of a function of the program given a lambda, or a `read Func` parameter as it
+    /// is: the function it is in, the one it calls, whether it only gives the parameter on, and
+    /// where (choice 3020).
+    static LENT_CALLS: std::cell::RefCell<Vec<(usize, usize, bool, Span)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// How many lambdas have been checked: the number of the next, less one (`Lambda::id`).
+    static LAMBDAS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The copies of generic functions that calls read so far ask for, each asked for once.
     static WANTED: std::cell::RefCell<Vec<Wanted>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Where each `.clone()` of a value of a type parameter is written, in the generic functions
@@ -6698,6 +6725,9 @@ fn where_of_types(written: &[Written], said: &Said, structs: &Structs, enums: &E
 /// How the name of the variable that holds what the iterator function of a loop was lent
 /// starts: no name can be written so.
 const OVER: &str = "#over";
+/// How the name of the variable that holds what a call given a lambda was lent starts, for the
+/// bodies of its lambdas (`lambda_bodies`): no name can be written so.
+const LENT: &str = "#lent";
 
 const LANGUAGE_CALLS: [&str; 7] = ["dispose", "close", "format", "equals", "compare", "hash", "clone"];
 
@@ -8560,6 +8590,9 @@ struct Checker<'a> {
     /// The function being checked is an iterator function: what each `yield` of it gives.
     /// `ret` is `void` then, as the function returns nothing.
     gives: Option<Ty>,
+    /// The lambda whose body is being checked, the innermost (choices 3013-3017): where it is
+    /// written, and how many scopes were open where its own start. `ret` is what it returns.
+    lambda: Option<(Span, usize)>,
     /// The call the head of the `for` being checked is, where one of an iterator function may
     /// stand (choice 2866), until that call is met.
     iter_head: std::cell::Cell<Option<Span>>,
@@ -8569,6 +8602,9 @@ struct Checker<'a> {
     /// for the loops of iterator functions over one another (`ITER_LOOPS`).
     iter_callee: std::cell::Cell<usize>,
     me: usize,
+    /// The function each call of a function of the program calls, by where the call starts:
+    /// for the calls given lambdas (`LENT_CALLS`).
+    callees: std::cell::RefCell<HashMap<usize, usize>>,
     /// The call being checked is the one an `await` is written in front of: it runs as part
     /// of this task, so what it borrows stays here.
     awaiting: bool,
@@ -8932,10 +8968,12 @@ impl<'a> Checker<'a> {
             loop_cx: Vec::new(),
             nulls: Vec::new(),
             gives: None,
+            lambda: None,
             iter_head: std::cell::Cell::new(None),
             iter_found: std::cell::Cell::new(false),
             iter_callee: std::cell::Cell::new(0),
             me: 0,
+            callees: std::cell::RefCell::new(HashMap::new()),
             ret: Ty::Void,
             sources: Vec::new(),
             from_this_by_default: false,
@@ -10473,6 +10511,9 @@ impl<'a> Checker<'a> {
             // A number, a `bool`, a text that lasts for the run, a raw pointer, a value of C or a
             // const: nothing that borrows from a variable of the function.
             ExprKind::Int(..) | ExprKind::Float(..) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Char(_) | ExprKind::Interp(_) | ExprKind::Null | ExprKind::End => Vec::new(),
+            // What a lambda reaches it borrows only while it runs, within the call it is given
+            // to (`lambda_args`): it keeps nothing.
+            ExprKind::Lambda(_) => Vec::new(),
             ExprKind::Unary(..) | ExprKind::Binary(..) | ExprKind::Cast { .. } | ExprKind::Atomic(_) | ExprKind::IsNull { .. } | ExprKind::IsVariant { .. } => Vec::new(),
             ExprKind::Allocate { .. } | ExprKind::SizeOf { .. } | ExprKind::RawCast { .. } | ExprKind::CVar(_) | ExprKind::Return(_) | ExprKind::Constant { .. } => Vec::new(),
             ExprKind::FuncRef(_) | ExprKind::Const(_) | ExprKind::Static(_) | ExprKind::Embed(..) => Vec::new(),
@@ -10719,6 +10760,19 @@ impl<'a> Checker<'a> {
                     true => diag.hint(format!("`{holder}.clear()` before `{holder}` is used again, on every way to it: a list with no items borrows nothing; or declare `{owner}` where `{holder}` is declared")),
                     false => diag.hint(format!("declare `{owner}` where `{holder}` is declared, so that it lives as long")),
                 });
+            }
+            // What a call given a lambda was lent, it holds while the lambda runs (choice 3016):
+            // the holder is the variable no one can name, of `lambda_bodies`.
+            if holder.starts_with(LENT) {
+                let diag = match clash.access {
+                    Access::Read => Diag::error(clash.span, format!("`{text}` cannot be used here: the call this lambda is given to holds a `ref` borrow of it until it returns")),
+                    Access::Write => Diag::error(clash.span, format!("`{text}` cannot be changed here: the call this lambda is given to borrows it until it returns")),
+                    Access::Move | Access::Gone => Diag::error(clash.span, format!("`{text}` cannot be moved here: the call this lambda is given to borrows it until it returns")),
+                };
+                return Err(diag
+                    .related(clash.loan.span, "it is lent to the call here")
+                    .note("the lambda runs inside the call, while the call holds what it was given")
+                    .hint("keep what the lambda finds in a variable of its own, and use or change this after the call"));
             }
             // What the iterator function of a loop was lent, it holds until the loop ends
             // (choice 2872): the holder is the variable no one can name, of `for_over_iterator`.
@@ -12657,7 +12711,7 @@ impl<'a> Checker<'a> {
         let error = value.as_ref().is_some_and(|value| matches!(&value.kind, ExprKind::Call { name, .. } if name == "Error"));
         self.returned_value(value, span)?;
         if !error {
-            self.unclosed(0, Some((span, "return")))?;
+            self.unclosed(self.lambda.map_or(0, |(_, base)| base), Some((span, "return")))?;
         }
         Ok(())
     }
@@ -12874,10 +12928,9 @@ impl<'a> Checker<'a> {
         let passes = label.is_none()
             && self.gives.as_ref() == Some(&item)
             && matches!(body.as_slice(), [Stmt { kind: StmtKind::Yield(Expr { kind: ExprKind::Var(name), .. }), .. }] if name == var);
-        if self.gives.is_some() {
-            let (from, to) = (self.me, self.iter_callee.get());
-            ITER_LOOPS.with(|found| found.borrow_mut().push((from, to, passes, iter.span)));
-        }
+        // One in any function: a function given a lambda may lead to it (choice 3020).
+        let (from, to) = (self.me, self.iter_callee.get());
+        ITER_LOOPS.with(|found| found.borrow_mut().push((from, to, passes, iter.span)));
         let node = self.node();
         self.borrows.loops.push(node);
         let result = self.loop_body(body, &[], vec![(var.to_string(), item, var_span)], label, None);
@@ -12890,6 +12943,196 @@ impl<'a> Checker<'a> {
         self.borrows.uses.push((holder, at));
         self.borrows.pos = self.borrows.pos.max(span.end);
         Ok(passes)
+    }
+
+    /// A lambda written where no `read Func` parameter takes it (choice 3014).
+    fn lambda_misplaced(&self, span: Span, expected: Option<&Ty>) -> Diag {
+        match expected.map(Ty::strip_borrow) {
+            Some(func @ Ty::Func(..)) => Diag::error(span, format!("a lambda is given to a `read {func}` parameter, and this one takes a `{func}` it may keep"))
+                .note("a lambda is lent to the call it is given to and lives as long as the call: it is not kept, returned or given to a task")
+                .hint(format!("write the parameter `read {func}`, or give the name of a function")),
+            _ => Diag::error(span, "a lambda is written as an argument, where a `read Func` parameter takes it")
+                .note("a lambda is lent to the call it is given to and lives as long as the call: it is not kept in a variable, a field or a list, returned or given to a task")
+                .hint("write a function at the top level and use its name"),
+        }
+    }
+
+    /// The bodies of the lambdas a call is given (choices 3013-3017), once the call is checked.
+    /// Each runs while the call does, as many times as the call calls it, so what the call was
+    /// lent is held for the whole of each body, as the iterator function of a `for` holds what
+    /// it was lent for the body of the loop. What a body reads of the names around it, it
+    /// borrows with `read`, and what it writes to, with `ref`, for as long as it runs.
+    fn lambda_bodies(&mut self, call: &mut Expr) -> Res<()> {
+        let not_lambda = |arg: &&Expr| !matches!(arg.kind, ExprKind::Lambda(_));
+        // The compiled call runs a copy of the function made for the lambda (choice 3019): the
+        // function is one the call names (choice 3031).
+        let (ExprKind::Call { args, callee, .. } | ExprKind::Method { args, callee, .. }) = &call.kind else { unreachable!("only a call is given lambdas") };
+        let through = match callee {
+            Callee::Value | Callee::CValue(_) | Callee::FieldValue(_) | Callee::CFieldValue(..) => Some("a function value"),
+            Callee::Interface { .. } => Some("an interface"),
+            _ => None,
+        };
+        if let (Some(through), Some(lambda)) = (through, args.iter().find(|arg| !not_lambda(arg))) {
+            return Err(Diag::error(lambda.span, format!("a lambda is given only to a call that names the function it runs, and this call goes through {through}"))
+                .note("the call runs a copy of the function it calls made for the lambda, which calls the lambda's body where the function calls its parameter: the function has to be known where the call is written")
+                .hint("give it a function written at the top level, by its name, or call the method on a value of its own type"));
+        }
+        // Each lambda is a new one where the copy of the function around it is (choice 3020).
+        if let Some(&to) = self.callees.borrow().get(&call.span.start) {
+            for lambda in args.iter().filter(|arg| !not_lambda(arg)) {
+                LENT_CALLS.with(|found| found.borrow_mut().push((self.me, to, false, lambda.span)));
+            }
+        }
+        let mut lent: Vec<Loan> = Vec::new();
+        match &call.kind {
+            ExprKind::Call { args, .. } => {
+                for arg in args.iter().filter(not_lambda) {
+                    lent.extend(self.loans_of(arg, matches!(arg.ty, Ty::Ref(_))));
+                }
+            }
+            ExprKind::Method { recv, args, callee, .. } => {
+                let how = match callee {
+                    Callee::Method { this: This::Read, .. } => Some(false),
+                    Callee::Method { this: This::Ref, .. } => Some(true),
+                    _ => None,
+                };
+                if let Some(mutable) = how {
+                    lent.extend(match recv.is_place() {
+                        true => self.place_loans(recv, mutable, recv.span),
+                        false => self.loans_of(recv, mutable),
+                    });
+                }
+                for arg in args.iter().filter(not_lambda) {
+                    lent.extend(self.loans_of(arg, matches!(arg.ty, Ty::Ref(_))));
+                }
+            }
+            _ => unreachable!("only a call is given lambdas"),
+        }
+        // A variable no one can name holds what the call was lent, used once more where the
+        // call ends.
+        let holder = self.borrows.next_id;
+        self.borrows.next_id += 1;
+        let decl_loops = self.borrows.loops.clone();
+        let held = Ty::Read(Box::new(Ty::Bool));
+        self.scopes.last_mut().expect("an open scope").vars.push(Var { id: holder, decl_loops, loans: lent, param: false, name: format!("{LENT}{}", call.span.start), unopened: None, declared: held.clone(), current: held, moved: Moved::default(), assigned: 0, at: call.span, sender_of: None, unsent: None, opened: false });
+        let (ExprKind::Call { args, .. } | ExprKind::Method { args, .. }) = &mut call.kind else { unreachable!("matched above") };
+        for arg in args.iter_mut() {
+            let span = arg.span;
+            if let ExprKind::Lambda(lambda) = &mut arg.kind {
+                self.lambda_body(lambda, span)?;
+            }
+        }
+        let at = self.point(call.span.end);
+        self.borrows.uses.push((holder, at));
+        self.borrows.pos = self.borrows.pos.max(call.span.end);
+        Ok(())
+    }
+
+    /// The body of one lambda, as the body of a function that returns what its `Func` says,
+    /// run as a loop runs its body: no time, once, or many times.
+    fn lambda_body(&mut self, lambda: &mut Lambda, span: Span) -> Res<()> {
+        let Ty::Func(params, ret) = lambda.func.clone() else { unreachable!("set where the lambda is given") };
+        lambda.id = LAMBDAS.with(|count| {
+            count.set(count.get() + 1);
+            count.get()
+        });
+        // A body written without braces gives its value as a `return` does; one that gives no
+        // value is the one statement it is.
+        if let Some(value) = lambda.value.take() {
+            let at = value.span;
+            let kind = match *ret {
+                Ty::Void => StmtKind::Expr(value),
+                _ => StmtKind::Return(Some(value)),
+            };
+            lambda.body.push(Stmt { kind, span: at });
+        }
+        // What the lambda changes is not known to be what it was before the call, in it or
+        // after the call.
+        self.forget_narrowing_of_assigned(&lambda.body, None);
+        let base = self.scopes.len();
+        let saved_ret = std::mem::replace(&mut self.ret, (*ret).clone());
+        let saved_async = std::mem::replace(&mut self.is_async, false);
+        let saved_gives = self.gives.take();
+        let saved_loops = std::mem::take(&mut self.loop_cx);
+        let saved_count = std::mem::replace(&mut self.loops, 1);
+        let saved_lambda = self.lambda.replace((span, base));
+        let before = self.moves();
+        let mark = self.borrows.touched.len();
+        let node = self.node();
+        self.borrows.loops.push(node);
+        self.loop_cx.push(LoopCx { depth: base, label: None, kind: "lambda", used: false, breaks: Vec::new(), continues: Vec::new(), before: Vec::new() });
+        let result = self.lambda_scope(lambda, &params, &ret, base, span);
+        self.loop_cx.pop();
+        self.borrows.loops.pop();
+        self.ret = saved_ret;
+        self.is_async = saved_async;
+        self.gives = saved_gives;
+        self.loop_cx = saved_loops;
+        self.loops = saved_count;
+        self.lambda = saved_lambda;
+        result?;
+        // Nothing around it is moved by it: it may run many times, or none (choice 3016).
+        let after = self.moves();
+        for (scope, (was, now)) in self.scopes.iter().zip(before.iter().zip(&after)) {
+            for ((var, was), now) in scope.vars.iter().zip(was).zip(now) {
+                let new_part = now.parts.iter().find(|(path, _)| !was.parts.iter().any(|(old, _)| old == path));
+                let (what, at) = match (now.whole, was.whole, new_part) {
+                    (Some(at), None, _) => (var.name.clone(), at),
+                    (_, _, Some((path, at))) => (format!("{}.{path}", var.name), *at),
+                    _ => continue,
+                };
+                return Err(Diag::error(at, format!("a lambda cannot move `{what}`, which it reaches from around it"))
+                    .related(span, "the lambda is written here")
+                    .note("the lambda may run many times, or none: what it moves would be gone for the next run, or not moved at all")
+                    .hint(format!("give it a copy (`{what}.clone()`), or take the value out and leave `null` in its place (`{what}.take()`)")));
+            }
+        }
+        // What a run leaves lent, the next run finds lent.
+        self.lent_for_next_round(&before, &after, mark);
+        Ok(())
+    }
+
+    /// The scope of a lambda's parameters, with its body inside.
+    fn lambda_scope(&mut self, lambda: &mut Lambda, params: &[Ty], ret: &Ty, base: usize, span: Span) -> Res<()> {
+        self.scopes.push(Scope::default());
+        for ((name, at), ty) in lambda.params.iter().zip(params) {
+            if name == "this" {
+                return Err(Diag::error(*at, "`this` is the receiver of a method and cannot name a parameter"));
+            }
+            if let Some(what) = std_stream(name) {
+                return Err(Diag::error(*at, format!("`{name}` is {what} of the program, so a parameter cannot have its name")));
+            }
+            self.not_hiding(name, *at)?;
+            self.not_a_const(name, *at)?;
+            self.declare(name, ty.clone(), *at)?;
+            self.find(name).expect("just declared").param = true;
+        }
+        self.block_with(&mut lambda.body, &[], Vec::new())?;
+        // The variables around it its body names (no name inside it hides one of them).
+        let mut reaches: Vec<String> = Vec::new();
+        // A function value called by its name (`weigh(v)`) is one of them.
+        crate::waits::walk_block(&lambda.body, &mut |inner| {
+            let name = match &inner.kind {
+                ExprKind::Var(name) | ExprKind::Call { name, callee: Callee::Value | Callee::CValue(_), .. } => name,
+                _ => return,
+            };
+            if !reaches.contains(name) && self.scopes[..base].iter().any(|scope| scope.vars.iter().any(|var| var.name == *name)) {
+                reaches.push(name.clone());
+            }
+        }, &mut |_| {});
+        lambda.reaches = reaches;
+        let reached = !leaves(&lambda.body, false);
+        if reached && *ret != Ty::Void {
+            let diag = Diag::error(span, format!("this lambda does not return a value on every path; it must return `{ret}`"));
+            return Err(match ret {
+                Ty::Result(ok, _) if **ok == Ty::Void => diag.hint("success is written too: end with `return Ok()`"),
+                _ => diag,
+            });
+        }
+        if reached {
+            self.unclosed(base, None)?;
+        }
+        self.pop_scope(reached)
     }
 
     /// `yield value` (choices 2865, 2869-2871): the value goes to a round of the loop as a
@@ -13235,6 +13478,19 @@ impl<'a> Checker<'a> {
     /// `break` (`leaves`) or `continue`, with the name of the loop if one is written.
     fn leave_round(&mut self, label: Option<&Label>, leaves: bool, stmt_span: Span) -> Res<()> {
         let word = if leaves { "break" } else { "continue" };
+        // A lambda's own body is not a loop, and no loop around the call is one of its own
+        // (choice 3017).
+        let lambda_body = self.loop_cx.last().is_some_and(|cx| cx.kind == "lambda" && label.is_none());
+        let outside = label.is_some_and(|label| !self.loop_cx.iter().any(|cx| cx.label.as_ref().is_some_and(|named| named.name == label.name)));
+        if let (Some((at, _)), true) = (self.lambda, lambda_body || (outside && self.loop_cx.iter().any(|cx| cx.kind == "lambda"))) {
+            return Err(Diag::error(stmt_span, format!("a `{word}` in a lambda {} only a loop inside the lambda", if leaves { "leaves" } else { "goes on with" }))
+                .related(at, "the lambda is written here")
+                .note("the lambda runs inside the call it is given to, as many times as that one calls it: a loop around the call is not one of its own")
+                .hint(match leaves {
+                    true => "to stop at the first that fits, give the lambda to `any` or `find`, or go over the items with a `for`; `return` ends one run of the lambda",
+                    false => "`return` ends this run of the lambda, and the call goes on with the next",
+                }));
+        }
         if self.loop_cx.is_empty() {
             return Err(Diag::error(stmt_span, format!("`{word}` can only be written inside a loop")));
         }
@@ -13927,6 +14183,12 @@ impl<'a> Checker<'a> {
             (Ty::Str, Ty::Read(to)) if matches!(expr.kind, ExprKind::Str(_)) && (**to == Ty::Str || **to == Ty::Nullable(Box::new(Ty::Str))) => {
                 wrap(expr, |inner| ExprKind::Borrow { mutable: false, expr: inner });
                 expr.ty = Ty::Read(Box::new(Ty::Str));
+                Ok(())
+            }
+            // A named function goes to a `read Func` as it is (choice 3015).
+            (Ty::Func(..), Ty::Read(to)) if found == **to && matches!(expr.kind, ExprKind::FuncRef(_)) => {
+                wrap(expr, |inner| ExprKind::Borrow { mutable: false, expr: inner });
+                expr.ty = expected.clone();
                 Ok(())
             }
             (_, Ty::Read(to)) if found == **to => lend("read"),
@@ -14983,6 +15245,24 @@ impl<'a> Checker<'a> {
         if self.borrows.touched[mark..].iter().any(|touch| touch.2 != Access::Read) {
             self.lent_to_the_end(expr, mark)?;
         }
+        if let ExprKind::Call { args, .. } | ExprKind::Method { args, .. } = &expr.kind {
+            if args.iter().any(|arg| matches!(&arg.kind, ExprKind::Lambda(lambda) if lambda.id == 0)) {
+                self.lambda_bodies(expr)?;
+            }
+        }
+        if let ExprKind::Call { args, .. } | ExprKind::Method { args, .. } = &expr.kind {
+            // A `read Func` given on as it is: the same lambda, if it is one (choice 3020).
+            let passes = args.iter().any(|arg| {
+                let named = match &arg.kind {
+                    ExprKind::Borrow { mutable: false, expr } => &**expr,
+                    _ => arg,
+                };
+                matches!(named.kind, ExprKind::Var(_)) && matches!(&arg.ty, Ty::Read(inner) if matches!(**inner, Ty::Func(..)))
+            });
+            if let Some(&to) = self.callees.borrow().get(&expr.span.start).filter(|_| passes) {
+                LENT_CALLS.with(|found| found.borrow_mut().push((self.me, to, true, expr.span)));
+            }
+        }
         Ok(ty)
     }
 
@@ -15406,6 +15686,27 @@ impl<'a> Checker<'a> {
         match &mut expr.kind {
             // Put in after a function is checked; nothing is checked twice.
             ExprKind::Open { .. } | ExprKind::Within(_) => unreachable!("the opening of `shared checked` values comes after the check"),
+            // A lambda given where a `read Func` goes takes the type of the `Func`; its body is
+            // checked once the call is (`lambda_bodies`).
+            ExprKind::Lambda(lambda) => {
+                let func = match expected {
+                    Some(Ty::Read(inner)) if matches!(**inner, Ty::Func(..)) => (**inner).clone(),
+                    _ => return Err(self.lambda_misplaced(span, expected)),
+                };
+                let Ty::Func(params, _) = &func else { unreachable!("matched above") };
+                if params.len() != lambda.params.len() {
+                    let count = |n: usize| if n == 1 { "1 parameter".to_string() } else { format!("{n} parameters") };
+                    let names = |n: usize| (0..n).map(|at| ["x", "y", "z", "w"].get(at).map_or_else(|| format!("p{at}"), |name| name.to_string())).collect::<Vec<_>>();
+                    let written = match params.len() {
+                        1 => format!("{} => ...", names(1)[0]),
+                        n => format!("({}) => ...", names(n).join(", ")),
+                    };
+                    return Err(Diag::error(span, format!("this lambda names {}, and the `{func}` it is given as takes {}", count(lambda.params.len()), count(params.len())))
+                        .hint(format!("`{written}`")));
+                }
+                lambda.func = func.clone();
+                Ok(Ty::Read(Box::new(func)))
+            }
             ExprKind::Unsafe(inner) => {
                 self.enter_unsafe(span)?;
                 let result = self.expr(inner, expected);
@@ -16391,6 +16692,12 @@ impl<'a> Checker<'a> {
                 }
                 if matches!(ty, Ty::Void | Ty::Never) {
                     return Err(Diag::error(inner.span, "there is no value here to borrow"));
+                }
+                // One way to write it: a named function goes to a `read Func` as it is, as a
+                // lambda does (choice 3015).
+                if let ExprKind::FuncRef(_) = inner.kind {
+                    let text = &self.src[inner.span.start..inner.span.end];
+                    return Err(Diag::error(span, "a function is given to a `read Func` parameter by its name, without `read`").hint_fix(span, text));
                 }
                 let base = Box::new(ty.strip_borrow().clone());
                 if !*mutable {
@@ -19351,8 +19658,14 @@ impl<'a> Checker<'a> {
         // left out says nothing: its default value is read after them, with the types found.
         let mut waiting: Vec<(usize, Ty)> = Vec::new();
         let mut from_arg: Vec<Option<Span>> = vec![None; generics.len()];
+        let mut lambdas: Vec<usize> = Vec::new();
         for (place, param) in sig.params.iter().enumerate().take(written_args) {
             let arg = &mut args[place];
+            // A lambda says nothing of the types: it is read with them, once they are found.
+            if matches!(arg.kind, ExprKind::Lambda(_)) && open_in(param, generics, &given) {
+                lambdas.push(place);
+                continue;
+            }
             if !open_in(param, generics, &given) {
                 let expected = of(param, &given);
                 self.typed(arg, &expected).map_err(|diag| self.other_types(diag, short, generics, &given, &from_arg, arg.span, param, Span::new(name_span.end, span.end)))?;
@@ -19383,6 +19696,9 @@ impl<'a> Checker<'a> {
         let given: Vec<Option<Ty>> = types.iter().cloned().map(Some).collect();
         for (place, found) in waiting {
             self.coerce(&mut args[place], found, &of(&sig.params[place], &given))?;
+        }
+        for place in lambdas {
+            self.typed(&mut args[place], &of(&sig.params[place], &given))?;
         }
         let params: Vec<Ty> = sig.params.iter().map(|param| of(param, &given)).collect();
         self.defaults_left_out(&mut args[written_args..], &params[written_args..], generics, &types)?;
@@ -19793,6 +20109,7 @@ impl<'a> Checker<'a> {
     /// (choice 2866). The function gives its items to the body of that loop and returns
     /// nothing, so there is no value to keep, to give on or to drop.
     fn iterator_called(&self, name: &str, sig: &FuncSig, span: Span) -> Res<()> {
+        self.callees.borrow_mut().insert(span.start, sig as *const FuncSig as usize);
         if !sig.yields {
             return Ok(());
         }
@@ -19812,6 +20129,11 @@ impl<'a> Checker<'a> {
     /// `await task`, `await f(x)`: waits for the task without holding the thread, and gives
     /// what its function returned. Takes the task.
     fn await_expr(&mut self, inner: &mut Expr, span: Span) -> Res<Ty> {
+        if let (false, Some((at, _))) = (self.is_async, self.lambda) {
+            return Err(Diag::error(span, "a lambda does not wait: `await` is not written in one")
+                .related(at, "the lambda is written here")
+                .note("the lambda runs inside the call it is given to, which calls it as a function that does not wait"));
+        }
         if !self.is_async {
             let text = &self.src[inner.span.start..inner.span.end];
             let diag = Diag::error(span, "`await` is written in an async function");
@@ -19955,8 +20277,14 @@ impl<'a> Checker<'a> {
         // An argument left out says nothing of the types: its default value is read after
         // those written, with the types found.
         let mut waiting: Vec<(usize, Ty)> = Vec::new();
+        let mut lambdas: Vec<usize> = Vec::new();
         for (place, param) in sig.params.iter().enumerate().take(written_args) {
             let arg = &mut args[place];
+            // A lambda says nothing of the types: it is read with them, once they are found.
+            if matches!(arg.kind, ExprKind::Lambda(_)) && open_in(param, generics, &given) {
+                lambdas.push(place);
+                continue;
+            }
             if !open_in(param, generics, &given) {
                 self.typed(arg, &of(param, &given))?;
                 continue;
@@ -20013,6 +20341,9 @@ impl<'a> Checker<'a> {
         };
         for (place, found) in waiting {
             self.coerce(&mut args[place], found, &sig.params[place])?;
+        }
+        for place in lambdas {
+            self.typed(&mut args[place], &sig.params[place])?;
         }
         for (value, param) in args.iter_mut().zip(&sig.params).skip(written_args) {
             self.typed(value, param)?;
@@ -24472,6 +24803,10 @@ fn parts(expr: &Expr) -> Vec<Part<'_>> {
                 list.push(Part::Block(&arm.body));
                 list.extend(arm.value.iter().map(Part::Expr));
             }
+        }
+        ExprKind::Lambda(lambda) => {
+            list.push(Part::Block(&lambda.body));
+            list.extend(lambda.value.iter().map(Part::Expr));
         }
         ExprKind::Field { recv: inner, .. }
         | ExprKind::IsVariant { expr: inner, .. }

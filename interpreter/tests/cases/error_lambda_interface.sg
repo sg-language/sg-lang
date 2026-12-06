@@ -1,0 +1,28 @@
+// A lambda goes to a call that names the function it runs (choice 3031): a call through an
+// interface runs a method it does not know.
+interface ICounts {
+    int count(read this, read Func<read int, bool> keep)
+}
+
+struct Nums : ICounts {
+    List<int> xs
+
+    int count(read this, read Func<read int, bool> keep) {
+        var n = 0
+        for x in read this.xs {
+            if keep(x) {
+                n += 1
+            }
+        }
+        return n
+    }
+}
+
+void show(read ICounts counts) {
+    print(counts.count(x => x > 1))
+}
+
+void main() {
+    var nums = Nums { xs = List<int> { 1, 2 } }
+    show(read nums)
+}

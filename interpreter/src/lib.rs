@@ -21,6 +21,7 @@ pub mod ffi;
 pub mod freestanding;
 pub mod interp;
 pub mod input;
+pub mod lent;
 pub mod lexer;
 pub mod link;
 pub mod net;

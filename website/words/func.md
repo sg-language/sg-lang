@@ -3,7 +3,7 @@ name: Func
 title: Func<A, R>
 kind: library-type
 summary: The type of a function as a value: Func<int, bool> holds the address of a named function that takes an int and returns a bool.
-see: CFunc, f<T>, async, yield, Task, lock, List
+see: x => ..., CFunc, f<T>, async, yield, Task, lock, List
 learn: ../docs/learn/book/04-functions.md#functions-as-values
 ---
 
@@ -15,6 +15,8 @@ learn: ../docs/learn/book/04-functions.md#functions-as-values
 | `Func<void>`, `Func<int, void>` | one that takes nothing, and one that returns nothing |
 | `Func<read string, nint>`, `Func<ref List<int>, void>` | one that is lent its arguments |
 | `Func<int, bool> keep = isEven`, `count(read xs, isEven)` | the name of a function at the top level, as a value |
+| `count(read xs, x => x > limit)`, `fold(read xs, 0, (a, b) => a + b)` | a lambda, written where a `read Func<...>` parameter takes it |
+| `int count(read List<int> xs, read Func<read int, bool> keep)` | a parameter lent a function for the call: a lambda or a named one |
 | `keep(4)`, `rule.check(x)` | a call through the variable or the field that holds it |
 | `List<Func<int, int>>`, `Func<read string, void>?` | kept in a collection, or missing |
 | `Task.run(work, 1000)` | a task that runs the function it holds |
@@ -35,9 +37,25 @@ default values of the function it holds. What it returns is a value, not a borro
 Only a function at the top level is a value. A method, a function of the language (`print`) and `main` are not;
 nor is a generic function, which is many functions, one for each list of types; nor an `async` function, which
 a call starts as a task; nor an iterator function, which is called at the head of a `for`. A function of C is a
-[`CFunc`](cfunc.md), a type of its own. There are no lambdas and no closures: what a function needs comes in
-through its parameters, so a `Func` holds no hidden state. A `Func` is not compared with `==` and not written as
-text.
+[`CFunc`](cfunc.md), a type of its own. A `Func` holds no hidden state, and is not compared with `==` and not
+written as text.
+
+A lambda, `x => x > limit`, is a function written where a call gives it to a `read Func<...>` parameter, and
+nowhere else: not in a variable, a field or a list, not returned, not given to a `Func` the function may keep or
+to a task. Its parameters and their types come from the `Func`; its body is one expression (an assignment or a
+call where the `Func` returns nothing, `o => total += o.amount`) or a block that returns. It reaches the
+variables around it, and `this`, for as long as the call runs: a variable it only reads is lent to the call as
+`read`, one it changes as `ref`, as if it were one more argument, so nothing else changes them meanwhile and the
+lambda moves none of them out. `return` and `try` leave the lambda, `break` and `continue` only a loop of its
+own, and it does not `await`. A named function goes to such a parameter by its name, `count(read xs, isOdd)`; a
+`Func` in a variable is lent, `read f`. The function given one calls it, or gives it on as it is to another
+`read Func` parameter, and does nothing else with it, since it cannot tell a lambda from a named function.
+
+Compiled, a call given a lambda runs a copy of the function it calls, made for that call: the copy calls the
+lambda's body by its name, and the body reaches the variables around it by their addresses, kept on the stack.
+There is no heap and no call through a pointer, and the C compiler puts the body in its place, so the loop runs
+as the one written by hand. A call through an interface or through a `Func` is not given a lambda, since the
+function it runs is found only when the program runs.
 
 The checker follows the calls through a `Func` as it follows calls by name: in a `lock` block, a call through
 one is refused when it could be a function that waits. `Task.run` takes a `Func` where it takes the name of a
@@ -90,6 +108,50 @@ false
 
 `countWhere` is written once and given the test: `isEven` keeps 4, 120 and 256, `isLarge` 120 and 256. A
 variable of the type holds one function and then another.
+
+### A lambda given to a function
+
+```sg
+int countWhere(read List<int> items, read Func<read int, bool> keep) {
+    int count = 0
+    for item in read items {
+        if keep(item) {
+            count += 1
+        }
+    }
+    return count
+}
+
+void each(read List<int> items, read Func<read int, void> does) {
+    for item in read items {
+        does(item)
+    }
+}
+
+void main() {
+    var numbers = List<int> { 4, 7, 120, 99, 256, 3 }
+    var limit = 100
+    print(countWhere(read numbers, x => x > limit))
+    int total = 0
+    each(read numbers, x => total += x)
+    print(total)
+    print(countWhere(read numbers, x => {
+        if x % 2 == 0 {
+            return x < limit
+        }
+        return false
+    }))
+}
+```
+
+```text
+2
+489
+1
+```
+
+The first lambda reads `limit`, the second adds to `total`: both are lent to the call while it runs. The third
+is a block, which returns on every path.
 
 ### A table of operations
 
@@ -273,7 +335,7 @@ hello
 
 ## What the compiler refuses
 
-### A lambda
+### A lambda given to a `Func` the function may keep
 
 ```sg error
 int apply(Func<int, int> f, int value) {
@@ -286,11 +348,38 @@ void main() {
 ```
 
 ```text
-error: there are no lambdas in the language
+error: a lambda is given to a `read Func<int, int>` parameter, and this one takes a `Func<int, int>` it may keep
+  a lambda is lent to the call it is given to and lives as long as the call: it is not kept, returned or given to a task
   --> example.sg:6:17
  6 |     print(apply(x => x * 2, 5))
-   |                 ^^^^
-  hint: write a function and pass its name: `apply(double, 5)`
+   |                 ^^^^^^^^^^
+  hint: write the parameter `read Func<int, int>`, or give the name of a function
+```
+
+### A lent function kept
+
+```sg error
+Func<int, bool> keepIt(read Func<int, bool> keep) {
+    return keep
+}
+
+bool isBig(int x) {
+    return x > 1
+}
+
+void main() {
+    var f = keepIt(isBig)
+    print(f(2))
+}
+```
+
+```text
+error: `keep` is a `read Func<int, bool>`, which is called or lent on to a call, and not used otherwise
+  a `read Func` parameter may be given a lambda, which lives only as long as the call it is given to: it is not kept, returned or given anywhere it could outlive the call, for a named function too, since the function cannot tell which it was given
+  --> example.sg:2:12
+ 2 |     return keep
+   |            ^^^^
+  hint: call it, `keep(...)`, or give it on to a `read Func` parameter of a function of the program: `f(keep)`; a function that keeps a function takes a `Func<...>` and is given a named one
 ```
 
 ### Types that differ
