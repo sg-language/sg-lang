@@ -1,7 +1,8 @@
 error: a `HashMap` keeps values, and a `read int?` is a borrow
   a list keeps borrows themselves: `List<read int?>`
-  nor is a copy: `int?` cannot be the key of a `HashMap`: it is not `IEquatable` and `IHashable`
-  integers, `bool`, `char`, `string` and the types written with `: IEquatable, IHashable` are
+  nor is a copy: `int?` cannot be the key of a `HashMap`: `null` would be one, and it says that a value is missing
+  a table keyed by a `T?` would keep every missing value under one entry, without a word; a part of a key may be missing: a struct or a tuple with a `T?` field is a key
   --> error_map_key_of_maybe_borrows.sg:4:26
  4 |     var counts = HashMap<read int?, int>()
    |                          ^^^^^^^^^
+  hint: use `int`, and say what a missing value means before it goes in: test it with `is not null`, or give it a value with `??`

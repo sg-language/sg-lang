@@ -1,0 +1,6 @@
+error: `int?` cannot be an item of a `HashSet`: `null` would be one, and it says that a value is missing
+  a table keyed by a `T?` would keep every missing value under one entry, without a word; a part of a key may be missing: a struct or a tuple with a `T?` field is a key
+  --> error_set_of_maybe_numbers.sg:5:24
+ 5 |     var seen = HashSet<int?>()
+   |                        ^^^^
+  hint: use `int`, and say what a missing value means before it goes in: test it with `is not null`, or give it a value with `??`

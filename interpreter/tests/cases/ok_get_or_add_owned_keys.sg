@@ -1,0 +1,107 @@
+// `getOrAdd` with a key that owns text or a list (choice 2990): the map keeps a copy of the
+// key when it is missing, as it keeps a copy of a `string` key, and only then. The key the
+// call was lent is changed and dropped afterwards; the copy in the map stays as it was.
+struct Name : IEquatable, IHashable, IFormattable {
+    string text
+    string? nick
+}
+
+struct Path : IEquatable, IHashable, IFormattable {
+    List<string> parts
+    Name owner
+}
+
+// A key with a `clone` of its own: called only when the key goes in.
+struct Tag : IEquatable, IHashable, IClonable {
+    string text
+
+    Tag clone(read this) {
+        print($"clone {this.text}")
+        return Tag { text = this.text.clone() }
+    }
+}
+
+union Token : IEquatable, IHashable, IFormattable {
+    Word(string text)
+    Number(int value)
+    End
+}
+
+void main() {
+    // A struct with text and a text that may be missing.
+    var counts = HashMap<Name, int>()
+    for i in 0..3000 {
+        var name = Name { text = $"user{i % 700}".toString(), nick = i % 2 == 0 ? "even" : null }
+        var slot = counts.getOrAdd(read name, 0)
+        slot += 1
+        // The map holds its own copy: changing the key lent to it changes nothing there.
+        name.text = "changed"
+    }
+    print(counts.length())
+    print(counts[read Name { text = "user0", nick = "even" }])
+    print(counts[read Name { text = "user1", nick = null }])
+    print(counts.contains(read Name { text = "changed", nick = null }))
+
+    // A struct with a list and a struct inside.
+    var seen = HashMap<Path, int>()
+    var path = Path { parts = List<string> { "usr", "lib" }, owner = Name { text = "root", nick = null } }
+    var slot = seen.getOrAdd(read path, 0)
+    slot += 5
+    path.parts.add("sg")
+    path.owner.text = "nobody"
+    print(seen[read Path { parts = List<string> { "usr", "lib" }, owner = Name { text = "root", nick = null } }])
+    print(seen.contains(read path))
+    for item in read seen {
+        print($"{item.key} {item.value}")
+    }
+
+    // A union whose variant holds text.
+    var tokens = HashMap<Token, int>()
+    var words = List<string> { "let", "x", "let", "y", "let" }
+    for word in words {
+        var t = tokens.getOrAdd(read Token.Word(word), 0)
+        t += 1
+    }
+    var n = tokens.getOrAdd(read Token.Number(7), 0)
+    n += 2
+    var end = tokens.getOrAdd(read Token.End, 10)
+    end += 1
+    print(tokens.length())
+    print(tokens[read Token.Word("let")])
+    print(tokens[read Token.Number(7)])
+    print(tokens[read Token.End])
+
+    // A tuple of text and a number.
+    var pairs = HashMap<(string, int), long>()
+    for i in 0..1000 {
+        var key = ($"k{i % 10}".toString(), i % 3)
+        var p = pairs.getOrAdd(read key, 0)
+        p += (long)i
+    }
+    print(pairs.length())
+    print(pairs[read ("k0", 0)])
+
+    // A part of a key may be missing (choice 2992): `null` is one value of the part.
+    var rooms = HashMap<(int?, string), int>()
+    var floors = List<int?> { 1, null, 1, null, 2 }
+    for floor in floors {
+        var room = (floor, "hall")
+        var r = rooms.getOrAdd(read room, 0)
+        r += 1
+    }
+    print(rooms.length())
+    (int?, string) nowhere = (null, "hall")
+    print(rooms[read nowhere])
+    (int?, string) first = (1, "hall")
+    print(rooms[read first])
+
+    var tags = HashMap<Tag, int>()
+    var letters = List<string> { "a", "b", "a", "a" }
+    for letter in letters {
+        var tag = Tag { text = letter }
+        var c = tags.getOrAdd(read tag, 0)
+        c += 1
+    }
+    print(tags[read Tag { text = "a" }])
+    print(tags[read Tag { text = "b" }])
+}

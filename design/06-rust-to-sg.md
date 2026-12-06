@@ -192,6 +192,9 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 | `*m.entry(k).or_insert(0) += 1` | `var count = map.getOrAdd(k, 0)`, then `count += 1` | built | `getOrAdd` gives a `ref V` |
 | `m.contains_key(&k)`, `m.remove(&k)` | `map.contains(k)`, `map.remove(k)` | built | |
 | `HashMap<Vec<u8>, V>`, `m.get(&buf[a..b])` | `HashMap<List<byte>, V>`, `map.get(buf[a..b])` | built | A `List<T>` is a key when `T` is (1853), looked up by a `read T[]` as `Vec<u8>` is by `&[u8]`; `getOrAdd` copies the slice into a list of its own only when the key is new, which `entry` cannot (it takes the owned key first) |
+| `*m.entry(name.clone()).or_insert(0) += 1` with a key that owns a `String` or a `Vec` | `var slot = m.getOrAdd(read name, 0)`, then `slot += 1` | built | The key is lent, and copied as `clone` copies it, a type's own `clone` too, only when it is new; compiled and interpreted alike (2990) |
+| `HashMap<Option<K>, V>`, `HashSet<Option<T>>` | `HashMap<K, V>`, with what a missing value means said before it goes in (`is not null`, `??`) | not in SG | `null` is no key: every missing value would be kept under it without a word (2992). A part of a key may be missing: `HashMap<(int?, string), V>`, a struct with a `T?` field |
+| `HashMap<Box<K>, V>` | `HashMap<K, V>` | not in SG | A table keeps its keys in a block of its own; a `T*` would only add an allocation to each, and the hint drops it (2993) |
 | `HashSet<T>`, `s.insert(x)` | `HashSet<T>`, `set.add(x)` | built | `add` gives `true` if the item was not there |
 | `for x in v` / `&v` / `&mut v` | `for x in xs` / `read xs` / `ref xs` | built | |
 | `for x in f()? { }` | `for x in try f() { }` | built | |

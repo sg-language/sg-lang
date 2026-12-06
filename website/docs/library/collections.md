@@ -403,7 +403,11 @@ says so.
 A key is an integer, a `bool`, a `string`, a `List` of keys, or a type of your own written `: IEquatable,
 IHashable`. A method that only looks a key up takes text as `read string`, so a literal or a part of a text goes
 in as it is, and a list as a `read T[]` of what it holds, so a part of a buffer finds its key without being
-copied into a list; `getOrAdd` keeps a list of its own when the key is new.
+copied into a list. `getOrAdd` keeps a copy of its own when the key is new: a list made of the items of a window,
+and a key that owns text or a list copied as `clone` copies it. A `T?` is no key: `null` would be one, and every
+missing value would land under it without a word, so a program says what a missing value means before it goes in;
+a field of a struct or an item of a tuple may be a `T?`. Nor is a `T*`: the map keeps its keys in a block of its
+own.
 
 | Signature | What it does |
 |---|---|
