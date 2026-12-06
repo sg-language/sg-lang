@@ -1176,8 +1176,8 @@ fn a_stack_that_overflows_is_told() {
 }
 
 /// Where the system gives no thread a stack of 1 GB, compiled code runs `main` on the stack it
-/// has; `ok_json_small_stack` of the package `json` on 1 MB of it reads and writes the deep part of
-/// its texts with the list of `Json.parse` and `toJson` (choices 1832, 2279), and prints what it
+/// has; `ok_json_small_stack` of the module `std.json` on 1 MB of it reads and writes the deep part
+/// of its texts with the list of `Json.parse` and `toJson` (choices 1832, 2970), and prints what it
 /// prints on 1 GB. That the stack is that small is seen from a recursion a million calls deep,
 /// which fits 1 GB.
 #[cfg(target_os = "linux")]

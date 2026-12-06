@@ -18,7 +18,7 @@ The types are seen from every file of a program, with no `require` line and no `
   `.out` files again.
 - `interpreter/tests/std/json/json-suite`: the 318 parsing cases of JSONTestSuite (`a_json_suite` in `interpreter/tests/cli.rs`).
 
-Arrays and objects deeper than 256 levels are read and written with a list of its own, not by a recursion (choices 1820, 2279), so a text as deep as `maxDepth` allows needs no deep stack; `ok_json_small_stack` is run compiled on a stack of 1 MB on Linux by `cli.rs`.
+Arrays and objects are read and written by a recursion that goes on with a list of its own where the stack runs low (`System.stackLow()`, looked at every 16 levels; choices 1820, 1832, 2970), so a text as deep as `maxDepth` allows needs no deep stack; `ok_json_small_stack` is run compiled on a stack of 1 MB on Linux by `cli.rs`.
 
 ## How it was decided and built
 

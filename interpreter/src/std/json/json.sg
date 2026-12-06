@@ -12,11 +12,6 @@ const char[16] JsonHexDigits = { '0', '1', '2', '3', '4', '5', '6', '7', '8', '9
 // `JsonOptions.maxDepth` says another depth.
 const int JsonDepthLimit = 128
 
-// Arrays and objects nested deeper than this are read and written with a list of their own, not
-// by a recursion, so that a text as deep as `maxDepth` allows does not run out of stack (choice
-// 2279). Past the default `maxDepth`: a text within it is read by the recursion alone.
-const int JsonRecursionDepth = 256
-
 // An object finds a name by looking at each while it has this many members or fewer, and through
 // a table past them.
 const nint JsonIndexAfter = 16
@@ -443,7 +438,7 @@ public struct JsonError : IEquatable, IFormattable {
 
 // How JSON is written and read, when not on one line and to 128 levels:
 // `v.toJson(JsonOptions { indent = 2 })`, `Json.parse(text, JsonOptions { maxDepth = 512 })`.
-// Past 256 levels arrays and objects are kept on lists, not on the stack.
+// Where the stack runs low arrays and objects are kept on lists, not on the stack.
 public struct JsonOptions : ICopyable {
     // How deep arrays and objects may be nested: as many are written and read, one more is a panic
     // in writing and a `TooDeep` in reading. At least 1.
@@ -566,9 +561,9 @@ struct JsonOpen {
 }
 
 // The value at `position`, inside `depth` arrays and objects. What is in an array or an object is
-// read by calling this again, the fastest way to read it; past `JsonRecursionDepth` levels the rest
-// of the value is read by `jsonValueDeep` with a list of its own, so that a text however deep is
-// read up to `limit` (choices 1820, 2279).
+// read by calling this again, the fastest way to read it; where the stack runs low, which is looked
+// at every 16 levels, the rest of the value is read by `jsonValueDeep` with a list of its own, so
+// that a text however deep is read up to `limit` (choices 1820, 1832, 2970).
 Result<JsonValue, JsonFault> jsonValue(read string text, read byte[] bytes, ref nint position, int depth, int limit) {
     jsonSkipSpaces(bytes, ref position)
     if position >= bytes.length() {
@@ -581,7 +576,7 @@ Result<JsonValue, JsonFault> jsonValue(read string text, read byte[] bytes, ref 
     if depth >= limit {
         return Error(jsonFault(position, JsonErrorKind.TooDeep(limit)))
     }
-    if depth >= JsonRecursionDepth {
+    if (depth & 15) == 15 && System.stackLow() {
         return jsonValueDeep(text, bytes, ref position, depth, limit)
     }
     if c == '{' {
@@ -658,8 +653,8 @@ Result<JsonValue, JsonFault> jsonObject(read string text, read byte[] bytes, ref
     }
 }
 
-// The array or the object whose `[` or `{` is at `position`, inside `depth` others, read past
-// `JsonRecursionDepth`, up to `limit` arrays and objects open with it and those around it. The arrays and objects open are kept on a list,
+// The array or the object whose `[` or `{` is at `position`, inside `depth` others, read where the
+// stack runs low, up to `limit` arrays and objects open with it and those around it. The arrays and objects open are kept on a list,
 // not in a recursion, so that a text however deep is read (choice 1820). The items of one are read
 // in a loop of its own, as a recursion reads them, until an array or an object that is not empty
 // starts in it; that one goes on the list, with the name of its member if it is one, and is given
@@ -1193,9 +1188,9 @@ void jsonCheckDepth(int level, int limit) {
 }
 
 // `spaces` is -1 for one line with no spaces. What is in an array or an object is written by calling
-// this again, the fastest way to write it; past `JsonRecursionDepth` levels the rest of the value
-// is written by `writeJsonDeep` with lists of its own, so that a value however deep is written up
-// to `limit` (choices 1820, 2279). An array or an object at `level`
+// this again, the fastest way to write it; where the stack runs low, which is looked at every 16
+// levels, the rest of the value is written by `writeJsonDeep` with lists of its own, so that a value
+// however deep is written up to `limit` (choices 1820, 1832, 2970). An array or an object at `level`
 // `limit` would be nested one deeper than `limit`, which a reader with the same limit refuses.
 void writeJsonValue(ref string target, read JsonValue value, int spaces, int level, int limit) {
     match value {
@@ -1211,7 +1206,7 @@ void writeJsonValue(ref string target, read JsonValue value, int spaces, int lev
         Number(d) => writeJsonNumber(ref target, d)
         String(s) => writeJsonString(ref target, s)
         Array(items) => {
-            if level >= JsonRecursionDepth {
+            if (level & 15) == 15 && System.stackLow() {
                 writeJsonDeep(ref target, value, spaces, level, limit)
                 return
             }
@@ -1230,7 +1225,7 @@ void writeJsonValue(ref string target, read JsonValue value, int spaces, int lev
             target.write(']')
         }
         Object(members) => {
-            if level >= JsonRecursionDepth {
+            if (level & 15) == 15 && System.stackLow() {
                 writeJsonDeep(ref target, value, spaces, level, limit)
                 return
             }
@@ -1259,7 +1254,7 @@ void writeJsonValue(ref string target, read JsonValue value, int spaces, int lev
     }
 }
 
-// The array or the object `value` at `level`, written past `JsonRecursionDepth`. The arrays and
+// The array or the object `value` at `level`, written where the stack runs low. The arrays and
 // objects open are kept on lists, not in a recursion (choice 1820). The items of one are written in
 // a loop of its own, until an array or an object starts in it.
 void writeJsonDeep(ref string target, read JsonValue value, int spaces, int base, int limit) {

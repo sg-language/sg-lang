@@ -3209,10 +3209,8 @@ impl Terminal {
 
 /// The modules of the library (choice 2964): the table of the compiler (`LIBRARY`), which holds
 /// their files and says which module a type is in (for the hint of 2966), names each folder of
-/// `src/std/`, every file of SG in it, and exactly the public types of those files; each has
-/// its tests in `tests/std/`; and none writes `unsafe`, as no package a program takes without
-/// allowing it does, but `netoptions`, which calls the system's functions of sockets on a
-/// socket's handle (choice 2323).
+/// `src/std/`, every file of SG in it, and exactly the public types of those files; and each has
+/// its tests in `tests/std/`. A module writes `unsafe` as the files of `std` do (choice 2970).
 #[test]
 fn the_library_is_as_the_compiler_says() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("std");
@@ -3235,8 +3233,6 @@ fn the_library_is_as_the_compiler_says() {
             }
             files.push(format!("{name}/{}", path.file_name().unwrap().to_string_lossy()));
             let text = std::fs::read_to_string(&path).unwrap();
-            let writes_unsafe = text.split(|c: char| !c.is_alphanumeric()).any(|word| word == "unsafe");
-            assert_eq!(writes_unsafe, name == "netoptions", "{} writes `unsafe`: {writes_unsafe}", path.display());
             for line in text.lines() {
                 let Some(rest) = line.strip_prefix("public struct ").or_else(|| line.strip_prefix("public enum ")).or_else(|| line.strip_prefix("public union ")).or_else(|| line.strip_prefix("public interface ")) else {
                     // What a module gives is its types, seen with no line (choice 2965): a function

@@ -445,6 +445,15 @@ static void sg_start(int* argc, char*** argv) {
 #else
 #define sg_start(argc, argv) ((void)0)
 #endif
+/* `System.stackLow()` (choice 1833): whether no more than an eighth of this thread's stack is left,
+   where `std.json` goes on with a list of its own what it walked by calling itself (2970). */
+static inline bool sg_stack_short(void) {
+#if SG_FREESTANDING
+    return false;
+#else
+    return (uintptr_t)__builtin_frame_address(0) < sg_stack_mark;
+#endif
+}
 #if !SG_FREESTANDING
 /* The program's `main` runs on a thread whose stack is 1 GB less 1 MB (choices 1821, 2401), as the
    interpreter runs it: the system takes a page of it when it is first touched, so a stack that is

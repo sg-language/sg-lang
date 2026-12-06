@@ -11012,8 +11012,13 @@ impl<'a> Emitter<'a> {
     /// once, and its name; `await System.statusAsync(...)` hands the same one to a thread of
     /// input and output (1871).
     fn system_glue(&mut self, call: SystemCall, result: &Ty, span: Span) -> Res<&'static str> {
-        self.made.insert("files".to_string());
-        self.io_error(span)?;
+        // The sums of the processor's instructions touch no file and can fail with no error of the
+        // system: a program built without an operating system has them too (choice 2971).
+        let hardware = matches!(call, SystemCall::Crc32Hardware | SystemCall::Sha256Hardware);
+        if !hardware {
+            self.made.insert("files".to_string());
+            self.io_error(span)?;
+        }
         let gives = self.ctype(result, span)?;
         // The error names the paths the call was given (choices 2443 to 2446).
         let named = |cause: &str| match call.error_paths() {
@@ -11449,6 +11454,7 @@ impl<'a> Emitter<'a> {
                     ),
                 }
             }
+            SystemCall::StackLow => ("sg_system_stack_low", Vec::new(), "return sg_stack_short();".to_string()),
             SystemCall::ColourTerminal => {
                 self.made.insert("io".to_string());
                 ("sg_system_colour", Vec::new(), "return sg_sys_colour();".to_string())
@@ -11473,6 +11479,14 @@ impl<'a> Emitter<'a> {
                  uint8_t* t = malloc((size_t)a0.len + 1); if (!t) abort(); memcpy(t, a0.ptr, (size_t)a0.len); t[a0.len] = 0; \
                  return (sg_string){ t, a0.len, a0.len + 1 };"
                     .to_string(),
+            ),
+            // A program built without an operating system has no system to ask which instructions
+            // the processor has (on ARM): `std` works the sums out itself there (choice 2971).
+            SystemCall::Crc32Hardware if self.written_stmts.is_some() => ("sg_system_crc32_hardware", vec![Ty::Int(IntTy::Uint), read_bytes()], "(void)a0; (void)a1; return -1;".to_string()),
+            SystemCall::Sha256Hardware if self.written_stmts.is_some() => (
+                "sg_system_sha256_hardware",
+                vec![Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int(IntTy::Uint))))), read_bytes()],
+                "(void)a0; (void)a1; return false;".to_string(),
             ),
             SystemCall::Crc32Hardware => {
                 self.made.insert("hardware hash".to_string());

@@ -1,6 +1,7 @@
 // The types that came with the compiler as packages are of the language as `Writer` is (choices 2964,
 // 2969): a program without an operating system uses those that need none, and what the rest of each
 // does (`print` in the help of `CommandLine`, the files of a zip archive) is left out of the C.
+// `Crc32` and `Sha256` work their sums out without the processor's instructions there (choice 2971).
 // The machine of the test gives `board_write` and the memory.
 extern {
     void board_write(raw byte text, nuint length)
@@ -56,4 +57,11 @@ export void start() {
         Ok(_) => write(read "a word too many\n")
         Error(e) => write(read $"{e}\n".toString())
     }
+    // The sums the processor's instructions work out are no call of the system (choice 2971).
+    var crc = Crc32.of("123456789".asBytes()).toBigEndian()
+    write(read Hex.encode(crc[0..4]))
+    write(read "\n")
+    var digest = Sha256.of("abc".asBytes())
+    write(read Hex.encode(digest[0..32]))
+    write(read "\n")
 }

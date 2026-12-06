@@ -21211,6 +21211,7 @@ impl<'a> Checker<'a> {
             "unmap" => (SystemCall::Unmap, vec![Ty::Raw(Box::new(Ty::Int(IntTy::Byte))), Ty::Int(IntTy::Long)], Ty::Void),
             "variable" => (SystemCall::Variable, vec![text(), Ty::Ref(Box::new(Ty::List(Box::new(Ty::Int(IntTy::Byte)))))], Ty::Bool),
             "colourTerminal" => (SystemCall::ColourTerminal, Vec::new(), Ty::Bool),
+            "stackLow" => (SystemCall::StackLow, Vec::new(), Ty::Bool),
             "charCategory" => (SystemCall::CharCategory, vec![Ty::Char], Ty::Int(IntTy::Int)),
             "nameBytes" => (SystemCall::NameBytes, vec![text(), Ty::Ref(Box::new(Ty::List(Box::new(Ty::Int(IntTy::Byte)))))], Ty::Void),
             "nameText" => (SystemCall::NameText, vec![bytes()], Ty::Str),
@@ -21951,9 +21952,9 @@ impl<'a> Checker<'a> {
                     *callee = Callee::Memory(if name == "fromCode" { MemoryCall::IoErrorOf } else { MemoryCall::IoErrorOfErrno });
                     return Ok(Ty::Enum(IO_ERROR.to_string()));
                 }
-                // A type of the program's root files is never what the language's own files mean
-                // by a name they write (choice 2604).
-                let reached = self.names.module(span) != STD_MODULE || self.names.spans.get(owner.as_str()).is_none_or(|at| self.names.module(*at) == STD_MODULE);
+                // A type of the program's root files is never what the files of `std` and of the
+                // modules inside it (`std.json`) mean by a name they write (choices 2604, 2970).
+                let reached = !crate::source::names_std(self.names.module(span)) || self.names.spans.get(owner.as_str()).is_none_or(|at| crate::source::names_std(self.names.module(*at)));
                 if !language && reached && (self.structs.contains_key(owner.as_str()) || self.enums.contains_key(owner.as_str())) {
                     return self.static_call(owner, name, name_span, args, callee, span, awaited);
                 }
@@ -21988,8 +21989,9 @@ impl<'a> Checker<'a> {
                     *callee = Callee::Os(os);
                     return Ok(Ty::Bool);
                 }
-                // The two readings of the clock, which only the language's own module makes.
-                if owner == "Clock" && self.names.module(span) == STD_MODULE && matches!(name, "monotonic" | "wall" | "wallSeconds") {
+                // The two readings of the clock, which only `std` and the modules inside it make
+                // (choice 2970).
+                if owner == "Clock" && crate::source::names_std(self.names.module(span)) && matches!(name, "monotonic" | "wall" | "wallSeconds") {
                     self.args(name, args, &[], span)?;
                     *callee = Callee::Clock(match name {
                         "wall" => ClockCall::Wall,
@@ -21999,18 +22001,18 @@ impl<'a> Checker<'a> {
                     return Ok(Ty::Int(IntTy::Long));
                 }
                 // The offset of the time zone of the system at a moment, in seconds.
-                if owner == "Clock" && self.names.module(span) == STD_MODULE && name == "offsetAt" {
+                if owner == "Clock" && crate::source::names_std(self.names.module(span)) && name == "offsetAt" {
                     self.args(name, args, &[Ty::Int(IntTy::Long)], span)?;
                     *callee = Callee::Clock(ClockCall::OffsetAt);
                     return Ok(Ty::Int(IntTy::Int));
                 }
-                // The calls of the file system and of the environment that only the language's own
-                // module makes; `Directory`, `FileInfo` and `Environment` are built on them.
-                if owner == "System" && self.names.module(span) == STD_MODULE {
+                // The calls of the file system and of the environment that only `std` and the modules
+                // inside it make (choice 2970); `Directory`, `FileInfo` and `Environment` are built on them.
+                if owner == "System" && crate::source::names_std(self.names.module(span)) {
                     return self.system_call(name, args, callee, span, awaited);
                 }
-                // The random bytes of the system, which only the language's own module reads.
-                if owner == "Entropy" && self.names.module(span) == STD_MODULE && name == "fill" {
+                // The random bytes of the system, which only `std` and the modules inside it read.
+                if owner == "Entropy" && crate::source::names_std(self.names.module(span)) && name == "fill" {
                     self.args(name, args, &[Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int(IntTy::Byte)))))], span)?;
                     *callee = Callee::Entropy;
                     return Ok(Ty::Void);

@@ -1,6 +1,7 @@
 // `Json.parse` and `toJson` call themselves for what is inside an array or an object, and go on with
-// a list of their own past 256 levels (choices 1832, 2279), so that a deep text needs no deep stack:
-// `cli.rs` runs this compiled on a stack of 1 MB, and the output is the same bytes. Arrays and
+// a list of their own where the stack runs low (choices 1832, 1833, 2970), so that a deep text needs no
+// deep stack: `interp.rs` runs this on a small stack and `cli.rs` compiled on one of 1 MB, and the
+// output is the same bytes. Arrays and
 // objects 1,000 deep, whole and broken far down: one level too deep, cut, followed by more text, a
 // wrong byte, a wrong closer, a name given twice with a number and with an object; and arrays
 // alone written with an indent, each line as far in as it is deep.
