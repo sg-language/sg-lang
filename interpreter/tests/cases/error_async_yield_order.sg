@@ -1,0 +1,7 @@
+// `async` is written in front of `yield`, as in `async int count()` (choice 3044).
+yield async int ticks() {
+    yield 1
+}
+
+void main() {
+}

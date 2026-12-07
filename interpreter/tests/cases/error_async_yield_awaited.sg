@@ -1,0 +1,11 @@
+// An iterator function that waits is gone over, not awaited as a call (choice 3044).
+async yield int lines(int n) {
+    for i in 0..n {
+        await Task.delay(1)
+        yield i
+    }
+}
+
+async void main() {
+    await lines(3)
+}

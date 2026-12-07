@@ -1,0 +1,10 @@
+error: the async function `lines` awaits itself around: `lines` awaits `count` awaits `lines`
+  an awaited call runs inside the task of its caller, so a task that holds itself would have no end
+  --> error_async_yield_awaits_around.sg:5:21
+ 5 |         yield await count(i)
+   |                     ^^^^^
+  `count` awaits `lines` here:
+  --> error_async_yield_awaits_around.sg:11:24
+ 11 |         await for x in lines(1) {
+    |                        ^^^^^
+  hint: keep the call's task in a variable, which gives it a task of its own: `var task = f(x)`, then `await task`

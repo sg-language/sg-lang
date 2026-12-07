@@ -316,6 +316,66 @@
 >    }
 >}
 >
+>async string named(int i) {
+#^^^^^ storage.type.sg
+#      ^^^^^^ storage.type.primitive.sg
+#             ^^^^^ entity.name.function.sg
+#                   ^^^ storage.type.primitive.sg
+>    await Task.delay(1)
+#    ^^^^^ keyword.control.sg
+#          ^^^^ entity.name.type.sg
+#               ^^^^^ entity.name.function.sg
+#                     ^ constant.numeric.integer.sg
+>    return describe(i)
+#    ^^^^^^ keyword.control.sg
+#           ^^^^^^^^ entity.name.function.sg
+>}
+>
+>async yield string lines(int n) {
+#^^^^^ storage.type.sg
+#      ^^^^^ keyword.control.sg
+#            ^^^^^^ storage.type.primitive.sg
+#                   ^^^^^ entity.name.function.sg
+#                         ^^^ storage.type.primitive.sg
+>    for i in 0..n {
+#    ^^^ keyword.control.sg
+#          ^^ keyword.control.sg
+#             ^ constant.numeric.integer.sg
+#              ^^ keyword.operator.range.sg
+>        yield await named(i)
+#        ^^^^^ keyword.control.sg
+#              ^^^^^ keyword.control.sg
+#                    ^^^^^ entity.name.function.sg
+>    }
+>}
+>
+>async void printLines() {
+#^^^^^ storage.type.sg
+#      ^^^^ storage.type.primitive.sg
+#           ^^^^^^^^^^ entity.name.function.sg
+>    rows: await for line in lines(2) {
+#          ^^^^^ keyword.control.sg
+#                ^^^ keyword.control.sg
+#                         ^^ keyword.control.sg
+#                            ^^^^^ entity.name.function.sg
+#                                  ^ constant.numeric.integer.sg
+>        for c in line.chars() {
+#        ^^^ keyword.control.sg
+#              ^^ keyword.control.sg
+#                      ^^^^^ entity.name.function.sg
+>            if c == ' ' {
+#            ^^ keyword.control.sg
+#                 ^^ keyword.operator.comparison.sg
+#                    ^^^ string.quoted.single.sg
+>                continue rows
+#                ^^^^^^^^ keyword.control.sg
+>            }
+>        }
+>        print(line)
+#        ^^^^^ entity.name.function.sg
+>    }
+>}
+>
 >test "twice doubles a number" {
 #^^^^ storage.type.sg
 #     ^ string.quoted.double.sg

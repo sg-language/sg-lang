@@ -1,0 +1,16 @@
+// An iterator function that waits does not go over itself: its copy, an async machine, would
+// hold its own frame (choice 3044).
+async yield int down(int n) {
+    if n > 0 {
+        yield n
+        await for x in down(n - 1) {
+            yield x
+        }
+    }
+}
+
+async void main() {
+    await for x in down(3) {
+        print(x)
+    }
+}

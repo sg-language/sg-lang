@@ -1,0 +1,56 @@
+// A panic in an iterator function that waits and in a body that waits, in a task of a
+// `TaskGroup` (choices 3043, 3044): the frames of the body, of the copy of the iterator function
+// and of the task unwind, each dropping what it holds once. The leak check of the compiled
+// program holds it.
+
+async yield string rounds(int n, int stop) {
+    var held = List<string> { "held by rounds" }
+    for i in 0..n {
+        var mine = $"round {i}".toString()
+        await Task.delay(1)
+        if i == stop {
+            panic($"rounds stops at {mine}")
+        }
+        yield mine
+    }
+    print(held)
+}
+
+yield int upTo(int n) {
+    var held = List<string> { "held by upTo" }
+    for i in 0..n {
+        yield i
+    }
+    print(held)
+}
+
+async void work(int stopIn, int stopBody) {
+    var outer = List<string> { "outer" }
+    await for name in rounds(4, stopIn) {
+        var copy = name.clone()
+        await Task.delay(1)
+        outer.add(copy)
+    }
+    for i in upTo(4) {
+        var mine = $"body {i}".toString()
+        await Task.delay(1)
+        if i == stopBody {
+            panic($"the body stops at {mine}")
+        }
+        outer.add(mine)
+    }
+    print(outer)
+}
+
+async void main() {
+    var group = TaskGroup()
+    group.add(work(2, 100))
+    await group.whenAll()
+    var second = TaskGroup()
+    second.add(work(100, 1))
+    await second.whenAll()
+    var third = TaskGroup()
+    third.add(work(100, 100))
+    await third.whenAll()
+    print("after the groups")
+}

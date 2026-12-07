@@ -35,6 +35,10 @@ SYNOPSIS
             takes a function lent to the call that may wait: a lambda that
             awaits, or an async function by its name
 
+     async yield string lines(int count) { ... }
+            an iterator function that waits between its items, gone over with
+            await for
+
 DESCRIPTION
      async in front of a function makes each call of it a light task. A call
      gives a Task<T>, where T is the type written after async. The task starts
@@ -59,6 +63,10 @@ DESCRIPTION
      variable or given to Task.run. It goes by its name to a read async Func
      parameter of another async function, which awaits it where it calls it,
      as it goes to a lambda that awaits (x => ...).
+
+     async yield T name(...) is an iterator function that may await between
+     its items. Its call starts no task: it is called at the head of await for
+     x in name(...), which waits while it does.
 
      An interface of the program declares async methods too. A call through
      the interface is awaited where it is written, and an async method may
@@ -372,6 +380,6 @@ WHAT THE COMPILER REFUSES
            hint: `async int count(string path) { ... }`
 
 SEE ALSO
-     sg help await, sg help shared
+     sg help await, sg help shared, sg help yield
 
      https://sg-lang.org/reference/async.html

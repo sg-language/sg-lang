@@ -1,0 +1,5 @@
+error: `await for` goes over an iterator function that waits, and `read xs` is a `read List<int>`
+  --> error_await_for_list.sg:4:20
+ 4 |     await for x in read xs {
+   |                    ^^^^^^^
+  hint: `for x in read xs { ... }`

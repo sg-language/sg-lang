@@ -35,6 +35,10 @@ SYNOPSIS
      await lock v as x when c { ... }
             waits until a condition on a locked value holds
 
+     await for x in lines(5) { ... }
+            goes over an iterator function that waits, async yield, waiting
+            for each item
+
 DESCRIPTION
      await waits for a task and gives what the task returned. It is written
      only in an async function, and it does not hold the thread meanwhile: the
@@ -52,7 +56,13 @@ DESCRIPTION
      condition of an if or a while, the value of a match, or the right of ??,
      which runs only when the left has no value.
 
-     A lock block never waits, so there is no await inside one.
+     await for x in lines(5) goes over an iterator function written async
+     yield, which may await between its items: the loop waits while the
+     function does, and the body of the loop may await as well. The function
+     is not awaited as a call; it is called only at the head of such a loop.
+
+     A lock block never waits, so there is no await inside one, and no await
+     for.
 
 EXAMPLES
    Waiting for a call
@@ -399,6 +409,6 @@ WHAT THE COMPILER REFUSES
            hint: await the task before the block or after it
 
 SEE ALSO
-     sg help async, sg help lock
+     sg help async, sg help lock, sg help yield
 
      https://sg-lang.org/reference/await.html

@@ -1289,6 +1289,29 @@ fn the_stack_names_functions_as_sg_does() {
     frame_named(in_body, "main");
     frame_named(between(&said, "first", "second"), "Node.values");
 
+    // A loop over an iterator function that waits, and a body that waits (choices 3043, 3044):
+    // the copy and the body are async machines, named as the function and as the function the
+    // loop is written in.
+    const WAITING: &str = "async yield long lines(long n) {\n    for i in 0..n {\n        await Task.delay(1)\n        long own = i\n        yield own\n    }\n}\n\nasync void main() {\n    long total = 0\n    await for x in lines(2) {\n        await Task.delay(1)\n        total += x\n    }\n    print(total)\n}\n";
+    let dir = written_as("waiting", WAITING);
+    let program = built(&dir, "prog", &[]);
+    let stop = [place("main.sg", line_with(WAITING, "long own = i")), place("main.sg", line_with(WAITING, "total += x"))];
+    let (first, second) = (mark("first"), mark("second"));
+    let said = session(&program, true, true, &stop, &[stack(), &first, "continue", stack(), &second]);
+    none_failed(&said);
+    let in_copy = &said[..said.find("\nfirst\n").unwrap_or_else(|| panic!("the stop was not met:\n{said}"))];
+    frame_named(in_copy, "lines");
+    frame_named(in_copy, "main");
+    let in_body = between(&said, "first", "second");
+    frame_named(in_body, "lines");
+    frame_named(in_body, "main");
+    // gdb says the stop by the name in C, before the stack: only the frames are looked at.
+    let frames = |said: &str| said.lines().filter(|line| line.trim_start().starts_with('#') || line.contains("frame #")).collect::<Vec<_>>().join("\n");
+    for c_name in ["f_lines", "a_poll_f_lines_y1", "a_poll_main_b1"] {
+        no_frame_named(&frames(in_copy), c_name);
+        no_frame_named(&frames(in_body), c_name);
+    }
+
     // A method of a copy of a generic struct or union, and a copy of a method with a type
     // parameter of its own: by the type with its types, then the method with its own.
     const GENERIC_TYPES: &str = "struct Stack<T> {\n    List<T> items\n\n    void push(ref this, T item) {\n        this.items.add(item)\n    }\n\n    U pass<U>(read this, U item) {\n        var kept = item\n        return kept\n    }\n\n    Stack<T> create() {\n        return Stack<T> { items = List<T>() }\n    }\n}\n\nunion Option<T> {\n    Some(T value)\n    None\n\n    bool there(read this) {\n        return this is Some(_)\n    }\n}\n\nstruct Box {\n    int value\n\n    T pick<T>(read this, T first, T second) {\n        return first\n    }\n\n    T made<T>(T item) {\n        var made = item\n        return made\n    }\n}\n\nvoid main() {\n    var stack = Stack<int>.create()\n    stack.push(1)\n    print(stack.pass(\"text\"))\n    print(Option.Some(2.5).there())\n    var box = Box { value = 1 }\n    print(box.pick(1, 2))\n    print(Box.made<long>(3))\n}\n";

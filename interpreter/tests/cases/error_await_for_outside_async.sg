@@ -1,0 +1,13 @@
+// `await for` waits, and is written in an async function (choice 3044).
+async yield int lines(int n) {
+    for i in 0..n {
+        await Task.delay(1)
+        yield i
+    }
+}
+
+void main() {
+    await for x in lines(3) {
+        print(x)
+    }
+}

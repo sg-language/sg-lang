@@ -4090,6 +4090,8 @@ struct Over<'a> {
     body: &'a Block,
     /// The scope of `frame` that holds the name of the round.
     depth: usize,
+    /// The name of the loop: `continue` with it goes on with the next item.
+    label: Option<&'a Label>,
     /// How the body left the loop, once it has: the iterator function ends where it gave the
     /// item, and the loop goes this way.
     left: Option<Res<Flow>>,
@@ -5075,7 +5077,8 @@ impl<'a, 'e> Interp<'a, 'e> {
             }
             false => Some(this),
         };
-        match func.is_async && !here {
+        // An iterator function that waits runs in the task of the loop over it (choice 3044).
+        match func.is_async && !here && !func.yields {
             true => self.start_async(func, this, values, expr.span),
             false => self.call(func, this, values, expr.span),
         }
@@ -6410,7 +6413,7 @@ impl<'a, 'e> Interp<'a, 'e> {
         // One scope holds the name of every round, its cell kept from round to round.
         frame.scopes.push(Scope::default());
         let caller = std::mem::replace(frame, Frame { scopes: Vec::new(), windows: Vec::new(), temps: Vec::new() });
-        self.yields.push(Over { frame: caller, var, body, depth, left: None });
+        self.yields.push(Over { frame: caller, var, body, depth, label: label.as_ref(), left: None });
         self.iter_run = true;
         let ended = self.call(func, this, args, span);
         let target = self.yields.pop().expect("pushed above");
@@ -6439,6 +6442,8 @@ impl<'a, 'e> Interp<'a, 'e> {
         target.frame.scopes[depth].end_round();
         let left = match flow {
             Ok(Flow::Next | Flow::Continue(None)) => None,
+            // `continue outer`, `outer` the loop over this function, goes on with the next item.
+            Ok(Flow::Continue(Some(name))) if target.label.is_some_and(|label| label.name == name) => None,
             // A `try` in the body leaves the function the loop is in.
             Err(Unwind::Return(value)) => Some(Err(Unwind::Return(value))),
             Err(stop) => {
@@ -7890,7 +7895,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             Callee::Static { owner, name } => {
                 let func = self.methods[owner.as_str()][name.as_str()];
                 let values = self.values(args, frame)?;
-                match func.is_async {
+                match func.is_async && !func.yields {
                     true => self.start_async(func, None, values, expr.span),
                     false => self.call(func, None, values, expr.span),
                 }
@@ -9244,7 +9249,7 @@ impl<'a, 'e> Interp<'a, 'e> {
     fn call_plain(&mut self, expr: &'a Expr, name: &str, args: &'a [Expr], frame: &mut Frame) -> Res<Value> {
         let func = self.funcs[name];
         let values = self.values(args, frame)?;
-        match func.is_async {
+        match func.is_async && !func.yields {
             true => self.start_async(func, None, values, expr.span),
             false => self.call(func, None, values, expr.span),
         }

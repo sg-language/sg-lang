@@ -1,0 +1,7 @@
+// `await for` goes over an iterator function that waits, and nothing else (choice 3044).
+async void main() {
+    var xs = List<int> { 1, 2 }
+    await for x in read xs {
+        print(x)
+    }
+}

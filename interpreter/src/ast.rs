@@ -1945,8 +1945,9 @@ pub enum StmtKind {
     /// `for x in xs`, `for x in read xs`, `for x in ref xs`. `by`: the items are lent to the
     /// loop, not handed over (set by the checker).
     /// `over`: `iter` is a call of an iterator function (`for x in multiples(read xs)`), and
-    /// how the loop goes over it (set by the checker).
-    ForEach { var: String, var_span: Span, iter: Expr, body: Block, by: Option<Mode>, label: Option<Label>, over: Option<Over> },
+    /// how the loop goes over it (set by the checker). `awaited`: written `await for`, over an
+    /// iterator function that waits (choice 3044).
+    ForEach { var: String, var_span: Span, iter: Expr, body: Block, by: Option<Mode>, label: Option<Label>, over: Option<Over>, awaited: bool },
     /// `yield x` in an iterator function: the body of the `for` that goes over it runs a round
     /// with `x`, and the function goes on after it, or ends there when the body left the loop.
     Yield(Expr),
@@ -1991,6 +1992,9 @@ pub struct Over {
     /// item is given on as it is, to the body the function around it gives to (choice 2879).
     /// Otherwise the body is the loop's own, and runs for each item.
     pub passes: bool,
+    /// The function waits (`async yield`, choice 3044): the copy of it made for the loop is
+    /// an async machine.
+    pub waits: bool,
 }
 
 /// The name of a loop (`outer: for ...`), or the loop a `break` or `continue` names, and where

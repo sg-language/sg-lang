@@ -1,0 +1,5 @@
+error: `async` is written in front of `yield`
+  --> error_async_yield_order.sg:2:7
+ 2 | yield async int ticks() {
+   |       ^^^^^
+  hint: `async yield T name(...) { ... }`

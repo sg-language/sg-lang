@@ -690,7 +690,7 @@ fn closers(text: &str, start: usize, end: usize, line_end: usize) -> String {
     });
     let code = format!("{}{}", &text[line_start..start], &text[end..line_end]);
     let inner = [" match ", "(match ", " select ("].iter().filter_map(|word| code.find(word).map(|at| at + 1)).min();
-    let heads = ["if ", "else if ", "} else if ", "while ", "for ", "match ", "lock ", "await lock ", "select (", "await select ("];
+    let heads = ["if ", "else if ", "} else if ", "while ", "for ", "await for ", "match ", "lock ", "await lock ", "select (", "await select ("];
     // A line that ends with an operator goes on in the line below it, written further in.
     let goes_on = |code: &str| {
         let code = code.trim_end();
@@ -1254,6 +1254,8 @@ mod tests {
         assert_eq!(closed("var a = compare(x, y|\n    z)\n"), "");
         assert_eq!(closed("} else if ok(a|\n"), ") {}");
         assert_eq!(closed("for x in xs|"), " {}");
+        assert_eq!(closed("await for x in each(read xs|"), ") {}");
+        assert_eq!(closed("rows: await for x in lines(|\n    body()\n"), ") {");
         assert_eq!(closed("if x| {"), "");
         assert_eq!(closed("lock x|"), " as sgCompletionAs_7f3a {}");
         assert_eq!(closed("print(a ? read b|"), " : sgCompletionElse_7f3a)");

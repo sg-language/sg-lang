@@ -3813,7 +3813,9 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
                 checker.read_words.insert(param.name.clone(), Span::new(param.ty.span.start, param.ty.span.start + 4));
             }
         }
-        if func.is_async {
+        // An iterator function that waits gives its items to the body of a loop in the same
+        // task (choice 3044): what it gives does not come back from a task.
+        if func.is_async && !func.yields {
             checker.async_returns(func, &sig.ret)?;
         }
         checker.declare_streams(func.name_span)?;
@@ -4248,9 +4250,17 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
     // in (choice 3020): the compiled call runs a copy of the function made for the lambda, and
     // the copy holds the lambdas of the function, each a new one, for every level deep. One
     // that gives the same lambda on as it is runs the same copy.
-    let loops = ITER_LOOPS.with(|found| std::mem::take(&mut *found.borrow_mut()));
+    let mut loops = ITER_LOOPS.with(|found| std::mem::take(&mut *found.borrow_mut()));
     let lent_calls = LENT_CALLS.with(|found| std::mem::take(&mut *found.borrow_mut()));
-    let edges: Vec<(usize, usize, bool, Span, bool)> = loops.iter().map(|&(from, to, passes, at)| (from, to, passes, at, false)).chain(lent_calls.iter().map(|&(from, to, passes, at)| (from, to, passes, at, true))).collect();
+    let edges: Vec<(usize, usize, bool, Span, bool)> = loops.iter().map(|edge| (edge.from, edge.to, edge.passes, edge.at, false)).chain(lent_calls.iter().map(|&(from, to, passes, at)| (from, to, passes, at, true))).collect();
+    // A copy that is an async machine holds the frames of the copies it goes over, and they
+    // wait too where they give to its body (choice 3043): one of them that leads back to itself
+    // would hold its own frame.
+    if let Some(at) = machine_round(&mut loops) {
+        found.at(Diag::error(at, "an iterator function that waits, or whose loop's body waits, does not go over itself")
+            .note("the copy made for this loop is an async machine, which holds the frame of each copy it goes over; one that leads back to itself would hold its own frame, without end")
+            .hint("go over the items in a function that does not lead back to itself, or gather them first and wait after the loop"));
+    }
     for (from, to, passes, at, lambda) in &edges {
         if *passes {
             continue;
@@ -6592,9 +6602,8 @@ thread_local! {
     static WRITTEN_AT: std::cell::RefCell<HashMap<String, Span>> = std::cell::RefCell::new(HashMap::new());
     /// The types the copies of generic functions were made with, for `Program::type_args`.
     static TYPE_ARGS: std::cell::RefCell<Vec<Ty>> = const { std::cell::RefCell::new(Vec::new()) };
-    /// Every `for` over an iterator function: the function it is in, the one it goes over,
-    /// whether it only gives each item on, and where it is.
-    static ITER_LOOPS: std::cell::RefCell<Vec<(usize, usize, bool, Span)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Every `for` over an iterator function (see `IterLoop`).
+    static ITER_LOOPS: std::cell::RefCell<Vec<IterLoop>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Every call of a function of the program given a lambda, or a `read Func` parameter as it
     /// is: the function it is in, the one it calls, whether it only gives the parameter on, and
     /// where (choice 3020).
@@ -8591,6 +8600,64 @@ impl ConstTable {
 /// What reading code changes in the checker, kept while a lambda's body is read only to find
 /// the type it returns (choice 3036): the variables and what they hold, the borrow check, and
 /// how long each list kept across the program was.
+/// A `for` over an iterator function: the function it is in and the one it goes over, each by
+/// where its signature is kept, whether it only gives each item on, and where it is. The copy
+/// of the function made for it is an async machine (choices 3043, 3044) where the function
+/// waits (`to_waits`) or the body of the loop does (`body_waits`); a body that gives to the loop
+/// over the function it is in (`yields`) waits where that loop's body does.
+#[derive(Clone, Copy)]
+struct IterLoop {
+    from: usize,
+    to: usize,
+    passes: bool,
+    at: Span,
+    to_waits: bool,
+    body_waits: bool,
+    yields: bool,
+}
+
+/// The first loop whose copy is an async machine and leads to a function that goes over itself
+/// (see `IterLoop`). A loop whose body gives on waits where a loop into the function it is in
+/// does.
+fn machine_round(loops: &mut [IterLoop]) -> Option<Span> {
+    loop {
+        let mut changed = false;
+        for at in 0..loops.len() {
+            let edge = loops[at];
+            if !edge.body_waits && edge.yields && loops.iter().any(|other| other.body_waits && other.to == edge.from) {
+                loops[at].body_waits = true;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    for edge in loops.iter().filter(|edge| edge.to_waits || edge.body_waits) {
+        let mut reached: Vec<usize> = vec![edge.to];
+        let mut next = 0;
+        while let Some(&now) = reached.get(next) {
+            next += 1;
+            for further in loops.iter().filter(|other| other.from == now).map(|other| other.to) {
+                if further == edge.to || loops.iter().any(|other| other.from == further && other.to == further) {
+                    return Some(edge.at);
+                }
+                if !reached.contains(&further) {
+                    reached.push(further);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Whether a body gives an item with `yield`, outside the lambdas in it.
+fn block_yields(body: &Block) -> bool {
+    let mut found = false;
+    crate::waits::each_stmt(body, &mut |stmt| found |= matches!(stmt.kind, StmtKind::Yield(_)));
+    found
+}
+
 struct Saved {
     scopes: Vec<Scope>,
     /// What the borrow check holds, and the lengths of its lists that only grow.
@@ -8730,6 +8797,8 @@ struct Checker<'a> {
     /// That function, and the function being checked, each by where its signature is kept:
     /// for the loops of iterator functions over one another (`ITER_LOOPS`).
     iter_callee: std::cell::Cell<usize>,
+    /// Whether that function waits (`async yield`, choice 3044).
+    iter_callee_waits: std::cell::Cell<bool>,
     me: usize,
     /// The function each call of a function of the program calls, by where the call starts:
     /// for the calls given lambdas (`LENT_CALLS`).
@@ -9101,6 +9170,7 @@ impl<'a> Checker<'a> {
             iter_head: std::cell::Cell::new(None),
             iter_found: std::cell::Cell::new(false),
             iter_callee: std::cell::Cell::new(0),
+            iter_callee_waits: std::cell::Cell::new(false),
             me: 0,
             callees: std::cell::RefCell::new(HashMap::new()),
             ret: Ty::Void,
@@ -12343,7 +12413,7 @@ impl<'a> Checker<'a> {
                 self.pop_scope(true)?;
                 self.after_loop(cx, true);
             }
-            StmtKind::ForEach { var, var_span, iter, body, by, label, over } => {
+            StmtKind::ForEach { var, var_span, iter, body, by, label, over, awaited } => {
                 self.forget_narrowing_of_assigned(body, None);
                 // Like `match`: an owned collection is handed over to the loop, a borrowed one
                 // lends its items.
@@ -12402,8 +12472,10 @@ impl<'a> Checker<'a> {
                 }
                 if self.iter_found.replace(false) {
                     *by = None;
+                    let waits = self.iter_callee_waits.get();
+                    self.awaited_for(iter, *awaited, var, stmt_span)?;
                     let passes = self.for_over_iterator(var, *var_span, iter, body, label.as_ref(), found.clone(), stmt_span)?;
-                    *over = Some(Over { item: found, passes });
+                    *over = Some(Over { item: found, passes, waits });
                     // A lambda given to the iterator function runs between rounds of the body,
                     // which may change what it reads: it holds a copy of nothing the loop changes.
                     if let ExprKind::Call { args, .. } | ExprKind::Method { args, .. } = &mut iter.kind {
@@ -12417,6 +12489,16 @@ impl<'a> Checker<'a> {
                     // The call gives the loop nothing but how it ended: a number, in compiled code.
                     iter.ty = Ty::Int(IntTy::Int);
                     return Ok(());
+                }
+                // `await for` goes over an iterator function that waits (choice 3044), and
+                // nothing else.
+                if *awaited {
+                    let text = &self.src[iter.span.start..iter.span.end];
+                    let diag = Diag::error(iter.span, format!("`await for` goes over an iterator function that waits, and `{text}` is a `{found}`"));
+                    return Err(match self.src[stmt_span.start..stmt_span.end].find("await for ").map(|at| stmt_span.start + at) {
+                        Some(at) => diag.hint(format!("`for {var} in {text} {{ ... }}`")).fix(Span::new(at, at + "await ".len()), ""),
+                        None => diag,
+                    });
                 }
                 if let Ty::Channel(item) = found.strip_borrow() {
                     let item = (**item).clone();
@@ -13025,11 +13107,6 @@ impl<'a> Checker<'a> {
     /// only gives each item on, to the loop that goes over the function it is in (2879).
     #[allow(clippy::too_many_arguments)]
     fn for_over_iterator(&mut self, var: &str, var_span: Span, iter: &Expr, body: &mut Block, label: Option<&Label>, item: Ty, span: Span) -> Res<bool> {
-        if self.is_async {
-            return Err(Diag::error(iter.span, "a `for` over an iterator function is not written in an async function yet")
-                .note("the body of the loop runs inside the iterator function, which cannot wait as an async function does")
-                .hint("go over it in a function that is not async, and call that one"));
-        }
         // What the call was lent: its arguments, and the value a method was called on.
         let mut lent: Vec<Loan> = Vec::new();
         match &iter.kind {
@@ -13086,7 +13163,8 @@ impl<'a> Checker<'a> {
             && matches!(body.as_slice(), [Stmt { kind: StmtKind::Yield(Expr { kind: ExprKind::Var(name), .. }), .. }] if name == var);
         // One in any function: a function given a lambda may lead to it (choice 3020).
         let (from, to) = (self.me, self.iter_callee.get());
-        ITER_LOOPS.with(|found| found.borrow_mut().push((from, to, passes, iter.span)));
+        let (to_waits, body_waits, yields) = (self.iter_callee_waits.get(), crate::waits::block_waits(body), block_yields(body));
+        ITER_LOOPS.with(|found| found.borrow_mut().push(IterLoop { from, to, passes, at: iter.span, to_waits, body_waits, yields }));
         let node = self.node();
         self.borrows.loops.push(node);
         let result = self.loop_body(body, &[], vec![(var.to_string(), item, var_span)], label, None);
@@ -13099,6 +13177,43 @@ impl<'a> Checker<'a> {
         self.borrows.uses.push((holder, at));
         self.borrows.pos = self.borrows.pos.max(span.end);
         Ok(passes)
+    }
+
+    /// `await for` over an iterator function that waits, `for` over one that does not (choice
+    /// 3044); `stmt` is the loop, its name and all.
+    fn awaited_for(&self, iter: &Expr, awaited: bool, var: &str, stmt: Span) -> Res<()> {
+        let waits = self.iter_callee_waits.get();
+        let text = &self.src[iter.span.start..iter.span.end];
+        let called = match &iter.kind {
+            ExprKind::Call { name, .. } => short_name(name).to_string(),
+            ExprKind::Method { name, .. } => name.clone(),
+            _ => text.to_string(),
+        };
+        let word = self.src[stmt.start..stmt.end].find("for ").map(|at| stmt.start + at);
+        if waits && !awaited {
+            let diag = Diag::error(iter.span, format!("`{called}` waits between its items, and a loop over it is written `await for`"))
+                .note("the loop waits while the function does, as `await` waits for a call");
+            return Err(match word {
+                Some(at) if self.is_async => diag.hint(format!("`await for {var} in {text} {{ ... }}`")).fix(Span::new(at, at), "await "),
+                _ => diag.hint(format!("`await for {var} in {text} {{ ... }}`")),
+            });
+        }
+        if awaited && !waits {
+            let diag = Diag::error(iter.span, format!("`{called}` does not wait: a loop over it is written `for`"));
+            return Err(match self.src[stmt.start..stmt.end].find("await for ").map(|at| stmt.start + at) {
+                Some(at) => diag.hint(format!("`for {var} in {text} {{ ... }}`")).fix(Span::new(at, at + "await ".len()), ""),
+                None => diag,
+            });
+        }
+        if awaited && !self.is_async {
+            if let Some((at, _)) = self.lambda {
+                return Err(Diag::error(stmt, "this lambda does not wait: `await for` is not written in it")
+                    .related(at, "the lambda is written here")
+                    .hint("a lambda that waits is given to a `read async Func<...>` parameter of an async function, which awaits it"));
+            }
+            return Err(Diag::error(stmt, "`await for` is written in an async function").hint(format!("make `{}` async (`async` in front of it)", short_name(&self.func_name))));
+        }
+        Ok(())
     }
 
     /// A lambda written where no `read Func` parameter takes it (choice 3014).
@@ -19961,7 +20076,9 @@ impl<'a> Checker<'a> {
                     return self.generic_call(name, name_span, sig, written, args, span, awaited);
                 }
                 self.fill_defaults(name, sig, args, span)?;
-                if !sig.is_async {
+                // An iterator function that waits is gone over by the task of the loop (choice
+                // 3044): no task of its own.
+                if !sig.is_async || sig.yields {
                     self.args(name, args, &sig.params, span)?;
                     return Ok(sig.ret.clone());
                 }
@@ -19993,7 +20110,7 @@ impl<'a> Checker<'a> {
         let of = |ty: &Ty, given: &[Option<Ty>]| ty.with_params(&|param| generics.iter().position(|generic| generic.name == param).and_then(|place| given[place].clone()));
         self.lent_twice(None, args, &params)?;
         let ret = of(&sig.ret, &given);
-        if sig.is_async && !awaited {
+        if sig.is_async && !awaited && !sig.yields {
             let passed: Vec<(Ty, Span)> = params.iter().cloned().zip(args.iter().map(|arg| arg.span)).collect();
             self.unawaited(short, &passed, span)?;
         }
@@ -20011,7 +20128,7 @@ impl<'a> Checker<'a> {
             });
             self.copy_called = Some(copy);
         }
-        Ok(match sig.is_async {
+        Ok(match sig.is_async && !sig.yields {
             true => Ty::Task(Box::new(ret)),
             false => ret,
         })
@@ -20507,13 +20624,18 @@ impl<'a> Checker<'a> {
             self.iter_head.set(None);
             self.iter_found.set(true);
             self.iter_callee.set(sig as *const FuncSig as usize);
+            self.iter_callee_waits.set(sig.is_async);
             return Ok(());
         }
         let short = short_name(name);
         let text = &self.src[span.start..span.end];
-        Err(Diag::error(span, format!("`{short}` is an iterator function, called at the head of a `for`"))
+        let (head, word) = match sig.is_async {
+            true => ("an `await for`", "await for"),
+            false => ("a `for`", "for"),
+        };
+        Err(Diag::error(span, format!("`{short}` is an iterator function, called at the head of {head}"))
             .note("it gives each item to the body of the loop that goes over it, and returns nothing: there is no value to keep or to give on")
-            .hint(format!("`for item in {text} {{ ... }}`")))
+            .hint(format!("`{word} item in {text} {{ ... }}`")))
     }
 
     /// `await task`, `await f(x)`: waits for the task without holding the thread, and gives
@@ -20606,7 +20728,7 @@ impl<'a> Checker<'a> {
         if !self.names.templates.is_empty() {
             sig.params.iter().chain(std::iter::once(&sig.ret)).for_each(crate::types::realize);
         }
-        if !sig.is_async {
+        if !sig.is_async || sig.yields {
             return Ok(sig.ret.clone());
         }
         if !awaited {

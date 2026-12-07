@@ -1,0 +1,16 @@
+// `await for` awaits the function for each item, and a `lock` block does not wait (choice 3044).
+async yield int lines(int n) {
+    for i in 0..n {
+        await Task.delay(1)
+        yield i
+    }
+}
+
+async void main() {
+    var total = new shared locked 0
+    lock total as t {
+        await for x in lines(2) {
+            t += x
+        }
+    }
+}

@@ -1,0 +1,21 @@
+["held by rounds"]
+["held by rounds"]
+["held by upTo"]
+["outer", "round 0", "round 1", "round 2", "round 3", "body 0", "body 1", "body 2", "body 3"]
+after the groups
+panic: rounds stops at round 2
+  --> panic_task_group_await_for.sg:12:13
+ 12 |             panic($"rounds stops at {mine}")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `work` started here:
+  --> panic_task_group_await_for.sg:47:15
+ 47 |     group.add(work(2, 100))
+    |               ^^^^^^^^^^^^
+panic: the body stops at body 1
+  --> panic_task_group_await_for.sg:38:13
+ 38 |             panic($"the body stops at {mine}")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `work` started here:
+  --> panic_task_group_await_for.sg:50:16
+ 50 |     second.add(work(100, 1))
+    |                ^^^^^^^^^^^^

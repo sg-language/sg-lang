@@ -1079,6 +1079,10 @@ def sg_function(name, frame):
             rest = rest[:-5]
     elif name.startswith("a_poll_"):
         rest = name[7:]
+        # The copy for a loop that is an async machine, `a_poll_f_lines_y3`: of an iterator
+        # function that waits, or one whose loop's body waits (choices 3043, 3044).
+        if rest.startswith("f_"):
+            rest = rest[2:]
     elif re.match(r"^t_\d+$", name):
         test = _test_name(int(name[2:]))
         return "test %s" % test if test is not None else None

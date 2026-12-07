@@ -2,7 +2,7 @@
 name: await
 kind: keyword
 summary: Waits for a task in an async function, without holding the thread, and gives what it returned.
-see: async, Task, TaskGroup, Channel, CancellationSource, lock
+see: async, Task, TaskGroup, Channel, CancellationSource, lock, yield
 learn: ../docs/learn/book/10-concurrency.md#async-functions
 library: ../docs/library/tasks.md#taskr
 ---
@@ -21,6 +21,7 @@ library: ../docs/library/tasks.md#taskr
 | `await Task.delay(ms)` | waits so many milliseconds |
 | `await select { ... }` | waits on several channels |
 | `await lock v as x when c { ... }` | waits until a condition on a locked value holds |
+| `await for x in lines(5) { ... }` | goes over an iterator function that waits, `async yield`, waiting for each item |
 
 ## What it means
 
@@ -36,7 +37,11 @@ called only this way, `await attempt(i)`: what it was lent ends with the call, s
 `await` is an expression. It may stand in an argument, an operand, the condition of an `if` or a `while`,
 the value of a `match`, or the right of `??`, which runs only when the left has no value.
 
-A `lock` block never waits, so there is no `await` inside one.
+`await for x in lines(5)` goes over an iterator function written `async yield`, which may `await` between its
+items: the loop waits while the function does, and the body of the loop may await as well. The function is
+not awaited as a call; it is called only at the head of such a loop.
+
+A `lock` block never waits, so there is no `await` inside one, and no `await for`.
 
 ## Examples
 

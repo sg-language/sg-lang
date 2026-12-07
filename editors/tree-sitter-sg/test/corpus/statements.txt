@@ -866,3 +866,61 @@ void main() {
           (assignment_statement
             (identifier)
             (identifier)))))))
+
+================================================================================
+async yield and await for
+================================================================================
+
+async yield string lines(ref Reader input) {
+    while true {
+        yield await input.readLineAsync()
+    }
+}
+
+async void main() {
+    outer: await for line in lines(ref input) {
+        print(line)
+    }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (primitive_type)
+    (identifier)
+    (parameter_list
+      (parameter
+        (reference_type
+          (type_identifier))
+        (identifier)))
+    (block
+      (while_statement
+        (boolean_literal)
+        (block
+          (yield_statement
+            (await_expression
+              (call_expression
+                (member_expression
+                  (identifier)
+                  (field_identifier))
+                (argument_list))))))))
+  (function_declaration
+    (primitive_type)
+    (identifier)
+    (parameter_list)
+    (block
+      (labeled_statement
+        (label)
+        (for_statement
+          (identifier)
+          (call_expression
+            (identifier)
+            (argument_list
+              (borrow_expression
+                (identifier))))
+          (block
+            (call_expression
+              (identifier)
+              (argument_list
+                (identifier)))))))))

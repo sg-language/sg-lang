@@ -5,8 +5,7 @@
   a call through an interface or through a `Func` (3031: the compiled call runs a copy of the function made for
   the lambda, so the function has to be known where the call is written); `break`, `continue` or `return` of the
   code around the lambda from inside it (3030, not taken); a lambda that awaits given to a method of the library,
-  through an interface or a `Func`, or to a function that is not async, a `for` over an iterator function in an
-  async function whose body waits, and an iterator that waits, `await for` (3043-3045); a lambda that gives a borrow of a variable around it, `p => read first.name` (3038: only a
+  through an interface or a `Func`, or to a function that is not async (3045); a lambda that gives a borrow of a variable around it, `p => read first.name` (3038: only a
   part of what the lambda is lent); a `try` in a lambda whose result type is found from its body, or a type found
   from a `null` or a `$"..."` it returns (3036: the types are written after the call's name); a replacement of
   `Regex` made by a lambda, and the lazy argument of `Log` (3025). A function that gives a new lambda to itself at every level deep is an error (3020): a lambda
@@ -337,7 +336,8 @@
   the language with them: an iterator kept as a value (so no `next()` of your own, and no two gone over together),
   an item lent out of the iterator function itself (a buffer used again each round), an iterator function that
   ends with an error (it gives a `Result` for each item), one that goes over itself and changes what it gives on,
-  `(...).reversed()` of one, and `yield` in an `async` function and a `for` over an iterator function in one.
+  one that waits and goes over itself, and `(...).reversed()` of one. (An iterator function that waits, `async yield`, and a loop over one in an
+  `async` function are in the language since 7 December 2026, choices 3043 and 3044.)
   `text.capacity()` and
   `text.reserve(n)`; a `ref string` given to a `format` method in place of its `Formatter`.
 - A number is written in decimal, hex and binary (`{n:x}`, `{n:b}`) and read in decimal and hex

@@ -1,0 +1,20 @@
+// A lambda given to a `read Func` does not wait: `await for` is not written in it (choice 3044).
+async yield int lines(int n) {
+    for i in 0..n {
+        await Task.delay(1)
+        yield i
+    }
+}
+
+int twice(read Func<int, int> f) {
+    return f(f(1))
+}
+
+async void main() {
+    print(twice(x => {
+        await for y in lines(x) {
+            return y
+        }
+        return x
+    }))
+}

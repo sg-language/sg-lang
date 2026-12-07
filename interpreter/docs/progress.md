@@ -1177,9 +1177,19 @@ it goes on (3049-3054): a loop with no `await` takes 0.08 to 0.09 times what it 
 a function that does not wait, and a debugger shows them where it showed them. A test of the servers of the server
 lane runs once more a run whose idle connections alone were reset (3055).
 
-The rest of the lambdas comes next: a `for` over an iterator function in an async function whose body waits, and
-an iterator that waits, `async yield T name(...)`, gone over with `await for` (3043, 3044); then a replacement of
-`Regex` made by a lambda and the lazy argument of `Log` (3025).
+In an async function the body of a `for` over an iterator function may await, and an iterator function that waits,
+`async yield T name(...)`, is gone over with `await for x in name(...)` (3043, 3044, 3056, 3057). Compiled, the copy
+of the function for such a loop, and a body that waits, are async machines in the frame of the function around
+them, with no task and nothing on the heap: a body that does not wait costs nothing, a loop over an iterator
+function that waits 1.6 times the loop by hand, and a body that waits 2.5 to 3.2 times, written down in [slower
+than C](../../benchmarks/slower-than-c.md) with what was found: the jumps into the loops of a machine leave the C
+compiler no loop to work on, and each item starts frames. A lambda that waits is given what it reaches each time
+it is polled, where its frame kept it, and takes the time of the named async function written in its place (3056).
+On the way, a `continue` of an outer loop by name in the interpreter, and the frames of a stack of three async
+functions in lldb, were put right.
+
+The loops of a machine made loops again come next (3057), then the rest of the lambdas: a replacement of `Regex`
+made by a lambda and the lazy argument of `Log` (3025).
 
 Next come the heavy level of the stand and the whole table of the file server, run at night. XML is not in `std` (1551, in place of 1413)
 and is left to the community, not an official package (2427). After them come the reference of the language on the site

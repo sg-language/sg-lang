@@ -1427,9 +1427,6 @@ impl<'a> Parser<'a> {
             if export {
                 return Err(Diag::error(export_span, "a function that C calls is not an iterator function: C has no `for` that goes over it").hint("export a function that fills what C gives it"));
             }
-            if is_async {
-                return Err(Diag::error(async_span, "an iterator function is not async").note("`yield` in an async function is not in the language yet").hint("give the items a channel: `async void produce(Channel<long> out)`"));
-            }
         }
         if self.at_word("extern") {
             if public {
@@ -1859,9 +1856,6 @@ impl<'a> Parser<'a> {
         let is_async = self.eat_async()?;
         let yield_span = self.span();
         let yields = self.eat_yield()?;
-        if yields && is_async {
-            return Err(Diag::error(async_span, "an iterator function is not async").note("`yield` in an async function is not in the language yet"));
-        }
         let readonly_span = self.span();
         let readonly = self.eat(&Tok::Readonly);
         // `align(16) float[4] lanes`: where the field starts (choice 2374).
@@ -2283,12 +2277,8 @@ impl<'a> Parser<'a> {
         if !variant_line {
             self.no_private(true)?;
             let public = self.eat(&Tok::Public);
-            let async_span = self.span();
             let is_async = self.eat_async()?;
             let yields = self.eat_yield()?;
-            if yields && is_async {
-                return Err(Diag::error(async_span, "an iterator function is not async").note("`yield` in an async function is not in the language yet"));
-            }
             let ty = self.type_expr()?;
             let (member, span) = self.ident("a method name")?;
             self.declares(span, Named::Method);
@@ -2712,9 +2702,12 @@ impl<'a> Parser<'a> {
         if !self.at_word("yield") {
             return Ok(false);
         }
-        self.bump();
+        let word = self.bump().span;
+        // `async yield T name(...)` (choice 3044): the word of the function first, as in
+        // `async int count()`.
         if self.at_word("async") {
-            return Err(Diag::error(self.span(), "an iterator function is not async").note("`yield` in an async function is not in the language yet").hint("give the items a channel: `async void produce(Channel<long> out)`"));
+            let at = self.span();
+            return Err(Diag::error(at, "`async` is written in front of `yield`").hint("`async yield T name(...) { ... }`").fix(Span::new(word.start, at.end), "async yield".to_string()));
         }
         Ok(true)
     }
@@ -3092,7 +3085,7 @@ impl<'a> Parser<'a> {
                         StmtKind::For { var, var_span, from, to, body, reversed: false, label: None }
                     } else {
                         let body = self.block()?;
-                        StmtKind::ForEach { var, var_span, iter: from, body, by: None, label: None, over: None }
+                        StmtKind::ForEach { var, var_span, iter: from, body, by: None, label: None, over: None, awaited: false }
                     }
                 }
             }
@@ -3128,6 +3121,22 @@ impl<'a> Parser<'a> {
             Tok::Ident(word) if word == "await" && matches!(self.peek_at(1), Tok::Ident(next) if next == "lock") => {
                 self.bump();
                 self.lock_stmt(true)?
+            }
+            // `await for line in lines(ref s) { ... }`: over an iterator function that waits
+            // (choice 3044), in an async function.
+            Tok::Ident(word) if word == "await" && *self.peek_at(1) == Tok::For => {
+                let word = self.bump().span;
+                let mut stmt = self.stmt()?;
+                match &mut stmt.kind {
+                    StmtKind::ForEach { awaited, .. } => *awaited = true,
+                    _ => {
+                        return Err(Diag::error(word, "`await for` goes over an iterator function that waits, and a range does not wait")
+                            .hint("`for i in a..b { ... }`")
+                            .fix(Span::new(word.start, word.end + 1), ""));
+                    }
+                }
+                stmt.span = start.to(stmt.span);
+                return Ok(Ok(stmt));
             }
             // `const int Size = 64`: seen from here to the end of the block.
             Tok::Ident(word) if word == "const" => {
@@ -3203,7 +3212,8 @@ impl<'a> Parser<'a> {
                 let colon = self.i;
                 self.bump();
                 self.mark(colon, Role::Label);
-                if !matches!(self.peek(), Tok::For | Tok::While) {
+                let await_for = self.at_word("await") && *self.peek_at(1) == Tok::For;
+                if !matches!(self.peek(), Tok::For | Tok::While) && !await_for {
                     return Err(self.unexpected("`for` or `while`").note("a name followed by `:` names the loop after it: `outer: for i in 0..n { ... }`"));
                 }
                 let mut stmt = self.stmt()?;

@@ -20,6 +20,7 @@ learn: ../docs/learn/book/08-collections.md#for-over-a-collection
 | `for c in text.chars()` | an iterator: the characters, words or lines of a text |
 | `for x in channel` | each item a channel receives, until every sender has ended |
 | `for x in multiples(read xs)` | each value an iterator function gives with `yield` |
+| `await for line in lines(5)` | each value of an iterator function that waits, `async yield`, in an `async` function |
 | `for x in read tree` | each item of a type of your own that has `readItems`; `ref` goes over `refItems`, and the value given to the loop over `takeItems` |
 | `name: for ...` | a loop with a name, for `break name` and `continue name` |
 
@@ -43,7 +44,9 @@ the loop. When `xs` is already a borrow, the items are lent the same way. While 
 changed or moved.
 
 An iterator function is called at the head of a `for`: `for x in multiples(read xs)`. Each `yield` of the
-function runs one round, and what the call is given stays given until the loop ends.
+function runs one round, and what the call is given stays given until the loop ends. In an `async` function the
+body of such a loop may `await`. One that waits between its items, `async yield T lines(...)`, is gone over
+with `await for line in lines(...)`, which waits while it does; with a name, `rows: await for ...`.
 
 A type of your own is gone over by the name of an iterator method it has. `for x in read tree` is
 `for x in tree.readItems()`, `for x in ref tree` is `for x in tree.refItems()`, and `for x in tree`, which hands

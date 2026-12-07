@@ -267,20 +267,43 @@ without one has not been looked at since 27 November 2026.
 
 ## Compiled code
 
-- **A lambda that waits** (choices 3041 and 3042, measured on 7 December 2026, and again once [the numbers of an
+- **A lambda that waits** (choices 3041 and 3042, measured on 7 December 2026, again once [the numbers of an
   async function were variables of C](../design/decisions/2026-12-07.md#the-numbers-of-an-async-function-as-variables-of-c),
-  choice 3049): an awaited async function given a lambda that awaits, `await each(n, i => await work(i + round))`,
-  takes 2.4 times the loop written by hand in the async function around it (26.1 ms against 10.7 ms for 100,000
-  items 200 times; 2.47 and 2.43 times at 1,000 and at 10,000,000 items), and 1.25 times the same code written as a
-  named async function, `await stepAt(i, round)` (20.8 ms), which it matched before choice 3049 (34.6 ms against
-  35.9 ms). **Why: our code.** The lambda is an async function of its own, so one more frame is started and polled
-  at each call; writing its steps into the machine of the copy that awaits it, as the body of a lambda that does not
-  wait is put in its place, would save that frame (not tried). Why it gained less from choice 3049 than the named
-  function did has not been looked at. A lambda that does not wait, given to the same function, took twice the loop
+  choice 3049, and once more after choice 3056): an awaited async function given a lambda that awaits,
+  `await each(n, i => await work(i + round))`, takes 1.8 times the loop written by hand in the async function
+  around it (21.8 ms against 12.0 ms for 100,000 items 200 times; 1.77 and 1.81 times at 1,000 and at 10,000,000
+  items), and the time of the same code written as named async functions of the same depth, `main`, `eachAt`,
+  `stepAt`, `work` (22.2 ms; 0.94 to 0.98 times). **Why: our code.** The lambda is an async function of its own,
+  so one more frame is started and polled at each call; writing its steps into the machine of the copy that awaits
+  it, as the body of a lambda that does not wait is put in its place, would save that frame (not tried). Until
+  [choice 3056](../design/decisions/2026-12-07.md#a-for-and-an-iterator-that-wait) it took 1.2 times the named
+  functions: at each item it read the address of what it reaches out of the copy's frame, wrote it into its own
+  frame and read it back from there; that address is given to its machine each time it is polled now, and the
+  copy keeps it as a variable of C. A lambda that does not wait, given to the same function, took twice the loop
   by hand until it held a copy of the number it reads instead of its address ([the
   change](../design/decisions/2026-12-07.md#a-lambda-holds-a-copy-of-what-it-only-reads)), and takes 2.6 ms now; the
   loop by hand, its numbers variables of C since choice 3049, is summed by the C compiler in closed form and takes
   no time to measure.
+
+- **A loop whose body waits, over an iterator function** (choices 3043 and 3044, measured on 7 December 2026,
+  choice 3057): in an async function, `for x in upTo(n) { sum += await work(x + round) }` takes 3.2 times the loop
+  written by hand, `for i in 0..n { sum += await work(i + round) }` (34.2 ms against 10.8 ms for 100,000 items
+  200 times; 3.3 and 3.1 times at 1,000 and at 10,000,000 items). Over an iterator function that waits, `await for
+  x in worked(n, round) { sum += x }` takes 1.6 times the loop by hand (17.0 ms against 10.9 ms), and 2.5 times
+  when its body awaits as well (26.9 ms against 10.9 ms), although that loop does more than the first. **Why: our
+  code.** The `switch` of an async machine jumps to its places to come back to, which lie inside its loops; a loop
+  entered in its middle is no loop to the C compiler, which keeps nothing of it in registers and does not lay it
+  out as one, and the same program takes from 25 to 49 ms as it is laid out. Each machine also writes the place it
+  is at into its frame before every call it awaits, where only a call that waits needs it. By hand in the C of the
+  first case, each loop entered only at its top and the place written only where the machine waits take 19% off
+  (27.7 ms against 34.1 ms); that change, to every async function with a loop, comes next, measured with the
+  server lane ([choice 3057](../design/decisions/2026-12-07.md#a-for-and-an-iterator-that-wait)). The rest is the
+  frames: the copy of the iterator function and the body of the loop are async machines of their own, each started
+  at each item, writing what it is given, its place and its result into its frame and reading them back, where the
+  loop by hand polls one machine. A machine that is awaited could take what it is given as arguments of C and write
+  its frame only when it waits; that is a direction, not yet a plan. A body that does not wait costs nothing: such
+  a loop in an async function takes the time of the loop by hand and of the same loop in a function that does not
+  wait (1.55 ms).
 
 - **A small function not put in the place of its call** (the package `unicode`, slice 202): `codeAt`, the code
   of a character decoded from three or four bytes, was called, not inlined, by the C compiler, at each character

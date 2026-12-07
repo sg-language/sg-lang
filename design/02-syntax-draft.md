@@ -373,6 +373,23 @@ await select { ... }                             // in an async function
 
 The row ["Waiting on several channels"](rules/concurrency.md#waiting-on-several-channels) has the rest.
 
+Items that come one at a time, each after a wait, as C#'s `IAsyncEnumerable<T>` and Rust's `Stream` give them,
+come from an iterator function that waits. It is written `async yield` and gone over with `await for`:
+
+```
+async yield string pages(int count) {            // an iterator function that waits between its items
+    for i in 0..count { yield await fetchPage(i) }
+}
+
+async void show() {
+    await for page in pages(3) { await save(page) }   // waits while `pages` does; the body may await too
+}
+
+for page in pages(3) { }                         // error: a loop over a function that waits is `await for`
+```
+
+No task and no channel stand between the function and the loop. The row ["An iterator that waits"](rules/statements.md#an-iterator-that-waits) has the rest.
+
 ### Generics and interfaces
 
 > **Deferred on 12 November 2026.** Generics of your own, `where` and your own `interface` are not in the first

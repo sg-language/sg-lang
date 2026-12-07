@@ -137,6 +137,21 @@ pub fn check(prog: &Program, fields: &Fields) -> Res<()> {
                 scan.holds = Some((span, "`lock ... when`".to_string()));
             }
         }
+        // `await for x in lines(...)` awaits the function, whose copy runs in the frame of
+        // this one (choice 3044).
+        each_stmt(body, &mut |stmt| {
+            let StmtKind::ForEach { awaited: true, iter, .. } = &stmt.kind else { return };
+            if scan.itself.is_none_or(|(other, _)| stmt.span.start < other.start) {
+                scan.itself = Some((stmt.span, How::Await));
+            }
+            match &iter.kind {
+                ExprKind::Call { name, name_span, callee: Callee::Plain, .. } => scan.awaits.push((name.clone(), *name_span)),
+                ExprKind::Call { name_span, callee: Callee::Static { owner, name }, .. }
+                | ExprKind::Method { name_span, callee: Callee::Static { owner, name }, .. } => scan.awaits.push((format!("{owner}.{name}"), *name_span)),
+                ExprKind::Method { name, name_span, callee: Callee::Method { owner, .. }, .. } => scan.awaits.push((format!("{owner}.{name}"), *name_span)),
+                _ => {}
+            }
+        });
         // `for x in jobs` receives from the channel in each round.
         if let Some(span) = first_channel_loop(body) {
             if scan.holds.as_ref().is_none_or(|(other, _)| span.start < other.start) {
@@ -1000,6 +1015,56 @@ pub(crate) fn walk_here<'a>(stmt: &'a Stmt, each: &mut dyn FnMut(&'a Expr)) {
 }
 
 /// Walks a block: `each` sees every expression, `lock` every `lock` statement.
+/// Each statement of a block and of every block inside it: those of the statements, of the
+/// arms of a `match` or a `select`, and of the lambdas.
+pub(crate) fn each_stmt<'a>(block: &'a Block, f: &mut dyn FnMut(&'a Stmt)) {
+    let mut blocks: Vec<&'a Block> = vec![block];
+    walk_block(
+        block,
+        &mut |expr| match &expr.kind {
+            ExprKind::Match { arms, .. } => blocks.extend(arms.iter().map(|arm| &arm.body)),
+            ExprKind::Select { arms, .. } => blocks.extend(arms.iter().map(|arm| &arm.body)),
+            ExprKind::Lambda(lambda) => blocks.push(&lambda.body),
+            _ => {}
+        },
+        &mut |_| {},
+    );
+    for block in blocks {
+        each_stmt_here(block, f);
+    }
+}
+
+/// The statements of a block and of the blocks of its statements, not those of its expressions.
+fn each_stmt_here<'a>(block: &'a Block, f: &mut dyn FnMut(&'a Stmt)) {
+    for stmt in block {
+        f(stmt);
+        match &stmt.kind {
+            StmtKind::If { then, els, .. } => {
+                each_stmt_here(then, f);
+                if let Some(els) = els {
+                    each_stmt_here(els, f);
+                }
+            }
+            StmtKind::While { body, .. } | StmtKind::For { body, .. } | StmtKind::ForEach { body, .. } | StmtKind::As { body, .. } | StmtKind::Unsafe(body) => each_stmt_here(body, f),
+            StmtKind::Lock { body, cancelled, .. } => {
+                each_stmt_here(body, f);
+                if let Some(cancelled) = cancelled {
+                    each_stmt_here(cancelled, f);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Whether a body waits: an `await`, an `await select`, an `await lock` or an `await for` in it.
+pub(crate) fn block_waits(block: &Block) -> bool {
+    let mut waits = false;
+    walk_block(block, &mut |expr| waits |= matches!(expr.kind, ExprKind::Await(_) | ExprKind::Select { awaited: true, .. }), &mut |_| {});
+    each_stmt(block, &mut |stmt| waits |= matches!(stmt.kind, StmtKind::Lock { awaited: true, .. } | StmtKind::ForEach { awaited: true, .. }));
+    waits
+}
+
 pub(crate) fn walk_block<'a>(block: &'a Block, each: &mut dyn FnMut(&'a Expr), lock: &mut dyn FnMut(&'a Stmt)) {
     for stmt in block {
         walk_stmt(stmt, each, lock);
@@ -1260,6 +1325,18 @@ fn inside(body: &Block, waits: &HashMap<String, Why>, taken: &[(String, usize, T
             nested.get_or_insert(stmt.span);
         },
     );
+    // `await for` awaits the function at each item (choice 3044), whether or not it waits.
+    let mut awaited_for = None;
+    each_stmt(body, &mut |stmt| {
+        if let StmtKind::ForEach { awaited: true, iter, .. } = &stmt.kind {
+            awaited_for.get_or_insert(iter.span);
+        }
+    });
+    if let Some(span) = awaited_for.filter(|span| error.as_ref().is_none_or(|diag| span.start <= diag.span.start)) {
+        return Err(Diag::error(span, "`await for` awaits the function for each item, and a `lock` block does not wait")
+            .note(NO_WAIT)
+            .hint("go over the items before the block or after it"));
+    }
     if let Some(diag) = error {
         return Err(diag);
     }
