@@ -185,7 +185,7 @@ The endpoints of a router ask for different things (the values of a route, a bod
 program), so their functions have different types. The router keeps each in a generic struct that has an
 interface: the struct reads what the function asks for ([fields.md](fields.md#what-uses-it)), awaits the
 function, and writes what it gives. A sketch; the names and what an endpoint may ask for are
-[`http-routing.md`](README.md#the-parts-in-order)'s:
+[`http-routing.md`](http-routing.md#what-an-endpoint-asks-for)'s:
 
 ```sg
 interface IEndpoint {
