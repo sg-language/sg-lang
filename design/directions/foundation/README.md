@@ -67,7 +67,7 @@ latency, and low use of memory and of the processor.
 
 ## The parts, in order
 
-The order follows what each part needs (3070). A page is linked here once it is written.
+The order follows what each part needs (3070; the translation of messages added, 3081). A page is linked here once it is written.
 
 | | Page | What it sets out |
 |---|---|---|
@@ -79,15 +79,16 @@ The order follows what each part needs (3070). A page is linked here once it is 
 | 6 | `http-framework.md` | The layer of ASP.NET Core: the context of a request, the pipeline, the state and the services of a program, its start and its end, a server in memory for tests |
 | 7 | `http-routing.md` | Templates, constraints, groups, what an endpoint asks for, links made from a route |
 | 8 | `http-middleware.md` | Middleware ready to use: errors, CORS, static files, compression, limits on rate, caching, health, authentication |
-| 9 | `sql.md` | The contracts of a database after ADO.NET: a source with a pool, a connection, a command, a transaction, a reader |
-| 10 | `crypto.md` | Hashes, HMAC, AES-GCM, ChaCha20, Ed25519, ECDSA, RSA, a hash of a password; for TLS, tokens and databases |
-| 11 | `tls.md` | TLS 1.3 and 1.2, X.509, the store of certificates of the system, SNI, ALPN, on the three systems |
-| 12 | `postgres.md` | A driver of PostgreSQL behind the contracts of `sql.md` |
-| 13 | `http-client.md` | A client with a chain of handlers, a pool of connections, HTTPS |
-| 14 | `http2.md`, `websockets.md` | HTTP/2, and WebSocket |
-| 15 | `compression.md` | Brotli and zstd beside gzip and deflate, and zip as a stream |
-| 16 | `observability.md` | The log, metrics, and traces after W3C |
-| 17 | `benchmarks.md` | The measurement at the end: the rivals, the cases, the rules |
+| 9 | `localization.md` | Messages in the language of the reader: a catalog for each language, the language chosen from `Accept-Language`, plural rules after CLDR; the text of a message, an attribute's among them, is its key (3081) |
+| 10 | `sql.md` | The contracts of a database after ADO.NET: a source with a pool, a connection, a command, a transaction, a reader |
+| 11 | `crypto.md` | Hashes, HMAC, AES-GCM, ChaCha20, Ed25519, ECDSA, RSA, a hash of a password; for TLS, tokens and databases |
+| 12 | `tls.md` | TLS 1.3 and 1.2, X.509, the store of certificates of the system, SNI, ALPN, on the three systems |
+| 13 | `postgres.md` | A driver of PostgreSQL behind the contracts of `sql.md` |
+| 14 | `http-client.md` | A client with a chain of handlers, a pool of connections, HTTPS |
+| 15 | `http2.md`, `websockets.md` | HTTP/2, and WebSocket |
+| 16 | `compression.md` | Brotli and zstd beside gzip and deflate, and zip as a stream |
+| 17 | `observability.md` | The log, metrics, and traces after W3C |
+| 18 | `benchmarks.md` | The measurement at the end: the rivals, the cases, the rules |
 
 ## Measured at the end
 
