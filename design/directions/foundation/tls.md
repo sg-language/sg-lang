@@ -64,7 +64,7 @@ roots where it has not.
    `std`'s, changed by its releases.
 
 3. **ALPN and SNI.** A client always sends the name it reaches (SNI) and the protocols it speaks; a server chooses
-   one of its own, `h2` and `http/1.1` from [part 15](README.md#the-parts-in-order) on, `postgresql` for a database
+   one of its own, `h2` and `http/1.1` from [part 15](http2.md) on, `postgresql` for a database
    reached with TLS from its first byte. A client that offers protocols the server speaks none of is refused, as
    RFC 7301 says.
 

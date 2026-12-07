@@ -123,7 +123,7 @@ program.
    a socket of the machine, `listenHandles()` the sockets the program was handed when it started: by systemd
    (`LISTEN_FDS`, socket activation) or by the master of [several processes](#several-processes). A server
    listens on any number at once, and each takes `ListenOptions`: a name (for the log and the counts), the
-   protocols it speaks (HTTP/1.1 until part 15 adds HTTP/2), TLS ([part 12](tls.md#the-stream)), the PROXY protocol
+   protocols it speaks (HTTP/1.1 until [part 15](http2.md) adds HTTP/2), TLS ([part 12](tls.md#the-stream)), the PROXY protocol
    ([proposal 8](#middleware-of-a-connection)), its middleware of a connection, and the length of the queue of
    the system (today `SOMAXCONN`).
 
