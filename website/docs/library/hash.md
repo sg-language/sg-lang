@@ -13,8 +13,9 @@ gives. `Hmac.sha256` is HMAC-SHA-256 (RFC 2104): a hash under a secret key, the 
 comes from someone who holds the key and was not changed on the way; webhooks, signed cookies and JWTs
 with `HS256` are checked with it. Both are written in SG in `std.hash`, inside the module `std`.
 
-No other hash and no cipher come with the language. Encryption, passwords and TLS stay with C libraries
-that are looked after for that (OpenSSL, libsodium), behind a module whose users write no `unsafe`. A
+No other hash and no cipher come with the language yet. Until they do, encryption, passwords and TLS are
+reached through C libraries that are looked after for that (OpenSSL, libsodium), behind a module whose users
+write no `unsafe`. A
 password is never stored as a SHA-256: that takes a hash made slow on purpose, such as Argon2 from
 libsodium.
 

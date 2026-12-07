@@ -11,3 +11,4 @@ details, which are in [the decisions by topic](../rules/README.md).
 | [Reaching what C reaches, the direction](reaching-what-c-reaches.md) | 16 November 2026 | No preview while C can do work SG cannot: the parts that close the gap |
 | [Windows, the direction](windows.md) | 17 November 2026 | How SG reaches Windows beside Linux and macOS |
 | [Interfaces of your own, the direction](interfaces.md) | Planned 5 December 2026, to build before the preview; the names and the first step of the pilot (declaring, `where`) are built | Contracts the packages share: an interface used as a type, names with `I`, sync and async apart, the renaming, the pilot |
+| [The foundation, the direction](foundation/README.md) | Set out 7 December 2026, a page for each part before it is built | The modules as a foundation after Kestrel, ASP.NET Core and ADO.NET: the aim, how the work is done, the parts in order, the measurement at the end |

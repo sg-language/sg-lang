@@ -10,7 +10,10 @@ A language's reason to exist should fit in one sentence. The direction changed o
 became: **a systems language as fast as C, without macros, that gives Rust's compile-time guarantees in a
 notation that reads like C#.** On 27 November 2026 it became, for a few hours, "a systems language small like
 C, readable like C#, fast and memory safe like Rust" (choice 2079); naming other languages was dropped the same
-day, and it is now (choice 2080): **a small systems language that makes fast software safe by construction.** The
+day, and it became (choice 2080): "a small systems language that makes fast software safe by construction". On 6
+December 2026 SG stopped being a systems programming language and moved between Rust and Go, nearer Go, and the
+sentence is now (choice 3065): **SG is a small, memory-safe programming language**, with the tagline **Simple
+code that runs fast and stays safe** ([the foundation](directions/foundation/README.md)). The
 solutions come from Rust, the naming and the notation are ours. No arena. A
 side project / research, with no revenue goal.
 
