@@ -1,0 +1,8 @@
+panic: the comparison 10 of 100 items stops
+  --> panic_task_group_sort.sg:32:13
+ 32 |             panic($"the comparison {stop} of {count} items stops")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `sorting` started here:
+  --> panic_task_group_sort.sg:53:19
+ 53 |         group.add(sorting(stop < 1000 ? 100 : 1000, stop))
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

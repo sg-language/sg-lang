@@ -3935,6 +3935,24 @@ SG_COLD static _Noreturn void sg_assert_fail_t(const char* text, sg_str l, sg_st
    order, or in the reverse order, are read once. `by` is given to `compare` as it is: the
    function of `sortBy` when it is a value, NULL otherwise. */
 #define SG_SORT_RUN 32
+/* What a sort holds, let go of where it ends: at its end, and where a `compare` that panics in a
+   task of a group or in a test unwinds through it. Whenever `compare` runs, `from` holds every
+   item once (the runs are made in place between comparisons, and a merge only reads it), so its
+   items are put back where the items are, and the room the sort took is given back. */
+typedef struct {
+    uint8_t* items;
+    uint8_t** from;
+    uint8_t* room;
+    int64_t* bounds;
+    int64_t count;
+    size_t size, align;
+} sg_sort_held;
+static void sg_sort_end(sg_sort_held* held) {
+    if (*held->from != held->items) memcpy(held->items, *held->from, (size_t)held->count * held->size);
+    free(held->bounds);
+    if (held->align > 16) sg_aligned_free(held->room);
+    else free(held->room);
+}
 static void sg_sort(void* items, int64_t count, size_t size, int (*compare)(const void*, const void*, const void*), const void* by) {
     if (count < 2) return;
     uint8_t* from = items;
@@ -3944,6 +3962,7 @@ static void sg_sort(void* items, int64_t count, size_t size, int (*compare)(cons
     uint8_t* to = sg_alloc((size_t)count * size, align);
     int64_t* bounds = malloc((size_t)(count / SG_SORT_RUN + 2) * sizeof(int64_t));
     if (!to || !bounds) abort();
+    sg_sort_held kept __attribute__((cleanup(sg_sort_end))) = { items, &from, to, bounds, count, size, align };
     /* `to` is free until the merging starts: its first item holds the one being moved. */
     uint8_t* held = to;
     int64_t runs = 0;
@@ -3994,10 +4013,6 @@ static void sg_sort(void* items, int64_t count, size_t size, int (*compare)(cons
         runs = merged;
         uint8_t* swap = from; from = to; to = swap;
     }
-    free(bounds);
-    if (from != (uint8_t*)items) { memcpy(items, from, (size_t)count * size); to = from; }
-    if (align > 16) sg_aligned_free(to);
-    else free(to);
 }
 SG_COLD static _Noreturn void sg_assert_fail_s(const char* text, sg_str l, sg_str r, const char* loc) {
     SG_PANIC_START();
