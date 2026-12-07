@@ -286,24 +286,21 @@ without one has not been looked at since 27 November 2026.
   no time to measure.
 
 - **A loop whose body waits, over an iterator function** (choices 3043 and 3044, measured on 7 December 2026,
-  choice 3057): in an async function, `for x in upTo(n) { sum += await work(x + round) }` takes 3.2 times the loop
-  written by hand, `for i in 0..n { sum += await work(i + round) }` (34.2 ms against 10.8 ms for 100,000 items
-  200 times; 3.3 and 3.1 times at 1,000 and at 10,000,000 items). Over an iterator function that waits, `await for
-  x in worked(n, round) { sum += x }` takes 1.6 times the loop by hand (17.0 ms against 10.9 ms), and 2.5 times
-  when its body awaits as well (26.9 ms against 10.9 ms), although that loop does more than the first. **Why: our
-  code.** The `switch` of an async machine jumps to its places to come back to, which lie inside its loops; a loop
-  entered in its middle is no loop to the C compiler, which keeps nothing of it in registers and does not lay it
-  out as one, and the same program takes from 25 to 49 ms as it is laid out. Each machine also writes the place it
-  is at into its frame before every call it awaits, where only a call that waits needs it. By hand in the C of the
-  first case, each loop entered only at its top and the place written only where the machine waits take 19% off
-  (27.7 ms against 34.1 ms); that change, to every async function with a loop, comes next, measured with the
-  server lane ([choice 3057](../design/decisions/2026-12-07.md#a-for-and-an-iterator-that-wait)). The rest is the
-  frames: the copy of the iterator function and the body of the loop are async machines of their own, each started
-  at each item, writing what it is given, its place and its result into its frame and reading them back, where the
-  loop by hand polls one machine. A machine that is awaited could take what it is given as arguments of C and write
-  its frame only when it waits; that is a direction, not yet a plan. A body that does not wait costs nothing: such
-  a loop in an async function takes the time of the loop by hand and of the same loop in a function that does not
-  wait (1.55 ms).
+  choices 3057 to 3059): in an async function, `for x in upTo(n) { sum += await work(x + round) }` takes 2.5 times
+  the loop written by hand, `for i in 0..n { sum += await work(i + round) }` (26.9 ms against 10.8 ms for 100,000
+  items 200 times; 2.6 times at 1,000 and at 10,000,000 items). Over an iterator function that waits, `await for x
+  in worked(n, round) { sum += x }` takes 1.5 times the loop by hand (15.8 ms against 10.8 ms), and 2.4 times when
+  its body awaits as well (26.4 ms against 11.1 ms), although that loop does more than the first. **Why: our code.**
+  The copy of the iterator function and the body of the loop are async machines of their own, each started at each
+  item, writing what it is given, its place and its result into its frame and reading them back, where the loop by
+  hand polls one machine. A machine that is awaited could take what it is given as arguments of C and write its
+  frame only when it waits; that is a direction, not yet a plan. The first case took 3.2 times the loop by hand
+  until the loops of a machine were made loops again, each entered only at its top, and the place a machine is at
+  written into its frame only where it waits
+  ([choices 3058 and 3059](../design/decisions/2026-12-07.md#the-loops-of-a-machine-made-loops-again)): before,
+  the jump of the machine's `switch` into the middle of a loop left the C compiler no loop to keep in registers.
+  A body that does not wait costs nothing: such a loop in an async function takes the time of the loop by hand and
+  of the same loop in a function that does not wait (1.55 ms).
 
 - **A small function not put in the place of its call** (the package `unicode`, slice 202): `codeAt`, the code
   of a character decoded from three or four bytes, was called, not inlined, by the C compiler, at each character

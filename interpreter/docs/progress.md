@@ -1188,8 +1188,15 @@ it is polled, where its frame kept it, and takes the time of the named async fun
 On the way, a `continue` of an outer loop by name in the interpreter, and the frames of a stack of three async
 functions in lldb, were put right.
 
-The loops of a machine made loops again come next (3057), then the rest of the lambdas: a replacement of `Regex`
-made by a lambda and the lazy argument of `Log` (3025).
+The loops of an async machine are loops to the C compiler again (3058-3062): a loop that a place to come back to
+lies in is entered only at its top, which jumps on to the place, and the machine writes the place into its frame
+only when it waits. A loop over an iterator function whose body waits takes 0.74 to 0.78 of its time before, 2.5
+times the loop by hand where it took 3.2, and `await for` 0.87 to 0.94; the servers of the server lane take the
+time they took, and a machine that comes back to a place passes one branch more at the top of each loop around it,
+a cost of 2 to 3% where a channel stops both tasks at every item. The copy of an async function given a lambda no
+longer has the start of a task.
+
+The rest of the lambdas comes next: a replacement of `Regex` made by a lambda and the lazy argument of `Log` (3025).
 
 Next come the heavy level of the stand and the whole table of the file server, run at night. XML is not in `std` (1551, in place of 1413)
 and is left to the community, not an official package (2427). After them come the reference of the language on the site
