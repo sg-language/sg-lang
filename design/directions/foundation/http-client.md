@@ -161,7 +161,7 @@ open: a bound on connections and on their life, a time on every call, and trying
 
 12. **What the remote sends is bounded:** the head of an answer 64 KB, as .NET's; a body read into a type 4 MB, or
     the limit the call names; a body compressed (`gzip`, `deflate`, and `br` and `zstd` after
-    [part 16](README.md#the-parts-in-order)) counted after it is decompressed, so that a small answer cannot become
+    [part 16](compression.md#over-http)) counted after it is decompressed, so that a small answer cannot become
     a large one in memory.
 
 13. **The log of a call** writes its method, origin, path, status and time: never its query, its headers or its

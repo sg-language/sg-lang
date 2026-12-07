@@ -178,7 +178,7 @@ roots where it has not.
 - **Encrypted Client Hello:** few servers offer it yet; waits for a program that asks.
 - **Getting certificates from an ACME authority** (Caddy's, Go's `autocert`): a tool beside the program renews the
   files, and proposal 9 takes them; a later part may write it.
-- **Compressed certificates** (RFC 8879): after [part 16](README.md#the-parts-in-order), measured.
+- **Compressed certificates** (RFC 8879): after [part 16](compression.md), measured.
 - **QUIC and HTTP/3.**
 
 ## What the language gains
