@@ -2875,7 +2875,8 @@ fn the_trial_of_net() {
 /// the load of `trials/server/load/load.c`, quickly: the store filled and every answer checked byte
 /// for byte, with commands in flight, with values of 64 KB and with idle connections open; the HTTP
 /// server with connections kept, closed after each request, and at a fixed rate. Nothing is timed.
-/// The load waits on epoll or kqueue, so not on Windows.
+/// A run whose idle connections alone were reset is made once more (choice 3055). The load waits on
+/// epoll or kqueue, so not on Windows.
 #[cfg(unix)]
 #[test]
 fn the_servers_of_the_server_lane() {
@@ -2924,14 +2925,28 @@ fn the_servers_of_the_server_lane() {
         }
         // The server is ended before a run that failed is told, so that it is not left running.
         let failed = runs.iter().find_map(|args| {
-            let out = Command::new(&load)
-                .arg(name)
-                .arg(format!("127.0.0.1:{port}"))
-                .args(args.split(' '))
-                .finished();
-            let (code, stdout, stderr) = ran(&out);
-            let answered = stdout.contains("\"answers\":") && !stdout.contains("\"answers\":0,");
-            (code != 0 || !answered).then(|| format!("{name} {args}: exit {code}\n{stdout}\n{stderr}"))
+            let run = || {
+                let out = Command::new(&load)
+                    .arg(name)
+                    .arg(format!("127.0.0.1:{port}"))
+                    .args(args.split(' '))
+                    .finished();
+                let (code, stdout, stderr) = ran(&out);
+                let answered = stdout.contains("\"answers\":") && !stdout.contains("\"answers\":0,");
+                (code != 0 || !answered).then(|| (stdout.clone(), format!("{name} {args}: exit {code}\n{stdout}\n{stderr}")))
+            };
+            let (stdout, failed) = run()?;
+            // Beside the other tests macOS keeps at most 128 connections waiting to be taken, and
+            // resets those over it: the idle connections are opened again once when only they failed,
+            // all 200 of them, before the load, with no answer wrong.
+            let reset = |stdout: &str| {
+                let ready = stdout.lines().find_map(|line| line.strip_prefix("ready ")?.split_once(" idle connections, ")?.1.strip_suffix(" failed"));
+                ready.is_some_and(|n| n != "0") && stdout.contains("\"wrong\":0,")
+            };
+            if !reset(&stdout) {
+                return Some(failed);
+            }
+            run().map(|(_, again)| format!("{failed}\nand again:\n{again}"))
         });
         child.kill().unwrap();
         child.wait().unwrap();
