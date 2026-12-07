@@ -165,6 +165,10 @@ module.exports = grammar({
     // `Pair<int, int> {` builds a generic struct field by field, or a collection item by item:
     // what follows the `{` says, `first = 1` or `1, 2`.
     [$.struct_expression, $._collection_type],
+
+    // `async Func<int, int> f` is a field of that type, which the compiler refuses with its
+    // reason, and `async Func<int, int> make()` an async method that returns a `Func`.
+    [$._plain_type, $.async_type],
   ],
 
   rules: {
@@ -468,6 +472,7 @@ module.exports = grammar({
 
     // A type that does not start with `read` or `ref`: what a variable is declared with.
     _owned_type: $ => choice(
+      $.async_type,
       $.shared_type,
       $.weak_type,
       $.raw_pointer_type,
@@ -506,6 +511,9 @@ module.exports = grammar({
     atomic_type: $ => seq('atomic', field('type', $._owned_type)),
 
     vector_type: $ => seq('vector', field('type', $._plain_type)),
+
+    // `read async Func<int, bool>`: a function lent to an async function that may wait.
+    async_type: $ => prec.dynamic(-1, seq('async', field('type', $.generic_type))),
 
     primitive_type: _ => token(choice(...PRIMITIVE_TYPES)),
 

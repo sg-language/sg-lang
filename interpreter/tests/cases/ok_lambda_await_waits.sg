@@ -1,0 +1,76 @@
+// What a lambda lent to a `read async Func` waits for (choice 3041): a delay, a locked value
+// with `await lock ... when`, the channels of `await select`, and a token cancelled while it
+// waits. Its machine comes back to where it waited, with what it reaches.
+
+struct Mailbox {
+    List<string> letters
+    bool closed
+}
+
+async int each(int times, read async Func<int, int> step) {
+    var sum = 0
+    for i in 0..times {
+        sum += await step(i)
+    }
+    return sum
+}
+
+async int fill(shared locked Mailbox box) {
+    return await each(3, i => {
+        await Task.delay(1)
+        lock box as b {
+            b.letters.add($"letter {i}".toString())
+        }
+        return i
+    })
+}
+
+async void produce(Sender<int> out, int from, int to) {
+    for i in from..to {
+        _ = await out.sendAsync(i)
+    }
+}
+
+async void run() {
+    var box = new shared locked Mailbox { letters = List<string>(), closed = false }
+    var filler = fill(share box)
+    var taken = await each(3, i => {
+        var got = 0
+        await lock box as b when b.letters.length() > 0 {
+            got = (int)(b.letters.removeLast() ?? "").length()
+        }
+        return got
+    })
+    print(await filler)
+    print(taken)
+
+    var small = Channel<int>(4)
+    var large = Channel<int>(4)
+    var a = produce(small.sender(), 1, 4)
+    var b = produce(large.sender(), 100, 102)
+    var total = 0
+    var rounds = await each(10, i => {
+        var got = 0
+        await select {
+            small.receive() as n => got = n
+            large.receive() as n => got = n
+            ended => got = 0
+        }
+        total += got
+        return got > 0 ? 1 : 0
+    })
+    await a
+    await b
+    print($"{rounds} rounds, {total} in all")
+
+    var source = CancellationSource.after(20)
+    var cut = await each(2, i => {
+        var waited = await Task.delay(5000, read source.token())
+        return waited is Ok ? 1 : 10
+    })
+    print(cut)
+}
+
+void main() {
+    run().wait()
+}

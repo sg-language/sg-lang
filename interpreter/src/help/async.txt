@@ -31,6 +31,10 @@ SYNOPSIS
      f(x).wait()
             waits for it from code that is not async
 
+     async int retry(read async Func<int, int?> attempt)
+            takes a function lent to the call that may wait: a lambda that
+            awaits, or an async function by its name
+
 DESCRIPTION
      async in front of a function makes each call of it a light task. A call
      gives a Task<T>, where T is the type written after async. The task starts
@@ -52,7 +56,9 @@ DESCRIPTION
      wait.
 
      An async function is not a value: it is called by its name, not kept in a
-     variable or given to Task.run.
+     variable or given to Task.run. It goes by its name to a read async Func
+     parameter of another async function, which awaits it where it calls it,
+     as it goes to a lambda that awaits (x => ...).
 
      An interface of the program declares async methods too. A call through
      the interface is awaited where it is written, and an async method may

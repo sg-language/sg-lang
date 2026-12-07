@@ -544,6 +544,49 @@ held is dropped (`dispose` runs), whoever waits for it panics in turn, and the g
 connection does not end the server. The program then ends with 1, and a test fails. A panic anywhere else,
 or inside a `lock` block, still ends the program at once.
 
+An async function takes a function that may wait as a `read async Func<...>` parameter, and awaits it where it
+calls it. It is given a [lambda](04-functions.md#lambdas) that awaits, or an async function by its name:
+
+```sg
+async int? fetchPort(int i) {
+    await Task.delay(1)
+    if i == 2 {
+        return 8000 + i
+    }
+    return null
+}
+
+async int retry(int times, read async Func<int, int?> attempt) {
+    for i in 0..times {
+        var got = await attempt(i)
+        if got is not null {
+            return got
+        }
+    }
+    return -1
+}
+
+async void main() {
+    var tries = 0
+    var port = await retry(5, i => {
+        tries += 1
+        return await fetchPort(i)
+    })
+    print($"{port} after {tries} tries")
+    print(await retry(5, fetchPort))
+}
+```
+
+It prints:
+
+```text
+8002 after 3 tries
+8002
+```
+
+The lambda is lent to the call, as any lambda is: it counts the tries in a variable around it, and no task of it
+is kept, so it is always awaited where it is called.
+
 ## Cancellation
 
 A `CancellationSource` cancels; its `token()` is handed to the work, which looks at it where it chooses:

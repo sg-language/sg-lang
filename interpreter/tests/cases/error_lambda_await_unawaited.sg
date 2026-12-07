@@ -1,0 +1,8 @@
+// A `read async Func` is awaited where it is called (choice 3039): no task of it is kept.
+async int apply(read async Func<int, int> f, int x) {
+    return f(x)
+}
+
+async void main() {
+    print(await apply(x => x, 1))
+}

@@ -17,6 +17,7 @@ learn: ../docs/learn/book/04-functions.md#functions-as-values
 | `Func<int, bool> keep = isEven`, `count(read xs, isEven)` | the name of a function at the top level, as a value |
 | `count(read xs, x => x > limit)`, `fold(read xs, 0, (a, b) => a + b)` | a lambda, written where a `read Func<...>` parameter takes it |
 | `int count(read List<int> xs, read Func<read int, bool> keep)` | a parameter lent a function for the call: a lambda or a named one |
+| `async int retry(int times, read async Func<int, int?> attempt)` | a parameter of an async function lent one that may wait, called as `await attempt(i)` |
 | `keep(4)`, `rule.check(x)` | a call through the variable or the field that holds it |
 | `List<Func<int, int>>`, `Func<read string, void>?` | kept in a collection, or missing |
 | `Task.run(work, 1000)` | a task that runs the function it holds |
@@ -47,15 +48,21 @@ call where the `Func` returns nothing, `o => total += o.amount`) or a block that
 variables around it, and `this`, for as long as the call runs: a variable it only reads is lent to the call as
 `read`, one it changes as `ref`, as if it were one more argument, so nothing else changes them meanwhile and the
 lambda moves none of them out. `return` and `try` leave the lambda, `break` and `continue` only a loop of its
-own, and it does not `await`. A named function goes to such a parameter by its name, `count(read xs, isOdd)`; a
+own, and it does not `await` (one given to a `read async Func` may, below). A named function goes to such a parameter by its name, `count(read xs, isOdd)`; a
 `Func` in a variable is lent, `read f`. The function given one calls it, or gives it on as it is to another
 `read Func` parameter, and does nothing else with it, since it cannot tell a lambda from a named function.
+
+A `read async Func<...>` is a parameter of an async function, and nothing else: a function lent to the call that
+may wait. The function awaits it where it calls it, `await attempt(i)`, or gives it on as it is to another
+`read async Func`; it is given a lambda that awaits, a named async function, or a named function that does not
+wait, by its name. A method of an interface takes none.
 
 Compiled, a call given a lambda runs a copy of the function it calls, made for that call: the copy calls the
 lambda's body by its name, and the body reaches the variables around it by their addresses, kept on the stack.
 There is no heap and no call through a pointer, and the C compiler puts the body in its place, so the loop runs
 as the one written by hand. A call through an interface or through a `Func` is not given a lambda, since the
-function it runs is found only when the program runs.
+function it runs is found only when the program runs. A lambda that waits is an async function of its own, whose
+frame lies in the frame of the copy that awaits it.
 
 The checker follows the calls through a `Func` as it follows calls by name: in a `lock` block, a call through
 one is refused when it could be a function that waits. `Task.run` takes a `Func` where it takes the name of a

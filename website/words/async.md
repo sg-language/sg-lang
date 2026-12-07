@@ -20,6 +20,7 @@ library: ../docs/library/tasks.md#taskr
 | `var t = f(x)` | starts `f` as a task, which runs until it first waits |
 | `await f(x)` | runs `f` as part of this task, and gives what it returns |
 | `f(x).wait()` | waits for it from code that is not async |
+| `async int retry(read async Func<int, int?> attempt)` | takes a function lent to the call that may wait: a lambda that awaits, or an async function by its name |
 
 ## What it means
 
@@ -37,6 +38,8 @@ borrow goes to it, and a `shared` value goes as one more owner. `await f(read xs
 on, so it may borrow. Every task is waited for, on every path, with `await` or with `wait`.
 
 An async function is not a value: it is called by its name, not kept in a variable or given to `Task.run`.
+It goes by its name to a `read async Func` parameter of another async function, which awaits it where it calls
+it, as it goes to a lambda that awaits ([`x => ...`](lambda.md)).
 
 An [interface](interface.md) of the program declares async methods too. A call through the interface is
 awaited where it is written, and an async method may await itself that way.

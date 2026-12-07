@@ -267,6 +267,19 @@ without one has not been looked at since 27 November 2026.
 
 ## Compiled code
 
+- **A lambda given to an async function** (choices 3028 and 3042, measured on 7 December 2026): an awaited
+  async function given a lambda that does not wait, `await each(n, i => (i + round) * 3 + 1)`, takes 2.0 times
+  the loop written by hand in the async function around it (10.3 ms against 5.1 ms for 100,000 items 200 times,
+  the same at 1,000 and at 10,000,000 items), through a `read Func` or a `read async Func` alike. **Why: our
+  code.** The copy made for the lambda is an async function, whose variables lie in its frame, and the lambda
+  reaches `round` through an `int32_t*` kept in the struct of what it reaches: the C compiler cannot tell that
+  the pointer does not point into the frame, so it writes the variables of the loop to memory and reads `round`
+  again at each round. With `round` itself in the struct, the C written by hand took 2.6 ms. A variable the
+  lambda only reads cannot change while the call runs (choice 3016), so a value that is copied can be kept in
+  the struct instead of its address; this is the next change. A lambda that waits costs what the same code
+  written as a named async function costs (1.03 times), which is 1.58 times the loop by hand: one more frame
+  is started and polled at each call.
+
 - **A small function not put in the place of its call** (the package `unicode`, slice 202): `codeAt`, the code
   of a character decoded from three or four bytes, was called, not inlined, by the C compiler, at each character
   of the quick check of the normal forms, and the call took a fifth of the time. **Why: our code.** Each

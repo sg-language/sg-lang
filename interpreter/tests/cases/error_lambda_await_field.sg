@@ -1,0 +1,8 @@
+// An `async Func` is lent to an async function, not kept (choice 3039): a field cannot hold
+// one.
+struct Holder {
+    async Func<int, int> f
+}
+
+void main() {
+}

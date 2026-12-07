@@ -34,7 +34,7 @@ pub(crate) fn lower(prog: &mut Program) {
             .map(|place| FieldDecl {
                 public: true,
                 readonly: false,
-                ty: TypeExpr { mode: None, holder: None, checked: false, locked: false, atomic: None, raw: 0, vector: false, name: format!("{name}#{place}"), args: Vec::new(), suffixes: Vec::new(), span: nowhere },
+                ty: TypeExpr { mode: None, holder: None, checked: false, locked: false, atomic: None, raw: 0, vector: false, is_async: false, name: format!("{name}#{place}"), args: Vec::new(), suffixes: Vec::new(), span: nowhere },
                 name: place.to_string(),
                 span: nowhere,
                 bits: None,
@@ -74,7 +74,7 @@ pub(crate) fn holds_tuple(ty: &Ty) -> bool {
         Ty::Tuple(..) => true,
         Ty::Ptr(inner) | Ty::Nullable(inner) | Ty::List(inner) | Ty::Set(inner) | Ty::Array(inner, _) | Ty::Vector(inner, _) | Ty::Slice(inner) | Ty::Shared(inner, _) | Ty::Weak(inner, _) | Ty::Locked(inner) | Ty::Task(inner) | Ty::Channel(inner) | Ty::Sender(inner) | Ty::Atomic(inner) | Ty::Raw(inner) | Ty::Read(inner) | Ty::Ref(inner) => holds_tuple(inner),
         Ty::Result(a, b) | Ty::Map(a, b) | Ty::Entry(a, b) => holds_tuple(a) || holds_tuple(b),
-        Ty::Func(params, ret) | Ty::CFunc(params, ret) => params.iter().any(holds_tuple) || holds_tuple(ret),
+        Ty::Func(params, ret, _) | Ty::CFunc(params, ret) => params.iter().any(holds_tuple) || holds_tuple(ret),
         _ => false,
     }
 }
@@ -107,7 +107,7 @@ pub(crate) fn lowered(ty: &Ty, structs: &[(Vec<Ty>, String)]) -> Ty {
         Ty::Result(a, b) => Ty::Result(on(a), on(b)),
         Ty::Map(a, b) => Ty::Map(on(a), on(b)),
         Ty::Entry(a, b) => Ty::Entry(on(a), on(b)),
-        Ty::Func(params, ret) => Ty::Func(params.iter().map(|param| lowered(param, structs)).collect(), on(ret)),
+        Ty::Func(params, ret, waits) => Ty::Func(params.iter().map(|param| lowered(param, structs)).collect(), on(ret), *waits),
         Ty::CFunc(params, ret) => Ty::CFunc(params.iter().map(|param| lowered(param, structs)).collect(), on(ret)),
         other => other.clone(),
     }

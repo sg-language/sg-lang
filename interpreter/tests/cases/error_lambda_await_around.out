@@ -1,0 +1,10 @@
+error: the async function `apply` awaits itself around: `apply` awaits `down` awaits `apply`
+  an awaited call runs inside the task of its caller, so a task that holds itself would have no end
+  --> error_lambda_await_around.sg:4:18
+ 4 |     return await f(x)
+   |                  ^
+  `down` awaits `apply` here:
+  --> error_lambda_await_around.sg:11:18
+ 11 |     return await apply(down, n - 1)
+    |                  ^^^^^
+  hint: lend a lambda that starts the function as a task of its own and awaits the task: `x => { var task = f(x); return await task }`

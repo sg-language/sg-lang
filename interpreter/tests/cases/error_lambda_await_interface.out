@@ -1,0 +1,6 @@
+error: a method of an interface takes no `read async Func`
+  a call through an interface runs the method of the type behind the value, found when the program runs, and a function that may wait is lent only to a call of a function or a method named where the call is written
+  --> error_lambda_await_interface.sg:4:30
+ 4 |     async int run(read this, read async Func<int, int> f)
+   |                              ^^^^^^^^^^^^^^^^^^^^^^^^^
+  hint: a method of the type itself takes one

@@ -4,8 +4,9 @@
   (3014, not taken: a struct that implements an interface does it, its state in its fields); a lambda given to
   a call through an interface or through a `Func` (3031: the compiled call runs a copy of the function made for
   the lambda, so the function has to be known where the call is written); `break`, `continue` or `return` of the
-  code around the lambda from inside it (3030, not taken); a lambda that awaits, and a `read async Func`
-  parameter (3029); a lambda that gives a borrow of a variable around it, `p => read first.name` (3038: only a
+  code around the lambda from inside it (3030, not taken); a lambda that awaits given to a method of the library,
+  through an interface or a `Func`, or to a function that is not async, a `for` over an iterator function in an
+  async function whose body waits, and an iterator that waits, `await for` (3043-3045); a lambda that gives a borrow of a variable around it, `p => read first.name` (3038: only a
   part of what the lambda is lent); a `try` in a lambda whose result type is found from its body, or a type found
   from a `null` or a `$"..."` it returns (3036: the types are written after the call's name); a replacement of
   `Regex` made by a lambda, and the lazy argument of `Log` (3025). A function that gives a new lambda to itself at every level deep is an error (3020): a lambda

@@ -1,0 +1,12 @@
+["held by each"]
+5
+["outer", "round 0", "round 1", "round 2", "round 3", "round 4"]
+after the groups
+panic: stops at round 2
+  --> panic_task_group_lambda_await.sg:24:13
+ 24 |             panic($"stops at {mine}")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `work` started here:
+  --> panic_task_group_lambda_await.sg:35:15
+ 35 |     group.add(work(2))
+    |               ^^^^^^^

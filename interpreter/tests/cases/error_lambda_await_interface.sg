@@ -1,0 +1,8 @@
+// A call through an interface runs a method found when the program runs, which has no copy for
+// what it is lent (choice 3031): a method of an interface takes no `read async Func`.
+interface IRunner {
+    async int run(read this, read async Func<int, int> f)
+}
+
+void main() {
+}

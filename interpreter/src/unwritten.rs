@@ -167,7 +167,7 @@ impl<'a> Finder<'a> {
             Callee::Plain => !self.bodies.contains(name),
             Callee::Static { owner, name } => !self.bodies.contains(&format!("{owner}.{name}")),
             Callee::Method { owner, .. } => !self.bodies.contains(&format!("{owner}.{name}")),
-            Callee::Value | Callee::FieldValue(_) | Callee::Interface { .. } | Callee::Extern | Callee::Variadic(_) | Callee::CValue(_) | Callee::CFieldValue(..) => false,
+            Callee::Value { .. } | Callee::FieldValue(_) | Callee::Interface { .. } | Callee::Extern | Callee::Variadic(_) | Callee::CValue(_) | Callee::CFieldValue(..) => false,
             _ => true,
         }
     }

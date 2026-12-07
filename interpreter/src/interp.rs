@@ -7740,6 +7740,11 @@ impl<'a, 'e> Interp<'a, 'e> {
     #[inline(never)]
     fn await_value(&mut self, expr: &'a Expr, frame: &mut Frame) -> Res<Value> {
         let ExprKind::Await(inner) = &expr.kind else { unreachable!() };
+        // `await f(x)` of a `read async Func` runs the lambda or the function it was lent here,
+        // on the fiber of the task that awaits it (choice 3042).
+        if let ExprKind::Call { callee: Callee::Value { .. }, .. } = &inner.kind {
+            return self.expr(inner, frame);
+        }
         if let ExprKind::Call { name, args, callee: Callee::Plain, .. } = &inner.kind {
             if let Some(func) = self.funcs.get(name.as_str()).copied().filter(|func| func.is_async) {
                 let values = self.values(args, frame)?;
@@ -7802,7 +7807,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                 };
                 Ok(Value::Group(Rc::new(RefCell::new(Group { tasks: Vec::new(), limit }))))
             }
-            Callee::Value => {
+            Callee::Value { .. } => {
                 let target = match strip(frame.slot(name).borrow().clone()) {
                     Value::Func(target) => target,
                     Value::Lambda(lambda) => {
@@ -7913,7 +7918,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                 }
                 self.call_c(Some(target.addr), name, params, &expr.ty, args, expr, frame)
             }
-            Callee::Value | Callee::CValue(_) => unreachable!("a variable is called without a receiver"),
+            Callee::Value { .. } | Callee::CValue(_) => unreachable!("a variable is called without a receiver"),
             Callee::Join => {
                 let Value::Str(separator) = strip(self.expr(&args[0], frame)?) else {
                     unreachable!("the checker makes the separator text")
@@ -8348,7 +8353,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                 self.change_reserved(mark..lent)?;
                 // The methods given a function of an item (choices 3023, 3037).
                 if !matches!(name.as_str(), "sortBy" | "sortByKey" | "binarySearchBy" | "lowerBoundBy" | "upperBoundBy") && crate::lent::item_func(expr).is_some() {
-                    let (Ty::Func(params, _), Some(item)) = (args[0].ty.strip_borrow(), items_in(&recv_expr.ty)) else {
+                    let (Ty::Func(params, _, _), Some(item)) = (args[0].ty.strip_borrow(), items_in(&recv_expr.ty)) else {
                         unreachable!("the checker gives these a function and items")
                     };
                     let lend = params[0] != *item;
@@ -8358,7 +8363,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                 // list, an array or a slice.
                 if matches!(name.as_str(), "sortBy" | "sortByKey" | "binarySearchBy" | "lowerBoundBy" | "upperBoundBy") {
                     let func = &args[args.len() - 1];
-                    let (Ty::Func(params, _), Some(item)) = (func.ty.strip_borrow(), items_in(&recv_expr.ty)) else {
+                    let (Ty::Func(params, _, _), Some(item)) = (func.ty.strip_borrow(), items_in(&recv_expr.ty)) else {
                         unreachable!("the checker gives these a function and items")
                     };
                     // The function of `sortByKey` gives a key of one item (choice 3038).

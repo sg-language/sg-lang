@@ -1,0 +1,18 @@
+// A function lent to a `read async Func` runs in the task that awaits it (choice 3040): one
+// that holds the thread is refused, as a call of it is.
+async void slow() {
+    await Task.delay(1)
+}
+
+int waits(int x) {
+    slow().wait()
+    return x
+}
+
+async int apply(read async Func<int, int> f, int x) {
+    return await f(x)
+}
+
+async void main() {
+    print(await apply(waits, 1))
+}

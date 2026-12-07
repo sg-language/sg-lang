@@ -1,0 +1,8 @@
+// An `async Func` is lent (choice 3039): the parameter is written `read async Func`.
+async int apply(async Func<int, int> f, int x) {
+    return await f(x)
+}
+
+async void main() {
+    print(await apply(x => x, 1))
+}

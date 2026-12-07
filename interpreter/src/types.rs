@@ -593,7 +593,7 @@ pub fn realize(ty: &Ty) {
             realize(a);
             realize(b);
         }
-        Ty::Func(params, ret) | Ty::CFunc(params, ret) => {
+        Ty::Func(params, ret, _) | Ty::CFunc(params, ret) => {
             params.iter().for_each(realize);
             realize(ret);
         }
@@ -675,11 +675,13 @@ pub enum Ty {
     List(Box<Ty>),
     /// `HashMap<K, V>`: built in.
     Map(Box<Ty>, Box<Ty>),
-    /// `Func<A, B, R>`: the address of a named function that takes `A` and `B` and returns `R`.
-    Func(Vec<Ty>, Box<Ty>),
+    /// `Func<A, B, R>`: the address of a named function that takes `A` and `B` and returns `R`,
+    /// or a lambda lent to a call. `true` for `async Func<A, B, R>`, one that may wait: only a
+    /// `read` parameter of an async function, called with `await` (choices 3039-3042).
+    Func(Box<[Ty]>, Box<Ty>, bool),
     /// `CFunc<A, B, R>`: a pointer to a function as C calls it, which may be `null`: an
     /// `export` function of SG, a function of C, or an address C gave. Plain data.
-    CFunc(Vec<Ty>, Box<Ty>),
+    CFunc(Box<[Ty]>, Box<Ty>),
     /// `HashSet<T>`: built in.
     Set(Box<Ty>),
     /// What a `for` over a `HashMap<K, V>` gives: a `key` and a `value`.
@@ -783,7 +785,7 @@ impl Ty {
                 inner.has_distinct()
             }
             Ty::Result(a, b) | Ty::Map(a, b) | Ty::Entry(a, b) => a.has_distinct() || b.has_distinct(),
-            Ty::Func(params, ret) | Ty::CFunc(params, ret) => params.iter().any(Ty::has_distinct) || ret.has_distinct(),
+            Ty::Func(params, ret, _) | Ty::CFunc(params, ret) => params.iter().any(Ty::has_distinct) || ret.has_distinct(),
             Ty::Int(_) | Ty::Float(_) | Ty::Param(..) | Ty::Bool | Ty::Char | Ty::Str | Ty::Fmt | Ty::Void | Ty::Never | Ty::Null | Ty::Struct(_) | Ty::Enum(_) | Ty::Interface(_) | Ty::Formatter | Ty::TextIter(_) | Ty::Reader(_) | Ty::Writer | Ty::Group | Ty::Source | Ty::Token | Ty::Listener(_) | Ty::Socket(_) | Ty::CString => false,
         }
     }
@@ -800,7 +802,7 @@ impl Ty {
                 inner.has_param()
             }
             Ty::Result(a, b) | Ty::Map(a, b) | Ty::Entry(a, b) => a.has_param() || b.has_param(),
-            Ty::Func(params, ret) | Ty::CFunc(params, ret) => params.iter().any(Ty::has_param) || ret.has_param(),
+            Ty::Func(params, ret, _) | Ty::CFunc(params, ret) => params.iter().any(Ty::has_param) || ret.has_param(),
             _ => false,
         }
     }
@@ -844,8 +846,8 @@ impl Ty {
             Ty::Result(a, b) => Ty::Result(on(a), on(b)),
             Ty::Map(a, b) => Ty::Map(on(a), on(b)),
             Ty::Entry(a, b) => Ty::Entry(on(a), on(b)),
-            Ty::Func(params, ret) => Ty::Func(all(params), on(ret)),
-            Ty::CFunc(params, ret) => Ty::CFunc(all(params), on(ret)),
+            Ty::Func(params, ret, waits) => Ty::Func(all(params).into(), on(ret), *waits),
+            Ty::CFunc(params, ret) => Ty::CFunc(all(params).into(), on(ret)),
             Ty::Tuple(items, labels) => Ty::Tuple(all(items), labels.clone()),
             other => other.clone(),
         }
@@ -880,7 +882,7 @@ impl Ty {
             Ty::Result(a, b) => Ty::Result(on(a), on(b)),
             Ty::Map(a, b) => Ty::Map(on(a), on(b)),
             Ty::Entry(a, b) => Ty::Entry(on(a), on(b)),
-            Ty::Func(params, ret) => Ty::Func(params.iter().map(Ty::erased).collect(), on(ret)),
+            Ty::Func(params, ret, waits) => Ty::Func(params.iter().map(Ty::erased).collect(), on(ret), *waits),
             Ty::CFunc(params, ret) => Ty::CFunc(params.iter().map(Ty::erased).collect(), on(ret)),
             Ty::Tuple(items, _) => Ty::Tuple(items.iter().map(Ty::erased).collect(), Labels::default()),
             other => other.clone(),
@@ -909,7 +911,7 @@ impl Ty {
             Ty::Result(a, b) => Ty::Result(on(a), on(b)),
             Ty::Map(a, b) => Ty::Map(on(a), on(b)),
             Ty::Entry(a, b) => Ty::Entry(on(a), on(b)),
-            Ty::Func(params, ret) => Ty::Func(params.iter().map(Ty::unlabeled).collect(), on(ret)),
+            Ty::Func(params, ret, waits) => Ty::Func(params.iter().map(Ty::unlabeled).collect(), on(ret), *waits),
             other => other.clone(),
         }
     }
@@ -942,7 +944,7 @@ impl Ty {
                 | (Ty::Read(x), Ty::Read(y))
                 | (Ty::Ref(x), Ty::Ref(y)) => agree(x, y),
                 (Ty::Result(a, b), Ty::Result(c, d)) | (Ty::Map(a, b), Ty::Map(c, d)) | (Ty::Entry(a, b), Ty::Entry(c, d)) => agree(a, c) && agree(b, d),
-                (Ty::Func(ps, r), Ty::Func(qs, s)) => ps.iter().zip(qs).all(|(p, q)| agree(p, q)) && agree(r, s),
+                (Ty::Func(ps, r, a), Ty::Func(qs, s, b)) => a == b && ps.iter().zip(qs).all(|(p, q)| agree(p, q)) && agree(r, s),
                 _ => true,
             }
         }
@@ -1082,8 +1084,8 @@ impl fmt::Display for Ty {
             Ty::List(item) => write!(f, "List<{item}>"),
             Ty::Map(key, value) => write!(f, "HashMap<{key}, {value}>"),
             Ty::Set(item) => write!(f, "HashSet<{item}>"),
-            Ty::Func(params, ret) | Ty::CFunc(params, ret) => {
-                f.write_str(if matches!(self, Ty::Func(..)) { "Func<" } else { "CFunc<" })?;
+            Ty::Func(params, ret, _) | Ty::CFunc(params, ret) => {
+                f.write_str(match self { Ty::Func(_, _, true) => "async Func<", Ty::Func(..) => "Func<", _ => "CFunc<" })?;
                 for param in params {
                     write!(f, "{param}, ")?;
                 }

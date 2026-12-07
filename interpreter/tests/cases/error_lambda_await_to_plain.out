@@ -1,0 +1,4 @@
+error: expected `read Func<int, int>`, found `read async Func<int, int>`
+  --> error_lambda_await_to_plain.sg:8:18
+ 8 |     return plain(f, x)
+   |                  ^

@@ -988,7 +988,7 @@ fn closed_in(ty: &Ty, names: &Names) -> Option<String> {
         | Ty::Read(inner)
         | Ty::Ref(inner) => closed_in(inner, names),
         Ty::Result(a, b) | Ty::Map(a, b) | Ty::Entry(a, b) => closed_in(a, names).or_else(|| closed_in(b, names)),
-        Ty::Func(params, ret) | Ty::CFunc(params, ret) => params.iter().find_map(|param| closed_in(param, names)).or_else(|| closed_in(ret, names)),
+        Ty::Func(params, ret, _) | Ty::CFunc(params, ret) => params.iter().find_map(|param| closed_in(param, names)).or_else(|| closed_in(ret, names)),
         Ty::Tuple(items, _) => items.iter().find_map(|item| closed_in(item, names)),
         Ty::Int(_)
         | Ty::Float(_)
@@ -1371,7 +1371,7 @@ pub const TEXT_ERROR: &str = "std.TextError";
 fn text_error() -> StructDecl {
     let nowhere = Span::new(0, 0);
     let interfaces = ["ICopyable", "IFormattable", "IEquatable"].iter().map(|name| (name.to_string(), nowhere)).collect();
-    let ty = TypeExpr { mode: None, holder: None, checked: false, locked: false, atomic: None, raw: 0, vector: false, name: "nint".to_string(), args: Vec::new(), suffixes: Vec::new(), span: nowhere };
+    let ty = TypeExpr { mode: None, holder: None, checked: false, locked: false, atomic: None, raw: 0, vector: false, is_async: false, name: "nint".to_string(), args: Vec::new(), suffixes: Vec::new(), span: nowhere };
     let position = FieldDecl { public: true, readonly: true, ty, name: "position".to_string(), span: nowhere, bits: None, align: None, default: None };
     StructDecl { public: true, name: TEXT_ERROR.to_string(), name_span: nowhere, sources: Vec::new(), generics: Vec::new(), made_of: None, interfaces, fields: vec![position], methods: Vec::new(), generic_methods: Vec::new(), opaque: false, layout: LayoutDecl::default() }
 }
@@ -1385,7 +1385,7 @@ pub const NUMBER_ERROR: &str = "std.NumberError";
 fn number_error() -> EnumDecl {
     let nowhere = Span::new(0, 0);
     let interfaces = ["ICopyable", "IFormattable", "IEquatable"].iter().map(|name| (name.to_string(), nowhere)).collect();
-    let ty = TypeExpr { mode: None, holder: None, checked: false, locked: false, atomic: None, raw: 0, vector: false, name: "nint".to_string(), args: Vec::new(), suffixes: Vec::new(), span: nowhere };
+    let ty = TypeExpr { mode: None, holder: None, checked: false, locked: false, atomic: None, raw: 0, vector: false, is_async: false, name: "nint".to_string(), args: Vec::new(), suffixes: Vec::new(), span: nowhere };
     let position = FieldDecl { public: true, readonly: true, ty, name: "position".to_string(), span: nowhere, bits: None, align: None, default: None };
     let variants = vec![
         VariantDecl { name: "Invalid".to_string(), span: nowhere, fields: vec![position], number: None },
@@ -1473,7 +1473,7 @@ fn io_error() -> EnumDecl {
     let nowhere = Span::new(0, 0);
     let interfaces = ["IFormattable", "IEquatable"].iter().map(|name| (name.to_string(), nowhere)).collect();
     let field = |ty: &str, name: &str| {
-        let ty = TypeExpr { mode: None, holder: None, checked: false, locked: false, atomic: None, raw: 0, vector: false, name: ty.to_string(), args: Vec::new(), suffixes: Vec::new(), span: nowhere };
+        let ty = TypeExpr { mode: None, holder: None, checked: false, locked: false, atomic: None, raw: 0, vector: false, is_async: false, name: ty.to_string(), args: Vec::new(), suffixes: Vec::new(), span: nowhere };
         FieldDecl { public: true, readonly: true, ty, name: name.to_string(), span: nowhere, bits: None, align: None, default: None }
     };
     let variant = |name: &str, fields: Vec<FieldDecl>| VariantDecl { name: name.to_string(), span: nowhere, fields, number: None };
@@ -1821,6 +1821,7 @@ fn default_holds(held: &Ty) -> std::borrow::Cow<'_, Ty> {
 fn func_sig_of(func: &Func, names: &Names, owner: Option<&str>) -> Res<FuncSig> {
     let mut params = Vec::new();
     for param in &func.params {
+        ASYNC_PARAM.with(|set| set.set(Some(func.is_async)));
         let ty = resolve_type(&param.ty, names, false)?;
         // `null` and an empty collection are checked here, where they are written, and not only
         // in the calls that leave the argument out, as the default value of a field is.
@@ -2357,6 +2358,13 @@ fn interface_methods(prog: &Program, names: &mut Names, src: &str) -> Res<()> {
         for method in &decl.methods {
             if let Some(other) = own.iter().find(|other| other.name == method.name) {
                 return Err(Diag::error(method.name_span, format!("method `{}` is declared twice", method.name)).related(other.name_span, "the other one"));
+            }
+            // A call through an interface runs a method found when the program runs, which has
+            // no copy for what it would be lent (choice 3031): it takes no `read async Func`.
+            if let Some(param) = method.params.iter().find(|param| param.ty.is_async) {
+                return Err(Diag::error(param.ty.span, "a method of an interface takes no `read async Func`")
+                    .note("a call through an interface runs the method of the type behind the value, found when the program runs, and a function that may wait is lent only to a call of a function or a method named where the call is written")
+                    .hint("a method of the type itself takes one"));
             }
             let sig = with_type_params(vec![(SELF.to_string(), this.clone(), decl.name_span.start)], || func_sig_of(method, names, None))?;
             let written = prog.extents.get(&method.name_span.start).map_or_else(String::new, |extent| src[extent.start..extent.end].split_whitespace().collect::<Vec<_>>().join(" "));
@@ -5476,6 +5484,7 @@ fn vector_of(item: Ty, count: usize, span: Span) -> Res<Ty> {
 }
 
 fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
+    let async_param = ASYNC_PARAM.with(|set| set.take());
     // `std.List<int>`, `std.StreamReader`: the language's type, also where the program has a
     // type of that name (choice 2251).
     let language;
@@ -5672,8 +5681,19 @@ fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
                     .note("a `Func` has no place for `from`, so a call through one is to borrow from every borrow it is given; the borrow check does not do that yet")
                     .hint("a `Func` that returns the value itself is in the language, and a function that returns a borrow is called by its name"));
             }
+            // A function that may wait is lent to an async function, which awaits it while it
+            // runs: it is no value that is kept.
+            if ty.is_async && !(async_param == Some(true) && ty.mode == Some(Mode::Read) && ty.suffixes.is_empty() && ty.holder.is_none()) {
+                let diag = Diag::error(ty.span, "an `async Func` is a `read` parameter of an async function, and nothing else")
+                    .note("it is a function lent to the call that may wait: the function awaits it while it runs, and does not keep it");
+                return Err(match async_param {
+                    Some(true) => diag.hint("`read async Func<...> name`"),
+                    Some(false) => diag.hint("make the function async, or take a `read Func<...>`, whose function does not wait"),
+                    None => diag.hint("a function kept in a value is a `Func<...>`, given a named function, which does not wait"),
+                });
+            }
             let resolved = params.iter().map(|param| resolve_type(param, names, false)).collect::<Res<Vec<_>>>()?;
-            Ty::Func(resolved, Box::new(resolve_type(ret, names, true)?))
+            Ty::Func(resolved.into(), Box::new(resolve_type(ret, names, true)?), ty.is_async)
         }
         // A pointer to a function as C calls it: what it takes, then what it returns, all of
         // them types of C (checked once the fields of every type are known).
@@ -5689,7 +5709,7 @@ fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
                 }
             }
             let resolved = params.iter().map(|param| resolve_type(param, names, false)).collect::<Res<Vec<_>>>()?;
-            let found = Ty::CFunc(resolved, Box::new(resolve_type(ret, names, true)?));
+            let found = Ty::CFunc(resolved.into(), Box::new(resolve_type(ret, names, true)?));
             CFUNCS.with(|found_all| found_all.borrow_mut().push((found.clone(), ty.span)));
             found
         }
@@ -6543,6 +6563,10 @@ thread_local! {
     /// Each `CFunc<...>` written in the program, and where: checked to take and give types of
     /// C once the fields of every type are known.
     static CFUNCS: std::cell::RefCell<Vec<(Ty, Span)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// While the type of a parameter is resolved, whether its function is async (`Some`): a
+    /// parameter of an async function is the one place an `async Func` is written (choice
+    /// 3039). Taken by the type itself, not by those in it.
+    static ASYNC_PARAM: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
     /// The count each `[Name]` in a type stood for, by where the name is written, and the full
     /// name of the const.
     static SIZES: std::cell::RefCell<std::collections::BTreeMap<usize, (usize, String)>> = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
@@ -6829,7 +6853,7 @@ fn infer(pattern: &Ty, found: &Ty, generics: &[Generic], given: &mut [Option<Ty>
             infer(a, c, generics, given);
             infer(b, d, generics, given);
         }
-        (Ty::Func(params, ret), Ty::Func(found, found_ret)) if params.len() == found.len() => {
+        (Ty::Func(params, ret, _), Ty::Func(found, found_ret, _)) if params.len() == found.len() => {
             params.iter().zip(found).for_each(|(param, found)| infer(param, found, generics, given));
             infer(ret, found_ret, generics, given);
         }
@@ -6866,7 +6890,7 @@ fn open_in(ty: &Ty, generics: &[Generic], given: &[Option<Ty>]) -> bool {
 fn generic_wrapper(short: &str, sig: &FuncSig, expected: Option<&Ty>) -> String {
     let mut given: Vec<Option<Ty>> = vec![None; sig.generics.len()];
     if let Some(found @ Ty::Func(..)) = expected.map(Ty::strip_borrow) {
-        infer(&Ty::Func(sig.params.clone(), Box::new(sig.ret.clone())), found, &sig.generics, &mut given);
+        infer(&Ty::Func(sig.params.clone().into(), Box::new(sig.ret.clone()), sig.is_async), found, &sig.generics, &mut given);
     }
     let int = Ty::Int(IntTy::Int);
     let given: Vec<Ty> = given.into_iter().map(|ty| ty.unwrap_or_else(|| int.clone())).collect();
@@ -7400,7 +7424,7 @@ fn endian_hint(name: &str, from: bool) -> Option<&'static str> {
 /// the order of an enum with numbers that writes none.
 fn number_compare(decl: &EnumDecl, numbers: IntTy) -> Func {
     let span = decl.name_span;
-    let ty = |mode: Option<Mode>, name: &str| TypeExpr { mode, holder: None, checked: false, locked: false, atomic: None, raw: 0, vector: false, name: name.to_string(), args: Vec::new(), suffixes: Vec::new(), span };
+    let ty = |mode: Option<Mode>, name: &str| TypeExpr { mode, holder: None, checked: false, locked: false, atomic: None, raw: 0, vector: false, is_async: false, name: name.to_string(), args: Vec::new(), suffixes: Vec::new(), span };
     let expr = |kind: ExprKind| Expr { kind, span, ty: Ty::Void, moved: false };
     let number = |name: &str| expr(ExprKind::Cast { ty: Ty::Int(numbers), expr: Box::new(expr(ExprKind::Var(name.to_string()))) });
     let compared = expr(ExprKind::Method { recv: Box::new(number("this")), name: "compare".to_string(), name_span: span, args: vec![number("other")], callee: Callee::Plain });
@@ -8071,7 +8095,7 @@ fn grows_without_end(prog: &Program, structs: &Structs, enums: &Enums, names: &N
                 inner(a);
                 inner(b);
             }
-            Ty::Func(params, ret) | Ty::CFunc(params, ret) => {
+            Ty::Func(params, ret, _) | Ty::CFunc(params, ret) => {
                 params.iter().for_each(&mut inner);
                 inner(ret);
             }
@@ -13125,21 +13149,21 @@ impl<'a> Checker<'a> {
     /// be found: its body is read once, before the call, with the types of its parameters, and
     /// the type of the first value it returns is the type. The reading is of a copy, and the
     /// checker is put back as it was: the body is checked with the call, as every lambda's is.
-    fn lambda_result(&mut self, arg: &Expr, params: Vec<Ty>) -> Res<Ty> {
+    fn lambda_result(&mut self, arg: &Expr, params: Vec<Ty>, waits: bool) -> Res<Ty> {
         let key = (arg.span.start, arg.span.end);
         let known = FOUND_RESULTS.with(|found| found.borrow().get(&key).and_then(|list| list.iter().find(|(takes, _)| *takes == params).map(|(_, gives)| gives.clone())));
         if let Some(known) = known {
             return Ok(known);
         }
         let mut copy = arg.clone();
-        let lent = Ty::Read(Box::new(Ty::Func(params.clone(), Box::new(to_find()))));
+        let lent = Ty::Read(Box::new(Ty::Func(params.clone().into(), Box::new(to_find()), waits)));
         let saved = self.save();
         let read = (|| {
             self.expr(&mut copy, Some(&lent))?;
             let span = copy.span;
             let ExprKind::Lambda(lambda) = &mut copy.kind else { unreachable!("only a lambda's result is found") };
             self.lambda_body(lambda, span)?;
-            let Ty::Func(_, ret) = &lambda.func else { unreachable!("set by the reading") };
+            let Ty::Func(_, ret, _) = &lambda.func else { unreachable!("set by the reading") };
             Ok((**ret).clone())
         })();
         self.restore(saved);
@@ -13156,12 +13180,12 @@ impl<'a> Checker<'a> {
     #[allow(clippy::too_many_arguments)]
     fn lambda_results(&mut self, short: &str, args: &[Expr], places: &[usize], params: &[Ty], generics: &[Generic], given: &mut [Option<Ty>], of_call: bool, found: &mut dyn FnMut(usize, Span)) -> Res<()> {
         for &place in places {
-            let Ty::Func(takes, gives) = params[place].strip_borrow() else { continue };
+            let Ty::Func(takes, gives, waits) = params[place].strip_borrow() else { continue };
             if takes.iter().any(|ty| open_in(ty, generics, given)) || !open_in(gives, generics, given) {
                 continue;
             }
             let takes: Vec<Ty> = takes.iter().map(|ty| ty.with_params(&|param| generics.iter().position(|generic| generic.name == param).and_then(|at| given[at].clone()))).collect();
-            let ret = self.lambda_result(&args[place], takes)?;
+            let ret = self.lambda_result(&args[place], takes, *waits)?;
             if ret == Ty::Void {
                 let open: Vec<String> = generics.iter().enumerate().filter(|(at, generic)| given[*at].is_none() && open_in(gives, std::slice::from_ref(generic), &[None])).map(|(_, generic)| format!("`{}`", generic.name)).collect();
                 return Err(Diag::error(args[place].span, format!("this lambda returns no value, and the call of `{short}` finds {} from what it returns", open.join(" and ")))
@@ -13190,7 +13214,7 @@ impl<'a> Checker<'a> {
         // function is one the call names (choice 3031).
         let (ExprKind::Call { args, callee, .. } | ExprKind::Method { args, callee, .. }) = &call.kind else { unreachable!("only a call is given lambdas") };
         let through = match callee {
-            Callee::Value | Callee::CValue(_) | Callee::FieldValue(_) | Callee::CFieldValue(..) => Some("a function value"),
+            Callee::Value { .. } | Callee::CValue(_) | Callee::FieldValue(_) | Callee::CFieldValue(..) => Some("a function value"),
             Callee::Interface { .. } => Some("an interface"),
             _ => None,
         };
@@ -13264,7 +13288,7 @@ impl<'a> Checker<'a> {
     /// The body of one lambda, as the body of a function that returns what its `Func` says,
     /// run as a loop runs its body: no time, once, or many times.
     fn lambda_body(&mut self, lambda: &mut Lambda, span: Span) -> Res<()> {
-        let Ty::Func(params, ret) = lambda.func.clone() else { unreachable!("set where the lambda is given") };
+        let Ty::Func(params, ret, waits) = lambda.func.clone() else { unreachable!("set where the lambda is given") };
         lambda.id = LAMBDAS.with(|count| {
             count.set(count.get() + 1);
             count.get()
@@ -13284,7 +13308,7 @@ impl<'a> Checker<'a> {
         self.forget_narrowing_of_assigned(&lambda.body, None);
         let base = self.scopes.len();
         let saved_ret = std::mem::replace(&mut self.ret, (*ret).clone());
-        let saved_async = std::mem::replace(&mut self.is_async, false);
+        let saved_async = std::mem::replace(&mut self.is_async, waits);
         let saved_gives = self.gives.take();
         let saved_loops = std::mem::take(&mut self.loop_cx);
         let saved_count = std::mem::replace(&mut self.loops, 1);
@@ -13301,7 +13325,7 @@ impl<'a> Checker<'a> {
         let found = std::mem::replace(&mut self.ret, saved_ret);
         if is_to_find(&ret) {
             let found = if is_to_find(&found) { Ty::Void } else { found };
-            lambda.func = Ty::Func(params.clone(), Box::new(found));
+            lambda.func = Ty::Func(params.clone(), Box::new(found), waits);
         }
         self.is_async = saved_async;
         self.gives = saved_gives;
@@ -13351,7 +13375,7 @@ impl<'a> Checker<'a> {
         // A function value called by its name (`weigh(v)`) is one of them.
         crate::waits::walk_block(&lambda.body, &mut |inner| {
             let name = match &inner.kind {
-                ExprKind::Var(name) | ExprKind::Call { name, callee: Callee::Value | Callee::CValue(_), .. } => name,
+                ExprKind::Var(name) | ExprKind::Call { name, callee: Callee::Value { .. } | Callee::CValue(_), .. } => name,
                 _ => return,
             };
             if !reaches.contains(name) && self.scopes[..base].iter().any(|scope| scope.vars.iter().any(|var| var.name == *name)) {
@@ -14601,7 +14625,7 @@ impl<'a> Checker<'a> {
             if let (ExprKind::Var(name), false) = (&base.kind, suffixes.is_empty()) {
                 let is_type = Ty::from_name(name).is_some() || self.names.full(name, base.span)?.is_some_and(|full| self.names.kinds.contains_key(&full));
                 if self.find(name).is_none() && name != "this" && is_type {
-                    let ty = TypeExpr { mode: None, holder: None, checked: false, locked: false, atomic: None, raw: 0, vector: false, name: name.clone(), args: Vec::new(), suffixes, span };
+                    let ty = TypeExpr { mode: None, holder: None, checked: false, locked: false, atomic: None, raw: 0, vector: false, is_async: false, name: name.clone(), args: Vec::new(), suffixes, span };
                     expr.kind = ExprKind::Array { ty, args: Vec::new(), items: None };
                     return Ok(None);
                 }
@@ -14901,7 +14925,7 @@ impl<'a> Checker<'a> {
     fn order_func(&mut self, arg: &mut Expr, item: &Ty, name: &str, shown: &Ty, keyed: bool) -> Res<Ty> {
         let param = self.key_param(item);
         let found = self.expr(arg, None)?;
-        if let Ty::Func(params, ret) = found.strip_borrow() {
+        if let Ty::Func(params, ret, _) = found.strip_borrow() {
             if params.len() == 2 && params[0] == param && **ret == Ty::Int(IntTy::Int) && (keyed || params[1] == param) {
                 // A `read Func` given on as it is, which may hold a lambda (choice 3023).
                 if !keyed && found.is_borrow() {
@@ -14937,7 +14961,7 @@ impl<'a> Checker<'a> {
     /// a function of the program named there, or a `read Func` given on as it is. It takes each
     /// item as `key_param` does.
     fn item_func(&mut self, arg: &mut Expr, params: Vec<Ty>, ret: Ty, name: &str, shown: &Ty) -> Res<()> {
-        let func = Ty::Func(params.clone(), Box::new(ret.clone()));
+        let func = Ty::Func(params.clone().into(), Box::new(ret.clone()), false);
         let lent = Ty::Read(Box::new(func.clone()));
         let found = self.expr(arg, Some(&lent))?;
         if matches!(arg.kind, ExprKind::Lambda(_)) {
@@ -14960,14 +14984,14 @@ impl<'a> Checker<'a> {
     /// item.
     fn item_result(&mut self, arg: &Expr, param: &Ty, name: &str, shown: &Ty) -> Res<Ty> {
         if matches!(arg.kind, ExprKind::Lambda(_)) {
-            return self.lambda_result(arg, vec![param.clone()]);
+            return self.lambda_result(arg, vec![param.clone()], false);
         }
         let mut copy = arg.clone();
         let saved = self.save();
         let found = self.expr(&mut copy, None);
         self.restore(saved);
         match found?.strip_borrow() {
-            Ty::Func(params, ret) if params.len() == 1 => Ok((**ret).clone()),
+            Ty::Func(params, ret, _) if params.len() == 1 => Ok((**ret).clone()),
             found => Err(Diag::error(arg.span, format!("`{name}` gives each item to a function, and this is a `{found}`"))
                 .hint(format!("a lambda, `x => ...`, or a function of the program, written `K name({param} item)`, for the items of a `{shown}`"))),
         }
@@ -15446,7 +15470,7 @@ impl<'a> Checker<'a> {
     fn struct_written(&self, template: &str, types: &[TypeExpr], name_span: Span) -> Res<String> {
         let end = types.last().map_or(name_span.end, |last| last.span.end);
         let close = self.src[end..].find('>').map_or(end, |at| end + at + 1);
-        let none = TypeExpr { mode: None, holder: None, checked: false, locked: false, atomic: None, raw: 0, vector: false, name: template.to_string(), args: types.to_vec(), suffixes: Vec::new(), span: Span::new(name_span.start, close) };
+        let none = TypeExpr { mode: None, holder: None, checked: false, locked: false, atomic: None, raw: 0, vector: false, is_async: false, name: template.to_string(), args: types.to_vec(), suffixes: Vec::new(), span: Span::new(name_span.start, close) };
         match resolve_type(&none, self.names, false)? {
             Ty::Struct(made) => Ok(made),
             other => unreachable!("a generic struct is a struct, not `{other}`"),
@@ -15875,11 +15899,11 @@ impl<'a> Checker<'a> {
                         .note("C calls a function that takes `...` by a type that says so, and SG has none")
                         .hint(format!("call `{short}` from an `export` function of your own, and use that")));
                 }
-                if sig.params != *params || sig.ret != **ret {
-                    let found = Ty::CFunc(sig.params.clone(), Box::new(sig.ret.clone()));
+                if sig.params[..] != params[..] || sig.ret != **ret {
+                    let found = Ty::CFunc(sig.params.clone().into(), Box::new(sig.ret.clone()));
                     return Err(Diag::error(expr.span, format!("expected `{}`, found `{found}`", Ty::CFunc(params.clone(), ret.clone()))));
                 }
-                let ty = Ty::CFunc(sig.params.clone(), Box::new(sig.ret.clone()));
+                let ty = Ty::CFunc(sig.params.clone().into(), Box::new(sig.ret.clone()));
                 expr.kind = ExprKind::FuncRef(name.clone());
                 return Ok(ty);
             }
@@ -15898,11 +15922,14 @@ impl<'a> Checker<'a> {
                 return Err(Diag::error(expr.span, format!("`{}` is an iterator function, and one is called at the head of a `for`, not kept as a value", short_name(name)))
                     .hint(format!("`for item in {}(...) {{ ... }}`", short_name(name))));
             }
-            if sig.is_async {
+            // Lent to a `read async Func`, a function is called by its name where the parameter
+            // is awaited, an async one or not (choice 3040).
+            let lent_async = matches!(expected, Some(Ty::Read(inner)) if matches!(**inner, Ty::Func(_, _, true)));
+            if sig.is_async && !lent_async {
                 return Err(Diag::error(expr.span, format!("`{}` is async, and an async function is called by its name, not kept as a value", short_name(name)))
                     .hint(format!("call it: `{}(...)` starts it as a task, `await {}(...)` runs it here", short_name(name), short_name(name))));
             }
-            let ty = Ty::Func(sig.params.clone(), Box::new(sig.ret.clone()));
+            let ty = Ty::Func(sig.params.clone().into(), Box::new(sig.ret.clone()), lent_async);
             expr.kind = ExprKind::FuncRef(name.clone());
             return Ok(ty);
         }
@@ -16012,7 +16039,7 @@ impl<'a> Checker<'a> {
                     Some(Ty::Read(inner)) if matches!(**inner, Ty::Func(..)) => (**inner).clone(),
                     _ => return Err(self.lambda_misplaced(span, expected)),
                 };
-                let Ty::Func(params, _) = &func else { unreachable!("matched above") };
+                let Ty::Func(params, _, _) = &func else { unreachable!("matched above") };
                 if params.len() != lambda.params.len() {
                     let count = |n: usize| if n == 1 { "1 parameter".to_string() } else { format!("{n} parameters") };
                     let names = |n: usize| (0..n).map(|at| ["x", "y", "z", "w"].get(at).map_or_else(|| format!("p{at}"), |name| name.to_string())).collect::<Vec<_>>();
@@ -19702,10 +19729,10 @@ impl<'a> Checker<'a> {
             if let Ty::CFunc(params, ret) = held {
                 self.live_var(name, name_span)?;
                 self.c_value_call(name, args, &params, span)?;
-                *callee = Callee::CValue(params);
+                *callee = Callee::CValue(params.to_vec());
                 return Ok(*ret);
             }
-            let Ty::Func(params, ret) = held else {
+            let Ty::Func(params, ret, waits) = held else {
                 return Err(Diag::error(name_span, format!("`{name}` is a `{held}`, not a function, and cannot be called")));
             };
             self.live_var(name, name_span)?;
@@ -19713,7 +19740,16 @@ impl<'a> Checker<'a> {
                 true => diag.note(format!("a call through a `Func` is given every argument: `{name}` does not know the default values of the function it holds")),
                 false => diag,
             })?;
-            *callee = Callee::Value;
+            *callee = Callee::Value { is_async: waits };
+            // A function that may wait is awaited where it is called, as the `await` of an
+            // async function's call is (choice 3039): no task of it is kept.
+            if waits && !awaited {
+                let text = &self.src[span.start..span.end];
+                return Err(Diag::error(span, format!("`{name}` is an `async Func`, which is awaited where it is called"))
+                    .note("it is lent to this function for the call, and a task of it would outlive what it reaches")
+                    .hint(format!("`await {text}`"))
+                    .fix(Span::new(span.start, span.start), "await "));
+            }
             return Ok(*ret);
         }
         // `std.TaskGroup()`: the language's type, also beside a type of the program with its
@@ -20339,7 +20375,7 @@ impl<'a> Checker<'a> {
         let export = match &arg.kind {
             ExprKind::Var(name) if self.find(name).is_none() => {
                 let full = self.names.full(name, arg.span)?.unwrap_or_else(|| name.clone());
-                self.sigs.get(full.as_str()).filter(|sig| sig.export).map(|sig| Ty::CFunc(sig.params.clone(), Box::new(sig.ret.clone())))
+                self.sigs.get(full.as_str()).filter(|sig| sig.export).map(|sig| Ty::CFunc(sig.params.clone().into(), Box::new(sig.ret.clone())))
             }
             _ => None,
         };
@@ -20454,9 +20490,10 @@ impl<'a> Checker<'a> {
     /// what its function returned. Takes the task.
     fn await_expr(&mut self, inner: &mut Expr, span: Span) -> Res<Ty> {
         if let (false, Some((at, _))) = (self.is_async, self.lambda) {
-            return Err(Diag::error(span, "a lambda does not wait: `await` is not written in one")
+            return Err(Diag::error(span, "this lambda does not wait: `await` is not written in it")
                 .related(at, "the lambda is written here")
-                .note("the lambda runs inside the call it is given to, which calls it as a function that does not wait"));
+                .note("it is given to a `read Func`, which the call calls as a function that does not wait")
+                .hint("a lambda that waits is given to a `read async Func<...>` parameter of an async function, which awaits it"));
         }
         if !self.is_async {
             let text = &self.src[inner.span.start..inner.span.end];
@@ -20484,6 +20521,12 @@ impl<'a> Checker<'a> {
                 (ty?, false)
             }
         };
+        // `await f(x)` of a `read async Func` gives what the function returns (choice 3039).
+        if let ExprKind::Call { name, callee: Callee::Value { .. }, .. } = &inner.kind {
+            if self.find(name).is_some_and(|var| matches!(var.current.strip_borrow(), Ty::Func(_, _, true))) {
+                return Ok(ty);
+            }
+        }
         let Ty::Task(result) = ty.strip_borrow() else {
             let diag = Diag::error(inner.span, format!("`await` waits for a task, and this is a `{ty}`"));
             return Err(match &inner.kind {
@@ -20902,7 +20945,7 @@ impl<'a> Checker<'a> {
                 .hint(format!("the function and what it is given are written apart: `Task.run({called}{sep}{args})`")));
         }
         let found = self.expr(first, None)?;
-        let Ty::Func(params, ret) = found.strip_borrow().clone() else {
+        let Ty::Func(params, ret, _) = found.strip_borrow().clone() else {
             return Err(Diag::error(first.span, format!("`Task.run` starts a function, and this is a `{found}`")).hint("`Task.run(work, x)` starts `work(x)` as a task"));
         };
         let func = self.src[first.span.start..first.span.end].to_string();
@@ -23516,14 +23559,14 @@ impl<'a> Checker<'a> {
         if let Ty::Struct(owner) = target {
             let fields = &structs[owner].fields;
             if let Some(position) = fields.iter().position(|(field, _)| field == name) {
-                if let Ty::Func(params, ret) | Ty::CFunc(params, ret) = &fields[position].1 {
+                if let Ty::Func(params, ret, _) | Ty::CFunc(params, ret) = &fields[position].1 {
                     if !structs[owner].open[position] && !self.inside(owner) {
                         return Err(self.not_public(name, owner, name_span));
                     }
                     *callee = match &fields[position].1 {
                         Ty::CFunc(..) => {
                             self.c_value_call(name, args, params, span)?;
-                            Callee::CFieldValue(position, params.clone())
+                            Callee::CFieldValue(position, params.to_vec())
                         }
                         _ => {
                             self.args(name, args, params, span)?;

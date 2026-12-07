@@ -22,6 +22,10 @@
             "named": true
           },
           {
+            "type": "async_type",
+            "named": true
+          },
+          {
             "type": "atomic_type",
             "named": true
           },
@@ -786,6 +790,22 @@
     }
   },
   {
+    "type": "async_type",
+    "named": true,
+    "fields": {
+      "type": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "generic_type",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "atomic_expression",
     "named": true,
     "fields": {
@@ -955,6 +975,10 @@
         "types": [
           {
             "type": "array_type",
+            "named": true
+          },
+          {
+            "type": "async_type",
             "named": true
           },
           {
@@ -3152,6 +3176,10 @@
             "named": true
           },
           {
+            "type": "async_type",
+            "named": true
+          },
+          {
             "type": "atomic_type",
             "named": true
           },
@@ -3427,6 +3455,10 @@
         "types": [
           {
             "type": "array_type",
+            "named": true
+          },
+          {
+            "type": "async_type",
             "named": true
           },
           {
@@ -3825,6 +3857,10 @@
             "named": true
           },
           {
+            "type": "async_type",
+            "named": true
+          },
+          {
             "type": "atomic_type",
             "named": true
           },
@@ -4068,6 +4104,10 @@
         "types": [
           {
             "type": "array_type",
+            "named": true
+          },
+          {
+            "type": "async_type",
             "named": true
           },
           {
@@ -4749,6 +4789,10 @@
             "named": true
           },
           {
+            "type": "async_type",
+            "named": true
+          },
+          {
             "type": "atomic_type",
             "named": true
           },
@@ -4868,6 +4912,10 @@
         "types": [
           {
             "type": "array_type",
+            "named": true
+          },
+          {
+            "type": "async_type",
             "named": true
           },
           {
@@ -8262,6 +8310,10 @@
             "named": true
           },
           {
+            "type": "async_type",
+            "named": true
+          },
+          {
             "type": "atomic_type",
             "named": true
           },
@@ -8995,6 +9047,10 @@
             "named": true
           },
           {
+            "type": "async_type",
+            "named": true
+          },
+          {
             "type": "atomic_type",
             "named": true
           },
@@ -9060,6 +9116,10 @@
         "types": [
           {
             "type": "array_type",
+            "named": true
+          },
+          {
+            "type": "async_type",
             "named": true
           },
           {
@@ -10093,6 +10153,10 @@
             "named": true
           },
           {
+            "type": "async_type",
+            "named": true
+          },
+          {
             "type": "atomic_type",
             "named": true
           },
@@ -10335,6 +10399,10 @@
             "named": true
           },
           {
+            "type": "async_type",
+            "named": true
+          },
+          {
             "type": "atomic_type",
             "named": true
           },
@@ -10572,6 +10640,10 @@
         "types": [
           {
             "type": "array_type",
+            "named": true
+          },
+          {
+            "type": "async_type",
             "named": true
           },
           {
@@ -11293,6 +11365,10 @@
             "named": true
           },
           {
+            "type": "async_type",
+            "named": true
+          },
+          {
             "type": "atomic_type",
             "named": true
           },
@@ -11444,6 +11520,10 @@
       "types": [
         {
           "type": "array_type",
+          "named": true
+        },
+        {
+          "type": "async_type",
           "named": true
         },
         {
@@ -12023,6 +12103,10 @@
             "named": true
           },
           {
+            "type": "async_type",
+            "named": true
+          },
+          {
             "type": "atomic_type",
             "named": true
           },
@@ -12252,6 +12336,10 @@
         "types": [
           {
             "type": "array_type",
+            "named": true
+          },
+          {
+            "type": "async_type",
             "named": true
           },
           {
@@ -12573,6 +12661,10 @@
         "types": [
           {
             "type": "array_type",
+            "named": true
+          },
+          {
+            "type": "async_type",
             "named": true
           },
           {

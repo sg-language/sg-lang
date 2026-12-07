@@ -1,0 +1,9 @@
+// An `async Func` is a parameter of an async function (choice 3039): one that is not async
+// cannot await it.
+int apply(read async Func<int, int> f, int x) {
+    return x
+}
+
+void main() {
+    print(apply(x => x, 1))
+}
