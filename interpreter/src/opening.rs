@@ -125,7 +125,7 @@ fn key_of(expr: &Expr) -> Option<String> {
 
 /// The methods of the built-in types that change their receiver.
 pub(crate) fn changes(name: &str) -> bool {
-    matches!(name, "add" | "addAll" | "clear" | "removeLast" | "reverse" | "remove" | "getOrAdd" | "sort" | "sortBy" | "copyFrom" | "write" | "next" | "removeAll")
+    matches!(name, "add" | "addAll" | "clear" | "removeLast" | "reverse" | "remove" | "getOrAdd" | "sort" | "sortBy" | "sortByKey" | "copyFrom" | "write" | "next" | "removeAll")
 }
 
 /// Whether a pattern gives names.
@@ -596,7 +596,7 @@ impl Opener<'_> {
                     Callee::Plain if changes(name) => {
                         // The function `sortBy` and `removeAll` are given is a name or a lambda,
                         // which runs while the call does.
-                        let simple = args.is_empty() || matches!(name.as_str(), "write" | "sort" | "sortBy" | "reverse" | "removeAll");
+                        let simple = args.is_empty() || matches!(name.as_str(), "write" | "sort" | "sortBy" | "sortByKey" | "reverse" | "removeAll");
                         (if simple { Use::LendChange } else { Use::Reserve }, true)
                     }
                     Callee::Plain => (Use::Lend, true),

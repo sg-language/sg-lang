@@ -1,0 +1,5 @@
+error: `binarySearchBy` finds the type of the key the lambda takes from the key, and this one has no type of its own
+  --> error_lambda_search_key.sg:10:36
+ 10 |     var at = people.binarySearchBy(null, (p, age) => 0)
+    |                                    ^^^^
+  hint: give a value of the key's type, or a function of the program that names the type

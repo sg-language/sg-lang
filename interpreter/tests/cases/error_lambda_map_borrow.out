@@ -1,0 +1,5 @@
+error: `map` keeps what the function returns in a new list, and a `read string` is only borrowed
+  --> error_lambda_map_borrow.sg:10:28
+ 10 |     var names = people.map(p => read p.name)
+    |                            ^^^^^^^^^^^^^^^^
+  hint: give a copy: `.clone()` at the end of what the lambda returns

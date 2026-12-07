@@ -1,0 +1,27 @@
+["Cem", "Ada", "Bob", "Dan"]
+[72, 20, 72, 5]
+[true, false, true, false]
+97
+[4, 4, 4, 4]
+got 6
+Cem
+4
+[3, 3, 3, 3]
+["Cem", "Ada", "Bob", "Dan"]
+[360, 200, 360, 50]
+[16, 1, 9, 25, 4]
+["<1>", "<3>", "<5>"]
+0
+Ada:20 Bob:36 Cem:36 Dan:5
+Dan:5 Ada:20 Bob:36 Cem:36
+Dan:5 Ada:20 Bob:36 Cem:36
+Ada:20 Bob:36 Cem:36 Dan:5
+Bob:36 Cem:36 Ada:20 Dan:5
+[5, 4, 3, 2, 1]
+[5, 2, 3, 4, 1]
+1
+-1
+2
+4
+2
+1

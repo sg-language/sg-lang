@@ -40,6 +40,12 @@ SYNOPSIS
             a new list of copies of the items that say yes; those items taken
             out, where they are
 
+     xs.map(x => ...)
+            a new list of what the lambda makes of each item
+
+     xs.sortByKey(x => ...)
+            puts the items in the order of a key the lambda gives for each
+
 DESCRIPTION
      A List<T> owns its items, one after another in one block of memory, and
      takes a bigger block when it grows. When the list ends, its items end
@@ -148,6 +154,8 @@ EXAMPLES
              print(xs.find(x => x > limit) ?? -1)
              print(xs.findIndex(x => x > 10) ?? -1)
              var big = xs.filter(x => x > limit)
+             print(big.map(x => x * 10))
+             big.sortByKey(x => x % 5)
              xs.removeAll(x => x > limit)
              print($"{big} {xs}")
          }
@@ -157,12 +165,15 @@ EXAMPLES
          3
          8
          2
-         [8, 12, 5] [3]
+         [80, 120, 50]
+         [5, 12, 8] [3]
 
      Each lambda reads limit, and runs while the call does. filter makes a new
-     list of copies; removeAll takes the items out of xs itself and keeps its
-     memory. Compiled, each call is the loop written by hand: the lambda's
-     body is put in its place.
+     list of copies; map a new list of what the lambda returns, here a
+     List<int>; sortByKey sorts by the key the lambda gives, and keeps the
+     order of items with equal keys; removeAll takes the items out of xs
+     itself and keeps its memory. Compiled, each call is the loop written by
+     hand: the lambda's body is put in its place.
 
    A list of borrows
          struct Order {

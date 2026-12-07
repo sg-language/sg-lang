@@ -1,0 +1,12 @@
+// A lambda gives a borrow only of a part of the item it is lent (choice 3038), not of a value
+// around it.
+struct Person {
+    string name
+    int age
+}
+
+void main() {
+    var people = List<Person> { Person { name = "Ada", age = 36 } }
+    var first = Person { name = "Bob", age = 20 }
+    people.sortByKey(p => read first.name)
+}

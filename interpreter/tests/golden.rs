@@ -411,8 +411,11 @@ fn run_file(path: &Path) -> String {
     // that sends signals runs in a process of its own, as compiled code does. So does one that
     // starts other programs, which finds `sg-test-tool` on the `PATH` of its own process. So
     // does one whose tasks panic under a group: the messages are told as the tasks panic, from
-    // the file of the program, and a panic as one unwinds ends the process.
-    if name.contains("signals") || name.contains("process") || name.starts_with("panic_task_group_") {
+    // the file of the program, and a panic as one unwinds ends the process. So does one that
+    // locks files (choice 3034): a lock belongs to the open file, and a process the tests start
+    // from another thread holds a copy of each open file between its fork and its exec, so a
+    // `tryLock` there could find the program's own file locked.
+    if name.contains("signals") || name.contains("process") || name.starts_with("panic_task_group_") || name.starts_with("ok_file_lock") {
         let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_sg"));
         if CELLS_ALONE.load(std::sync::atomic::Ordering::Relaxed) {
             command.env("SG_ITEMS", "cells");

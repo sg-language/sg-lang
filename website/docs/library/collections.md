@@ -103,15 +103,17 @@ For the same reason a collection that a `for` goes over by borrowing cannot be c
 | `nint? findIndex(read this, read Func<read T, bool> f)` | Where the first item `f` says yes to is, or `null` |
 | `List<T> filter(read this, read Func<read T, bool> f)` | A new list of copies of the items `f` says yes to, each cloned as `clone` would: for items that can be |
 | `void removeAll(ref this, read Func<read T, bool> f)` | Takes out the items `f` says yes to, where they are: those that stay keep their order and the list keeps its memory |
-| `nint? binarySearchBy(read this, K key, Func<read T, K, int> f)` | On items in the order of `f`: the place of the first one for which `f(item, key)` is zero, or `null`. The key may be of any type, copied or `read` |
+| `List<U> map(read this, read Func<read T, U> f)` | A new list, as long as this one, of what `f` makes of each item, in their order. `U` is the type `f` returns, found from a lambda's body: `people.map(p => p.age)` is a `List<int>`. It is a value the list keeps, so a text taken from an item is copied where the lambda says so: `p => p.name.clone()` |
+| `void sortByKey(ref this, read Func<read T, K> key)` | Puts the items in the order of the key `key` gives for each, compared as `sort` compares items: numbers, `char`, `string` and `IComparable` types. Equal keys keep their order. The key is computed each time two items are compared, so it costs nothing to keep; a lambda may give a part of the item lent, `p => read p.name`, which compares the text where it is, with no copy. A key that is costly to make is better made once, into a list of pairs, or compared in `sortBy` |
+| `nint? binarySearchBy(read this, K key, Func<read T, K, int> f)` | On items in the order of `f`: the place of the first one for which `f(item, key)` is zero, or `null`. The key may be of any type, copied or `read`; a lambda takes the key as the type of the key given: `people.binarySearchBy(36, (p, age) => p.age.compare(age))` |
 | `nint lowerBoundBy(read this, K key, Func<read T, K, int> f)`, `nint upperBoundBy(...)` | The first place where `f(item, key)` is not below zero, or is above it |
 
 `upperBound(b) - lowerBound(a)` counts the items from `a` up to `b`.
 
-The function `any`, `all`, `count`, `find`, `findIndex`, `filter`, `removeAll` and `sortBy` take is
-[lent to the call](../../words/lambda.md): a lambda written there, a function of the program named there, or a
-`read Func` parameter given on. Each item is given to it as `sortBy` gives one, an `ICopyable` item as it is,
-any other as `read T`.
+The function `any`, `all`, `count`, `find`, `findIndex`, `filter`, `removeAll`, `map`, `sortBy`, `sortByKey`
+and the searches by a function take is [lent to the call](../../words/lambda.md): a lambda written there, a
+function of the program named there, or a `read Func` parameter given on. Each item is given to it as `sortBy`
+gives one, an `ICopyable` item as it is, any other as `read T`.
 
 ```sg
 void main() {
@@ -188,6 +190,53 @@ the new list, and copies each item it keeps: a text is cloned, as `clone` would.
 where they are, frees what they own, and keeps the memory of the list; it gives nothing, and `count` beforehand
 says how many it will take. `find` gives a copy of a number and a look at a text, `read string?`, which borrows
 from the list like `get`.
+
+### A new list of each item, and an order by a key
+
+`map` makes a new list of what a function makes of each item, and `sortByKey` puts the items in the order of a
+key the function gives. The type of the new list's items and of the key is what the lambda returns, found from
+its body.
+
+```sg
+struct Person {
+    string name
+    int age
+}
+
+void main() {
+    var people = List<Person> {
+        Person { name = "Grace", age = 45 },
+        Person { name = "Ada", age = 36 },
+        Person { name = "Edsger", age = 45 },
+        Person { name = "Linus", age = 21 },
+    }
+    var ages = people.map(p => p.age)
+    var names = people.map(p => p.name.clone())
+    print($"{ages} {names}")
+    people.sortByKey(p => p.age)
+    print(people.map(p => $"{p.name} {p.age}".toString()))
+    people.sortByKey(p => read p.name)
+    print(people.map(p => p.name.length()))
+    print(people.binarySearchBy(read "Ada", (p, name) => p.name.compare(name)) ?? -1)
+}
+```
+
+It prints:
+
+```text
+[45, 36, 45, 21] ["Grace", "Ada", "Edsger", "Linus"]
+["Linus 21", "Ada 36", "Grace 45", "Edsger 45"]
+[3, 6, 5, 5]
+0
+```
+
+`map` takes memory for the new list once, as long as the list it is called on, and keeps what the lambda
+returns: a text of an item is copied where the lambda says `.clone()`, and `p => read p.name` is refused there,
+as the list would hold a borrow. `sortByKey` computes the key each time two items are compared and takes no
+memory for keys: `p => read p.name` lends the text of the item, compared where it is. A key that costs
+something to make, `p => p.name.toLower()`, is made twice for each comparison; made once into a list of its
+own, or compared in `sortBy`, it costs less. Grace and Edsger keep the order they had, as with `sortBy`. A search
+given a lambda takes the key as the type of the key given.
 
 ### An order of your own
 
@@ -354,7 +403,7 @@ An array has its length in its type and lies where it is kept: in a variable, or
 | `byte[16](255)` | One value in every item |
 | `byte[16]` | Zeros: 0, `false` or `null` in every item; a type with no zero value (text) needs the items written |
 | `xs[i]`, `xs[i] = v` | Reads or writes one item; `xs[^1]` is the last |
-| `length`, `get`, `indexOf`, `contains`, `binarySearch`, `lowerBound`, `upperBound`, `sort`, `sortBy`, `binarySearchBy`, `lowerBoundBy`, `upperBoundBy`, `reverse`, `copyFrom`, `any`, `all`, `count`, `find`, `findIndex`, `filter` | As on a `List`; `filter` gives a `List` |
+| `length`, `get`, `indexOf`, `contains`, `binarySearch`, `lowerBound`, `upperBound`, `sort`, `sortBy`, `sortByKey`, `binarySearchBy`, `lowerBoundBy`, `upperBoundBy`, `reverse`, `copyFrom`, `any`, `all`, `count`, `find`, `findIndex`, `filter`, `map` | As on a `List`; `filter` and `map` give a `List` |
 | `int[2][3] { {1, 2, 3}, {4, 5, 6} }` | An array of arrays: two rows, each an `int[3]`, every row in braces |
 | `int[2][3](7)`, `int[2][3]` | 7 in every item of every row; zeros |
 | `m[i][j]`, `m[i]` | An item; a row, an `int[3]` |
@@ -405,7 +454,7 @@ one declared with it: a window taken from that window is not told apart from the
 | `s[i]`, `for x in s`, `length`, `get` | As on a list; a slice lends its items |
 | `indexOf`, `contains`, `binarySearch`, `lowerBound`, `upperBound`, `binarySearchBy`, `lowerBoundBy`, `upperBoundBy`, `findIndex` | As on a list, the places counted from the start of the slice |
 | `any`, `all`, `count`, `find`, `filter` | As on a list |
-| `sort`, `sortBy`, `reverse`, `copyFrom`, `s[i] = v` | Only through a `ref T[]`; `xs[2..5].sort()` sorts those items where they are, `buf[0..n].copyFrom(buf[k..k + n])` copies inside one list |
+| `sort`, `sortBy`, `sortByKey`, `reverse`, `copyFrom`, `s[i] = v` | Only through a `ref T[]`; `xs[2..5].sort()` sorts those items where they are, `buf[0..n].copyFrom(buf[k..k + n])` copies inside one list |
 
 ```sg
 int sum(read int[] items) {

@@ -1,0 +1,19 @@
+["ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX"]
+["apple", "date", "Fig", "Kiwi", "Lime", "pear"]
+after the groups
+panic: map stops at four
+  --> panic_task_group_lambda_keys.sg:13:13
+ 13 |             panic($"map stops at {word}")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `mapping` started here:
+  --> panic_task_group_lambda_keys.sg:36:15
+ 36 |     group.add(mapping(4))
+    |               ^^^^^^^^^^
+panic: sortByKey stops
+  --> panic_task_group_lambda_keys.sg:27:13
+ 27 |             panic("sortByKey stops")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `sorting` started here:
+  --> panic_task_group_lambda_keys.sg:39:16
+ 39 |     second.add(sorting(7))
+    |                ^^^^^^^^^^

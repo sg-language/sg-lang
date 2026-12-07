@@ -1253,6 +1253,7 @@ fn search_name(name: &str) -> Option<&'static str> {
         "lower_bound" | "partition_point" | "partitionPoint" | "bisect_left" | "bisectLeft" => Some("lowerBound"),
         "upper_bound" | "bisect_right" | "bisectRight" | "bisect" => Some("upperBound"),
         "sort_by" | "sort_unstable_by" | "sortWith" | "sortFunc" | "SortFunc" | "sortUsing" => Some("sortBy"),
+        "sort_by_key" | "sort_by_cached_key" | "sort_unstable_by_key" | "sortOn" | "orderBy" | "OrderBy" | "sortedBy" => Some("sortByKey"),
         "binary_search_by" | "binarySearchFunc" | "BinarySearchFunc" => Some("binarySearchBy"),
         _ => None,
     }
@@ -1268,6 +1269,7 @@ fn item_func_name(name: &str) -> Option<&'static str> {
         "firstWhere" | "First" | "FirstOrDefault" | "Find" | "findFirst" | "first" => Some("find"),
         "FindIndex" | "indexWhere" | "position" | "indexOfFirst" | "findFirstIndex" => Some("findIndex"),
         "removeIf" | "removeWhere" | "RemoveAll" | "DeleteFunc" | "deleteFunc" => Some("removeAll"),
+        "Select" | "ConvertAll" | "transform" => Some("map"),
         _ => None,
     }
 }
@@ -1276,16 +1278,17 @@ fn item_func_name(name: &str) -> Option<&'static str> {
 /// the order of the items, and the one that copies over them.
 const ITEM_METHODS: &[&str] = &[
     "length", "get", "indexOf", "contains", "binarySearch", "lowerBound", "upperBound", "sort", "binarySearchBy", "lowerBoundBy", "upperBoundBy", "sortBy",
-    "reverse", "copyFrom", "any", "all", "count", "find", "findIndex", "filter",
+    "sortByKey", "reverse", "copyFrom", "any", "all", "count", "find", "findIndex", "filter", "map",
 ];
 
-/// An order by a key, as other languages write it: here a function compares two items.
+/// An order or a search by a key, as other languages write them: the largest key first is an
+/// order of two items, and a search compares an item with the key.
 fn by_key_hint(name: &str) -> Option<&'static str> {
     match name {
-        "sort_by_key" | "sort_by_cached_key" | "sortByKey" | "sortOn" | "orderBy" | "OrderBy" => {
-            Some("`sortBy` with a function that compares two items by the key: `return a.key.compare(b.key)`")
+        "orderByDescending" | "OrderByDescending" | "sortByDescending" | "sortedByDescending" => {
+            Some("`sortByKey(x => ...)` puts the smallest key first; for the largest first, compare two items the other way round: `sortBy((a, b) => b.key.compare(a.key))`")
         }
-        "binary_search_by_key" | "binarySearchByKey" => Some("`binarySearchBy(key, f)`, with `int f(read T item, K key)` comparing the item's key with `key`"),
+        "binary_search_by_key" | "binarySearchByKey" => Some("`binarySearchBy(key, (item, key) => item.key.compare(key))` compares the item's key with `key`"),
         _ => None,
     }
 }
@@ -2717,6 +2720,7 @@ fn declare(prog: &mut Program, src: &str, tests: bool, record: Option<Recorder>)
     ITER_LOOPS.with(|found| found.borrow_mut().clear());
     LENT_CALLS.with(|found| found.borrow_mut().clear());
     LAMBDAS.with(|count| count.set(0));
+    FOUND_RESULTS.with(|found| found.borrow_mut().clear());
     TYPE_ARGS.with(|found| found.borrow_mut().clear());
     WANTED.with(|found| found.borrow_mut().clear());
     PARAM_CLONES.with(|found| found.borrow_mut().clear());
@@ -6573,6 +6577,11 @@ thread_local! {
     static LENT_CALLS: std::cell::RefCell<Vec<(usize, usize, bool, Span)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// How many lambdas have been checked: the number of the next, less one (`Lambda::id`).
     static LAMBDAS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// What each lambda read to find the type it returns was found to return (choice 3036), by
+    /// where it is written and the types of its parameters. A lambda inside another is read for
+    /// each reading of the one around it, the first only to find its type: kept here, it is read
+    /// that way once, not twice as often at each level of lambdas.
+    static FOUND_RESULTS: std::cell::RefCell<FoundResults> = std::cell::RefCell::new(HashMap::new());
     /// The copies of generic functions that calls read so far ask for, each asked for once.
     static WANTED: std::cell::RefCell<Vec<Wanted>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Where each `.clone()` of a value of a type parameter is written, in the generic functions
@@ -8333,6 +8342,7 @@ enum Access {
 
 /// A place touched while a variable held a borrow of it. It is an error only if that variable
 /// is used again afterwards, which is known when the whole function has been read.
+#[derive(Clone)]
 struct Clash {
     holder: usize,
     holder_name: String,
@@ -8354,7 +8364,7 @@ struct Clash {
 }
 
 /// What the borrow check collects while a function is checked.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Borrows {
     next_id: usize,
     /// The number of the last point made.
@@ -8398,6 +8408,47 @@ struct Borrows {
     declared_borrows: HashSet<usize>,
 }
 
+impl Borrows {
+    /// A copy of what the borrow check holds, taken before a lambda's body is read to find its
+    /// type (choice 3036), with the lists that only grow left out: of those only the lengths are
+    /// kept, so a function with many such calls is not copied whole at each.
+    fn save(&mut self) -> (Borrows, [usize; 7]) {
+        let uses = std::mem::take(&mut self.uses);
+        let touched = std::mem::take(&mut self.touched);
+        let clashes = std::mem::take(&mut self.clashes);
+        let disposed = std::mem::take(&mut self.disposed);
+        let let_go = std::mem::take(&mut self.let_go);
+        let replaced = std::mem::take(&mut self.replaced);
+        let released = std::mem::take(&mut self.released);
+        let copy = self.clone();
+        let lengths = [uses.len(), touched.len(), clashes.len(), disposed.len(), let_go.len(), replaced.len(), released.len()];
+        (self.uses, self.touched, self.clashes, self.disposed, self.let_go, self.replaced, self.released) = (uses, touched, clashes, disposed, let_go, replaced, released);
+        (copy, lengths)
+    }
+
+    /// Back to what `save` kept: the lists that only grow cut back to the lengths they had.
+    /// What the reading added to them is all at their ends, and it changed none of the items
+    /// before (an assignment moves only the points of its own place, read after its mark).
+    fn restore(&mut self, mut saved: Borrows, lengths: [usize; 7]) {
+        let [uses, touched, clashes, disposed, let_go, replaced, released] = lengths;
+        saved.uses = std::mem::take(&mut self.uses);
+        saved.uses.truncate(uses);
+        saved.touched = std::mem::take(&mut self.touched);
+        saved.touched.truncate(touched);
+        saved.clashes = std::mem::take(&mut self.clashes);
+        saved.clashes.truncate(clashes);
+        saved.disposed = std::mem::take(&mut self.disposed);
+        saved.disposed.truncate(disposed);
+        saved.let_go = std::mem::take(&mut self.let_go);
+        saved.let_go.truncate(let_go);
+        saved.replaced = std::mem::take(&mut self.replaced);
+        saved.replaced.truncate(replaced);
+        saved.released = std::mem::take(&mut self.released);
+        saved.released.truncate(released);
+        *self = saved;
+    }
+}
+
 /// A place a borrow lent to a call reaches: the variable, the fields below it, and the
 /// variable that holds a window it was reached through, held apart from the others (195).
 type Reach = (usize, String, Option<usize>);
@@ -8411,6 +8462,7 @@ type Lent = (Vec<Reach>, bool, Span, Option<Window>, String);
 type Changed<'e> = (usize, String, &'e Expr, Option<&'e Expr>, Option<usize>);
 
 /// A borrow of items of a list, an array or a window (choices 2011-2015).
+#[derive(Clone)]
 struct Window {
     /// Where the borrow is written.
     key: Span,
@@ -8426,6 +8478,7 @@ struct Window {
     items: (Bound, Bound),
 }
 
+#[derive(Clone)]
 struct Var {
     /// Tells this variable from every other one of the function, also one of the same name.
     id: usize,
@@ -8477,7 +8530,7 @@ struct Moved {
     loans: Vec<Loan>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Scope {
     vars: Vec<Var>,
     /// The consts written in this block so far, as written and by their full names.
@@ -8509,6 +8562,44 @@ impl ConstTable {
             ty => ty.clone(),
         }
     }
+}
+
+/// What reading code changes in the checker, kept while a lambda's body is read only to find
+/// the type it returns (choice 3036): the variables and what they hold, the borrow check, and
+/// how long each list kept across the program was.
+struct Saved {
+    scopes: Vec<Scope>,
+    /// What the borrow check holds, and the lengths of its lists that only grow.
+    borrows: (Borrows, [usize; 7]),
+    nulls: Vec<(usize, u32)>,
+    is_names: usize,
+    /// `LOCKED`, `RAW` and `CFUNCS`.
+    written: [usize; 3],
+    tuples: usize,
+    pending: usize,
+    called: usize,
+    type_args: usize,
+    iter_loops: usize,
+    lent_calls: usize,
+    wanted: usize,
+    windows: std::collections::BTreeMap<(usize, usize), Vec<WindowCheck>>,
+    lambdas: usize,
+}
+
+/// The type a lambda returns while it is found from its body (choice 3036): no type is named
+/// so.
+const TO_FIND: &str = "#returned";
+
+/// The types lambdas were found to return, by where each is written (its first and last byte):
+/// the types of its parameters, and the type found with them.
+type FoundResults = HashMap<(usize, usize), Vec<(Vec<Ty>, Ty)>>;
+
+fn to_find() -> Ty {
+    Ty::Param(TO_FIND.to_string(), Bounds::default())
+}
+
+fn is_to_find(ty: &Ty) -> bool {
+    matches!(ty, Ty::Param(name, _) if name == TO_FIND)
 }
 
 /// A loop being checked.
@@ -10842,6 +10933,23 @@ impl<'a> Checker<'a> {
     /// borrowed parameter. A borrow of something that lives only in the function would dangle.
     fn returned_borrow(&mut self, value: &Expr) -> Res<()> {
         let loans = self.loans_of(value, matches!(self.ret, Ty::Ref(_)));
+        // A lambda gives a borrow only of what it is lent (choice 3038): a part of the item.
+        if let Some((_, base)) = self.lambda {
+            self.kept_unnamed(&loans, value, "the call")?;
+            for loan in &loans {
+                let lent = self.scopes[base].vars.iter().any(|var| var.id == loan.root && var.param && var.declared.is_borrow());
+                if lent {
+                    continue;
+                }
+                let Some(var) = self.scopes.iter().flat_map(|scope| &scope.vars).find(|var| var.id == loan.root) else { continue };
+                let text = &self.src[value.span.start..value.span.end];
+                let copy = text.strip_prefix("read ").unwrap_or(text).trim();
+                return Err(Diag::error(value.span, format!("this lambda gives a borrow of `{}`, and a lambda gives a borrow only of a part of what it is lent", var.name))
+                    .note("what a lambda gives lent is followed only from the item it is lent: a borrow of a value around it is not in the language yet")
+                    .hint(format!("give a copy: `{copy}.clone()`")));
+            }
+            return Ok(());
+        }
         // In an iterator function the borrow is given to a round of the loop (`yielded`).
         let gives = self.gives.is_some();
         let returns = if gives { "gives" } else { "returns" };
@@ -12971,6 +13079,106 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// What reading code changes in the checker: kept before a reading done only to find a
+    /// type (choice 3036), and put back after it.
+    fn save(&mut self) -> Saved {
+        let length = |list: &'static std::thread::LocalKey<std::cell::RefCell<Vec<(Ty, Span)>>>| list.with(|list| list.borrow().len());
+        Saved {
+            scopes: self.scopes.clone(),
+            borrows: self.borrows.save(),
+            nulls: self.nulls.clone(),
+            is_names: self.is_names.len(),
+            written: [length(&LOCKED), length(&RAW), length(&CFUNCS)],
+            tuples: TUPLES.with(|list| list.borrow().len()),
+            pending: PENDING.with(|list| list.borrow().len()),
+            called: CALLED.with(|list| list.borrow().len()),
+            type_args: TYPE_ARGS.with(|list| list.borrow().len()),
+            iter_loops: ITER_LOOPS.with(|list| list.borrow().len()),
+            lent_calls: LENT_CALLS.with(|list| list.borrow().len()),
+            wanted: WANTED.with(|list| list.borrow().len()),
+            windows: WINDOWS.with(|windows| windows.borrow().clone()),
+            lambdas: LAMBDAS.with(std::cell::Cell::get),
+        }
+    }
+
+    fn restore(&mut self, saved: Saved) {
+        self.scopes = saved.scopes;
+        let (borrows, lengths) = saved.borrows;
+        self.borrows.restore(borrows, lengths);
+        self.nulls = saved.nulls;
+        self.is_names.truncate(saved.is_names);
+        for (list, length) in [&LOCKED, &RAW, &CFUNCS].into_iter().zip(saved.written) {
+            list.with(|list| list.borrow_mut().truncate(length));
+        }
+        TUPLES.with(|list| list.borrow_mut().truncate(saved.tuples));
+        PENDING.with(|list| list.borrow_mut().truncate(saved.pending));
+        CALLED.with(|list| list.borrow_mut().truncate(saved.called));
+        TYPE_ARGS.with(|list| list.borrow_mut().truncate(saved.type_args));
+        ITER_LOOPS.with(|list| list.borrow_mut().truncate(saved.iter_loops));
+        LENT_CALLS.with(|list| list.borrow_mut().truncate(saved.lent_calls));
+        WANTED.with(|list| list.borrow_mut().truncate(saved.wanted));
+        WINDOWS.with(|windows| *windows.borrow_mut() = saved.windows);
+        LAMBDAS.with(|count| count.set(saved.lambdas));
+    }
+
+    /// What a lambda returns (choice 3036), where the call it is given to leaves that type to
+    /// be found: its body is read once, before the call, with the types of its parameters, and
+    /// the type of the first value it returns is the type. The reading is of a copy, and the
+    /// checker is put back as it was: the body is checked with the call, as every lambda's is.
+    fn lambda_result(&mut self, arg: &Expr, params: Vec<Ty>) -> Res<Ty> {
+        let key = (arg.span.start, arg.span.end);
+        let known = FOUND_RESULTS.with(|found| found.borrow().get(&key).and_then(|list| list.iter().find(|(takes, _)| *takes == params).map(|(_, gives)| gives.clone())));
+        if let Some(known) = known {
+            return Ok(known);
+        }
+        let mut copy = arg.clone();
+        let lent = Ty::Read(Box::new(Ty::Func(params.clone(), Box::new(to_find()))));
+        let saved = self.save();
+        let read = (|| {
+            self.expr(&mut copy, Some(&lent))?;
+            let span = copy.span;
+            let ExprKind::Lambda(lambda) = &mut copy.kind else { unreachable!("only a lambda's result is found") };
+            self.lambda_body(lambda, span)?;
+            let Ty::Func(_, ret) = &lambda.func else { unreachable!("set by the reading") };
+            Ok((**ret).clone())
+        })();
+        self.restore(saved);
+        if let Ok(gives) = &read {
+            FOUND_RESULTS.with(|found| found.borrow_mut().entry(key).or_default().push((params, gives.clone())));
+        }
+        read
+    }
+
+    /// The types of a generic call that the lambdas it is given say by what they return
+    /// (choice 3036): each lambda in turn, `places` in the order written, whose parameters'
+    /// types are known by now and whose result's is not, is read to find it. `found` is told
+    /// each type found and the lambda it was found from; `of_call` is as `found_refused` takes it.
+    #[allow(clippy::too_many_arguments)]
+    fn lambda_results(&mut self, short: &str, args: &[Expr], places: &[usize], params: &[Ty], generics: &[Generic], given: &mut [Option<Ty>], of_call: bool, found: &mut dyn FnMut(usize, Span)) -> Res<()> {
+        for &place in places {
+            let Ty::Func(takes, gives) = params[place].strip_borrow() else { continue };
+            if takes.iter().any(|ty| open_in(ty, generics, given)) || !open_in(gives, generics, given) {
+                continue;
+            }
+            let takes: Vec<Ty> = takes.iter().map(|ty| ty.with_params(&|param| generics.iter().position(|generic| generic.name == param).and_then(|at| given[at].clone()))).collect();
+            let ret = self.lambda_result(&args[place], takes)?;
+            if ret == Ty::Void {
+                let open: Vec<String> = generics.iter().enumerate().filter(|(at, generic)| given[*at].is_none() && open_in(gives, std::slice::from_ref(generic), &[None])).map(|(_, generic)| format!("`{}`", generic.name)).collect();
+                return Err(Diag::error(args[place].span, format!("this lambda returns no value, and the call of `{short}` finds {} from what it returns", open.join(" and ")))
+                    .hint("return a value, or write the types of the call after its name"));
+            }
+            let before: Vec<bool> = given.iter().map(Option::is_some).collect();
+            infer(gives, &ret, generics, given);
+            for (at, was) in before.iter().enumerate() {
+                if !was && given[at].is_some() {
+                    found(at, args[place].span);
+                }
+            }
+            self.found_refused(short, generics, &before, given, args[place].span, of_call)?;
+        }
+        Ok(())
+    }
+
     /// The bodies of the lambdas a call is given (choices 3013-3017), once the call is checked.
     /// Each runs while the call does, as many times as the call calls it, so what the call was
     /// lent is held for the whole of each body, as the iterator function of a `for` holds what
@@ -13010,7 +13218,7 @@ impl<'a> Checker<'a> {
                     Callee::Method { this: This::Ref, .. } => Some(true),
                     // A method of the items (choice 3023) reads them while the lambda runs, or
                     // changes them.
-                    Callee::Plain => Some(matches!(name.as_str(), "removeAll" | "sortBy")),
+                    Callee::Plain => Some(matches!(name.as_str(), "removeAll" | "sortBy" | "sortByKey")),
                     _ => None,
                 };
                 if let Some(mutable) = how {
@@ -13042,6 +13250,14 @@ impl<'a> Checker<'a> {
         let at = self.point(call.span.end);
         self.borrows.uses.push((holder, at));
         self.borrows.pos = self.borrows.pos.max(call.span.end);
+        // Nothing names the holder after this use, its last: it leaves the scope, so the code
+        // after the call is not held against what it lent, and a block with many such calls
+        // keeps none of them. It is the last variable of the scope, as the lambdas read their
+        // bodies in scopes of their own, so the places of the others do not move.
+        let vars = &mut self.scopes.last_mut().expect("an open scope").vars;
+        if vars.last().is_some_and(|var| var.id == holder) {
+            vars.pop();
+        }
         Ok(())
     }
 
@@ -13081,7 +13297,12 @@ impl<'a> Checker<'a> {
         let result = self.lambda_scope(lambda, &params, &ret, base, span);
         self.loop_cx.pop();
         self.borrows.loops.pop();
-        self.ret = saved_ret;
+        // The type found for what it returns (choice 3036): none, when no value is returned.
+        let found = std::mem::replace(&mut self.ret, saved_ret);
+        if is_to_find(&ret) {
+            let found = if is_to_find(&found) { Ty::Void } else { found };
+            lambda.func = Ty::Func(params.clone(), Box::new(found));
+        }
         self.is_async = saved_async;
         self.gives = saved_gives;
         self.loop_cx = saved_loops;
@@ -13139,6 +13360,15 @@ impl<'a> Checker<'a> {
         }, &mut |_| {});
         lambda.reaches = reaches;
         let reached = !leaves(&lambda.body, false);
+        // A lambda whose type is found from its body returns the type of its first value.
+        let found;
+        let ret = match is_to_find(ret) {
+            true => {
+                found = if is_to_find(&self.ret) { Ty::Void } else { self.ret.clone() };
+                &found
+            }
+            false => ret,
+        };
         if reached && *ret != Ty::Void {
             let diag = Diag::error(span, format!("this lambda does not return a value on every path; it must return `{ret}`"));
             return Err(match ret {
@@ -13187,6 +13417,34 @@ impl<'a> Checker<'a> {
 
     fn returned_value(&mut self, value: Option<&mut Expr>, span: Span) -> Res<()> {
         match value {
+            // The first value a lambda returns says its type, where it is to be found (choice
+            // 3036); the values after it are held to it.
+            Some(value) if is_to_find(&self.ret) => {
+                let found = match self.expr(value, None)? {
+                    Ty::Fmt => {
+                        return Err(Diag::error(value.span, "the type of what this lambda returns is found from this value, and `$\"...\"` does not become a `string` on its own")
+                            .hint("add `.toString()` at the end; that is where the allocation shows"));
+                    }
+                    Ty::Null => {
+                        return Err(Diag::error(value.span, "`null` does not say the type of what this lambda returns, and the call finds a type from it")
+                            .hint("write the types of the call after its name, or return a value of the type first"));
+                    }
+                    // A panic says nothing of the type.
+                    Ty::Never => return Ok(()),
+                    // A borrow of a value that is copied gives the value, as a call is given it.
+                    Ty::Read(inner) if inner.is_copyable(self.copyable) => *inner,
+                    found => found,
+                };
+                self.ret = found.clone();
+                match self.holds(&found) {
+                    true => self.returned_borrow(value),
+                    false => Ok(()),
+                }
+            }
+            None if is_to_find(&self.ret) => {
+                self.ret = Ty::Void;
+                Ok(())
+            }
             Some(value) if self.ret == Ty::Void => {
                 Err(Diag::error(value.span, format!("`{}` is void and cannot return a value", self.func_name)))
             }
@@ -14694,6 +14952,25 @@ impl<'a> Checker<'a> {
         };
         Err(Diag::error(arg.span, format!("`{name}` {what}, and this is a `{found}`"))
             .hint(format!("a lambda, `{lambda}`, or a function of the program, written `{written}`, for the items of a `{shown}`")))
+    }
+
+    /// What the function given to `map` or `sortByKey` returns (choices 3036-3038), before it
+    /// is checked as given: a lambda's body is read to find it; a function of the program
+    /// named there, or a `read Func` given on, says it by its type. `param`: how it takes an
+    /// item.
+    fn item_result(&mut self, arg: &Expr, param: &Ty, name: &str, shown: &Ty) -> Res<Ty> {
+        if matches!(arg.kind, ExprKind::Lambda(_)) {
+            return self.lambda_result(arg, vec![param.clone()]);
+        }
+        let mut copy = arg.clone();
+        let saved = self.save();
+        let found = self.expr(&mut copy, None);
+        self.restore(saved);
+        match found?.strip_borrow() {
+            Ty::Func(params, ret) if params.len() == 1 => Ok((**ret).clone()),
+            found => Err(Diag::error(arg.span, format!("`{name}` gives each item to a function, and this is a `{found}`"))
+                .hint(format!("a lambda, `x => ...`, or a function of the program, written `K name({param} item)`, for the items of a `{shown}`"))),
+        }
     }
 
     /// How a table takes a key it only looks up: as `key_param`, and a list as a slice of what it
@@ -17213,6 +17490,10 @@ impl<'a> Checker<'a> {
     /// `try e`: on a `Result` gives the value or returns the error to the caller; on a `T?`
     /// gives the value or returns `null`.
     fn try_expr(&mut self, inner: &mut Expr, kind: &mut TryKind, span: Span) -> Res<Ty> {
+        if is_to_find(&self.ret) {
+            return Err(Diag::error(span, "`try` returns from this lambda what its type says, and the type is found from the first value it returns")
+                .hint("write the types of the call after its name: then the lambda's type is known before its body is read"));
+        }
         let mut found = self.expr(inner, None)?;
         // A `read T?` that holds a value gives a `read T`, as `??` does: nothing is taken out.
         if let Ty::Read(behind) = &found {
@@ -19727,11 +20008,12 @@ impl<'a> Checker<'a> {
                 false => self.coerce(arg, found, &of(param, &given))?,
             }
         }
+        self.lambda_results(short, args, &lambdas, &sig.params, generics, &mut given, true, &mut |at, span| from_arg[at] = Some(span))?;
         if let Some(place) = given.iter().position(Option::is_none) {
             let missing = &generics[place].name;
             let all = generics.iter().map(|generic| generic.name.as_str()).collect::<Vec<_>>().join(", ");
             return Err(Diag::error(name_span, format!("what `{missing}` is in this call of `{short}` cannot be told from its arguments"))
-                .note("the types of a call are found from the types of its arguments alone, not from where its value goes")
+                .note("the types of a call are found from the types of its arguments, and of what the lambdas given to it return; not from where its value goes")
                 .hint(format!("write them: `{short}<{all}>(...)`, with a type in the place of each name")));
         }
         let types: Vec<Ty> = given.into_iter().map(|ty| ty.expect("every one is found")).collect();
@@ -20345,14 +20627,15 @@ impl<'a> Checker<'a> {
                 false => self.coerce(arg, found, &of(param, &given))?,
             }
         }
+        self.lambda_results(short, args, &lambdas, &sig.params, generics, &mut given, false, &mut |at, span| from[at] = span)?;
         if let Some(place) = given.iter().position(Option::is_none) {
             let diag = Diag::error(name_span, format!("what `{}` is in this call of `{short}.{name}` cannot be told from its arguments", generics[place].name));
             return Err(match place < of_owner {
                 true => diag
-                    .note(format!("the types of a generic {word} are found from the arguments of its function alone, not from where its value goes"))
+                    .note(format!("the types of a generic {word} are found from the arguments of its function, and what the lambdas given to it return; not from where its value goes"))
                     .hint(format!("write them: `{short}<{all}>.{name}(...)`, with a type in the place of each name")),
                 false => diag
-                    .note("the types of a call are found from the types of its arguments alone, not from where its value goes")
+                    .note("the types of a call are found from the types of its arguments, and of what the lambdas given to it return; not from where its value goes")
                     .hint(format!("write them: `{short}.{name}<{all_own}>(...)`, with a type in the place of each name")),
             });
         }
@@ -22757,7 +23040,7 @@ impl<'a> Checker<'a> {
 
         // `xs[a..b].sort()`: a range in front of a method that changes the items is lent as
         // the method needs, as a variable in front of it is; the range is then `ref xs[a..b]`.
-        if matches!(name, "sort" | "sortBy" | "reverse" | "copyFrom") {
+        if matches!(name, "sort" | "sortBy" | "sortByKey" | "reverse" | "copyFrom") {
             if let ExprKind::Slice { recv: inner, from, to } = &mut recv.kind {
                 let (window, writable) = self.range(inner, from, to)?;
                 let Ty::Read(behind) = window else { unreachable!("a range is a `read` window") };
@@ -22784,7 +23067,7 @@ impl<'a> Checker<'a> {
                 let (ty, writable, is_place) = self.recv_known.take().expect("tested in the guard");
                 (ty, if is_place { writable } else { !constant }, is_place)
             }
-            ExprKind::Slice { .. } if matches!(name, "sort" | "sortBy" | "reverse" | "copyFrom") => (recv.ty.clone(), true, false),
+            ExprKind::Slice { .. } if matches!(name, "sort" | "sortBy" | "sortByKey" | "reverse" | "copyFrom") => (recv.ty.clone(), true, false),
             _ if when => {
                 self.awaiting = true;
                 let ty = self.expr(recv, None);
@@ -22805,7 +23088,7 @@ impl<'a> Checker<'a> {
         }
         if is_place && matches!(recv_ty.strip_borrow(), Ty::Struct(_) | Ty::Array(..)) {
             // An array is changed only by these; `length` and the others only read (#42).
-            let writes = !matches!(recv_ty.strip_borrow(), Ty::Array(..)) || matches!(name, "sort" | "sortBy" | "reverse" | "copyFrom");
+            let writes = !matches!(recv_ty.strip_borrow(), Ty::Array(..)) || matches!(name, "sort" | "sortBy" | "sortByKey" | "reverse" | "copyFrom");
             if let Some(diag) = not_lent(recv, self.structs, self.src, writes) {
                 return Err(diag.note("a method is lent the value it is called on"));
             }
@@ -23993,7 +24276,7 @@ impl<'a> Checker<'a> {
             Ty::Slice(_) => "slice",
             _ => "set",
         };
-        let changing = matches!(name, "add" | "addAll" | "clear" | "removeLast" | "reverse" | "remove" | "getOrAdd" | "sort" | "sortBy" | "copyFrom" | "removeAll");
+        let changing = matches!(name, "add" | "addAll" | "clear" | "removeLast" | "reverse" | "remove" | "getOrAdd" | "sort" | "sortBy" | "sortByKey" | "copyFrom" | "removeAll");
         if changing && writable {
             self.not_locked(recv, Access::Write)?;
         }
@@ -24213,6 +24496,73 @@ impl<'a> Checker<'a> {
                 self.order_func(&mut args[0], item, name, shown, false)?;
                 Ok(Ty::Void)
             }
+            // A new list of what the function makes of each item, of the type it returns
+            // (choices 3036, 3037).
+            (Ty::List(item), "map") => {
+                arity(1)?;
+                let param = self.key_param(item);
+                let made = self.item_result(&args[0], &param, name, shown)?;
+                let list = &self.src[recv.span.start..recv.span.end];
+                if made == Ty::Void {
+                    return Err(Diag::error(args[0].span, "`map` makes a list of what the function returns, and this one returns nothing")
+                        .hint(format!("to do something with each item, go over them: `for x in {list} {{ ... }}`")));
+                }
+                if self.holds(&made) {
+                    let diag = Diag::error(args[0].span, format!("`map` keeps what the function returns in a new list, and a `{made}` is only borrowed"));
+                    return Err(match made.strip_borrow() {
+                        inner if can_clone(inner, &self.names.clonable, self.copyable) => diag.hint("give a copy: `.clone()` at the end of what the lambda returns"),
+                        _ => diag.note("a list that holds borrows is not made by `map`"),
+                    });
+                }
+                if let Some(why) = no_type_argument(&made, self.names) {
+                    return Err(Diag::error(args[0].span, format!("`map` makes a `List<{made}>`, and {why}")));
+                }
+                self.item_func(&mut args[0], vec![param], made.clone(), name, shown)?;
+                Ok(Ty::List(Box::new(made)))
+            }
+            // In the order of a key the function gives for each item (choice 3038): a value, or
+            // a part of the item lent, compared as `sort` compares items.
+            (Ty::List(item), "sortByKey") => {
+                arity(1)?;
+                changes()?;
+                let param = self.key_param(item);
+                let key = self.item_result(&args[0], &param, name, shown)?;
+                let orders = match key.strip_borrow() {
+                    Ty::Int(_) | Ty::Float(_) | Ty::Distinct(..) | Ty::Char | Ty::Str => true,
+                    Ty::Struct(inner) | Ty::Enum(inner) => self.comparable.contains(inner),
+                    Ty::Param(_, bounds) => bounds.has("IComparable"),
+                    _ => false,
+                };
+                if !orders {
+                    let diag = Diag::error(args[0].span, format!("`sortByKey` compares the keys, and `{key}` is not `IComparable`"));
+                    return Err(match key.strip_borrow() {
+                        Ty::Struct(inner) | Ty::Enum(inner) => lacks(diag, self.names, self.src, inner, "IComparable"),
+                        Ty::Void => Diag::error(args[0].span, "`sortByKey` puts the items in the order of the key the function returns, and this one returns nothing"),
+                        _ => diag.note("`IComparable`: numbers, `char`, `string` and the types written with `: IComparable`")
+                            .hint("to put the items in an order of their own, compare two of them: `sortBy((a, b) => ...)`"),
+                    });
+                }
+                self.item_func(&mut args[0], vec![param], key, name, shown)?;
+                Ok(Ty::Void)
+            }
+            // A lambda takes the item as `sortBy` gives one, and the key as the type of the key
+            // given (choice 3035).
+            (Ty::List(item), "binarySearchBy" | "lowerBoundBy" | "upperBoundBy") if matches!(args.get(1).map(|arg| &arg.kind), Some(ExprKind::Lambda(_))) => {
+                arity(2)?;
+                let found = self.expr(&mut args[0], None)?;
+                if matches!(found, Ty::Null | Ty::Void | Ty::Never | Ty::Fmt) {
+                    return Err(Diag::error(args[0].span, format!("`{name}` finds the type of the key the lambda takes from the key, and this one has no type of its own"))
+                        .hint("give a value of the key's type, or a function of the program that names the type"));
+                }
+                let key = self.key_param(found.strip_borrow());
+                self.coerce(&mut args[0], found, &key)?;
+                let param = self.key_param(item);
+                self.item_func(&mut args[1], vec![param, key], Ty::Int(IntTy::Int), name, shown)?;
+                Ok(match name {
+                    "binarySearchBy" => nullable(&Ty::Int(IntTy::Nint)),
+                    _ => Ty::Int(IntTy::Nint),
+                })
+            }
             // The function compares an item with a key of the type it takes (2439, 2440): a list
             // in the order of one field is searched with a value of that field.
             (Ty::List(item), "binarySearchBy" | "lowerBoundBy" | "upperBoundBy") => {
@@ -24292,8 +24642,8 @@ impl<'a> Checker<'a> {
             _ => {
                 let known: &[&str] = match target {
                     Ty::List(_) => &[
-                        "add", "addAll", "get", "length", "indexOf", "contains", "binarySearch", "lowerBound", "upperBound", "sort", "sortBy", "binarySearchBy", "lowerBoundBy", "upperBoundBy", "removeLast", "reverse", "clear", "copyFrom", "any", "all",
-                        "count", "find", "findIndex", "filter", "removeAll",
+                        "add", "addAll", "get", "length", "indexOf", "contains", "binarySearch", "lowerBound", "upperBound", "sort", "sortBy", "sortByKey", "binarySearchBy", "lowerBoundBy", "upperBoundBy", "removeLast", "reverse", "clear", "copyFrom",
+                        "any", "all", "count", "find", "findIndex", "filter", "removeAll", "map",
                     ],
                     Ty::Map(..) => &["add", "get", "getOrAdd", "contains", "remove", "length", "clear"],
                     _ => &["add", "contains", "remove", "length", "clear"],

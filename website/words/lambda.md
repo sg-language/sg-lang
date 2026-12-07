@@ -21,7 +21,11 @@ learn: ../docs/learn/book/04-functions.md#lambdas
 A lambda is a function written in a call, as an argument, where the parameter is a `read Func<...>`: a
 function lent to the call for as long as it runs. It is written nowhere else, not in a variable, a field or a
 list, not after `return`, and not given to a `Func` the function may keep or to `Task.run`, since it ends with
-the call. Its parameters take their types from the `Func`, `read` or not, and are not written.
+the call. Its parameters take their types from the `Func`, `read` or not, and are not written. Where the
+`Func` returns a type parameter of the call, `read Func<read T, U>`, the lambda's body says what it is: the first
+value it returns gives the type, and the values after it are held to it, so `xs.map(x => x * 2)` is a
+`List<int>`. A lambda gives a borrow, `p => read p.name`, only of a part of what it is lent, never of a variable
+around it.
 
 It reaches the variables around it, and `this`, as if each were one more argument of the call: one it only
 reads is lent as `read`, one it changes as `ref`. So the code around the call, and the call's other arguments,
@@ -129,6 +133,45 @@ void main() {
 
 `walk` gives `visit` on to itself as it is, so the compiled walk is one copy, made for this lambda.
 
+### The type found from what the lambda returns
+
+```sg
+struct Person {
+    string name
+    int age
+}
+
+List<U> mapAll<T, U>(read List<T> xs, read Func<read T, U> f) {
+    var out = List<U>()
+    for x in read xs {
+        out.add(f(x))
+    }
+    return out
+}
+
+void main() {
+    var people = List<Person> {
+        Person { name = "Grace", age = 45 },
+        Person { name = "Ada", age = 36 },
+        Person { name = "Linus", age = 21 },
+    }
+    var older = mapAll(read people, p => p.age + 1)
+    print(older)
+    print(people.map(p => p.name.length()))
+    people.sortByKey(p => read p.name)
+    print(people[0].name)
+}
+```
+
+```text
+[46, 37, 22]
+[5, 3, 5]
+Ada
+```
+
+`T` is `Person`, from the list, and `U` is `int`, from what the lambda returns. `map` does the same for a list
+of the language, and `sortByKey` compares the names where they are, lent by the lambda, with no copy.
+
 ### The methods of a list
 
 ```sg
@@ -164,7 +207,8 @@ Linus
 ```
 
 A list, an array and a window take a lambda in `any`, `all`, `count`, `find`, `findIndex`, `filter`,
-`removeAll` and `sortBy` ([Collections](../docs/library/collections.md#listt)). `find` gives a look at the
+`removeAll`, `map`, `sortBy`, `sortByKey` and the searches by a function
+([Collections](../docs/library/collections.md#listt)). `find` gives a look at the
 person where it is, which borrows from the list.
 
 ## What the compiler refuses
@@ -212,4 +256,26 @@ error: `xs` cannot be changed here: the call this lambda is given to borrows it 
  9 |     each(read xs, x => xs.add(x))
    |          ^^^^^^^
   hint: keep what the lambda finds in a variable of its own, and use or change this after the call
+```
+
+### A borrow kept in a new list
+
+```sg error
+struct Person {
+    string name
+    int age
+}
+
+void main() {
+    var people = List<Person> { Person { name = "Ada", age = 36 } }
+    var names = people.map(p => read p.name)
+}
+```
+
+```text
+error: `map` keeps what the function returns in a new list, and a `read string` is only borrowed
+  --> example.sg:8:28
+ 8 |     var names = people.map(p => read p.name)
+   |                            ^^^^^^^^^^^^^^^^
+  hint: give a copy: `.clone()` at the end of what the lambda returns
 ```

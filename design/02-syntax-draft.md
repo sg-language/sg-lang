@@ -2025,6 +2025,8 @@ nint? at = orders.findIndex(o => o.amount > limit)
 var paid = orders.filter(o => o.paid)               // a new list of clones
 orders.removeAll(o => o.amount == 0)                // in place, giving nothing
 orders.sortBy((a, b) => a.amount.compare(b.amount))
+var amounts = orders.map(o => o.amount)             // a `List<long>`: the type found from what it returns
+orders.sortByKey(o => read o.customer)              // the key lent from the item, compared where it is
 ```
 
 The rules are in ["Asking the items with a function"](rules/collections.md#asking-the-items-with-a-function).

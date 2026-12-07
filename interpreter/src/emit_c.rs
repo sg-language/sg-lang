@@ -6590,11 +6590,14 @@ impl<'a> Emitter<'a> {
         Ok(ItemCall { given: Some(given), callee: callee.to_string(), key, env: None })
     }
 
-    /// `any`, `all`, `count`, `find`, `findIndex`, `filter` and `removeAll` of a function of an
-    /// item, and `sortBy` of a lambda or a function value (choice 3023), on a list, an array or
-    /// a window: a helper made for the function, whose loop calls it on each item as the loop
-    /// written by hand would.
-    fn item_func_call(&mut self, expr: &'a Expr, recv: &'a Expr, name: &str, func: &'a Expr) -> Res<String> {
+    /// `any`, `all`, `count`, `find`, `findIndex`, `filter`, `removeAll`, `map` and `sortByKey`
+    /// of a function of an item, `sortBy` of a lambda or a function value (choices 3023, 3037,
+    /// 3038), and a search of a lambda (choice 3035), on a list, an array or a window: a helper
+    /// made for the function, whose loop calls it on each item as the loop written by hand
+    /// would. A search is given its key after the function.
+    fn item_func_call(&mut self, expr: &'a Expr, recv: &'a Expr, name: &str, args: &'a [Expr]) -> Res<String> {
+        let search = crate::lent::SEARCHES_BY.contains(&name);
+        let func = &args[args.len() - 1];
         let item = match list_behind(&recv.ty) {
             Some((Ty::List(item), _)) => (**item).clone(),
             _ => match items_behind(&recv.ty) {
@@ -6602,7 +6605,7 @@ impl<'a> Emitter<'a> {
                 _ => unreachable!("the checker gives these the items of a list, an array or a window"),
             },
         };
-        let Ty::Func(params, _) = func.ty.strip_borrow().clone() else { unreachable!("the checker gives these a function") };
+        let Ty::Func(params, ret) = func.ty.strip_borrow().clone() else { unreachable!("the checker gives these a function") };
         let slice = Ty::Slice(Box::new(item.clone()));
         self.ctype(&slice, expr.span)?;
         let before = self.mark();
@@ -6616,16 +6619,20 @@ impl<'a> Emitter<'a> {
             }
             _ => {
                 let window = self.window(recv)?;
-                let lent = if name == "sortBy" { Ty::Ref(Box::new(slice.clone())) } else { Ty::Read(Box::new(slice.clone())) };
+                let lent = if matches!(name, "sortBy" | "sortByKey") { Ty::Ref(Box::new(slice.clone())) } else { Ty::Read(Box::new(slice.clone())) };
                 self.part(recv, &lent, window, before)
             }
         };
         let called = self.item_called(func)?;
-        let (helper, gives) = self.item_func_helper(name, &item, &params, &called, &expr.ty, expr.span)?;
+        let (helper, gives) = self.item_func_helper(name, &item, &params, &ret, &called, &expr.ty, expr.span)?;
         let leading: Vec<Part> = std::iter::once(receiver).chain(called.given).collect();
-        let result = self.call_with(helper, leading, &[], false, &gives)?;
+        let key: &'a [Expr] = if search { &args[..1] } else { &[] };
+        if search {
+            self.sigs.insert(helper.clone(), vec![params[1].clone()]);
+        }
+        let result = self.call_with(helper, leading, key, false, &gives)?;
         match name {
-            "findIndex" => {
+            "findIndex" | "binarySearchBy" => {
                 let (ctype, temp) = (self.ctype(&expr.ty, expr.span)?, self.temp());
                 Ok(format!("({{ int64_t {temp} = {result}; (({ctype}){{ {temp} >= 0, {temp} }}); }})"))
             }
@@ -6641,8 +6648,9 @@ impl<'a> Emitter<'a> {
     }
 
     /// The helper of `item_func_call`, made once for each method, type of items and function,
-    /// and what it returns.
-    fn item_func_helper(&mut self, what: &str, item: &Ty, params: &[Ty], called: &ItemCall, gives: &Ty, span: Span) -> Res<(String, Ty)> {
+    /// and what it returns. `ret`: what the function returns.
+    #[allow(clippy::too_many_arguments)]
+    fn item_func_helper(&mut self, what: &str, item: &Ty, params: &[Ty], ret: &Ty, called: &ItemCall, gives: &Ty, span: Span) -> Res<(String, Ty)> {
         let slice = Ty::Slice(Box::new(item.clone()));
         let missing = || not_yet(span, &format!("`{what}` on a `{slice}`"));
         let window_name = mangle(&slice).ok_or_else(missing)?;
@@ -6653,7 +6661,7 @@ impl<'a> Emitter<'a> {
         // What the helper returns: what the method gives, but a place of an item for
         // `findIndex`, and a copy of an item that is looked at whose `T?` is not a pair.
         let returned = match what {
-            "findIndex" => nint.clone(),
+            "findIndex" | "binarySearchBy" | "lowerBoundBy" | "upperBoundBy" => nint.clone(),
             "find" => match (gives, item) {
                 (Ty::Read(option), item) if !matches!(item, Ty::Read(_)) && !is_option(option) => (**option).clone(),
                 _ => gives.clone(),
@@ -6731,6 +6739,68 @@ impl<'a> Emitter<'a> {
                     "static void {helper}({list_c}* l{extra}) {{ int64_t w = 0; \
                      for (int64_t i = 0; i < l->len; i++) {{ if ({test}) continue; if (w != i) {{ {moved} }} w++; }} \
                      {dropped}l->len = w; }}"
+                )
+            }
+            // A new list as long as the items, of what the function makes of each: dropped
+            // where a panic of the function unwinds, as that of `filter` (choice 3037).
+            "map" => {
+                let made = test(self, "&v.ptr[i]")?;
+                let list_c = self.ctype(gives, span)?;
+                let list_name = mangle(gives).ok_or_else(missing)?;
+                let (cleanup, given) = match self.unwinds {
+                    true => (format!(" __attribute__((cleanup(sg_drop_{list_name})))"), format!("{list_c} kept = out; out = ({list_c}){{ 0 }}; return kept;")),
+                    false => (String::new(), "return out;".to_string()),
+                };
+                format!(
+                    "static {list_c} {helper}({window} v{extra}) {{ {list_c} out{cleanup} = {{ 0 }}; \
+                     if (v.len > 0) out.ptr = sg_reserve(NULL, &out.cap, v.len, sizeof(*out.ptr), _Alignof(__typeof__(*out.ptr))); \
+                     for (int64_t i = 0; i < v.len; i++) sg_add_{list_name}(&out, {made}); {given} }}"
+                )
+            }
+            // The searches of a lambda (choice 3035): the steps of `binarySearchBy` and the
+            // others, each comparison a call of the lambda's body.
+            "binarySearchBy" | "lowerBoundBy" | "upperBoundBy" => {
+                let key_c = self.ctype(&params[1], span)?;
+                let at = self.item_given(item, &params[0], "&v.ptr[i]", span)?;
+                let compared = called.on(&[at, "key".to_string()]);
+                let before = if what == "upperBoundBy" { "c <= 0" } else { "c < 0" };
+                let end = match what {
+                    "binarySearchBy" => format!("if (low == v.len) return -1; {{ int64_t i = low; return {compared} == 0 ? low : -1; }}"),
+                    _ => "return low;".to_string(),
+                };
+                format!(
+                    "static inline int64_t {helper}({window} v{extra}, {key_c} key) {{ int64_t low = 0, count = v.len; \
+                     while (count > 0) {{ int64_t half = count / 2, i = low + half; int c = {compared}; \
+                     if ({before}) {{ low = i + 1; count -= half + 1; }} else count = half; }} {end} }}"
+                )
+            }
+            // The order of the keys the function gives (choice 3038), each computed where two
+            // items are compared, and compared as `sort` compares items; a key that owns is
+            // dropped once compared, and where a panic unwinds.
+            "sortByKey" => {
+                let (a, b) = (self.item_given(item, &params[0], "a", span)?, self.item_given(item, &params[0], "b", span)?);
+                let (key_of_a, key_of_b, by) = match (&called.env, &called.given) {
+                    (Some(env), _) => {
+                        let body = called.callee.trim_end_matches("(f, ");
+                        (format!("{body}(({env})(void*)by, {a})"), format!("{body}(({env})(void*)by, {b})"), "f")
+                    }
+                    (None, None) => (called.on(&[a]), called.on(&[b]), "NULL"),
+                    (None, Some(given)) if called.callee.starts_with("(*f)") => (format!("(*({})(void*)by)({a})", given.ctype), format!("(*({})(void*)by)({b})", given.ctype), "(const void*)f"),
+                    (None, Some(given)) => (format!("(*(const {}*)by)({a})", given.ctype), format!("(*(const {}*)by)({b})", given.ctype), "&f"),
+                };
+                let key_c = self.ctype(ret, span)?;
+                let order = self.item_compare(ret, &slice, span)?;
+                let owns = self.droppable(ret);
+                let (cleanup, dropped) = match (owns, self.unwinds) {
+                    (false, _) => (String::new(), String::new()),
+                    (true, true) => (format!(" __attribute__((cleanup(sg_drop_{})))", mangle(ret).ok_or_else(missing)?), String::new()),
+                    (true, false) => (String::new(), format!("{} {} ", self.drop_of(ret, "ka"), self.drop_of(ret, "kb"))),
+                };
+                let compare = format!("sg_lent_key_{window_name}_{}", called.key);
+                format!(
+                    "static int {compare}(const void* a, const void* b, const void* by) {{ (void)by; {key_c} ka{cleanup} = {key_of_a}; {key_c} kb{cleanup} = {key_of_b}; \
+                     int c = {order}(&ka, &kb, NULL); {dropped}return c; }}\n\
+                     static void {helper}({window} v{extra}) {{ sg_sort(v.ptr, v.len, sizeof({held}), {compare}, {by}); }}"
                 )
             }
             // The order of a lambda or a function value, which the sort reaches through `by`.
@@ -10916,12 +10986,12 @@ impl<'a> Emitter<'a> {
                     // So do the methods given a function of an item (choice 3023), but the two
                     // that change the items.
                     Callee::Plain
-                        if (list_behind(&recv.ty).is_some() || items_behind(&recv.ty).is_some()) && crate::lent::ITEM_FUNC_METHODS.contains(&name.as_str()) && !matches!(name.as_str(), "removeAll" | "sortBy") =>
+                        if (list_behind(&recv.ty).is_some() || items_behind(&recv.ty).is_some()) && crate::lent::ITEM_FUNC_METHODS.contains(&name.as_str()) && !matches!(name.as_str(), "removeAll" | "sortBy" | "sortByKey") =>
                     {
                         Effect::Acts
                     }
                     Callee::Plain if list_behind(&recv.ty).is_some() => Effect::Changes,
-                    Callee::Plain if items_behind(&recv.ty).is_some() && matches!(name.as_str(), "sort" | "sortBy" | "reverse" | "copyFrom") => Effect::Changes,
+                    Callee::Plain if items_behind(&recv.ty).is_some() && matches!(name.as_str(), "sort" | "sortBy" | "sortByKey" | "reverse" | "copyFrom") => Effect::Changes,
                     Callee::Plain if table_behind(&recv.ty).is_some() && matches!(name.as_str(), "length" | "get" | "contains") => Effect::Reads,
                     Callee::Plain if matches!(recv.ty.strip_borrow(), Ty::Map(..) | Ty::Set(_) | Ty::Formatter) => Effect::Changes,
                     Callee::Plain if matches!(name.as_str(), "write" | "clear") && (is_text(&recv.ty) || is_text_behind_pointer(&recv.ty)) => Effect::Changes,
@@ -15687,9 +15757,17 @@ impl<'a> Emitter<'a> {
                     let receiver = self.part(recv, &Ty::Ref(Box::new(slice.clone())), window, before);
                     self.call_with(helper, vec![at, receiver], args, false, &Ty::Void)
                 }
-                // The methods given a function of an item (choice 3023), and `sortBy` given a
-                // lambda or a function value.
-                Callee::Plain if crate::lent::item_func(expr).is_some() && !(name == "sortBy" && func_ref(&args[0]).is_some()) => self.item_func_call(expr, recv, name, &args[0]),
+                // The methods given a function of an item (choice 3023), `sortBy` given a lambda
+                // or a function value, and a search given a lambda (choice 3035).
+                Callee::Plain
+                    if crate::lent::item_func(expr).is_some_and(|func| match name.as_str() {
+                        "sortBy" => func_ref(func).is_none(),
+                        "binarySearchBy" | "lowerBoundBy" | "upperBoundBy" => matches!(func.kind, ExprKind::Lambda(_)),
+                        _ => true,
+                    }) =>
+                {
+                    self.item_func_call(expr, recv, name, args)
+                }
                 // The order of a named function (2438-2440), on a list, an array or a window,
                 // each through the window of its items.
                 Callee::Plain if matches!(name.as_str(), "sortBy" | "binarySearchBy" | "lowerBoundBy" | "upperBoundBy") && (list_behind(&recv.ty).is_some() || items_behind(&recv.ty).is_some()) => {

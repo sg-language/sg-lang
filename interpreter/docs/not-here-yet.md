@@ -5,9 +5,10 @@
   a call through an interface or through a `Func` (3031: the compiled call runs a copy of the function made for
   the lambda, so the function has to be known where the call is written); `break`, `continue` or `return` of the
   code around the lambda from inside it (3030, not taken); a lambda that awaits, and a `read async Func`
-  parameter (3029); the types of a generic function found from what a lambda returns, `map`, `sortByKey`
-  (3024, next); a lambda given to `binarySearchBy`, `lowerBoundBy` and `upperBoundBy`, which take a named
-  function; a replacement of `Regex` made by a lambda, and the lazy argument of `Log` (3025). A function that gives a new lambda to itself at every level deep is an error (3020): a lambda
+  parameter (3029); a lambda that gives a borrow of a variable around it, `p => read first.name` (3038: only a
+  part of what the lambda is lent); a `try` in a lambda whose result type is found from its body, or a type found
+  from a `null` or a `$"..."` it returns (3036: the types are written after the call's name); a replacement of
+  `Regex` made by a lambda, and the lazy argument of `Log` (3025). A function that gives a new lambda to itself at every level deep is an error (3020): a lambda
   given on as it is runs the same copy.
 - **Of the example of a declaration (2802-2811)**: an example inside a `//` comment, lines of one hidden from the
   reader, one that must fail to compile or is not run (2809, not taken); what an example prints compared with

@@ -57,8 +57,9 @@ DESCRIPTION
      outside. get(i) gives null instead. A slice has the methods of a list
      that only look (length, get, indexOf, contains, binarySearch,
      binarySearchBy and the bounds, and any, all, count, find, findIndex and
-     filter, given a lambda), each counting from the start of the slice;
-     through a ref T[] it also has sort, sortBy, reverse and copyFrom.
+     filter and map, given a lambda), each counting from the start of the
+     slice; through a ref T[] it also has sort, sortBy, sortByKey, reverse and
+     copyFrom.
 
 EXAMPLES
    Lend a list or an array

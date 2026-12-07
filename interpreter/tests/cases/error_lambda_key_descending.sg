@@ -1,0 +1,11 @@
+// The largest key first (choice 3038): two items compared the other way round, which keeps
+// equal items in their order.
+struct Person {
+    string name
+    int age
+}
+
+void main() {
+    var people = List<Person> { Person { name = "Ada", age = 36 } }
+    people.OrderByDescending(p => p.age)
+}

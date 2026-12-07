@@ -1,4 +1,4 @@
-// An order by a key, as Rust writes it: here the function compares two items.
+// An order by a key, as Rust writes it: here `sortByKey` (choice 3038).
 struct P {
     int age
 }

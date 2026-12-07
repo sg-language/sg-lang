@@ -1,0 +1,5 @@
+error: `List<Person>` has no method `sort_by_key`
+  --> error_lambda_key_order_by.sg:9:12
+ 9 |     people.sort_by_key(p => p.age)
+   |            ^^^^^^^^^^^
+  hint: `sortByKey`

@@ -1,0 +1,10 @@
+// `sortByKey` compares the keys as `sort` compares items (choice 3038): a `bool` has no order.
+struct Person {
+    string name
+    int age
+}
+
+void main() {
+    var people = List<Person> { Person { name = "Ada", age = 36 } }
+    people.sortByKey(p => p.age > 30)
+}

@@ -1,0 +1,14 @@
+// A formatted text found as what a lambda returns does not become a `string` on its own
+// (choice 3036).
+List<U> mapAll<T, U>(read List<T> xs, read Func<read T, U> f) {
+    var out = List<U>()
+    for x in xs {
+        out.add(f(x))
+    }
+    return out
+}
+
+void main() {
+    var xs = List<int> { 1, 2 }
+    var found = mapAll(read xs, x => $"<{x}>")
+}

@@ -1,0 +1,10 @@
+// The names other languages give `sortByKey` (choice 3038).
+struct Person {
+    string name
+    int age
+}
+
+void main() {
+    var people = List<Person> { Person { name = "Ada", age = 36 } }
+    people.sort_by_key(p => p.age)
+}

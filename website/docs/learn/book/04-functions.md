@@ -399,7 +399,8 @@ while the call runs, so the code around it does not change them meanwhile. `(sum
 `() => ...` none. A named function goes to the same parameter by its name.
 
 The methods of a list take one too, so `countWhere` above is `numbers.count(x => x > limit)`; `any`, `all`,
-`find`, `findIndex`, `filter`, `removeAll` and `sortBy` are the others ([Collections](08-collections.md)).
+`find`, `findIndex`, `filter`, `removeAll`, `map`, `sortBy` and `sortByKey` are the others
+([Collections](08-collections.md)).
 
 A lambda lives only as long as the call it is given to. It is written as an argument and nowhere else: not in a
 variable or a field, not returned, and not given to a `Func` the function could keep:
@@ -495,6 +496,11 @@ pear
 types it is called with, and each copy is compiled as if it had been written by hand for those types: a
 function with type parameters costs nothing when the program runs, and the program grows by a copy for each
 list of types.
+
+A [lambda](#lambdas) given to such a function says a type by what it returns. With
+`List<U> mapAll<T, U>(read List<T> xs, read Func<read T, U> f)`, the call `mapAll(read words, w => w.length())`
+has `T` as `string`, from the list, and `U` as `nint`, from what the lambda returns; the first value it returns
+says the type, and the values after it are held to it.
 
 Inside the function nothing is known of `T` but what its `where` asks for. Without one, a value of `T` can be
 moved, lent with `read` and `ref`, kept in a field or a collection, returned and let go of, which is all

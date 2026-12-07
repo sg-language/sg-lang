@@ -1,0 +1,11 @@
+// `map` keeps what the function returns in a new list (choice 3037): a part of an item lent is
+// copied where it is returned, not by `map`.
+struct Person {
+    string name
+    int age
+}
+
+void main() {
+    var people = List<Person> { Person { name = "Ada", age = 36 } }
+    var names = people.map(p => read p.name)
+}

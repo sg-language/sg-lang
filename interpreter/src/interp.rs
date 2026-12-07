@@ -3179,6 +3179,8 @@ fn fresh(value: &Value) -> Value {
 struct By {
     func: Value,
     lend: [bool; 2],
+    /// The function gives a key of one item, and the keys are compared (choice 3038).
+    keyed: bool,
 }
 
 /// The type of the items of a list, an array or a slice, behind borrows and pointers.
@@ -8319,7 +8321,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                 // `Data.length()` of a const array of 64 MB is not a copy of it first (#45).
                 let looks = matches!(name.as_str(), "length" | "get") && matches!(recv.ty.strip_borrow(), Ty::Array(..));
                 let recv_expr = recv;
-                let recv = match (recv.is_place() && (looks || matches!(name.as_str(), "sort" | "sortBy" | "reverse" | "copyFrom"))) || (looks && matches!(recv.kind, ExprKind::Const(_))) {
+                let recv = match (recv.is_place() && (looks || matches!(name.as_str(), "sort" | "sortBy" | "sortByKey" | "reverse" | "copyFrom"))) || (looks && matches!(recv.kind, ExprKind::Const(_))) {
                     true => owned(self.place(recv, frame)?.borrow().clone()),
                     false => owned(self.expr(recv, frame)?),
                 };
@@ -8344,8 +8346,8 @@ impl<'a, 'e> Interp<'a, 'e> {
                     values.push(strip(self.expr(arg, frame)?));
                 }
                 self.change_reserved(mark..lent)?;
-                // The methods given a function of an item (choice 3023).
-                if name != "sortBy" && crate::lent::item_func(expr).is_some() {
+                // The methods given a function of an item (choices 3023, 3037).
+                if !matches!(name.as_str(), "sortBy" | "sortByKey" | "binarySearchBy" | "lowerBoundBy" | "upperBoundBy") && crate::lent::item_func(expr).is_some() {
                     let (Ty::Func(params, _), Some(item)) = (args[0].ty.strip_borrow(), items_in(&recv_expr.ty)) else {
                         unreachable!("the checker gives these a function and items")
                     };
@@ -8354,12 +8356,15 @@ impl<'a, 'e> Interp<'a, 'e> {
                 }
                 // The order of a function (2438-2440), named or a lambda (choice 3023), on a
                 // list, an array or a slice.
-                if matches!(name.as_str(), "sortBy" | "binarySearchBy" | "lowerBoundBy" | "upperBoundBy") {
+                if matches!(name.as_str(), "sortBy" | "sortByKey" | "binarySearchBy" | "lowerBoundBy" | "upperBoundBy") {
                     let func = &args[args.len() - 1];
                     let (Ty::Func(params, _), Some(item)) = (func.ty.strip_borrow(), items_in(&recv_expr.ty)) else {
                         unreachable!("the checker gives these a function and items")
                     };
-                    let by = By { func: values[values.len() - 1].clone(), lend: [params[0] != *item, matches!(params[1], Ty::Read(_))] };
+                    // The function of `sortByKey` gives a key of one item (choice 3038).
+                    let keyed = name == "sortByKey";
+                    let by = By { func: values[values.len() - 1].clone(), lend: [params[0] != *item, !keyed && matches!(params[1], Ty::Read(_))], keyed };
+                    let name = if keyed { "sortBy" } else { name.as_str() };
                     return self.by_method(recv, name, values, &by, expr.span);
                 }
                 // The items given are read before any is written over, as C's `memmove`.
@@ -9637,10 +9642,11 @@ impl<'a, 'e> Interp<'a, 'e> {
         }
     }
 
-    /// `any`, `all`, `count`, `find`, `findIndex`, `filter` and `removeAll` (choice 3023): the
-    /// function is called on the items in order, each lent where it takes it as `read`, until
-    /// the answer is known. `filter` keeps copies of the items, `removeAll` the items that stay,
-    /// put in the list once every item is asked about.
+    /// `any`, `all`, `count`, `find`, `findIndex`, `filter`, `removeAll` (choice 3023) and `map`
+    /// (choice 3037): the function is called on the items in order, each lent where it takes it
+    /// as `read`, until the answer is known. `filter` keeps copies of the items, `removeAll` the
+    /// items that stay, put in the list once every item is asked about; `map` what the function
+    /// returns for each, in a new list.
     #[allow(clippy::too_many_arguments)]
     fn item_func_method(&mut self, recv: Value, name: &str, func: &Value, item: &Ty, lend: bool, gives: &Ty, span: Span) -> Res<Value> {
         let items = cells_of(&recv);
@@ -9660,6 +9666,12 @@ impl<'a, 'e> Interp<'a, 'e> {
                 _ if lend => Value::Borrow(cell(value.clone())),
                 _ => fresh(&value),
             };
+            // What the function makes of each item, in a list of its own (choice 3037).
+            if name == "map" {
+                copies.push(strip(self.call_lent(func, vec![given], span)?));
+                at += 1;
+                continue;
+            }
             let yes = matches!(strip(self.call_lent(func, vec![given], span)?), Value::Bool(true));
             match name {
                 "any" if yes => return Ok(Value::Bool(true)),
@@ -9686,7 +9698,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             "any" => Value::Bool(false),
             "all" => Value::Bool(true),
             "count" => Value::Int(IntTy::Nint, count),
-            "filter" => Value::List(Items::of_values(copies)),
+            "filter" | "map" => Value::List(Items::of_values(copies)),
             "removeAll" => {
                 let Value::List(list) = &recv else { unreachable!("the checker gives `removeAll` a list") };
                 *list.cells_mut() = kept;
@@ -9703,6 +9715,11 @@ impl<'a, 'e> Interp<'a, 'e> {
     /// and a second item or the key: each is lent where the function takes it as `read`.
     fn by_order(&mut self, by: &By, item: &Value, other: &Value, span: Span) -> Res<std::cmp::Ordering> {
         let given = |value: &Value, lend: bool| if lend { Value::Borrow(cell(value.clone())) } else { value.clone() };
+        if by.keyed {
+            let first = self.call_lent(&by.func, vec![given(item, by.lend[0])], span)?;
+            let second = self.call_lent(&by.func, vec![given(other, by.lend[0])], span)?;
+            return self.compare(&first, &second, span);
+        }
         let args = vec![given(item, by.lend[0]), given(other, by.lend[1])];
         match strip(self.call_lent(&by.func, args, span)?) {
             Value::Int(_, result) => Ok(result.cmp(&0)),

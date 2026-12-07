@@ -1,0 +1,21 @@
+// `try` returns from a lambda what its type says, and a type found from the first value it
+// returns is not known before it (choice 3036).
+List<U> mapAll<T, U>(read List<T> xs, read Func<read T, U> f) {
+    var out = List<U>()
+    for x in xs {
+        out.add(f(x))
+    }
+    return out
+}
+
+Result<int, string> parsed(int x) {
+    return Ok(x)
+}
+
+void main() {
+    var xs = List<int> { 1, 2 }
+    var found = mapAll(read xs, x => {
+        var v = try parsed(x)
+        return v
+    })
+}

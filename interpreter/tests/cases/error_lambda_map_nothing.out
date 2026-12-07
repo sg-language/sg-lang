@@ -1,0 +1,5 @@
+error: `map` makes a list of what the function returns, and this one returns nothing
+  --> error_lambda_map_nothing.sg:10:28
+ 10 |     var shown = people.map(p => print(p.age))
+    |                            ^^^^^^^^^^^^^^^^^
+  hint: to do something with each item, go over them: `for x in people { ... }`

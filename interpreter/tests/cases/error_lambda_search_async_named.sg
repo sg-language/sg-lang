@@ -1,0 +1,18 @@
+// A search by a function calls it (choice 3035): in an async function, one that holds the
+// thread is refused, as a call of it is.
+async void slow() {
+    await Task.delay(1)
+}
+
+int waits(int x, int key) {
+    slow().wait()
+    return x.compare(key)
+}
+
+async void run(List<int> xs) {
+    print(xs.binarySearchBy(1, waits) ?? -1)
+}
+
+void main() {
+    run(List<int> { 1, 2 }).wait()
+}
