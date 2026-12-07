@@ -5,7 +5,10 @@ decided until the part starts and this page is gone over together (choice
 [3069](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)); the proposals are numbered on this page,
 and get the numbers of choices then. It is built on [`fields.md`](fields.md): the two interfaces, the model,
 the rules of reading, and the words `as "name"` and `skip` (choices 3083 and 3084); its proposals 12 and 13 are
-set out here for JSON.*
+set out here for JSON. Four of its proposals were decided before the part started (choices
+[3085 to 3088](../../decisions/2026-12-07.md#four-choices-of-json-before-its-part)): `Json.parse` stays and `toJson` goes ([proposal 2](#the-calls)), a union is named by
+`"type"` ([proposal 5](#reading-into-a-type)), and JSON is escaped for HTML by default and a value from a stream
+stops at 1 MiB ([proposal 9](#the-options)).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The calls](#the-calls) · [Reading into a type](#reading-into-a-type) ·
@@ -65,9 +68,10 @@ every rival.
 
 SG takes serde's way of reading and writing a type (set out in [`fields.md`](fields.md)); from System.Text.Json, a
 reader that lends a token as its bytes and reads an escape only when asked, a writer that checks the structure,
-and names written from a table; Go's second version's strict defaults, and its HTML left unescaped unless asked;
-from Go's first `Decoder`, a whole value gathered from a stream before it is read; from RapidJSON, yyjson and
-Rust's simd-json, reading in place; and from Jackson's limits, what they are for, the memory, as one budget.
+and names written from a table; Go's second version's strict defaults; from Go's first version and .NET, the
+characters of HTML escaped by default, and from Go's first `Decoder`, a whole value gathered from a stream before
+it is read; from RapidJSON, yyjson and Rust's simd-json, reading in place; and from Jackson's limits, what they
+are for, the memory, as one budget.
 
 ## The calls
 
@@ -104,8 +108,18 @@ Rust's simd-json, reading in place; and from Jackson's limits, what they are for
 2. **`JsonValue` is a type like any other.** It names both interfaces and writes them by hand
    ([`fields.md`](fields.md#the-model), proposal 4), so `Json.decode<JsonValue>(read text)` reads any value and
    `Json.encode(read value)` writes one, and a field of a type may be a `JsonValue`, for a part whose shape is not
-   known. `Json.parse` and `toJson` go, so that each thing has one way. (Kept as two short names for the call
-   most used, they would be the same code under another name: a choice for the review.) For it the decoder says
+   known.
+
+   *Decided before the part started ([choice 3085](../../decisions/2026-12-07.md#four-choices-of-json-before-its-part)):* **`Json.parse(read text)` stays, as the short name
+   of `Json.decode<JsonValue>(read text)`,** the same code, the call a program reaches for first when it reads a
+   value whose shape it does not know. It gives a `JsonValue` and not a `JsonObject`, since a text of JSON may
+   hold any value (`[1, 2]`, `"Ada"`, `42`), of which an object is one. **`toJson()` goes:** the text of a
+   `JsonValue` is what `print(doc)` and `$"{doc}"` give, as today, with the default options, and a `string` of
+   it is `$"{doc}".toString()`, as of any value. With other options (indented), or with what JSON cannot write
+   given back as an error, it is `Json.encode(read doc, options)`; `$"{doc}"` has no way to give an error, so a
+   `NaN`, an infinity or a value nested too deep is a panic there, as today.
+
+   For a `JsonValue` the decoder says
    the kind of the next value, which a type that takes any value asks first (serde's `deserialize_any`), and
    tells a whole number written without a fraction or an exponent that fits a `long` from any other number, as
    `JsonValue` does today.
@@ -160,9 +174,11 @@ Rust's simd-json, reading in place; and from Jackson's limits, what they are for
    which makes such unions slow; .NET refuses a tag that is not first unless told. A database may give the members of
    an object in another order (PostgreSQL's `jsonb` keeps them by length), and a reader must still read it.
 
-   The member is named `"type"`; a variant with a field of that name outside is an error of the type, found when
-   it is compiled. Another name for one union waits until a program needs one; it would come as a word on the
-   union, as `as "name"` is on a field.
+   *Decided before the part started ([choice 3088](../../decisions/2026-12-07.md#four-choices-of-json-before-its-part)):* the member is named `"type"`, for every union; a
+   variant with a field of that name outside is an error of the union, found when it is compiled. Another name
+   for one union waits until a program needs one; it comes then as a word on the union, as `as "name"` is on a
+   field ([what is deferred](../../deferred.md)), since an option of the format would name the tag of every union
+   in a value at once and could not be checked when the program is compiled.
 
 6. **An error of reading is a `JsonError`:** for an error of the text (its syntax, a limit), its kind, its line
    and its column, as today; for the errors of a value ([`fields.md`](fields.md#reading): a member missing, a
@@ -188,7 +204,7 @@ Rust's simd-json, reading in place; and from Jackson's limits, what they are for
 
 ## The options
 
-9. **`JsonOptions` holds the options of both ways,** one struct as today, each default the strict and plain
+9. **`JsonOptions` holds the options of both ways,** one struct as today, each default the strict and safe
    way:
 
    | Option | Default | What it does |
@@ -199,12 +215,12 @@ Rust's simd-json, reading in place; and from Jackson's limits, what they are for
    | `refuseUnknown` | `false` | A member the type does not have is an error, not passed over |
    | `writeNulls` | `true` | When `false`, a member whose value is `null` is left out. A type read back from it gives its `T?` fields a default, `= null` ([`fields.md`](fields.md#reading)) |
    | `sortKeys` | `false` | The keys of a `HashMap` written in the order of their bytes, so that a value gives the same text on every run, for a test, a hash or a cache; Go's first version always sorted, its second sorts when asked. It costs a sort for each map |
-   | `escapeHtml` | `false` | `<`, `>`, `&`, U+2028 and U+2029 written as `\u` escapes, for JSON put into a page of HTML (`<script>`). Go's first version and .NET escape by default; Go's second and serde do not, since the reader of JSON is a reader of JSON, and a page of HTML is where it is asked for |
+   | `escapeHtml` | `true` | `<`, `>`, `&`, U+2028 and U+2029 written as `\u` escapes in every text of JSON, `$"{doc}"` included, so JSON put into a page of HTML never closes a `<script>`; a reader of JSON reads the same value. Go's first version and .NET escape by default; Go's second and serde do not, and leave it to templates of HTML, which SG does not have ([choice 3086](../../decisions/2026-12-07.md#four-choices-of-json-before-its-part)) |
    | `maxMemory` | a multiple of the input | What one reading may allocate (proposal 16) |
-   | `maxBytes` | 1 MiB | The most bytes one value read from a stream may take (proposal 12) |
+   | `maxBytes` | 1 MiB | The most bytes one value read from a stream may take (proposal 12, [choice 3087](../../decisions/2026-12-07.md#four-choices-of-json-before-its-part)) |
 
    The names of the options are a proposal; each is a field of the struct, as today, and a call that leaves the
-   options out reads and writes the strict way.
+   options out reads and writes the strict and safe way: `Json.encode(read page, JsonOptions { indent = 2 })`.
 
 ## A reader and a writer of tokens
 
@@ -238,7 +254,8 @@ Rust's simd-json, reading in place; and from Jackson's limits, what they are for
     from a connection that does. The scan holds the limits as the bytes come: deeper than `maxDepth` or longer
     than `maxBytes` is an error then, so a client that sends bytes for ever is stopped at the limit and not when
     memory runs out. `maxBytes` is 1 MiB by default, the body of a request in `HttpOptions.maxBodyBytes`; a
-    program that reads a larger file says so.
+    program that reads a larger file says so, `JsonOptions { maxBytes = 200000000 }` ([choice 3087](../../decisions/2026-12-07.md#four-choices-of-json-before-its-part)). A
+    value read from a text or bytes in memory has no such limit; its size is the caller's.
 
 13. **Values one after another,** a type at a time: JSON Lines, values parted by spaces as jq reads them, and the
     items of one array at the top, read one at a time as .NET's `DeserializeAsyncEnumerable` reads them, so a file
@@ -327,8 +344,9 @@ the type, one pass, no text copied that need not be, and names found by the tabl
 
 ## What changes for a program today
 
-- `Json.parse(read text)` becomes `Json.decode<JsonValue>(read text)`, and `value.toJson()` becomes
-  `Json.encode(read value)`, which gives a `Result` (proposals 2 and 8).
+- `Json.parse(read text)` stays (choice 3085). `value.toJson()` goes: `print(value)` and `$"{value}"` write
+  its text, as today, and `Json.encode(read value, options)` writes it indented or gives an error back
+  (proposals 2 and 8). `<`, `>` and `&` are written escaped, unless `escapeHtml` is turned off (choice 3086).
 - A token of `JsonReader` lends its bytes, and its text and number are read when asked (proposal 10); the jq
   trial changes with it, and is measured before and after.
 - The page of JSON on the site loses the walk written by hand and gains the four calls, the table of types,
@@ -383,7 +401,7 @@ the language has (methods with type parameters, `ref IReader`, async).
    value.
 3. **A type read and written,** once [`fields.md`](fields.md#the-slices) has its first two slices: the encoder
    and the decoder of JSON, the table of types, unions, the options, the errors, the budget of memory;
-   `JsonValue` through the interfaces, and `Json.parse` and `toJson` gone.
+   `JsonValue` through the interfaces, `Json.parse` read through `decode`, and `toJson` gone.
 4. **Streams:** a value gathered from a stream, in both ways of waiting; values one after another; a value
    written to a stream.
 5. **Reading in place,** with the fourth slice of `fields.md`.
