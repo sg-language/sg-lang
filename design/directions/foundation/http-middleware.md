@@ -1,0 +1,279 @@
+# Middleware ready to use
+
+*Part 8 of [the foundation](README.md). Written on 8 December 2026, before any of it is built. Nothing here is
+decided until the part starts and this page is gone over together (choice
+[3069](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)); the proposals are numbered on this page,
+and get the numbers of choices then. It sets out the links of the pipeline that `std` gives, written on the
+contracts of [the framework](http-framework.md) (part 6) and of [routing](http-routing.md) (part 7). The answers
+of errors are part 6's own; TLS is part 12, compression beyond gzip and deflate part 16, the log's format part 17.*
+
+**On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
+[How others do it](#how-others-do-it) · [The order](#the-order) · [In front](#in-front) · [Files](#files) ·
+[Cross-origin requests](#cross-origin-requests) · [Who asks, and may they](#who-asks-and-may-they) ·
+[Limits](#limits) · [Caching and compression](#caching-and-compression) · [Health](#health) ·
+[The log of requests](#the-log-of-requests) · [Sessions](#sessions) · [Not taken](#not-taken) ·
+[What the language gains](#what-the-language-gains) · [What it costs](#what-it-costs-and-how-it-is-measured) ·
+[The slices](#the-slices)
+
+## What it is for
+
+Every server on the internet needs the same links around its endpoints: what a proxy in front says of the client,
+the files of the site, the rules of the browser for requests from other sites, who the user is and what they may
+do, a limit on how often, answers kept for the next client, compression, a probe for the platform that runs it, a
+line in the log. Each is easy to write and easy to write wrong, and the wrong ones are the flaws of web
+applications: a client that says it is a proxy, a path that leads out of the folder of files, a CORS that lets any
+site read with the user's cookies, a token that is never checked for its algorithm, a limit that an attacker
+spreads over a thousand addresses of IPv6.
+
+The aim: each written once in `std`, safe by default, each default said and its reason; each costs almost nothing
+on a request it does not touch, and its cost is written here; and the order they run in is checked when the
+program starts, so that authorization never runs before authentication.
+
+## Where SG stands
+
+- There is no link of any kind: part 6 sets out the pipeline, part 7 the router. What a program does today around
+  `HttpConnection` it writes by hand.
+- `std` has what several links are made of: `Gzip`, `Deflate` and `Zlib` that read with a limit on what comes out
+  ([compression](../../../website/docs/library/compression.md)); `Directory.openRoot`, a folder that no path from
+  outside leads out of, through `..` or a link (choices 2066 to 2077); hashes and HMAC
+  ([hash](../../../website/docs/library/hash.md)). It has no ciphers and no signatures yet:
+  [`crypto.md`](README.md#the-parts-in-order) (part 11) brings them, and the links that need them, cookies of
+  authentication and tokens, come after it.
+
+## How others do it
+
+| | What comes with it | Order |
+|---|---|---|
+| ASP.NET Core | Errors, status pages, HSTS, HTTPS redirection, static files, CORS, authentication (cookies, JWT bearer, OpenID Connect), authorization, sessions, compression of answers and of requests, response and output caching, rate limiting, request timeouts, health checks, forwarded headers, host filtering, HTTP logging, localization, antiforgery, rewrite | The program's, with an order the documentation gives; a wrong order fails quietly or at a request |
+| Go, `net/http` | `FileServer`, `StripPrefix`, `TimeoutHandler`, `MaxBytesHandler`, and since 1.25 `CrossOriginProtection`; the rest from packages (rs/cors, gorilla) | The program's |
+| axum with tower-http | CORS, compression and decompression, a trace, timeouts, a limit on bodies, `ServeDir`, headers set, an identifier of the request, a caught panic; rate limits and logins from other crates | The program's, types nested |
+| nginx | Files, gzip, `limit_req` and `limit_conn`, a cache of a proxy, `auth_basic`, `auth_request`, the real address from a proxy (`real_ip`) | Fixed phases of a request |
+
+SG takes ASP.NET Core's list, as the measure of what a framework gives; nginx's phases, so that the order is the
+server's to check and not the program's to remember; and Go 1.25's protection against requests from other sites,
+which needs no token.
+
+## The order
+
+1. **Each link of `std` has its place, and a program that adds one out of it is told at the start.** The places,
+   in order: in front (forwarded headers, the host, HTTPS), the log of requests, files, cross-origin rules,
+   authentication, protection against other sites, authorization, limits on rate, timeouts, caching, compression,
+   the endpoint. `app.use(Authorization {})` before `app.use(Authentication {...})` is an error when the program
+   starts, naming both and the order; ASP.NET Core gives an order in its documentation and finds a wrong one at a
+   request, or never. A link of the program's own runs where it is written.
+
+2. **`app.useDefaults()` adds the links a server on the internet should have, in their places:** forwarded headers
+   when the settings name proxies, the host when they name hosts, the headers of security, the log of requests.
+   Nothing is added without it but part 6's answers of errors, so a program pays only for what it asks for.
+
+## In front
+
+3. **Forwarded headers, from the proxies the program names only.** `X-Forwarded-For`, `X-Forwarded-Proto`,
+   `X-Forwarded-Host` and RFC 7239's `Forwarded` set the client's address, the scheme and the host of the request
+   ([part 6, proposal 6](http-framework.md#the-context-of-a-request)) when the connection comes from an address or
+   a network listed in `server.proxies`; from anyone else they are passed over, since a header that anyone sends
+   would let a client say it is anyone. One hop by default, the last, as ASP.NET Core's `ForwardLimit`; the values
+   sent are kept beside, for a log. It runs before the endpoint is found, so that the host and the scheme it sets
+   are those the routes see. A balancer of TCP uses the PROXY protocol of [part
+   5](http-server.md#middleware-of-a-connection) instead.
+
+4. **The host is one of the program's, and the client of a network it takes.** With `server.hosts` set
+   (`shop.example`, `*.shop.example`), a request for another host is answered 400 before anything else runs, so
+   that a name pointed at the server by someone else (DNS rebinding) reaches nothing; without it, every host is
+   taken, and in production the log says so at the start. A list of networks taken or refused
+   (`server.allowNetworks`, `server.denyNetworks`), looked at once the forwarded headers have set the client's
+   address, answers 403 to the rest: a group of routes for administration reached from an office alone names its
+   own.
+
+5. **HTTPS, and HSTS.** A request over HTTP is sent to HTTPS with 308, its path and query kept, and an answer
+   over HTTPS says `strict-transport-security: max-age=31536000`, a year, never on `localhost`; `includeSubDomains`
+   and `preload` when the program asks, since they bind other names than the program's. The scheme is the
+   connection's (part 12), or a proxy's through the forwarded headers.
+
+6. **Headers of security on every answer:** `x-content-type-options: nosniff`, `referrer-policy:
+   strict-origin-when-cross-origin`, `cross-origin-opener-policy: same-origin`, `x-frame-options: DENY` and its
+   newer form in a `content-security-policy: frame-ancestors 'none'`; each set otherwise or left out by the
+   program, a whole `content-security-policy` when it writes one. ASP.NET Core sets none of them by itself;
+   helmet does for Node.
+
+## Files
+
+7. **Files are a route.** `app.routes.files("/assets", "public/assets")` adds `GET` and `HEAD` of
+   `/assets/{*path}`, served from a folder opened with `Directory.openRoot`, so no `..`, no link out and no name of
+   the system's leads outside it, as tested by choices 2066 to 2077. Being a route, it is found like any other, an
+   endpoint of the program wins over it by the rule of the most specific, and `routes.files("/", "public")` is the
+   site whose missing pages go on to the fallback. The links before it run for it too: a folder of files behind
+   authorization is a group with a policy.
+
+8. **A file is sent as a server of files sends it:** its type by its extension (a table of the common ones;
+   `application/octet-stream` otherwise, never guessed from the bytes), always with `nosniff`; `etag` and
+   `last-modified`, answered 304 to `if-none-match` and `if-modified-since`; a range of it (`range`, 206, 416),
+   by `sendfile` ([part 5, proposal 18](http-server.md#what-the-application-is-given)); `index.html` for a folder,
+   and no list of a folder ever; names starting with `.` hidden; a file compressed beforehand beside it
+   (`app.js.br`, `app.js.gz`) sent when the client takes it, which costs nothing while serving;
+   `cache-control` from the route's options, `immutable` for names that hold a hash of their content.
+
+## Cross-origin requests
+
+9. **CORS by policies, read from the endpoint.** A policy names the origins (exact, `https://*.shop.example`, or
+   any), the methods, the headers asked for and shown, credentials, and how long a browser keeps a preflight
+   (`max-age`); a route names its policy (`Route { cors = "app" }`, [part
+   7](http-routing.md#groups-and-what-a-route-says)), and a preflight is answered for the route the request would
+   reach. An origin is checked by its scheme, host and port, never as a text inside another; any origin together
+   with credentials is an error when the policy is made, since a browser would then send the user's cookies to any
+   site that asks; an answer says `vary: origin`. A request with no `Origin` passes untouched.
+
+10. **Requests from other sites, refused without a token.** A request of a method that changes something (`POST`,
+    `PUT`, `PATCH`, `DELETE`) that a browser marks as from another site (`sec-fetch-site: cross-site`), or whose
+    `Origin` is not the host's, is answered 403 unless its origin is trusted or its route is let through: Go 1.25's
+    `CrossOriginProtection`. Every browser has sent `Sec-Fetch-Site` since 2023, so the hidden tokens of forms
+    (ASP.NET Core's antiforgery) are not needed; a request with neither header comes from no browser and passes. On
+    by default when the app authenticates with cookies.
+
+## Who asks, and may they
+
+11. **Authentication sets `ctx.user`, by schemes.** A scheme is a type that names `IAuthenticationScheme`: it reads
+    the request and gives a user, none, or a failure; and it says how to ask for credentials (401 with
+    `www-authenticate`, or a redirect to a page of login) and how to refuse (403). The schemes of `std`:
+    - **A cookie of a session of login:** the user and when it was made, encrypted and signed with a ring of keys
+      that turns (a new key every 90 days, the old ones kept to read), as ASP.NET Core's Data Protection; an
+      absolute life (14 days) besides the sliding one (a day); `HttpOnly`, `Secure`, `SameSite=Lax`. A cookie
+      cannot be taken back, so every 5 minutes it is checked against a stamp the program keeps for each user
+      (ASP.NET Core Identity's security stamp), and a change of password or a log out everywhere changes the stamp.
+      After part 11.
+    - **A bearer token (JWT):** its algorithm fixed by the key that checks it, never taken from the token (`none`
+      and a key of one kind read as another are refused); the issuer, the audience, the time it is valid with a
+      minute of skew; the keys of an issuer fetched from its JWKS and kept, refreshed when a token names a key not
+      known. After parts 11 and 14.
+    - **A key of an API:** a header, its value looked up in the program's store by its hash, compared in time that
+      does not depend on where it differs.
+    - **OpenID Connect,** a login through another site, with PKCE and the checks of its token; it gives the user's
+      email only with the provider's word that it is verified (`email_verified`), and a program that links such a
+      login to an account of its own links only on that. After part 14.
+
+12. **Authorization by policies, read from the endpoint.** A policy is a list of requirements: a user, roles,
+    claims, or a requirement of the program's own, an async check given the user and the endpoint; a route names
+    its policy (`Route { policy = "staff" }`). Without a user the scheme asks for credentials (401), with one that
+    does not meet it the answer is 403. Once a program authorizes, **a route with no policy needs a user**, unless
+    it says `Route { anonymous = true }`: deny by default, so that an endpoint added without a thought is closed,
+    where ASP.NET Core leaves it open unless a fallback policy is set.
+
+## Limits
+
+13. **Limits on rate, by partitions.** A limiter is a fixed window, a sliding window, a bucket of tokens, or a
+    count of requests at once (ASP.NET Core's four); a policy names one and how a request is put in a partition:
+    by the user, by the client's address (an IPv6 address by its `/64`, since one machine holds 2^64 of them), or
+    by a function of the program (the account a login names, so that its failures are counted for the account and
+    not only for each address). Past it, 429 with `retry-after`, at once: no queue in the server's memory
+    ([part 5](http-server.md#not-taken)). The partitions are kept in a table of a size the program sets (100,000
+    by default), the least used let go of, so that a flood of new addresses cannot grow it; counts are atomic, and
+    exact across threads.
+
+14. **A time for each request.** A route's `timeout` ([part 7](http-routing.md#groups-and-what-a-route-says))
+    cancels the request's token when it runs out, as the client going does, and a request whose answer has not
+    begun is answered 504; ASP.NET Core's `RequestTimeouts`. A route of a stream of events says it has none.
+
+15. **Bodies sent compressed** (`content-encoding: gzip`, `deflate`) are read through the decompressor of `std`,
+    and what comes out counts against the limit on the body, never what came in: a megabyte that decompresses to
+    a gigabyte stops at the limit. Off unless a route takes them.
+
+## Caching and compression
+
+16. **Answers kept for the next client** (ASP.NET Core's output caching), by a route that asks
+    (`Route { cache = "products" }`): only `GET` and `HEAD`, a 200, no `set-cookie`, no user unless the policy says
+    the answer is the same for all; the key is the method, the path, the query in a fixed order, and the headers
+    the policy names; a time to live; tags, so that a write evicts what it changed (`cache.evict("products")`);
+    one request fills a key while the others wait for it, so that a key that expires under load is computed once;
+    and a ceiling of memory, 100 MB by default, the least used let go of. A store of the program's own (a cache
+    shared by several servers) names an interface.
+
+17. **Conditional requests for any endpoint.** An answer that has an `etag` (one the endpoint gives, or a hash of a
+    body the link has whole) is answered 304 to an `if-none-match` that names it, with no body, and a `PUT` with an
+    `if-match` that does not is answered 412; what a cache in the browser or a client that writes needs.
+
+18. **Answers compressed,** gzip and deflate here, brotli and zstd with part 16, by the filter of an answer
+    ([part 6, proposal 18](http-framework.md#the-pipeline)), as it is written, never gathered whole: for types of
+    text (HTML, CSS, JavaScript, JSON, XML, SVG, plain text), from 1 KB, at a level that costs little, with
+    `vary: accept-encoding`. Over HTTPS only for the routes that say so: an answer that holds a secret beside text
+    a client sent lets an attacker who sends text read the secret from the sizes (BREACH), so ASP.NET Core leaves it
+    off for HTTPS by default too; files compressed beforehand (proposal 8) are always sent.
+
+## Health
+
+19. **Two probes, for the platform.** `routes.health("/health")` adds `/health/live`, which answers 200 while the
+    process can answer at all, and `/health/ready`, which answers 200 when the program is ready: not while it
+    starts, not once it begins to stop (the `drainDelay` of [part 5](http-server.md#stopping-gracefully)), and
+    not while a check of the program fails. A check names `IHealthCheck`, an async method with a token; the checks
+    run together, each within 5 s, their result kept for a second so that probes cannot drive a database; the
+    answer says `ok` or `failing` and nothing more unless the route asks for each check by name, since a probe
+    that answers anyone tells them what the program depends on.
+
+## The log of requests
+
+20. **A line for each request, after its answer:** the method, the path without its query (a query may hold a
+    token), the status, the bytes each way, the time, the trace ([part 6, proposal
+    13](http-framework.md#the-context-of-a-request)), and the endpoint's name. No header, no address of the client,
+    no body, unless the program names them, each a choice of what it keeps of its users ([part 5, proposal
+    23](http-server.md#what-it-counts)). A 5xx is written as an error, the rest as information. The format and
+    where it goes are [`observability.md`](README.md#the-parts-in-order)'s.
+
+## Sessions
+
+21. **A session is read when it is first asked for.** `ctx.items.get<Session>()` after the link: its values are
+    read into types of the program by `fields.md`, kept in a store that names `ISessionStore` (in memory with a
+    ceiling, or the program's: a database, another service), and written back at the end of the request only if
+    they changed. Its cookie holds an identifier of 128 random bits and nothing else; a session ends after 20
+    minutes unused, as ASP.NET Core's. When the user changes, at a login, the identifier is made anew and the old
+    one dropped, so that a session someone planted before the login is not the user's after it.
+
+## Not taken
+
+- **Tokens hidden in forms against requests from other sites** (ASP.NET Core's antiforgery): `Sec-Fetch-Site`
+  and `Origin` say it (proposal 10).
+- **The cache of HTTP for answers** (ASP.NET Core's response caching, which follows `cache-control` and the
+  client's): the cache of proposal 16 is the program's, by its rules; caches in front of a server are proxies.
+- **Rewriting by regular expressions** (`mod_rewrite`, ASP.NET Core's rewrite): a link of the program before
+  routing does what it needs, in code.
+- **A method changed by a header** (`X-HTTP-Method-Override`): a door around the checks on methods.
+- **Basic authentication** as a scheme: a password in every request; a key of an API is the same for a client of
+  a program, and a login is a page.
+- **Pages of errors of their own for each status** (`UseStatusCodePages`): the answers of errors are part 6's.
+- **A list of the files of a folder.**
+
+## What the language gains
+
+Nothing. The links are code of `std` over the pipeline (part 6), the router and its `Route` (part 7), the types
+of a request read by `fields.md`, and the compression and the folders of `std`; the ones that sign and encrypt
+wait for part 11.
+
+## What it costs, and how it is measured
+
+- **A link on a request it does not touch** costs its call through the table of the pipeline (6.8 ns, [part 6,
+  proposal 17](http-framework.md#the-pipeline)) and its test: the forwarded headers on a connection from no
+  proxy, CORS without `Origin`, the protection on a `GET`, a limiter's partition found and counted. Each is
+  measured on the table of HTTP, alone and with `useDefaults()`; the defaults together at most 2% of an answer.
+- **Files** against nginx and the server of files of the trials, by size, with and without `sendfile`.
+- **Limits on rate** at a million partitions: the memory, the time to find one, and counts that stay exact with
+  every thread counting.
+- **The cache** filled by one request while a thousand wait, and its ceiling of memory held.
+- **Compression** at each level against the same written by hand, as it goes.
+- **At the end,** in [`benchmarks.md`](README.md#the-parts-in-order): a program with the defaults, CORS,
+  authentication and a limit on rate, against ASP.NET Core, axum with tower-http, and Go with its packages.
+
+## The slices
+
+1. **The order and the front:** the places of the links and their check, `useDefaults`, forwarded headers, the
+   host, the headers of security, the log of requests, health.
+2. **Files.**
+3. **Cross-origin:** CORS, and the protection against requests from other sites.
+4. **Limits:** limits on rate, timeouts, compressed bodies.
+5. **Caching and compression:** the cache of answers, conditional requests, compression of answers.
+6. **Authorization,** and authentication by a key of an API.
+7. **Sessions.**
+8. **After part 11:** cookies of a login, bearer tokens with keys of the program, HTTPS and HSTS with part 12;
+   **after part 14:** keys fetched from an issuer, OpenID Connect.
+
+Each slice is tested interpreted and compiled, under the sanitizers, with a test for every way a client can
+misbehave against it (a forged forwarded header, a path out of the folder, an origin inside another, a token with
+`none`, a flood from one `/64`, a body that decompresses past its limit); what reads input from outside is fuzzed;
+each is measured before and after, the two taken in turns.

@@ -169,7 +169,7 @@ program.
    listener whose options turn it on, since a header from anyone else would let a client say it is someone it is
    not, and a connection there without one is refused. And a **log of the bytes** of a connection, both ways, in
    the log at the level of debugging, as Kestrel's `UseConnectionLogging`, to find what a client really sent.
-   A filter of addresses and limits for each address are middleware of `http-middleware.md`.
+   A filter of addresses and limits for each address are middleware of [`http-middleware.md`](http-middleware.md#in-front).
 
 ## Limits
 
@@ -282,7 +282,7 @@ program.
 
 18. **A file sent by the system** (`sendfile` on Linux and macOS, `TransmitFile` on Windows), a whole file or a
     range, when nothing changes its bytes on the way (no TLS but the kernel's, no compression): Kestrel's
-    `SendFileAsync`. The static files of `http-middleware.md` send through it. Files of 1 MB and more are already
+    `SendFileAsync`. The static files of [`http-middleware.md`](http-middleware.md#files) send through it. Files of 1 MB and more are already
     sent at C's rate; the system's call saves the copy into the program, and the processor's time it costs.
 
 19. **The headers every request is asked for are found as the head is read.** `host`, `content-length`,
@@ -295,7 +295,7 @@ program.
 20. **A stop in Go's order, with Kestrel's time.** When the server is told to stop (`SIGTERM`, Ctrl-C, the
     token of `runAsync`):
     1. it waits `drainDelay` (0 by default), taking and serving as before, for a balancer that sees the server is
-       not ready (the health of `http-middleware.md`) to send no more;
+       not ready (the health of [`http-middleware.md`](http-middleware.md#health)) to send no more;
     2. it stops taking connections: a listening socket is closed once what waits in its queue at that moment is
        taken, so that a connection the system had already taken for the server is served, its request answered
        with `connection: close`, rather than reset;
