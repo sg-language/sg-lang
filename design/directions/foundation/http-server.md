@@ -103,7 +103,7 @@ program.
    A program rarely writes an `IHttpApplication`: the framework of part 6 is one (its pipeline, its routing), and
    `HttpServer` is what it runs on, as ASP.NET Core runs on Kestrel. A program that wants the server bare writes
    one struct, as above. `runAsync` serves until `SIGTERM` or Ctrl-C, or until the token it is given is
-   cancelled, then stops ([proposal 19](#stopping-gracefully)). `HttpConnection` stays as the layer beneath, for
+   cancelled, then stops ([proposal 20](#stopping-gracefully)). `HttpConnection` stays as the layer beneath, for
    a program that pulls its requests itself.
 
 2. **The application is shared by every connection,** so it is lent `read`: the server holds it `shared`, each
@@ -243,32 +243,55 @@ program.
 
 15. **The server's part of `HttpContext`.** `http-framework.md` sets out the context as a program uses it; the
     server puts in it: the request where it lies in the block (method, target, host, version, headers), its body
-    ([16](#what-the-application-is-given)), the answer (a status, headers, a body whole or in parts, as
+    ([17](#what-the-application-is-given)), the answer (a status, headers, a body whole or in parts, as
     `HttpConnection` writes them today), the connection (its number, the listener, the addresses, TLS once part 12
     is built), the limits of this request, which an endpoint changes before it reads the body (Kestrel's
-    `IHttpMaxRequestBodySizeFeature`), `closeAfterAnswer`, `abort`, which cuts the connection at once, and a
-    token cancelled when the client goes or the server is told to end its requests (Kestrel's `RequestAborted`).
-    That the client went is seen while the request is served, by the hang-up of its socket (`EPOLLRDHUP`,
-    `EV_EOF`, a read of no bytes on Windows), in the registration the socket already has, so the next request of a
-    pipelined client does not cancel it.
+    `IHttpMaxRequestBodySizeFeature`), `closeAfterAnswer`, `abort`, which cuts the connection at once, and the
+    token of the request ([16](#what-the-application-is-given)).
 
-16. **A body read as a stream,** of any length up to the limit: an `IAsyncReader` over the block of the
+16. **Every request comes with a token that is cancelled when its client goes.** *Decided with the direction
+    (choice [3072](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)).* `ctx.aborted()` lends it, as
+    ASP.NET Core's `HttpContext.RequestAborted`, and the application gives it to every call it makes for the
+    request: a query of a database, a call of another service, a file read, a wait. When the client closes its
+    connection, each of those calls ends at its next wait with `IoError.Cancelled`, and what it held (a connection
+    of the pool, a block, a task it started) is let go of then, not when the work would have ended, for an answer
+    nobody reads. The endpoint of a router asks for it as a parameter, as a minimal API of ASP.NET Core is given a
+    `CancellationToken` (`http-routing.md`). The token is cancelled:
+    - when the client closes the connection or it breaks: seen while the request is served, by the hang-up of
+      its socket, in the registration the socket already has on its loop (`EPOLLRDHUP` on Linux, `EV_EOF` on
+      macOS), and by a read or a write that fails;
+    - when a limit of the server closes the connection (a body too slow, an answer not taken in);
+    - when the server is stopped and its time for requests has run out ([proposal 20](#stopping-gracefully)).
+
+    A request whose token was cancelled by its client is not answered: the connection is closed, and the request
+    is counted as nginx counts its 499 ("client closed request"). The bytes of a pipelined next request waiting
+    in the socket are no hang-up. A client that closes only its side of sending after a request, which few do, is
+    taken as gone, as nginx takes it. On Windows a read of no bytes, posted while the request is served, ends
+    when the client goes; when the bytes of a next request already wait, it ends for them, and a hang-up behind
+    them is seen when the request is answered.
+
+    It costs a request nothing: the connection makes one source when it starts, linked once to the server's, and
+    a connection whose client has gone has no request after it, so the source is never made again. A test holds a
+    request in a wait of 10 s, closes its client, and sees the wait end with `Cancelled` within milliseconds, on
+    the three systems and under the sanitizers.
+
+17. **A body read as a stream,** of any length up to the limit: an `IAsyncReader` over the block of the
     connection, chunks taken out as it goes, the rate held as it is read. A body read whole stays, for the bodies
     that fit the limit; `Json.decodeFromAsync` of [`json.md`](json.md#streams) reads from the stream.
 
-17. **A file sent by the system** (`sendfile` on Linux and macOS, `TransmitFile` on Windows), a whole file or a
+18. **A file sent by the system** (`sendfile` on Linux and macOS, `TransmitFile` on Windows), a whole file or a
     range, when nothing changes its bytes on the way (no TLS but the kernel's, no compression): Kestrel's
     `SendFileAsync`. The static files of `http-middleware.md` send through it. Files of 1 MB and more are already
     sent at C's rate; the system's call saves the copy into the program, and the processor's time it costs.
 
-18. **The headers every request is asked for are found as the head is read.** `host`, `content-length`,
+19. **The headers every request is asked for are found as the head is read.** `host`, `content-length`,
     `transfer-encoding`, `connection`, `expect`, `content-type`, `accept`, `accept-encoding`, `authorization`,
     `cookie`, `if-none-match` and a few more have their place noted when their name is matched, so asking for one
     is a load, where `header(name)` walks the list today. Kestrel generates such code for its known headers.
 
 ## Stopping gracefully
 
-19. **A stop in Go's order, with Kestrel's time.** When the server is told to stop (`SIGTERM`, Ctrl-C, the
+20. **A stop in Go's order, with Kestrel's time.** When the server is told to stop (`SIGTERM`, Ctrl-C, the
     token of `runAsync`):
     1. it waits `drainDelay` (0 by default), taking and serving as before, for a balancer that sees the server is
        not ready (the health of `http-middleware.md`) to send no more;
@@ -287,7 +310,7 @@ program.
 
 ## Several processes
 
-20. **A master and workers, when a program asks for them.** With `processes = n`, the process that starts is a
+21. **A master and workers, when a program asks for them.** With `processes = n`, the process that starts is a
     master: it binds the listeners, starts `n` workers, each the same program with the listening sockets handed
     down (as systemd hands them, `listenHandles`), and serves nothing. A worker that ends when it should not, a
     panic outside a group, memory that ran out, is replaced, after a pause that grows if it keeps ending; the
@@ -296,7 +319,7 @@ program.
     server (`http-framework.md`) runs in the workers alone. The default is one process with no master: systemd
     and Kubernetes already restart a program that ends, and a container holds one process.
 
-21. **A reload that refuses no one.** On `SIGHUP`, the master starts new workers from the program's file as it is
+22. **A reload that refuses no one.** On `SIGHUP`, the master starts new workers from the program's file as it is
     on disk now, a new build too, waits until each says it is serving, and then stops the old ones gracefully;
     a new worker that fails to start leaves the old ones serving, and the failure is written in the log. The
     listening sockets never close, so no connection is refused while the program changes: nginx's reload and its
@@ -304,7 +327,7 @@ program.
 
 ## What it counts
 
-22. **Counts for each listener,** kept by each thread and added up when read: connections open, taken,
+23. **Counts for each listener,** kept by each thread and added up when read: connections open, taken,
     refused at the limit, and their time; requests open; bytes each way; and each limit each time it is hit, by
     its name (a head too large, a body too slow, an answer not taken in). Named as OpenTelemetry names those of
     Kestrel (`kestrel.active_connections`, `kestrel.rejected_connections`, `kestrel.connection.duration`); they
@@ -355,9 +378,10 @@ generics as the language has them (an async method through a table, 2936 to 2942
 - **Each slice before and after,** taken in turns, on the stand of `trials/server`: the table of HTTP, the
   breaking point, the slow clients, the idle connections (the memory of each; the aim about 1 KB), the long run.
 - **New cases:** a stop under load (requests failed: none), a reload under load (connections refused: none), a
-  worker that ends (requests failed: those it held), the memory after a burst of 10,000 slow clients (it falls),
-  1,000 connections that each sent a body of 1 MB and then wait (they hold what idle ones hold), connections past
-  the limit (refused at once, counted), and the ceiling of [proposal 11](#limits) filled.
+  worker that ends (requests failed: those it held), 1,000 clients that go during a request of 10 s (each token
+  cancelled, and what each request held let go of, within milliseconds), the memory after a burst of 10,000 slow
+  clients (it falls), 1,000 connections that each sent a body of 1 MB and then wait (they hold what idle ones
+  hold), connections past the limit (refused at once, counted), and the ceiling of [proposal 11](#limits) filled.
 - **The tail** on a machine of its own.
 - **At the end,** in [`benchmarks.md`](README.md#the-parts-in-order): against Kestrel bare (an `IHttpApplication`)
   and under ASP.NET Core's minimal API, hyper and axum, Go's `net/http`, Zig's `std.http.Server` and nginx
@@ -365,9 +389,10 @@ generics as the language has them (an async method through a table, 2936 to 2942
 
 ## The slices
 
-1. **The server:** `HttpServer`, `IHttpApplication`, the server's part of `HttpContext`, TCP and Unix listeners,
-   connections taken on every thread, the limits of proposals 9 and 10, the ceiling, a body as a stream, errors
-   and panics answered, the stop; the server of the trials on it, measured against the one on `HttpConnection`.
+1. **The server:** `HttpServer`, `IHttpApplication`, the server's part of `HttpContext` and the token of each
+   request, TCP and Unix listeners, connections taken on every thread, the limits of proposals 9 and 10, the
+   ceiling, a body as a stream, errors and panics answered, the stop; the server of the trials on it, measured
+   against the one on `HttpConnection`.
 2. **The memory of a connection:** no block while it waits, the pool in slabs that gives back.
 3. **The slowest answers,** in the runtime, on a machine of its own.
 4. **Middleware of a connection,** the PROXY protocol, the log of bytes, and the counts.
