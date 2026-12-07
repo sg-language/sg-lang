@@ -5,7 +5,9 @@
 //! called, or lent on as it is to a `read Func<...>` parameter of the same type, in a call of a
 //! function or a method of the program named where it is written: one whose copy can be made.
 //! It is not copied into a variable or a field, returned, compared or given anywhere else, for a
-//! named function too, since the function cannot tell which it was given.
+//! named function too, since the function cannot tell which it was given. A method of the items
+//! of a list, an array or a window that takes a function (choice 3023) is a call of it: the
+//! method's loop is written where the call is.
 
 use std::collections::HashSet;
 
@@ -33,6 +35,30 @@ fn lent(ty: &Ty) -> bool {
     matches!(ty, Ty::Read(inner) if matches!(**inner, Ty::Func(..)))
 }
 
+/// The methods of the items of a list, an array or a window given a function (choice 3023).
+pub const ITEM_FUNC_METHODS: &[&str] = &["any", "all", "count", "find", "findIndex", "filter", "removeAll", "sortBy"];
+
+/// The function a method of the items is given (choice 3023), when `expr` is a call of one: a
+/// lambda, a function of the program named there, or a function value given on.
+pub fn item_func(expr: &Expr) -> Option<&Expr> {
+    match &expr.kind {
+        ExprKind::Method { recv, name, args, callee: Callee::Plain, .. } if ITEM_FUNC_METHODS.contains(&name.as_str()) && args.len() == 1 && items_of(&recv.ty) => Some(&args[0]),
+        _ => None,
+    }
+}
+
+/// Whether a value of this type is, or reaches, the items of a list, an array or a window.
+fn items_of(ty: &Ty) -> bool {
+    let mut ty = ty.strip_borrow();
+    loop {
+        match ty {
+            Ty::Ptr(inner) | Ty::Shared(inner, _) | Ty::Locked(inner) => ty = inner.strip_borrow(),
+            Ty::List(_) | Ty::Array(..) | Ty::Slice(_) => return true,
+            _ => return false,
+        }
+    }
+}
+
 fn body<'a>(block: &'a Block, params: &mut HashSet<&'a str>, own: &HashSet<&str>) -> Result<(), Diag> {
     // The parameters of the lambdas in it are parameters too (no name hides another).
     walk_block(
@@ -54,6 +80,10 @@ fn body<'a>(block: &'a Block, params: &mut HashSet<&'a str>, own: &HashSet<&str>
             }
             // A call of a function or a method of the program, named: a parameter lent on as it is.
             let args = match &expr.kind {
+                _ if item_func(expr).is_some() => {
+                    let ExprKind::Method { args, .. } = &expr.kind else { unreachable!("tested") };
+                    args
+                }
                 ExprKind::Call { name, args, callee: Callee::Plain, .. } if own.contains(name.as_str()) => args,
                 ExprKind::Call { args, callee: Callee::Static { .. }, .. } | ExprKind::Method { args, callee: Callee::Method { .. }, .. } => args,
                 ExprKind::Var(name) if lent(&expr.ty) && params.contains(name.as_str()) && !passed.contains(&(expr.span.start, expr.span.end)) => {

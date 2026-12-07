@@ -1,0 +1,5 @@
+error: `int[2]` has no method `removeAll`
+  `int[2]` has a fixed number of items; a `List<int>` grows and shrinks
+  --> error_lambda_method_remove_array.sg:4:8
+ 4 |     xs.removeAll(x => x > 1)
+   |        ^^^^^^^^^

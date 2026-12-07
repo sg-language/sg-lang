@@ -96,11 +96,22 @@ For the same reason a collection that a `for` goes over by borrowing cannot be c
 | `void copyFrom(ref this, read T[] items)` | Copies `ICopyable` items over as many; a panic if the lengths differ. The two may look at one place, as `memmove` |
 | `nint? binarySearch(read this, read T item)` | On items in order: the place of the first equal one, or `null`, found by halving |
 | `nint lowerBound(read this, read T item)`, `nint upperBound(read this, read T item)` | On items in order: the first place whose item is not less than `item`, or is greater than it |
-| `void sortBy(ref this, Func<read T, read T, int> f)` | Puts any items in the order of a named function: `f(a, b)` is below zero when `a` comes first, zero when the two are equal, above zero when `b` does. Equal items keep their order. An `ICopyable` item is given as it is: `Func<int, int, int>` for a `List<int>` |
+| `void sortBy(ref this, read Func<read T, read T, int> f)` | Puts any items in the order of a function, a lambda or a named one: `f(a, b)` is below zero when `a` comes first, zero when the two are equal, above zero when `b` does. Equal items keep their order. An `ICopyable` item is given as it is: `Func<int, int, int>` for a `List<int>` |
+| `bool any(read this, read Func<read T, bool> f)`, `bool all(...)` | Whether `f` says yes to some item, or to every one; it stops at the first item that answers. An empty list has none, and all of its items say yes |
+| `nint count(read this, read Func<read T, bool> f)` | How many items `f` says yes to; `length()` counts them all |
+| `T? find(read this, read Func<read T, bool> f)` | The first item `f` says yes to, or `null`: a copy of an `ICopyable` item, a look at any other (`read T?`), which borrows from the list |
+| `nint? findIndex(read this, read Func<read T, bool> f)` | Where the first item `f` says yes to is, or `null` |
+| `List<T> filter(read this, read Func<read T, bool> f)` | A new list of copies of the items `f` says yes to, each cloned as `clone` would: for items that can be |
+| `void removeAll(ref this, read Func<read T, bool> f)` | Takes out the items `f` says yes to, where they are: those that stay keep their order and the list keeps its memory |
 | `nint? binarySearchBy(read this, K key, Func<read T, K, int> f)` | On items in the order of `f`: the place of the first one for which `f(item, key)` is zero, or `null`. The key may be of any type, copied or `read` |
 | `nint lowerBoundBy(read this, K key, Func<read T, K, int> f)`, `nint upperBoundBy(...)` | The first place where `f(item, key)` is not below zero, or is above it |
 
 `upperBound(b) - lowerBound(a)` counts the items from `a` up to `b`.
+
+The function `any`, `all`, `count`, `find`, `findIndex`, `filter`, `removeAll` and `sortBy` take is
+[lent to the call](../../words/lambda.md): a lambda written there, a function of the program named there, or a
+`read Func` parameter given on. Each item is given to it as `sortBy` gives one, an `ICopyable` item as it is,
+any other as `read T`.
 
 ```sg
 void main() {
@@ -144,10 +155,45 @@ It prints:
 
 `addAll` on text is refused, since a `string` is not copied silently; the hint is `more.add(item.clone())`.
 
+### Asking the items
+
+```sg
+void main() {
+    var xs = List<int> { 5, 3, 8, 1 }
+    print(xs.any(x => x > 7))
+    print(xs.count(x => x % 2 == 1))
+    var odd = xs.filter(x => x % 2 == 1)
+    xs.removeAll(x => x < 4)
+    print($"{odd} {xs}")
+    var words = List<string> { "pear", "fig", "banana" }
+    var long = words.find(w => w.length() > 4)
+    print(long ?? "none")
+    print(words.findIndex(w => w == "fig") ?? -1)
+}
+```
+
+It prints:
+
+```text
+true
+3
+[5, 3, 1] [5, 8]
+banana
+1
+```
+
+Compiled, each of these calls is the loop written by hand: the lambda's body is put in its place, and what it
+reaches it reaches through addresses on the stack, with nothing taken from the heap. `filter` takes memory for
+the new list, and copies each item it keeps: a text is cloned, as `clone` would. `removeAll` takes the items out
+where they are, frees what they own, and keeps the memory of the list; it gives nothing, and `count` beforehand
+says how many it will take. `find` gives a copy of a number and a look at a text, `read string?`, which borrows
+from the list like `get`.
+
 ### An order of your own
 
-`sort` takes the order of the items' own `compare`. Any other order is a function of the program, given by its
-name, and one type can have as many orders as it has functions.
+`sort` takes the order of the items' own `compare`. Any other order is a function: a lambda written in the call,
+`people.sortBy((a, b) => a.age.compare(b.age))`, or a function of the program given by its name, so that one type
+can have as many orders as it has functions.
 
 ```sg
 struct Person {
@@ -308,7 +354,7 @@ An array has its length in its type and lies where it is kept: in a variable, or
 | `byte[16](255)` | One value in every item |
 | `byte[16]` | Zeros: 0, `false` or `null` in every item; a type with no zero value (text) needs the items written |
 | `xs[i]`, `xs[i] = v` | Reads or writes one item; `xs[^1]` is the last |
-| `length`, `get`, `indexOf`, `contains`, `binarySearch`, `lowerBound`, `upperBound`, `sort`, `sortBy`, `binarySearchBy`, `lowerBoundBy`, `upperBoundBy`, `reverse`, `copyFrom` | As on a `List` |
+| `length`, `get`, `indexOf`, `contains`, `binarySearch`, `lowerBound`, `upperBound`, `sort`, `sortBy`, `binarySearchBy`, `lowerBoundBy`, `upperBoundBy`, `reverse`, `copyFrom`, `any`, `all`, `count`, `find`, `findIndex`, `filter` | As on a `List`; `filter` gives a `List` |
 | `int[2][3] { {1, 2, 3}, {4, 5, 6} }` | An array of arrays: two rows, each an `int[3]`, every row in braces |
 | `int[2][3](7)`, `int[2][3]` | 7 in every item of every row; zeros |
 | `m[i][j]`, `m[i]` | An item; a row, an `int[3]` |
@@ -357,7 +403,8 @@ one declared with it: a window taken from that window is not told apart from the
 | Signature | What it does |
 |---|---|
 | `s[i]`, `for x in s`, `length`, `get` | As on a list; a slice lends its items |
-| `indexOf`, `contains`, `binarySearch`, `lowerBound`, `upperBound`, `binarySearchBy`, `lowerBoundBy`, `upperBoundBy` | As on a list, the places counted from the start of the slice |
+| `indexOf`, `contains`, `binarySearch`, `lowerBound`, `upperBound`, `binarySearchBy`, `lowerBoundBy`, `upperBoundBy`, `findIndex` | As on a list, the places counted from the start of the slice |
+| `any`, `all`, `count`, `find`, `filter` | As on a list |
 | `sort`, `sortBy`, `reverse`, `copyFrom`, `s[i] = v` | Only through a `ref T[]`; `xs[2..5].sort()` sorts those items where they are, `buf[0..n].copyFrom(buf[k..k + n])` copies inside one list |
 
 ```sg

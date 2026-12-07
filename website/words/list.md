@@ -3,7 +3,7 @@ name: List
 title: List<T>
 kind: library-type
 summary: A list of items that grows, kept in one block of memory.
-see: read, ref
+see: read, ref, x => ...
 learn: ../docs/learn/book/08-collections.md
 library: ../docs/library/collections.md#listt
 ---
@@ -20,7 +20,10 @@ library: ../docs/library/collections.md#listt
 | `for x in xs` | each item in turn |
 | `read T[]`, `ref T[]` | a function that takes any list or array |
 | `List<read T>` | a list of borrows, which copies nothing |
-| `xs.sort()`, `xs.sortBy(f)` | puts the items in order: their own, or that of a function you name |
+| `xs.sort()`, `xs.sortBy((a, b) => ...)` | puts the items in order: their own, or that of a function, a lambda or one you name |
+| `xs.any(x => ...)`, `xs.all(...)`, `xs.count(...)` | asks the items: whether one says yes, whether all do, how many |
+| `xs.find(x => ...)`, `xs.findIndex(...)` | the first item that says yes, or where it is; `null` when none does |
+| `xs.filter(x => ...)`, `xs.removeAll(x => ...)` | a new list of copies of the items that say yes; those items taken out, where they are |
 
 ## What it means
 
@@ -125,16 +128,12 @@ int byLength(read string a, read string b) {
     return a.length().compare(b.length())
 }
 
-int down(int a, int b) {
-    return b.compare(a)
-}
-
 void main() {
     var words = List<string> { "pear", "fig", "banana" }
     words.sortBy(byLength)
     print(words)
     var xs = List<int> { 5, 3, 8, 1 }
-    xs.sortBy(down)
+    xs.sortBy((a, b) => b.compare(a))
     print(xs)
 }
 ```
@@ -144,8 +143,39 @@ void main() {
 [8, 5, 3, 1]
 ```
 
-The function gives below zero when its first item comes first. An item that is copied, like an `int`, is given
-as it is; any other is lent, `read string`.
+The function gives below zero when its first item comes first: a function of the program by its name, or a
+[lambda](lambda.md) written in the call. An item that is copied, like an `int`, is given as it is; any other is
+lent, `read string`.
+
+### Ask the items with a lambda
+
+```sg
+void main() {
+    var xs = List<int> { 3, 8, 12, 5 }
+    var limit = 4
+    print(xs.any(x => x > limit))
+    print(xs.all(x => x > limit))
+    print(xs.count(x => x > limit))
+    print(xs.find(x => x > limit) ?? -1)
+    print(xs.findIndex(x => x > 10) ?? -1)
+    var big = xs.filter(x => x > limit)
+    xs.removeAll(x => x > limit)
+    print($"{big} {xs}")
+}
+```
+
+```text
+true
+false
+3
+8
+2
+[8, 12, 5] [3]
+```
+
+Each lambda reads `limit`, and runs while the call does. `filter` makes a new list of copies; `removeAll` takes
+the items out of `xs` itself and keeps its memory. Compiled, each call is the loop written by hand: the
+lambda's body is put in its place.
 
 ### A list of borrows
 

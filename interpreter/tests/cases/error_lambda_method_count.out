@@ -1,0 +1,5 @@
+error: `count` counts the items a function says yes to: `xs.count(x => ...)`
+  --> error_lambda_method_count.sg:5:14
+ 5 |     print(xs.count())
+   |              ^^^^^
+  hint: the number of items is `xs.length()`

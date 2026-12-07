@@ -1,0 +1,19 @@
+// A method of the items calls the function it is given where it is called (choice 3021, 3023):
+// in a `lock` block, a function value that could be a lambda that locks is refused.
+bool check(read List<int> xs, read Func<int, bool> f, read shared locked int b) {
+    lock b as n {
+        n += 1
+        return xs.any(f)
+    }
+}
+
+void main() {
+    var xs = List<int> { 1, 2 }
+    var b = new shared locked 0
+    print(check(read xs, x => {
+        lock b as m {
+            m += x
+        }
+        return false
+    }, read b))
+}

@@ -63,7 +63,7 @@ function.
 
 A call through a `Func` costs what a call through a pointer to a function costs in C. The C compiler can put
 the body of a function in place of a call by name, and mostly cannot through a pointer: `List.sortBy` given the
-name of a function calls it by name in compiled code, and one given in a variable through its address.
+name of a function, or a lambda, calls it by name in compiled code, and one given in a variable through its address.
 
 ## Examples
 

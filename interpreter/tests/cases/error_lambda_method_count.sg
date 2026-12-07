@@ -1,0 +1,6 @@
+// `count` counts the items a function says yes to (choice 3023); the number of items is
+// `length()`.
+void main() {
+    var xs = List<int> { 1, 2 }
+    print(xs.count())
+}

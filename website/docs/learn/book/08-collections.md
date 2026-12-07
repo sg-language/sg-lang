@@ -243,9 +243,15 @@ there. `removeLast()` takes the last item out and gives a `T?`, `null` for an em
 that are `IComparable` (numbers and texts are), and `indexOf` and `contains` items that are `IEquatable`.
 `binarySearch(v)` looks for a value in a sorted list by halving it, and gives its place or `null`. There are
 also `reverse()`, `clear()`, `addAll(...)`, and `lowerBound` and `upperBound` for ranges of sorted values.
-`sortBy(f)` puts the items in the order of a function you name, `int f(read T a, read T b)`, which gives below
-zero when `a` comes first: `int byLength(read string a, read string b) { return a.length().compare(b.length()) }`
-sorts texts by their length. `binarySearchBy(key, f)`, `lowerBoundBy` and `upperBoundBy` search in such an order.
+`sortBy` puts the items in the order of a function, which gives below zero when `a` comes first: a lambda,
+`words.sortBy((a, b) => a.length().compare(b.length()))` sorts texts by their length, or a function you name,
+`int byLength(read string a, read string b)`. `binarySearchBy(key, f)`, `lowerBoundBy` and `upperBoundBy` search
+in such an order.
+
+A [lambda](04-functions.md#lambdas) asks the items too. `xs.any(x => x > limit)` says whether one says yes,
+`all` whether every one does, `count` how many, `find` gives the first (or `null`) and `findIndex` its place;
+`filter` gives a new list of copies of those that say yes, and `removeAll` takes them out of the list itself.
+Compiled, each is the loop you would write: the lambda's body is put in its place.
 
 ## `HashMap<K, V>`
 

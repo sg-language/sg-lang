@@ -718,7 +718,8 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         guard_decls: Vec::new(),
         reserving: None,
         sites: Vec::new(),
-        funcs: prog.funcs.iter().filter(|func| !func.is_async && func.foreign.is_none() && !prog.left_out.contains(&func.name)).map(|func| func.name.as_str()).collect(),
+        // An iterator function is written only as the copies its loops run, never as itself.
+        funcs: prog.funcs.iter().filter(|func| !func.is_async && !func.yields && func.foreign.is_none() && !prog.left_out.contains(&func.name)).map(|func| func.name.as_str()).collect(),
         asyncs: prog.funcs.iter().filter(|func| func.is_async).map(|func| func.name.as_str()).collect(),
         foreign: prog.funcs.iter().filter_map(|func| func.foreign.as_ref().map(|foreign| (func.name.as_str(), foreign))).collect(),
         addressed: std::collections::BTreeSet::new(),
@@ -2868,6 +2869,24 @@ struct Lent {
 /// it is asked from.
 /// The lambdas a call gives, by the places of the parameters they go to.
 type LentAt = Vec<(usize, Lent)>;
+
+/// How the helper of a method of the items calls the function it is given (choice 3023): what
+/// it is given for it, as `f` (what a lambda reaches, or a function value; nothing for a
+/// function named there), the start of a call of it, and a part of the helper's name.
+struct ItemCall {
+    given: Option<Part>,
+    callee: String,
+    key: String,
+    /// The type of what a lambda reaches, when it is a lambda.
+    env: Option<String>,
+}
+
+impl ItemCall {
+    /// The call of the function on these arguments.
+    fn on(&self, args: &[String]) -> String {
+        format!("{}{})", self.callee, args.join(", "))
+    }
+}
 
 struct LentCopy {
     func: String,
@@ -6551,6 +6570,189 @@ impl<'a> Emitter<'a> {
         Ok(helper)
     }
 
+    /// What the helper of a method of the items is given for its function (choice 3023), and
+    /// how it calls it: the body of a lambda, given what the lambda reaches, by its name; a
+    /// function named there, by its name; or a function value.
+    fn item_called(&mut self, func: &'a Expr) -> Res<ItemCall> {
+        if let Some((lent, value)) = self.lent_arg(func, false)? {
+            let given = Part { ctype: lent.env.clone(), value, effect: Effect::Reads, settled: true, pre: (self.pre.len(), self.pre.len()), leaves: false, span: func.span, owns: None };
+            return Ok(ItemCall { given: Some(given), callee: format!("{}(f, ", lent.body), key: lent.body, env: Some(lent.env) });
+        }
+        if let Some(named) = func_ref(func) {
+            return Ok(ItemCall { given: None, callee: format!("f_{}(", cname(named)), key: cname(named), env: None });
+        }
+        let missing = || not_yet(func.span, "this function value given to a method of the items");
+        let key = format!("v{}{}", if func.ty.is_borrow() { "r" } else { "" }, mangle(func.ty.strip_borrow()).ok_or_else(missing)?);
+        let before = self.mark();
+        let value = self.value(func)?;
+        let given = self.part(func, &func.ty, value, before);
+        let callee = if func.ty.is_borrow() { "(*f)(" } else { "f(" };
+        Ok(ItemCall { given: Some(given), callee: callee.to_string(), key, env: None })
+    }
+
+    /// `any`, `all`, `count`, `find`, `findIndex`, `filter` and `removeAll` of a function of an
+    /// item, and `sortBy` of a lambda or a function value (choice 3023), on a list, an array or
+    /// a window: a helper made for the function, whose loop calls it on each item as the loop
+    /// written by hand would.
+    fn item_func_call(&mut self, expr: &'a Expr, recv: &'a Expr, name: &str, func: &'a Expr) -> Res<String> {
+        let item = match list_behind(&recv.ty) {
+            Some((Ty::List(item), _)) => (**item).clone(),
+            _ => match items_behind(&recv.ty) {
+                Some(Ty::Array(item, _) | Ty::Slice(item)) => (**item).clone(),
+                _ => unreachable!("the checker gives these the items of a list, an array or a window"),
+            },
+        };
+        let Ty::Func(params, _) = func.ty.strip_borrow().clone() else { unreachable!("the checker gives these a function") };
+        let slice = Ty::Slice(Box::new(item.clone()));
+        self.ctype(&slice, expr.span)?;
+        let before = self.mark();
+        let receiver = match name {
+            "removeAll" => {
+                let Some((list, _)) = list_behind(&recv.ty) else { unreachable!("the checker gives `removeAll` a list") };
+                let list = list.clone();
+                self.ctype(&list, expr.span)?;
+                let address = self.list_address(recv)?;
+                self.part(recv, &Ty::Ref(Box::new(list)), address, before)
+            }
+            _ => {
+                let window = self.window(recv)?;
+                let lent = if name == "sortBy" { Ty::Ref(Box::new(slice.clone())) } else { Ty::Read(Box::new(slice.clone())) };
+                self.part(recv, &lent, window, before)
+            }
+        };
+        let called = self.item_called(func)?;
+        let (helper, gives) = self.item_func_helper(name, &item, &params, &called, &expr.ty, expr.span)?;
+        let leading: Vec<Part> = std::iter::once(receiver).chain(called.given).collect();
+        let result = self.call_with(helper, leading, &[], false, &gives)?;
+        match name {
+            "findIndex" => {
+                let (ctype, temp) = (self.ctype(&expr.ty, expr.span)?, self.temp());
+                Ok(format!("({{ int64_t {temp} = {result}; (({ctype}){{ {temp} >= 0, {temp} }}); }})"))
+            }
+            // A look at an item whose `T?` is not a pair: a copy kept beside the statement,
+            // pointed at; the list still owns the item, so the copy is never dropped (see `get`).
+            "find" if gives != expr.ty => {
+                let (ctype, temp) = (self.ctype(&gives, expr.span)?, self.temp());
+                self.pre.push(format!("{ctype} {temp} = {result};"));
+                Ok(format!("(&{temp})"))
+            }
+            _ => Ok(result),
+        }
+    }
+
+    /// The helper of `item_func_call`, made once for each method, type of items and function,
+    /// and what it returns.
+    fn item_func_helper(&mut self, what: &str, item: &Ty, params: &[Ty], called: &ItemCall, gives: &Ty, span: Span) -> Res<(String, Ty)> {
+        let slice = Ty::Slice(Box::new(item.clone()));
+        let missing = || not_yet(span, &format!("`{what}` on a `{slice}`"));
+        let window_name = mangle(&slice).ok_or_else(missing)?;
+        let (window, held) = (self.ctype(&slice, span)?, self.ctype(item, span)?);
+        let extra = called.given.as_ref().map_or(String::new(), |given| format!(", {} f", given.ctype));
+        let helper = format!("sg_lent_{what}_{window_name}_{}", called.key);
+        let nint = Ty::Int(IntTy::Nint);
+        // What the helper returns: what the method gives, but a place of an item for
+        // `findIndex`, and a copy of an item that is looked at whose `T?` is not a pair.
+        let returned = match what {
+            "findIndex" => nint.clone(),
+            "find" => match (gives, item) {
+                (Ty::Read(option), item) if !matches!(item, Ty::Read(_)) && !is_option(option) => (**option).clone(),
+                _ => gives.clone(),
+            },
+            _ => gives.clone(),
+        };
+        if !self.made.insert(helper.clone()) {
+            return Ok((helper, returned));
+        }
+        let test = |this: &mut Self, at: &str| -> Res<String> {
+            let given = this.item_given(item, &params[0], at, span)?;
+            Ok(called.on(&[given]))
+        };
+        let code = match what {
+            "any" | "all" | "count" | "findIndex" => {
+                let test = test(self, "&v.ptr[i]")?;
+                let (ret_c, body) = match what {
+                    "any" => ("bool", format!("for (int64_t i = 0; i < v.len; i++) if ({test}) return true; return false;")),
+                    "all" => ("bool", format!("for (int64_t i = 0; i < v.len; i++) if (!({test})) return false; return true;")),
+                    "count" => ("int64_t", format!("int64_t n = 0; for (int64_t i = 0; i < v.len; i++) if ({test}) n++; return n;")),
+                    _ => ("int64_t", format!("for (int64_t i = 0; i < v.len; i++) if ({test}) return i; return -1;")),
+                };
+                format!("static inline {ret_c} {helper}({window} v{extra}) {{ {body} }}")
+            }
+            "find" => {
+                let test = test(self, "&v.ptr[i]")?;
+                let ret_c = self.ctype(&returned, span)?;
+                let (some, none) = match (&returned, item) {
+                    // A list of borrows (1732) gives the borrow it holds.
+                    (_, Ty::Read(inner)) => ("v.ptr[i]".to_string(), self.lent_none(&Ty::Nullable(inner.clone()))),
+                    // A look at the item where it is.
+                    (Ty::Read(option), _) => {
+                        let at = if *item == Ty::Str { "sg_view(&v.ptr[i])" } else { "&v.ptr[i]" };
+                        (at.to_string(), self.lent_none(option))
+                    }
+                    // A copy of the item.
+                    (option, _) if is_option(option) => (format!("({ret_c}){{ true, v.ptr[i] }}"), format!("({ret_c}){{ false }}")),
+                    _ => ("v.ptr[i]".to_string(), "NULL".to_string()),
+                };
+                format!("static inline {ret_c} {helper}({window} v{extra}) {{ for (int64_t i = 0; i < v.len; i++) if ({test}) return {some}; return {none}; }}")
+            }
+            // The copies are added to a list that a panic of the function drops, in a program
+            // that unwinds; it is given out of the variable, which the drop then finds empty.
+            "filter" => {
+                let test = test(self, "&v.ptr[i]")?;
+                let list_c = self.ctype(gives, span)?;
+                let list_name = mangle(gives).ok_or_else(missing)?;
+                let copy = self.copy_at(item, "&v.ptr[i]", span)?;
+                let (cleanup, given) = match self.unwinds {
+                    true => (format!(" __attribute__((cleanup(sg_drop_{list_name})))"), format!("{list_c} kept = out; out = ({list_c}){{ 0 }}; return kept;")),
+                    false => (String::new(), "return out;".to_string()),
+                };
+                format!(
+                    "static {list_c} {helper}({window} v{extra}) {{ {list_c} out{cleanup} = {{ 0 }}; \
+                     for (int64_t i = 0; i < v.len; i++) if ({test}) sg_add_{list_name}(&out, {copy}); {given} }}"
+                )
+            }
+            // The items that stay are moved to the front in their order, those that go behind
+            // them, and these are dropped once every item is asked about; an item that owns is
+            // swapped, so that a panic of the function leaves every item in the list once.
+            "removeAll" => {
+                let list = Ty::List(Box::new(item.clone()));
+                let list_c = self.ctype(&list, span)?;
+                let test = test(self, "&l->ptr[i]")?;
+                let owns = self.droppable(item);
+                let moved = match owns {
+                    true => format!("{held} t = l->ptr[w]; l->ptr[w] = l->ptr[i]; l->ptr[i] = t;"),
+                    false => "l->ptr[w] = l->ptr[i];".to_string(),
+                };
+                let dropped = match owns {
+                    true => format!("for (int64_t i = w; i < l->len; i++) sg_drop_{}(&l->ptr[i]); ", mangle(item).ok_or_else(missing)?),
+                    false => String::new(),
+                };
+                format!(
+                    "static void {helper}({list_c}* l{extra}) {{ int64_t w = 0; \
+                     for (int64_t i = 0; i < l->len; i++) {{ if ({test}) continue; if (w != i) {{ {moved} }} w++; }} \
+                     {dropped}l->len = w; }}"
+                )
+            }
+            // The order of a lambda or a function value, which the sort reaches through `by`.
+            _ => {
+                let (a, b) = (self.item_given(item, &params[0], "a", span)?, self.item_given(item, &params[1], "b", span)?);
+                let given = called.given.as_ref().expect("a lambda or a function value");
+                let (compared, by) = match &called.env {
+                    Some(env) => (format!("{}(({env})(void*)by, {a}, {b})", called.callee.trim_end_matches("(f, ")), "f"),
+                    None if called.callee.starts_with("(*f)") => (format!("(*({})(void*)by)({a}, {b})", given.ctype), "(const void*)f"),
+                    None => (format!("(*(const {}*)by)({a}, {b})", given.ctype), "&f"),
+                };
+                let compare = format!("sg_lent_by_{window_name}_{}", called.key);
+                format!(
+                    "static int {compare}(const void* a, const void* b, const void* by) {{ return {compared}; }}\n\
+                     static void {helper}({window} v{extra}) {{ sg_sort(v.ptr, v.len, sizeof({held}), {compare}, {by}); }}"
+                )
+            }
+        };
+        let _ = writeln!(self.glue, "{code}");
+        Ok((helper, returned))
+    }
+
     /// A pointer to the list, the table or the array that `recv` is, borrows or points at.
     /// What a `for` that lends the items goes over, as `list_address`; a `shared` value that
     /// owns them and is handed to the loop (`for word in words`) is kept beside the statement
@@ -8914,6 +9116,7 @@ impl<'a> Emitter<'a> {
         let ret_c = self.ctype(ret, span)?;
         let mut takes = Vec::new();
         let mut names = Vec::new();
+        let mut plain = Vec::new();
         for ((name, _), ty) in lambda.params.iter().zip(params) {
             let ctype = self.ctype(ty, span)?;
             self.temps += 1;
@@ -8928,6 +9131,9 @@ impl<'a> Emitter<'a> {
                 }
                 false => {
                     takes.push(format!("{ctype} {cname}"));
+                    if name != "_" {
+                        plain.push(cname.clone());
+                    }
                     unnamed(name, &cname).trim_start().to_string()
                 }
             };
@@ -8963,6 +9169,10 @@ impl<'a> Emitter<'a> {
         self.pre = pre;
         self.post = post;
         written?;
+        // A parameter the lambda leaves unused, `x => true`, is used in C too, as one of a
+        // function is, so C does not warn.
+        let unused: String = plain.iter().filter(|cname| !mentions(&text, cname)).map(|cname| format!("    (void){cname};\n")).collect();
+        text.insert_str(0, &unused);
         let guards: Vec<String> = self.guard_decls.drain(guards_before..).collect();
         if !guards.is_empty() {
             text.insert_str(0, &format!("    sg_guard {};\n", guards.iter().map(|name| format!("{name} = {{ 0 }}")).collect::<Vec<_>>().join(", ")));
@@ -10703,6 +10913,13 @@ impl<'a> Emitter<'a> {
                     Callee::Plain if list_behind(&recv.ty).is_some() && matches!(name.as_str(), "length" | "get" | "indexOf" | "contains" | "binarySearch" | "lowerBound" | "upperBound") => Effect::Reads,
                     // A search by a function calls it, which only reads what it is lent.
                     Callee::Plain if (list_behind(&recv.ty).is_some() || items_behind(&recv.ty).is_some()) && matches!(name.as_str(), "binarySearchBy" | "lowerBoundBy" | "upperBoundBy") => Effect::Acts,
+                    // So do the methods given a function of an item (choice 3023), but the two
+                    // that change the items.
+                    Callee::Plain
+                        if (list_behind(&recv.ty).is_some() || items_behind(&recv.ty).is_some()) && crate::lent::ITEM_FUNC_METHODS.contains(&name.as_str()) && !matches!(name.as_str(), "removeAll" | "sortBy") =>
+                    {
+                        Effect::Acts
+                    }
                     Callee::Plain if list_behind(&recv.ty).is_some() => Effect::Changes,
                     Callee::Plain if items_behind(&recv.ty).is_some() && matches!(name.as_str(), "sort" | "sortBy" | "reverse" | "copyFrom") => Effect::Changes,
                     Callee::Plain if table_behind(&recv.ty).is_some() && matches!(name.as_str(), "length" | "get" | "contains") => Effect::Reads,
@@ -15470,6 +15687,9 @@ impl<'a> Emitter<'a> {
                     let receiver = self.part(recv, &Ty::Ref(Box::new(slice.clone())), window, before);
                     self.call_with(helper, vec![at, receiver], args, false, &Ty::Void)
                 }
+                // The methods given a function of an item (choice 3023), and `sortBy` given a
+                // lambda or a function value.
+                Callee::Plain if crate::lent::item_func(expr).is_some() && !(name == "sortBy" && func_ref(&args[0]).is_some()) => self.item_func_call(expr, recv, name, &args[0]),
                 // The order of a named function (2438-2440), on a list, an array or a window,
                 // each through the window of its items.
                 Callee::Plain if matches!(name.as_str(), "sortBy" | "binarySearchBy" | "lowerBoundBy" | "upperBoundBy") && (list_behind(&recv.ty).is_some() || items_behind(&recv.ty).is_some()) => {
@@ -16561,6 +16781,18 @@ fn bare(expr: &Expr) -> &Expr {
     match &expr.kind {
         ExprKind::Within(inner) => bare(inner),
         _ => expr,
+    }
+}
+
+/// The function of the program an argument names, lent as it is to a `read Func` (choice 3015).
+fn func_ref(arg: &Expr) -> Option<&str> {
+    let named = match &bare(arg).kind {
+        ExprKind::Borrow { mutable: false, expr } => bare(expr),
+        _ => bare(arg),
+    };
+    match &named.kind {
+        ExprKind::FuncRef(name) => Some(name),
+        _ => None,
     }
 }
 

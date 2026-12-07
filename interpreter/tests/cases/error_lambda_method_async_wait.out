@@ -1,0 +1,6 @@
+error: this lambda runs where the method it is given to is called, in an async function, and an async function does not `wait`
+  the tasks of async functions share a few threads: one that holds its thread keeps the others from running
+  --> error_lambda_method_async_wait.sg:9:16
+ 9 |         slow().wait()
+   |                ^^^^
+  hint: wait for the task before the call or after it

@@ -26,8 +26,19 @@ SYNOPSIS
      List<read T>
             a list of borrows, which copies nothing
 
-     xs.sort(), xs.sortBy(f)
-            puts the items in order: their own, or that of a function you name
+     xs.sort(), xs.sortBy((a, b) => ...)
+            puts the items in order: their own, or that of a function, a
+            lambda or one you name
+
+     xs.any(x => ...), xs.all(...), xs.count(...)
+            asks the items: whether one says yes, whether all do, how many
+
+     xs.find(x => ...), xs.findIndex(...)
+            the first item that says yes, or where it is; null when none does
+
+     xs.filter(x => ...), xs.removeAll(x => ...)
+            a new list of copies of the items that say yes; those items taken
+            out, where they are
 
 DESCRIPTION
      A List<T> owns its items, one after another in one block of memory, and
@@ -110,25 +121,48 @@ EXAMPLES
              return a.length().compare(b.length())
          }
 
-         int down(int a, int b) {
-             return b.compare(a)
-         }
-
          void main() {
              var words = List<string> { "pear", "fig", "banana" }
              words.sortBy(byLength)
              print(words)
              var xs = List<int> { 5, 3, 8, 1 }
-             xs.sortBy(down)
+             xs.sortBy((a, b) => b.compare(a))
              print(xs)
          }
 
          ["fig", "pear", "banana"]
          [8, 5, 3, 1]
 
-     The function gives below zero when its first item comes first. An item
-     that is copied, like an int, is given as it is; any other is lent, read
+     The function gives below zero when its first item comes first: a function
+     of the program by its name, or a lambda written in the call. An item that
+     is copied, like an int, is given as it is; any other is lent, read
      string.
+
+   Ask the items with a lambda
+         void main() {
+             var xs = List<int> { 3, 8, 12, 5 }
+             var limit = 4
+             print(xs.any(x => x > limit))
+             print(xs.all(x => x > limit))
+             print(xs.count(x => x > limit))
+             print(xs.find(x => x > limit) ?? -1)
+             print(xs.findIndex(x => x > 10) ?? -1)
+             var big = xs.filter(x => x > limit)
+             xs.removeAll(x => x > limit)
+             print($"{big} {xs}")
+         }
+
+         true
+         false
+         3
+         8
+         2
+         [8, 12, 5] [3]
+
+     Each lambda reads limit, and runs while the call does. filter makes a new
+     list of copies; removeAll takes the items out of xs itself and keeps its
+     memory. Compiled, each call is the loop written by hand: the lambda's
+     body is put in its place.
 
    A list of borrows
          struct Order {
@@ -184,6 +218,6 @@ WHAT THE COMPILER REFUSES
      you can see it.
 
 SEE ALSO
-     sg help read, sg help ref
+     sg help read, sg help ref, sg help lambda
 
      https://sg-lang.org/reference/list.html

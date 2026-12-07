@@ -1,0 +1,22 @@
+// A program with an iterator function and a task: the iterator function is written only as the
+// copies its loops run, and the names of the functions a task may run do not name it.
+yield int evens(read List<int> xs) {
+    for x in read xs {
+        if x % 2 == 0 {
+            yield x
+        }
+    }
+}
+
+async int one() {
+    await Task.delay(1)
+    return 1
+}
+
+void main() {
+    var nums = List<int> { 2, 5, 8 }
+    for even in evens(read nums) {
+        print(even)
+    }
+    print(one().wait())
+}
