@@ -86,7 +86,7 @@ The debugger shows the names of the C, which keep the names of SG inside them:
 | a function `sum` | `f_sum` | |
 | a function `area` of a module `shapes` | `f_6shapes_area` | the length of the module's name, then the name |
 | a method `Point.length` | `f_Point_length` | |
-| an `async` function `worker` | `a_poll_worker` | its parameters and variables lie in its frame, `sg_f` |
+| an `async` function `worker` | `a_poll_worker` | its parameters and variables lie in its frame, `sg_f`, but for its numbers |
 | a test | `t_0`, `t_1` | in the order they are written |
 | a parameter `xs` | `v_xs` | |
 | a variable `total` | `v_total_1` | a number after it, since two blocks may each have a `total` |
@@ -349,7 +349,9 @@ writes both with the names of SG. A breakpoint on a function is still set by its
 ## An `async` function
 
 The parameters and the variables of an `async` function do not lie on the stack but in its frame, which goes
-on living while the function waits. The debugger has the frame as `sg_f`, and `sg-locals` lists what is in it:
+on living while the function waits; its numbers, `bool`s and `char`s are variables of C, and the frame holds one
+only while the function waits, if an `await` lies across it. The debugger has the frame as `sg_f`, and
+`sg-locals` lists what is in it and the variables of C:
 
 ```sg
 async int worker(string name, int ms) {
@@ -383,24 +385,26 @@ Thread 4 "main" hit Breakpoint 1, a_poll_worker (sg_f=0xffffb0000cf8) at /home/m
 #2  0x0000aaaaaaab2c28 in a_run_main (t=0xffffb0000c70) at /home/me/tasks/main.c:5674
 (gdb) sg-locals
 sg_f->v_name = "fast"
-sg_f->v_ms = 10
-sg_f->v_count_1 = 20
-sg_f->v_total_3 = 0
+v_ms = 10
+v_count_1 = 20
+v_total_3 = 0
 (gdb) up
 #1  0x0000aaaaaaab2d68 in a_poll_main (sg_f=0xffffb0000ce0) at /home/me/tasks/main.sg:9
 9	    var first = await worker("fast", 10)
 (gdb) sg-locals
-sg_f->v_first_3 = 0
-sg_f->sg_u.sg_t1 = {name = "fast", ms = 10, count = 20, total = 0}
+sg_f->sg_u.sg_t1 = {name = "fast", ms = 10, count = 20}
+v_first_3 = 0
 (gdb) print *sg_f
-$1 = {first = 0, awaits = {name = "fast", ms = 10, count = 20, total = 0}}
+$1 = {awaits = {name = "fast", ms = 10, count = 20}}
 ```
 
-Each line of `sg-locals` is a variable under the name that reads it, `print sg_f->v_count_1`; `total` and
-`first` have no value yet on these lines. In `main`, which waits for `worker`, the last line is the frame of
-`worker`, which lies inside its own: the frame of a function that is awaited is shown while that function runs.
-The frame itself, `print *sg_f`, has the parameters and the variables by their names of SG and that frame as
-`awaits`, without what the C computes on the way.
+Each line of `sg-locals` is a variable under the name that reads it, `print sg_f->v_name`, `print v_count_1`;
+`total` and `first` have no value yet on these lines. In `main`, which waits for `worker`, the first line is the
+frame of `worker`, which lies inside its own: the frame of a function that is awaited is shown while that
+function runs. The frame itself, `print *sg_f`, has the parameters and the variables by their names of SG and
+that frame as `awaits`, without what the C computes on the way. Of the numbers it has those an `await` lies
+across, as they were when the function waited: `count` in the frame of `worker`, and not `total`, nor `first` in
+the frame of `main`.
 
 ## In an editor
 

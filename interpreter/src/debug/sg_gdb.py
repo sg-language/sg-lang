@@ -25,7 +25,9 @@
 #
 # `sg-locals` shows the parameters and the variables of the frame without what the C computes
 # on the way (`sg_t4`): `info args`, and `info locals` with the names that start as a name of
-# SG does. In an `async` function they lie in its frame, `sg_f`, and are shown from there.
+# SG does. In an `async` function they lie in its frame, `sg_f`, and are shown from there, but
+# for the numbers it keeps in variables of C (a field of the same name holds one only while it
+# waits).
 #
 # A debug build stops where it panics: a breakpoint is set on `sg_panic_stop`, which every
 # panic calls first (`bt` then shows where). `sg-panic-stop off` takes it away, `sg-panic-stop
@@ -828,6 +830,23 @@ class CharCommand(gdb.Command):
             gdb.write("%s U+%04X\n" % (said, code))
 
 
+def _local_names(frame):
+    """The names of the variables of C in scope where the frame is, its parameters left out."""
+    names = set()
+    try:
+        block = frame.block()
+    except RuntimeError:
+        return names
+    while block is not None:
+        for symbol in block:
+            if symbol.is_variable and not symbol.is_argument:
+                names.add(symbol.name)
+        if block.function is not None:
+            break
+        block = block.superblock
+    return names
+
+
 class LocalsCommand(gdb.Command):
     """sg-locals: the parameters and the variables of the frame, without what the C computes
     on the way (`sg_t4`, `sg_t5`). In an `async` function they lie in its frame, `sg_f`."""
@@ -839,10 +858,13 @@ class LocalsCommand(gdb.Command):
         try:
             frame = gdb.selected_frame()
             if (frame.name() or "").startswith("a_poll_"):
-                # An `async` function: its variables are the fields of its frame.
+                # An `async` function: its variables are the fields of its frame, and the
+                # variables of C it keeps its numbers in, which a field of the same name holds
+                # only while it waits.
                 held = frame.read_var("sg_f").dereference()
+                own = _local_names(frame)
                 for field in held.type.strip_typedefs().fields():
-                    if _sg_field(field.name or "") is not None:
+                    if _sg_field(field.name or "") is not None and field.name not in own:
                         gdb.write("sg_f->%s = %s\n" % (field.name, held[field].format_string()))
                 awaited = _awaited(held)
                 if awaited is not None:

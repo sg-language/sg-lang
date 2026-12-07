@@ -24,7 +24,8 @@
 #
 # `sg-locals` shows the parameters and the variables of the frame without what the C computes
 # on the way (`sg_t4`): `frame variable` of the names that start as a name of SG does. In an
-# `async` function they lie in its frame, `sg_f`, and are shown from there.
+# `async` function they lie in its frame, `sg_f`, and are shown from there, but for the numbers
+# it keeps in variables of C (a field of the same name holds one only while it waits).
 #
 # A debug build stops where it panics: a breakpoint is set on `sg_panic_stop`, which every
 # panic calls first (`thread backtrace` then shows where). `sg-panic-stop off` takes it away,
@@ -910,14 +911,18 @@ def locals_command(debugger, command, result, internal_dict):
     # Those in scope where the frame is, as `frame variable` lists them: a pattern given to
     # `frame variable` would list those of the other blocks of the function too.
     names = []
+    # The variables of C in scope: in an `async` function, a field of the same name holds one
+    # only while it waits.
+    own = set(value.GetName() or "" for value in frame.GetVariables(False, True, False, True))
     for value in frame.GetVariables(True, True, False, True):
         name = value.GetName() or ""
         if name == "sg_f" and (frame.GetFunctionName() or "").startswith("a_poll_"):
-            # An `async` function: its variables are the fields of its frame.
+            # An `async` function: its variables are the fields of its frame, and the variables
+            # of C it keeps its numbers in.
             held = value.GetNonSyntheticValue()
             for at in range(min(held.GetNumChildren(), 4096)):
                 field = held.GetChildAtIndex(at).GetName() or ""
-                if _sg_field(field) is not None:
+                if _sg_field(field) is not None and field not in own:
                     names.append("sg_f->" + field)
             awaited = _awaited(held)
             if awaited is not None:
