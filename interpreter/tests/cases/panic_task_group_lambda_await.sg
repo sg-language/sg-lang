@@ -1,0 +1,41 @@
+// A lambda lent to a `read async Func` that panics between its waits, in a task of a
+// `TaskGroup` (choice 3041): the frames of the lambda, of the function it is lent to and of the
+// task unwind, each dropping what it holds once. The leak check of the compiled program holds
+// it.
+
+async int each(int times, read async Func<int, int> step) {
+    var held = List<string> { "held by each" }
+    var sum = 0
+    for i in 0..times {
+        sum += await step(i)
+    }
+    print(held)
+    return sum
+}
+
+async void work(int stop) {
+    var outer = List<string> { "outer" }
+    var n = await each(5, i => {
+        var mine = $"round {i}".toString()
+        await Task.delay(1)
+        var more = List<string> { mine.clone() }
+        await Task.delay(1)
+        if i == stop {
+            panic($"stops at {mine}")
+        }
+        outer.add(mine)
+        return (int)more.length()
+    })
+    print(n)
+    print(outer)
+}
+
+async void main() {
+    var group = TaskGroup()
+    group.add(work(2))
+    await group.whenAll()
+    var second = TaskGroup()
+    second.add(work(100))
+    await second.whenAll()
+    print("after the groups")
+}

@@ -1,0 +1,15 @@
+// A lambda that awaits the function it is written in, which awaits the call it is given to
+// (choice 3041): the frame of the function would lie inside itself.
+async int apply(read async Func<int, int> f, int x) {
+    return await f(x)
+}
+
+async int loop(int n) {
+    return await apply(x => {
+        return await loop(x - 1)
+    }, n)
+}
+
+async void main() {
+    print(await loop(3))
+}

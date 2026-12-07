@@ -1,0 +1,16 @@
+// An async function lent to a `read async Func` that awaits the function it is lent to
+// (choice 3041): the copy made for it would lie inside itself. The hint gives the way out.
+async int apply(read async Func<int, int> f, int x) {
+    return await f(x)
+}
+
+async int down(int n) {
+    if n == 0 {
+        return 0
+    }
+    return await apply(down, n - 1)
+}
+
+async void main() {
+    print(await down(3))
+}

@@ -426,8 +426,10 @@ error: a lambda is given to a `read Func<int, int>` parameter, and this one take
 
 Inside a lambda, `return` leaves the lambda, and `break` and `continue` work in its own loops. Compiled, the
 call runs a copy of `countWhere` made for that lambda, which calls the lambda's body directly, so the loop costs
-what the loop written by hand costs. What a lambda cannot do, a struct can: a callback kept for later, or a
-queue of work, is a struct that implements an interface, with its state in its fields.
+what the loop written by hand costs. A lambda does not `await`, except one given to a `read async Func`
+parameter of an async function ([Async functions](10-concurrency.md#async-functions)). What a lambda cannot do,
+a struct can: a callback kept for later, or a queue of work, is a struct that implements an interface, with its
+state in its fields.
 
 The types of a `Func` must match exactly: a `Func<int, bool>` does not go where a `Func<int, int>` is
 expected. A `Func` can take borrows too: `Func<read string, nint>` is a function that looks at a text and

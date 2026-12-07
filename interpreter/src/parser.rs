@@ -916,6 +916,11 @@ impl<'a> Parser<'a> {
         if vector {
             self.bump();
         }
+        // `async Func<int, bool>`: a word only here, right before `Func` (choice 3039).
+        let is_async = self.at_word("async") && matches!(self.peek_at(1), Tok::Ident(next) if next == "Func");
+        if is_async {
+            self.bump();
+        }
         let mut args = Vec::new();
         let name = if *self.peek() == Tok::LParen {
             let labels = self.tuple_type(&mut args)?;
@@ -1001,7 +1006,7 @@ impl<'a> Parser<'a> {
             at += run.max(1);
         }
         self.mark(first, Role::Type);
-        Ok(TypeExpr { mode, holder, checked, locked, atomic, raw, vector, name, args, suffixes, span: Span::new(start.start, self.prev_end()) })
+        Ok(TypeExpr { mode, holder, checked, locked, atomic, raw, vector, is_async, name, args, suffixes, span: Span::new(start.start, self.prev_end()) })
     }
 
     /// `(int, string)`, `(int quotient, int remainder)`: the types of the items of a tuple, two
@@ -1112,7 +1117,7 @@ impl<'a> Parser<'a> {
         };
         self.expect(Tok::RParen, "`)`")?;
         let span = Span::new(start.start, self.prev_end());
-        let ty = TypeExpr { mode: None, holder: None, checked: false, locked: false, atomic: None, raw: 0, vector: false, name: "bool".into(), args: Vec::new(), suffixes: Vec::new(), span: name_span };
+        let ty = TypeExpr { mode: None, holder: None, checked: false, locked: false, atomic: None, raw: 0, vector: false, is_async: false, name: "bool".into(), args: Vec::new(), suffixes: Vec::new(), span: name_span };
         let name = format!("assert#{}", start.start);
         Ok(ConstDecl { public: false, name, name_span, ty, init, local: None, visible, assert: Some(ConstAssert { message, span }) })
     }
@@ -1988,7 +1993,7 @@ impl<'a> Parser<'a> {
                 let mut item = ty.clone();
                 item.mode = None;
                 item.suffixes.pop();
-                let list = TypeExpr { mode: None, holder: None, checked: false, locked: false, atomic: None, raw: 0, vector: false, name: "List".into(), args: vec![item], suffixes: Vec::new(), span: ty.span };
+                let list = TypeExpr { mode: None, holder: None, checked: false, locked: false, atomic: None, raw: 0, vector: false, is_async: false, name: "List".into(), args: vec![item], suffixes: Vec::new(), span: ty.span };
                 let span = Span::new(open.start, close.end);
                 return Ok(FieldDefault::Expr(Expr { kind: ExprKind::Collection { ty: list, args: Vec::new(), items: None }, span, ty: Ty::Void, moved: false }));
             }
@@ -2345,7 +2350,7 @@ impl<'a> Parser<'a> {
             }
             let (ty, ty_span) = numbers.expect("a `flags enum` names its integer type");
             let full = format!("{variant}#{}", span.start);
-            let ty = TypeExpr { mode: None, holder: None, checked: false, locked: false, atomic: None, raw: 0, vector: false, name: ty.name().to_string(), args: Vec::new(), suffixes: Vec::new(), span: ty_span };
+            let ty = TypeExpr { mode: None, holder: None, checked: false, locked: false, atomic: None, raw: 0, vector: false, is_async: false, name: ty.name().to_string(), args: Vec::new(), suffixes: Vec::new(), span: ty_span };
             let mut visible: Vec<(String, String)> = self.visible.iter().flatten().cloned().collect();
             visible.extend(variants.iter().map(|above| (above.name.clone(), above.number.clone().expect("every flag has a const"))));
             let init = if self.eat(&Tok::Assign) {
@@ -2376,7 +2381,7 @@ impl<'a> Parser<'a> {
                 return Err(Diag::error(span, "a variant with a number carries nothing"));
             }
             let full = format!("{variant}#{}", span.start);
-            let ty = TypeExpr { mode: None, holder: None, checked: false, locked: false, atomic: None, raw: 0, vector: false, name: ty.name().to_string(), args: Vec::new(), suffixes: Vec::new(), span: ty_span };
+            let ty = TypeExpr { mode: None, holder: None, checked: false, locked: false, atomic: None, raw: 0, vector: false, is_async: false, name: ty.name().to_string(), args: Vec::new(), suffixes: Vec::new(), span: ty_span };
             let visible: Vec<(String, String)> = self.visible.iter().flatten().cloned().collect();
             self.in_const = true;
             let init = self.expr();
@@ -2685,6 +2690,15 @@ impl<'a> Parser<'a> {
             return Err(Diag::error(self.span(), "a method is not called by C: `export` is written on a function at the top level")
                 .hint("C reaches a value through the pointer it is given: `export void step(raw void data) { var s = unsafe (ref State)data ... }`"));
         }
+        // `async Func<int, int> f` is a field of that type, which the checker refuses with its
+        // reason, and `async Func<int, int> make()` a method that returns one.
+        if self.at_word("async") && matches!(self.peek_at(1), Tok::Ident(next) if next == "Func") {
+            if let Some(n) = self.type_len(0) {
+                if matches!(self.peek_at(n), Tok::Ident(_)) && *self.peek_at(n + 1) != Tok::LParen && *self.peek_at(n + 1) != Tok::Lt {
+                    return Ok(false);
+                }
+            }
+        }
         if self.at_word("async") {
             self.bump();
             return Ok(true);
@@ -2837,6 +2851,9 @@ impl<'a> Parser<'a> {
             first += 1;
         }
         if matches!(self.peek_at(first), Tok::Ident(word) if word == "vector") && matches!(self.peek_at(first + 1), Tok::Ident(_)) {
+            first += 1;
+        }
+        if matches!(self.peek_at(first), Tok::Ident(word) if word == "async") && matches!(self.peek_at(first + 1), Tok::Ident(next) if next == "Func") {
             first += 1;
         }
         let mut n;
@@ -4552,7 +4569,7 @@ impl<'a> Parser<'a> {
                     }
                     self.expect(Tok::Gt, "`>`")?;
                     self.mark(first, Role::Type);
-                    let ty = TypeExpr { mode: None, holder: None, checked: false, locked: false, atomic: None, raw: 0, vector: false, name: format!("{}.{name}", self.map.full(&module)), args: types, suffixes: Vec::new(), span: Span::new(start, self.prev_end()) };
+                    let ty = TypeExpr { mode: None, holder: None, checked: false, locked: false, atomic: None, raw: 0, vector: false, is_async: false, name: format!("{}.{name}", self.map.full(&module)), args: types, suffixes: Vec::new(), span: Span::new(start, self.prev_end()) };
                     let kind = self.built_of(ty)?;
                     expr = Expr { ty: Ty::Void, moved: false, kind, span: Span::new(start, self.prev_end()) };
                     continue;
@@ -4586,7 +4603,7 @@ impl<'a> Parser<'a> {
                 self.mark(first, Role::Type);
                 self.expect(Tok::LParen, "`(`")?;
                 self.expect(Tok::RParen, "`)`")?;
-                let kind = ExprKind::SizeOf { item, align: name == "alignOf", of: Ty::Void, path: Box::new([]) };
+                let kind = ExprKind::SizeOf { item: Box::new(item), align: name == "alignOf", of: Ty::Void, path: Box::new([]) };
                 expr = Expr { ty: Ty::Void, moved: false, kind, span: Span::new(start, self.prev_end()) };
                 continue;
             }
@@ -4618,7 +4635,7 @@ impl<'a> Parser<'a> {
                     self.bump();
                 }
                 self.expect(Tok::RParen, "`)`")?;
-                let kind = ExprKind::SizeOf { item, align: false, of: Ty::Void, path: path.into_boxed_slice() };
+                let kind = ExprKind::SizeOf { item: Box::new(item), align: false, of: Ty::Void, path: path.into_boxed_slice() };
                 expr = Expr { ty: Ty::Void, moved: false, kind, span: Span::new(start, self.prev_end()) };
                 continue;
             }

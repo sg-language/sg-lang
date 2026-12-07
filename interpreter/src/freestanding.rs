@@ -55,7 +55,7 @@ pub fn system_type(ty: &Ty) -> Option<String> {
             system_type(inner)
         }
         Ty::Result(ok, error) => system_type(ok).or_else(|| system_type(error)),
-        Ty::Func(params, ret) => params.iter().chain([&**ret]).find_map(system_type),
+        Ty::Func(params, ret, _) => params.iter().chain([&**ret]).find_map(system_type),
         _ => None,
     }
 }

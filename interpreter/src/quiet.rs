@@ -184,7 +184,7 @@ fn loud_itself(expr: &Expr) -> bool {
         ExprKind::Call { callee, .. } | ExprKind::Method { callee, .. } => {
             // A call through an interface is one through a function value: what it runs is
             // not known here.
-            matches!(callee, Callee::Stream(_) | Callee::StreamAsync(_) | Callee::Value | Callee::FieldValue(_) | Callee::TaskRun | Callee::Interface { .. })
+            matches!(callee, Callee::Stream(_) | Callee::StreamAsync(_) | Callee::Value { .. } | Callee::FieldValue(_) | Callee::TaskRun | Callee::Interface { .. })
         }
         _ => false,
     }

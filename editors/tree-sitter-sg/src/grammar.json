@@ -2264,6 +2264,10 @@
       "members": [
         {
           "type": "SYMBOL",
+          "name": "async_type"
+        },
+        {
+          "type": "SYMBOL",
           "name": "shared_type"
         },
         {
@@ -2543,6 +2547,27 @@
           }
         }
       ]
+    },
+    "async_type": {
+      "type": "PREC_DYNAMIC",
+      "value": -1,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "STRING",
+            "value": "async"
+          },
+          {
+            "type": "FIELD",
+            "name": "type",
+            "content": {
+              "type": "SYMBOL",
+              "name": "generic_type"
+            }
+          }
+        ]
+      }
     },
     "primitive_type": {
       "type": "TOKEN",
@@ -7318,6 +7343,10 @@
     [
       "struct_expression",
       "_collection_type"
+    ],
+    [
+      "_plain_type",
+      "async_type"
     ]
   ],
   "precedences": [],

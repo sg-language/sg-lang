@@ -1,8 +1,8 @@
 ---
 name: x => ...
 kind: sign
-summary: A lambda: a function written where a call gives it to a read Func parameter, which reaches the variables around it while the call runs.
-see: Func, read, ref, return, f<T>, yield, lock, List
+summary: A lambda: a function written where a call gives it to a read Func parameter, which reaches the variables around it while the call runs, and may wait when given to a read async Func.
+see: Func, read, ref, return, f<T>, yield, lock, List, await, async
 learn: ../docs/learn/book/04-functions.md#lambdas
 ---
 
@@ -15,6 +15,7 @@ learn: ../docs/learn/book/04-functions.md#lambdas
 | `x => { ... return ... }` | a block, which returns on every path where the `Func` returns a value |
 | `o => total += o.amount`, `x => list.add(x)` | an assignment or a call, where the `Func` returns nothing |
 | `void each(read List<int> xs, read Func<read int, void> does)` | the parameter that takes one: a `read Func<...>` |
+| `async int retry(int times, read async Func<int, int?> attempt)` | the parameter of an async function that takes one that may wait, called as `await attempt(i)` |
 
 ## What it means
 
@@ -33,9 +34,13 @@ do not change them while it runs, and the lambda moves none of them out; `clone(
 written in a lambda reaches the parameters of the one around it.
 
 `return` leaves the lambda and gives its value, and `try` leaves it with the error. `break` and `continue` work
-only in a loop of the lambda's own: nothing inside a lambda leaves the code around it. A lambda does not
-`await`; it is written in an async function and given to a function that does not wait, or to an async
-function that is awaited.
+only in a loop of the lambda's own: nothing inside a lambda leaves the code around it.
+
+A lambda given to a `read Func` does not `await`: the function it is given to calls it as a function that does
+not wait. One given to a `read async Func` parameter of an async function may: the function awaits it where it
+calls it, `await attempt(i)`, and it waits there as the function would, for a delay, a channel, a lock or a task.
+Such a parameter takes a named async function too, or a named function that does not wait, by its name, and is
+only awaited or given on as it is to another `read async Func`.
 
 A named function goes to the same parameter by its name, `countIf(read xs, isOdd)`. The function given either
 calls it, or gives it on as it is to another `read Func` parameter, and does nothing else with it.
@@ -46,6 +51,10 @@ heap and no call through a pointer, and the C compiler puts the body in place, s
 written by hand. A function that gives the lambda on as it is, to itself too, runs the same copy. A call
 through an interface or through a `Func` is not given a lambda, since the function it runs is found only when
 the program runs.
+
+A lambda that waits is compiled as an async function of its own: its frame lies in the frame of the copy that
+awaits it, and the variables it reaches lie in the frame of the function it is written in, which waits for the
+call. There is no heap there either. Its cost is that of an async function that does the same, awaited.
 
 ## Examples
 
@@ -211,6 +220,46 @@ A list, an array and a window take a lambda in `any`, `all`, `count`, `find`, `f
 ([Collections](../docs/library/collections.md#listt)). `find` gives a look at the
 person where it is, which borrows from the list.
 
+### A lambda that waits
+
+```sg
+async int? fetchPort(int i) {
+    await Task.delay(1)
+    if i == 2 {
+        return 8000 + i
+    }
+    return null
+}
+
+async int retry(int times, read async Func<int, int?> attempt) {
+    for i in 0..times {
+        var got = await attempt(i)
+        if got is not null {
+            return got
+        }
+    }
+    return -1
+}
+
+async void main() {
+    var tries = 0
+    var port = await retry(5, i => {
+        tries += 1
+        return await fetchPort(i)
+    })
+    print($"{port} after {tries} tries")
+    print(await retry(5, fetchPort))
+}
+```
+
+```text
+8002 after 3 tries
+8002
+```
+
+`retry` awaits the lambda where it calls it, and the lambda awaits `fetchPort` and counts the tries in a
+variable around it. The second call gives `fetchPort` by its name.
+
 ## What the compiler refuses
 
 ### A lambda kept
@@ -256,6 +305,36 @@ error: `xs` cannot be changed here: the call this lambda is given to borrows it 
  9 |     each(read xs, x => xs.add(x))
    |          ^^^^^^^
   hint: keep what the lambda finds in a variable of its own, and use or change this after the call
+```
+
+### A lambda that waits, given to a function that does not
+
+```sg error
+void each(read List<int> xs, read Func<read int, void> does) {
+    for x in read xs {
+        does(x)
+    }
+}
+
+async void main() {
+    var xs = List<int> { 1, 2 }
+    each(read xs, x => {
+        await Task.delay(1)
+    })
+}
+```
+
+```text
+error: this lambda does not wait: `await` is not written in it
+  it is given to a `read Func`, which the call calls as a function that does not wait
+  --> example.sg:10:9
+ 10 |         await Task.delay(1)
+    |         ^^^^^^^^^^^^^^^^^^^
+  the lambda is written here:
+  --> example.sg:9:19
+ 9 |     each(read xs, x => {
+   |                   ^^^^^^
+  hint: a lambda that waits is given to a `read async Func<...>` parameter of an async function, which awaits it
 ```
 
 ### A borrow kept in a new list

@@ -620,3 +620,44 @@ Tuples, with names of their items and without
                     type: (primitive_type)))))))
         name: (identifier)))
     body: (block)))
+
+================================================================================
+A function lent to an async function that may wait
+================================================================================
+
+async int retry(int times, read async Func<int, int?> attempt) {
+}
+
+async Func<int, int> make() {
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    return_type: (primitive_type)
+    name: (identifier)
+    parameters: (parameter_list
+      (parameter
+        type: (primitive_type)
+        name: (identifier))
+      (parameter
+        type: (reference_type
+          type: (async_type
+            type: (generic_type
+              type: (type_identifier)
+              type_arguments: (type_arguments
+                (primitive_type)
+                (nullable_type
+                  type: (primitive_type))))))
+        name: (identifier)))
+    body: (block))
+  (function_declaration
+    return_type: (generic_type
+      type: (type_identifier)
+      type_arguments: (type_arguments
+        (primitive_type)
+        (primitive_type)))
+    name: (identifier)
+    parameters: (parameter_list)
+    body: (block)))

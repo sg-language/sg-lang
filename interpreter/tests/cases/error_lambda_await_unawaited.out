@@ -1,0 +1,6 @@
+error: `f` is an `async Func`, which is awaited where it is called
+  it is lent to this function for the call, and a task of it would outlive what it reaches
+  --> error_lambda_await_unawaited.sg:3:12
+ 3 |     return f(x)
+   |            ^^^^
+  hint: `await f(x)`

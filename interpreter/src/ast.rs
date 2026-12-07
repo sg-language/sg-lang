@@ -959,8 +959,9 @@ pub enum Callee {
     /// `is_async`: the interface declares the method `async`, so the call is awaited where it
     /// is written (choice 2938).
     Interface { interface: String, slot: usize, this: This, is_async: bool, types: Vec<String> },
-    /// A call through a function value kept in a variable: `test(order)`.
-    Value,
+    /// A call through a function value kept in a variable: `test(order)`. `is_async`: through
+    /// a `read async Func`, awaited where it is called (choice 3039).
+    Value { is_async: bool },
     /// A call through a function value kept in a field: `this.test(order)`; the field's position.
     FieldValue(usize),
     /// A call through a `CFunc` kept in a variable: a call of C, with what the function takes.
@@ -1847,6 +1848,9 @@ pub struct TypeExpr {
     /// `vector` right before the name: `vector byte[16]`, the array as one vector of C
     /// (choices 2408, 2413).
     pub vector: bool,
+    /// `async` right before `Func`: `read async Func<int, bool>`, a function that may wait
+    /// (choice 3039).
+    pub is_async: bool,
     /// With its module when one is written: `billing.Line`.
     pub name: String,
     /// The types between `<` and `>`: `Result<int, ParseError>`. For a tuple (`is_tuple`), the
@@ -2093,7 +2097,7 @@ pub enum ExprKind {
     /// program is compiled. The checker fills in `ty` with the type it names. With a `path`,
     /// `Memory.offsetOf<T>(header.length)`: how many bytes from the start of a `T` that field
     /// lies (choices 2363 to 2370).
-    SizeOf { item: TypeExpr, align: bool, of: Ty, path: Box<[FieldStep]> },
+    SizeOf { item: Box<TypeExpr>, align: bool, of: Ty, path: Box<[FieldStep]> },
     /// `(raw byte)p`: a raw pointer read as a pointer to another type.
     RawCast { ty: TypeExpr, expr: Box<Expr> },
     /// The address of a variable of C, by its full name, as a `raw T`: the checker turns a use

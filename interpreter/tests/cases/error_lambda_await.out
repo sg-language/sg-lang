@@ -1,5 +1,5 @@
-error: a lambda does not wait: `await` is not written in one
-  the lambda runs inside the call it is given to, which calls it as a function that does not wait
+error: this lambda does not wait: `await` is not written in it
+  it is given to a `read Func`, which the call calls as a function that does not wait
   --> error_lambda_await.sg:11:9
  11 |         await Task.delay(1)
     |         ^^^^^^^^^^^^^^^^^^^
@@ -7,3 +7,4 @@ error: a lambda does not wait: `await` is not written in one
   --> error_lambda_await.sg:10:19
  10 |     each(read xs, x => {
     |                   ^^^^^^
+  hint: a lambda that waits is given to a `read async Func<...>` parameter of an async function, which awaits it

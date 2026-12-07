@@ -1,0 +1,6 @@
+error: `f` is a `read async Func<int, int>`, which is called or lent on to a call, and not used otherwise
+  a `read Func` parameter may be given a lambda, which lives only as long as the call it is given to: it is not kept, returned or given anywhere it could outlive the call, for a named function too, since the function cannot tell which it was given
+  --> error_lambda_await_kept.sg:3:13
+ 3 |     var g = f
+   |             ^
+  hint: await it, `await f(...)`, or give it on to a `read async Func` parameter of a function of the program: `await work(1, f)`

@@ -2007,13 +2007,16 @@ The parameters and their types come from the `Func`. The lambda reaches the vari
 arguments of the call: what it reads is lent as `read`, what it changes as `ref`, checked against the call's other
 arguments, and none is moved out. It is written only as an argument: not in a variable, a field or a list, not
 returned, not given to a `Func` the function may keep or to `Task.run`. `return` and `try` leave the lambda;
-`break` and `continue` work only in a loop of its own; it does not `await`. The function given one only calls it or
-gives it on, as it is, to another `read Func` parameter. A call through an interface or a `Func` is not given one.
+`break` and `continue` work only in a loop of its own; it does not `await`, unless it is given to a `read async Func`
+parameter of an async function, which awaits it where it calls it (`await attempt(i)`). The function given one only
+calls it or gives it on, as it is, to another `read Func` parameter. A call through an interface or a `Func` is not
+given one.
 
 Compiled, each call given a lambda runs a copy of the function it calls, made for it, that calls the lambda's body
 by its name; the body reaches what it reaches through addresses in a struct on the stack. So there is no heap, no
-call through a pointer, and the C compiler puts the body in place. The rules are in
-["Lambda"](rules/types.md#lambda) and ["Lent function"](rules/types.md#lent-function).
+call through a pointer, and the C compiler puts the body in place. A lambda that awaits is an async function of its
+own, its frame inside the frame of the copy that awaits it. The rules are in ["Lambda"](rules/types.md#lambda),
+["Lent function"](rules/types.md#lent-function) and ["Lent async function"](rules/types.md#lent-async-function).
 
 A list, an array and a window take one in their own methods, so the `count` above is a method of the list:
 

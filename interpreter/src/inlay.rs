@@ -65,7 +65,7 @@ fn writable(ty: &Ty, own: &HashSet<&str>) -> bool {
         Ty::Fmt | Ty::Void | Ty::Never | Ty::Null | Ty::Entry(..) | Ty::TextIter(_) | Ty::Reader(true) => false,
         Ty::Ptr(inner) | Ty::Shared(inner, _) | Ty::Weak(inner, _) | Ty::Nullable(inner) | Ty::List(inner) | Ty::Set(inner) | Ty::Array(inner, _) | Ty::Vector(inner, _) | Ty::Slice(inner) | Ty::Locked(inner) | Ty::Atomic(inner) | Ty::Task(inner) | Ty::Channel(inner) | Ty::Sender(inner) | Ty::Raw(inner) | Ty::Read(inner) | Ty::Ref(inner) => all(inner),
         Ty::Result(ok, error) | Ty::Map(ok, error) => all(ok) && all(error),
-        Ty::Func(params, ret) | Ty::CFunc(params, ret) => params.iter().all(all) && (**ret == Ty::Void || all(ret)),
+        Ty::Func(params, ret, _) | Ty::CFunc(params, ret) => params.iter().all(all) && (**ret == Ty::Void || all(ret)),
         _ => true,
     }
 }
@@ -138,7 +138,7 @@ mod tests {
         assert!(writable(&Ty::List(Box::new(Ty::Str)), &none));
         assert!(!writable(&Ty::Fmt, &none));
         assert!(!writable(&Ty::Nullable(Box::new(Ty::Null)), &none));
-        assert!(writable(&Ty::Func(vec![Ty::Bool], Box::new(Ty::Void)), &none));
+        assert!(writable(&Ty::Func(Box::new([Ty::Bool]), Box::new(Ty::Void), false), &none));
         assert!(!writable(&Ty::Reader(true), &none) && writable(&Ty::Reader(false), &none));
         // A type of the language whose name the program has given a type of its own.
         let own = HashSet::from(["Duration", "List"]);
