@@ -290,7 +290,7 @@ are for, the memory, as one budget.
     which it never makes longer, and lent from there, as RapidJSON, yyjson and Rust's simd-json read in place.
     A field that owns its text (`string`) is copied, as anywhere. The bytes are not JSON after it, and stay
     borrowed while the value lives, which ownership checks. A request's body lies in the buffer of its
-    connection, which lends it to this reading: set out in `http-framework.md`.
+    connection, which lends it to this reading: set out in [`http-framework.md`](http-framework.md#the-context-of-a-request).
 
 ## Limits
 
@@ -356,7 +356,7 @@ the type, one pass, no text copied that need not be, and names found by the tabl
 
 - **Comments, a comma before a closing bracket, `NaN` written as a word, quotes of one mark** (JSON5): reading
   stays as RFC 8259 writes it, so that two readers never read one text two ways. A file of settings that wants
-  comments, as .NET's do, is proposed with the settings in `http-framework.md`, off for input from outside.
+  comments, as .NET's do, is proposed with the settings in [`http-framework.md`](http-framework.md#settings), off for input from outside.
 - **A name matched in any case, a number read from a string or written as one** (.NET's web defaults, Go's
   `,string`): one rule for names and one for numbers. A field that a reader in JavaScript must get exactly beyond
   2^53 is a `string` of the program, or a type with an `encode` of its own.
