@@ -88,11 +88,12 @@ The order follows what each part needs (3070; the translation of messages added,
 | 15 | [`http2.md`](http2.md), [`websockets.md`](websockets.md) | HTTP/2 behind the same context, windows that follow the reading, a bound on every attack of recent years; WebSocket from an endpoint through the same middleware, only the site's own pages, bounded messages, no token in the address |
 | 16 | [`compression.md`](compression.md) | Brotli and zstd in SG beside gzip and deflate, an async side for every codec, the coding chosen for HTTP, decompression bounded by what it gives and what it holds, zip written as a stream |
 | 17 | [`observability.md`](observability.md) | Lines whose values become fields, as text or JSON; metrics named as OpenTelemetry names them, counted without a lock; traces after W3C sent without making a request wait; nothing of a user's written unless the program says so |
-| 18 | `benchmarks.md` | The measurement at the end: the rivals, the cases, the rules |
+| 18 | [`benchmarks.md`](benchmarks.md) | The measurement at the end: the rivals and their fastest frameworks, TechEmpower's six cases and a service as people write one, a load at a fixed rate, past the breaking point, idle, long and under attack, every loss published |
 
 ## Measured at the end
 
 When the parts are built, each is measured against ASP.NET Core with Kestrel, Rust, Go and Zig, on Linux, with C
 beside them where it marks the ceiling (3071). Until then every change is measured before and after it, the two
-taken in turns, as every change of the language is. A case SG loses is published with the others and counted as
-a fault to mend ([how SG is measured](../../../benchmarks/README.md)).
+taken in turns, as every change of the language is. A case SG loses is published with the others and counted as a
+fault to mend ([how SG is measured](../../../benchmarks/README.md)); [`benchmarks.md`](benchmarks.md) says how the
+end is measured.

@@ -164,7 +164,7 @@ APIs pass, and a decimal number, which money needs.
   tokio-postgres, on the same server and machine.
 - **Twenty queries,** waited for one by one and sent without waiting; **a million rows** in by `COPY` and by a
   batch of inserts.
-- **At the end,** in [`benchmarks.md`](README.md#the-parts-in-order): the cases of TechEmpower with a database
+- **At the end,** in [`benchmarks.md`](benchmarks.md): the cases of TechEmpower with a database
   (one query, twenty, updates, fortunes), the server of part 5 and this driver against ASP.NET Core with Npgsql,
   Go with pgx, and Rust with tokio-postgres.
 

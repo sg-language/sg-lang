@@ -289,7 +289,7 @@ an endpoint says of itself for the links before it, and its links made from a ro
 - **An endpoint:** a request that reads a struct from its route and query, calls the function and writes JSON,
   against the same done by hand in an `IHttpApplication`: at most 3% of an answer.
 - **The start:** the time to make the tree of 1,000 routes, and its memory.
-- **At the end,** in [`benchmarks.md`](README.md#the-parts-in-order): a program of a hundred endpoints against
+- **At the end,** in [`benchmarks.md`](benchmarks.md): a program of a hundred endpoints against
   ASP.NET Core's minimal APIs, axum, Go's `ServeMux` and chi, with the allocations of a request counted.
 
 ## The slices

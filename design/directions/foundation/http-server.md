@@ -384,7 +384,7 @@ generics as the language has them (an async method through a table, 2936 to 2942
   clients (it falls), 1,000 connections that each sent a body of 1 MB and then wait (they hold what idle ones
   hold), connections past the limit (refused at once, counted), and the ceiling of [proposal 11](#limits) filled.
 - **The tail** on a machine of its own.
-- **At the end,** in [`benchmarks.md`](README.md#the-parts-in-order): against Kestrel bare (an `IHttpApplication`)
+- **At the end,** in [`benchmarks.md`](benchmarks.md): against Kestrel bare (an `IHttpApplication`)
   and under ASP.NET Core's minimal API, hyper and axum, Go's `net/http`, Zig's `std.http.Server` and nginx
   answering from its configuration, with C as the ceiling, on Linux.
 

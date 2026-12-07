@@ -389,7 +389,7 @@ the language has (methods with type parameters, `ref IReader`, async).
   time and the allocations of one call; a million records read and written one at a time from a stream, the
   memory held.
 - **The size of a program and the time to compile it,** fifty types written and read.
-- **At the end,** in [`benchmarks.md`](README.md#the-parts-in-order): against serde_json with its derive,
+- **At the end,** in [`benchmarks.md`](benchmarks.md): against serde_json with its derive,
   System.Text.Json with its source generator, Go's `encoding/json` in both versions and Zig's `std.json`, with
   simdjson and yyjson as the ceiling, on Linux.
 

@@ -241,7 +241,7 @@ with a measurement of a chain through tables against one made by generics.
   each value; nothing for a call after the first calls of a task.
 - **A program that takes no async function as a value** is compiled to the same C as before, compared on the
   tests of tasks and async.
-- **At the end** ([`benchmarks.md`](README.md#the-parts-in-order)): a router of a hundred endpoints against
+- **At the end** ([`benchmarks.md`](benchmarks.md)): a router of a hundred endpoints against
   ASP.NET Core's minimal APIs, axum and Go's `ServeMux`, with the allocations of a request counted.
 
 ## The slices

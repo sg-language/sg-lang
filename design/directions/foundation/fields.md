@@ -338,10 +338,10 @@ Not taken, each with its reason:
   text either.
 - **The size of the program and the time to compile it,** a copy for each type and each format a program uses:
   measured on a program of fifty types written to two formats.
-- **At the end** ([`json.md`](json.md) and `benchmarks.md`): serde_json with its derive, System.Text.Json with its source
-  generator, Go's `encoding/json` in both versions and Zig's `std.json`, reading the files of json-benchmark
-  (canada, citm_catalog, twitter) into types and writing them back, and the small objects of an API, with C
-  where it marks the ceiling.
+- **At the end** ([`json.md`](json.md) and [`benchmarks.md`](benchmarks.md)): serde_json with its derive,
+  System.Text.Json with its source generator, Go's `encoding/json` in both versions and Zig's `std.json`, reading
+  the files of json-benchmark (canada, citm_catalog, twitter) into types and writing them back, and the small
+  objects of an API, with C where it marks the ceiling.
 
 ## The slices
 

@@ -241,7 +241,7 @@ as Dapper reads them; and a command that cannot be written with a value inside i
 - **A row read into a struct** against the same row read by hand, column by column: the same, a difference is a
   fault of `fields.md`.
 - **A command run again:** prepared once, measured against the same text parsed each time.
-- **At the end,** with the driver of [part 13](postgres.md), in [`benchmarks.md`](README.md#the-parts-in-order):
+- **At the end,** with the driver of [part 13](postgres.md), in [`benchmarks.md`](benchmarks.md):
   the cases of TechEmpower (a query, twenty queries, updates, fortunes) against ASP.NET Core with Npgsql, Go with
   pgx, and Rust with sqlx and tokio-postgres.
 

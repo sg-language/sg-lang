@@ -643,7 +643,7 @@ body), JSON, the server, and the lent async function that `start` is given as.
   11](http-server.md#limits).
 - **The start:** the time from the start of the process to its first answer.
 - **Each slice before and after,** taken in turns, on the stand of `trials/server`.
-- **At the end,** in [`benchmarks.md`](README.md#the-parts-in-order): one program of a few endpoints, with a log
+- **At the end,** in [`benchmarks.md`](benchmarks.md): one program of a few endpoints, with a log
   of requests, authentication and CORS, JSON in and out, against ASP.NET Core's minimal API, axum, Go's
   `net/http` with chi and http.zig, on Linux; the time to start against ASP.NET Core with and without native AOT.
 
