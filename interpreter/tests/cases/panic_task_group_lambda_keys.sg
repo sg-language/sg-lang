@@ -1,0 +1,49 @@
+// A lambda given to `map` or `sortByKey` that panics in a task of a `TaskGroup` (choices 3037,
+// 3038): the task unwinds; the list `map` made so far is dropped, and the keys `sortByKey` made
+// for the comparison it was in; the list sorted keeps every item it held once. The leak check of
+// the compiled program holds it.
+
+async void mapping(int stop) {
+    var words = List<string> { "one", "two", "three", "four", "five", "six" }
+    await Task.delay(1)
+    var asked = 0
+    var loud = words.map(word => {
+        asked += 1
+        if asked == stop {
+            panic($"map stops at {word}")
+        }
+        return word.toUpper()
+    })
+    print(loud)
+}
+
+async void sorting(int stop) {
+    var words = List<string> { "pear", "Fig", "apple", "Kiwi", "date", "Lime" }
+    await Task.delay(1)
+    var asked = 0
+    words.sortByKey(word => {
+        asked += 1
+        if asked == stop {
+            panic("sortByKey stops")
+        }
+        return word.toLower()
+    })
+    print(words)
+}
+
+async void main() {
+    var group = TaskGroup()
+    group.add(mapping(4))
+    await group.whenAll()
+    var second = TaskGroup()
+    second.add(sorting(7))
+    await second.whenAll()
+    // One at a time, so that what they print comes in one order.
+    var third = TaskGroup()
+    third.add(mapping(100))
+    await third.whenAll()
+    var fourth = TaskGroup()
+    fourth.add(sorting(1000))
+    await fourth.whenAll()
+    print("after the groups")
+}

@@ -251,7 +251,9 @@ in such an order.
 A [lambda](04-functions.md#lambdas) asks the items too. `xs.any(x => x > limit)` says whether one says yes,
 `all` whether every one does, `count` how many, `find` gives the first (or `null`) and `findIndex` its place;
 `filter` gives a new list of copies of those that say yes, and `removeAll` takes them out of the list itself.
-Compiled, each is the loop you would write: the lambda's body is put in its place.
+`map` gives a new list of what the lambda makes of each item, `people.map(p => p.age)` a `List<int>`, and
+`sortByKey` sorts by a key the lambda gives, `people.sortByKey(p => p.age)`, keeping the order of items with
+equal keys. Compiled, each is the loop you would write: the lambda's body is put in its place.
 
 ## `HashMap<K, V>`
 

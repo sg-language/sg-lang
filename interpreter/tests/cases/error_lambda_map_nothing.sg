@@ -1,0 +1,11 @@
+// `map` makes a list of what the function returns (choice 3037): one that returns nothing is
+// a loop.
+struct Person {
+    string name
+    int age
+}
+
+void main() {
+    var people = List<Person> { Person { name = "Ada", age = 36 } }
+    var shown = people.map(p => print(p.age))
+}

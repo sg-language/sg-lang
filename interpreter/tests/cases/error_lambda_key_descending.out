@@ -1,0 +1,5 @@
+error: `List<Person>` has no method `OrderByDescending`
+  --> error_lambda_key_descending.sg:10:12
+ 10 |     people.OrderByDescending(p => p.age)
+    |            ^^^^^^^^^^^^^^^^^
+  hint: `sortByKey(x => ...)` puts the smallest key first; for the largest first, compare two items the other way round: `sortBy((a, b) => b.key.compare(a.key))`

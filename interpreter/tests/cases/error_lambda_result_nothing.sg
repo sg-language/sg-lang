@@ -1,0 +1,14 @@
+// A lambda that returns nothing gives no type to a call that finds one from what it returns
+// (choice 3036).
+List<U> mapAll<T, U>(read List<T> xs, read Func<read T, U> f) {
+    var out = List<U>()
+    for x in xs {
+        out.add(f(x))
+    }
+    return out
+}
+
+void main() {
+    var xs = List<int> { 1, 2 }
+    var found = mapAll(read xs, x => print(x))
+}

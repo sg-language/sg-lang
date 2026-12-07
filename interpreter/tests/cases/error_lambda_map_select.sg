@@ -1,0 +1,5 @@
+// The name C# gives `map` (choice 3037).
+void main() {
+    var xs = List<int> { 1, 2 }
+    var doubled = xs.Select(x => x * 2)
+}

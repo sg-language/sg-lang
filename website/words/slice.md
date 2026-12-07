@@ -42,8 +42,8 @@ An index into a slice is checked against the slice's own length, and the ends of
 what it is taken from, in every build: a wrong one stops the program with a panic, never reads memory outside.
 `get(i)` gives `null` instead. A slice has the methods of a list that only look (`length`, `get`, `indexOf`,
 `contains`, `binarySearch`, `binarySearchBy` and the bounds, and `any`, `all`, `count`, `find`, `findIndex` and
-`filter`, given a [lambda](lambda.md)), each counting from the start of the slice; through a `ref T[]` it also has
-`sort`, `sortBy`, `reverse` and `copyFrom`.
+`filter` and `map`, given a [lambda](lambda.md)), each counting from the start of the slice; through a `ref T[]` it
+also has `sort`, `sortBy`, `sortByKey`, `reverse` and `copyFrom`.
 
 ## Examples
 

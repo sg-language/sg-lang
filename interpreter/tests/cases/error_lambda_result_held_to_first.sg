@@ -1,0 +1,19 @@
+// The first value a lambda returns says its type (choice 3036); the values after it are held
+// to it.
+List<U> mapAll<T, U>(read List<T> xs, read Func<read T, U> f) {
+    var out = List<U>()
+    for x in xs {
+        out.add(f(x))
+    }
+    return out
+}
+
+void main() {
+    var xs = List<int> { 1, 2 }
+    var found = mapAll(read xs, x => {
+        if x > 1 {
+            return x
+        }
+        return "small"
+    })
+}

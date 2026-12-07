@@ -1,0 +1,11 @@
+// A search given a lambda finds the type of the key from the key (choice 3035): `null` has
+// none.
+struct Person {
+    string name
+    int age
+}
+
+void main() {
+    var people = List<Person> { Person { name = "Ada", age = 36 } }
+    var at = people.binarySearchBy(null, (p, age) => 0)
+}

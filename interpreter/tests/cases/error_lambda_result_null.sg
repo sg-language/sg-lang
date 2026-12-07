@@ -1,0 +1,14 @@
+// The type of what a lambda returns is found from its first value (choice 3036): `null` says
+// no type.
+List<U> mapAll<T, U>(read List<T> xs, read Func<read T, U> f) {
+    var out = List<U>()
+    for x in xs {
+        out.add(f(x))
+    }
+    return out
+}
+
+void main() {
+    var xs = List<int> { 1, 2 }
+    var found = mapAll(read xs, x => null)
+}

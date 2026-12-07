@@ -1,0 +1,4 @@
+error: expected `int`, found `string`
+  --> error_lambda_result_held_to_first.sg:17:16
+ 17 |         return "small"
+    |                ^^^^^^^

@@ -1,0 +1,5 @@
+error: the type of what this lambda returns is found from this value, and `$"..."` does not become a `string` on its own
+  --> error_lambda_result_format.sg:13:38
+ 13 |     var found = mapAll(read xs, x => $"<{x}>")
+    |                                      ^^^^^^^^
+  hint: add `.toString()` at the end; that is where the allocation shows

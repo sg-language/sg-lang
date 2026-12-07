@@ -24,6 +24,8 @@ library: ../docs/library/collections.md#listt
 | `xs.any(x => ...)`, `xs.all(...)`, `xs.count(...)` | asks the items: whether one says yes, whether all do, how many |
 | `xs.find(x => ...)`, `xs.findIndex(...)` | the first item that says yes, or where it is; `null` when none does |
 | `xs.filter(x => ...)`, `xs.removeAll(x => ...)` | a new list of copies of the items that say yes; those items taken out, where they are |
+| `xs.map(x => ...)` | a new list of what the lambda makes of each item |
+| `xs.sortByKey(x => ...)` | puts the items in the order of a key the lambda gives for each |
 
 ## What it means
 
@@ -159,6 +161,8 @@ void main() {
     print(xs.find(x => x > limit) ?? -1)
     print(xs.findIndex(x => x > 10) ?? -1)
     var big = xs.filter(x => x > limit)
+    print(big.map(x => x * 10))
+    big.sortByKey(x => x % 5)
     xs.removeAll(x => x > limit)
     print($"{big} {xs}")
 }
@@ -170,12 +174,14 @@ false
 3
 8
 2
-[8, 12, 5] [3]
+[80, 120, 50]
+[5, 12, 8] [3]
 ```
 
-Each lambda reads `limit`, and runs while the call does. `filter` makes a new list of copies; `removeAll` takes
-the items out of `xs` itself and keeps its memory. Compiled, each call is the loop written by hand: the
-lambda's body is put in its place.
+Each lambda reads `limit`, and runs while the call does. `filter` makes a new list of copies; `map` a new list
+of what the lambda returns, here a `List<int>`; `sortByKey` sorts by the key the lambda gives, and keeps the
+order of items with equal keys; `removeAll` takes the items out of `xs` itself and keeps its memory. Compiled,
+each call is the loop written by hand: the lambda's body is put in its place.
 
 ### A list of borrows
 

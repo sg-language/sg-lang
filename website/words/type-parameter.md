@@ -41,10 +41,12 @@ interface is named: `TItem`, not `IItem`.
 
 Each call says what the type parameters are. The types are found from the arguments, in the order these are
 written: the first argument that names a type parameter says what it is, and the arguments after it are held
-to that. A number written in the program is an `int` there, and one with a fraction a `double`; nothing but
-the arguments is looked at, not the type the value of the call goes to. Where the arguments do not say a type
-parameter, or another type is meant, the types are written between `<` and `>` after the name, all of them:
-`larger<long>(1, 2)`.
+to that. A number written in the program is an `int` there, and one with a fraction a `double`. A
+[lambda](lambda.md) given to a `read Func<T, U>` parameter says `U` by what it returns, once the arguments
+before it have said `T`: its body is read for the first value it returns, and the values after it are held to
+that, so `mapAll(read xs, x => x * 2)` gives a `List<int>`. Nothing but the arguments is looked at, not the type
+the value of the call goes to. Where the arguments do not say a type parameter, or another type is meant, the
+types are written between `<` and `>` after the name, all of them: `larger<long>(1, 2)`.
 
 The compiler makes a copy of the function for each list of types it is called with in the whole program, and
 compiles each copy as a function written by hand for those types: nothing of a type parameter is left when
@@ -503,7 +505,7 @@ void main() {
 
 ```text
 error: what `T` is in this call of `none` cannot be told from its arguments
-  the types of a call are found from the types of its arguments alone, not from where its value goes
+  the types of a call are found from the types of its arguments, and of what the lambdas given to it return; not from where its value goes
   --> example.sg:6:25
  6 |     List<int> numbers = none()
    |                         ^^^^

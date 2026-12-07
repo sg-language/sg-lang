@@ -1,0 +1,5 @@
+error: `try` returns from this lambda what its type says, and the type is found from the first value it returns
+  --> error_lambda_result_try.sg:18:17
+ 18 |         var v = try parsed(x)
+    |                 ^^^^^^^^^^^^^
+  hint: write the types of the call after its name: then the lambda's type is known before its body is read

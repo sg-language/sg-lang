@@ -1,0 +1,5 @@
+error: `sortByKey` changes the list, but it is reached through a `read` borrow
+  --> error_lambda_key_read.sg:9:5
+ 9 |     people.sortByKey(p => p.age)
+   |     ^^^^^^
+  hint: take the value as `ref` instead of `read`

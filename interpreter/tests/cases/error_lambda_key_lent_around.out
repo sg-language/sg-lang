@@ -1,0 +1,6 @@
+error: this lambda gives a borrow of `first`, and a lambda gives a borrow only of a part of what it is lent
+  what a lambda gives lent is followed only from the item it is lent: a borrow of a value around it is not in the language yet
+  --> error_lambda_key_lent_around.sg:11:27
+ 11 |     people.sortByKey(p => read first.name)
+    |                           ^^^^^^^^^^^^^^^
+  hint: give a copy: `first.name.clone()`

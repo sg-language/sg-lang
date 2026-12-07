@@ -1,0 +1,6 @@
+error: `sortByKey` compares the keys, and `bool` is not `IComparable`
+  `IComparable`: numbers, `char`, `string` and the types written with `: IComparable`
+  --> error_lambda_key_order.sg:9:22
+ 9 |     people.sortByKey(p => p.age > 30)
+   |                      ^^^^^^^^^^^^^^^
+  hint: to put the items in an order of their own, compare two of them: `sortBy((a, b) => ...)`

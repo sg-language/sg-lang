@@ -1,0 +1,5 @@
+error: `null` does not say the type of what this lambda returns, and the call finds a type from it
+  --> error_lambda_result_null.sg:13:38
+ 13 |     var found = mapAll(read xs, x => null)
+    |                                      ^^^^
+  hint: write the types of the call after its name, or return a value of the type first

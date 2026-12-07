@@ -1,0 +1,134 @@
+// The type a lambda returns, found from its body (choice 3036): a generic function, a generic
+// static method, `map` (choice 3037) and `sortByKey` (choice 3038), and the searches given a
+// lambda (choice 3035). Each takes a lambda, a function of the program, or a `read Func` given
+// on, on a list, an array or a window.
+
+struct Person {
+    string name
+    int age
+}
+
+struct Pair<A, B> {
+    A first
+    B second
+
+    Pair<A, B> of<S>(A first, read S source, read Func<read S, B> f) {
+        return Pair<A, B> { first = first, second = f(source) }
+    }
+}
+
+List<U> mapAll<T, U>(read List<T> xs, read Func<read T, U> f) {
+    var out = List<U>()
+    for x in xs {
+        out.add(f(x))
+    }
+    return out
+}
+
+U fold<T, U>(read List<T> xs, U start, read Func<U, read T, U> f) {
+    var acc = start
+    for x in xs {
+        acc = f(acc, x)
+    }
+    return acc
+}
+
+// The result of the first lambda is the parameter of the second.
+V pipe<T, U, V>(T x, read Func<T, U> f, read Func<U, V> g) {
+    return g(f(x))
+}
+
+int ageOf(read Person p) {
+    return p.age
+}
+
+string nameOf(read Person p) {
+    return p.name.clone()
+}
+
+int byAge(read Person p, int age) {
+    return p.age.compare(age)
+}
+
+// A `read Func` given on as it is.
+List<int> keys(read List<Person> people, read Func<read Person, int> key) {
+    return people.map(key)
+}
+
+void sortWith(ref List<Person> people, read Func<read Person, int> key) {
+    people.sortByKey(key)
+}
+
+void show(read List<Person> people) {
+    var line = ""
+    for p in people {
+        line.write($"{p.name}:{p.age} ")
+    }
+    print(line.trimEnd())
+}
+
+void main() {
+    var people = List<Person> {
+        Person { name = "Cem", age = 36 },
+        Person { name = "Ada", age = 20 },
+        Person { name = "Bob", age = 36 },
+        Person { name = "Dan", age = 5 },
+    }
+
+    // Generic functions.
+    var names = mapAll(read people, p => p.name.clone())
+    print(names)
+    var doubled = mapAll(read people, p => {
+        if p.age > 30 {
+            return p.age * 2
+        }
+        return p.age
+    })
+    print(doubled)
+    var limit = 25
+    print(mapAll(read people, p => p.age > limit))
+    print(fold(read people, 0, (total, p) => total + p.age))
+    print(mapAll(read people, p => mapAll(read people, q => q.age + p.age).length()))
+    print(pipe(3, x => x * 2, y => $"got {y}".toString()))
+    var pair = Pair.of(1, read people, list => list[0].name.clone())
+    print(pair.second)
+    var other = Pair<int, nint>.of(2, read names, list => list.length())
+    print(other.second)
+
+    // `map`: a new list of what the function makes of each item.
+    print(people.map(p => p.name.length()))
+    print(people.map(nameOf))
+    print(keys(read people, p => p.age * 10))
+    var numbers = int[5] { 4, 1, 3, 5, 2 }
+    print(numbers.map(x => x * x))
+    print(numbers[1..4].map(x => $"<{x}>".toString()))
+    var none = List<string>()
+    print(none.map(s => s.length()).length())
+
+    // `sortByKey`: in the order of a key, equal keys in the order they had.
+    people.sortByKey(p => read p.name)
+    show(read people)
+    people.sortByKey(p => p.age)
+    show(read people)
+    people.sortByKey(ageOf)
+    show(read people)
+    people.sortByKey(p => p.name.toUpper())
+    show(read people)
+    sortWith(ref people, p => -p.age)
+    show(read people)
+    numbers.sortByKey(x => -x)
+    print(numbers)
+    numbers[1..4].sortByKey(x => x)
+    print(numbers)
+
+    // The searches given a lambda.
+    people.sortByKey(p => p.age)
+    print(people.binarySearchBy(20, (p, age) => p.age.compare(age)) ?? -1)
+    print(people.binarySearchBy(21, (p, age) => p.age.compare(age)) ?? -1)
+    print(people.lowerBoundBy(36, (p, age) => p.age.compare(age)))
+    print(people.upperBoundBy(36, (p, age) => p.age.compare(age)))
+    print(people.binarySearchBy(36, byAge) ?? -1)
+    people.sortByKey(p => read p.name)
+    var who = "Bob"
+    print(people.binarySearchBy(read who, (p, name) => p.name.compare(name)) ?? -1)
+}

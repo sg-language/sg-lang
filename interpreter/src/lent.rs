@@ -35,14 +35,21 @@ fn lent(ty: &Ty) -> bool {
     matches!(ty, Ty::Read(inner) if matches!(**inner, Ty::Func(..)))
 }
 
-/// The methods of the items of a list, an array or a window given a function (choice 3023).
-pub const ITEM_FUNC_METHODS: &[&str] = &["any", "all", "count", "find", "findIndex", "filter", "removeAll", "sortBy"];
+/// The methods of the items of a list, an array or a window given a function (choices 3023,
+/// 3035, 3037, 3038).
+pub const ITEM_FUNC_METHODS: &[&str] = &["any", "all", "count", "find", "findIndex", "filter", "removeAll", "sortBy", "map", "sortByKey", "binarySearchBy", "lowerBoundBy", "upperBoundBy"];
+
+/// The searches by a function, given the key before it.
+pub const SEARCHES_BY: &[&str] = &["binarySearchBy", "lowerBoundBy", "upperBoundBy"];
 
 /// The function a method of the items is given (choice 3023), when `expr` is a call of one: a
 /// lambda, a function of the program named there, or a function value given on.
 pub fn item_func(expr: &Expr) -> Option<&Expr> {
     match &expr.kind {
-        ExprKind::Method { recv, name, args, callee: Callee::Plain, .. } if ITEM_FUNC_METHODS.contains(&name.as_str()) && args.len() == 1 && items_of(&recv.ty) => Some(&args[0]),
+        ExprKind::Method { recv, name, args, callee: Callee::Plain, .. } if ITEM_FUNC_METHODS.contains(&name.as_str()) && items_of(&recv.ty) => {
+            let count = if SEARCHES_BY.contains(&name.as_str()) { 2 } else { 1 };
+            args.get(count - 1).filter(|_| args.len() == count)
+        }
         _ => None,
     }
 }

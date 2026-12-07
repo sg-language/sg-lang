@@ -1,0 +1,5 @@
+error: `List<int>` has no method `Select`
+  --> error_lambda_map_select.sg:4:22
+ 4 |     var doubled = xs.Select(x => x * 2)
+   |                      ^^^^^^
+  hint: `map`

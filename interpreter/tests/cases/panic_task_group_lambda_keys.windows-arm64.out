@@ -1,0 +1,8 @@
+panic: map stops at four
+  --> panic_task_group_lambda_keys.sg:13:13
+ 13 |             panic($"map stops at {word}")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `mapping` started here:
+  --> panic_task_group_lambda_keys.sg:36:15
+ 36 |     group.add(mapping(4))
+    |               ^^^^^^^^^^

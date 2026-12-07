@@ -1,0 +1,15 @@
+// `sortByKey` changes the order of the items (choice 3038): a list that is only read is not
+// sorted.
+struct Person {
+    string name
+    int age
+}
+
+void sortedByAge(read List<Person> people) {
+    people.sortByKey(p => p.age)
+}
+
+void main() {
+    var people = List<Person> { Person { name = "Ada", age = 36 } }
+    sortedByAge(read people)
+}
