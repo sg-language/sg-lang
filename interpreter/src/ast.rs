@@ -2270,6 +2270,10 @@ pub struct Lambda {
     /// The variables around it that its body names, `this` too, set by the checker: what it
     /// reaches while it runs, by their names.
     pub reaches: Vec<String>,
+    /// Those of `reaches` that hold a number, a `bool` or a `char` and that nothing changes
+    /// while the call runs, set by the checker: not the lambda, not another lambda of the call,
+    /// not the call or its other arguments. The compiled body may read a copy of each.
+    pub copied: Vec<String>,
 }
 
 /// One arm of a `select`. The body is as a `match` arm's.

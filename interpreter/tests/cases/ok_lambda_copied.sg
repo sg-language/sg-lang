@@ -1,0 +1,220 @@
+// A lambda that reads a number, a `bool` or a `char` around it, which nothing changes while the
+// call runs, holds a copy of its value in compiled code; one that may change is reached through
+// its address. Each case is one where something changes it while the call runs, or lends it,
+// and the lambda must see what the variable holds: an argument of the call, the value a method
+// is called on, another lambda of the call, the lambda itself, a lambda inside it, the body of
+// a loop over an iterator function given the lambda, and an argument that waits. And the
+// values it copies: each kind of number, a `bool`, a `char`, a distinct type, a parameter, one
+// read in many ways, a `ref` and a `read` parameter, in a generic function and in a lambda
+// that waits.
+
+distinct Meters = double
+
+int sumOf(int n, read Func<int, int> step) {
+    int sum = 0
+    for i in 0..n {
+        sum += step(i)
+    }
+    return sum
+}
+
+void each(int n, read Func<int, void> step) {
+    for i in 0..n {
+        step(i)
+    }
+}
+
+int bump(ref int n) {
+    n += 10
+    return 3
+}
+
+void twice(read Func<int, void> first, read Func<int, int> second) {
+    for i in 0..2 {
+        first(i)
+        print($"second {second(i)}")
+    }
+}
+
+List<int> listAndBump(ref int n) {
+    n += 100
+    return List<int> { 1, 50, 150, 250 }
+}
+
+int takesRead(read int x) {
+    return x * 2
+}
+
+int pick(int n, int k, read Func<int, int> step) {
+    return step(k) + n
+}
+
+yield int mapped(int n, read Func<int, int> step) {
+    for i in 0..n {
+        yield step(i)
+    }
+}
+
+int ofParam(int n, int add) {
+    return sumOf(n, i => i + add + n)
+}
+
+int ofRef(ref int acc, int n) {
+    acc += 1
+    return sumOf(n, i => i + acc)
+}
+
+int ofRead(read int seed, int n) {
+    return sumOf(n, i => i + seed)
+}
+
+int masked(int n, int mask) {
+    return sumOf(n, i => (i & mask) + (mask & i) + (i | mask))
+}
+
+int lent(int n) {
+    int k = 5
+    return sumOf(n, i => {
+        var seen = read k
+        return seen + i
+    })
+}
+
+T pickFirst<T>(read List<T> xs, read Func<read T, bool> keep) where T : ICopyable {
+    for x in xs {
+        if keep(x) {
+            return x
+        }
+    }
+    return xs[0]
+}
+
+async long awaitSum(int n, read async Func<int, int> step) {
+    long sum = 0
+    for i in 0..n {
+        sum += await step(i)
+    }
+    return sum
+}
+
+async int work(int x) {
+    await Task.delay(1)
+    return x + 1
+}
+
+async int bumpLater(ref int n) {
+    await Task.delay(1)
+    n += 1000
+    return 2
+}
+
+void notAsync() {
+    print(ofParam(3, 10))
+    int acc = 1
+    print(ofRef(ref acc, 3))
+    print(acc)
+    print(ofRead(read acc, 2))
+    print(masked(5, 6))
+    print(lent(3))
+
+    // The body of the loop changes what the lambda given to the iterator function reads.
+    int n = 4
+    for v in mapped(3, i => i * n) {
+        n += 1
+        print($"v {v} n {n}")
+    }
+    // And one that only reads it.
+    int m = 4
+    for v in mapped(3, i => i * m) {
+        print($"v {v} m {m}")
+    }
+
+    // A generic function given a lambda that reads a number around it.
+    var xs = List<int> { 3, 8, 12 }
+    int over = 7
+    print(pickFirst(read xs, x => x > over))
+}
+
+async void main() {
+    // Each kind of value, read only.
+    sbyte small = -3
+    byte octet = 200
+    uint wide = 4000000000
+    long big = 9000000000
+    float half = 0.5
+    double third = 1.0 / 3.0
+    bool flag = true
+    char letter = 'q'
+    Meters far = (Meters)2.5
+    print(sumOf(3, i => i + small + (int)octet + (int)(wide / 1000000000) + (int)(big / 1000000000)))
+    print(sumOf(2, i => (int)(half * 4.0) + (int)(third * 3.0) + (flag ? 1 : 0) + (letter == 'q' ? 7 : 0) + i))
+    print(sumOf(2, i => (int)((double)far * 2.0) + i))
+
+    // Read in many ways: formatted, compared, an index, a key, lent as `read`, a method.
+    int k = 2
+    var words = List<string> { "zero", "one", "two", "three" }
+    var names = HashMap<int, string>()
+    names.add(2, "two")
+    each(2, i => print($"k={k} {words[k]} {names[k]} {takesRead(read k)} {k.compare(i)} {k.max(i)} {k.toString()} {words[0..k].length()}"))
+    each(1, i => {
+        match k {
+            2 => print("match two")
+            _ => print("match other")
+        }
+    })
+
+    // An argument of the same call changes it first.
+    int n = 1
+    print(sumOf(bump(ref n), i => i + n))
+    print(n)
+
+    // The value the method is called on changes it first.
+    int limit = 10
+    print(listAndBump(ref limit).count(x => x > limit))
+    print(limit)
+
+    // Another lambda of the call changes it between runs.
+    int common = 0
+    twice(i => common += 5, i => i + common)
+    print(common)
+
+    // The lambda changes it itself.
+    int total = 0
+    each(4, i => total += i)
+    print(total)
+    int seen = 0
+    print(sumOf(4, i => {
+        seen += 1
+        return seen * 10
+    }))
+
+    // A lambda in a lambda: both only read it; the inner one changes it; the outer one does.
+    int base = 100
+    print(sumOf(2, i => sumOf(2, j => base + i + j)))
+    int inner = 0
+    print(sumOf(2, i => {
+        each(2, j => inner += j + 1)
+        return inner
+    }))
+    print(inner)
+    int outer = 0
+    print(sumOf(3, i => {
+        outer += 1
+        return pick(outer, i, j => j + outer)
+    }))
+
+    // A lambda given in a loop: a new copy each round.
+    for round in 0..3 {
+        print(sumOf(2, i => i * round))
+    }
+
+    // A lambda that waits, one that does not, and an argument that waits and changes it.
+    int step = 7
+    print(await awaitSum(3, i => await work(i + step)))
+    print(await awaitSum(3, i => i * step))
+    int later = 1
+    print(await awaitSum(await bumpLater(ref later), i => i + later))
+    print(later)
+
+    notAsync()
+}
