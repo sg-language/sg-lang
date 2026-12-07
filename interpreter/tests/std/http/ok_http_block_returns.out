@@ -1,0 +1,71 @@
+A body of 200 KB, then a request that came with it:
+  a read given 4096 bytes of room
+  a read given 195962 bytes of room
+  a read given 130426 bytes of room
+  a read given 64890 bytes of room
+POST /upload: a body of 200000 bytes
+  a read given 4096 bytes of room
+GET /next: a body of 0 bytes
+  2 writes, 0 of pieces, 225 bytes
+    200 OK
+      content-length: 2
+      body: ok
+    200 OK
+      content-length: 2
+      body: ok
+A body of 100 KB in chunks, then a request with a head of 6 KB that came with it:
+  a read given 4096 bytes of room
+  a read given 7 bytes of room
+  a read given 4096 bytes of room
+  a read given 8192 bytes of room
+  a read given 16384 bytes of room
+  a read given 32768 bytes of room
+  a read given 65536 bytes of room
+POST /chunked: a body of 100000 bytes
+GET /head: a body of 0 bytes
+GET /after: a body of 0 bytes
+  a read given 4096 bytes of room
+  1 writes, 0 of pieces, 309 bytes
+    200 OK
+      content-length: 2
+      body: ok
+    200 OK
+      content-length: 2
+      body: ok
+    200 OK
+      content-length: 2
+      body: ok
+Answers of 20 KB, whole and in chunks, and to HEAD:
+  a read given 4096 bytes of room
+GET /large: a body of 0 bytes
+HEAD /large: a body of 0 bytes
+GET /chunks: a body of 0 bytes
+HEAD /chunks: a body of 0 bytes
+  2 writes, 2 of pieces, 40469 bytes
+    200 OK
+      content-length: 20000
+      body: y*20000
+    200 OK
+      content-length: 20000
+    200 OK
+      transfer-encoding: chunked
+      body: 4e20 | z*20000 | 2 | zz | 0 |  | 
+    200 OK
+      transfer-encoding: chunked
+The same, from the calls that wait:
+  a read given 4096 bytes of room
+GET /large, waiting
+HEAD /large, waiting
+GET /chunks, waiting
+HEAD /chunks, waiting
+  2 writes, 2 of pieces, 40469 bytes
+    200 OK
+      content-length: 20000
+      body: y*20000
+    200 OK
+      content-length: 20000
+    200 OK
+      transfer-encoding: chunked
+      body: 4e20 | z*20000 | 2 | zz | 0 |  | 
+    200 OK
+      transfer-encoding: chunked

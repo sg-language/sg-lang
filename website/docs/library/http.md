@@ -12,7 +12,9 @@ connection is an ordinary loop in an ordinary task,
 and its errors, its time limits and its cancellation are those of every other task.
 
 A request is read where it lies. The method, the target and each header are places in the connection's block,
-found once and never copied, so a request costs nothing to read beyond the bytes that came. `conn.request()`
+found once and never copied, so a request costs nothing to read beyond the bytes that came. The block starts at
+4 KB and grows only as far as a head, or a body read whole, needs; once the request is answered it goes back to
+4 KB, so a connection that stays open keeps nothing of a large request. `conn.request()`
 lends that view, an `HttpRequest`, until the connection reads again; the compiler holds a program to it.
 
 The module does the parts of HTTP/1.1 that a server gets wrong when each writes them again: it keeps
@@ -129,8 +131,9 @@ panic, a mistake of the program, which said how much it would send. An end befor
 the connection once what was sent is out, so that the client sees the answer cut and does not take the next
 bytes for a new answer, as nginx does when a file shrinks while it is sent; `endAsync` then gives
 `InvalidInput`. For HEAD the parts are counted and not sent, and an end before the length is no error.
-A part of 16 KB or more of an answer not in chunks goes out as it lies, after what waits before it, in one send
-of pieces (`writev`), without being copied into the connection's block.
+A body of 16 KB or more given to `respondAsync`, and a part of 16 KB or more given to `writeAsync`, go out as
+they lie, after what waits before them (in chunks, the size of the chunk), in one send of pieces (`writev`),
+without being copied into the connection's block; the waiting versions do the same.
 
 A request that is not answered before the next is received is a panic, as is an answer to no request, a
 second answer, or a body asked for after the answer: each is a mistake in the program, and the client would

@@ -467,6 +467,26 @@ answer, so the connection is generic in the type of its stream and calls it with
 server against the one before it, 8 rounds the same way: 1,280,942 and 1,275,231 answers a second with 50
 connections, 1,212,813 and 1,221,442 with 1,000, the median of each round's ratio 1.000 and 1.006.
 
+### What a connection keeps after a request
+
+Since 7 December 2026 the block of a connection goes back to 4 KB once a request is answered, a body of 16 KB or
+more given to `respondAsync` goes out as it lies, and the list of answers that wait is let go of after a large
+send (choices 3089 and 3090). The module before and after, built into the same servers, 10 rounds in turn, the
+order turned each round, the median; the processor's ticks for each thousand answers:
+
+| Case | Before | After | After / before |
+|---|---|---|---|
+| GET /ping, 50 connections | 1,204,860/s, 0.266 | 1,180,400/s, 0.270 | 0.991 |
+| GET /ping, 1,000 connections | 1,179,280/s, 0.279 | 1,169,485/s, 0.280 | 0.999 |
+| Answers of 1 KB, 50 connections | 1,234,446/s, 0.269 | 1,190,299/s, 0.278 | 0.985 |
+| Answers of 64 KB, 50 connections | 444,670/s, 0.823 | 556,644/s, 0.654 | 1.229 |
+| Answers of 1 MB, 50 connections | 28,266/s, 14.5 | 53,510/s, 7.1 | 1.895 |
+| 1,000 connections that each took an answer of 1 MB, then wait | 1,012 MB | 7.4 MB | |
+| 1,000 connections that each sent a body of 1 MB, then wait | 1,011 MB | 12.3 MB | |
+
+The ratio of one round moves between 0.95 and 1.04 for the small answers, so what they lose, if anything, is not
+told from the noise.
+
 ### Against hyper
 
 What the module answers to requests on the edges of HTTP/1.1 is set beside what hyper 1 answers to the
