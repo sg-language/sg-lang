@@ -15,8 +15,7 @@ GET /next: a body of 0 bytes
       body: ok
 A body of 100 KB in chunks, then a request with a head of 6 KB that came with it:
   a read given 4096 bytes of room
-  a read given 7 bytes of room
-  a read given 4096 bytes of room
+  a read given 4103 bytes of room
   a read given 8192 bytes of room
   a read given 16384 bytes of room
   a read given 32768 bytes of room

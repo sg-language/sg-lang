@@ -14,7 +14,8 @@ and its errors, its time limits and its cancellation are those of every other ta
 A request is read where it lies. The method, the target and each header are places in the connection's block,
 found once and never copied, so a request costs nothing to read beyond the bytes that came. The block starts at
 4 KB and grows only as far as a head, or a body read whole, needs; once the request is answered it goes back to
-4 KB, so a connection that stays open keeps nothing of a large request. `conn.request()`
+4 KB, so a connection that stays open keeps nothing of a large request. A read of a head, or of a body in chunks, is
+given 1 KB of room at least, so a body in small chunks does not come in reads of a few bytes. `conn.request()`
 lends that view, an `HttpRequest`, until the connection reads again; the compiler holds a program to it.
 
 The module does the parts of HTTP/1.1 that a server gets wrong when each writes them again: it keeps

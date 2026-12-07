@@ -1,0 +1,204 @@
+// A read of a head, or of a body in chunks, is given 1 KB of room at least: when less of the block
+// is left, what is left of it moves to the start of the block, or the block grows. Without that, the
+// bytes the framing of chunks took back, or the end of a head a read stopped in, were the room of
+// the next read, a few bytes long. The stream of the test gives `step` bytes at each read at most and
+// counts the reads, and the least room a read was given while the stream had more to give than that
+// room.
+
+struct Script : IStream {
+    List<byte> input
+    nint at
+    nint step
+    int reads
+    nint least
+    List<byte> output
+
+    public Script create(read List<byte> requests, nint step) {
+        var input = List<byte>()
+        input.addAll(requests)
+        return Script { input = input, at = 0, step = step, reads = 0, least = -1, output = List<byte>() }
+    }
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        var waiting = (this.input.length() - this.at).min(this.step)
+        if waiting > buffer.length() && (this.least < 0 || buffer.length() < this.least) {
+            this.least = buffer.length()
+        }
+        nint count = buffer.length().min(waiting)
+        buffer[0..count].copyFrom(this.input[this.at..this.at + count])
+        this.at += count
+        this.reads += 1
+        return Ok(count)
+    }
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return this.readBytes(ref buffer)
+    }
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        this.output.addAll(bytes)
+        return Ok()
+    }
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        return this.writeBytes(bytes)
+    }
+
+    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        for piece in pieces {
+            this.output.addAll(piece)
+        }
+        return Ok()
+    }
+
+    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        return this.writePieces(read pieces)
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public Result<void, IoError> close(this) {
+        return this.closing()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        return this.closing()
+    }
+
+    Result<void, IoError> closing(this) {
+        var text = string.fromUtf8(read this.output) ?? "(not UTF-8)"
+        var answers = 0
+        for _ in text.split("HTTP/1.1 200 OK") {
+            answers += 1
+        }
+        answers -= 1
+        if this.least < 0 {
+            print($"  reads: {this.reads}, none given less room than the stream had; answers of 200: {answers}")
+        } else {
+            print($"  reads: {this.reads}, the least room {this.least} bytes; answers of 200: {answers}")
+        }
+        return Ok()
+    }
+}
+
+// A body of `size` bytes in chunks of `chunk` bytes, the byte at O being `a` + O mod 26.
+void chunked(ref List<byte> to, nint size, nint chunk) {
+    to.addAll("POST /chunked HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n".asBytes())
+    nint at = 0
+    while at < size {
+        var n = chunk.min(size - at)
+        to.addAll($"{n:x}\r\n".toString().asBytes())
+        for o in at..at + n {
+            to.add((byte)('a' + (int)(o % 26)))
+        }
+        to.addAll("\r\n".asBytes())
+        at += n
+    }
+    to.addAll("0\r\n\r\n".asBytes())
+}
+
+void get(ref List<byte> to, read string path, nint headerBytes = 0) {
+    to.addAll($"GET {path} HTTP/1.1\r\nHost: a\r\n".toString().asBytes())
+    if headerBytes > 0 {
+        to.addAll("x-large: ".asBytes())
+        for _ in 0..headerBytes {
+            to.add('h')
+        }
+        to.addAll("\r\n".asBytes())
+    }
+    to.addAll("\r\n".asBytes())
+}
+
+// The body put together is held to what was sent, so that what moves in the block is seen to
+// move whole.
+bool rightBody(read byte[] body) {
+    for o in 0..body.length() {
+        if body[o] != (byte)('a' + (int)(o % 26)) {
+            return false
+        }
+    }
+    return true
+}
+
+async Result<void, IoError> serve(Script stream) {
+    var conn = HttpConnection(stream)
+    int heads = 0
+    while try await conn.receiveHeadAsync() {
+        heads += 1
+        if conn.request().hasBody() {
+            if !try await conn.receiveBodyAsync() {
+                break
+            }
+            var body = conn.request().body()
+            print($"  a body of {body.length()} bytes, as sent: {rightBody(body)}")
+        }
+        try await conn.respondAsync(200, "text/plain", "ok".asBytes())
+    }
+    print($"  requests: {heads}")
+    try await conn.closeAsync()
+    return Ok()
+}
+
+// The same from the calls that wait on the thread.
+Result<void, IoError> serveWaiting(Script stream) {
+    var conn = HttpConnection(stream)
+    int heads = 0
+    while try conn.receiveHead() {
+        heads += 1
+        if conn.request().hasBody() {
+            if !try conn.receiveBody() {
+                break
+            }
+            var body = conn.request().body()
+            print($"  a body of {body.length()} bytes, as sent: {rightBody(body)}")
+        }
+        try conn.respond(200, "text/plain", "ok".asBytes())
+    }
+    print($"  requests: {heads}, waiting")
+    try conn.close()
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var body = List<byte>()
+    chunked(ref body, 65536, 1000)
+
+    print("A body of 64 KB in chunks of 1,000 bytes, all of it there at once:")
+    try await serve(Script(read body, 1000000))
+
+    print("The same body, 4,000 bytes at a time:")
+    try await serve(Script(read body, 4000))
+
+    print("The same body, 1,500 bytes at a time:")
+    try await serve(Script(read body, 1500))
+
+    print("The same body in chunks of 10 bytes, 4,000 bytes at a time:")
+    var small = List<byte>()
+    chunked(ref small, 65536, 10)
+    try await serve(Script(read small, 4000))
+
+    print("300 requests one after another, 4,000 bytes at a time, most reads ending in a head:")
+    var many = List<byte>()
+    for i in 0..300 {
+        get(ref many, read $"/{i}".toString())
+    }
+    try await serve(Script(read many, 4000))
+
+    print("Heads of 6 KB, 4,000 bytes at a time:")
+    var large = List<byte>()
+    for i in 0..3 {
+        get(ref large, read $"/large/{i}".toString(), 6000)
+    }
+    try await serve(Script(read large, 4000))
+
+    print("The body in chunks and the 300 requests, from the calls that wait:")
+    try serveWaiting(Script(read body, 4000))
+    try serveWaiting(Script(read many, 4000))
+    return Ok()
+}
