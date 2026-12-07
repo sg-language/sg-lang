@@ -83,8 +83,8 @@ or do; and the speed of Kestrel's and Go's HTTP/2.
    | Frames that make work and no request (`PING`, `SETTINGS`, `WINDOW_UPDATE`, empty `DATA`, `PRIORITY`) | More than 1,000 in a window of 10 s, with fewer requests than that, ends the connection |
    | A window that never opens | The time of an answer, as proposal 4 |
 
-   Each bound ends a connection with its error and is counted for `observability.md`; each attack is a test that
-   sends it.
+   Each bound ends a connection with its error and is counted for [`observability.md`](observability.md); each
+   attack is a test that sends it.
 
 ## Stopping
 

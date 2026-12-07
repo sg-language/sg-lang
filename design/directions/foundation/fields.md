@@ -307,7 +307,7 @@ Not taken, each with its reason:
 - **A request** ([`http-routing.md`](http-routing.md#what-an-endpoint-asks-for)): the values of the route, the query, the
   headers and a form read into the struct an endpoint asks for, as ASP.NET Core's `[AsParameters]`; a text
   read into a number on the way.
-- **The log** ([`observability.md`](README.md#the-parts-in-order)): the fields of a struct written as the fields
+- **The log** ([`observability.md`](observability.md)): the fields of a struct written as the fields
   of a line; a field with `skip` is not written there either (proposal 10).
 - **Messages in the language of the reader** ([`localization.md`](localization.md)): the standard
   messages of reading, translated from a catalog.

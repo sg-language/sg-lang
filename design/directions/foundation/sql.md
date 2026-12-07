@@ -90,11 +90,11 @@ as Dapper reads them; and a command that cannot be written with a value inside i
    | `idle` | 5 min | A connection idle that long is closed |
    | `life` | 1 h | A connection that old is closed when given back, so that a database behind a balancer or a new address is reached again |
 
-   The wait ends at once when the token is cancelled, and a waiter never holds a thread. A connection given back
-   is reset by its driver (an open transaction rolled back, the state of the session put back) before it is given
-   again, and one that broke is dropped. The pool counts what it holds, waits and drops, for `observability.md`.
-   Several processes ([part 5](http-server.md#several-processes)) have a pool each, and their `max` together is
-   what the database must take.
+   The wait ends at once when the token is cancelled, and a waiter never holds a thread. A connection given back is
+   reset by its driver (an open transaction rolled back, the state of the session put back) before it is given
+   again, and one that broke is dropped. The pool counts what it holds, waits and drops, for
+   [`observability.md`](observability.md). Several processes ([part 5](http-server.md#several-processes)) have a
+   pool each, and their `max` together is what the database must take.
 
 5. **What a source is for a program's state.** A `DbSource` is shared by every task (its count is atomic and its
    list is locked), so it is a field of the state of [part 6](http-framework.md#the-program); a connection is a
@@ -210,8 +210,8 @@ as Dapper reads them; and a command that cannot be written with a value inside i
     work. Part 6's `HttpError` gains `Db(DbError)`: a 500 by default, with nothing of it in the answer; a program
     turns `Constraint` with the name of its rule into the 409 it means.
 
-17. **The log of a command** (`observability.md`) writes its text, never the values of its parameters, and its time;
-    the values of a command are the data of the program's users.
+17. **The log of a command** ([`observability.md`](observability.md)) writes its text, never the values of its
+    parameters, and its time; the values of a command are the data of the program's users.
 
 ## Not taken
 

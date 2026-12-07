@@ -332,7 +332,7 @@ program.
     refused at the limit, and their time; requests open; bytes each way; and each limit each time it is hit, by
     its name (a head too large, a body too slow, an answer not taken in). Named as OpenTelemetry names those of
     Kestrel (`kestrel.active_connections`, `kestrel.rejected_connections`, `kestrel.connection.duration`); they
-    are read and sent by [`observability.md`](README.md#the-parts-in-order). The server writes no address of a
+    are read and sent by [`observability.md`](observability.md). The server writes no address of a
     client and no part of a request in its log by itself: what a program logs of its clients is the program's
     choice.
 

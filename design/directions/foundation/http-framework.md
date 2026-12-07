@@ -295,7 +295,7 @@ server, which `TestServer` does not.
 
 13. **A trace for each request.** `ctx.traceId` is the identifier of W3C's trace context, sixteen bytes, made
     for each request or taken from the client's `traceparent`, as
-    [`observability.md`](README.md#the-parts-in-order) sets; it is in the log of the request and in every answer
+    [`observability.md`](observability.md) sets; it is in the log of the request and in every answer
     of an error ([proposal 20](#errors)), so that a client who reports an error gives the line of the log with it.
 
 ## The pipeline
