@@ -120,8 +120,9 @@ open: a bound on connections and on their life, a time on every call, and trying
    ```
 
    `std` gives the handlers of trying again, of time, of a breaker, of a limit on rate, of the log, and of
-   decompression; `observability.md` adds `traceparent` to every call. A test gives the client a handler that answers
-   in memory, or the server in memory of [part 6](http-framework.md#the-server-in-memory), and no socket is opened.
+   decompression; [`observability.md`](observability.md) adds `traceparent` to every call. A test gives the client
+   a handler that answers in memory, or the server in memory of [part 6](http-framework.md#the-server-in-memory),
+   and no socket is opened.
 
 ## Trying again
 

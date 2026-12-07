@@ -158,8 +158,8 @@ roots where it has not.
     | Records with nothing in them, in a row | 16, as Go's | A connection kept busy for nothing |
     | Key updates | 32 for each gigabyte read | A peer that asks for nothing else |
 
-    A handshake past its time or its limit ends with its alert, is counted for `observability.md`, and the listener's
-    log names the reason, not the bytes.
+    A handshake past its time or its limit ends with its alert, is counted for
+    [`observability.md`](observability.md), and the listener's log names the reason, not the bytes.
 
 ## Errors
 

@@ -87,7 +87,7 @@ The order follows what each part needs (3070; the translation of messages added,
 | 14 | [`http-client.md`](http-client.md) | A client shared by the program, a chain of handlers, a pool for each origin with a bound and a life, trying again only what may be repeated, an address whose values cannot change its shape, what a client may reach |
 | 15 | [`http2.md`](http2.md), [`websockets.md`](websockets.md) | HTTP/2 behind the same context, windows that follow the reading, a bound on every attack of recent years; WebSocket from an endpoint through the same middleware, only the site's own pages, bounded messages, no token in the address |
 | 16 | [`compression.md`](compression.md) | Brotli and zstd in SG beside gzip and deflate, an async side for every codec, the coding chosen for HTTP, decompression bounded by what it gives and what it holds, zip written as a stream |
-| 17 | `observability.md` | The log, metrics, and traces after W3C |
+| 17 | [`observability.md`](observability.md) | Lines whose values become fields, as text or JSON; metrics named as OpenTelemetry names them, counted without a lock; traces after W3C sent without making a request wait; nothing of a user's written unless the program says so |
 | 18 | `benchmarks.md` | The measurement at the end: the rivals, the cases, the rules |
 
 ## Measured at the end

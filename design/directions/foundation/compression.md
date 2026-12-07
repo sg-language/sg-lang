@@ -74,7 +74,7 @@ memory it holds; and the speed of the libraries of C that the rivals call.
 6. **Every decompression is bounded twice:** by the bytes it gives (the limit every call already takes), and by the
    memory it holds: a zstd frame that asks for a window larger than 8 MB is refused, as RFC 9659 bounds it for HTTP,
    and a Brotli stream larger than its 16 MB. The decoders at work at once are counted for
-   `observability.md`, so that what they hold together is seen.
+   [`observability.md`](observability.md), so that what they hold together is seen.
 
 ## Zip as a stream
 

@@ -217,7 +217,7 @@ which needs no token.
     13](http-framework.md#the-context-of-a-request)), and the endpoint's name. No header, no address of the client,
     no body, unless the program names them, each a choice of what it keeps of its users ([part 5, proposal
     23](http-server.md#what-it-counts)). A 5xx is written as an error, the rest as information. The format and
-    where it goes are [`observability.md`](README.md#the-parts-in-order)'s.
+    where it goes are [`observability.md`](observability.md)'s.
 
 ## Sessions
 
