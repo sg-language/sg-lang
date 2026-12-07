@@ -6,7 +6,7 @@
         "role": "owner",
         "name": "Selçuk Güral",
         "email": "funding@sg-lang.org",
-        "description": "Designer and maintainer of SG, a small systems programming language. SG is a non-profit open source project that lives on donations.",
+        "description": "Designer and maintainer of SG, a small, memory-safe programming language. SG is a non-profit open source project that lives on donations.",
         "webpageUrl": {
             "url": "https://github.com/selcukgural"
         }
@@ -15,7 +15,7 @@
         {
             "guid": "sg-lang",
             "name": "SG",
-            "description": "SG is a small systems programming language that makes fast software safe by construction. The project includes the language design, a checker, an interpreter and a back end that compiles through C.",
+            "description": "SG is a small, memory-safe programming language: simple code that runs fast and stays safe. The project includes the language design, a checker, an interpreter and a back end that compiles through C.",
             "webpageUrl": {
                 "url": "https://sg-lang.org",
                 "wellKnown": "https://sg-lang.org/.well-known/funding-manifest-urls"

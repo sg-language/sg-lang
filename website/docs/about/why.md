@@ -6,7 +6,7 @@ sidebar_position: 1
 
 # Why SG
 
-SG is a small systems language that makes fast software safe by construction.
+SG is a small, memory-safe programming language: simple code that runs fast and stays safe.
 
 ## The idea
 

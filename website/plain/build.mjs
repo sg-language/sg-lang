@@ -547,7 +547,7 @@ function frame({ url, title, description, section, work, main, wide = false, sid
 <meta property="og:image" content="https://sg-lang.org/social-card.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="SG, with a wildcat's head over the G: A small, memory-safe systems programming language.">
+<meta property="og:image:alt" content="SG, with a wildcat's head over the G: Simple code that runs fast and stays safe.">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="${to(ASSET['style.css'])}">
 <link rel="icon" href="${to('favicon.png')}" type="image/png">
@@ -1121,7 +1121,7 @@ nothing installs the manual pages. What it prints for <code>read</code>: <a href
     })
     .replaceAll('{{logo}}', LOGO('big', (target) => link(url, target)));
   // Its name is the site's, in its tab and where a link to it is shared (`og:title`).
-  write(url, frame({ url, title: SITE, description: 'SG, a small systems language that makes fast software safe by construction.', section: null, main: home, wide: true }));
+  write(url, frame({ url, title: SITE, description: 'SG is a small, memory-safe programming language: simple code that runs fast and stays safe.', section: null, main: home, wide: true }));
 }
 
 // The page for an address with no page. Cloudflare Pages serves it, with status 404, at whatever depth the

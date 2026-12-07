@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<p align="center"><strong>A small, memory-safe systems programming language.</strong></p>
+<p align="center"><strong>Simple code that runs fast and stays safe.</strong></p>
 
 <p align="center">
   <a href="https://sg-lang.org">Web site</a> ·
@@ -16,8 +16,8 @@
   <a href="https://sg-lang.org/about/community">Community</a>
 </p>
 
-SG is a small systems language that makes fast software safe by construction: memory safe with no
-collector, compiled through C into one file that carries only the parts of its small runtime it uses.
+SG is a small, memory-safe programming language. It has no collector: every value has one owner, and a
+program is compiled through C into one file that carries only the parts of its small runtime it uses.
 It is before its preview; nothing is released yet and everything can still change.
 
 ```sg

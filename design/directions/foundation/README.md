@@ -1,0 +1,97 @@
+# The foundation, the direction
+
+*Set out on 7 December 2026, before any of it is built (choices
+[3065 to 3073](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)). Each part below gets a page of its
+own before it is built; the page is gone over when the part starts, and what it proposes is decided then, with
+numbers of its own.*
+
+## Where SG stands
+
+SG is a small, memory-safe programming language. On 6 December 2026 it stopped calling itself a systems
+programming language: it stands between Rust and Go, nearer Go, a small language with a wide library that comes
+with the compiler ([choices 2964 to 2968](../../decisions/2026-12-06.md#the-modules-inside-std)).
+What makes it SG stays as it was: one owner for every value, every borrow checked by the compiler, no collector,
+a program compiled through C into one file.
+
+The tagline is **Simple code that runs fast and stays safe.**, and the one sentence of SG is **SG is a small,
+memory-safe programming language.** (3065).
+
+## The aim
+
+The modules of the language are a foundation. A program does most of its work with them, and what they do not
+hold, people build on the same contracts, behind the same interfaces, without changing the language.
+
+Every module, and the language as a whole, is held to four things at once (3067):
+
+- **Safe in every case.** No input, however it is made, reads or writes memory it should not, and a limit stops
+  what is too large, too deep or too slow.
+- **Faster than every rival** on the work it does.
+- **Low in memory and in processor time**, idle and busy.
+- **Answering under load.** The slowest answers stay close to the rest, and what a server cannot take it refuses
+  at once rather than late.
+
+The areas looked at first (6 December 2026, 3066): steady work under load, HTTP, the command line, streams, low
+latency, and low use of memory and of the processor.
+
+## Where it takes from
+
+- **An HTTP server from Kestrel and ASP.NET Core** (3072). Kestrel for the speed of its loop and for its limits.
+  ASP.NET Core for what a program is given: a token on every request that is cancelled when the client goes, a
+  context of the request that holds what a program asks of it, middleware that wraps the rest of the pipeline,
+  routing that picks the endpoint first so that what runs before it can read what the endpoint asks for, and
+  middleware ready to use.
+- **Databases from ADO.NET** (3072). A source of connections with a pool; a connection opened and closed;
+  commands with parameters, prepared; transactions with savepoints; readers that read a column as its type;
+  async and cancellation all the way through. Not an ORM.
+- **Elsewhere, from whichever language does the thing best**, as the measurement shows.
+- **Not a goal: to write .NET again.** The behaviour is taken; the notation, the names and the costs are SG's.
+
+## How the work is done
+
+1. **Each part is built properly, in its module** (3068). No simple version is written to get past a problem
+   and be replaced later. When the right way needs the language to gain something, the language gains it, by
+   a page and choices of its own: JSON that reads into a struct and writes one needs code made from the fields
+   of a struct, and routing needs an async function kept as a value.
+2. **Contracts where others plug in.** The language holds the interfaces and one good implementation of what
+   most programs need; the rest is written by others behind the same interfaces.
+3. **What a program does not use costs it nothing.** A part of a request is read when it is asked for, what is
+   read is lent from the buffer of the connection, and the common path allocates nothing for each request. The
+   cost of each layer is measured and written on its page.
+4. **Rich, without what makes it heavy.** Left out: an ORM, a container that finds a program's services while it
+   runs, reflection, a layer of models, views and controllers. What they solve is solved where the program is
+   compiled.
+5. **Safety is shown, not claimed.** Every limit and every way a client can misbehave is a test that CI runs,
+   and every parser of input from outside is fuzzed.
+6. **A page first** (3069). The page of a part is written before the part is built and gone over together when
+   it starts; its proposals get their numbers then.
+
+## The parts, in order
+
+The order follows what each part needs (3070). A page is linked here once it is written.
+
+| | Page | What it sets out |
+|---|---|---|
+| 1 | This page | Where SG stands, the aim, where it takes from, how the work is done, the order |
+| 2 | `fields.md` | The language: code the compiler makes from the fields of a struct, which JSON, settings and the rows of a database read into and write from |
+| 3 | `async-function-values.md` | The language: an async function of the program kept as a value, which routing keeps for each endpoint |
+| 4 | `json.md` | Reading into a struct and writing one, a reader and a writer over a stream, limits for input from outside, speed |
+| 5 | `http-server.md` | The layer of Kestrel: listeners and transports, the limits, middleware of a connection, several processes, stopping gracefully, the memory of an idle connection, the slowest answers |
+| 6 | `http-framework.md` | The layer of ASP.NET Core: the context of a request, the pipeline, the state and the services of a program, its start and its end, a server in memory for tests |
+| 7 | `http-routing.md` | Templates, constraints, groups, what an endpoint asks for, links made from a route |
+| 8 | `http-middleware.md` | Middleware ready to use: errors, CORS, static files, compression, limits on rate, caching, health, authentication |
+| 9 | `sql.md` | The contracts of a database after ADO.NET: a source with a pool, a connection, a command, a transaction, a reader |
+| 10 | `crypto.md` | Hashes, HMAC, AES-GCM, ChaCha20, Ed25519, ECDSA, RSA, a hash of a password; for TLS, tokens and databases |
+| 11 | `tls.md` | TLS 1.3 and 1.2, X.509, the store of certificates of the system, SNI, ALPN, on the three systems |
+| 12 | `postgres.md` | A driver of PostgreSQL behind the contracts of `sql.md` |
+| 13 | `http-client.md` | A client with a chain of handlers, a pool of connections, HTTPS |
+| 14 | `http2.md`, `websockets.md` | HTTP/2, and WebSocket |
+| 15 | `compression.md` | Brotli and zstd beside gzip and deflate, and zip as a stream |
+| 16 | `observability.md` | The log, metrics, and traces after W3C |
+| 17 | `benchmarks.md` | The measurement at the end: the rivals, the cases, the rules |
+
+## Measured at the end
+
+When the parts are built, each is measured against ASP.NET Core with Kestrel, Rust, Go and Zig, on Linux, with C
+beside them where it marks the ceiling (3071). Until then every change is measured before and after it, the two
+taken in turns, as every change of the language is. A case SG loses is published with the others and counted as
+a fault to mend ([how SG is measured](../../../benchmarks/README.md)).
