@@ -1,0 +1,11 @@
+// An iterator function that waits is called at the head of an `await for`, not kept (choice 3044).
+async yield int lines(int n) {
+    for i in 0..n {
+        await Task.delay(1)
+        yield i
+    }
+}
+
+async void main() {
+    var items = lines(3)
+}

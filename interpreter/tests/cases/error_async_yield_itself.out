@@ -1,0 +1,6 @@
+error: an iterator function that waits, or whose loop's body waits, does not go over itself
+  the copy made for this loop is an async machine, which holds the frame of each copy it goes over; one that leads back to itself would hold its own frame, without end
+  --> error_async_yield_itself.sg:6:24
+ 6 |         await for x in down(n - 1) {
+   |                        ^^^^^^^^^^^
+  hint: go over the items in a function that does not lead back to itself, or gather them first and wait after the loop

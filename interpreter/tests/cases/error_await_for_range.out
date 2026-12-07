@@ -1,0 +1,5 @@
+error: `await for` goes over an iterator function that waits, and a range does not wait
+  --> error_await_for_range.sg:3:5
+ 3 |     await for i in 0..3 {
+   |     ^^^^^
+  hint: `for i in a..b { ... }`

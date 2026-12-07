@@ -1,0 +1,20 @@
+// An iterator function that waits runs in the frame of what goes over it: one that awaits the
+// function that goes over it would hold its own frame (choice 3044).
+async yield int lines(int n) {
+    for i in 0..n {
+        yield await count(i)
+    }
+}
+
+async int count(int i) {
+    if i > 100 {
+        await for x in lines(1) {
+            return x
+        }
+    }
+    return i
+}
+
+async void main() {
+    print(await count(3))
+}

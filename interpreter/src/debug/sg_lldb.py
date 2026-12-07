@@ -809,7 +809,9 @@ def _polled(valobj):
     for at in range(min(thread.GetNumFrames(), 256)):
         frame = thread.GetFrameAtIndex(at)
         if (frame.GetFunctionName() or "").startswith("a_poll_"):
-            pointer = frame.FindVariable("sg_f")
+            # Read without the formatter of the frame it points to, which would look at the
+            # stack again from inside this.
+            pointer = frame.FindVariable("sg_f").GetNonSyntheticValue()
             if pointer.IsValid():
                 found.add(pointer.GetValueAsUnsigned(0))
     found.discard(0)
@@ -1093,6 +1095,10 @@ def sg_function(name, frame):
             rest = rest[:-5]
     elif name.startswith("a_poll_"):
         rest = name[7:]
+        # The copy for a loop that is an async machine, `a_poll_f_lines_y3`: of an iterator
+        # function that waits, or one whose loop's body waits (choices 3043, 3044).
+        if rest.startswith("f_"):
+            rest = rest[2:]
     elif re.match(r"^t_\d+$", name):
         test = _test_name(frame, int(name[2:]))
         return "test %s" % test if test is not None else None

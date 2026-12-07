@@ -1,10 +1,24 @@
 // What a lambda lent to a `read async Func` waits for (choice 3041): a delay, a locked value
-// with `await lock ... when`, the channels of `await select`, and a token cancelled while it
-// waits. Its machine comes back to where it waited, with what it reaches.
+// with `await lock ... when`, the channels of `await select`, a token cancelled while it waits,
+// and a method awaited through an interface. Its machine comes back to where it waited, with
+// what it reaches, which the function that awaits it gives it each time (choice 3056).
 
 struct Mailbox {
     List<string> letters
     bool closed
+}
+
+interface IStep {
+    async int step(read this, int x)
+}
+
+struct Adder : IStep {
+    int by
+
+    async int step(read this, int x) {
+        await Task.delay(1)
+        return x + this.by
+    }
 }
 
 async int each(int times, read async Func<int, int> step) {
@@ -69,6 +83,12 @@ async void run() {
         return waited is Ok ? 1 : 10
     })
     print(cut)
+
+    // The frame of the method awaited through an interface lies in room the lambda's machine
+    // keeps for it (`sg_islot`), given back as it ends.
+    IStep* stepper = new Adder { by = 10 }
+    int extra = 5
+    print(await each(4, i => await stepper.step(i) + extra))
 }
 
 void main() {

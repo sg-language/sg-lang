@@ -1,0 +1,9 @@
+error: this lambda does not wait: `await for` is not written in it
+  --> error_await_for_lambda.sg:15:9
+ 15 |         await for y in lines(x) {
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^
+  the lambda is written here:
+  --> error_await_for_lambda.sg:14:17
+ 14 |     print(twice(x => {
+    |                 ^^^^^^
+  hint: a lambda that waits is given to a `read async Func<...>` parameter of an async function, which awaits it

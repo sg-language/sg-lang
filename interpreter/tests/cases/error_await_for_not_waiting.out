@@ -1,0 +1,5 @@
+error: `upTo` does not wait: a loop over it is written `for`
+  --> error_await_for_not_waiting.sg:9:20
+ 9 |     await for x in upTo(3) {
+   |                    ^^^^^^^
+  hint: `for x in upTo(3) { ... }`

@@ -1,0 +1,6 @@
+error: `lines` is an iterator function, called at the head of an `await for`
+  it gives each item to the body of the loop that goes over it, and returns nothing: there is no value to keep or to give on
+  --> error_async_yield_kept.sg:10:17
+ 10 |     var items = lines(3)
+    |                 ^^^^^^^^
+  hint: `await for item in lines(3) { ... }`

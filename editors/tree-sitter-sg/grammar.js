@@ -616,8 +616,10 @@ module.exports = grammar({
       field('body', $.block),
     ),
 
-    // `for i in 0..n`, `for i in (0..n).reversed()`, `for x in read xs`
+    // `for i in 0..n`, `for i in (0..n).reversed()`, `for x in read xs`, and `await for line in
+    // lines(ref s)` over an iterator function that waits.
     for_statement: $ => seq(
+      optional('await'),
       'for',
       field('variable', $._name),
       'in',

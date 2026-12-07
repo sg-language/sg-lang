@@ -1,0 +1,12 @@
+// An iterator function that does not wait is gone over with `for` (choice 3044).
+yield int upTo(int n) {
+    for i in 0..n {
+        yield i
+    }
+}
+
+async void main() {
+    await for x in upTo(3) {
+        print(x)
+    }
+}

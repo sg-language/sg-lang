@@ -720,7 +720,9 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         sites: Vec::new(),
         // An iterator function is written only as the copies its loops run, never as itself.
         funcs: prog.funcs.iter().filter(|func| !func.is_async && !func.yields && func.foreign.is_none() && !prog.left_out.contains(&func.name)).map(|func| func.name.as_str()).collect(),
-        asyncs: prog.funcs.iter().filter(|func| func.is_async).map(|func| func.name.as_str()).collect(),
+        // An iterator function that waits is written as a copy for each loop, as one that does
+        // not wait is, and has no task (choice 3044).
+        asyncs: prog.funcs.iter().filter(|func| func.is_async && !func.yields).map(|func| func.name.as_str()).collect(),
         foreign: prog.funcs.iter().filter_map(|func| func.foreign.as_ref().map(|foreign| (func.name.as_str(), foreign))).collect(),
         addressed: std::collections::BTreeSet::new(),
         quiet: crate::quiet::Quiet::find(prog),
@@ -752,6 +754,10 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         side_bodies: String::new(),
         bodies_leave: HashSet::new(),
         body_names: HashMap::new(),
+        machine_copies: HashSet::new(),
+        machine_bodies: HashSet::new(),
+        iter_machine: false,
+        iter_frame: None,
         written_in: String::new(),
         exit_blocks: Vec::new(),
         frames: Vec::new(),
@@ -822,7 +828,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
             }
         } else if func.is_async && prog.left_out.contains(&func.name) {
             // Left out of the C: no tasks for it.
-        } else if func.is_async {
+        } else if func.is_async && !func.yields {
             let _ = writeln!(emitter.types, "typedef struct F_{name} F_{name};");
             emitter.made.insert("tasks".to_string());
             if tracks(sources, &func.name, None) {
@@ -848,7 +854,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
             if method.is_async && prog.left_out.contains(&format!("{owner}.{}", method.name)) {
                 continue;
             }
-            if method.is_async {
+            if method.is_async && !method.yields {
                 let name = cname(&format!("{owner}.{}", method.name));
                 let _ = writeln!(emitter.types, "typedef struct F_{name} F_{name};");
                 emitter.made.insert("tasks".to_string());
@@ -987,7 +993,11 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
             emitter.copy = Some(id);
             // A copy for a loop whose call gives the function lambdas holds them too.
             emitter.lent_copy = (!lent.is_empty()).then(|| (format!("{name}_y{id}"), lent));
-            let written = emitter.func(func, owner, &mut protos, &mut bodies);
+            // One that waits, or gives to a body that does, is an async machine (choice 3043).
+            let written = match emitter.machine_copies.contains(&format!("{name}_y{id}")) {
+                true => emitter.async_func(func, owner, &mut protos, &mut bodies),
+                false => emitter.func(func, owner, &mut protos, &mut bodies),
+            };
             emitter.copy = None;
             emitter.lent_copy = None;
             emitter.bound.clear();
@@ -2588,14 +2598,29 @@ fn lent_waiting(func: &Func) -> bool {
 
 /// Whether the body of a lambda waits: it holds an `await`, a `select` that is awaited, or an
 /// `await lock` (choice 3041).
+/// How a body of a loop over an iterator function, or a copy of one, gives its number: as a
+/// function's value, or in its frame where it is an async machine (choice 3043).
+fn code_line(code: impl std::fmt::Display, machine: bool) -> String {
+    match machine {
+        true => format!("sg_f->sg_ret = {code}; return true;"),
+        false => format!("return {code};"),
+    }
+}
+
+/// Whether the C text of a body gives the number `code` (see `code_line`).
+fn gives_code(text: &str, code: usize) -> bool {
+    mentions(text, &format!("return {code};")) || mentions(text, &format!("sg_ret = {code};"))
+}
+
+/// Whether a body gives an item with `yield`.
+fn block_yields(body: &Block) -> bool {
+    let mut found = false;
+    crate::waits::each_stmt(body, &mut |stmt| found |= matches!(stmt.kind, StmtKind::Yield(_)));
+    found
+}
+
 fn lambda_waits(lambda: &Lambda) -> bool {
-    let waits = std::cell::Cell::new(false);
-    crate::waits::walk_block(
-        &lambda.body,
-        &mut |expr| waits.set(waits.get() || matches!(expr.kind, ExprKind::Await(_) | ExprKind::Select { awaited: true, .. })),
-        &mut |stmt| waits.set(waits.get() || matches!(stmt.kind, StmtKind::Lock { awaited: true, .. })),
-    );
-    waits.get()
+    crate::waits::block_waits(&lambda.body)
 }
 
 /// Whether the expression holds an `await`.
@@ -2938,6 +2963,9 @@ struct BodyFn {
     /// The body can end a round otherwise than by going on: it returns a number other than 0
     /// somewhere. A body that cannot is asked nothing after a round (choice 2880).
     leaves: std::cell::Cell<bool>,
+    /// The body waits, and is the machine of an async function of its own (choice 3043): it
+    /// gives its number in its frame.
+    machine: bool,
 }
 
 /// A lambda given to a `read Func` parameter, as the copy of the function it is given to sees it
@@ -3261,6 +3289,15 @@ struct Emitter<'a> {
     copy: Option<usize>,
     /// The copy being written holds a loop that gives the items of another function on.
     copy_passes: bool,
+    /// The copies of iterator functions that are async machines, by their names in C (choices
+    /// 3043, 3044): the function waits, or the body it gives to does.
+    machine_copies: HashSet<String>,
+    /// The bodies, by their numbers, that are async machines themselves: they wait.
+    machine_bodies: HashSet<usize>,
+    /// The call at the head of a loop is asked to run a copy that is an async machine, and
+    /// gives the frame it puts the arguments in and the name of the copy.
+    iter_machine: bool,
+    iter_frame: Option<(String, String)>,
     /// The copies asked for and not written yet, and every one asked for so far: the name of
     /// the function in C and the number of the body (and the lambdas the call gives it, by the
     /// places of their parameters).
@@ -7609,13 +7646,31 @@ impl<'a> Emitter<'a> {
     /// stopped at. `a_init_f` puts the arguments in a frame; `a_start_f` makes a task of a frame
     /// and starts it (see `sg_job_start`).
     fn async_func(&mut self, func: &'a Func, owner: Option<&str>, protos: &mut String, bodies: &mut String) -> Res<()> {
-        let ret = self.written(&func.ret)?;
+        // A copy of an iterator function made for a loop gives how the body of the loop ended
+        // (see `func`), as an async machine where it waits (choice 3043).
+        let ret = match self.copy {
+            Some(_) => Ty::Int(IntTy::Int),
+            None => self.written(&func.ret)?,
+        };
         let plain = match owner {
             Some(owner) => cname(&format!("{owner}.{}", func.name)),
             None => cname(&func.name),
         };
+        // Named as the copy of an iterator function that does not wait is (see `func`).
+        let copied = self.copy.map(|id| {
+            let plain = match owner {
+                Some(owner) => method_cname(owner, &func.name),
+                None => format!("f_{}", cname(&func.name)),
+            };
+            (format!("{plain}_y{id}"), plain, id)
+        });
         // A copy made for a call given lambdas (choice 3028) has a frame of its own.
         let (name, lent) = match &self.lent_copy {
+            _ if copied.is_some() => {
+                let (name, ..) = copied.clone().expect("matched above");
+                let _ = writeln!(self.types, "typedef struct F_{name} F_{name};");
+                (name, self.lent_copy.as_ref().map(|(_, lent)| lent.clone()).unwrap_or_default())
+            }
             Some((copy, lent)) => {
                 let name = copy.strip_prefix("a_init_").expect("the copy of an async function is started by its `a_init_`").to_string();
                 let _ = writeln!(self.types, "typedef struct F_{name} F_{name};");
@@ -7624,6 +7679,7 @@ impl<'a> Emitter<'a> {
             None => (plain.clone(), Vec::new()),
         };
         let mut params = Vec::new();
+        let mut polled = Polled::default();
         let mut scope = streams();
         if let Some(ty) = self.this_param(func, owner)? {
             params.push((self.ctype(&ty, func.name_span)?, "v_this".to_string()));
@@ -7635,6 +7691,7 @@ impl<'a> Emitter<'a> {
             match lent.iter().find(|(at, _)| *at == position) {
                 Some((_, given)) => {
                     params.push((given.env.clone(), format!("v_{}", param.name)));
+                    polled.fixed.push(format!("v_{}", param.name));
                     self.bound.insert(format!("v_{}", param.name), given.clone());
                 }
                 None => params.push((self.ctype(&ty, param.ty.span)?, format!("v_{}", param.name))),
@@ -7643,9 +7700,17 @@ impl<'a> Emitter<'a> {
         }
         // A function of the language's own module keeps where the program called it in its
         // frame, as a function that does not wait has it as its last parameter.
-        self.at = self.tracked.contains(&format!("a_init_{plain}"));
+        self.at = match &copied {
+            Some((_, plain, _)) => self.tracked.contains(plain),
+            None => self.tracked.contains(&format!("a_init_{plain}")),
+        };
         if self.at {
             params.push(("const char*".to_string(), "sg_caller".to_string()));
+        }
+        // The copy reaches the body it gives to, after what it is given.
+        if let Some((_, _, id)) = &copied {
+            params.push((format!("struct sg_E{id}*"), "sg_y".to_string()));
+            self.in_func = name.clone();
         }
         self.ret = ret.clone();
         self.temps = 0;
@@ -7674,7 +7739,10 @@ impl<'a> Emitter<'a> {
             for line in self.drops(0) {
                 let _ = writeln!(body, "    {line}");
             }
-            if ret == Ty::Void {
+            // An iterator function that ends has given every item: the loop goes on after it.
+            if copied.is_some() {
+                let _ = writeln!(body, "    {}", code_line(0, true));
+            } else if ret == Ty::Void {
                 body.push_str("    return true;\n");
             }
         }
@@ -7692,7 +7760,8 @@ impl<'a> Emitter<'a> {
             let _ = writeln!(guards, "    sg_guard {guard} = {{ 0 }};");
         }
         self.guards.clear();
-        self.machine_of(&name, &ret, &params, format!("{guards}{body}"), &awaits, func.name_span, true, protos, bodies)
+        // The copy of an iterator function made for a loop is only awaited by the loop.
+        self.machine_of(&name, &ret, &params, polled, format!("{guards}{body}"), &awaits, func.name_span, copied.is_none(), protos, bodies)
     }
 
     /// The machine of an async function, or of a lambda that waits (choice 3041), from the C text
@@ -7701,10 +7770,12 @@ impl<'a> Emitter<'a> {
     /// stopped. A function becomes a task when it is called without `await` (`task`): it has
     /// `a_start_name` too.
     #[allow(clippy::too_many_arguments)]
-    fn machine_of(&mut self, name: &str, ret: &Ty, params: &[(String, String)], text: String, awaits: &[Span], span: Span, task: bool, protos: &mut String, bodies: &mut String) -> Res<()> {
+    fn machine_of(&mut self, name: &str, ret: &Ty, params: &[(String, String)], polled: Polled, text: String, awaits: &[Span], span: Span, task: bool, protos: &mut String, bodies: &mut String) -> Res<()> {
         let name = name.to_string();
         let ret = ret.clone();
-        let hoisted = hoisted(&text, params).map_err(|at| match awaits.get(at) {
+        // A task polls its machine with its frame alone.
+        assert!(!(task && polled.env.is_some()), "a lambda's machine is no task");
+        let hoisted = hoisted(&text, params, &polled.fixed).map_err(|at| match awaits.get(at) {
             Some(span) if at > 0 => not_yet(*span, "`await` in this part of a statement").hint("give the value a name first: `var x = await ...`"),
             Some(_) => not_yet(span, "an async function that leaves from inside an expression while a task it started is not awaited").hint("await the task first"),
             None => not_yet(span, "this async function"),
@@ -7722,7 +7793,7 @@ impl<'a> Emitter<'a> {
         let (mut defines, mut undefines, mut locals) = (String::new(), String::new(), String::new());
         for (ctype, cname) in params {
             let _ = writeln!(fields, "    {ctype} {cname};");
-            if hoisted.params.contains(cname) {
+            if hoisted.params.contains(cname) || hoisted.fixed.contains(cname) {
                 let _ = writeln!(locals, "    {ctype} {cname} = sg_f->{cname};");
                 continue;
             }
@@ -7773,9 +7844,13 @@ impl<'a> Emitter<'a> {
         }
         // It gives its room back when it ends: the machine is `a_body_...`, and `a_poll_...`
         // runs it and then does that.
-        let poll = format!("static bool a_poll_{name}({frame}* sg_f)");
+        let (env_param, env_given) = match &polled.env {
+            Some(env) => (format!(", {env} sg_e"), ", sg_e"),
+            None => (String::new(), ""),
+        };
+        let poll = format!("static bool a_poll_{name}({frame}* sg_f{env_param})");
         let machine = match roomy {
-            true => format!("static bool a_body_{name}({frame}* sg_f)"),
+            true => format!("static bool a_body_{name}({frame}* sg_f{env_param})"),
             false => poll.clone(),
         };
         let takes: String = params.iter().map(|(ctype, cname)| format!(", {ctype} {cname}")).collect();
@@ -7819,6 +7894,10 @@ impl<'a> Emitter<'a> {
             let _ = writeln!(bodies, "    {frame}* sg_unwound __attribute__((cleanup(a_unwind_{name}), unused)) = sg_f;");
         }
         bodies.push_str(&locals);
+        // A lambda that reaches nothing is given an empty struct.
+        if polled.env.is_some() && !mentions(&hoisted.text, "sg_e") {
+            bodies.push_str("    (void)sg_e;\n");
+        }
         if hoisted.resumes > 0 {
             bodies.push_str("    switch (sg_f->sg_state) {\n    case 0: break;\n");
             for n in 1..=hoisted.resumes {
@@ -7835,7 +7914,7 @@ impl<'a> Emitter<'a> {
         bodies.push_str(&undefines);
         // A panic that unwinds the machine ends its task, which frees the whole stack.
         if roomy {
-            let _ = writeln!(bodies, "{poll} {{ if (!a_body_{name}(sg_f)) return false; sg_iframe_give(&sg_f->{ISLOT}); return true; }}");
+            let _ = writeln!(bodies, "{poll} {{ if (!a_body_{name}(sg_f{env_given})) return false; sg_iframe_give(&sg_f->{ISLOT}); return true; }}");
         }
         bodies.push('\n');
         Ok(())
@@ -7933,14 +8012,15 @@ impl<'a> Emitter<'a> {
         // says so by its number.
         if let Some(body) = self.body_fns.last() {
             body.leaves.set(true);
+            let code = code_line(2, body.machine);
             return match value {
-                Some(value) => format!("sg_yr{} = {value}; return 2;", body.id),
-                None => "return 2;".to_string(),
+                Some(value) => format!("sg_yr{} = {value}; {code}", body.id),
+                None => code,
             };
         }
         // An iterator function that ends lets the loop go on after it.
         if self.copy.is_some() && value.is_none() {
-            return "return 0;".to_string();
+            return code_line(0, self.copy_machine());
         }
         match (self.awaits.is_some(), value) {
             (false, Some(value)) => format!("return {value};"),
@@ -9074,15 +9154,16 @@ impl<'a> Emitter<'a> {
         self.ways_out += 1;
         match self.body_fns.last().map(|body| (body.id, body.base)) {
             Some((id, base)) => {
+                let machine = self.body_fns.last().expect("found above").machine;
                 self.body_fns.last().expect("found above").leaves.set(true);
                 let mut lines = vec![format!("sg_yl{id} = {code};")];
                 lines.extend(self.drops(base));
-                lines.push("return 3;".to_string());
+                lines.push(code_line(3, machine));
                 lines
             }
             None => {
                 let mut lines = self.drops(0);
-                lines.push(format!("return {code};"));
+                lines.push(code_line(code, self.copy_machine()));
                 lines
             }
         }
@@ -9096,9 +9177,27 @@ impl<'a> Emitter<'a> {
         let _ = owner;
         let item = self.written(&func.ret)?;
         let given = self.head_value(bare(value), &item)?;
+        let body = self.body_names[&to].clone();
+        // A body that waits is awaited, its frame in the frame of this copy (choice 3043).
+        if self.machine_bodies.contains(&to) {
+            let frame = self.temp();
+            self.pre.push(format!("F_{body} {frame};"));
+            self.pre.push(format!("a_init_{body}(&{frame}, sg_y, {given});"));
+            self.resume_point(value.span);
+            self.pre.push(format!("if (!a_poll_{body}(&{frame})) return false;"));
+            self.flush_pre(pad, out);
+            self.flush_post(pad, out);
+            if !self.bodies_leave.contains(&to) {
+                return Ok(());
+            }
+            let code = self.temp();
+            let _ = writeln!(out, "{pad}int {code} = {frame}.sg_ret;");
+            let lines = self.left_lines(&code);
+            let _ = writeln!(out, "{pad}if ({code}) {{ {} }}", lines.join(" "));
+            return Ok(());
+        }
         self.flush_pre(pad, out);
         // A body that never leaves its loop is asked nothing after a round (choice 2880).
-        let body = self.body_names[&to].clone();
         if !self.bodies_leave.contains(&to) {
             let _ = writeln!(out, "{pad}(void){body}(sg_y, {given});");
             self.flush_post(pad, out);
@@ -9110,6 +9209,11 @@ impl<'a> Emitter<'a> {
         let lines = self.left_lines(&code);
         let _ = writeln!(out, "{pad}if ({code}) {{ {} }}", lines.join(" "));
         Ok(())
+    }
+
+    /// Whether the copy of an iterator function being written is an async machine.
+    fn copy_machine(&self) -> bool {
+        self.copy.is_some() && self.machine_copies.contains(&self.in_func)
     }
 
     /// The name in C of the iterator function the copy being written is one of.
@@ -9133,7 +9237,21 @@ impl<'a> Emitter<'a> {
             self.copy_passes = true;
             let to = self.copy.expect("a loop that gives its items on is in an iterator function");
             self.iter_site = Some((to, "sg_y".to_string()));
-            let call = self.first(iter, true)?;
+            // The copy given on to waits where the function does or the body does (choice
+            // 3043), and is awaited here.
+            self.iter_machine = over.waits || self.machine_bodies.contains(&to);
+            let call = self.first(iter, true);
+            self.iter_machine = false;
+            let call = call?;
+            let call = match self.iter_frame.take() {
+                Some((frame, copy)) => {
+                    self.pre.push(format!("{call};"));
+                    self.resume_point(iter.span);
+                    self.pre.push(format!("if (!a_poll_{copy}(&{frame})) return false;"));
+                    format!("{frame}.sg_ret")
+                }
+                None => call,
+            };
             self.flush_pre(&pad, out);
             if !self.bodies_leave.contains(&to) {
                 let _ = writeln!(out, "{pad}(void){call};");
@@ -9154,10 +9272,21 @@ impl<'a> Emitter<'a> {
         if id > 100_000 {
             return Err(Diag::error(iter.span, "the copies of the iterator functions of this loop ask for one another without end"));
         }
+        // A body that waits is an async machine of its own (choice 3043): one that awaits, or
+        // gives to a body that is one. Its copy is a machine then, and so is the copy of a
+        // function that waits.
+        let body_machine = crate::waits::block_waits(body) || (block_yields(body) && self.copy.is_some_and(|to| self.machine_bodies.contains(&to)));
+        if body_machine {
+            self.machine_bodies.insert(id);
+        }
         // What the function is given is computed before the first round.
         self.nothing_gone();
         self.iter_site = Some((id, format!("&sg_e{id}")));
-        let call = self.first(iter, true)?;
+        self.iter_machine = over.waits || body_machine;
+        let call = self.first(iter, true);
+        self.iter_machine = false;
+        let call = call?;
+        let frame = self.iter_frame.take();
         let before: Vec<String> = std::mem::take(&mut self.pre);
         let after: Vec<String> = std::mem::take(&mut self.post).into_iter().rev().collect();
         // The body, as a function. Its guards are its own, and a `break` in it is of this loop.
@@ -9166,21 +9295,52 @@ impl<'a> Emitter<'a> {
         self.temps += 1;
         let item_name = format!("v_{}_{}", local_cname(var), self.temps);
         let owned = self.unwinds && self.droppable(&item);
-        let (param, line) = match owned {
+        let (param, line) = match owned && !body_machine {
             true => {
                 let attr = self.cleanup(&item_name, &item);
                 (format!("sg_p_{item_name}"), format!("{item_c} {item_name}{attr} = sg_p_{item_name};{}", unnamed(var, &item_name)))
             }
             false => (item_name.clone(), unnamed(var, &item_name).trim_start().to_string()),
         };
-        let local = Local { name: var.to_string(), cname: item_name, ty: item, gone: false, drop: None };
+        let local = Local { name: var.to_string(), cname: item_name.clone(), ty: item.clone(), gone: false, drop: None };
         let guards_before = self.guard_decls.len();
         let break_to = self.break_to.take();
         let unchecked = std::mem::take(&mut self.unchecked);
-        self.body_fns.push(BodyFn { id, base: self.scopes.len(), loops: self.loops.len(), jumps: Vec::new(), leaves: std::cell::Cell::new(false) });
+        // A body that waits is written as an async function is: what waits in it comes back to
+        // places of its own, and what it drops as a panic unwinds it is in its frame.
+        let machine_name = format!("{}_b{id}", self.written_in.strip_prefix("a_poll_").unwrap_or(&self.written_in));
+        let kept = match body_machine {
+            true => {
+                let kept = (
+                    self.awaits.replace(vec![iter.span]),
+                    std::mem::replace(&mut self.written_in, format!("a_poll_{machine_name}")),
+                    std::mem::take(&mut self.exit_blocks),
+                    std::mem::take(&mut *self.frame_drops.borrow_mut()),
+                    std::mem::take(&mut self.cleaned),
+                    self.closing.take(),
+                    std::mem::take(&mut self.guard_decls),
+                );
+                if self.mentions_writer(body) {
+                    self.made.extend(["closing".to_string(), "async io".to_string(), "tasks".to_string()]);
+                    self.closing = Some(self.loc(iter.span));
+                }
+                if owned {
+                    self.frame_dropped(&item_name, &item);
+                }
+                Some(kept)
+            }
+            false => None,
+        };
+        // A body that does not wait is a function that does not, in an async function too, as
+        // a lambda is: what it drops it drops at once.
+        let outer_awaits = (!body_machine).then(|| self.awaits.take());
+        self.body_fns.push(BodyFn { id, base: self.scopes.len(), loops: self.loops.len(), jumps: Vec::new(), leaves: std::cell::Cell::new(false), machine: body_machine });
         self.loops.push(self.scopes.len());
         let mut text = String::new();
         let written = self.block_with(body, 1, &mut text, vec![(local, line)]);
+        if let Some(awaits) = outer_awaits {
+            self.awaits = awaits;
+        }
         self.loops.pop();
         let body_fn = self.body_fns.pop().expect("pushed above");
         if body_fn.leaves.get() {
@@ -9188,13 +9348,29 @@ impl<'a> Emitter<'a> {
         }
         self.break_to = break_to;
         self.unchecked = unchecked;
-        written?;
-        if !ends_by_leaving(body) {
-            text.push_str("    return 0;\n");
+        // The body ends a round where it ends, before the ways out of the machine.
+        if written.is_ok() && !ends_by_leaving(body) {
+            let _ = writeln!(text, "    {}", code_line(0, body_machine));
         }
-        let guards: Vec<String> = self.guard_decls.drain(guards_before..).collect();
-        if !guards.is_empty() {
-            text.insert_str(0, &format!("    sg_guard {};\n", guards.iter().map(|name| format!("{name} = {{ 0 }}")).collect::<Vec<_>>().join(", ")));
+        let machine = kept.map(|(awaits, written_in, exit_blocks, frame_drops, cleaned, closing, guard_decls)| {
+            for block in std::mem::take(&mut self.exit_blocks) {
+                text.push_str(&block);
+            }
+            let guards: String = std::mem::replace(&mut self.guard_decls, guard_decls).iter().map(|guard| format!("    sg_guard {guard} = {{ 0 }};\n")).collect();
+            let waited = std::mem::replace(&mut self.awaits, awaits).expect("set above");
+            let own_drops = std::mem::replace(&mut *self.frame_drops.borrow_mut(), frame_drops);
+            self.written_in = written_in;
+            self.exit_blocks = exit_blocks;
+            self.cleaned = cleaned;
+            let own_closing = std::mem::replace(&mut self.closing, closing);
+            (guards, waited, own_drops, own_closing)
+        });
+        written?;
+        if machine.is_none() {
+            let guards: Vec<String> = self.guard_decls.drain(guards_before..).collect();
+            if !guards.is_empty() {
+                text.insert_str(0, &format!("    sg_guard {};\n", guards.iter().map(|name| format!("{name} = {{ 0 }}")).collect::<Vec<_>>().join(", ")));
+            }
         }
         // What the body reaches of the function around it: the variables it names, where the
         // function around it returns to and where a loop around that one is left, the place a
@@ -9218,24 +9394,45 @@ impl<'a> Emitter<'a> {
             reached.push(Reached::at("sg_y", format!("struct sg_E{to}*")));
         }
         let (mut text, fields, addresses) = through_env(text, &reached);
-        if self.debug {
+        if self.debug && machine.is_none() {
             text = nodebug_temps(&text);
         }
-        let _ = writeln!(self.side_protos, "struct sg_E{id} {{{fields} char sg_none; }};");
-        // Put into the copy that calls it wherever it is called: the C compiler reads a function
-        // by itself first, and there a write through what the body reaches may be a write to
-        // anything, which costs a loop its vector form (measured: twice the time of the loop
-        // written by hand, and the same time once the two are one).
-        let body_name = format!("{}_b{id}", self.written_in);
-        self.body_names.insert(id, body_name.clone());
-        let head = format!("__attribute__((always_inline)) static inline int {body_name}(struct sg_E{id}* sg_e, {item_c} {param})");
-        let _ = writeln!(self.side_protos, "{head};");
-        let mut side = std::mem::take(&mut self.side_bodies);
-        self.line_mark(iter.span, &mut side);
-        let _ = writeln!(side, "{head} {{\n    (void)sg_e;\n{text}}}");
-        side.push_str(C_LINES);
-        side.push('\n');
-        self.side_bodies = side;
+        // Before the frames of the async functions, which hold it when the loop is in one.
+        let _ = writeln!(self.env_types, "struct sg_E{id} {{{fields} char sg_none; }};");
+        match machine {
+            // The machine, written beside the other bodies, with what it drops as a panic
+            // unwinds it and the writers it closes.
+            Some((guards, waited, own_drops, own_closing)) => {
+                self.body_names.insert(id, machine_name.clone());
+                let _ = writeln!(self.types, "typedef struct F_{machine_name} F_{machine_name};");
+                let params = vec![(format!("struct sg_E{id}*"), "sg_e".to_string()), (item_c.clone(), item_name.clone())];
+                let (mut protos, mut bodies) = (std::mem::take(&mut self.side_protos), std::mem::take(&mut self.side_bodies));
+                let drops_was = std::mem::replace(&mut *self.frame_drops.borrow_mut(), own_drops);
+                let closing_was = std::mem::replace(&mut self.closing, own_closing);
+                let made = self.machine_of(&machine_name, &Ty::Int(IntTy::Int), &params, Polled::default(), format!("{guards}{text}"), &waited, iter.span, false, &mut protos, &mut bodies);
+                *self.frame_drops.borrow_mut() = drops_was;
+                self.closing = closing_was;
+                self.side_protos = protos;
+                self.side_bodies = bodies;
+                made?;
+            }
+            // Put into the copy that calls it wherever it is called: the C compiler reads a
+            // function by itself first, and there a write through what the body reaches may be a
+            // write to anything, which costs a loop its vector form (measured: twice the time of
+            // the loop written by hand, and the same time once the two are one).
+            None => {
+                let body_name = format!("{}_b{id}", self.written_in);
+                self.body_names.insert(id, body_name.clone());
+                let head = format!("__attribute__((always_inline)) static inline int {body_name}(struct sg_E{id}* sg_e, {item_c} {param})");
+                let _ = writeln!(self.side_protos, "{head};");
+                let mut side = std::mem::take(&mut self.side_bodies);
+                self.line_mark(iter.span, &mut side);
+                let _ = writeln!(side, "{head} {{\n    (void)sg_e;\n{text}}}");
+                side.push_str(C_LINES);
+                side.push('\n');
+                self.side_bodies = side;
+            }
+        }
         // The loop: the call, and where it goes when the body left it.
         for line in before {
             let _ = writeln!(out, "{pad}{line}");
@@ -9249,9 +9446,21 @@ impl<'a> Emitter<'a> {
             let _ = writeln!(out, "{inner}int {left_slot} = 0;");
         }
         let _ = writeln!(out, "{inner}struct sg_E{id} sg_e{id} = {{ {addresses}0 }};");
+        // A copy that is an async machine runs in its frame, awaited here (choice 3043).
+        let call = match frame {
+            Some((frame, copy)) => {
+                let _ = writeln!(out, "{inner}{call};");
+                self.resume_point(iter.span);
+                let resume = self.pre.pop().expect("pushed by `resume_point`");
+                let _ = writeln!(out, "{inner}{resume}");
+                let _ = writeln!(out, "{inner}if (!a_poll_{copy}(&{frame})) return false;");
+                format!("{frame}.sg_ret")
+            }
+            None => call,
+        };
         // A body that only goes on or leaves its own loop is asked nothing after the loop.
         let code = self.temp();
-        let asked = mentions(&text, "return 2;") || left || !body_fn.jumps.is_empty();
+        let asked = gives_code(&text, 2) || left || !body_fn.jumps.is_empty();
         match asked {
             true => {
                 let _ = writeln!(out, "{inner}int {code} = {call};");
@@ -9263,7 +9472,7 @@ impl<'a> Emitter<'a> {
         for line in after {
             let _ = writeln!(out, "{inner}{line}");
         }
-        if mentions(&text, "return 2;") {
+        if gives_code(&text, 2) {
             let lines = self.leave_lines(returns.then_some(ret_slot.as_str()));
             let _ = writeln!(out, "{inner}if ({code} == 2) {{ {} }}", lines.join(" "));
         }
@@ -9429,7 +9638,7 @@ impl<'a> Emitter<'a> {
         let written = format!("{}_lb{}", self.written_in, self.lambdas);
         let name = written.strip_prefix("a_poll_").unwrap_or(&written).to_string();
         let _ = writeln!(self.types, "typedef struct F_{name} F_{name};");
-        let mut fields: Vec<(String, String)> = vec![(String::new(), "sg_e".to_string())];
+        let mut fields: Vec<(String, String)> = Vec::new();
         let mut names = Vec::new();
         let mut owned = Vec::new();
         for ((param, _), ty) in lambda.params.iter().zip(params) {
@@ -9507,14 +9716,15 @@ impl<'a> Emitter<'a> {
         let (text, env_fields, addresses) = through_env(text, &reached);
         let env = format!("struct {name}_e");
         let _ = writeln!(self.env_types, "{env} {{{env_fields} char sg_none; }};");
-        fields[0].0 = format!("{env}*");
         self.sigs.insert(format!("a_init_{name}"), params.to_vec());
         // The machine, written beside the bodies of the other lambdas, with what it drops as a
         // panic unwinds it and the writers it closes.
         let (mut protos, mut bodies) = (std::mem::take(&mut self.side_protos), std::mem::take(&mut self.side_bodies));
         let drops_was = std::mem::replace(&mut *self.frame_drops.borrow_mut(), own_drops);
         let closing_was = std::mem::replace(&mut self.closing, own_closing);
-        let made = self.machine_of(&name, ret, &fields, format!("{guards}{text}"), &waited, span, false, &mut protos, &mut bodies);
+        // What it reaches is given to its `a_poll_` each time it is polled (choice 3056).
+        let polled = Polled { fixed: Vec::new(), env: Some(format!("{env}*")) };
+        let made = self.machine_of(&name, ret, &fields, polled, format!("{guards}{text}"), &waited, span, false, &mut protos, &mut bodies);
         *self.frame_drops.borrow_mut() = drops_was;
         self.closing = closing_was;
         self.side_protos = protos;
@@ -9608,7 +9818,8 @@ impl<'a> Emitter<'a> {
             if code != 0 {
                 self.body_fns.last().expect("found above").leaves.set(true);
             }
-            let _ = writeln!(out, "{pad}return {code};");
+            let machine = self.body_fns.last().expect("found above").machine;
+            let _ = writeln!(out, "{pad}{}", code_line(code, machine));
             return;
         }
         // What the loop body declared ends here, and with a name, what the bodies of the
@@ -11051,8 +11262,9 @@ impl<'a> Emitter<'a> {
         let mut parts: Vec<Part> = leading;
         // The lambdas given, by the places of the parameters they are given to.
         let mut lent: Vec<(usize, Lent)> = Vec::new();
-        // An async function awaited holds what a lambda reaches while this one waits for it.
-        let lasting = self.awaits.is_some() && name.starts_with("a_init_");
+        // An async function awaited holds what a lambda reaches while this one waits for it, and
+        // so does the copy of an iterator function that is an async machine (choice 3043).
+        let lasting = (self.awaits.is_some() && name.starts_with("a_init_")) || (over.is_some() && self.iter_machine);
         for (position, arg) in args.iter().enumerate() {
             if let Some((given, value)) = self.lent_arg(arg, lasting)? {
                 parts.push(Part { ctype: given.env.clone(), value, effect: Effect::Reads, settled: true, pre: (self.pre.len(), self.pre.len()), leaves: false, span: arg.span, owns: None });
@@ -11091,7 +11303,19 @@ impl<'a> Emitter<'a> {
                     self.copies.push((name.clone(), id, lent));
                 }
                 values.push(reaches);
-                Some(format!("{name}_y{id}"))
+                // A copy that is an async machine is started in a frame (choice 3043).
+                let copy = format!("{name}_y{id}");
+                match std::mem::take(&mut self.iter_machine) {
+                    true => {
+                        let frame = self.temp();
+                        self.pre.push(format!("F_{copy} {frame};"));
+                        values.insert(0, format!("(&{frame})"));
+                        self.machine_copies.insert(copy.clone());
+                        self.iter_frame = Some((frame, copy.clone()));
+                        Some(format!("a_init_{copy}"))
+                    }
+                    false => Some(copy),
+                }
             }
             // A call given lambdas runs the copy of the function made for them, through its
             // door when the function has one.
@@ -12891,10 +13115,6 @@ impl<'a> Emitter<'a> {
             if let Some((recv, owner, this, whole)) = method {
                 leading.push(self.method_receiver(recv, owner, this, whole)?);
             }
-            // A lambda's machine is given what it reaches first.
-            if let Some((ctype, value)) = reached {
-                leading.push(Part { ctype, value, effect: Effect::Reads, settled: true, pre: (self.pre.len(), self.pre.len()), leaves: false, span: inner.span, owns: None });
-            }
             self.site = Some(inner.span);
             self.lent_called = None;
             let init = self.call_with(format!("a_init_{name}"), leading, args, head, &Ty::Void)?;
@@ -12909,7 +13129,9 @@ impl<'a> Emitter<'a> {
             };
             self.pre.push(format!("{init};"));
             self.resume_point(expr.span);
-            self.pre.push(format!("if (!a_poll_{name}(&{frame})) return false;"));
+            // A lambda's machine is given what it reaches each time it is polled (choice 3056).
+            let env = reached.map(|(_, value)| format!(", {value}")).unwrap_or_default();
+            self.pre.push(format!("if (!a_poll_{name}(&{frame}{env})) return false;"));
             return result(self, if matches!(expr.ty, Ty::Void | Ty::Never) { String::new() } else { format!("{frame}.sg_ret") });
         }
         // An async method awaited through an interface (choice 2940): its frame lies in the
@@ -14920,9 +15142,20 @@ impl<'a> Emitter<'a> {
                     for line in self.drops(self.floor()) {
                         let _ = writeln!(block, "    {line}");
                     }
-                    block.push_str("    return true;\n");
+                    // The body of a loop that waits gives the value to the function around it,
+                    // and says so by its number (choice 3043).
+                    match self.body_fns.last() {
+                        Some(body) => {
+                            body.leaves.set(true);
+                            let _ = writeln!(block, "    {}", code_line(2, true));
+                            exit.push(format!("sg_yr{} = {returned}; goto {label};", body.id));
+                        }
+                        None => {
+                            block.push_str("    return true;\n");
+                            exit.push(format!("sg_f->sg_ret = {returned}; goto {label};"));
+                        }
+                    }
                     self.exit_blocks.push(block);
-                    exit.push(format!("sg_f->sg_ret = {returned}; goto {label};"));
                 } else {
                     exit.extend(self.drops(self.floor()));
                     exit.push(self.return_line(Some(&returned)));
@@ -17328,6 +17561,22 @@ struct Hoisted {
     fields: Vec<Field>,
     resumes: usize,
     params: Vec<String>,
+    /// The parameters that never change (`Polled::fixed`), which the body uses and whose address
+    /// it never takes: read from the frame each time the function is polled, never written back.
+    fixed: Vec<String>,
+}
+
+/// What the machine of an async function is given beyond its frame.
+#[derive(Default)]
+struct Polled {
+    /// The parameters that are never given another value and that the frame never drops: what
+    /// a lambda given to the function reaches. Each whose address is not taken is a variable of
+    /// C, read from the frame each time the function is polled (choice 3056).
+    fixed: Vec<String>,
+    /// The C type of what the machine of a lambda reaches (`sg_e`), given to its `a_poll_` by
+    /// the function that awaits it, each time it polls it, rather than kept in its frame
+    /// (choice 3056).
+    env: Option<String>,
 }
 
 /// The C types of what an async function keeps as a variable of C (choice 3050): the numbers,
@@ -17418,8 +17667,9 @@ const NOT_TYPES: &[&str] = &["return", "if", "else", "while", "for", "do", "swit
 /// only when the function comes back there from its `switch` (`if (0) { sg_r1:; ... }`): an
 /// `await` of a call that ends at once costs nothing more. The parameters that are numbers are
 /// read from the frame each time the function is polled (`Hoisted::params`) and written back
-/// as the variables are, since a parameter can be given another value.
-fn hoisted(body: &str, params: &[(String, String)]) -> Result<Hoisted, usize> {
+/// as the variables are, since a parameter can be given another value; those that never change
+/// (`fixed`, choice 3056) are only read.
+fn hoisted(body: &str, params: &[(String, String)], fixed: &[String]) -> Result<Hoisted, usize> {
     #[derive(Clone, Copy, PartialEq)]
     enum Ctx {
         Block,
@@ -17610,6 +17860,9 @@ fn hoisted(body: &str, params: &[(String, String)]) -> Result<Hoisted, usize> {
         };
     }
     let kept_params: Vec<String> = params.iter().filter(|(ctype, cname)| NUMBER_TYPES.contains(&ctype.as_str()) && !addressed.contains(cname.as_str())).map(|(_, cname)| cname.clone()).collect();
+    // One the body does not use stays in the frame: a variable of C not used is an error with
+    // the warnings of a debug build.
+    let fixed: Vec<String> = fixed.iter().filter(|cname| !addressed.contains(cname.as_str()) && !kept_params.contains(cname) && uses.contains_key(cname.as_str())).cloned().collect();
     // A place to come back to reads back the variables of C it lies across, and only when the
     // `switch` jumps there: a call that ends at once goes on with them as they are.
     for &(at, edit, n) in &marks {
@@ -17638,7 +17891,7 @@ fn hoisted(body: &str, params: &[(String, String)]) -> Result<Hoisted, usize> {
         from = end;
     }
     text.push_str(&body[from..]);
-    Ok(Hoisted { text, fields, resumes, params: kept_params })
+    Ok(Hoisted { text, fields, resumes, params: kept_params, fixed })
 }
 
 /// The type of the end of a channel a method is called on, behind any pointers to it, which
@@ -17718,7 +17971,7 @@ mod tests {
     {
     int32_t v_d = 4;
     }
-    g(v_d, s.v_b, p->v_a);
+    g(v_d, s.v_b, p->v_a, sg_caller);
     double v_e[2];
     if (v_a && v_b) {}
     SG_RESUME(0); if (!poll(&v_xs)) return false;
@@ -17730,13 +17983,16 @@ mod tests {
     return true;
 ";
         let params = [("int32_t", "v_n"), ("const char*", "sg_caller"), ("int32_t", "v_m")].map(|(ty, name)| (ty.to_string(), name.to_string()));
-        let made = hoisted(body, &params).unwrap_or_else(|at| panic!("not hoisted: {at}"));
+        let made = hoisted(body, &params, &["sg_caller".to_string(), "v_unused".to_string()]).unwrap_or_else(|at| panic!("not hoisted: {at}"));
         let kept: Vec<(&str, Kept)> = made.fields.iter().map(|field| (field.name.as_str(), field.kept)).collect();
         assert_eq!(
             kept,
             [("v_a", Kept::Slot), ("v_xs", Kept::Frame), ("sg_t2", Kept::Local), ("v_b", Kept::Slot), ("v_c", Kept::Frame), ("v_d", Kept::Frame), ("v_e", Kept::Frame), ("v_late", Kept::Local)]
         );
         assert_eq!(made.params, ["v_n"]);
+        // One that never changes is only read, and one not used stays in the frame.
+        assert_eq!(made.fixed, ["sg_caller"]);
+        assert!(!made.text.contains("sg_f->sg_caller = "), "{}", made.text);
         assert_eq!(made.resumes, 1);
         let text = made.text;
         // Read back only when the `switch` jumps to the place to come back to.

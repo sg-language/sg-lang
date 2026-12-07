@@ -1,0 +1,162 @@
+// A `for` over an iterator function in an async function (choice 3043): a body that does not
+// wait is the body of any loop over one, and a body that waits makes the copy of the function
+// made for it an async machine whose `yield` awaits the body. Interpreted and compiled alike.
+
+yield int upTo(int n) {
+    for i in 0..n {
+        yield i
+    }
+}
+
+// Gives the items of another on, and gives in a loop of its own: each waits where the body of
+// the loop over it does.
+yield int both(int n) {
+    for x in upTo(n) {
+        yield x
+    }
+    for x in upTo(n) {
+        yield x * x
+    }
+}
+
+yield string named(int n) {
+    for i in 0..n {
+        yield $"item {i}".toString()
+    }
+}
+
+yield int chosen(read List<int> xs, read Func<int, bool> keep) {
+    for x in read xs {
+        if keep(x) {
+            yield x
+        }
+    }
+}
+
+struct Bag {
+    List<string> names
+
+    yield read string readItems(read this) {
+        for name in read this.names {
+            yield name
+        }
+    }
+}
+
+struct Node {
+    long value
+    Node*? left
+
+    // Goes over itself, giving each item on: a body that does not wait goes over it in an
+    // async function too.
+    yield long values(read this) {
+        yield this.value
+        var left = read this.left
+        if left is not null {
+            for v in left.values() {
+                yield v
+            }
+        }
+    }
+}
+
+async int slow(int x) {
+    await Task.delay(1)
+    return x + 100
+}
+
+// A body that does not wait, which returns from the function around it and leaves the loop.
+async long quiet(int n) {
+    long sum = 0
+    for x in upTo(n) {
+        if x == 7 {
+            return sum
+        }
+        sum += x
+    }
+    sum += await slow(0)
+    return sum
+}
+
+// A body that waits, and returns from the function around it while the copy waits for it.
+async Result<int, string> firstOdd(int from, int n) {
+    for x in upTo(n) {
+        var y = await slow(from + x)
+        if y % 2 == 1 {
+            return Ok(y)
+        }
+        Result<int, string> bad = Error($"even {y}".toString())
+        if y > 204 {
+            _ = try bad
+        }
+    }
+    return Error("none")
+}
+
+// `try` in a body that does not wait, in an async function.
+async Result<int, string> plainTry(int n) {
+    int sum = 0
+    for x in upTo(n) {
+        Result<int, string> step = x == 3 ? Error("three") : Ok(x)
+        sum += try step
+    }
+    return Ok(sum)
+}
+
+async void main() {
+    print(await quiet(5))
+    print(await quiet(10))
+    print(await firstOdd(0, 1) ?? -1)
+    print(await firstOdd(0, 3) ?? -1)
+    print(await firstOdd(106, 4) ?? -1)
+    print(await plainTry(3) ?? -1)
+    print(await plainTry(5) ?? -1)
+
+    long total = 0
+    for x in both(3) {
+        total += x
+        total += await slow(0)
+    }
+    print(total)
+
+    // What the body owns, kept across its waits.
+    var kept = List<string>()
+    for name in named(3) {
+        await Task.delay(1)
+        kept.add(name)
+    }
+    print(kept)
+
+    // A lambda the iterator function is given reads what the body changes.
+    var xs = List<int> { 1, 2, 3, 4, 5, 6 }
+    int limit = 2
+    for x in chosen(read xs, x => x > limit) {
+        limit = await slow(x) - 98
+        print(x)
+    }
+
+    var bag = Bag { names = List<string> { "ada", "grace" } }
+    for name in read bag {
+        print(await slow((int)name.length()))
+    }
+
+    var root = new Node { value = 1, left = new Node { value = 2, left = null } }
+    long values = 0
+    for v in root.values() {
+        values += v
+    }
+    print(values)
+
+    outer: for x in upTo(4) {
+        for y in upTo(3) {
+            await Task.delay(1)
+            if y == 1 && x == 1 {
+                continue outer
+            }
+            if x == 3 {
+                break outer
+            }
+            print($"{x} {y}")
+        }
+    }
+}

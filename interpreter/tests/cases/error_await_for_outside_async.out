@@ -1,0 +1,5 @@
+error: `await for` is written in an async function
+  --> error_await_for_outside_async.sg:10:5
+ 10 |     await for x in lines(3) {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+  hint: make `main` async (`async` in front of it)

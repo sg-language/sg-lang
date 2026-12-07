@@ -1,0 +1,31 @@
+// A body that waits makes the copy of the iterator function an async machine, which does not go
+// over itself (choice 3043): a function that goes over itself is gone over by a body that does
+// not wait.
+struct Node {
+    long value
+    Node*? left
+
+    yield long values(read this) {
+        yield this.value
+        var left = read this.left
+        if left is not null {
+            for v in left.values() {
+                yield v
+            }
+        }
+    }
+}
+
+async long slow(long x) {
+    await Task.delay(1)
+    return x
+}
+
+async void main() {
+    var root = new Node { value = 1, left = new Node { value = 2, left = null } }
+    long sum = 0
+    for x in root.values() {
+        sum += await slow(x)
+    }
+    print(sum)
+}

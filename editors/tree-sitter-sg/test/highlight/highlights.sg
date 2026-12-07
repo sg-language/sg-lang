@@ -133,6 +133,13 @@ async Result<int, IoError> load(read string path, Shape shape) {
     //                                                 ^ constant.builtin
     //                                                        ^ keyword.control
     //                                                                 ^ label
+    rows: await for row in lines(ref text) { continue rows }
+    // <- label
+    //    ^ keyword.control
+    //          ^ keyword.control
+    //              ^ variable
+    //                  ^ keyword.control
+    //                     ^ function
     var area = match shape { Circle(r) when r > 0 => 3 * r * r }
     //         ^ keyword.control
     //               ^ variable.parameter

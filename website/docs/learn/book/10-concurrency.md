@@ -587,6 +587,59 @@ It prints:
 The lambda is lent to the call, as any lambda is: it counts the tries in a variable around it, and no task of it
 is kept, so it is always awaited where it is called.
 
+An [iterator function](08-collections.md#an-iterator-function-of-your-own) gives its items to a loop in an async
+function too, and the body of the loop may await. One that itself waits between its items is written
+`async yield`, and the loop over it `await for`:
+
+```sg
+async string? fetchPage(int i) {
+    await Task.delay(1)
+    if i == 3 {
+        return null
+    }
+    return $"page {i}".toString()
+}
+
+async yield string pages() {
+    var i = 0
+    while true {
+        var page = await fetchPage(i)
+        if page is null {
+            return
+        }
+        yield page
+        i += 1
+    }
+}
+
+async int save(read string page) {
+    await Task.delay(1)
+    return (int)page.length()
+}
+
+async void main() {
+    var saved = 0
+    await for page in pages() {
+        saved += await save(read page)
+        print(page)
+    }
+    print($"{saved} bytes")
+}
+```
+
+It prints:
+
+```text
+page 0
+page 1
+page 2
+18 bytes
+```
+
+`pages` waits for each page before it gives it, and the loop waits with it; the body waits for each save. No
+list of the pages is made and no task is started: compiled, `pages` runs inside the task of `main`, as an awaited
+call does. A `for` over `pages` would be an error that shows the `await for`.
+
 ## Cancellation
 
 A `CancellationSource` cancels; its `token()` is handed to the work, which looks at it where it chooses:

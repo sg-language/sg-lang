@@ -1,0 +1,178 @@
+// An iterator function that waits, `async yield T name(...)`, gone over with `await for`
+// (choice 3044): its copy for each loop is an async machine, which awaits what it awaits between
+// its items and awaits the body of the loop where the body waits. Interpreted and compiled alike.
+
+async int slow(int x) {
+    await Task.delay(1)
+    return x + 100
+}
+
+async yield int numbers(int n) {
+    for i in 0..n {
+        yield await slow(i)
+    }
+}
+
+// What it gives it owns, and it ends early with `return`.
+async yield string names(int n, int stop) {
+    var held = List<string> { "held by names" }
+    for i in 0..n {
+        if i == stop {
+            print(held)
+            return
+        }
+        await Task.delay(1)
+        yield $"name {i}".toString()
+    }
+}
+
+yield int upTo(int n) {
+    for i in 0..n {
+        yield i
+    }
+}
+
+// Gives the items of one that waits and of one that does not on.
+async yield int both(int n) {
+    await for x in numbers(n) {
+        yield x
+    }
+    for x in upTo(n) {
+        yield x * 10
+    }
+}
+
+// Given a lambda that waits and one that does not.
+async yield int chosen(int n, read Func<int, bool> keep, read async Func<int, int> step) {
+    for i in 0..n {
+        if keep(i) {
+            yield await step(i)
+        }
+    }
+}
+
+async yield T each<T>(read List<T> xs) where T : IClonable {
+    for x in read xs {
+        await Task.delay(1)
+        yield x.clone()
+    }
+}
+
+// An item lent to look at, out of what it is lent.
+async yield read string longer(read List<string> xs, nint than) {
+    for x in read xs {
+        await Task.delay(1)
+        if x.length() > than {
+            yield x
+        }
+    }
+}
+
+struct Shelf {
+    List<int> counts
+
+    async yield int readItems(read this) {
+        for c in read this.counts {
+            await Task.delay(1)
+            yield c
+        }
+    }
+
+    // An item lent to change.
+    async yield ref int refItems(ref this) {
+        for c in ref this.counts {
+            await Task.delay(1)
+            yield c
+        }
+    }
+}
+
+async Result<int, string> firstAbove(int limit) {
+    await for x in numbers(10) {
+        if x > limit {
+            return Ok(x)
+        }
+    }
+    return Error("none")
+}
+
+async Result<int, string> summed(int n) {
+    int sum = 0
+    await for x in numbers(n) {
+        Result<int, string> step = x == 103 ? Error("three") : Ok(x)
+        sum += try step
+        await Task.delay(1)
+    }
+    return Ok(sum)
+}
+
+// Two tasks go over the same function at once, each with a copy of its own.
+async long added(int n) {
+    long sum = 0
+    await for x in numbers(n) {
+        sum += x
+    }
+    return sum
+}
+
+async void main() {
+    await for name in names(4, 2) {
+        print(name)
+        await Task.delay(1)
+    }
+    long total = 0
+    await for x in both(3) {
+        total += x
+        total += await slow(0)
+    }
+    print(total)
+    print(await firstAbove(104) ?? -1)
+    print(await firstAbove(500) ?? -1)
+    print(await summed(3) ?? -1)
+    print(await summed(5) ?? -1)
+
+    long sum = 0
+    int times = 3
+    await for x in chosen(6, i => i % 2 == 0, i => await slow(i * times)) {
+        sum += x
+        await for y in numbers(2) {
+            sum += await slow(y)
+        }
+    }
+    print(sum)
+
+    var words = List<string> { "ada", "grace", "al" }
+    await for word in each(read words) {
+        print(word)
+    }
+    await for word in longer(read words, 2) {
+        print(word.length())
+    }
+
+    var shelf = Shelf { counts = List<int> { 1, 2, 3 } }
+    await for c in ref shelf {
+        c = await slow(c)
+    }
+    await for c in read shelf {
+        if c == 103 {
+            break
+        }
+        print(c)
+    }
+
+    var first = added(3)
+    var second = added(4)
+    print(await first + await second)
+
+    outer: await for x in numbers(4) {
+        await for y in names(2, 5) {
+            if x == 101 {
+                continue outer
+            }
+            if x == 103 {
+                break outer
+            }
+            print($"{x} {y}")
+        }
+    }
+}

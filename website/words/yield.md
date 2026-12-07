@@ -2,7 +2,7 @@
 name: yield
 kind: keyword
 summary: Gives a value to a round of the `for` that goes over an iterator function.
-see: for, return, break, read, ref
+see: for, return, break, read, ref, async, await
 learn: ../docs/learn/book/04-functions.md#declaring-and-returning
 ---
 
@@ -18,6 +18,8 @@ learn: ../docs/learn/book/04-functions.md#declaring-and-returning
 | `yield long values(read this)` | a method |
 | `yield read T readItems(read this)` | the method `for x in read t` goes over; `refItems` for `ref t`, `takeItems` for `t` given to the loop |
 | `for x in multiples(read xs) { ... }` | the only place it is called |
+| `async yield string lines(int count) { ... }` | an iterator function that waits: it may `await` between its items |
+| `await for line in lines(5) { ... }` | the loop over one, in an `async` function; `rows: await for ...` with a name |
 | `return` | ends the iterator function early |
 
 ## What it means
@@ -58,9 +60,23 @@ An iterator method with one of three names makes its type one a `for` goes over 
 `for x in t.readItems()`, `for x in ref t` is `for x in t.refItems()`, and `for x in t`, which hands `t` over, is
 `for x in t.takeItems()`. The loop finds the method by its name, and calls it with nothing more than the value.
 
-A function that can fail on the way gives a `Result` for each item, and the body opens it. An iterator function
-is not `async`, a `for` over one is not written in an `async` function yet, and `yield` is not written in a
-`lock` block.
+A function that can fail on the way gives a `Result` for each item, and the body opens it. `yield` is not written
+in a `lock` block.
+
+In an `async` function the body of a `for` over an iterator function may `await`. An iterator function that waits
+itself, for a line of a file or an answer of a server, is written `async yield T name(...)`, and may `await`
+between its items. The loop over it is written `await for x in name(...)`, as `await lock` and `await select` are:
+it waits while the function does, so it is written in an `async` function, and not in a `lock` block. A `for`
+over one is an error that shows the `await for`, and an `await for` over one that does not wait is an error too.
+Such a function is called at the head of its loop and nowhere else, as any iterator function is: it is not
+awaited as a call, and starts no task.
+
+Compiled, the copy made for a loop whose body waits, or over a function that waits, is an async function of its
+own: its frame lies in the frame of the function the loop is written in, as the frame of an awaited call does,
+and its `yield` awaits the body. No task is started and nothing is put on the heap. Such a copy does not go over
+itself, since its frame would hold its own: a function that waits does not go over itself, and neither does one
+whose loop's body waits. Over a tree, an `async` function goes with a body that does not wait, or gathers the
+items first.
 
 ## Examples
 
@@ -277,3 +293,50 @@ error: `xs` cannot be changed or moved while a `for` goes over `xs`
 ```
 
 `multiples` is in the middle of `xs` whenever the body runs, so the body cannot add to it.
+
+### Items that wait
+
+```sg
+yield int upTo(int n) {
+    for i in 0..n {
+        yield i
+    }
+}
+
+async yield string lines(int count) {
+    for i in 0..count {
+        await Task.delay(1)
+        yield $"line {i}".toString()
+    }
+}
+
+async int lengthOf(string line) {
+    await Task.delay(1)
+    return (int)line.length()
+}
+
+async void main() {
+    int total = 0
+    for i in upTo(3) {
+        total += await lengthOf($"{i}".toString())
+    }
+    await for line in lines(5) {
+        if line == "line 3" {
+            break
+        }
+        print(line)
+        total += await lengthOf(line)
+    }
+    print(total)
+}
+```
+
+```text
+line 0
+line 1
+line 2
+21
+```
+
+The body of the loop over `upTo` awaits, so its copy waits with it. `lines` waits before each item, and the
+`await for` waits for it; at `"line 3"` the body leaves the loop, and `lines` ends there.

@@ -1,0 +1,6 @@
+error: `lines` waits between its items, and a loop over it is written `await for`
+  the loop waits while the function does, as `await` waits for a call
+  --> error_await_for_unawaited.sg:10:14
+ 10 |     for x in lines(3) {
+    |              ^^^^^^^^
+  hint: `await for x in lines(3) { ... }`

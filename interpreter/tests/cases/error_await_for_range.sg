@@ -1,0 +1,6 @@
+// `await for` goes over an iterator function that waits, and a range is not one (choice 3044).
+async void main() {
+    await for i in 0..3 {
+        print(i)
+    }
+}

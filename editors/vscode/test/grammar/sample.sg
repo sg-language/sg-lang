@@ -76,6 +76,28 @@ string describe(int n) {
     }
 }
 
+async string named(int i) {
+    await Task.delay(1)
+    return describe(i)
+}
+
+async yield string lines(int n) {
+    for i in 0..n {
+        yield await named(i)
+    }
+}
+
+async void printLines() {
+    rows: await for line in lines(2) {
+        for c in line.chars() {
+            if c == ' ' {
+                continue rows
+            }
+        }
+        print(line)
+    }
+}
+
 test "twice doubles a number" {
     assert((twice("21") ?? 0) == 42)
 }

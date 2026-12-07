@@ -2,7 +2,7 @@
 name: async
 kind: keyword
 summary: Makes a function a light task, which may await and never holds its thread.
-see: await, Task, TaskGroup, CancellationSource, shared
+see: await, Task, TaskGroup, CancellationSource, shared, yield
 learn: ../docs/learn/book/10-concurrency.md#async-functions
 library: ../docs/library/tasks.md#taskr
 ---
@@ -21,6 +21,7 @@ library: ../docs/library/tasks.md#taskr
 | `await f(x)` | runs `f` as part of this task, and gives what it returns |
 | `f(x).wait()` | waits for it from code that is not async |
 | `async int retry(read async Func<int, int?> attempt)` | takes a function lent to the call that may wait: a lambda that awaits, or an async function by its name |
+| `async yield string lines(int count) { ... }` | an iterator function that waits between its items, gone over with `await for` |
 
 ## What it means
 
@@ -40,6 +41,9 @@ on, so it may borrow. Every task is waited for, on every path, with `await` or w
 An async function is not a value: it is called by its name, not kept in a variable or given to `Task.run`.
 It goes by its name to a `read async Func` parameter of another async function, which awaits it where it calls
 it, as it goes to a lambda that awaits ([`x => ...`](lambda.md)).
+
+`async yield T name(...)` is an [iterator function](yield.md) that may await between its items. Its call
+starts no task: it is called at the head of `await for x in name(...)`, which waits while it does.
 
 An [interface](interface.md) of the program declares async methods too. A call through the interface is
 awaited where it is written, and an async method may await itself that way.

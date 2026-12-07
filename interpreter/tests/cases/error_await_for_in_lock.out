@@ -1,0 +1,6 @@
+error: `await for` awaits the function for each item, and a `lock` block does not wait
+  a task that holds a lock never waits, so it always lets the lock go: locks and waits cannot deadlock
+  --> error_await_for_in_lock.sg:12:24
+ 12 |         await for x in lines(2) {
+    |                        ^^^^^^^^
+  hint: go over the items before the block or after it
