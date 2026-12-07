@@ -18,7 +18,7 @@ and where the arithmetic comes from.*
 
 ## What it is for
 
-Every later part needs it: TLS ([part 12](README.md#the-parts-in-order)) its ciphers, key exchange and
+Every later part needs it: TLS ([part 12](tls.md)) its ciphers, key exchange and
 signatures; the cookies and tokens of [part 8](http-middleware.md#who-asks-and-may-they) a key ring, HMAC and the
 signatures of JWT; PostgreSQL's sign-in ([part 13](README.md#the-parts-in-order)) SCRAM, which is PBKDF2 and HMAC;
 WebSocket ([part 15](README.md#the-parts-in-order)) SHA-1 for its handshake; a program the hash of its users'
@@ -150,7 +150,7 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
 13. **The formats a program meets:** PEM (RFC 7468) holding PKCS #8 private keys and SPKI public keys, their DER
     read by a reader of ASN.1 written in SG that takes DER and nothing looser (the shortest length only, a depth of
     32, a length that fits in what is left), and JWK (RFC 7517) for the keys a token's issuer publishes. The same
-    reader of DER reads the certificates of [part 12](README.md#the-parts-in-order). A PKCS #8 file sealed with a
+    reader of DER reads the certificates of [part 12](tls.md#checking-the-other-side). A PKCS #8 file sealed with a
     password is not taken: a secret reaches a program through its settings or a `_FILE` of
     [part 6](http-framework.md#settings).
 
