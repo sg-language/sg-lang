@@ -23,6 +23,17 @@ contract; and a setter has no place in memory, so `ref x.y` and `x.y += 1` would
 use, read from outside and written from inside, is a `public readonly` field. Talked through again if a real need
 shows up.
 
+*Deferred on 7 December 2026: a check on a field* ([choice 3084](decisions/2026-12-07.md#two-words-on-a-field-again)).
+A check is code: a `create` that checks, a distinct type or an enum. A check read by one format alone holds on one
+path of a value, so when a page of HTTP asks for one it comes as a word in front of a field, `public range(13, 120)
+int age`, its bounds consts of the field's type and included, `_` leaving a side open, held wherever the field
+gets a value, as a subtype of Ada holds its range: a value out of range that is known when the program is
+compiled is an error; one read from a format is an error of reading (the code, the path and the message of
+[the errors of reading](directions/foundation/fields.md#reading)); one the program gives while it runs is a panic
+that names the type, the field, the bounds and the value, as an index outside a list is; and `ref` of the field
+itself is an error, since the function given it could write any number there. Only a field with the word pays:
+two comparisons where a value is not known when compiled.
+
 *Deferred on 12 November 2026: generics of your own.* They cost nothing at run time, but they are the largest source of
 concepts in the design (type parameters, `where`, your own `interface`, associated types, conditional `ICopyable`), and
 eleven slices of the interpreter ran without them. `Result<T, E>`, `T?`, `List<T>`, `HashMap<K, V>` and `HashSet<T>`
