@@ -58,11 +58,12 @@ may wait. The function awaits it where it calls it, `await attempt(i)`, or gives
 wait, by its name. A method of an interface takes none.
 
 Compiled, a call given a lambda runs a copy of the function it calls, made for that call: the copy calls the
-lambda's body by its name, and the body reaches the variables around it by their addresses, kept on the stack.
-There is no heap and no call through a pointer, and the C compiler puts the body in its place, so the loop runs
-as the one written by hand. A call through an interface or through a `Func` is not given a lambda, since the
-function it runs is found only when the program runs. A lambda that waits is an async function of its own, whose
-frame lies in the frame of the copy that awaits it.
+lambda's body by its name, and the body reaches the variables around it by their addresses, kept on the stack,
+or by a copy of a number it only reads that nothing changes while the call runs. There is no heap and no call
+through a pointer, and the C compiler puts the body in its place, so the loop runs as the one written by hand. A
+call through an interface or through a `Func` is not given a lambda, since the function it runs is found only
+when the program runs. A lambda that waits is an async function of its own, whose frame lies in the frame of the
+copy that awaits it.
 
 The checker follows the calls through a `Func` as it follows calls by name: in a `lock` block, a call through
 one is refused when it could be a function that waits. `Task.run` takes a `Func` where it takes the name of a

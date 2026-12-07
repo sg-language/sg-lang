@@ -46,11 +46,11 @@ A named function goes to the same parameter by its name, `countIf(read xs, isOdd
 calls it, or gives it on as it is to another `read Func` parameter, and does nothing else with it.
 
 Compiled, each call given a lambda runs a copy of the function it calls, made for that call, which calls the
-lambda's body by its name; the body reaches what it reaches through addresses kept on the stack. There is no
-heap and no call through a pointer, and the C compiler puts the body in place, so the loop runs as the loop
-written by hand. A function that gives the lambda on as it is, to itself too, runs the same copy. A call
-through an interface or through a `Func` is not given a lambda, since the function it runs is found only when
-the program runs.
+lambda's body by its name; the body reaches what it reaches through addresses kept on the stack, or holds a copy
+of a number it only reads that nothing changes while the call runs. There is no heap and no call through a
+pointer, and the C compiler puts the body in place, so the loop runs as the loop written by hand. A function
+that gives the lambda on as it is, to itself too, runs the same copy. A call through an interface or through a
+`Func` is not given a lambda, since the function it runs is found only when the program runs.
 
 A lambda that waits is compiled as an async function of its own: its frame lies in the frame of the copy that
 awaits it, and the variables it reaches lie in the frame of the function it is written in, which waits for the

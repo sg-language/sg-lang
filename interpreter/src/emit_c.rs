@@ -1653,6 +1653,72 @@ fn mentions(code: &str, name: &str) -> bool {
     })
 }
 
+/// Whether the C code takes the address of the variable `name` anywhere (`&(v_k)`, a `read`
+/// it is lent as): a `&` in front of the name, with brackets between them, that does not
+/// follow a value, as the `&` of `x & v_k` does, nor another `&`, as in `a && v_k`.
+fn addressed(code: &str, name: &str) -> bool {
+    let bytes = code.as_bytes();
+    let word = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+    let back = |mut at: usize, skip: &[u8]| {
+        while at > 0 && skip.contains(&bytes[at - 1]) {
+            at -= 1;
+        }
+        at
+    };
+    code.match_indices(name).any(|(at, _)| {
+        let whole = at.checked_sub(1).is_none_or(|prev| !word(bytes[prev])) && bytes.get(at + name.len()).is_none_or(|&next| !word(next));
+        let amp = back(at, b" \t\n(");
+        if !whole || amp == 0 || bytes[amp - 1] != b'&' {
+            return false;
+        }
+        let before = back(amp - 1, b" \t\n");
+        before == 0 || !(word(bytes[before - 1]) || matches!(bytes[before - 1], b')' | b']' | b'&'))
+    })
+}
+
+/// A variable of the functions around it that a body written as a function of its own
+/// reaches, by its name in C, with its C type: through its address, or, for a number, a `bool`
+/// or a `char` that nothing changes while the body may run (`copy`), as a copy of its value.
+struct Reached {
+    name: String,
+    ctype: String,
+    copy: bool,
+}
+
+impl Reached {
+    /// One reached through its address.
+    fn at(name: &str, ctype: impl Into<String>) -> Reached {
+        Reached { name: name.to_string(), ctype: ctype.into(), copy: false }
+    }
+}
+
+/// A body that reaches the variables `reached`, through the struct that `sg_e` points at:
+/// its C code naming each through that struct, the fields of the struct, and what the struct
+/// is given for them, in order.
+///
+/// A copy of a value lets the C compiler know that nothing the body writes changes it, which
+/// an address does not: one that stands in a frame (an async function, or a copy made for a
+/// lambda) may be written through any pointer of the same type, so it is read again each time
+/// (measured, the sum of a loop given a lambda: twice the time of the loop written by hand,
+/// and the same time with a copy). The copy is read through a cast, which C neither changes
+/// nor takes the address of: a body that wrote to it would not build.
+fn through_env(mut text: String, reached: &[Reached]) -> (String, String, String) {
+    // The longest names first: a name may be the start of another.
+    let mut order: Vec<usize> = (0..reached.len()).collect();
+    order.sort_by_key(|&at| std::cmp::Reverse(reached[at].name.len()));
+    for &at in &order {
+        let Reached { name, ctype, copy } = &reached[at];
+        let with = match copy {
+            true => format!("(({ctype})(sg_e->p{at}))"),
+            false => format!("(*sg_e->p{at})"),
+        };
+        text = reaching(&text, name, &with);
+    }
+    let fields = reached.iter().enumerate().map(|(at, Reached { ctype, copy, .. })| format!(" {ctype}{} p{at};", if *copy { "" } else { "*" })).collect();
+    let given = reached.iter().map(|Reached { name, copy, .. }| format!("{}({name}), ", if *copy { "" } else { "&" })).collect();
+    (text, fields, given)
+}
+
 /// The C code with each `name` that stands as a whole word of its own replaced by `with`: a
 /// variable of a function, in the body of a loop written as a function of its own, where it
 /// is reached by its address. A name inside a text or a character of C, after a `.` or `->`
@@ -9120,33 +9186,27 @@ impl<'a> Emitter<'a> {
         // function around it returns to and where a loop around that one is left, the place a
         // function of the language's module was called from, and what the body of the loop
         // over this function reaches, when this is a copy of an iterator function.
-        let mut reached = self.reached_by(&text, iter.span)?;
+        let mut reached = self.reached_by(&text, &[], iter.span)?;
         let (ret_slot, left_slot) = (format!("sg_yr{id}"), format!("sg_yl{id}"));
         let returns = mentions(&text, &ret_slot);
         let left = mentions(&text, &left_slot);
         if returns {
             let ret = self.ret.clone();
-            reached.push((ret_slot.clone(), self.ctype(&ret, iter.span)?));
+            reached.push(Reached::at(&ret_slot, self.ctype(&ret, iter.span)?));
         }
         if left {
-            reached.push((left_slot.clone(), "int".to_string()));
+            reached.push(Reached::at(&left_slot, "int"));
         }
         if mentions(&text, "sg_caller") {
-            reached.push(("sg_caller".to_string(), "const char*".to_string()));
+            reached.push(Reached::at("sg_caller", "const char*"));
         }
         if let Some(to) = self.copy.filter(|_| mentions(&text, "sg_y")) {
-            reached.push(("sg_y".to_string(), format!("struct sg_E{to}*")));
+            reached.push(Reached::at("sg_y", format!("struct sg_E{to}*")));
         }
-        // The longest names first: a name may be the start of another.
-        let mut order: Vec<usize> = (0..reached.len()).collect();
-        order.sort_by_key(|&at| std::cmp::Reverse(reached[at].0.len()));
-        for &at in &order {
-            text = reaching(&text, &reached[at].0, &format!("(*sg_e->p{at})"));
-        }
+        let (mut text, fields, addresses) = through_env(text, &reached);
         if self.debug {
             text = nodebug_temps(&text);
         }
-        let fields: String = reached.iter().enumerate().map(|(at, (_, ctype))| format!(" {ctype}* p{at};")).collect();
         let _ = writeln!(self.side_protos, "struct sg_E{id} {{{fields} char sg_none; }};");
         // Put into the copy that calls it wherever it is called: the C compiler reads a function
         // by itself first, and there a write through what the body reaches may be a write to
@@ -9174,7 +9234,6 @@ impl<'a> Emitter<'a> {
         if left {
             let _ = writeln!(out, "{inner}int {left_slot} = 0;");
         }
-        let addresses: String = reached.iter().map(|(name, _)| format!("&({name}), ")).collect();
         let _ = writeln!(out, "{inner}struct sg_E{id} sg_e{id} = {{ {addresses}0 }};");
         // A body that only goes on or leaves its own loop is asked nothing after the loop.
         let code = self.temp();
@@ -9208,18 +9267,22 @@ impl<'a> Emitter<'a> {
     }
 
     /// The variables of the functions around it that the C code of a body written as a function
-    /// of its own names, with their C types: it reaches each by its address. A parameter given
-    /// a lambda, in a copy made for that, is what the lambda reaches.
-    fn reached_by(&mut self, text: &str, span: Span) -> Res<Vec<(String, String)>> {
-        let mut reached: Vec<(String, String)> = Vec::new();
-        let named: Vec<(String, Ty)> = self.scopes.iter().flatten().filter(|local| !local.name.is_empty() && local.ty != Ty::Void && !local.cname.starts_with("(&sg_")).map(|local| (local.cname.clone(), local.ty.clone())).collect();
-        for (name, ty) in named {
-            if !reached.iter().any(|(other, _)| *other == name) && mentions(text, &name) {
-                let ctype = match self.bound.get(&name) {
-                    Some(lent) => lent.env.clone(),
-                    None => self.ctype(&ty, span)?,
+    /// of its own names, with their C types: it reaches each by its address, or, for one named
+    /// in `copied`, holds a copy of its value. A parameter given a lambda, in a copy made for
+    /// that, is what the lambda reaches.
+    fn reached_by(&mut self, text: &str, copied: &[String], span: Span) -> Res<Vec<Reached>> {
+        let mut reached: Vec<Reached> = Vec::new();
+        let named: Vec<(String, String, Ty)> = self.scopes.iter().flatten().filter(|local| !local.name.is_empty() && local.ty != Ty::Void && !local.cname.starts_with("(&sg_")).map(|local| (local.cname.clone(), local.name.clone(), local.ty.clone())).collect();
+        for (name, written, ty) in named {
+            if !reached.iter().any(|other| other.name == name) && mentions(text, &name) {
+                let (ctype, copy) = match self.bound.get(&name) {
+                    Some(lent) => (lent.env.clone(), false),
+                    // Only a variable of its own: one that stands for a place elsewhere
+                    // (`(*v_n)`) is reached by the address of that place.
+                    // A body that lends it (`read k`) is given its address.
+                    None => (self.ctype(&ty, span)?, copied.contains(&written) && !name.starts_with('(') && matches!(ty, Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Char | Ty::Distinct(..)) && !addressed(text, &name)),
                 };
-                reached.push((name, ctype));
+                reached.push(Reached { name, ctype, copy });
             }
         }
         Ok(reached)
@@ -9309,23 +9372,17 @@ impl<'a> Emitter<'a> {
         }
         // What the body reaches of the functions around it, and the place a function of the
         // language's module was called from.
-        let mut reached = self.reached_by(&text, span)?;
+        let mut reached = self.reached_by(&text, &lambda.copied, span)?;
         if mentions(&text, "sg_caller") {
-            reached.push(("sg_caller".to_string(), "const char*".to_string()));
+            reached.push(Reached::at("sg_caller", "const char*"));
         }
         if let Some(to) = self.copy.filter(|_| mentions(&text, "sg_y")) {
-            reached.push(("sg_y".to_string(), format!("struct sg_E{to}*")));
+            reached.push(Reached::at("sg_y", format!("struct sg_E{to}*")));
         }
-        // The longest names first: a name may be the start of another.
-        let mut order: Vec<usize> = (0..reached.len()).collect();
-        order.sort_by_key(|&at| std::cmp::Reverse(reached[at].0.len()));
-        for &at in &order {
-            text = reaching(&text, &reached[at].0, &format!("(*sg_e->p{at})"));
-        }
+        let (mut text, fields, addresses) = through_env(text, &reached);
         if self.debug {
             text = nodebug_temps(&text);
         }
-        let fields: String = reached.iter().enumerate().map(|(at, (_, ctype))| format!(" {ctype}* p{at};")).collect();
         let env = format!("struct {body_name}_e");
         let _ = writeln!(self.env_types, "{env} {{{fields} char sg_none; }};");
         let takes: String = takes.iter().map(|take| format!(", {take}")).collect();
@@ -9338,7 +9395,6 @@ impl<'a> Emitter<'a> {
         side.push('\n');
         self.side_bodies = side;
         self.sigs.insert(body_name.clone(), params.to_vec());
-        let addresses: String = reached.iter().map(|(name, _)| format!("&({name}), ")).collect();
         let lent = Lent { body: body_name, env: format!("{env}*"), runs: Runs::Body };
         if lasting {
             let temp = self.temp();
@@ -9430,16 +9486,11 @@ impl<'a> Emitter<'a> {
         self.guard_decls = guard_decls;
         result?;
         // What the body reaches of the functions around it, as for a body that does not wait.
-        let mut reached = self.reached_by(&text, span)?;
+        let mut reached = self.reached_by(&text, &lambda.copied, span)?;
         if mentions(&text, "sg_caller") {
-            reached.push(("sg_caller".to_string(), "const char*".to_string()));
+            reached.push(Reached::at("sg_caller", "const char*"));
         }
-        let mut order: Vec<usize> = (0..reached.len()).collect();
-        order.sort_by_key(|&at| std::cmp::Reverse(reached[at].0.len()));
-        for &at in &order {
-            text = reaching(&text, &reached[at].0, &format!("(*sg_e->p{at})"));
-        }
-        let env_fields: String = reached.iter().enumerate().map(|(at, (_, ctype))| format!(" {ctype}* p{at};")).collect();
+        let (text, env_fields, addresses) = through_env(text, &reached);
         let env = format!("struct {name}_e");
         let _ = writeln!(self.env_types, "{env} {{{env_fields} char sg_none; }};");
         fields[0].0 = format!("{env}*");
@@ -9455,7 +9506,6 @@ impl<'a> Emitter<'a> {
         self.side_protos = protos;
         self.side_bodies = bodies;
         made?;
-        let addresses: String = reached.iter().map(|(reached, _)| format!("&({reached}), ")).collect();
         let temp = self.temp();
         self.pre.push(format!("{env} {temp} = {{ {addresses}0 }};"));
         Ok((Lent { body: name, env: format!("{env}*"), runs: Runs::Machine }, format!("(&{temp})")))

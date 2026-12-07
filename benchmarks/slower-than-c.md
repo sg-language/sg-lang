@@ -267,18 +267,26 @@ without one has not been looked at since 27 November 2026.
 
 ## Compiled code
 
-- **A lambda given to an async function** (choices 3028 and 3042, measured on 7 December 2026): an awaited
-  async function given a lambda that does not wait, `await each(n, i => (i + round) * 3 + 1)`, takes 2.0 times
-  the loop written by hand in the async function around it (10.3 ms against 5.1 ms for 100,000 items 200 times,
-  the same at 1,000 and at 10,000,000 items), through a `read Func` or a `read async Func` alike. **Why: our
-  code.** The copy made for the lambda is an async function, whose variables lie in its frame, and the lambda
-  reaches `round` through an `int32_t*` kept in the struct of what it reaches: the C compiler cannot tell that
-  the pointer does not point into the frame, so it writes the variables of the loop to memory and reads `round`
-  again at each round. With `round` itself in the struct, the C written by hand took 2.6 ms. A variable the
-  lambda only reads cannot change while the call runs (choice 3016), so a value that is copied can be kept in
-  the struct instead of its address; this is the next change. A lambda that waits costs what the same code
-  written as a named async function costs (1.03 times), which is 1.58 times the loop by hand: one more frame
-  is started and polled at each call.
+- **A loop in an async function** (found while measuring [a lambda that holds a
+  copy](../design/decisions/2026-12-07.md#a-lambda-holds-a-copy-of-what-it-only-reads), 7 December 2026): `sum +=
+  (xs[i] + round) * 3 + 1` over 100,000 items 200 times takes 17.85 ms in an async `main` and 1.55 ms in a `main`
+  that does not wait, 11.5 times (`--release`, eleven runs, the median). **Why: our code.** Every variable of an
+  async function is a field of its frame (`#define v_sum_8 (sg_f->v_sum_8)`), also one that no `await` lies across:
+  the loop writes its counter, `i` and `sum` to the frame at each round, and the C compiler cannot tell the list's
+  `int32_t*` from a pointer into the frame, so it neither keeps them in registers nor puts the loop in vector form.
+  A variable that lives across no `await` could be a variable of C in the function that polls, or the frame's
+  fields read into variables of C before a stretch with no `await` and written back after it (not tried).
+
+- **A lambda that waits** (choices 3041 and 3042, measured on 7 December 2026): an awaited async function given a
+  lambda that awaits, `await each(n, i => await work(i + round))`, takes 1.5 times the loop written by hand in the
+  async function around it (36.1 ms against 24.1 ms for 100,000 items 200 times; 1.45 and 1.59 times at 1,000 and
+  at 10,000,000 items), which is what the same code written as a named async function costs. **Why: our code.** The
+  lambda is an async function of its own, so one more frame is started and polled at each call; writing its steps
+  into the machine of the copy that awaits it, as the body of a lambda that does not wait is put in its place,
+  would save that frame (not tried). A lambda that does not wait, given to the same function, took twice the loop
+  by hand until it held a copy of the number it reads instead of its address ([the
+  change](../design/decisions/2026-12-07.md#a-lambda-holds-a-copy-of-what-it-only-reads)), and takes half of it
+  now.
 
 - **A small function not put in the place of its call** (the package `unicode`, slice 202): `codeAt`, the code
   of a character decoded from three or four bytes, was called, not inlined, by the C compiler, at each character

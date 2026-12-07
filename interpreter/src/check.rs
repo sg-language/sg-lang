@@ -12404,6 +12404,16 @@ impl<'a> Checker<'a> {
                     *by = None;
                     let passes = self.for_over_iterator(var, *var_span, iter, body, label.as_ref(), found.clone(), stmt_span)?;
                     *over = Some(Over { item: found, passes });
+                    // A lambda given to the iterator function runs between rounds of the body,
+                    // which may change what it reads: it holds a copy of nothing the loop changes.
+                    if let ExprKind::Call { args, .. } | ExprKind::Method { args, .. } = &mut iter.kind {
+                        for arg in args.iter_mut() {
+                            if let ExprKind::Lambda(lambda) = &mut arg.kind {
+                                let copied = std::mem::take(&mut lambda.copied);
+                                lambda.copied = copied.into_iter().filter(|name| self.unchanged_in(name, stmt_span)).collect();
+                            }
+                        }
+                    }
                     // The call gives the loop nothing but how it ended: a number, in compiled code.
                     iter.ty = Ty::Int(IntTy::Int);
                     return Ok(());
@@ -13271,6 +13281,13 @@ impl<'a> Checker<'a> {
                 self.lambda_body(lambda, span)?;
             }
         }
+        // What a lambda reads and nothing changes while the call runs, once every part of the
+        // call is read: its compiled body may hold a copy.
+        for arg in args.iter_mut() {
+            if let ExprKind::Lambda(lambda) = &mut arg.kind {
+                lambda.copied = lambda.reaches.iter().filter(|name| self.unchanged_in(name, call.span)).cloned().collect();
+            }
+        }
         let at = self.point(call.span.end);
         self.borrows.uses.push((holder, at));
         self.borrows.pos = self.borrows.pos.max(call.span.end);
@@ -13283,6 +13300,19 @@ impl<'a> Checker<'a> {
             vars.pop();
         }
         Ok(())
+    }
+
+    /// Whether the variable `name` around a lambda holds a number, a `bool` or a `char` that
+    /// nothing in the call written at `call` changes: no lambda of it, no other argument, and
+    /// not the call through a `ref` it is given. Whatever changes a place, lends it as `ref` or
+    /// moves it notes a touch, which is what keeps a borrow from clashing with a change; one of
+    /// the variable inside the call means its value may differ from one run of a lambda to the
+    /// next, or from what it was when the arguments were begun. A copy taken as the call starts
+    /// then reads the same as the variable would.
+    fn unchanged_in(&self, name: &str, call: Span) -> bool {
+        let Some(var) = self.scopes.iter().rev().find_map(|scope| scope.vars.iter().rev().find(|var| var.name == name)) else { return false };
+        let scalar = matches!(var.declared, Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Char | Ty::Distinct(..));
+        scalar && !self.borrows.touched.iter().any(|(root, _, access, at, _)| *root == var.id && *access != Access::Read && call.start <= at.start && at.end <= call.end)
     }
 
     /// The body of one lambda, as the body of a function that returns what its `Func` says,

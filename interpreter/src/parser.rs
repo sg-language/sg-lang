@@ -4882,7 +4882,7 @@ impl<'a> Parser<'a> {
                 Err(value) => Ok((Vec::new(), Some(value), false)),
             })?,
         };
-        let lambda = Lambda { params, body, value, braced, id: 0, func: Ty::Void, reaches: Vec::new() };
+        let lambda = Lambda { params, body, value, braced, id: 0, func: Ty::Void, reaches: Vec::new(), copied: Vec::new() };
         Ok(Expr { ty: Ty::Void, moved: false, kind: ExprKind::Lambda(Box::new(lambda)), span: Span::new(start.start, self.prev_end()) })
     }
 
