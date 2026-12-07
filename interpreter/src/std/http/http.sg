@@ -127,12 +127,12 @@ public struct HttpRequest<from conn, S> where S : IStream {
 
     // Whether the request comes with a body, of a length or in chunks.
     public bool hasBody(read this) {
-        return this.conn.bodyKind != 0
+        return this.conn.bodyKind != HttpBodyKind.NoBody
     }
 
     // The body, once `receiveBody` has read it; empty for a request without one. A panic before.
     public read byte[] body(read this) from conn {
-        if this.conn.bodyKind != 0 && !this.conn.bodyRead {
+        if this.conn.bodyKind != HttpBodyKind.NoBody && !this.conn.bodyRead {
             panic("the body of a request is read with `receiveBodyAsync()` before `body()`")
         }
         return this.conn.block[this.conn.bodyStart..this.conn.bodyEnd]
@@ -162,8 +162,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
     // Whether the connection stays open after this request is answered.
     bool keep
     bool isHead
-    // 0 none, 1 `Content-Length`, 2 chunked.
-    int bodyKind
+    HttpBodyKind bodyKind
     long bodyLength
     bool expectContinue
     bool bodyRead
@@ -171,9 +170,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
     nint bodyEnd
     // Where the next request starts once the body of this one is known: -1 before.
     nint next
-    // 0 not yet, 1 begun with chunks, 2 begun until the connection closes, 3 answered, 4 begun
-    // with a length.
-    int answer
+    HttpAnswerState answer
     // The bytes an answer begun with a length still owes.
     long owed
     // `false` once the connection is closed for good.
@@ -191,10 +188,10 @@ public struct HttpConnection<S> : IClosable where S : IStream {
     public HttpConnection<S> create(S stream, HttpOptions options = HttpOptions {}) {
         options.check()
         return HttpConnection {
-            stream = stream, options = options, block = List<byte>.repeat(0, 4096), start = 0, filled = 0,
-            headStop = 0, marks = List<nint>.withCapacity(32), hostStart = 0, hostEnd = 0, minor = 1, keep = true, isHead = false, bodyKind = 0,
+            stream = stream, options = options, block = List<byte>.repeat(0, HttpBlockBytes), start = 0, filled = 0,
+            headStop = 0, marks = List<nint>.withCapacity(32), hostStart = 0, hostEnd = 0, minor = 1, keep = true, isHead = false, bodyKind = HttpBodyKind.NoBody,
             bodyLength = 0, expectContinue = false, bodyRead = false, bodyStart = 0, bodyEnd = 0, next = 0,
-            answer = 3, owed = 0, open = true, refusedWith = null, out = List<byte>(), extra = List<byte>(),
+            answer = HttpAnswerState.Answered, owed = 0, open = true, refusedWith = null, out = List<byte>(), extra = List<byte>(),
             dateSecond = -1, date = List<byte>.repeat(0, 29), limit = CancellationSource()
         }
     }
@@ -321,7 +318,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
             }
             return Ok(false)
         }
-        if this.headStop > 0 && this.bodyKind != 0 && !this.bodyRead {
+        if this.headStop > 0 && this.bodyKind != HttpBodyKind.NoBody && !this.bodyRead {
             if !try await this.bodyAsync(true, read token) {
                 return Ok(false)
             }
@@ -338,7 +335,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
             }
             return Ok(false)
         }
-        if this.headStop > 0 && this.bodyKind != 0 && !this.bodyRead {
+        if this.headStop > 0 && this.bodyKind != HttpBodyKind.NoBody && !this.bodyRead {
             if !try this.body(true) {
                 return Ok(false)
             }
@@ -348,14 +345,16 @@ public struct HttpConnection<S> : IClosable where S : IStream {
     }
 
     bool leaving(read this) {
-        if this.answer != 3 {
+        if this.answer != HttpAnswerState.Answered {
             panic("a request is answered before the next is received: `respondAsync`, or `endAsync` after `beginAsync`")
         }
         return this.open && this.keep
     }
 
     // The next request starts where this one ended; what is left of the block moves to its start
-    // when the block is full.
+    // when the block is full. A block that grew for a large head or a body goes back to its first
+    // size once what is left of it fits, so that a connection does not keep what one request
+    // needed for as long as it stays open.
     void startNext(ref this) {
         if this.headStop > 0 {
             this.start = this.next
@@ -366,6 +365,14 @@ public struct HttpConnection<S> : IClosable where S : IStream {
         if this.start == this.filled {
             this.start = 0
             this.filled = 0
+        }
+        if this.block.length() > HttpBlockBytes && this.filled - this.start <= HttpBlockBytes {
+            var n = this.filled - this.start
+            var small = List<byte>.repeat(0, HttpBlockBytes)
+            small[0..n].copyFrom(this.block[this.start..this.filled])
+            this.block = small
+            this.start = 0
+            this.filled = n
         }
     }
 
@@ -422,7 +429,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
         this.marks.clear()
         this.keep = true
         this.isHead = false
-        this.bodyKind = 0
+        this.bodyKind = HttpBodyKind.NoBody
         this.bodyLength = 0
         this.expectContinue = false
         this.bodyRead = false
@@ -610,19 +617,19 @@ public struct HttpConnection<S> : IClosable where S : IStream {
             return 400
         }
         if chunked {
-            this.bodyKind = 2
+            this.bodyKind = HttpBodyKind.InChunks
         } else if this.bodyLength > 0 {
-            this.bodyKind = 1
+            this.bodyKind = HttpBodyKind.OfLength
         }
         this.headStop = stop
         this.next = -1
-        if this.bodyKind == 0 {
+        if this.bodyKind == HttpBodyKind.NoBody {
             this.bodyRead = true
             this.next = stop
         }
         this.bodyStart = stop
         this.bodyEnd = stop
-        this.answer = 0
+        this.answer = HttpAnswerState.NotBegun
         return 0
     }
 
@@ -655,7 +662,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
         if this.headStop == 0 {
             panic("no request is being served: `receiveHeadAsync()` gives one")
         }
-        if this.answer != 0 {
+        if this.answer != HttpAnswerState.NotBegun {
             panic("the body of a request is received before it is answered")
         }
     }
@@ -745,7 +752,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
     // where the next byte of the chunks is read, `left` what is left of the chunk being read (-1
     // between chunks, -2 in the trailers).
     int bodyStep(ref this, ref nint w, ref nint r, ref long left) {
-        if this.bodyKind == 1 {
+        if this.bodyKind == HttpBodyKind.OfLength {
             if this.bodyLength > this.options.maxBodyBytes {
                 return 413
             }
@@ -899,8 +906,17 @@ public struct HttpConnection<S> : IClosable where S : IStream {
     // Answers the request being served with a body of known length (1766). `contentType` empty
     // writes no `content-type`. The answer may wait to be sent with the next when the next
     // request is whole in the block already (1777).
+    // A body of 16 KB or more goes out as it lies, after the head, in one send of pieces, as a large
+    // part does (`writeAsync`).
     public async Result<void, IoError> respondAsync(ref this, int status, read string contentType, read byte[] body, read CancellationToken token = CancellationToken.None) {
         try this.writeAnswer(status, contentType, body)
+        if this.direct(body) {
+            try await this.sendWithAsync(body, read token)
+            if !this.keep {
+                this.open = false
+            }
+            return Ok()
+        }
         if this.holds() {
             return Ok()
         }
@@ -910,7 +926,19 @@ public struct HttpConnection<S> : IClosable where S : IStream {
     // As `respondAsync`, waiting on the thread; without time limits.
     public Result<void, IoError> respond(ref this, int status, read string contentType, read byte[] body) {
         try this.writeAnswer(status, contentType, body)
+        if this.direct(body) {
+            try this.sendWith(body)
+            if !this.keep {
+                this.open = false
+            }
+            return Ok()
+        }
         return this.sendOrHold()
+    }
+
+    // Whether the body of an answer `writeAnswer` wrote the head of is sent as it lies.
+    bool direct(read this, read byte[] body) {
+        return !this.isHead && body.length() >= HttpDirectBytes
     }
 
     // Starts an answer whose body is sent in parts (1782). Without `length` its parts are sent in
@@ -934,13 +962,22 @@ public struct HttpConnection<S> : IClosable where S : IStream {
         return Ok()
     }
 
-    // Sends a part of the answer `beginAsync` started; an empty part sends nothing. A large part of
-    // an answer not in chunks goes out as it lies, with what waits before it, in one send of pieces
-    // (`writev`): it is not copied into the connection's block first.
+    // Sends a part of the answer `beginAsync` started; an empty part sends nothing. A large part
+    // goes out as it lies, with what waits before it (the size of its chunk, in chunks), in one send
+    // of pieces (`writev`): it is not copied into the connection's block first. The line that ends
+    // its chunk waits for the next send.
     public async Result<void, IoError> writeAsync(ref this, read byte[] part, read CancellationToken token = CancellationToken.None) {
-        if part.length() >= HttpDirectBytes && (this.answer == 2 || this.answer == 4) && !this.isHead {
+        if part.length() >= HttpDirectBytes && this.answer.begun() && !this.isHead {
             this.countPart(part)
-            return await this.sendWithAsync(part, read token)
+            if this.answer == HttpAnswerState.InChunks {
+                httpHex(ref this.out, part.length())
+                this.out.addAll("\r\n".asBytes())
+            }
+            try await this.sendWithAsync(part, read token)
+            if this.answer == HttpAnswerState.InChunks {
+                this.out.addAll("\r\n".asBytes())
+            }
+            return Ok()
         }
         this.writePart(part)
         if this.holds() {
@@ -950,6 +987,18 @@ public struct HttpConnection<S> : IClosable where S : IStream {
     }
 
     public Result<void, IoError> write(ref this, read byte[] part) {
+        if part.length() >= HttpDirectBytes && this.answer.begun() && !this.isHead {
+            this.countPart(part)
+            if this.answer == HttpAnswerState.InChunks {
+                httpHex(ref this.out, part.length())
+                this.out.addAll("\r\n".asBytes())
+            }
+            try this.sendWith(part)
+            if this.answer == HttpAnswerState.InChunks {
+                this.out.addAll("\r\n".asBytes())
+            }
+            return Ok()
+        }
         this.writePart(part)
         return this.sendOrHold()
     }
@@ -987,19 +1036,29 @@ public struct HttpConnection<S> : IClosable where S : IStream {
             return Ok()
         }
         try this.stream.writeBytes(read this.out)
-        this.out.clear()
+        this.emptyOut()
         return Ok()
     }
 
+    // The answers that waited are sent: the list is emptied, and let go of when it grew past what
+    // answers held together come to, so that one large answer is not kept for the next.
+    void emptyOut(ref this) {
+        if this.out.length() > HttpDirectBytes {
+            this.out = List<byte>()
+        } else {
+            this.out.clear()
+        }
+    }
+
     void answering(read this) {
-        if this.headStop == 0 || this.answer == 3 {
+        if this.headStop == 0 || this.answer == HttpAnswerState.Answered {
             panic("no request waits for an answer: `receiveHeadAsync()` gives one")
         }
     }
 
     Result<void, IoError> writeAnswer(ref this, int status, read string contentType, read byte[] body) {
         this.answering()
-        if this.answer != 0 {
+        if this.answer != HttpAnswerState.NotBegun {
             panic("an answer begun with `beginAsync` goes on with `writeAsync` and ends with `endAsync`")
         }
         if (status == 204 || status == 304) && body.length() > 0 {
@@ -1012,16 +1071,16 @@ public struct HttpConnection<S> : IClosable where S : IStream {
             this.out.addAll("\r\n".asBytes())
         }
         this.endHead()
-        if !this.isHead {
+        if !this.direct(body) && !this.isHead {
             this.out.addAll(body)
         }
-        this.answer = 3
+        this.answer = HttpAnswerState.Answered
         return Ok()
     }
 
     Result<void, IoError> writeBegin(ref this, int status, read string contentType, long? length) {
         this.answering()
-        if this.answer != 0 {
+        if this.answer != HttpAnswerState.NotBegun {
             panic("an answer is begun once")
         }
         if status == 204 || status == 304 {
@@ -1038,7 +1097,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
             this.out.addAll("\r\n".asBytes())
             this.endHead()
             this.owed = size
-            this.answer = 4
+            this.answer = HttpAnswerState.OfLength
             return Ok()
         }
         if this.minor == 0 {
@@ -1047,9 +1106,9 @@ public struct HttpConnection<S> : IClosable where S : IStream {
         try this.writeHead(status, contentType)
         if this.minor == 1 {
             this.out.addAll("transfer-encoding: chunked\r\n".asBytes())
-            this.answer = 1
+            this.answer = HttpAnswerState.InChunks
         } else {
-            this.answer = 2
+            this.answer = HttpAnswerState.UntilClose
         }
         this.endHead()
         return Ok()
@@ -1057,10 +1116,10 @@ public struct HttpConnection<S> : IClosable where S : IStream {
 
     // The checks of a part, and the bytes it takes of a length.
     void countPart(ref this, read byte[] part) {
-        if this.answer != 1 && this.answer != 2 && this.answer != 4 {
+        if !this.answer.begun() {
             panic("`writeAsync` sends a part of an answer `beginAsync` began")
         }
-        if this.answer == 4 {
+        if this.answer == HttpAnswerState.OfLength {
             if (long)part.length() > this.owed {
                 panic($"a part of {part.length()} bytes where the answer's length leaves {this.owed}")
             }
@@ -1073,7 +1132,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
         if part.length() == 0 || this.isHead {
             return
         }
-        if this.answer == 1 {
+        if this.answer == HttpAnswerState.InChunks {
             httpHex(ref this.out, part.length())
             this.out.addAll("\r\n".asBytes())
             this.out.addAll(part)
@@ -1085,18 +1144,18 @@ public struct HttpConnection<S> : IClosable where S : IStream {
 
     // Whether the answer is cut: begun with a length not all sent, so that the connection closes.
     bool writeEnd(ref this) {
-        if this.answer != 1 && this.answer != 2 && this.answer != 4 {
+        if !this.answer.begun() {
             panic("`endAsync` ends an answer `beginAsync` began")
         }
-        if this.answer == 1 && !this.isHead {
+        if this.answer == HttpAnswerState.InChunks && !this.isHead {
             this.out.addAll("0\r\n\r\n".asBytes())
         }
-        var cut = this.answer == 4 && this.owed > 0 && !this.isHead
+        var cut = this.answer == HttpAnswerState.OfLength && this.owed > 0 && !this.isHead
         this.owed = 0
         if cut {
             this.keep = false
         }
-        this.answer = 3
+        this.answer = HttpAnswerState.Answered
         return cut
     }
 
@@ -1114,7 +1173,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
         }
         // A body nobody read keeps the connection only when it can be let go of: not one the
         // client waits to send, nor one over the limit.
-        if this.bodyKind != 0 && !this.bodyRead && (this.expectContinue || (this.bodyKind == 1 && this.bodyLength > this.options.maxBodyBytes)) {
+        if this.bodyKind != HttpBodyKind.NoBody && !this.bodyRead && (this.expectContinue || (this.bodyKind == HttpBodyKind.OfLength && this.bodyLength > this.options.maxBodyBytes)) {
             this.keep = false
         }
         this.out.addAll("HTTP/1.1 ".asBytes())
@@ -1156,7 +1215,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
     // Whether the answers are sent now: not when the connection stays open and the next request
     // is whole in the block already, unless enough waits (1777).
     bool holds(read this) {
-        if this.answer != 3 || !this.keep || this.out.length() >= HttpHeldBytes || this.next < 0 {
+        if this.answer != HttpAnswerState.Answered || !this.keep || this.out.length() >= HttpHeldBytes || this.next < 0 {
             return false
         }
         var most = this.next + (nint)this.options.maxHeadBytes
@@ -1168,7 +1227,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
             return Ok()
         }
         try this.flush()
-        if this.answer == 3 && !this.keep {
+        if this.answer == HttpAnswerState.Answered && !this.keep {
             this.open = false
         }
         return Ok()
@@ -1195,7 +1254,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
         httpDecimal(ref this.out, (long)text.length())
         this.out.addAll("\r\n\r\n".asBytes())
         this.out.addAll(text.asBytes())
-        this.answer = 3
+        this.answer = HttpAnswerState.Answered
         this.open = false
     }
 
@@ -1304,7 +1363,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
                 }
                 sent = await this.stream.writeBytesAsync(read this.out, read linked.token())
             }
-            this.out.clear()
+            this.emptyOut()
             match sent {
                 Ok => {}
                 Error(Cancelled(c)) => {
@@ -1317,13 +1376,26 @@ public struct HttpConnection<S> : IClosable where S : IStream {
                 Error(e) => return Error(e)
             }
         }
-        if this.answer == 3 && !this.keep {
+        if this.answer == HttpAnswerState.Answered && !this.keep {
             this.open = false
         }
         return Ok()
     }
 
     // What waits and then `part`, sent as pieces, with the time limit `sendOutAsync` gives.
+    Result<void, IoError> sendWith(ref this, read byte[] part) {
+        var sent = this.writeWith(part)
+        this.emptyOut()
+        return sent
+    }
+
+    Result<void, IoError> writeWith(ref this, read byte[] part) {
+        var pieces = List<read byte[]>.withCapacity(2)
+        pieces.add(this.out[..])
+        pieces.add(part)
+        return this.stream.writePieces(read pieces)
+    }
+
     async Result<void, IoError> sendWithAsync(ref this, read byte[] part, read CancellationToken token) {
         Result<void, IoError> sent = Ok()
         if !token.canBeCancelled() {
@@ -1342,7 +1414,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
             pieces.add(part)
             sent = await this.stream.writePiecesAsync(read pieces, read linked.token())
         }
-        this.out.clear()
+        this.emptyOut()
         match sent {
             Ok => return Ok()
             Error(Cancelled(c)) => {
@@ -1371,6 +1443,36 @@ public struct HttpConnection<S> : IClosable where S : IStream {
     }
 }
 
+// How far the answer to the request being served has gone.
+enum HttpAnswerState : ICopyable, IEquatable {
+    // No answer is begun.
+    NotBegun
+    // Begun with `beginAsync`, its parts sent in chunks.
+    InChunks
+    // Begun for HTTP/1.0 without a length, its parts sent until the connection closes.
+    UntilClose
+    // Answered whole, or no request is being served.
+    Answered
+    // Begun with a length, its parts sent as they are.
+    OfLength
+
+    // Whether an answer is begun and its parts are still to come.
+    bool begun(read this) {
+        return this == HttpAnswerState.InChunks || this == HttpAnswerState.UntilClose || this == HttpAnswerState.OfLength
+    }
+}
+
+// How the body of the request being served comes.
+enum HttpBodyKind : ICopyable, IEquatable {
+    NoBody
+    // Of `Content-Length` bytes.
+    OfLength
+    // In chunks (`Transfer-Encoding: chunked`).
+    InChunks
+}
+
+// The size of the block a connection reads into, and goes back to after a request that grew it.
+const nint HttpBlockBytes = 4096
 // Answers held for the next request are sent once they come to this many bytes (1777).
 const nint HttpHeldBytes = 65536
 // A part of an answer at least this large is sent as it lies, not copied into the block (`writeAsync`).

@@ -1,0 +1,232 @@
+// The block a connection reads into starts at 4 KB and grows for a large head or a body read whole;
+// once the request is answered it goes back to 4 KB, with the bytes of a next request that came
+// already moved to its start, or, when those do not fit, after that request. The stream of the test
+// says how large a room each read is given, which is what is left of the block. A body of 16 KB or
+// more given to `respondAsync`, and a part of 16 KB or more in chunks, go out as they lie, in one
+// send of pieces, the size of the chunk before it and the end of its line with what comes next;
+// HEAD sends none of either.
+
+// Requests in memory, given `step` bytes at each read at most. Each read says the room it is given
+// when that room is not the one the read before was given.
+struct Script : IStream {
+    List<byte> input
+    nint at
+    nint step
+    nint room
+    List<byte> output
+    int writes
+    int pieces
+
+    public Script create(read List<byte> requests, nint step) {
+        var input = List<byte>()
+        input.addAll(requests)
+        return Script { input = input, at = 0, step = step, room = 0, output = List<byte>(), writes = 0, pieces = 0 }
+    }
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        if buffer.length() != this.room {
+            this.room = buffer.length()
+            print($"  a read given {this.room} bytes of room")
+        }
+        nint count = buffer.length().min(this.step).min(this.input.length() - this.at)
+        buffer[0..count].copyFrom(this.input[this.at..this.at + count])
+        this.at += count
+        return Ok(count)
+    }
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return this.readBytes(ref buffer)
+    }
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        this.output.addAll(bytes)
+        this.writes += 1
+        return Ok()
+    }
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        return this.writeBytes(bytes)
+    }
+
+    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        for piece in pieces {
+            this.output.addAll(piece)
+        }
+        this.pieces += 1
+        return Ok()
+    }
+
+    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        return this.writePieces(read pieces)
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public Result<void, IoError> close(this) {
+        return this.closing()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        return this.closing()
+    }
+
+    // Shows each answer: its status line, the length or the chunks it says, and its body, with a
+    // line break written ` | ` and a run of one byte written as the byte and how many.
+    Result<void, IoError> closing(this) {
+        print($"  {this.writes} writes, {this.pieces} of pieces, {this.output.length()} bytes")
+        var text = string.fromUtf8(read this.output) ?? "(not UTF-8)"
+        for answer in text.split("HTTP/1.1 ") {
+            if answer.length() == 0 {
+                continue
+            }
+            var headEnd = answer.indexOf("\r\n\r\n") ?? answer.length()
+            var statusEnd = answer.indexOf("\r\n") ?? headEnd
+            print($"    {answer[0..statusEnd]}")
+            for line in answer[0..headEnd].split("\r\n") {
+                if line.startsWith("content-length: ") || line.startsWith("transfer-encoding: ") {
+                    print($"      {line}")
+                }
+            }
+            var body = answer[(headEnd + 4).min(answer.length())..]
+            if body.length() > 0 {
+                print($"      body: {squeeze(read body)}")
+            }
+        }
+        return Ok()
+    }
+}
+
+string squeeze(read string text) {
+    var out = ""
+    var bytes = text.asBytes()
+    nint i = 0
+    while i < bytes.length() {
+        if bytes[i] == '\r' && i + 1 < bytes.length() && bytes[i + 1] == '\n' {
+            out.write(" | ")
+            i += 2
+            continue
+        }
+        var j = i
+        while j < bytes.length() && bytes[j] == bytes[i] {
+            j += 1
+        }
+        if j - i >= 8 {
+            out.write($"{(char)bytes[i]}*{j - i}")
+        } else {
+            out.write(text[i..j])
+        }
+        i = j
+    }
+    return out
+}
+
+// A request with a body of `size` bytes of `b`.
+void post(ref List<byte> to, read string path, nint size) {
+    to.addAll($"POST {path} HTTP/1.1\r\nHost: a\r\nContent-Length: {size}\r\n\r\n".toString().asBytes())
+    for _ in 0..size {
+        to.add('b')
+    }
+}
+
+void get(ref List<byte> to, read string method, read string path, nint headerBytes = 0, bool close = false) {
+    to.addAll($"{method} {path} HTTP/1.1\r\nHost: a\r\n".toString().asBytes())
+    if headerBytes > 0 {
+        to.addAll("x-large: ".asBytes())
+        for _ in 0..headerBytes {
+            to.add('h')
+        }
+        to.addAll("\r\n".asBytes())
+    }
+    if close {
+        to.addAll("Connection: close\r\n".asBytes())
+    }
+    to.addAll("\r\n".asBytes())
+}
+
+async Result<void, IoError> serve(Script stream) {
+    var conn = HttpConnection(stream)
+    while try await conn.receiveHeadAsync() {
+        var req = conn.request()
+        var path = req.target().clone()
+        var method = req.method().clone()
+        var size = (nint)0
+        if req.hasBody() {
+            if !try await conn.receiveBodyAsync() {
+                break
+            }
+            size = conn.request().body().length()
+        }
+        print($"{method} {path}: a body of {size} bytes")
+        if path == "/large" {
+            var body = "y".repeat(20000)
+            try await conn.respondAsync(200, "text/plain", body.asBytes())
+        } else if path == "/chunks" {
+            try await conn.beginAsync(200, "text/plain")
+            try await conn.writeAsync("z".repeat(20000).asBytes())
+            try await conn.writeAsync("zz".asBytes())
+            try await conn.endAsync()
+        } else {
+            try await conn.respondAsync(200, "text/plain", "ok".asBytes())
+        }
+    }
+    try await conn.closeAsync()
+    return Ok()
+}
+
+// The same answers from the calls that wait on the thread.
+Result<void, IoError> serveWaiting(Script stream) {
+    var conn = HttpConnection(stream)
+    while try conn.receiveHead() {
+        var path = conn.request().target().clone()
+        var method = conn.request().method().clone()
+        print($"{method} {path}, waiting")
+        if path == "/large" {
+            try conn.respond(200, "text/plain", "y".repeat(20000).asBytes())
+        } else {
+            try conn.begin(200, "text/plain")
+            try conn.write("z".repeat(20000).asBytes())
+            try conn.write("zz".asBytes())
+            try conn.end()
+        }
+    }
+    try conn.close()
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    print("A body of 200 KB, then a request that came with it:")
+    var first = List<byte>()
+    post(ref first, "/upload", 200000)
+    get(ref first, "GET", "/next", 0, true)
+    try await serve(Script(read first, 65536))
+
+    print("A body of 100 KB in chunks, then a request with a head of 6 KB that came with it:")
+    var second = List<byte>()
+    second.addAll("POST /chunked HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n186a0\r\n".asBytes())
+    for _ in 0..100000 {
+        second.add('b')
+    }
+    second.addAll("\r\n0\r\n\r\n".asBytes())
+    get(ref second, "GET", "/head", 6000)
+    // The client then closes its side, so that the connection reads once more.
+    get(ref second, "GET", "/after")
+    try await serve(Script(read second, 300000))
+
+    print("Answers of 20 KB, whole and in chunks, and to HEAD:")
+    var third = List<byte>()
+    get(ref third, "GET", "/large")
+    get(ref third, "HEAD", "/large")
+    get(ref third, "GET", "/chunks")
+    get(ref third, "HEAD", "/chunks", 0, true)
+    try await serve(Script(read third, 65536))
+
+    print("The same, from the calls that wait:")
+    try serveWaiting(Script(read third, 65536))
+    return Ok()
+}
