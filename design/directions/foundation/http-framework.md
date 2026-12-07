@@ -1,0 +1,669 @@
+# The HTTP framework
+
+*Part 6 of [the foundation](README.md). Written on 7 December 2026, before any of it is built. Nothing here is
+decided until the part starts and this page is gone over together (choice
+[3069](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)); the proposals are numbered on this page,
+and get the numbers of choices then. It is the layer of ASP.NET Core: what a program writes, above
+[the server](http-server.md) of part 5. Routing, what an endpoint asks for and the links made from a route are
+[`http-routing.md`](README.md#the-parts-in-order), part 7; middleware ready to use is part 8.*
+
+**On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
+[How others do it](#how-others-do-it) · [The program](#the-program) ·
+[The context of a request](#the-context-of-a-request) · [The pipeline](#the-pipeline) · [Errors](#errors) ·
+[Settings](#settings) · [Start and end](#start-and-end) · [The server in memory](#the-server-in-memory) ·
+[What changes for a program](#what-changes-for-a-program-today) · [Not taken](#not-taken) ·
+[What the language gains](#what-the-language-gains) ·
+[What it costs](#what-it-costs-and-how-it-is-measured) · [The slices](#the-slices)
+
+## What it is for
+
+A program that answers HTTP is some endpoints and the same dozen things around each of them: who asks, whether
+they may, what they sent and whether it reads, what went wrong and how to say it, how long it took. Around the
+program are a database, a few settings and a secret or two; it starts, it stops, and it is tested many times a
+day.
+
+The aim: a program written as a function that builds it, run by one call; a context of the request that lends
+what was read where it lies, and lets an endpoint read the request while it writes the answer; middleware that
+wraps the rest of the pipeline for the cost of a call through a table; the state of a program in a struct of its
+own, with no container to find it; errors answered in one format that clients read; settings read into a struct
+from files, the environment and the command line, and checked before the server listens; and tests that run the
+program's own start against the real server, in memory.
+
+## Where SG stands
+
+- There is no layer above the protocol. `std.http` has `HttpConnection`, from which a program pulls its
+  requests ([HTTP](../../../website/docs/library/http.md)), and part 5 proposes `HttpServer` beneath this page. A
+  program matches the target by hand, writes its own answers to errors, and passes what it shares down to each
+  connection.
+- There are no settings: a program reads `Environment.get(name)` and its `CommandLine` itself, and JSON reads a
+  `JsonValue`, not a struct, until [`fields.md`](fields.md) and [`json.md`](json.md) are built.
+- A test of a server binds a socket, or writes a stream of its own that gives the requests from memory and keeps
+  the answers, as the tests of `std.http` do. A `test` block does not await: it waits for a task with `wait()`.
+- What the framework is built from:
+  - an async method of an interface, awaited through its table on the stack of the task, which may await itself
+    through the table, so that a link of a chain awaits the next (choices
+    [2936 to 2942](../../decisions/2026-12-06.md#async-methods-of-an-interface));
+  - generics with `where`, compiled for each type; an interface has no type parameters
+    ([an interface of your own](../../rules/types.md#an-interface-of-your-own));
+  - the fields of a struct lent apart, `ref p.x` beside `read p.y`
+    ([borrows that do not go together](../../rules/ownership.md#borrows-that-do-not-go-together));
+  - `try`, which turns an error into the variant of a union that holds it
+    ([error conversion](../../rules/errors.md#error-conversion));
+  - a plain `shared T`, only read and counted atomically, which goes to every task (choice 361);
+  - a lent async function, `read async Func<A, R>`, as a parameter of an async function (choices 3039 to 3042);
+  - and from the parts before this one: code made from the fields of a struct ([`fields.md`](fields.md)), an
+    async function kept as a value ([`async-function-values.md`](async-function-values.md)), JSON read into a
+    struct and read in place ([`json.md`](json.md)), and the server ([`http-server.md`](http-server.md)).
+- A lambda lives only as long as the call it is written in (choices 3013 to 3022), so nothing in the framework
+  keeps one: what ASP.NET Core does with a delegate kept for later (a middleware written as a lambda,
+  `OnStarting`) takes another form here.
+
+## How others do it
+
+| | The context | The pipeline | State and services | Data of one request | Start and end | Tests | Settings |
+|---|---|---|---|---|---|---|---|
+| ASP.NET Core | `HttpContext`: `Request`, `Response`, `Connection`, `User`, `Items`, `Features`, `RequestAborted` | `app.Use((ctx, next) => ...)`: delegates made into one `RequestDelegate` when the program starts; the endpoint found first, so that what runs after reads what it asks for | A container: singleton, scoped (one for each request), transient; given to constructors | `Items`, keyed by any object; `Features`, keyed by type | The generic host: hosted services, `ApplicationStarted`, `ApplicationStopping`, `ApplicationStopped`; 30 s to stop; an exception of a background service stops the host | `TestServer`, a server of its own in memory, in which Kestrel's code does not run; `WebApplicationFactory` starts the program's own `Program` with services replaced | `appsettings.json`, `appsettings.{Environment}.json`, the environment (`__` between levels), the command line, each over the one before; bound to classes, checked at start when asked, read again when a file changes |
+| Go, `net/http` | `*http.Request` and `http.ResponseWriter`; `r.Context()` | `func(http.Handler) http.Handler`, a closure for each link | Variables of a package, or a struct whose methods are the handlers | `context.WithValue`, keyed by a value of a type of the package's own; the request copied for each value | The program's `main`; `Server.Shutdown` | `httptest.NewRecorder` calls a handler with no server; `httptest.NewServer` listens on a socket | Not in it: `flag`, `os.Getenv`, libraries |
+| axum (Rust) | A `Request` and its parts, read by extractors | tower's `Layer`s, types nested in types, built with `ServiceBuilder`; `middleware::from_fn` gives a link a `Next` that calls the rest through a box | `State<S>`, one type for a router; its parts taken out with `FromRef` | `Extensions`, keyed by `TypeId` | The program's `main`; `with_graceful_shutdown` | A request sent to the router as a `Service` (`oneshot`), with no server | Not in it: the `config` and `figment` crates |
+| http.zig | `*Request`, `*Response`, an arena for each request | A struct whose `execute` calls `executor.next()`, given to a route or to all | The server is generic in the program's type, whose value every action is given | The program's `dispatch` wraps every action and may give it a context of its own | The program's | - | - |
+
+SG takes from ASP.NET Core the context in parts, the chain of `next` built at the start, the endpoint found
+first, the answers of errors in one format, settings in layers read into a type and checked at start, work in
+the background, the order of an end, and a test that starts the program's own code; from Go, the program's own
+`main` and no container; from axum and http.zig, the state of a program as a type the compiler knows; from
+ASP.NET Core, axum and Go alike, the data of a request kept by its type. And it runs its tests through the real
+server, which `TestServer` does not.
+
+## The program
+
+1. **A program is a function that builds it.** The function is given a host, reads its settings from it, makes
+   what the program holds, puts the pipeline and the routes together, and gives back the application;
+   `HttpApp.runAsync` runs it, serves until the program is stopped, and ends it:
+
+   ```sg
+   struct Shop {
+       ShopSettings settings
+       Database db
+   }
+
+   async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+       var settings = try host.settings<ShopSettings>()
+       var db = try await Database.openAsync(read settings.database, host.stopping())
+       var shop = new shared Shop { settings = settings, db = db }
+       var app = HttpApp(read host, share shop)
+       app.use(Audit { shop = share shop })
+       app.routes.get("/orders/{id}", getOrder)
+       app.routes.post("/orders", placeOrder)
+       return Ok(app)
+   }
+
+   async Result<void, AppError> main() {
+       return await HttpApp.runAsync(start, "SHOP")
+   }
+   ```
+
+   `start` is given as a lent async function, which the language has. A function and not lines of `main`,
+   because three callers run it: `runAsync` in the one process, each worker when a program runs [several
+   processes](http-server.md#several-processes) (the master runs none of it, so it opens no database), and the
+   [server in memory](#the-server-in-memory) of a test, which starts the program the way it starts in
+   production. Before it is called the framework has read the settings of the server, set the log and named the
+   environment; `"SHOP"` is the name of the program's settings in the environment ([proposal 23](#settings)).
+   `AppError` holds an error of any part of `std` that a start meets, which `try` turns into it, or a text of
+   the program's.
+
+2. **`HttpApp<S>` is the application of the server.** It names `IHttpApplication`
+   ([part 5, proposal 1](http-server.md#the-server)), so `HttpServer` runs it as it runs any, and holds the state
+   of the program, the pipeline and the routes. A program that wants the server bare still writes its own
+   `IHttpApplication`, as part 5 shows.
+
+3. **The state of a program is a struct of its own.** Its services are its fields: a source of connections to
+   a database, a client of another service, a cache, the settings. It is made in `start`, in the order the
+   program writes, each given what it needs, and held `shared`: every connection's task reads it, so what it
+   changes while it serves is `atomic` or `locked`, and the compiler holds a program to that
+   ([part 5, proposal 2](http-server.md#the-server)). An endpoint asks for it as a parameter, `read Shop shop`
+   (part 7); a link of the pipeline is given a `share` of it, or of the one service it needs, when it is built,
+   as a middleware of ASP.NET Core is given its singletons in its constructor. There is no container: what a
+   service needs is passed by the code that makes it, and a service missing is an error of the compiler, not of
+   the first request.
+
+4. **What lives for one request is a value of the endpoint.** A connection taken from the pool, a transaction: an
+   endpoint takes it and it is let go of when the endpoint ends, on every way out, by ownership; ASP.NET Core
+   makes it a scoped service and lets it go with the scope. One that a link begins for the rest of the pipeline
+   (a transaction for each request) is [an item](#the-context-of-a-request) the link sets and ends after `next`.
+
+## The context of a request
+
+5. **`HttpContext` is made of parts, lent apart.** Its parts are fields, so the rule that tells fields apart lets
+   an endpoint read the request and write the answer at once:
+
+   | Part | What it is |
+   |---|---|
+   | `request` | The request where it lies in the block of the connection: its head, its body, its form (proposals 6 to 8) |
+   | `response` | The answer: its status, its headers and cookies, its body (proposal 9) |
+   | `connection` | The connection: its number, the listener's name, the addresses of both ends, TLS (proposal 10) |
+   | `user` | Who asks, once a link of authentication has said so; `null` before and without one (proposal 10) |
+   | `items` | Values of the program's own types, set by a link for the rest of the request (proposal 11) |
+
+   ```sg
+   async Result<void, HttpError> echo(ref HttpContext ctx) {
+       var type = ctx.request.contentType() ?? "application/octet-stream"
+       try await ctx.response.beginAsync(200, read type)
+       var body = ctx.request.bodyReader()
+       var buffer = byte[16384](0)
+       while true {
+           var n = try await body.readBytesAsync(ref buffer[..])
+           if n == 0 {
+               break
+           }
+           try await ctx.response.writeAsync(read buffer[0..n])
+       }
+       return await ctx.response.endAsync()
+   }
+   ```
+
+   `ctx.aborted`, `ctx.stopping`, `ctx.traceId` and `ctx.endpoint` are `public readonly` fields of the whole
+   (proposals 12, 13, 16), so they too are lent beside a part that is lent `ref`, the token of the request
+   beside the reader of its body. The parts are types a program does not build, so it cannot put another in
+   their place. A connection keeps one context
+   and uses it again for each of its requests, so a request allocates none.
+
+   The context is one type for every stream a server serves. The head and the body that fit the block are in
+   memory, and an answer is written into the connection's buffer, as `HttpConnection` writes it today; the stream
+   is reached only when a body is read past what the block holds or an answer is sent before it ends, through one
+   call of a table for each such wait, where a wait on the network costs far more. So an `IHttpApplication` is
+   one interface, and a request that fits the block calls no table on its way.
+
+6. **The request,** read where it lies, each part found when it is first asked for:
+
+   | Signature | What it does |
+   |---|---|
+   | `read string method(read this)` | As `HttpRequest` gives it today |
+   | `read string path(read this)` | The path, `%` escapes decoded but `%2F`, which stays, as ASP.NET Core keeps it, so that a decoded `/` never makes two segments of one; lent from the block, or from the context's own room when it had escapes |
+   | `read string pathBase(read this)` | The part of the path a link took off in front (a program served under `/shop`) |
+   | `read string? query(read this, read string name)`, `queryAll(...)` | A value of the query, decoded; the first, or every one |
+   | `read byte[]? header(read this, read string name)`, `headerCount`, `headerName`, `headerValue` | As today; the headers asked for most are found as the head is read ([part 5, proposal 19](http-server.md#what-the-application-is-given)) |
+   | `read string? cookie(read this, read string name)` | A cookie of the request, the `cookie` header read when one is first asked for |
+   | `read string scheme(read this)`, `read string host(read this)` | `http` or `https`, and the host, as the connection says or as a link of forwarded headers (part 8) has set them from a proxy the program trusts |
+   | `read string? contentType(read this)`, `long? contentLength(read this)`, `bool hasBody(read this)` | What the head says of the body |
+
+   What is lent from the request lasts until its body is read, which may move the block, as a view of
+   `HttpConnection` lasts today; the compiler says where. What is needed after is copied first, or the body read
+   first.
+
+7. **The body, whole, as a stream, or as a type:**
+
+   | Signature | What it does |
+   |---|---|
+   | `async Result<read byte[], HttpError> readBodyAsync(ref this)` | The body whole, up to the limit; 413 past it |
+   | `bodyReader(ref this)` | The body as a stream, an `IAsyncReader` that borrows the request, of any length up to the limit ([part 5, proposal 17](http-server.md#what-the-application-is-given)) |
+   | `async Result<T, HttpError> readJsonAsync<T>(ref this) where T : IDecodable` | The body read into `T` ([`json.md`](json.md#the-calls)); 415 when its type is not JSON, 400 with where it went wrong ([proposal 20](#errors)) |
+   | `async Result<T, HttpError> readJsonInPlaceAsync<T>(ref this) where T : IDecodable` | The same into a type that carries a borrow, its text lent from the body where it lies ([`json.md`, proposal 15](json.md#reading-in-place)) |
+
+   Read in place, the body is gathered whole into the block of the connection and read there, and what the type
+   lends borrows the request until it ends; the answer, a part of its own, is written meanwhile. A login of 60
+   bytes allocates nothing:
+
+   ```sg
+   struct Login<from body> : IDecodable {
+       read string user
+       read string password
+   }
+
+   async Result<void, HttpError> logIn(ref HttpContext ctx, read Shop shop) {
+       var login = try await ctx.request.readJsonInPlaceAsync<Login>()
+       var session = try await shop.users.check(read login.user, read login.password, read ctx.aborted)
+       ...
+   }
+   ```
+
+   An endpoint that takes larger bodies raises its limit before it reads
+   ([part 5, proposal 15](http-server.md#what-the-application-is-given)); part 7 lets a route say it.
+
+8. **Forms and files.** `readFormAsync` reads `application/x-www-form-urlencoded` into a form whose values are
+   decoded where they lie; `multipartReader` reads `multipart/form-data` as a stream of parts, each with its
+   headers and a body read as a stream, so a file of a gigabyte passes through and is never held. Read into a
+   struct, a form is a format of [`fields.md`](fields.md#formats) (part 7). Their limits, ASP.NET Core's
+   `FormOptions`:
+
+   | Limit | Proposed |
+   |---|---|
+   | Values of a form | 1,024 |
+   | A name | 2 KB |
+   | A value | 4 MB |
+   | A body of parts | The body's limit, raised by the endpoint |
+   | Headers of a part | 16, 16 KB together |
+   | The boundary | 70 bytes, as RFC 2046 has it |
+
+   The name of a file a client sent is given as it came and as `safeFileName`: no path, no `..`, no control
+   character, no character that turns text around, at most 255 bytes, so that a program that writes it to a
+   disk writes where it means to. A part is not trusted to be of the type it says.
+
+9. **The answer:**
+
+   | Signature | What it does |
+   |---|---|
+   | `Result<void, HttpError> setHeader(ref this, read string name, read string value)`, `appendHeader(...)` | A header, checked as `addHeader` checks it today |
+   | `Result<void, HttpError> appendCookie(ref this, read string name, read string value, CookieOptions options = CookieOptions {})` | A cookie; its name and value checked (no `;`, no control byte) |
+   | `async Result<void, HttpError> respondAsync(ref this, int status, read string contentType, read byte[] body)` | An answer whole, as today |
+   | `async Result<void, HttpError> writeJsonAsync<T>(ref this, read T value, int status = 200) where T : IEncodable` | An answer of JSON, written into the buffer of the connection as it goes ([`json.md`, proposal 7](json.md#writing-from-a-type)) |
+   | `beginAsync`, `writeAsync`, `flushAsync`, `endAsync` | An answer in parts, as today; `flushAsync` sends what is written now, for a stream of events |
+   | `async Result<void, HttpError> sendFileAsync(ref this, read string path, ...)` | A file, or a range of it, sent by the system ([part 5, proposal 18](http-server.md#what-the-application-is-given)) |
+   | `Result<void, HttpError> redirect(ref this, read string path, int status = 302)` | To a path of this site: one `/` that another `/` or a `\` does not follow; `//host`, `/\host` and `https://...` are errors, so that a client's `?next=` sends no one elsewhere |
+   | `Result<void, HttpError> redirectAway(ref this, read string url, int status = 302)` | To another site; only `http` and `https` |
+   | `bool hasStarted(read this)` | Whether the head of the answer has gone |
+
+   `CookieOptions` are safe by default: `HttpOnly`, `Secure`, `SameSite=Lax`, the path `/`; a program turns each
+   off by name, where ASP.NET Core's are off but for the path. A header set once the head has gone is a panic, a
+   mistake of the program, as a second answer is today; a link that adds one after `next` asks `hasStarted`
+   first, or uses the filter of [proposal 18](#the-pipeline).
+
+10. **The connection, and who asks.** `ctx.connection` gives the server's part ([part 5, proposal
+    15](http-server.md#what-the-application-is-given)): a number, the listener's name, the addresses of both ends
+    (the client's set by the PROXY protocol, or by the link of forwarded headers), and TLS once part 12 is built.
+    `ctx.user` is a `User?`: an identifier, a name, the scheme that said so, and claims (roles among them), set by
+    a link of authentication (part 8) and read by the links of authorization and by endpoints.
+
+11. **Items: a value of each type, for the rest of the request.** A link sets one, and what runs after it reads
+    it by its type; ASP.NET Core's `Features`, axum's `Extensions`, Go's values of a context:
+
+    ```sg
+    struct Tenant {
+        long id
+        string name
+    }
+
+    // in a link, before next:
+    ctx.items.set(Tenant { id = 7, name = "north" })
+
+    // in an endpoint:
+    var tenant = ctx.items.get<Tenant>() ?? return Error(HttpError.status(404))
+    ```
+
+    `get<T>` lends a `read T?`, `getRef<T>` a `ref T?`, `take<T>` moves it out, and what is left is let go of
+    when the request ends, `dispose` and all. One value of each type: a link that needs two of one type gives
+    each a type of its own. The values lie in a room of the context that is used again for the next request, so
+    after a connection's first requests a value set costs a copy. The type is told by a record the compiler writes
+    for each type a program keeps there, the one thing [the language gains](#what-the-language-gains) for it.
+    Items are for what a program and its packages add; what `std` sets has a part of its own (`user`) or a
+    field (`traceId`).
+
+12. **Two tokens.** `ctx.aborted` is cancelled when the client goes
+    ([part 5, proposal 16](http-server.md#what-the-application-is-given)); `ctx.stopping` when the server
+    begins to stop. An answer that goes on for as long as the client stays, a stream of events or a long poll,
+    waits on the second too and ends at once when the server stops, where its request would otherwise be cut at
+    the end of the time to stop (`IHostApplicationLifetime.ApplicationStopping` in ASP.NET Core).
+
+13. **A trace for each request.** `ctx.traceId` is the identifier of W3C's trace context, sixteen bytes, made
+    for each request or taken from the client's `traceparent`, as
+    [`observability.md`](README.md#the-parts-in-order) sets; it is in the log of the request and in every answer
+    of an error ([proposal 20](#errors)), so that a client who reports an error gives the line of the log with it.
+
+## The pipeline
+
+14. **Middleware wraps the rest of the pipeline.** A link is a struct with an async method that is given the
+    context and the rest, and awaits the rest when it wants to:
+
+    ```sg
+    public interface IMiddleware {
+        async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, read Next next)
+    }
+
+    struct Timing : IMiddleware {
+        async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, read Next next) {
+            var started = Instant.now()
+            var result = await next.runAsync(ref ctx)
+            Log.info($"{ctx.request.method()} {ctx.request.path()} {started.elapsed()}")
+            return result
+        }
+    }
+
+    struct OnlyJson : IMiddleware {
+        async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, read Next next) {
+            if ctx.request.hasBody() && !(ctx.request.contentType() ?? "").startsWith("application/json") {
+                return Error(HttpError.status(415))
+            }
+            return await next.runAsync(ref ctx)
+        }
+    }
+    ```
+
+    `next.runAsync` awaits the next link through the table of `IMiddleware`, or the endpoint after the last; a
+    link that answers itself does not call it. The frame of each link lies on the stack of the task, in the room
+    taken once (choice 2940), so a chain of any length allocates nothing for a request after a connection's first
+    requests. A link is one value for every request, lent `read`: what it keeps between requests is `atomic` or
+    `locked`, and what it keeps for one request is a variable of its frame, or an item. The shape is the one
+    [the middleware of a connection](http-server.md#middleware-of-a-connection) has in part 5.
+
+15. **Built at the start, run in the order written.** `app.use(link)` adds a link; a link a program adds only in
+    development is added under an `if`, since the chain is made when the program starts and not when it is
+    compiled. `app.useBeforeRouting(link)` adds one that runs before the endpoint is found, for what changes the
+    request it is found by: the path taken off in front, a rewrite, the scheme and host of a proxy. The links
+    of a group of routes run after those of the app (part 7).
+
+16. **The endpoint is found before the pipeline runs.** The method and the path are matched first, and the links
+    read the endpoint and what it says of itself (`ctx.endpoint`): authorization its policy, CORS its own, a
+    limit on rate its name, as `UseRouting` before them gives in ASP.NET Core. A request that matches nothing goes
+    through the links too, and the end of the chain answers it 404, or 405 with `allow`. What an endpoint says of
+    itself is set out in part 7.
+
+17. **Through tables, unless a measurement says otherwise.** A call through the table of `IMiddleware` costs what
+    a wrapper through an interface costs, 6.8 ns measured for one and 11.4 ns for two inside each other
+    ([choices 2936 to 2942](../../decisions/2026-12-06.md#async-methods-of-an-interface)): five links some
+    30 ns, where an answer of the table of HTTP has at most 6 µs of the processor (1,350,000 answers a second
+    on 8 cores, [Servers](../../../benchmarks/server.md#http)), so about 0.5%. The other way is a chain of
+    types, as tower's: each link a type parameter of the one around it, every call a call of its type, which the
+    compiler can put in place. It needs a method with a type parameter in an interface of `std`, asked for only
+    after `where` (the language has them only in its own, [`fields.md`](fields.md#what-the-language-gains)), and
+    it changes the type of the app with each link, so a link added under an `if` needs a type for either way.
+    Proposed: the table. The first slice measures both, the chain of types written by hand as the compiler would
+    make it, with 1, 5 and 10 links on the table of HTTP; if the table costs more than 1% of an answer with five
+    links, the chain of types is proposed again, with what the language would gain for it.
+
+18. **A link lends to the rest of the pipeline; it keeps no callback.** What ASP.NET Core does with
+    `OnStarting`, a header added just before the head of the answer goes, and with a body it wraps, a compression
+    of the answer, a link does with a filter it lends for the time of its `next`:
+
+    ```sg
+    public interface IAnswerFilter {
+        void starting(ref this, ref AnswerHead head)
+        async Result<void, IoError> writeAsync(ref this, read byte[] part, ref IAnswerSink to)
+        async Result<void, IoError> endAsync(ref this, ref IAnswerSink to)
+    }
+
+    var filter = Gzip(level)
+    return await next.runWithAsync(ref ctx, ref filter)
+    ```
+
+    The answer then goes through the filter: its head when it begins, each part as it is written; when `next`
+    ends, the filter is let go of with the link's frame, which the compiler sees, since it is a variable of the
+    link. What ASP.NET Core does in `OnCompleted` is written after `next`. A request with no filter pays one test
+    of a pointer when its answer begins.
+
+## Errors
+
+19. **An error says the answer.** Endpoints and links give back `Result<_, HttpError>`:
+
+    ```sg
+    public union HttpError {
+        Problem(Problem problem)        // an answer the program chose: 404, 409, 422 ...
+        Json(JsonError error)           // a body that did not read: 400
+        Io(IoError error)               // the connection, a file, a limit
+    }
+    ```
+
+    `try` turns a `JsonError` and an `IoError` into it, by
+    [error conversion](../../rules/errors.md#error-conversion); the readers of a form, a query and a route
+    (part 7) and the errors of `std` that a program meets in an endpoint (a database's, part 10) get variants as
+    their parts are built. An error of the program's own type is turned by the program, `HttpError.status(404)`,
+    `HttpError.problem(...)`. The framework answers an error given back before the answer has begun, as
+    [part 5, proposal 3](http-server.md#the-server) answers one of the application: a `Problem` as it says, a
+    `Json` 400, an `Io` 500, but an `Io` of a client that has gone gets no answer, as part 5 counts it. Once the
+    answer has begun, the connection is cut. A panic ends the task of the connection alone (choices 2619 to
+    2634).
+
+20. **The answers of errors are problems of RFC 9457.** Every error the framework answers, its own (404, 405,
+    413, 415, a body that did not read) and the program's, is `application/problem+json`, as ASP.NET Core writes
+    it with `AddProblemDetails`, or one line of text for a client whose `Accept` takes no JSON:
+
+    ```json
+    {
+      "type": "about:blank",
+      "title": "Bad Request",
+      "status": 400,
+      "detail": "The body does not read as the type the endpoint asks for.",
+      "instance": "/orders",
+      "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+      "errors": [
+        { "pointer": "#/lines/2/price", "code": "number", "detail": "must be a number" }
+      ]
+    }
+    ```
+
+    `instance` is the path, never the query, which may hold a token. `errors` lists each error of reading with
+    the place of the value, its code and its message ([choices 3079 to
+    3081](../../decisions/2026-12-07.md#attributes-of-a-field-for-json)), in RFC 9457's own example's shape; the
+    message is English, or in the language of the reader once [`localization.md`](README.md#the-parts-in-order) is
+    built. No value from the request is written back. A 500 says nothing of the error: it is written in the log
+    with the trace, and the client is given the trace. A program's `Problem` has the same members and may add its
+    own, a type of the program that names `IEncodable`.
+
+21. **A type checks what was read.** A type that names `IValidatable` writes one method,
+
+    ```sg
+    struct SignUp : IDecodable, IValidatable {
+        string name
+        int age
+        string email
+
+        void validate(read this, ref Checks check) {
+            check.length("name", read this.name, 1, 100)
+            check.range("age", this.age, 13, 120)
+            if !this.email.contains("@") {
+                check.fail("email", "email", "is not an address")
+            }
+        }
+    }
+    ```
+
+    and the `decode` that the compiler makes ([`fields.md`](fields.md#reading)) calls it once the fields are read,
+    so every way a value comes in, a body, a form, a query, the settings, a row, checks it, and what it finds are
+    errors of reading, with their codes, places and messages, all of them gathered. A rule over two fields is
+    written the same way. A name given to `check` is a field's, and its place is written in the name the format
+    reads (`as "name"`, [`fields.md`](fields.md#words-on-a-field)). This is a check of what comes in, not a rule
+    that every value of the type holds: a program that builds a `SignUp` is not checked. The rule on every value,
+    a word in front of a field (`range(13, 120) int age`, [deferred by choice
+    3084](../../decisions/2026-12-07.md#two-words-on-a-field-again)), is not needed for the framework to start;
+    it can come later beside this, its failures errors of reading too.
+
+22. **In development, the error is shown.** When the environment ([proposal 27](#settings)) is `development`, the
+    answer of a 500 says the error and where it was given back, as ASP.NET Core shows its page of exceptions
+    there. In any other environment, and by default, it does not.
+
+## Settings
+
+23. **One struct, from several sources, each over the one before.** `host.settings<T>()` reads the program's
+    settings into `T`, any type that names `IDecodable`, through [`fields.md`](fields.md#what-uses-it), from:
+    1. `settings.json` in the working folder, and `settings.{environment}.json` over it, as ASP.NET Core reads
+       `appsettings.json`;
+    2. the environment: a variable named with the program's name, and the path of a field in capitals with `__`
+       between levels and `_` between words, so `SHOP_DATABASE__MAX_CONNECTIONS` is `database.maxConnections`,
+       and an item of a list its number, `SHOP_ADMINS__0`;
+    3. the command line: `--database.maxConnections=20`;
+    4. in a test, what the test gives ([proposal 32](#the-server-in-memory)).
+
+    A field with a default may be left out of all of them, and one without a default is an error at the start
+    when none sets it. A name under the program's name that is no setting is an error, so that
+    `SHOP_DATABSE__PORT` fails at the start, where ASP.NET Core passes over it and the program runs with the
+    default.
+
+24. **A file of settings may hold comments,** and a comma after the last item, as .NET's do. JSON gains the
+    option (`JsonOptions.comments`), off by default, and the reader of settings alone turns it on: a body of a
+    request is read as RFC 8259 writes it ([`json.md`](json.md#not-taken)).
+
+25. **An error of a setting says where it came from, and never its value:**
+
+    ```text
+    settings.json: $.database.port: must be a number (line 4, column 13)
+    environment SHOP_DATABASE__PORT: must be a number
+    settings.production.json: $.pageSize: must be from 1 to 500
+    ```
+
+    The settings are read and checked (proposal 21) before `start` is called; every error is written, and the
+    program ends with 1 before it listens, so a deployment with a wrong setting fails at once and not at its
+    first request.
+
+26. **Secrets.** A setting is read from a file when its variable ends in `_FILE`:
+    `SHOP_DATABASE__PASSWORD_FILE=/run/secrets/db` sets `database.password` to the text of that file, without its
+    last line break, as the images of PostgreSQL read theirs, and as Docker and Kubernetes hand secrets over. A
+    field of the type `Secret` holds its text and writes `***` wherever it is written, `$"{settings}"`, the log,
+    JSON; `reveal()` lends the text to the call that needs it, and its bytes are written over when it ends. A
+    program that logs its settings at the start writes no password.
+
+27. **Read once.** Settings are read at the start and do not change while the program serves: a program never
+    holds two versions of them at once. A change is taken by a restart, or by [the reload of part
+    5](http-server.md#several-processes), which starts new workers. The environment is named by
+    `SHOP_ENVIRONMENT`, `production` by default; `development` and `test` are the other two the framework knows.
+
+28. **The server's own settings come from the same sources.** The section `server` (its addresses, its limits,
+    its times to stop, its processes) is read into the options of [part 5](http-server.md#limits), so an operator
+    changes a limit with a variable, `SHOP_SERVER__LIMITS__MAX_BODY_BYTES`, without a new build. A program that
+    sets one in `start` wins over all of them. With none, the server listens on `localhost:8080`; in a container
+    it is given `SHOP_SERVER__URLS`.
+
+## Start and end
+
+29. **The order of a start.** The settings of the server are read, the log is set, the settings of the program are
+    read and checked, `start` is called, the listeners are bound, the work in the background starts, and the
+    server takes connections; the log says where it listens and in which environment. An error anywhere before
+    the server takes connections is written and ends the program with 1, and what `start` made is let go of.
+
+30. **Work in the background.** `host.addBackground(work)` adds a value of a type that names `IBackgroundService`:
+
+    ```sg
+    public interface IBackgroundService {
+        async Result<void, AppError> runAsync(read this, read CancellationToken stopping)
+    }
+    ```
+
+    Each runs as a task of the host from the start until it ends or its token is cancelled. One that gives back an
+    error, or panics, is written in the log and stops the program gracefully, which ends with 1, as ASP.NET Core
+    stops its host by default since .NET 6: a worker that died quietly beside a server that still answers is a
+    fault found late.
+
+31. **The order of an end.** On `SIGTERM`, Ctrl-C or the token of `runAsync`: `ctx.stopping` is cancelled, the
+    server stops as [part 5, proposal 20](http-server.md#stopping-gracefully) sets out (the time for requests, then
+    their tokens), then the tokens of the work in the background are cancelled and each is awaited within the
+    time left, since a request still served may have needed it, and last the state of the program is let go of:
+    what it owns is closed (`closeAsync` of a source of connections), each error written. A program with no HTTP,
+    a worker that reads a queue, runs the same host, `AppHost.runAsync`, with its settings, its work in the
+    background and its end, and no server.
+
+## The server in memory
+
+32. **A test runs the program's own start, against the real server, in memory.**
+
+    ```sg
+    test "an order is placed and read back" {
+        var server = try await TestServer.startAsync(start, "SHOP", TestHost {
+            settings = "{ \"database\": { \"url\": \"memory:\" } }"
+        })
+        var client = server.client()
+        var placed = try await client.postJsonAsync("/orders", NewOrder { customer = "Ada" })
+        assert(placed.status == 201)
+        var got = try await client.getAsync(placed.header("location") ?? "")
+        var order = try got.json<Order>()
+        assert(order.customer == "Ada")
+        try await server.stopAsync()
+    }
+    ```
+
+    `TestServer.startAsync` does what `runAsync` does, with the environment `test`, the test's settings over the
+    program's, and no listener; each client is a connection over a stream of two ends in memory, handed to the
+    server by [`serveConnectionAsync`](http-server.md#listeners-and-transports), so a request of a test passes
+    through the parser, the limits and the stop of the server a client meets. ASP.NET Core's `TestServer` is a
+    server of its own and runs none of Kestrel's code. A client sends requests and reads answers (a status,
+    headers, a body, JSON read into a type), and keeps cookies when asked; `server.connectAsync()` gives the
+    client's end of a stream, for a test that writes bytes no client would. Tests run side by side, each with its
+    server. A `test` block gains `await` ([what the language gains](#what-the-language-gains)).
+
+33. **A test that wants services of its own builds the state itself.** There is no container to replace a service
+    in; a program that wants a fake one in a test writes its start in two: one function makes the state, and one
+    builds the app from a state, which the test calls with its own:
+
+    ```sg
+    async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+        var settings = try host.settings<ShopSettings>()
+        return build(read host, new shared Shop { settings = settings, db = try await Database.openAsync(...) })
+    }
+
+    Result<HttpApp<Shop>, AppError> build(read AppHost host, shared Shop shop) { ... }
+    ```
+
+## What changes for a program today
+
+- A server is written as a function that builds it, on `HttpApp`. The server of the trials is written again on
+  it and kept beside those on `HttpServer` and on `HttpConnection`, to measure the cost of each layer.
+- `HttpConnection` and `HttpServer` stay beneath it, for a program that wants them.
+- JSON gains the option of comments, off by default.
+- The site gains a page of the framework: the program, the context, middleware, errors, settings, start and end,
+  tests. The page of HTTP points to it, and so does the part of the page of tasks on writing a server.
+
+## Not taken
+
+- **A container of services** (ASP.NET Core's): the services are fields of the state, made in `start` in the
+  order a program writes. A container finds them while the program runs, and its mistakes, a service missing or
+  one that lives for a request held by one that lives for the program, are found then too.
+- **A context generic in the program's state,** `HttpContext<S>`, with a package's link asking
+  `where S : IHasUser`: every link and every endpoint would be generic, and interfaces would need type
+  parameters, which the language does not have. A link holds what it needs, and items carry what it finds for
+  the rest.
+- **Items keyed by a text or by any value** (ASP.NET Core's `Items`): one key for each type, so what is read is
+  of the type that was set.
+- **A context reached from anywhere** (`IHttpContextAccessor`, kept in an `AsyncLocal`): the context is given,
+  so a function that uses it says so in its signature.
+- **Callbacks kept until the answer starts or ends** (`OnStarting`, `OnCompleted`): a link lends a filter for the
+  rest (proposal 18), and writes after `next` what comes after.
+- **Exceptions that answer** (`BadHttpRequestException`, a filter of exceptions): an error is a value.
+- **Settings read again when a file changes** (`IOptionsMonitor`): a program whose settings change under it while
+  it serves has two of them at once.
+- **A page of errors with the code and the stack anywhere but in development.**
+- **A test server that is not the server** (ASP.NET Core's `TestServer`): the real one, in memory.
+- **A startup found by its name** (a `Startup` class with `ConfigureServices`): the start is a function given to
+  `runAsync`.
+- **Models, views and controllers, and pages made from templates** ([the foundation](README.md#how-the-work-is-done)).
+- **Sessions kept in memory by default:** sessions are a link of part 8, with a store.
+
+## What the language gains
+
+- **A record of a type, for `std`**: the compiler writes, once for each type a program keeps in items
+  (proposal 11), its size, its alignment and what lets a value of it go, and the address of the record tells two
+  types apart. It is not reflection: nothing of the fields, the names or the methods of the type. It is, for a
+  type, what the record of an async function kept as a value is for a function
+  ([`async-function-values.md`, proposal 3](async-function-values.md#the-value)).
+- **`IValidatable`**, an interface of the language beside the two of `fields.md`, whose `validate` the `decode`
+  that the compiler makes calls (proposal 21).
+- **A `test` block that awaits,** as `main` does: a test with an `await` runs as an async function. Today it
+  waits for a task with `wait()`.
+- **Only if the measurement of proposal 17 asks for it:** a method with a type parameter in an interface of
+  `std`, asked for only after `where`.
+
+The rest is code of `std` over what the parts before it add: the code made from fields (settings, forms, the
+body), JSON, the server, and the lent async function that `start` is given as.
+
+## What it costs, and how it is measured
+
+- **The framework's own cost:** an `HttpApp` with no middleware and one endpoint answers at most 2% slower than
+  an `IHttpApplication` written bare that matches the same path by hand, measured before the first slice is
+  merged; the table of HTTP gains the three layers, `HttpConnection`, `HttpServer` and `HttpApp`.
+- **A link:** the chain through tables against the chain of types written by hand, with 1, 5 and 10 links that
+  do nothing (proposal 17); then each link of part 8 on its page.
+- **Allocations:** none for a request on the common path after a connection's first requests, a link and an item
+  included, counted by a test that serves 10,000 requests.
+- **Memory:** the size of a context, in each connection, written in the ceiling of [part 5, proposal
+  11](http-server.md#limits).
+- **The start:** the time from the start of the process to its first answer.
+- **Each slice before and after,** taken in turns, on the stand of `trials/server`.
+- **At the end,** in [`benchmarks.md`](README.md#the-parts-in-order): one program of a few endpoints, with a log
+  of requests, authentication and CORS, JSON in and out, against ASP.NET Core's minimal API, axum, Go's
+  `net/http` with chi and http.zig, on Linux; the time to start against ASP.NET Core with and without native AOT.
+
+## The slices
+
+1. **The application and the context:** `AppHost` with its environment, `start` and `runAsync`, `HttpApp`, the
+   parts of the context (the request, the answer, the connection), the body whole, as a stream and as JSON, the
+   two tokens, the trace; until part 7 builds routing, an app ends its pipeline in one `IEndpoint` of its own.
+   The server of the trials on it, measured against the one on `HttpServer`.
+2. **The pipeline:** `IMiddleware`, `Next`, links before routing, the filter of an answer, and the measurement of
+   tables against types.
+3. **Errors:** `HttpError`, problems of RFC 9457, development's answer, and `IValidatable` with the reading of
+   [`fields.md`](fields.md#the-slices).
+4. **Settings:** the sources, comments in the file, names in the environment, the command line, `Secret` and
+   `_FILE`, the check at the start, the server's own settings.
+5. **Start and end:** work in the background, the order of an end, the state let go of; the start run in each
+   worker of several processes.
+6. **The server in memory:** a stream of two ends in memory, `TestServer` and its client, a `test` that awaits.
+7. **The rest of the request:** the query, cookies, forms and parts, items with the record of a type, and the
+   body read in place.
+
+Each slice is tested interpreted and compiled, under the sanitizers; what reads input from outside (the query,
+cookies, forms, parts, settings) is fuzzed; and each is measured before and after, the two taken in turns.

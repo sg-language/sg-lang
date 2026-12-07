@@ -5,7 +5,7 @@ decided until the part starts and this page is gone over together (choice
 [3069](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)); the proposals are numbered on this page,
 and get the numbers of choices then. It is the layer of Kestrel: what takes connections, keeps the limits and
 stops. The layer of ASP.NET Core above it, the context of a request as a program sees it, the pipeline, the state
-and the services of a program, is [`http-framework.md`](README.md#the-parts-in-order), part 6; TLS is part 12,
+and the services of a program, is [`http-framework.md`](http-framework.md), part 6; TLS is part 12,
 HTTP/2 and WebSocket part 15.*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
@@ -140,7 +140,7 @@ program.
    channel of SSH, a stream in memory) and hands each to the server, which serves it with every limit, and with
    the stop, as one of its own. The call is generic, so a stream of the program's own costs no table either,
    where Kestrel's transports all go through one; it is hyper's `serve_connection`. The server in memory that
-   tests run against, `http-framework.md`'s, is this call with a stream of two ends in memory.
+   tests run against, [`http-framework.md`'s](http-framework.md#the-server-in-memory), is this call with a stream of two ends in memory.
 
 6. **Connections taken on every thread.** Each thread of the pool takes connections from every listener as its
    loop finds them, and serves a connection where it took it, so that no connection is handed from one thread to
@@ -156,7 +156,7 @@ program.
 7. **A chain that runs once for each connection,** before HTTP and around it, as Kestrel's `ListenOptions.Use`:
    each link is an async method of an interface that is given the connection and awaits the next link through
    the interface (choice 2938), so that it can look at the connection first, refuse it, and see it end. It has
-   the shape of the middleware of a request, which `http-framework.md` sets out, so that one rule serves both.
+   the shape of the middleware of a request, which [`http-framework.md`](http-framework.md#the-pipeline) sets out, so that one rule serves both.
    It is given a `ConnectionContext`: a number for the connection, the listener's name, the addresses of both
    ends (the client's may be set, by the PROXY protocol), a token cancelled when the connection closes, the
    first bytes read into the connection's block for a link that reads before HTTP, and a way to close it. Its
@@ -241,7 +241,7 @@ program.
 
 ## What the application is given
 
-15. **The server's part of `HttpContext`.** `http-framework.md` sets out the context as a program uses it; the
+15. **The server's part of `HttpContext`.** [`http-framework.md`](http-framework.md#the-context-of-a-request) sets out the context as a program uses it; the
     server puts in it: the request where it lies in the block (method, target, host, version, headers), its body
     ([17](#what-the-application-is-given)), the answer (a status, headers, a body whole or in parts, as
     `HttpConnection` writes them today), the connection (its number, the listener, the addresses, TLS once part 12
@@ -250,7 +250,7 @@ program.
     token of the request ([16](#what-the-application-is-given)).
 
 16. **Every request comes with a token that is cancelled when its client goes.** *Decided with the direction
-    (choice [3072](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)).* `ctx.aborted()` lends it, as
+    (choice [3072](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)).* `ctx.aborted` lends it, as
     ASP.NET Core's `HttpContext.RequestAborted`, and the application gives it to every call it makes for the
     request: a query of a database, a call of another service, a file read, a wait. When the client closes its
     connection, each of those calls ends at its next wait with `IoError.Cancelled`, and what it held (a connection
@@ -305,8 +305,8 @@ program.
     6. a second signal ends the program at once.
 
     25 s is below the 30 s that Kubernetes gives a program between `SIGTERM` and `SIGKILL`, so that the server
-    ends in its own order; .NET's host gives 30 s. The framework hears of each step (`http-framework.md`'s start
-    and end of a program). A test stops a server under load and counts the requests that failed: none.
+    ends in its own order; .NET's host gives 30 s. The framework hears of each step ([`http-framework.md`'s start
+    and end of a program](http-framework.md#start-and-end)). A test stops a server under load and counts the requests that failed: none.
 
 ## Several processes
 
@@ -316,7 +316,7 @@ program.
     panic outside a group, memory that ran out, is replaced, after a pause that grows if it keeps ending; the
     others go on, so one bad request costs the requests of one worker, not the service. The workers share the
     processors (each takes its share of `Task.processorCount()`). What the program starts on the start of the
-    server (`http-framework.md`) runs in the workers alone. The default is one process with no master: systemd
+    server ([`http-framework.md`](http-framework.md#the-program)) runs in the workers alone. The default is one process with no master: systemd
     and Kubernetes already restart a program that ends, and a container holds one process.
 
 22. **A reload that refuses no one.** On `SIGHUP`, the master starts new workers from the program's file as it is

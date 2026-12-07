@@ -300,7 +300,7 @@ Not taken, each with its reason:
   one, the names of its calls, how a union is written, the options of the format, reading in place.
 - **Settings**: a file, the environment and the command line, one over the other, read into one struct of the
   program; a source keyed by paths (`DATABASE__PORT`) sees a struct as fields at each level. Set out with the
-  start of a program in [`http-framework.md`](README.md#the-parts-in-order).
+  start of a program in [`http-framework.md`](http-framework.md#settings).
 - **Databases** ([`sql.md`](README.md#the-parts-in-order)): a row read into a struct by the names of its
   columns, the columns matched to fields once for each query and not for each row, as Dapper does; the
   parameters of a command written from a struct.

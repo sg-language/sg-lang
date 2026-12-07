@@ -208,7 +208,7 @@ and the program writes only `getOrder`. A request then costs one `await` through
 and one through the record of `getOrder`, and allocates nothing for either.
 
 Middleware does not need the value: a link of the chain is an async method of an interface that awaits the
-next link through the interface (2938). It is set out in [`http-framework.md`](README.md#the-parts-in-order),
+next link through the interface (2938). It is set out in [`http-framework.md`](http-framework.md#the-pipeline),
 with a measurement of a chain through tables against one made by generics.
 
 ## What it does not do
