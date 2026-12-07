@@ -1,0 +1,129 @@
+# HTTP/2
+
+*Part 15 of [the foundation](README.md), with [`websockets.md`](websockets.md). Written on 8 December 2026, before
+any of it is built. Nothing here is decided until the part starts and this page is gone over together (choice
+[3069](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)); the proposals are numbered on this page, and
+get the numbers of choices then. It joins the server of [part 5](http-server.md) and the client of
+[part 14](http-client.md), over the stream of [`tls.md`](tls.md).*
+
+**On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
+[How others do it](#how-others-do-it) · [Speaking it](#speaking-it) ·
+[Streams and their windows](#streams-and-their-windows) · [Headers](#headers) ·
+[What an attacker sends](#what-an-attacker-sends) · [Stopping](#stopping) · [The client](#the-client) ·
+[Not taken](#not-taken) · [What the language gains](#what-the-language-gains) ·
+[What it costs](#what-it-costs-and-how-it-is-measured) · [The slices](#the-slices)
+
+## What it is for
+
+A browser asks for a page and its hundred parts over one connection, each request a stream of its own, none waiting
+for the one before it; gRPC is spoken only over HTTP/2, and needs its trailers; services that call each other keep
+one connection where HTTP/1.1 keeps dozens. HTTP/2 is also where the attacks on servers of recent years were found:
+streams opened and reset at once by the million (Rapid Reset, 2023), headers sent without end in frames that
+continue them (2024), tables of compressed headers made to grow.
+
+The aim: HTTP/2 behind the same context of a request, so that an endpoint does not know which protocol brought it;
+windows that hold back a sender as the program reads; a bound on every thing an attacker can make the server keep
+or do; and the speed of Kestrel's and Go's HTTP/2.
+
+## Where SG stands
+
+- The server of [part 5](http-server.md) speaks HTTP/1.1; its context of a request is one type for every kind of
+  stream ([part 6](http-framework.md#the-context-of-a-request)).
+- [`tls.md`](tls.md#what-it-speaks) chooses a protocol by ALPN; the client of [part 14](http-client.md) keeps a pool
+  for each origin.
+
+## How others do it
+
+| | Speaks | Streams at once, a server's | Against the attacks of 2023 and 2024 |
+|---|---|---|---|
+| Kestrel | Over TLS by ALPN; without TLS by prior knowledge | 100 | Resets counted; the bound on headers checked as their frames come |
+| Go, `net/http` | Over TLS; without TLS since Go 1.24, by an option | 250 | The endpoints of streams reset still counted until they end |
+| hyper (Rust) | Both | 200 | Streams reset and not yet taken counted |
+| nginx | Both | 128 | New streams counted against the requests a connection may make |
+
+## Speaking it
+
+1. **Over TLS by ALPN (`h2`), and without TLS by prior knowledge** on a listener whose options say so (gRPC behind a
+   proxy, services on a private network). Not by `Upgrade` from HTTP/1.1, which RFC 9113 retired.
+
+2. **The same context:** a stream of HTTP/2 is a request with the `HttpContext` of
+   [part 6](http-framework.md#the-context-of-a-request), its body a stream, its answer written as an answer of
+   HTTP/1.1 is, its trailers (`ctx.response.trailers`) sent after its body for gRPC. A stream runs as a task of its
+   own; the connection has one task that reads frames and one writer that sends them in order of priority.
+
+3. **Priorities by RFC 9218** (`priority: u=1, i`), which browsers send: urgent streams written first, those marked
+   incremental in turns. The tree of RFC 7540, which RFC 9113 retired, is read and passed over.
+
+## Streams and their windows
+
+4. **Windows that follow the reading:** 1 MB for a connection and 768 KB for a stream, as Kestrel's, the window
+   opened again as the program reads, so a body the program does not read stops its sender. When sending, the
+   server writes no more than the client's window, and a client that keeps its window shut longer than the time
+   for an answer ([part 5](http-server.md#limits)) is closed, as a slow reader of HTTP/1.1 is.
+
+5. **What a connection costs:** the two tables of compressed headers, 4 KB each, and for each open stream its
+   state; an idle connection of HTTP/2 holds its tables and no buffer.
+
+## Headers
+
+6. **HPACK with bounds:** the table of decoding 4 KB, the headers of a request bounded by the limit of
+   [part 5](http-server.md#limits) counted as they are decoded, with every string checked before it is decoded by
+   Huffman. When sending, `authorization`, `cookie` and `set-cookie` are written as never to be indexed, so that
+   the compressed size of a header never tells a secret, as RFC 7541 advises.
+
+## What an attacker sends
+
+7. **A bound on everything a client can make the server keep or do:**
+
+   | Attack | Bound |
+   |---|---|
+   | Streams at once | 100 |
+   | Streams opened and reset at once (Rapid Reset) | A reset stream counts against the 100 until its endpoint has ended; more resets than 2 for each stream ended, over a window, ends the connection with `ENHANCE_YOUR_CALM` |
+   | Headers continued without end (`CONTINUATION`) | The bound of headers checked at each frame, not when the last comes |
+   | Frames that make work and no request (`PING`, `SETTINGS`, `WINDOW_UPDATE`, empty `DATA`, `PRIORITY`) | More than 1,000 in a window of 10 s, with fewer requests than that, ends the connection |
+   | A window that never opens | The time of an answer, as proposal 4 |
+
+   Each bound ends a connection with its error and is counted for `observability.md`; each attack is a test that
+   sends it.
+
+## Stopping
+
+8. **`GOAWAY` in two steps, as RFC 9113 advises:** the first says the server takes no new streams but those already
+   on their way, a `PING` makes sure the client has seen it, and the second names the last stream the server will
+   answer; the streams below it are answered within the stop of [part 5](http-server.md#stopping-gracefully).
+
+## The client
+
+9. **One connection for many requests:** the pool of [part 14](http-client.md#connections) holds a connection of
+   HTTP/2 for an origin and sends up to the streams the server allows on it, opening another when it is full, as
+   .NET's `EnableMultipleHttp2Connections`. A connection silent for 60 s while a request waits on it is asked with
+   a `PING`, and closed if no answer comes in 10 s.
+
+## Not taken
+
+- **Server push:** browsers dropped it.
+- **`Upgrade: h2c`:** retired by RFC 9113.
+- **gRPC itself:** a package over this part, with its trailers and its framing.
+- **HTTP/3 and QUIC.**
+
+## What the language gains
+
+Nothing. Frames, HPACK and windows are code of `std`.
+
+## What it costs, and how it is measured
+
+- **h2load** (nghttp2's) with 100 streams on each connection: requests a second, the time of each, and the memory
+  of a connection, against Kestrel, Go, hyper and nginx; the same case over HTTP/1.1, to see what HTTP/2 costs or
+  saves.
+- **The attacks of proposal 7,** sent at the server while it answers others: the answers a second of the others
+  must hold.
+
+## The slices
+
+1. **Frames, HPACK, streams** on the server over TLS.
+2. **Windows, priorities, the bounds of proposal 7,** stopping.
+3. **The client,** and the server without TLS.
+
+Each slice is tested interpreted and compiled, under the sanitizers, with h2spec (the tests of conformance of HTTP/2)
+and against browsers and clients of other languages; frames and HPACK are fuzzed; each is measured before and after,
+the two taken in turns.

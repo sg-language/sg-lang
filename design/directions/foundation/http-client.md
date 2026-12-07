@@ -4,7 +4,7 @@
 decided until the part starts and this page is gone over together (choice
 [3069](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)); the proposals are numbered on this page, and
 get the numbers of choices then. It takes .NET's `HttpClient` with its chain of handlers, over the stream of
-[`tls.md`](tls.md); HTTP/2 joins it with [part 15](README.md#the-parts-in-order).*
+[`tls.md`](tls.md); HTTP/2 joins it with [part 15](http2.md#the-client).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The client](#the-client) · [Addresses](#addresses) ·
@@ -203,7 +203,7 @@ of `std`.
 2. **HTTPS** with [part 12](tls.md).
 3. **The chain of handlers** and the set of resilience.
 4. **Redirects, the policy of addresses, decompression,** proxies.
-5. **HTTP/2,** with part 15.
+5. **HTTP/2,** with [part 15](http2.md).
 
 Each slice is tested interpreted and compiled, under the sanitizers, against the server of part 5 and against
 servers of other languages; the readers of heads and of bodies are fuzzed as a remote's answers; each is measured
