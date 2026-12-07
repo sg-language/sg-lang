@@ -1117,9 +1117,11 @@ fn the_formatters_show_a_release_build_given_g() {
 
 /// The variables of an `async` function lie in its frame (choice 2492): `sg-locals` lists
 /// them from there, the frame is shown with their names of SG and the frame of the function
-/// it awaits, and the stack names the two functions (2494). On the first line of a function
-/// its frame is half built: what it shows is its parameters and what its memory happens to
-/// hold, and nothing fails.
+/// it awaits, and the stack names the two functions (2494). Its numbers are variables of C
+/// (choice 3049): `sg-locals` lists them as the variables of C they are, and the frame holds
+/// those that an `await` lies across, as they were when it last waited. On the first line of a
+/// function its frame is half built: what it shows is its parameters and what its memory
+/// happens to hold, and nothing fails.
 #[test]
 #[cfg(not(windows))]
 fn the_formatters_show_the_frame_of_an_async_function() {
@@ -1137,9 +1139,12 @@ fn the_formatters_show_the_frame_of_an_async_function() {
     none_failed(&said);
     assert!(said.contains("\nend\n"), "the session did not reach its end:\n{said}");
 
+    // A line that shows a variable of C, and not a field of the frame.
+    let local = |text: &str, line: &str| text.lines().any(|shown| shown.ends_with(line) && !shown.contains("sg_f->"));
+
     // Half built: the parameters are there, the variables are not yet.
     let half = &said[..said.find("\nhalf\n").unwrap()];
-    assert!(half.contains("sg_f->v_name = \"fast\"") && half.contains("sg_f->v_ms = 10"), "the parameters of a frame half built:\n{half}");
+    assert!(half.contains("sg_f->v_name = \"fast\"") && local(half, "v_ms = 10"), "the parameters of a frame half built:\n{half}");
 
     // The stack names the functions of SG, and leaves the runtime's as they are.
     let stack = between(&said, "whole", "stack");
@@ -1148,26 +1153,31 @@ fn the_formatters_show_the_frame_of_an_async_function() {
     frame_named(stack, "a_run_main");
     no_frame_named(stack, "a_poll_worker");
 
-    // In `worker`: its parameters and variables, by the names the C gives them in its frame.
+    // In `worker`: its parameters and variables, by the names the C gives them: the text in its
+    // frame, the numbers as variables of C, each listed once.
     let own = between(&said, "stack", "own");
-    for line in ["sg_f->v_name = \"fast\"", "sg_f->v_ms = 10", "sg_f->v_count_1 = 20"] {
-        assert!(own.lines().any(|shown| shown.ends_with(line)), "`sg-locals` in an async function has no `{line}`:\n{own}");
+    assert!(own.lines().any(|shown| shown.ends_with("sg_f->v_name = \"fast\"")), "`sg-locals` in an async function has no `name`:\n{own}");
+    for line in ["v_ms = 10", "v_count_1 = 20"] {
+        assert!(local(own, line), "`sg-locals` in an async function has no `{line}`:\n{own}");
     }
+    assert!(!own.contains("sg_f->v_ms") && !own.contains("sg_f->v_count"), "`sg-locals` lists a number twice:\n{own}");
     assert!(!own.contains("sg_t") && !own.contains("sg_state"), "`sg-locals` shows what the C computes on the way:\n{own}");
 
     // In `main`, which awaits it: its own variables, and the frame of `worker` inside its own.
     let caller = between(&said, "above", "caller");
-    assert!(caller.contains("sg_f->v_first_") && caller.contains("sg_f->v_items_"), "the variables of the caller:\n{caller}");
+    assert!(caller.contains("v_first_") && caller.contains("sg_f->v_items_"), "the variables of the caller:\n{caller}");
     let awaited = caller.lines().find(|line| line.contains("sg_f->sg_u.")).unwrap_or_else(|| panic!("the frame it awaits is not listed:\n{caller}"));
-    let fields = if lldb { "(name = \"fast\", ms = 10, count = 20, total = " } else { "{name = \"fast\", ms = 10, count = 20, total = " };
-    assert!(awaited.contains(fields), "the frame it awaits:\n{awaited}");
+    // `count` is in it, as it was when `worker` waited; `total`, which no `await` lies across, is not.
+    let fields = if lldb { "(name = \"fast\", ms = 10, count = 20" } else { "{name = \"fast\", ms = 10, count = 20" };
+    assert!(awaited.contains(fields) && !awaited.contains("total"), "the frame it awaits:\n{awaited}");
 
     // The frame itself: the names of SG, no `sg_state`, and `awaits`.
     let shown = between(&said, "caller", "shown");
     let shown: String = shown.lines().map(str::trim).collect::<Vec<_>>().join(" ");
-    for part in ["first = ", "items = ", "second = ", &format!("awaits = {fields}")] {
+    for part in ["first = ", "items = ", &format!("awaits = {fields}")] {
         assert!(shown.contains(part), "the frame of `main` has no `{part}`:\n{shown}");
     }
+    assert!(!shown.contains("second = "), "the frame of `main` holds `second`, which no `await` lies across:\n{shown}");
     assert!(!shown.contains("sg_state") && !shown.contains("sg_t") && !shown.contains("v_first"), "the frame of `main` shows the names of the C:\n{shown}");
 }
 

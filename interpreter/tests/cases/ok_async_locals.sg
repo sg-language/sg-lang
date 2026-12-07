@@ -1,0 +1,167 @@
+// The numbers an async function keeps as variables of C (choice 3049): one that an `await` lies
+// across is written to the frame before the function waits and read back when it comes back;
+// one that no `await` lies across is never in the frame. A number lent with `read` or `ref` stays
+// in the frame. The interpreter prints the same.
+
+// Waits: the `await` that calls it gives the thread to another task first.
+async int tick(int x) {
+    await Task.delay(1)
+    return x
+}
+
+// Ends at once: the `await` that calls it goes on without waiting.
+async int atOnce(int x) {
+    return x
+}
+
+void bump(ref int x) {
+    x += 1
+}
+
+int twice(read int x) {
+    return x * 2
+}
+
+// A sum that an `await` lies across, in a loop that waits on some rounds and not on the others.
+async long across(int n) {
+    long sum = 0
+    var last = -1
+    for i in 0..n {
+        sum += i * 3
+        if i % 7 == 0 {
+            last = await tick(i)
+        } else {
+            last = await atOnce(i)
+        }
+        sum += last
+    }
+    return sum + last
+}
+
+// A loop that no `await` lies across, before and after one that waits.
+async int quiet(int n) {
+    var before = 0
+    for i in 0..n {
+        before += i
+    }
+    await Task.delay(1)
+    var after = 0
+    for i in 0..n {
+        after += i * i
+    }
+    return before + after
+}
+
+// Parameters given new values, before and after each wait.
+async int params(int k, double f, bool flag) {
+    k += 1
+    await Task.delay(1)
+    k *= 2
+    f = f * 1.5
+    var shown = flag
+    _ = await atOnce(0)
+    flag = !flag
+    await Task.delay(1)
+    var sum = k + (int)f
+    if flag {
+        sum += 100
+    }
+    if shown {
+        sum += 1000
+    }
+    return sum
+}
+
+// A wait inside blocks inside a loop, with what the blocks around it declared.
+async int nested(int n) {
+    var total = 0
+    for round in 0..n {
+        var inner = round * 10
+        if round % 2 == 1 {
+            var deep = inner + 5
+            await Task.delay(1)
+            inner += deep
+            if round == 3 {
+                var deeper = deep * 2
+                _ = await tick(0)
+                inner += deeper
+            }
+        }
+        total += inner
+    }
+    return total
+}
+
+// A number lent with `ref` and `read`: its address is taken, and the frame keeps it.
+async int lent(int n) {
+    var count = n
+    bump(ref count)
+    await Task.delay(1)
+    bump(ref count)
+    return twice(read count)
+}
+
+// A lambda that holds a copy of a number, and one that reads one by its address, across waits.
+async int counted(int limit) {
+    var xs = List<int> { 1, 5, 9, 12 }
+    var seen = 0
+    await Task.delay(1)
+    seen = (int)xs.count(x => x > limit)
+    var floor = limit - 4
+    await Task.delay(1)
+    seen += (int)xs.count(x => x > floor)
+    return seen * 100 + limit
+}
+
+// Each kind of number, across a wait.
+async string kinds() {
+    float half = 0.5
+    double third = 1.0 / 3.0
+    char c = 'a'
+    byte b = 200
+    short s = -3
+    uint u = 4000000000
+    bool on = true
+    await Task.delay(1)
+    half += 1.0
+    c = 'z'
+    b += 50
+    s *= s
+    u += 1
+    on = !on
+    return $"{half} {third} {c} {b} {s} {u} {on}".toString()
+}
+
+async Result<int, string> check(int x) {
+    if x < 0 {
+        return Error("below zero")
+    }
+    return Ok(x)
+}
+
+// A way out by `try` from inside a loop, with numbers in the blocks it leaves.
+async Result<int, string> tried(int start) {
+    var sum = start
+    for i in 0..3 {
+        var step = try await check(sum - i * 3)
+        sum += step
+    }
+    return Ok(sum)
+}
+
+async void main() {
+    print(await across(30))
+    print(await quiet(100))
+    print(await params(4, 2.0, true))
+    print(await nested(5))
+    print(await lent(10))
+    print(await counted(4))
+    print(await kinds())
+    print(await tried(5) ?? -1)
+    print(await tried(1) ?? -1)
+    // A task started without `await`: its parameter is in its frame from the start.
+    var started = tick(41)
+    var other = await tick(1)
+    var together = await started + other
+    print(together)
+}

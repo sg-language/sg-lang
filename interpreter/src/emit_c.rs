@@ -7704,7 +7704,7 @@ impl<'a> Emitter<'a> {
     fn machine_of(&mut self, name: &str, ret: &Ty, params: &[(String, String)], text: String, awaits: &[Span], span: Span, task: bool, protos: &mut String, bodies: &mut String) -> Res<()> {
         let name = name.to_string();
         let ret = ret.clone();
-        let hoisted = hoisted(&text).map_err(|at| match awaits.get(at) {
+        let hoisted = hoisted(&text, params).map_err(|at| match awaits.get(at) {
             Some(span) if at > 0 => not_yet(*span, "`await` in this part of a statement").hint("give the value a name first: `var x = await ...`"),
             Some(_) => not_yet(span, "an async function that leaves from inside an expression while a task it started is not awaited").hint("await the task first"),
             None => not_yet(span, "this async function"),
@@ -7717,14 +7717,27 @@ impl<'a> Emitter<'a> {
         if ret != Ty::Void {
             let _ = writeln!(fields, "    {} sg_ret;", self.ctype(&ret, span)?);
         }
-        let (mut defines, mut undefines) = (String::new(), String::new());
+        // What the function that polls declares first: the parameters that are numbers, read
+        // from the frame, and the variables of C (choice 3049).
+        let (mut defines, mut undefines, mut locals) = (String::new(), String::new(), String::new());
         for (ctype, cname) in params {
             let _ = writeln!(fields, "    {ctype} {cname};");
+            if hoisted.params.contains(cname) {
+                let _ = writeln!(locals, "    {ctype} {cname} = sg_f->{cname};");
+                continue;
+            }
             let _ = writeln!(defines, "#define {cname} (sg_f->{cname})");
             let _ = writeln!(undefines, "#undef {cname}");
         }
         for field in &hoisted.fields {
             let line = format!("{} {}{};", field.ty, field.name, field.array);
+            if field.kept != Kept::Frame {
+                let _ = writeln!(locals, "    {} {} = 0;", field.ty, field.name);
+                if field.kept == Kept::Slot {
+                    let _ = writeln!(fields, "    {line}");
+                }
+                continue;
+            }
             if field.ty.starts_with("F_") || field.ty.starts_with("sg_io_") || field.ty == "sg_delay" {
                 if let Some(held) = field.ty.strip_prefix("F_") {
                     deps.push(held.to_string());
@@ -7805,6 +7818,7 @@ impl<'a> Emitter<'a> {
         if unwound.is_some() {
             let _ = writeln!(bodies, "    {frame}* sg_unwound __attribute__((cleanup(a_unwind_{name}), unused)) = sg_f;");
         }
+        bodies.push_str(&locals);
         if hoisted.resumes > 0 {
             bodies.push_str("    switch (sg_f->sg_state) {\n    case 0: break;\n");
             for n in 1..=hoisted.resumes {
@@ -17284,21 +17298,43 @@ fn assignment(line: &str, cname: &str, first: &str) -> String {
     format!("{first} = {}", &line[at + marker.len()..])
 }
 
-/// A variable that the body of an async function declared, moved into its frame.
+/// Where a variable that the body of an async function declares is kept (choice 3049).
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Kept {
+    /// A field of the frame, reached by its name (`#define v_x (sg_f->v_x)`): a variable that is
+    /// not a number, or whose address is taken, since what it awaits may hold that address.
+    Frame,
+    /// A variable of C of the function that polls, which no place to come back to lies across.
+    Local,
+    /// A variable of C that a place to come back to lies across: the frame keeps it, in the field
+    /// of its name, while the function waits.
+    Slot,
+}
+
+/// A variable that the body of an async function declared.
 struct Field {
     ty: String,
     name: String,
     /// `[4]` for an array, otherwise empty.
     array: String,
+    kept: Kept,
 }
 
-/// The body of an async function as it runs from its frame: the text, what was moved into the
-/// frame, and how many places to come back to it has.
+/// The body of an async function as it runs from its frame: the text, the variables it
+/// declared, how many places to come back to it has, and the parameters it keeps as variables
+/// of C, read from the frame each time it is polled.
 struct Hoisted {
     text: String,
     fields: Vec<Field>,
     resumes: usize,
+    params: Vec<String>,
 }
+
+/// The C types of what an async function keeps as a variable of C (choice 3050): the numbers,
+/// `bool` and `char` (`sg_char`), as the back end declares them.
+const NUMBER_TYPES: &[&str] = &[
+    "sg_char", "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t", "long long", "unsigned long long", "long", "unsigned long", "int", "unsigned", "unsigned int", "short", "unsigned short", "char", "signed char", "unsigned char", "bool", "_Bool", "float", "double", "size_t", "ptrdiff_t", "intptr_t", "uintptr_t",
+];
 
 #[derive(Clone, Copy, PartialEq)]
 enum CTok {
@@ -17367,54 +17403,85 @@ const NET_OP: &str = "sg_netop";
 const NOT_TYPES: &[&str] = &["return", "if", "else", "while", "for", "do", "switch", "case", "default", "goto", "break", "continue", "sizeof"];
 
 /// The body of an async function, made to run from its frame. A variable declared on a
-/// statement of its own becomes a field of the frame, and its declaration an assignment; one
-/// declared inside an expression (`({ ... })`) stays where it is, since nothing waits there.
+/// statement of its own has its declaration made an assignment, and is declared again at the
+/// top of the function that polls (`Kept::Local`, `Kept::Slot`) or in the frame (`Kept::Frame`);
+/// one declared inside an expression (`({ ... })`) stays where it is, since nothing waits there.
 /// Each `SG_RESUME(n)` mark becomes the next numbered place to come back to: it has to stand
 /// where a statement can, and not inside an expression, since C cannot jump into one; the
 /// error is the `n` of the first that does not (`usize::MAX`: a declaration that cannot be moved).
-fn hoisted(body: &str) -> Result<Hoisted, usize> {
+///
+/// A number whose address is never taken, and which is used only where it is declared, is a
+/// variable of C (choice 3049): the C compiler keeps it in a register and puts a loop in vector
+/// form. The frame keeps one that a place to come back to lies across: before each `return`
+/// that waits, every such variable is written to the field of its name (each is declared at the
+/// top, so each can be named there), and a place to come back to reads back those it lies across
+/// only when the function comes back there from its `switch` (`if (0) { sg_r1:; ... }`): an
+/// `await` of a call that ends at once costs nothing more. The parameters that are numbers are
+/// read from the frame each time the function is polled (`Hoisted::params`) and written back
+/// as the variables are, since a parameter can be given another value.
+fn hoisted(body: &str, params: &[(String, String)]) -> Result<Hoisted, usize> {
     #[derive(Clone, Copy, PartialEq)]
     enum Ctx {
         Block,
         Expr,
         Paren,
     }
+    /// A declaration on a statement of its own: the token of its name, and its block.
+    struct Decl {
+        name: String,
+        at: usize,
+        block: usize,
+    }
     let toks = c_tokens(body);
     let word = |index: usize| toks.get(index).map_or("", |tok| &body[tok.1..tok.2]);
     let kind = |index: usize| toks.get(index).map(|tok| tok.0);
-    let mut stack: Vec<Ctx> = Vec::new();
+    // The blocks of statements, each from its `{` to its `}`, by token: the first is the body.
+    let mut blocks: Vec<(usize, usize)> = vec![(0, toks.len())];
+    let mut stack: Vec<(Ctx, usize)> = Vec::new();
     let mut edits: Vec<(usize, usize, String)> = Vec::new();
     let mut fields: Vec<Field> = Vec::new();
+    let mut decls: Vec<Decl> = Vec::new();
+    // The places to come back to: the token of each, its edit and its number.
+    let mut marks: Vec<(usize, usize, usize)> = Vec::new();
     let mut resumes = 0;
     let mut at_start = true;
     let mut i = 0;
     while i < toks.len() {
-        let (tok, start, end) = toks[i];
-        let statement = at_start && stack.iter().all(|ctx| *ctx == Ctx::Block);
+        let (tok, start, _) = toks[i];
+        let statement = at_start && stack.iter().all(|(ctx, _)| *ctx == Ctx::Block);
         at_start = false;
         match tok {
             CTok::Punct(b'{') => {
-                stack.push(if i > 0 && kind(i - 1) == Some(CTok::Punct(b'(')) { Ctx::Expr } else { Ctx::Block });
+                if i > 0 && kind(i - 1) == Some(CTok::Punct(b'(')) {
+                    stack.push((Ctx::Expr, 0));
+                } else {
+                    blocks.push((i, toks.len()));
+                    stack.push((Ctx::Block, blocks.len() - 1));
+                }
                 at_start = true;
             }
             CTok::Punct(b'}') => {
-                stack.pop();
+                if let Some((Ctx::Block, block)) = stack.pop() {
+                    blocks[block].1 = i;
+                }
                 at_start = true;
             }
-            CTok::Punct(b'(' | b'[') => stack.push(Ctx::Paren),
+            CTok::Punct(b'(' | b'[') => stack.push((Ctx::Paren, 0)),
             CTok::Punct(b')' | b']') => {
                 stack.pop();
             }
             CTok::Punct(b';') => at_start = true,
             // After a label or a `case`, a statement starts.
-            CTok::Punct(b':') => at_start = stack.iter().all(|ctx| *ctx == Ctx::Block),
+            CTok::Punct(b':') => at_start = stack.iter().all(|(ctx, _)| *ctx == Ctx::Block),
             CTok::Ident if word(i) == "SG_RESUME" => {
                 let mark: usize = word(i + 2).parse().expect("a mark has its number");
                 if !statement {
                     return Err(mark);
                 }
                 resumes += 1;
-                edits.push((start, toks[i + 3].2, format!("sg_f->sg_state = {resumes}; sg_r{resumes}:")));
+                // Written below, once it is known what the function keeps there.
+                marks.push((i, edits.len(), resumes));
+                edits.push((start, toks[i + 3].2, String::new()));
                 i += 4;
                 continue;
             }
@@ -17460,8 +17527,10 @@ fn hoisted(body: &str) -> Result<Hoisted, usize> {
                     match fields.iter().find(|field| field.name == name) {
                         Some(field) if field.ty != ty || field.array != array => return Err(usize::MAX),
                         Some(_) => {}
-                        None => fields.push(Field { ty: ty.clone(), name, array }),
+                        None => fields.push(Field { ty: ty.clone(), name: name.clone(), array, kept: Kept::Frame }),
                     }
+                    let block = stack.last().map_or(0, |(_, block)| *block);
+                    decls.push(Decl { name, at: j - 1, block });
                     if assigns {
                         // `T x = v;` becomes `x = v;`, and `T x = { ... };` becomes `x = (T){ ... };`.
                         edits.push((start, toks[j - 1].1, String::new()));
@@ -17480,9 +17549,87 @@ fn hoisted(body: &str) -> Result<Hoisted, usize> {
             }
             _ => {}
         }
-        let _ = end;
         i += 1;
     }
+
+    // Where each name is used, as a name and not a member (`.x`, `->x`); the names whose address
+    // may be taken (`&x`, `&(x)`, and `a & x` too, which is no address but is not told apart);
+    // and the `return`s by which the function waits, each to the `;` that ends it: every one
+    // but `return true`, which ends it.
+    let mut uses: HashMap<&str, Vec<usize>> = HashMap::new();
+    let mut addressed: HashSet<&str> = HashSet::new();
+    let mut waits: Vec<(usize, usize)> = Vec::new();
+    for (index, &(tok, start, end)) in toks.iter().enumerate() {
+        match tok {
+            CTok::Ident if word(index) == "return" && word(index + 1) != "true" => {
+                let (mut j, mut depth) = (index + 1, 0usize);
+                while j + 1 < toks.len() {
+                    match toks[j].0 {
+                        CTok::Punct(b'(' | b'[' | b'{') => depth += 1,
+                        CTok::Punct(b')' | b']' | b'}') => depth = depth.saturating_sub(1),
+                        CTok::Punct(b';') if depth == 0 => break,
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                waits.push((index, j));
+            }
+            CTok::Ident => {
+                let member = index > 0 && (kind(index - 1) == Some(CTok::Punct(b'.')) || (kind(index - 1) == Some(CTok::Punct(b'>')) && index > 1 && kind(index - 2) == Some(CTok::Punct(b'-'))));
+                if !member {
+                    uses.entry(word(index)).or_default().push(index);
+                }
+            }
+            CTok::Punct(b'&') => {
+                let and = (index > 0 && kind(index - 1) == Some(CTok::Punct(b'&')) && toks[index - 1].2 == start) || (kind(index + 1) == Some(CTok::Punct(b'&')) && toks[index + 1].1 == end);
+                if !and {
+                    let mut j = index + 1;
+                    while kind(j) == Some(CTok::Punct(b'(')) {
+                        j += 1;
+                    }
+                    if kind(j) == Some(CTok::Ident) {
+                        addressed.insert(word(j));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // Whether a token lies where a declaration of the name holds: from its name to the end of
+    // its block.
+    let within = |name: &str, at: usize| decls.iter().any(|decl| decl.name == name && decl.at <= at && at < blocks[decl.block].1);
+    for field in &mut fields {
+        let name = field.name.as_str();
+        let number = field.array.is_empty() && NUMBER_TYPES.contains(&field.ty.as_str());
+        let alone = !addressed.contains(name) && uses.get(name).is_none_or(|used| used.iter().all(|&at| within(name, at)));
+        field.kept = match number && alone {
+            false => Kept::Frame,
+            true if marks.iter().any(|&(at, _, _)| within(name, at)) => Kept::Slot,
+            true => Kept::Local,
+        };
+    }
+    let kept_params: Vec<String> = params.iter().filter(|(ctype, cname)| NUMBER_TYPES.contains(&ctype.as_str()) && !addressed.contains(cname.as_str())).map(|(_, cname)| cname.clone()).collect();
+    // A place to come back to reads back the variables of C it lies across, and only when the
+    // `switch` jumps there: a call that ends at once goes on with them as they are.
+    for &(at, edit, n) in &marks {
+        let loads: String = fields.iter().filter(|field| field.kept == Kept::Slot && within(&field.name, at)).map(|field| format!(" {0} = sg_f->{0};", field.name)).collect();
+        edits[edit].2 = match loads.is_empty() {
+            true => format!("sg_f->sg_state = {n}; sg_r{n}:"),
+            false => format!("sg_f->sg_state = {n}; if (0) {{ sg_r{n}:;{loads} }}"),
+        };
+    }
+    // Each `return` that waits writes them all, and the parameters kept: all of them are
+    // declared at the top, and the place it will come back to reads back those it lies across.
+    let saved: String = fields.iter().filter(|field| field.kept == Kept::Slot).map(|field| field.name.as_str()).chain(kept_params.iter().map(String::as_str)).map(|name| format!("sg_f->{name} = {name}; ")).collect();
+    if !saved.is_empty() {
+        for &(at, end) in &waits {
+            edits.push((toks[at].1, toks[at].1, format!("{{ {saved}")));
+            edits.push((toks[end].2, toks[end].2, " }".to_string()));
+        }
+    }
+    // In the order of the text; what is put in at a place before what replaces text from there.
+    edits.sort_by_key(|edit| (edit.0, edit.1));
     let mut text = String::with_capacity(body.len());
     let mut from = 0;
     for (start, end, put) in edits {
@@ -17491,7 +17638,7 @@ fn hoisted(body: &str) -> Result<Hoisted, usize> {
         from = end;
     }
     text.push_str(&body[from..]);
-    Ok(Hoisted { text, fields, resumes })
+    Ok(Hoisted { text, fields, resumes, params: kept_params })
 }
 
 /// The type of the end of a channel a method is called on, behind any pointers to it, which
@@ -17551,7 +17698,59 @@ fn lets_go_of_borrow(line: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{far_output, nodebug_temps, FAR_OUTPUT};
+    use super::{far_output, hoisted, nodebug_temps, Kept, FAR_OUTPUT};
+
+    /// Choice 3049: a number that no place to come back to lies across is a variable of C; one
+    /// that one lies across is too, and the frame keeps it while the function waits; what is not
+    /// a number, has its address taken, or is used outside its block stays in the frame. The
+    /// parameters that are numbers are kept as the variables are.
+    #[test]
+    fn the_numbers_of_an_async_function_are_variables_of_c() {
+        let body = "    int32_t v_a = 1;
+    sg_L_int v_xs = { 0 };
+    {
+    int32_t sg_t2 = 0;
+    for (; sg_t2 < 3; sg_t2++) { v_a += sg_t2; }
+    }
+    int64_t v_b = 2;
+    int32_t v_c = 3;
+    f(&v_c, &(v_m));
+    {
+    int32_t v_d = 4;
+    }
+    g(v_d, s.v_b, p->v_a);
+    double v_e[2];
+    if (v_a && v_b) {}
+    SG_RESUME(0); if (!poll(&v_xs)) return false;
+    v_a += (int32_t)v_b + v_n;
+    {
+    bool v_late = v_a > 3;
+    if (v_late) return false;
+    }
+    return true;
+";
+        let params = [("int32_t", "v_n"), ("const char*", "sg_caller"), ("int32_t", "v_m")].map(|(ty, name)| (ty.to_string(), name.to_string()));
+        let made = hoisted(body, &params).unwrap_or_else(|at| panic!("not hoisted: {at}"));
+        let kept: Vec<(&str, Kept)> = made.fields.iter().map(|field| (field.name.as_str(), field.kept)).collect();
+        assert_eq!(
+            kept,
+            [("v_a", Kept::Slot), ("v_xs", Kept::Frame), ("sg_t2", Kept::Local), ("v_b", Kept::Slot), ("v_c", Kept::Frame), ("v_d", Kept::Frame), ("v_e", Kept::Frame), ("v_late", Kept::Local)]
+        );
+        assert_eq!(made.params, ["v_n"]);
+        assert_eq!(made.resumes, 1);
+        let text = made.text;
+        // Read back only when the `switch` jumps to the place to come back to.
+        assert!(text.contains("    sg_f->sg_state = 1; if (0) { sg_r1:; v_a = sg_f->v_a; v_b = sg_f->v_b; };"), "{text}");
+        // Written before each `return` that waits, and not before the one that ends.
+        assert!(text.contains("if (!poll(&v_xs)) { sg_f->v_a = v_a; sg_f->v_b = v_b; sg_f->v_n = v_n; return false; }"), "{text}");
+        assert!(text.contains("if (v_late) { sg_f->v_a = v_a; sg_f->v_b = v_b; sg_f->v_n = v_n; return false; }"), "{text}");
+        assert!(text.ends_with("    return true;\n"), "{text}");
+        // Every declaration on a statement of its own is an assignment, or goes.
+        assert!(text.starts_with("    v_a = 1;\n    v_xs = (sg_L_int){ 0 };\n"), "{text}");
+        for gone in ["int32_t v_", "int64_t v_", "int32_t sg_t2", "bool v_late", "double v_e"] {
+            assert!(!text.contains(gone), "`{gone}` is still declared:\n{text}");
+        }
+    }
 
     /// Choice 2576: the mark goes after the declaration of each temporary, and nowhere it is
     /// not sure to be one.
