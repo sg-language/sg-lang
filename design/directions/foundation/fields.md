@@ -5,7 +5,7 @@ decided until the part starts and this page is gone over together (choice
 [3069](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)); the proposals are numbered on this page,
 and get the numbers of choices then. The options of a field were decided before the part started: they are
 attributes of the language, for JSON ([proposals 9 and 10](#attributes), choices
-[3074 to 3081](../../decisions/2026-12-07.md#attributes-of-a-field-for-json)).*
+[3074 to 3082](../../decisions/2026-12-07.md#attributes-of-a-field-for-json)).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The two interfaces](#the-two-interfaces) · [The model](#the-model) ·
@@ -201,7 +201,7 @@ compiler where they are written, never before a function, and not text in a tag.
 ## Attributes
 
 *Decided on 7 December 2026, before the part started: proposal 9 whole (choices 3074 to 3077), and the parts of
-proposal 10 that name a choice (3078 to 3081); the rest of proposal 10 is proposed.*
+proposal 10 that name a choice (3078 to 3082); the rest of proposal 10 is proposed.*
 
 9. **The options of a field are attributes of the language, for JSON:**
 
@@ -247,10 +247,12 @@ proposal 10 that name a choice (3078 to 3081); the rest of proposal 10 is propos
     - **`[NotNull("message")]`** (3078): the message of the error the type already makes, a `null` or a member
       missing where the field has no default value. The rule is the type's, since a field that is not a `T?` is
       never null, and before a `T?` the attribute is a compile error.
-    - **`[Range(min: 1, max: 123)]`**: the number of the field, whole or a fraction or of a distinct type of
-      one, lies between `min` and `max`, both included, as .NET's `[Range]`. One of the two may be left out, not
-      both; each fits the type of the field and `min` is not above `max`, checked when compiled; before a field
-      that is not a number it is an error. `message:` gives the message.
+    - **`[Range(min: 1, max: 123)]`** (3082): the number of the field lies between `min` and `max`, both of
+      them values it lets through, as .NET's `[Range]`: `[Range(min: 13, max: 120)]` takes 13 and 120. Either
+      may be given alone, which leaves the other side open, `[Range(min: 1)]`; with neither it is an error.
+      Proposed besides: it stands before a number, whole or a fraction or of a distinct type of one, and before
+      anything else is an error; each bound fits the type of the field and `min` is not above `max`, checked
+      when compiled. `message:` gives the message.
     - **A failed check is a value, not only a text** (3079): its code (the attribute, `NotNull` or `Range`, or
       one of the model's, a member missing, a value of another kind or out of the range of its type, a member
       twice), the path of the value (`$.user.age`), the arguments of the attribute (`min` 13, `max` 120) and
