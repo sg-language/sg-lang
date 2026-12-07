@@ -89,7 +89,7 @@ which needs no token.
 5. **HTTPS, and HSTS.** A request over HTTP is sent to HTTPS with 308, its path and query kept, and an answer
    over HTTPS says `strict-transport-security: max-age=31536000`, a year, never on `localhost`; `includeSubDomains`
    and `preload` when the program asks, since they bind other names than the program's. The scheme is the
-   connection's (part 12), or a proxy's through the forwarded headers.
+   connection's ([part 12](tls.md)), or a proxy's through the forwarded headers.
 
 6. **Headers of security on every answer:** `x-content-type-options: nosniff`, `referrer-policy:
    strict-origin-when-cross-origin`, `cross-origin-opener-policy: same-origin`, `x-frame-options: DENY` and its
