@@ -37,7 +37,7 @@ program starts, so that authorization never runs before authentication.
   ([compression](../../../website/docs/library/compression.md)); `Directory.openRoot`, a folder that no path from
   outside leads out of, through `..` or a link (choices 2066 to 2077); hashes and HMAC
   ([hash](../../../website/docs/library/hash.md)). It has no ciphers and no signatures yet:
-  [`crypto.md`](README.md#the-parts-in-order) (part 11) brings them, and the links that need them, cookies of
+  [`crypto.md`](crypto.md) (part 11) brings them, and the links that need them, cookies of
   authentication and tokens, come after it.
 
 ## How others do it
@@ -136,8 +136,9 @@ which needs no token.
 11. **Authentication sets `ctx.user`, by schemes.** A scheme is a type that names `IAuthenticationScheme`: it reads
     the request and gives a user, none, or a failure; and it says how to ask for credentials (401 with
     `www-authenticate`, or a redirect to a page of login) and how to refuse (403). The schemes of `std`:
-    - **A cookie of a session of login:** the user and when it was made, encrypted and signed with a ring of keys
-      that turns (a new key every 90 days, the old ones kept to read), as ASP.NET Core's Data Protection; an
+    - **A cookie of a session of login:** the user and when it was made, sealed with ChaCha20-Poly1305
+      ([`crypto.md`](crypto.md#encryption)) by a ring of keys that turns (a new key every 90 days, the old ones
+      kept to read), as ASP.NET Core's Data Protection; an
       absolute life (14 days) besides the sliding one (a day); `HttpOnly`, `Secure`, `SameSite=Lax`. A cookie
       cannot be taken back, so every 5 minutes it is checked against a stamp the program keeps for each user
       (ASP.NET Core Identity's security stamp), and a change of password or a log out everywhere changes the stamp.
