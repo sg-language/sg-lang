@@ -742,22 +742,6 @@ owner of a `shared` value is `share x`, `x.clone()` on one being an error that s
 otherwise (and `File.createTempPath` gives the path that `createTemp` gave). The old names are errors whose hint is the
 new one. The job control and the pseudo terminals got a page of their own on the site.
 
-On 6 December the nine official packages came with the compiler (choices 2964-2977): `json`, `regex`,
-`compression`, `http`, `encoding`, `commandline`, `unicode`, `netoptions` (now part of `std.net`) and `sql` are
-modules inside `std`, in `src/std/<name>/` with their tests in `tests/std/<name>/`, and the folder `packages/`
-is gone. Beside them `std.files`, `std.os`, `std.net` and `std.hash` gather files that were at the top of
-`std`, and `UnicodeCategory` joins `std.unicode`. A program writes no `require` line and no `use` line for
-them: their types are seen from every file as `File` is, after the program's own and those of the modules it
-names, and `std.Json` reaches that of `std.json` past a `Json` of the program. A file of a module is read only
-for a program that names a type it brings. The modules have the privileges of `std`, and what comes with the
-compiler is held to the rules at the program's call, not inside its files: a freestanding program that named
-`CommandLine` is no longer refused for the `print` of a `--help` it never called, and it may compute CRC-32
-and SHA-256; JSON goes on with its own list where the stack runs low again. `Match`, `Captures` and
-`Arguments` are `RegexMatch`, `RegexCaptures` and `CommandLineArguments`, the way into `sql` is `Sql.open`, and
-a project that still takes one as a package is told to take the line away. Compiled code looked for a type in
-`std` before the modules a file names with `use`, and a program with a `Duration` in a module of its own was
-refused by the C compiler; it looks as the checker does.
-
 ## Next
 
 Before the preview comes what it needs ([What the preview needs](../../design/decisions/2026-11-30.md#preview-needs),
@@ -1028,6 +1012,14 @@ the enum and `has` is arithmetic on the bits, so the back ends gained the three 
 a set is written. In compiled code a set is its integer. The editors show it, offer what the language gives it
 after the dot, and rename a flag where a flag below it is made of it.
 
+A type whose variants carry data is a `union`, and an `enum` is a list of names, plain, with numbers or flags
+(2732-2740): `union Shape { Circle(int radius)` / `Empty }`, where `enum` said both. C's union keeps the word, and
+its body tells the two apart: lines that are variants make a union that knows which variant it holds, lines that
+are fields make C's, and both in one body are an error. `Result<T, E>` is a union the language gives. Nothing
+changes where a program runs. An enum whose variants carry data, a union whose variants carry none and a union with
+numbers are errors whose hints write the other word; the messages, the hover and the outline say `union` where the
+type is one, and every program and page of the repository was changed by a script once.
+
 A tuple (2741-2742, 2744-2745, 2747-2764): `(int, string)` and `(int quotient, int remainder)`, made with
 `(a, b)`, read by place or by name, taken apart with `var (q, r) = e`. To the checker a tuple is a type of its
 own whose names follow the type and are compared where one tuple goes into another; the parser turns
@@ -1073,6 +1065,121 @@ with a label, a range in brackets and a `match` inside a call; after the dot of 
 missed, and the test of completion allows none. The pages of the library have rows for `bool.toString`,
 `bool.equals` and `TextError.position`, which completion offers from, and the test fails on a member with none. The signature help, which closes a line the same way, misses no call
 of its test either (16 before).
+
+An `export` function may not take a name that a header of C's library or of the system declares on Linux, macOS
+or Windows, nor one that starts with `_`, and a type the header of a library names is held to the same list,
+which CI checks on each of the three; a `Func` held in an item or given by an expression is called through a
+variable, with a hint that writes it (2794-2801). A test named by a declaration of its own file, `test half {
+... }`, is the example of that declaration: it runs as every test does, a declaration has one, and the editor
+shows it with the declaration (2802-2811).
+
+A function has type parameters, `T larger<T>(T a, T b) where T : IComparable`, and so do a struct, a union, a
+method and the methods of an enum (2812-2864). A `where` asks for an interface, the body is checked once where it
+is written, the types of a call are found from its arguments in their order, and compiled code makes one copy
+for each list of types the program calls it with, so a generic function costs nothing where the program runs.
+On a value of a type parameter `compare` and `equals` are called by name, and a copy calls what its type has by
+that name (2847-2850). `Stack<int>(...)` calls `create`, a generic struct is `ICopyable` when its type
+arguments are, and a variant says the types of its union as the arguments of a call do.
+
+A function with `yield` in front of its type is an iterator function: it gives a run of values to the `for` at
+whose head it is called, with no list built (2865-2889). An item lent with `read` or `ref` is a borrow for its
+round, where the body leaves the loop the function ends at its `yield`, one goes over another, and compiled
+code makes a copy of it for each `for`, which takes the time of the loop written by hand. `for x in read t` goes
+over a type of the program's own by its iterator method `readItems`, `ref t` by `refItems` and `t` by
+`takeItems`, with no interface named (2890-2897). `yield` is not written in a `lock` block, nor yet in an async
+function.
+
+The nine interfaces of the language are named with `I`, `ICopyable` to `ISendable`, and only an interface is
+named with `I` and a capital letter; a name written without its `I` is given the one with it as the hint
+(2898-2903). A program declares interfaces of its own, `interface IShape { ... }`, which a struct, a union or an
+enum has by naming it after its `:`; an interface may be over others, `Self` is the type that has it, and a
+`where` asks for it (2904-2913). `sg fmt` writes a space in front of `from` and `where` after the parameters
+(2914). An interface is the type of a value in three forms, `read IShape` and `ref IShape`, which lend a value
+of any type that has it, and `IShape*`, which owns one (`IShape*?` when it may be missing); a value goes into
+them with nothing written, and a method is called through one as on the value (2915-2930). A call of a method
+that adds two numbers takes 0.8 to 0.9 ns through an interface and 0.3 to 0.5 ns compiled for the type. A
+value is not yet written as text, compared, hashed or copied through an interface.
+
+`notImplemented()` is the body of what is not written yet (2931-2935): the program runs and stops where it
+reaches it, naming the function, a build for release refuses a program that has one, and an editor shows each
+as a warning and writes it as the body of every method a type lacks of an interface it names. An interface
+declares async methods, which take `this` any way a method does, and default values for the last parameters of
+its methods; a call of an async method through one is awaited where it is written, and in compiled code its
+frame lies on a stack the task keeps (2936-2942). A call through an interface carries where it is written to a
+method of a library (2943).
+
+The contracts of a stream of bytes are interfaces of the language, `IReader`, `IWriter`, `IAsyncReader` and
+`IAsyncWriter`, which its own streams have, and a connection is a reader and a writer with the names every stream
+has (2944-2951). A `GzipReader` opens the gzip of any reader, with `IoError.InvalidData` for what is not gzip, so
+the gzip of a connection is written to a file (2952-2954; now the `Decompressor` of `Gzip.reader`). The package
+`sql` holds the contracts of a database and no driver, the same code running on SQLite and on tables kept in
+memory, and a slice parameter takes the default value `{}` (2955-2960). A default value that names a type
+parameter, `read List<T> more = List<T>()`, is read with the types of the call that leaves its argument out
+(2961-2963). A test that `try` leaves with an error lets go of what it holds in the interpreter as in compiled
+code, the newest first, each `dispose` run. Compiled code moves up to 64 bytes in place with no call of the C
+library, which on macOS takes twice the time for so few: 100 MB copied 16 bytes at a time takes 0.059 s, against
+0.088 s in Rust and 0.062 s in Zig.
+
+On 6 December the nine official packages came with the compiler (choices 2964-2977): `json`, `regex`,
+`compression`, `http`, `encoding`, `commandline`, `unicode`, `netoptions` (now part of `std.net`) and `sql` are
+modules inside `std`, in `src/std/<name>/` with their tests in `tests/std/<name>/`, and the folder `packages/`
+is gone. Beside them `std.files`, `std.os`, `std.net` and `std.hash` gather files that were at the top of
+`std`, and `UnicodeCategory` joins `std.unicode`. A program writes no `require` line and no `use` line for
+them: their types are seen from every file as `File` is, after the program's own and those of the modules it
+names, and `std.Json` reaches that of `std.json` past a `Json` of the program. A file of a module is read only
+for a program that names a type it brings. The modules have the privileges of `std`, and what comes with the
+compiler is held to the rules at the program's call, not inside its files: a freestanding program that named
+`CommandLine` is no longer refused for the `print` of a `--help` it never called, and it may compute CRC-32
+and SHA-256; JSON goes on with its own list where the stack runs low again. `Match`, `Captures` and
+`Arguments` are `RegexMatch`, `RegexCaptures` and `CommandLineArguments`, the way into `sql` is `Sql.open`, and
+a project that still takes one as a package is told to take the line away. Compiled code looked for a type in
+`std` before the modules a file names with `use`, and a program with a `Duration` in a module of its own was
+refused by the C compiler; it looks as the checker does.
+
+`sg help` knows every type of the language, where `File`, `Regex` and others were missing from its index, and
+`Func` and `CFunc` have pages of their own (2978, 2979). A `Func?` known to hold a function is called in compiled
+code as in the interpreter, the messages say what a `Func` is not, a method, `print` or `main` named where a
+function value goes, and the hint for a generic function is written with its own parameters (2980-2983); they
+say why a `Task`, a channel, a set and a map hold no borrow, and how a `Func?` field is called (2984, 2985). A
+struct that carries a borrow is a key in compiled code as in the interpreter, a key lent to `getOrAdd` is copied
+when it is missing, also one that owns memory, and why a `T?` and a `T*` are no keys is written down (2986-2993).
+
+The library takes the contracts where it reads or writes a stream (2994-2996, 3001-3004): bytes in memory are a
+`MemoryReader` and a `MemoryWriter`; `Deflate`, `Zlib` and `Gzip` read any reader and write any writer, with a
+flush that gives zlib's bytes; zip reads any reader that seeks, so an archive in memory is read where it lies; and
+behind the contract a reader gives what is there, as Rust's `Read` and Go's `io.Reader` do. HTTP serves any
+`IStream`, a reader and a writer that sends the head and a part of the body of an answer together (`writev` on a
+connection): `HttpConnection<S> where S : IStream`, so a server may listen at a path, and the module is fuzzed
+through a stream in memory with no socket (2997, 3005-3007). `Log.toFile(path)` writes the log at the end of a file
+made for its owner alone, a line the file does not take going to the standard error with a line that says why, and
+`Log.toFileAsync` opens it from an async function; there is no `ILogWriter` (2999, 3008-3012).
+
+A function needed for one call is written in the call as a lambda, `countIf(read xs, x => x > limit)`, where a
+`read Func<...>` parameter takes it, and nowhere else (3013-3022, 3028, 3030, 3031): it reaches the variables
+around it as more arguments of the call, `read` or `ref`, while the call runs, is never kept, returned or given
+to a task, and its `return` leaves the lambda. A function given a `read Func` only calls it or gives it on as it
+is. Compiled, the call runs a copy of the function made for it, which calls the lambda's body by its name, and
+the loop takes 0.99 to 1.00 times the loop written by hand. A list, an array and a window take a lambda in
+`any`, `all`, `count`, `find`, `findIndex`, `filter`, `removeAll`, which gives nothing, and `sortBy`, each
+compiled as the loop it replaces (3023, 3032, 3033). The type a lambda returns is found from its body, so
+`xs.map(x => x * 2)` is a `List<int>`, `people.sortByKey(p => p.age)` sorts by a key, and a generic function of
+the program finds its types the same way; `binarySearchBy`, `lowerBoundBy` and `upperBoundBy` take a lambda too
+(3034-3038).
+
+An async function takes a lambda that waits as a `read async Func` and awaits it where it calls it, `await retry(5,
+i => await fetchPort(i))` (3039-3042, 3045-3048); compiled, such a lambda is a machine of its own, 1.03 to 1.06
+times the named async function written in its place, and 1.25 times since the change below made that function
+faster ([slower than C](../../benchmarks/slower-than-c.md)). A lambda holds a copy of each number it only reads,
+where it held its address, which the C compiler could not tell from one into the frame of an async function: a
+lambda that does not wait, given to an async function, takes a quarter of the time it took. The numbers, `bool`s
+and `char`s of an async function are variables of C, written into its frame only where it waits and read back where
+it goes on (3049-3054): a loop with no `await` takes 0.08 to 0.09 times what it took, the time of the same loop in
+a function that does not wait, and a debugger shows them where it showed them. A test of the servers of the server
+lane runs once more a run whose idle connections alone were reset (3055).
+
+The rest of the lambdas comes next: a `for` over an iterator function in an async function whose body waits, and
+an iterator that waits, `async yield T name(...)`, gone over with `await for` (3043, 3044); then a replacement of
+`Regex` made by a lambda and the lazy argument of `Log` (3025).
 
 Next come the heavy level of the stand and the whole table of the file server, run at night. XML is not in `std` (1551, in place of 1413)
 and is left to the community, not an official package (2427). After them come the reference of the language on the site
