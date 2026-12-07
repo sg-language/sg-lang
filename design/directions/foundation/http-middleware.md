@@ -259,7 +259,7 @@ wait for part 11.
   every thread counting.
 - **The cache** filled by one request while a thousand wait, and its ceiling of memory held.
 - **Compression** at each level against the same written by hand, as it goes.
-- **At the end,** in [`benchmarks.md`](README.md#the-parts-in-order): a program with the defaults, CORS,
+- **At the end,** in [`benchmarks.md`](benchmarks.md): a program with the defaults, CORS,
   authentication and a limit on rate, against ASP.NET Core, axum with tower-http, and Go with its packages.
 
 ## The slices
