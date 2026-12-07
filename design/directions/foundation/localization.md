@@ -166,8 +166,8 @@ them; and ASP.NET Core's order of where a request's language comes from.
 - **`Message`:** a formatted text given to a parameter of this type keeps its template, a const, and its
   arguments apart, and the compiler lists every such text of a program (proposals 1 and 3). The same feature
   makes the text of a database's command safe from its values ([`SqlText`](sql.md#commands)): one feature, for
-  the types of `std` that ask for it. The template's hash is
-  a const too, so a lookup hashes nothing while the program runs.
+  the types of `std` that ask for it. The template's hash is a const too, so a lookup hashes nothing while the
+  program runs.
 - Nothing else: catalogs, plural rules, the choice of a language and the formats of numbers are code of `std`,
   the code of a language made from CLDR's data when `std` is built.
 

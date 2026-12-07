@@ -67,7 +67,8 @@ latency, and low use of memory and of the processor.
 
 ## The parts, in order
 
-The order follows what each part needs (3070; the translation of messages added, 3081). A page is linked here once it is written.
+The order follows what each part needs (3070; the translation of messages added, 3081). Every part has its page
+since 8 December 2026; none of them is decided yet.
 
 | | Page | What it sets out |
 |---|---|---|
@@ -89,6 +90,26 @@ The order follows what each part needs (3070; the translation of messages added,
 | 16 | [`compression.md`](compression.md) | Brotli and zstd in SG beside gzip and deflate, an async side for every codec, the coding chosen for HTTP, decompression bounded by what it gives and what it holds, zip written as a stream |
 | 17 | [`observability.md`](observability.md) | Lines whose values become fields, as text or JSON; metrics named as OpenTelemetry names them, counted without a lock; traces after W3C sent without making a request wait; nothing of a user's written unless the program says so |
 | 18 | [`benchmarks.md`](benchmarks.md) | The measurement at the end: the rivals and their fastest frameworks, TechEmpower's six cases and a service as people write one, a load at a fixed rate, past the breaking point, idle, long and under attack, every loss published |
+
+## What the pages ask of the language
+
+Most parts are code of `std`. What the pages ask of the language itself, gathered here so that each is decided
+once, with a page and choices of its own (3068):
+
+| What | Asked by | What it is |
+|---|---|---|
+| Code made from the fields of a struct | [`fields.md`](fields.md#what-the-language-gains), for [JSON](json.md), settings, rows | Two interfaces whose bodies the compiler writes, a table of names, two words on a field |
+| An async function kept as a value | [`async-function-values.md`](async-function-values.md#what-the-language-gains), for [routing](http-routing.md) | `async Func<...>` by value, awaited on the stack of the task |
+| A formatted text kept apart | [`localization.md`](localization.md#what-the-language-gains) (`Message`), [`sql.md`](sql.md#what-the-language-gains) (`SqlText`), [`http-client.md`](http-client.md#addresses) (`Url`), [`observability.md`](observability.md#the-log) (`LogText`) | A `$"..."` given to a type of `std` that asks for it keeps its template and its values apart: a message translated, a command whose values cannot become SQL, an address whose values cannot change its shape, a line whose values become fields |
+| A record of a type | [`http-framework.md`](http-framework.md#what-the-language-gains), for the items of a request | Its size, its alignment and how a value of it ends; not reflection |
+| `IValidatable` | [`http-framework.md`](http-framework.md#what-the-language-gains) | A check the decoding the compiler makes calls |
+| A `test` block that awaits | [`http-framework.md`](http-framework.md#what-the-language-gains) | A test with an `await` runs as an async function |
+| A description of a type | [`http-routing.md`](http-routing.md#what-the-language-gains), for OpenAPI, last | A member made from the fields, written into a describer |
+| A wipe and a barrier for constant time | [`crypto.md`](crypto.md#what-the-language-gains) | Calls only `std` makes, which the C compiler cannot remove or turn into branches |
+
+The pages of the server, middleware, TLS, PostgreSQL, HTTP/2, WebSocket and compression ask nothing of the
+language. [`postgres.md`](postgres.md#what-the-language-gains) asks `std` for two types it lacks, a UUID and a
+decimal number.
 
 ## Measured at the end
 
