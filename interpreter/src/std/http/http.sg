@@ -376,10 +376,10 @@ public struct HttpConnection<S> : IClosable where S : IStream {
         }
     }
 
-    // Room to receive more of a head: what is left moves to the start of the block, and the block
-    // grows up to the head limit (1778).
+    // Room to receive more of a head, `HttpLeastRoom` at least: what is left moves to the start of
+    // the block, and the block grows when that is not enough; the head limit stops it (1778).
     void roomForHead(ref this) {
-        if this.filled < this.block.length() {
+        if this.block.length() - this.filled >= HttpLeastRoom {
             return
         }
         if this.start > 0 {
@@ -388,7 +388,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
             this.start = 0
             this.filled = n
         }
-        if this.filled == this.block.length() {
+        if this.block.length() - this.filled < HttpLeastRoom {
             this.grow(this.block.length() * 2)
         }
     }
@@ -859,14 +859,14 @@ public struct HttpConnection<S> : IClosable where S : IStream {
             }
         }
         // More is needed: what is not read yet moves next to what is put together, and the block
-        // grows if that leaves no room.
+        // grows if that leaves less than `HttpLeastRoom`.
         if w != r {
             var n = this.filled - r
             this.block[w..w + n].copyFrom(this.block[r..this.filled])
             this.filled = w + n
             r = w
         }
-        if this.filled == this.block.length() {
+        if this.block.length() - this.filled < HttpLeastRoom {
             this.grow(this.block.length() * 2)
         }
         return 1
@@ -1473,6 +1473,10 @@ enum HttpBodyKind : ICopyable, IEquatable {
 
 // The size of the block a connection reads into, and goes back to after a request that grew it.
 const nint HttpBlockBytes = 4096
+// The least room a read of a head or of a body in chunks is given: with less, what is left of the
+// block moves to its start, or the block grows, so that the bytes the framing of chunks took do
+// not make reads of a few bytes.
+const nint HttpLeastRoom = 1024
 // Answers held for the next request are sent once they come to this many bytes (1777).
 const nint HttpHeldBytes = 65536
 // A part of an answer at least this large is sent as it lies, not copied into the block (`writeAsync`).

@@ -1,0 +1,28 @@
+A body of 64 KB in chunks of 1,000 bytes, all of it there at once:
+  a body of 65536 bytes, as sent: true
+  requests: 1
+  reads: 7, the least room 4096 bytes; answers of 200: 1
+The same body, 4,000 bytes at a time:
+  a body of 65536 bytes, as sent: true
+  requests: 1
+  reads: 19, the least room 1982 bytes; answers of 200: 1
+The same body, 1,500 bytes at a time:
+  a body of 65536 bytes, as sent: true
+  requests: 1
+  reads: 46, the least room 1115 bytes; answers of 200: 1
+The same body in chunks of 10 bytes, 4,000 bytes at a time:
+  a body of 65536 bytes, as sent: true
+  requests: 1
+  reads: 30, the least room 1145 bytes; answers of 200: 1
+300 requests one after another, 4,000 bytes at a time, most reads ending in a head:
+  requests: 300
+  reads: 4, none given less room than the stream had; answers of 200: 300
+Heads of 6 KB, 4,000 bytes at a time:
+  requests: 3
+  reads: 7, the least room 2045 bytes; answers of 200: 3
+The body in chunks and the 300 requests, from the calls that wait:
+  a body of 65536 bytes, as sent: true
+  requests: 1, waiting
+  reads: 19, the least room 1982 bytes; answers of 200: 1
+  requests: 300, waiting
+  reads: 4, none given less room than the stream had; answers of 200: 300

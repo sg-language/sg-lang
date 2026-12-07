@@ -487,6 +487,29 @@ order turned each round, the median; the processor's ticks for each thousand ans
 The ratio of one round moves between 0.95 and 1.04 for the small answers, so what they lose, if anything, is not
 told from the noise.
 
+### The room a read is given
+
+Since 7 December 2026 a read of a head, or of a body in chunks, is given 1 KB of room at least (choice 3091),
+where the block grew only once full and the bytes the framing of chunks took were the room of the next read, a
+few bytes long. The module before and after, built into the same server, 10 rounds in turn, the order turned
+each round, 5 s each, the median; the bodies in chunks come from a client in C with one request in flight on each
+connection; the processor's time of an answer:
+
+| Case | Before | After | Speed after / before | Processor after / before |
+|---|---|---|---|---|
+| GET /ping, 50 connections | 1,244,466/s, 2.58 µs | 1,234,506/s, 2.60 µs | 0.992 | 1.008 |
+| GET /ping, 50 connections, 16 in flight | 1,891,444/s, 1.63 µs | 1,883,124/s, 1.64 µs | 0.996 | 1.011 |
+| A body of 64 KB in chunks of 100 bytes, 16 connections | 87,403/s, 47.2 µs | 95,812/s, 42.3 µs | 1.100 | 0.890 |
+| A body of 64 KB in chunks of 1,000 bytes, 16 connections | 110,788/s, 35.4 µs | 121,739/s, 32.0 µs | 1.137 | 0.866 |
+| A body of 64 KB in chunks of 4 KB, 16 connections | 105,464/s, 37.2 µs | 122,387/s, 31.6 µs | 1.188 | 0.822 |
+| A body of 1,000,000 bytes in chunks of 16 KB, 16 connections | 18,291/s, 162 µs | 25,592/s, 144 µs | 1.212 | 0.925 |
+
+The pings are within the noise (ahead in 3 and 4 rounds of 10). The bodies of 1 MB are noisy (the ratio of a
+round 0.62 to 4.28), so their 1.21 is not taken as a gain. 512 bytes, 2 KB and a quarter of the block were
+measured beside 1 KB in another run; 1 KB was ahead of them or level with them in every case, and a quarter of
+the block was slower than before with chunks of 4 KB (0.898). The table of that run is in the record of the
+choice.
+
 ### Against hyper
 
 What the module answers to requests on the edges of HTTP/1.1 is set beside what hyper 1 answers to the
