@@ -1,0 +1,8 @@
+panic: removeAll stops at five
+  --> panic_task_group_lambda_methods.sg:13:13
+ 13 |             panic($"removeAll stops at {word}")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `removing` started here:
+  --> panic_task_group_lambda_methods.sg:36:15
+ 36 |     group.add(removing(5))
+    |               ^^^^^^^^^^^

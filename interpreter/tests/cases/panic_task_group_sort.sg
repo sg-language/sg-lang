@@ -1,0 +1,63 @@
+// A comparison that panics while a sort runs in a task of a `TaskGroup`: the task unwinds, and
+// the list is dropped with every item it held once, whether the panic came while the runs were
+// made or while they were merged; the room the sort took is given back. The leak check of the
+// compiled program, and the sanitizers, hold it.
+
+struct Word : IComparable {
+    string text
+
+    int compare(read this, read Word other) {
+        if this.text == "w999" || other.text == "w999" {
+            panic("a word that is not compared")
+        }
+        return this.text.compare(other.text)
+    }
+}
+
+List<string> words(int count) {
+    var made = List<string>()
+    for i in 0..count {
+        made.add($"w{(i * 37) % count}".toString())
+    }
+    return made
+}
+
+async void sorting(int count, int stop) {
+    var list = words(count)
+    await Task.delay(1)
+    var asked = 0
+    list.sortBy((a, b) => {
+        asked += 1
+        if asked == stop {
+            panic($"the comparison {stop} of {count} items stops")
+        }
+        return a.compare(b)
+    })
+    print(list.length())
+}
+
+async void sortingItems() {
+    var list = List<Word>()
+    for text in words(1000) {
+        list.add(Word { text = text })
+    }
+    await Task.delay(1)
+    list.sort()
+    print(list.length())
+}
+
+async void main() {
+    var stops = int[4] { 10, 600, 9000, 11500 }
+    for stop in stops {
+        var group = TaskGroup()
+        group.add(sorting(stop < 1000 ? 100 : 1000, stop))
+        await group.whenAll()
+    }
+    var group = TaskGroup()
+    group.add(sortingItems())
+    await group.whenAll()
+    var last = TaskGroup()
+    last.add(sorting(1000, -1))
+    await last.whenAll()
+    print("after the groups")
+}

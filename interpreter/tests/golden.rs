@@ -1081,7 +1081,7 @@ fn compiled() {
                 // One that a signal ended did not end at all, as far as its memory goes.
                 // A panic that ended a task of a group alone unwound it, and the program went on
                 // to its end, so what it owned is looked at as any other's (choice 2619).
-                let unwound = ["panic_task_group_alone", "panic_task_group_interface"].iter().any(|alone| name.starts_with(alone));
+                let unwound = ["panic_task_group_alone", "panic_task_group_interface", "panic_task_group_lambda", "panic_task_group_sort"].iter().any(|alone| name.starts_with(alone));
                 if String::from_utf8_lossy(&run.stderr).lines().any(|line| line.starts_with("panic: ")) && !unwound {
                     done.ended_in_panic = true;
                 } else if run.status.code().is_none() {
