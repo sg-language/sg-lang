@@ -83,7 +83,7 @@ The order follows what each part needs (3070; the translation of messages added,
 | 10 | [`sql.md`](sql.md) | The contracts of a database after ADO.NET: a source with a pool, a connection, a command whose text cannot hold a value, a transaction, a reader, rows into structs |
 | 11 | [`crypto.md`](crypto.md) | Hashes, HMAC, AES-GCM, ChaCha20, Ed25519, ECDSA, RSA, the key exchange of TLS, keys in files, a hash of a password; arithmetic on secrets from code proven correct, the rest in SG |
 | 12 | [`tls.md`](tls.md) | TLS 1.3 and 1.2, a stream that wraps any stream, certificates taken again without stopping, SNI, ALPN, the system's check of a certificate on the three systems, resuming, limits |
-| 13 | `postgres.md` | A driver of PostgreSQL behind the contracts of [`sql.md`](sql.md) |
+| 13 | [`postgres.md`](postgres.md) | A driver of PostgreSQL in SG behind the contracts of [`sql.md`](sql.md): TLS checked by default, SCRAM with channel binding, binary values, statements prepared by themselves, commands sent without waiting, `COPY`, `LISTEN` |
 | 14 | `http-client.md` | A client with a chain of handlers, a pool of connections, HTTPS |
 | 15 | `http2.md`, `websockets.md` | HTTP/2, and WebSocket |
 | 16 | `compression.md` | Brotli and zstd beside gzip and deflate, and zip as a stream |

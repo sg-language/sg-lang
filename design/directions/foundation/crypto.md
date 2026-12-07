@@ -20,7 +20,7 @@ and where the arithmetic comes from.*
 
 Every later part needs it: TLS ([part 12](tls.md)) its ciphers, key exchange and
 signatures; the cookies and tokens of [part 8](http-middleware.md#who-asks-and-may-they) a key ring, HMAC and the
-signatures of JWT; PostgreSQL's sign-in ([part 13](README.md#the-parts-in-order)) SCRAM, which is PBKDF2 and HMAC;
+signatures of JWT; PostgreSQL's sign-in ([part 13](postgres.md#signing-in)) SCRAM, which is PBKDF2 and HMAC;
 WebSocket ([part 15](README.md#the-parts-in-order)) SHA-1 for its handshake; a program the hash of its users'
 passwords.
 

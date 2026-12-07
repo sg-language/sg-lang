@@ -19,7 +19,7 @@ check of what the other side sends are SG.*
 A server on the internet answers over HTTPS, or is not used: browsers mark plain HTTP, HTTP/2 is spoken by browsers
 only over TLS, and HSTS of [part 8](http-middleware.md#in-front) needs it. A client of HTTP
 ([part 14](README.md#the-parts-in-order)) reaches nearly every API over it, PostgreSQL
-([part 13](README.md#the-parts-in-order)) is reached over it outside one machine, and a service behind a mesh
+([part 13](postgres.md#reaching-the-server)) is reached over it outside one machine, and a service behind a mesh
 proves who it is with a certificate of its own.
 
 The aim: TLS 1.3 and 1.2 and nothing older; a stream that wraps any stream; a server that takes its certificates
