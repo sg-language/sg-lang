@@ -304,7 +304,7 @@ Not taken, each with its reason:
 - **Databases** ([`sql.md`](README.md#the-parts-in-order)): a row read into a struct by the names of its
   columns, the columns matched to fields once for each query and not for each row, as Dapper does; the
   parameters of a command written from a struct.
-- **A request** ([`http-routing.md`](README.md#the-parts-in-order)): the values of the route, the query, the
+- **A request** ([`http-routing.md`](http-routing.md#what-an-endpoint-asks-for)): the values of the route, the query, the
   headers and a form read into the struct an endpoint asks for, as ASP.NET Core's `[AsParameters]`; a text
   read into a number on the way.
 - **The log** ([`observability.md`](README.md#the-parts-in-order)): the fields of a struct written as the fields

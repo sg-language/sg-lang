@@ -255,8 +255,9 @@ program.
     request: a query of a database, a call of another service, a file read, a wait. When the client closes its
     connection, each of those calls ends at its next wait with `IoError.Cancelled`, and what it held (a connection
     of the pool, a block, a task it started) is let go of then, not when the work would have ended, for an answer
-    nobody reads. The endpoint of a router asks for it as a parameter, as a minimal API of ASP.NET Core is given a
-    `CancellationToken` (`http-routing.md`). The token is cancelled:
+    nobody reads. An endpoint of the router is given it with its context
+    ([`http-routing.md`](http-routing.md#what-an-endpoint-asks-for)), as a minimal API of ASP.NET Core is given a
+    `CancellationToken`. The token is cancelled:
     - when the client closes the connection or it breaks: seen while the request is served, by the hang-up of
       its socket, in the registration the socket already has on its loop (`EPOLLRDHUP` on Linux, `EV_EOF` on
       macOS), and by a read or a write that fails;

@@ -5,7 +5,7 @@ decided until the part starts and this page is gone over together (choice
 [3069](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)); the proposals are numbered on this page,
 and get the numbers of choices then. It is the layer of ASP.NET Core: what a program writes, above
 [the server](http-server.md) of part 5. Routing, what an endpoint asks for and the links made from a route are
-[`http-routing.md`](README.md#the-parts-in-order), part 7; middleware ready to use is part 8.*
+[`http-routing.md`](http-routing.md), part 7; middleware ready to use is part 8.*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The program](#the-program) ·

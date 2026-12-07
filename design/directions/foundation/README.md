@@ -77,7 +77,7 @@ The order follows what each part needs (3070; the translation of messages added,
 | 4 | [`json.md`](json.md) | Reading into a struct and writing one, a reader and a writer over a stream, limits for input from outside, speed |
 | 5 | [`http-server.md`](http-server.md) | The layer of Kestrel: listeners and transports, the limits, middleware of a connection, several processes, stopping gracefully, the memory of an idle connection, the slowest answers |
 | 6 | [`http-framework.md`](http-framework.md) | The layer of ASP.NET Core: the context of a request, the pipeline, errors answered in one format, settings, the state and the services of a program, its start and its end, a server in memory for tests |
-| 7 | `http-routing.md` | Templates, constraints, groups, what an endpoint asks for, links made from a route |
+| 7 | [`http-routing.md`](http-routing.md) | Templates, finding the endpoint, what an endpoint asks for and gives, groups, links made from a route, a description of the API |
 | 8 | `http-middleware.md` | Middleware ready to use: errors, CORS, static files, compression, limits on rate, caching, health, authentication |
 | 9 | `localization.md` | Messages in the language of the reader: a catalog for each language, the language chosen from `Accept-Language`, plural rules after CLDR; the text of a message is its key (3081) |
 | 10 | `sql.md` | The contracts of a database after ADO.NET: a source with a pool, a connection, a command, a transaction, a reader |
