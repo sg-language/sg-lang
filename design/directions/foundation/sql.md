@@ -7,13 +7,14 @@ and get the numbers of choices then. It takes ADO.NET's way (choice
 [3072](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)): a source of connections with a pool, a
 connection opened and closed, commands with parameters, prepared, transactions with savepoints, readers that read
 a column as its type, async and cancellation all the way through, and no ORM. A driver of PostgreSQL on these
-contracts is part 13.*
+contracts is [part 13](postgres.md).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The contracts](#the-contracts) ·
-[A source with a pool](#a-source-with-a-pool) · [Commands](#commands) · [Reading rows](#reading-rows) · [Transactions](#transactions) · [Errors](#errors) ·
-[Not taken](#not-taken) · [What the language gains](#what-the-language-gains) ·
-[What it costs](#what-it-costs-and-how-it-is-measured) · [The slices](#the-slices)
+[A source with a pool](#a-source-with-a-pool) · [Commands](#commands) · [Reading rows](#reading-rows) ·
+[Transactions](#transactions) · [Errors](#errors) · [Not taken](#not-taken) ·
+[What the language gains](#what-the-language-gains) · [What it costs](#what-it-costs-and-how-it-is-measured) ·
+[The slices](#the-slices)
 
 ## What it is for
 
@@ -240,9 +241,9 @@ as Dapper reads them; and a command that cannot be written with a value inside i
 - **A row read into a struct** against the same row read by hand, column by column: the same, a difference is a
   fault of `fields.md`.
 - **A command run again:** prepared once, measured against the same text parsed each time.
-- **At the end,** with the driver of part 13, in [`benchmarks.md`](README.md#the-parts-in-order): the cases of
-  TechEmpower (a query, twenty queries, updates, fortunes) against ASP.NET Core with Npgsql, Go with pgx, and Rust
-  with sqlx and tokio-postgres.
+- **At the end,** with the driver of [part 13](postgres.md), in [`benchmarks.md`](README.md#the-parts-in-order):
+  the cases of TechEmpower (a query, twenty queries, updates, fortunes) against ASP.NET Core with Npgsql, Go with
+  pgx, and Rust with sqlx and tokio-postgres.
 
 ## The slices
 
