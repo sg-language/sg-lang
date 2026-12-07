@@ -57,7 +57,8 @@ which needs no token.
 
 1. **Each link of `std` has its place, and a program that adds one out of it is told at the start.** The places,
    in order: in front (forwarded headers, the host, HTTPS), the log of requests, files, cross-origin rules,
-   authentication, protection against other sites, authorization, limits on rate, timeouts, caching, compression,
+   authentication, the language of the request ([`localization.md`](localization.md#the-language-of-a-request)),
+   protection against other sites, authorization, limits on rate, timeouts, caching, compression,
    the endpoint. `app.use(Authorization {})` before `app.use(Authentication {...})` is an error when the program
    starts, naming both and the order; ASP.NET Core gives an order in its documentation and finds a wrong one at a
    request, or never. A link of the program's own runs where it is written.
