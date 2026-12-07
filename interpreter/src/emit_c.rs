@@ -7760,8 +7760,10 @@ impl<'a> Emitter<'a> {
             let _ = writeln!(guards, "    sg_guard {guard} = {{ 0 }};");
         }
         self.guards.clear();
-        // The copy of an iterator function made for a loop is only awaited by the loop.
-        self.machine_of(&name, &ret, &params, polled, format!("{guards}{body}"), &awaits, func.name_span, copied.is_none(), protos, bodies)
+        // The copy of an iterator function made for a loop is only awaited by the loop, and a copy
+        // made for a call given lambdas is only awaited: a call without `await` cannot lend.
+        let task = copied.is_none() && self.lent_copy.is_none();
+        self.machine_of(&name, &ret, &params, polled, format!("{guards}{body}"), &awaits, func.name_span, task, protos, bodies)
     }
 
     /// The machine of an async function, or of a lambda that waits (choice 3041), from the C text
@@ -7899,11 +7901,7 @@ impl<'a> Emitter<'a> {
             bodies.push_str("    (void)sg_e;\n");
         }
         if hoisted.resumes > 0 {
-            bodies.push_str("    switch (sg_f->sg_state) {\n    case 0: break;\n");
-            for n in 1..=hoisted.resumes {
-                let _ = writeln!(bodies, "    case {n}: goto sg_r{n};");
-            }
-            bodies.push_str("    }\n");
+            bodies.push_str(&hoisted.start);
         } else if unwound.is_none() {
             // An async function with no `await` and nothing to drop may never read its frame.
             bodies.push_str("    (void)sg_f;\n");
@@ -17558,6 +17556,9 @@ struct Field {
 /// of C, read from the frame each time it is polled.
 struct Hoisted {
     text: String,
+    /// What the function that polls starts with, where it has places to come back to: the jump
+    /// to the one it stopped at, or to the top of the outermost loop it lies in (choice 3058).
+    start: String,
     fields: Vec<Field>,
     resumes: usize,
     params: Vec<String>,
@@ -17669,6 +17670,17 @@ const NOT_TYPES: &[&str] = &["return", "if", "else", "while", "for", "do", "swit
 /// read from the frame each time the function is polled (`Hoisted::params`) and written back
 /// as the variables are, since a parameter can be given another value; those that never change
 /// (`fixed`, choice 3056) are only read.
+///
+/// A loop is entered only at its top (choice 3058): a loop that a place to come back to lies in
+/// starts each round with the jump to it, taken only when the function comes back there
+/// (`sg_go`, the place it stopped at, is 0 once it is there), and the function's first jump
+/// goes to the top of the outermost such loop, which jumps on to the next loop inside, and the
+/// last to the place. A jump into the middle of a loop makes it no loop to the C compiler, which
+/// keeps nothing of it in registers. `while (B) {` becomes `for (;;) {` and `for (A; B; C) {`
+/// becomes `for (A; ; C) {`, each with `if (!(B)) break;` after the jump, so `continue` still
+/// goes through `C`. The place the function stopped at is written into the frame only where it
+/// waits (choice 3059), with the variables, before the `return` that waits: an `await` of a call
+/// that ends at once writes nothing.
 fn hoisted(body: &str, params: &[(String, String)], fixed: &[String]) -> Result<Hoisted, usize> {
     #[derive(Clone, Copy, PartialEq)]
     enum Ctx {
@@ -17691,8 +17703,8 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String]) -> Result<
     let mut edits: Vec<(usize, usize, String)> = Vec::new();
     let mut fields: Vec<Field> = Vec::new();
     let mut decls: Vec<Decl> = Vec::new();
-    // The places to come back to: the token of each, its edit and its number.
-    let mut marks: Vec<(usize, usize, usize)> = Vec::new();
+    // The places to come back to: the token of each, its edit, its number and its block.
+    let mut marks: Vec<(usize, usize, usize, usize)> = Vec::new();
     let mut resumes = 0;
     let mut at_start = true;
     let mut i = 0;
@@ -17730,7 +17742,7 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String]) -> Result<
                 }
                 resumes += 1;
                 // Written below, once it is known what the function keeps there.
-                marks.push((i, edits.len(), resumes));
+                marks.push((i, edits.len(), resumes, stack.last().map_or(0, |(_, block)| *block)));
                 edits.push((start, toks[i + 3].2, String::new()));
                 i += 4;
                 continue;
@@ -17855,7 +17867,7 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String]) -> Result<
         let alone = !addressed.contains(name) && uses.get(name).is_none_or(|used| used.iter().all(|&at| within(name, at)));
         field.kept = match number && alone {
             false => Kept::Frame,
-            true if marks.iter().any(|&(at, _, _)| within(name, at)) => Kept::Slot,
+            true if marks.iter().any(|&(at, ..)| within(name, at)) => Kept::Slot,
             true => Kept::Local,
         };
     }
@@ -17863,23 +17875,145 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String]) -> Result<
     // One the body does not use stays in the frame: a variable of C not used is an error with
     // the warnings of a debug build.
     let fixed: Vec<String> = fixed.iter().filter(|cname| !addressed.contains(cname.as_str()) && !kept_params.contains(cname) && uses.contains_key(cname.as_str())).cloned().collect();
+    // The loops of statements that a place to come back to lies in (choice 3058), in the order
+    // of the text, so a loop comes before the loops inside it: `while (B) {` and `for (A; B; C) {`,
+    // each with the tokens of `B`. One whose `B` holds a `return` that waits is left as it is,
+    // as is any other loop: the jump into it is still right, only slower.
+    struct Loop {
+        word: usize,
+        close: usize,
+        end: usize,
+        cond: (usize, usize),
+        head: usize,
+    }
+    let closing = |open: usize| {
+        let mut depth = 0usize;
+        for (j, tok) in toks.iter().enumerate().skip(open) {
+            match tok.0 {
+                CTok::Punct(b'(' | b'[' | b'{') => depth += 1,
+                CTok::Punct(b')' | b']' | b'}') => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return Some(j);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    };
+    let mut loops: Vec<Loop> = Vec::new();
+    for index in 0..toks.len() {
+        if kind(index) != Some(CTok::Ident) || !matches!(word(index), "for" | "while") || kind(index + 1) != Some(CTok::Punct(b'(')) {
+            continue;
+        }
+        let Some(close) = closing(index + 1) else { continue };
+        if kind(close + 1) != Some(CTok::Punct(b'{')) {
+            continue;
+        }
+        let Some(end) = closing(close + 1) else { continue };
+        if !marks.iter().any(|&(at, ..)| close + 1 < at && at < end) {
+            continue;
+        }
+        let cond = match word(index) {
+            "while" => (index + 2, close),
+            _ => {
+                let (mut semis, mut depth) = (Vec::new(), 0usize);
+                for (j, tok) in toks.iter().enumerate().take(close).skip(index + 2) {
+                    match tok.0 {
+                        CTok::Punct(b'(' | b'[' | b'{') => depth += 1,
+                        CTok::Punct(b')' | b']' | b'}') => depth = depth.saturating_sub(1),
+                        CTok::Punct(b';') if depth == 0 => semis.push(j),
+                        _ => {}
+                    }
+                }
+                let [first, second] = semis[..] else { continue };
+                (first + 1, second)
+            }
+        };
+        if waits.iter().any(|&(at, _)| cond.0 <= at && at < cond.1) {
+            continue;
+        }
+        loops.push(Loop { word: index, close, end, cond, head: loops.len() + 1 });
+    }
+    // Where the jump to a place goes on from the loop it is in (`None`: the function's first
+    // jump): to the top of the next loop inside, or to the place. The loops a place lies in are
+    // each inside the one before, in the order of the text.
+    let inside = |lp: &Loop, at: usize| lp.close + 1 < at && at < lp.end;
+    let next = |from: Option<usize>, at: usize, n: usize| {
+        let mut around = loops.iter().filter(|lp| inside(lp, at));
+        let to = match from {
+            None => around.next(),
+            Some(head) => around.skip_while(|lp| lp.head != head).nth(1),
+        };
+        to.map_or(format!("sg_r{n}"), |lp| format!("sg_h{}", lp.head))
+    };
+    let looped = !loops.is_empty();
+    let mut start = String::new();
+    if !marks.is_empty() {
+        start.push_str(if looped { "    int sg_go = sg_f->sg_state;\n    switch (sg_go) {\n    case 0: break;\n" } else { "    switch (sg_f->sg_state) {\n    case 0: break;\n" });
+        for &(at, _, n, _) in &marks {
+            let _ = writeln!(start, "    case {n}: goto {};", next(None, at, n));
+        }
+        start.push_str("    }\n");
+    }
+    for lp in &loops {
+        let jumps: Vec<(usize, String)> = marks.iter().filter(|&&(at, ..)| inside(lp, at)).map(|&(at, _, n, _)| (n, next(Some(lp.head), at, n))).collect();
+        let jump = match jumps.as_slice() {
+            [(n, to)] => format!("if (sg_go == {n}) goto {to};"),
+            _ => format!("if (sg_go) {{{} }}", jumps.iter().map(|(n, to)| format!(" if (sg_go == {n}) goto {to};")).collect::<String>()),
+        };
+        let cond = match lp.cond.0 < lp.cond.1 {
+            true => body[toks[lp.cond.0].1..toks[lp.cond.1 - 1].2].trim(),
+            false => "",
+        };
+        let test = match cond {
+            "" | "1" => String::new(),
+            _ => format!(" if (!({cond})) break;"),
+        };
+        if word(lp.word) == "while" {
+            edits.push((toks[lp.word].1, toks[lp.close].2, "for (;;)".to_string()));
+        } else if !cond.is_empty() {
+            edits.push((toks[lp.cond.0 - 1].2, toks[lp.cond.1].1, " ".to_string()));
+        }
+        let brace = toks[lp.close + 1].2;
+        edits.push((brace, brace, format!(" sg_h{}:; {jump}{test}", lp.head)));
+    }
+
+    // The place each `return` that waits comes back to: the last before it, in its block or in
+    // one around it. Where one does not have such a place, each place writes itself into the
+    // frame as the function goes by it, as before choice 3059.
+    let back: Vec<Option<usize>> = waits
+        .iter()
+        .map(|&(at, _)| marks.iter().rev().find(|mark| mark.0 < at).filter(|mark| at < blocks[mark.3].1).map(|mark| mark.2))
+        .collect();
+    let where_waits = back.iter().all(Option::is_some);
     // A place to come back to reads back the variables of C it lies across, and only when the
-    // `switch` jumps there: a call that ends at once goes on with them as they are.
-    for &(at, edit, n) in &marks {
+    // function jumps there: a call that ends at once goes on with them as they are. Once there,
+    // the tops of the loops jump no more.
+    let reset = if looped { " sg_go = 0;" } else { "" };
+    for &(at, edit, n, _) in &marks {
         let loads: String = fields.iter().filter(|field| field.kept == Kept::Slot && within(&field.name, at)).map(|field| format!(" {0} = sg_f->{0};", field.name)).collect();
-        edits[edit].2 = match loads.is_empty() {
-            true => format!("sg_f->sg_state = {n}; sg_r{n}:"),
-            false => format!("sg_f->sg_state = {n}; if (0) {{ sg_r{n}:;{loads} }}"),
+        let state = if where_waits { String::new() } else { format!("sg_f->sg_state = {n}; ") };
+        edits[edit].2 = match loads.is_empty() && reset.is_empty() {
+            true => format!("{state}sg_r{n}:"),
+            false => format!("{state}if (0) {{ sg_r{n}:;{reset}{loads} }}"),
         };
     }
-    // Each `return` that waits writes them all, and the parameters kept: all of them are
-    // declared at the top, and the place it will come back to reads back those it lies across.
+    // Each `return` that waits writes the place it will come back to, the variables, and the
+    // parameters kept: all of them are declared at the top, and the place reads back those it
+    // lies across.
     let saved: String = fields.iter().filter(|field| field.kept == Kept::Slot).map(|field| field.name.as_str()).chain(kept_params.iter().map(String::as_str)).map(|name| format!("sg_f->{name} = {name}; ")).collect();
-    if !saved.is_empty() {
-        for &(at, end) in &waits {
-            edits.push((toks[at].1, toks[at].1, format!("{{ {saved}")));
-            edits.push((toks[end].2, toks[end].2, " }".to_string()));
+    for (&(at, end), back) in waits.iter().zip(&back) {
+        let state = match back {
+            Some(n) if where_waits => format!("sg_f->sg_state = {n}; "),
+            _ => String::new(),
+        };
+        if state.is_empty() && saved.is_empty() {
+            continue;
         }
+        edits.push((toks[at].1, toks[at].1, format!("{{ {state}{saved}")));
+        edits.push((toks[end].2, toks[end].2, " }".to_string()));
     }
     // In the order of the text; what is put in at a place before what replaces text from there.
     edits.sort_by_key(|edit| (edit.0, edit.1));
@@ -17891,7 +18025,7 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String]) -> Result<
         from = end;
     }
     text.push_str(&body[from..]);
-    Ok(Hoisted { text, fields, resumes, params: kept_params, fixed })
+    Ok(Hoisted { text, start, fields, resumes, params: kept_params, fixed })
 }
 
 /// The type of the end of a channel a method is called on, behind any pointers to it, which
@@ -17994,18 +18128,81 @@ mod tests {
         assert_eq!(made.fixed, ["sg_caller"]);
         assert!(!made.text.contains("sg_f->sg_caller = "), "{}", made.text);
         assert_eq!(made.resumes, 1);
+        // No loop holds the place: the `switch` jumps to it, and the loop is left as it is.
+        assert_eq!(made.start, "    switch (sg_f->sg_state) {\n    case 0: break;\n    case 1: goto sg_r1;\n    }\n");
         let text = made.text;
+        assert!(text.contains("for (; sg_t2 < 3; sg_t2++) { v_a += sg_t2; }"), "{text}");
         // Read back only when the `switch` jumps to the place to come back to.
-        assert!(text.contains("    sg_f->sg_state = 1; if (0) { sg_r1:; v_a = sg_f->v_a; v_b = sg_f->v_b; };"), "{text}");
-        // Written before each `return` that waits, and not before the one that ends.
-        assert!(text.contains("if (!poll(&v_xs)) { sg_f->v_a = v_a; sg_f->v_b = v_b; sg_f->v_n = v_n; return false; }"), "{text}");
-        assert!(text.contains("if (v_late) { sg_f->v_a = v_a; sg_f->v_b = v_b; sg_f->v_n = v_n; return false; }"), "{text}");
+        assert!(text.contains("    if (0) { sg_r1:; v_a = sg_f->v_a; v_b = sg_f->v_b; };"), "{text}");
+        // Written, with the place (choice 3059), before each `return` that waits, and not before
+        // the one that ends.
+        assert!(text.contains("if (!poll(&v_xs)) { sg_f->sg_state = 1; sg_f->v_a = v_a; sg_f->v_b = v_b; sg_f->v_n = v_n; return false; }"), "{text}");
+        assert!(text.contains("if (v_late) { sg_f->sg_state = 1; sg_f->v_a = v_a; sg_f->v_b = v_b; sg_f->v_n = v_n; return false; }"), "{text}");
+        assert_eq!(text.matches("sg_state").count(), 2, "{text}");
         assert!(text.ends_with("    return true;\n"), "{text}");
         // Every declaration on a statement of its own is an assignment, or goes.
         assert!(text.starts_with("    v_a = 1;\n    v_xs = (sg_L_int){ 0 };\n"), "{text}");
         for gone in ["int32_t v_", "int64_t v_", "int32_t sg_t2", "bool v_late", "double v_e"] {
             assert!(!text.contains(gone), "`{gone}` is still declared:\n{text}");
         }
+    }
+
+    /// Choices 3058 and 3059: a loop that a place to come back to lies in is entered only at its
+    /// top, which jumps on to the next loop inside or to the place; the function's first jump
+    /// goes to the outermost; a loop that holds no place is left as it is. The place is written
+    /// into the frame only by the `return` that waits, unless a `return` that waits has no place
+    /// before it, where each place writes itself as before.
+    #[test]
+    fn a_loop_is_entered_at_its_top() {
+        let body = "    int32_t v_i = 0;
+    while (v_i < 3) {
+        SG_RESUME(1); if (!poll(&a)) return false;
+        v_i += 1;
+    }
+    {
+    sg_t1 = 0;
+    for (; sg_t1 < 4; sg_t1++) {
+        for (;;) {
+            if (x) break;
+            SG_RESUME(2); if (!poll(&b)) return false;
+        }
+        SG_RESUME(3); if (!poll(&c)) return false;
+        while (1) {
+            SG_RESUME(4); if (!poll(&d)) return false;
+            if (!more((int)(n))) break;
+        }
+    }
+    }
+    for (int64_t i = 0; i < n; i++) { quiet(i); }
+    SG_RESUME(5); if (!poll(&e)) return false;
+    return true;
+";
+        let made = hoisted(body, &[], &[]).unwrap_or_else(|at| panic!("not hoisted: {at}"));
+        assert_eq!(made.resumes, 5);
+        assert_eq!(
+            made.start,
+            "    int sg_go = sg_f->sg_state;\n    switch (sg_go) {\n    case 0: break;\n    case 1: goto sg_h1;\n    case 2: goto sg_h2;\n    case 3: goto sg_h2;\n    case 4: goto sg_h2;\n    case 5: goto sg_r5;\n    }\n"
+        );
+        let text = made.text;
+        for line in [
+            "    for (;;) { sg_h1:; if (sg_go == 1) goto sg_r1; if (!(v_i < 3)) break;\n",
+            "    for (; ; sg_t1++) { sg_h2:; if (sg_go) { if (sg_go == 2) goto sg_h3; if (sg_go == 3) goto sg_r3; if (sg_go == 4) goto sg_h4; } if (!(sg_t1 < 4)) break;\n",
+            // No condition, or one that is always true: nothing to test.
+            "        for (;;) { sg_h3:; if (sg_go == 2) goto sg_r2;\n",
+            "        for (;;) { sg_h4:; if (sg_go == 4) goto sg_r4;\n",
+            "    for (int64_t i = 0; i < n; i++) { quiet(i); }\n",
+            // Once at the place, the tops of the loops jump no more.
+            "        if (0) { sg_r1:; sg_go = 0; v_i = sg_f->v_i; }; if (!poll(&a)) { sg_f->sg_state = 1; sg_f->v_i = v_i; return false; }\n",
+            "            if (0) { sg_r4:; sg_go = 0; v_i = sg_f->v_i; }; if (!poll(&d)) { sg_f->sg_state = 4; sg_f->v_i = v_i; return false; }\n",
+            "    if (0) { sg_r5:; sg_go = 0; v_i = sg_f->v_i; }; if (!poll(&e)) { sg_f->sg_state = 5; sg_f->v_i = v_i; return false; }\n",
+        ] {
+            assert!(text.contains(line), "no `{line}` in\n{text}");
+        }
+        assert_eq!(text.matches("sg_state").count(), 5, "{text}");
+
+        // A `return` that waits with no place before it: each place writes itself.
+        let made = hoisted("    if (x) return false;\n    SG_RESUME(1); if (!poll(&a)) return false;\n    return true;\n", &[], &[]).unwrap_or_else(|at| panic!("not hoisted: {at}"));
+        assert_eq!(made.text, "    if (x) return false;\n    sg_f->sg_state = 1; sg_r1:; if (!poll(&a)) return false;\n    return true;\n");
     }
 
     /// Choice 2576: the mark goes after the declaration of each temporary, and nowhere it is

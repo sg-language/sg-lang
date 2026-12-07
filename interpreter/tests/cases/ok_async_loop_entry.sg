@@ -1,0 +1,225 @@
+// A loop that an `await` lies in is entered only at its top (choice 3058): an async function that
+// comes back to a place inside loops jumps to the top of the outermost, which jumps on to the next
+// loop inside, and the last to the place. The place is written into the frame only where the
+// function waits (choice 3059). Each `await` here waits on some rounds and ends at once on the
+// others: in `while` and `for`, three loops deep with `continue` and `break` of an outer loop by
+// name, two in one loop, loops side by side, a `while` whose condition waits, `await lock ...
+// when` and `await select` in loops, loops in an iterator function that waits and in the body of
+// `await for`, and a loop left by `try` while it holds a task, which it awaits on the way out.
+// The interpreter prints the same.
+
+// Waits on every third number, and ends at once on the others.
+async int step(int x) {
+    if x % 3 == 0 {
+        await Task.delay(1)
+    }
+    return x
+}
+
+async bool more(int i, int n) {
+    if i % 4 == 1 {
+        await Task.delay(1)
+    }
+    return i < n
+}
+
+// An `await` in the body of a `while`, and one in its condition.
+async long whiles(int n) {
+    long sum = 0
+    var i = 0
+    while i < n {
+        sum += await step(i)
+        i += 1
+    }
+    var j = 0
+    while await more(j, n) {
+        sum += j * 2
+        j += 1
+    }
+    return sum * 10 + i + j
+}
+
+// Three loops deep, an `await` at each depth, and `continue` and `break` of outer loops by name.
+async long nested(int n) {
+    long sum = 0
+    var rounds = 0
+    outer: for a in 0..n {
+        sum += await step(a)
+        middle: for b in 0..n {
+            if b == a + 2 {
+                continue outer
+            }
+            for c in 0..n {
+                rounds += 1
+                if c == 3 && b == 1 {
+                    continue middle
+                }
+                if a == n - 1 && b == 2 && c == 1 {
+                    break outer
+                }
+                sum += (await step(a * 100 + b * 10 + c)) % 7
+            }
+            sum += await step(b) * 1000
+        }
+    }
+    return sum * 1000 + rounds
+}
+
+// Two `await`s in one loop, and loops side by side.
+async long sides(int n) {
+    long sum = 0
+    for i in 0..n {
+        var x = await step(i)
+        var y = await step(i + 1)
+        sum += x * y
+    }
+    for i in 0..n {
+        sum -= await step(i)
+    }
+    var k = n
+    while k > 0 {
+        k -= 1
+        sum += await step(k) * 2
+    }
+    return sum
+}
+
+struct Box {
+    int value
+    int changes
+}
+
+async void bump(shared locked Box box, int times) {
+    for i in 0..times {
+        if i % 2 == 0 {
+            await Task.delay(1)
+        }
+        lock box as b {
+            b.value += 1
+            b.changes += 1
+        }
+    }
+}
+
+// `await lock ... when` in a loop inside a loop: each round waits until the value has grown.
+async int watch(shared locked Box box, int rounds) {
+    var seen = 0
+    for round in 0..rounds {
+        for again in 0..2 {
+            var at = round * 2 + again + 1
+            await lock box as b when b.value >= at {
+                seen += b.value >= at ? 1 : 0
+            }
+        }
+    }
+    return seen
+}
+
+async void send(Sender<int> tx, int from, int count) {
+    for i in from..from + count {
+        if i % 4 == 0 {
+            await Task.delay(1)
+        }
+        if !await tx.sendAsync(i) {
+            return
+        }
+    }
+}
+
+// `await select` in a loop inside a loop.
+async long merge(Channel<int> a, Channel<int> b, int rounds) {
+    long sum = 0
+    var open = 2
+    for round in 0..rounds {
+        var count = 0
+        while open > 0 && count < 10 {
+            var got = await select {
+                a.receive() as n => n
+                b.receive() as n => n * 2
+                ended => -1
+            }
+            if got < 0 {
+                open = 0
+            } else {
+                sum += got
+                count += 1
+            }
+        }
+        sum += round
+    }
+    return sum
+}
+
+// An iterator function that waits, with loops, gone over with `await for` by a body with a loop
+// that waits.
+async yield int counted(int n) {
+    for i in 0..n {
+        for j in 0..2 {
+            if (i + j) % 3 == 0 {
+                await Task.delay(1)
+            }
+        }
+        yield await step(i)
+    }
+}
+
+yield int upTo(int n) {
+    for i in 0..n {
+        yield i
+    }
+}
+
+async long over(int n) {
+    long sum = 0
+    await for x in counted(n) {
+        for k in 0..x {
+            sum += await step(k)
+        }
+    }
+    for round in 0..2 {
+        for x in upTo(n) {
+            sum += await step(x + round) * 3
+        }
+    }
+    return sum
+}
+
+// A loop left by `try` while it holds a task it started: the task is awaited on the way out.
+async Result<long, string> heldTask(int n, int stop) {
+    long sum = 0
+    for i in 0..n {
+        var task = step(i * 10)
+        Result<int, string> check = i == stop ? Error($"stopped at {i}".toString()) : Ok(i)
+        sum += try check
+        sum += await task
+    }
+    return Ok(sum)
+}
+
+async void main() {
+    print(await whiles(7))
+    print(await nested(5))
+    print(await sides(6))
+
+    var box = new shared locked Box { value = 0, changes = 0 }
+    var watcher = watch(share box, 5)
+    await bump(share box, 10)
+    print(await watcher)
+
+    var a = Channel<int>(1)
+    var b = Channel<int>(1)
+    var senders = List<Task<void>>()
+    senders.add(send(a.sender(), 0, 25))
+    senders.add(send(b.sender(), 100, 25))
+    var merged = await merge(a, b, 6)
+    await Task.whenAll(senders)
+    print(merged)
+
+    print(await over(6))
+    var whole = await heldTask(5, 9)
+    print(whole ?? -1)
+    var left = await heldTask(5, 3)
+    if left is Error(message) {
+        print(message)
+    }
+}
