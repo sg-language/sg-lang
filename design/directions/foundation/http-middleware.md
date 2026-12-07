@@ -151,7 +151,7 @@ which needs no token.
       does not depend on where it differs.
     - **OpenID Connect,** a login through another site, with PKCE and the checks of its token; it gives the user's
       email only with the provider's word that it is verified (`email_verified`), and a program that links such a
-      login to an account of its own links only on that. After part 14.
+      login to an account of its own links only on that. After [part 14](http-client.md).
 
 12. **Authorization by policies, read from the endpoint.** A policy is a list of requirements: a user, roles,
     claims, or a requirement of the program's own, an async check given the user and the endpoint; a route names
@@ -273,7 +273,7 @@ wait for part 11.
 6. **Authorization,** and authentication by a key of an API.
 7. **Sessions.**
 8. **After part 11:** cookies of a login, bearer tokens with keys of the program, HTTPS and HSTS with part 12;
-   **after part 14:** keys fetched from an issuer, OpenID Connect.
+   **after [part 14](http-client.md):** keys fetched from an issuer, OpenID Connect.
 
 Each slice is tested interpreted and compiled, under the sanitizers, with a test for every way a client can
 misbehave against it (a forged forwarded header, a path out of the folder, an origin inside another, a token with

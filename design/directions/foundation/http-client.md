@@ -1,0 +1,210 @@
+# A client of HTTP
+
+*Part 14 of [the foundation](README.md). Written on 8 December 2026, before any of it is built. Nothing here is
+decided until the part starts and this page is gone over together (choice
+[3069](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)); the proposals are numbered on this page, and
+get the numbers of choices then. It takes .NET's `HttpClient` with its chain of handlers, over the stream of
+[`tls.md`](tls.md); HTTP/2 joins it with [part 15](README.md#the-parts-in-order).*
+
+**On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
+[How others do it](#how-others-do-it) · [The client](#the-client) · [Addresses](#addresses) ·
+[Connections](#connections) · [The chain of handlers](#the-chain-of-handlers) · [Trying again](#trying-again) ·
+[Redirects](#redirects) · [Reaching only what may be reached](#reaching-only-what-may-be-reached) ·
+[Limits](#limits) · [Errors](#errors) · [Not taken](#not-taken) ·
+[What the language gains](#what-the-language-gains) · [What it costs](#what-it-costs-and-how-it-is-measured) ·
+[The slices](#the-slices)
+
+## What it is for
+
+A server calls other servers: a service of payments, a provider of sign-in that publishes its keys, a webhook of a
+customer, another service of its own. Each call is where a server waits longest and fails most: a remote that
+answers slowly holds a connection, one that fails is tried again by every client at once, an address given by a
+user turns out to be the cloud's service of metadata, and an answer of a gigabyte is read by a program that wanted
+a kilobyte.
+
+The aim: a client shared by the whole program, with a pool for each remote; every call bounded in time, in size and
+in what it may reach; failures tried again only when trying again is safe; a chain of handlers in which a program
+adds its own; an address built from values that cannot change its shape; and the speed of the fastest client of
+the rivals.
+
+## Where SG stands
+
+- No client of HTTP. A program reaches one through a C library wrapped by a module (`examples/curl`).
+- `std.net` connects by TCP and looks names up on a thread of its own (`lookupAsync`); [`tls.md`](tls.md) brings
+  HTTPS; [`json.md`](json.md) reads and writes bodies; the server of [part 5](http-server.md) reads and writes
+  HTTP/1.1, and its reader of heads serves the client too.
+- `std` has no type of a URL.
+
+## How others do it
+
+| | The client | Connections | Time | Trying again |
+|---|---|---|---|---|
+| .NET | `HttpClient` over `SocketsHttpHandler`, a chain of `DelegatingHandler`s, `IHttpClientFactory` for named and typed clients | A pool for each origin, no bound by default; a connection lives for ever unless `PooledConnectionLifetime` is set, so a change of DNS is not seen | 100 s for a request | `Microsoft.Extensions.Http.Resilience`: its standard set tries three times, with a time for each try, a breaker and a limit |
+| Go, `net/http` | `Client` over a `Transport` (`RoundTripper`) | Two idle connections for each host by default, so a busy client opens and closes them | None unless set | None |
+| Rust, reqwest | A `Client` over hyper, layers of `tower` | A pool for each host | None unless set | None in the crate |
+
+SG takes .NET's shape (a client shared, a chain of handlers, the set of resilience) and sets what .NET and Go leave
+open: a bound on connections and on their life, a time on every call, and trying again only what may be tried.
+
+## The client
+
+1. **`HttpClient` is made once and shared,** a value of the state of a program
+   ([part 6](http-framework.md#the-program)) as the source of a database is, and every task calls through it:
+
+   ```sg
+   var api = HttpClient(HttpClientOptions { base = Url.parse("https://pay.example.com/v2/") })
+   Order order = try await api.getJsonAsync<Order>($"orders/{id}", read ctx.aborted)
+   var created = try await api.postJsonAsync<Charge, Receipt>($"charges", read charge, read ctx.aborted)
+   ```
+
+   Making a client for each call, which in .NET leaves sockets waiting to close, is not a mistake a program can
+   make by accident here: the client holds the pools, and a program that makes one for each call is told by its
+   counts.
+
+2. **An answer is a stream,** whatever its status: `sendAsync` gives the status, the headers and a body read as the
+   program reads it, the connection held until the body is read or the answer ends. An answer that ends unread
+   gives its connection back after reading up to 64 KB of what is left, or closes it. The helpers that read a body
+   into a type (`getJsonAsync<T>`) give `HttpClientError.Status` for a status that is not a success, with the
+   problem of RFC 9457 when the remote sends one ([part 6](http-framework.md#errors)).
+
+3. **Every call takes a token:** the token of the request a server is answering cancels the calls it made, so a
+   client that left stops the work done for it.
+
+## Addresses
+
+4. **`Url`, a type of `std`,** read by RFC 3986 with `http` and `https` only, a host checked (no space, no `@` in
+   it but the user's place, a port of 1 to 65,535). A `Url` made from `$"..."` encodes each value for the place it
+   stands in:
+
+   ```sg
+   Url url = $"https://shop.example.com/users/{name}/orders?status={status}"
+   // name = "a/../b" is written users/a%2F..%2Fb, status = "x&admin=1" as status=x%26admin%3D1
+   ```
+
+   It is the feature of [`Message`](localization.md#a-message) and [`SqlText`](sql.md#commands) a third time: a
+   value given to the address cannot add a segment, a parameter or a fragment, and cannot change the host, which
+   the template must write or take from a `Url`. A text made while the program runs goes through `Url.parse`,
+   which checks it.
+
+## Connections
+
+5. **A pool for each origin:** 100 connections at most for each, waited for when all are busy (within the time of
+   the call); an idle connection closed after 90 s, as Go's; and every connection closed after 5 minutes of life
+   when it is next idle, so that a change of DNS reaches the client, which .NET leaves to the program.
+
+6. **Reaching a host:** its name looked up on a thread of its own, the addresses tried by Happy Eyeballs (RFC 8305:
+   IPv6 first, IPv4 250 ms later, the first to answer taken), 10 s to connect. HTTPS by [`tls.md`](tls.md): SNI, the
+   ALPN of the protocols the client speaks, tickets kept for each origin to resume. A certificate of the client and
+   roots of its own are options of the client.
+
+7. **A proxy only when named:** `proxy = Proxy.fromEnvironment()` reads `HTTPS_PROXY` and `NO_PROXY` when a program
+   says so; Go and .NET read them by themselves, and a program does not see that its calls go elsewhere.
+
+## The chain of handlers
+
+8. **Handlers wrap the sending,** as .NET's `DelegatingHandler`s and as the middleware of
+   [part 6](http-framework.md#the-pipeline) wraps the rest of a pipeline, in the same shape:
+
+   ```sg
+   public interface IHttpClientHandler {
+       async Result<HttpAnswer, HttpClientError> sendAsync(read this, ref HttpRequestMessage request, read NextHandler next)
+   }
+
+   struct Bearer : IHttpClientHandler {
+       shared TokenSource tokens
+       async Result<HttpAnswer, HttpClientError> sendAsync(read this, ref HttpRequestMessage request, read NextHandler next) {
+           request.headers.set("authorization", $"Bearer {try await this.tokens.currentAsync()}")
+           return await next.sendAsync(ref request)
+       }
+   }
+   ```
+
+   `std` gives the handlers of trying again, of time, of a breaker, of a limit on rate, of the log, and of
+   decompression; `observability.md` adds `traceparent` to every call. A test gives the client a handler that answers
+   in memory, or the server in memory of [part 6](http-framework.md#the-server-in-memory), and no socket is opened.
+
+## Trying again
+
+9. **The set of resilience, on by default,** .NET's standard one but for what it tries:
+
+   | | Default |
+   |---|---|
+   | The whole call | 30 s |
+   | One try | 10 s |
+   | Tries after the first | 3, waiting 2 s, then 4, then 8, each spread at random, or what `retry-after` says up to 30 s |
+   | What is tried again | A failure to connect, a try past its time, 408, 429, 500, 502, 503, 504 |
+   | Which requests | `GET`, `HEAD`, `OPTIONS`, `PUT`, `DELETE`, and a `POST` that carries `idempotency-key` |
+   | The breaker | Opens for 5 s when a tenth of the calls to an origin failed in 30 s, with 100 calls at least |
+
+   .NET's set tries a `POST` again unless told not to, and a payment sent twice is a payment made twice; SG's tries
+   only a request that says it may be repeated. A body is tried again only when it is held whole; a body streamed
+   is sent once.
+
+## Redirects
+
+10. **Followed up to 10, as Go's,** and only from `https` to `https` or from `http` to either. `authorization`,
+    `cookie` and `proxy-authorization` are dropped when the origin changes; 301, 302 and 303 turn a `POST` into a
+    `GET`, as browsers do, and 307 and 308 send the method and body again when the body is held. Every address of
+    the way is checked as the first is (proposal 11).
+
+## Reaching only what may be reached
+
+11. **A client says what it may reach.** `addresses = AddressPolicy.PublicOnly` refuses the addresses of the machine,
+    of private networks, of links (`169.254.0.0/16`, where clouds keep their metadata), and the others RFC 6890
+    reserves, for IPv4 and IPv6 and IPv4 written in IPv6. It is checked on the address connected to, after the name
+    is looked up and on every redirect, so that a name that points elsewhere the second time it is looked up (DNS
+    rebinding) gains nothing. A client that fetches what users give it (a webhook, the picture at a link) is made
+    with it; a client of a program's own services is not, since they live on private networks. A list of hosts
+    allowed (`hosts = { "pay.example.com" }`) narrows it further.
+
+## Limits
+
+12. **What the remote sends is bounded:** the head of an answer 64 KB, as .NET's; a body read into a type 4 MB, or
+    the limit the call names; a body compressed (`gzip`, `deflate`, and `br` and `zstd` after
+    [part 16](README.md#the-parts-in-order)) counted after it is decompressed, so that a small answer cannot become
+    a large one in memory.
+
+13. **The log of a call** writes its method, origin, path, status and time: never its query, its headers or its
+    body, which carry tokens and the data of users.
+
+## Errors
+
+14. **`HttpClientError`:** `Connect(IoError)`, `Tls(TlsError)`, `Timeout`, `Cancelled`, `Status(int status,
+    Problem? problem)`, `TooLarge`, `TooManyRedirects`, `Refused` (an address the policy refuses, without saying
+    which address, since a user may have given the name), `BreakerOpen`, `Protocol` (the remote broke HTTP). Part
+    6's `HttpError` gains `Client(HttpClientError)`, a 502 by default and nothing of it in the answer.
+
+## Not taken
+
+- **A client of the program shared by every module through a global:** SG has no globals; the client is a value
+  of the state.
+- **A store of cookies by default:** a handler of its own, for a program that is a browser of some site.
+- **HTTP/1.1 pipelining:** HTTP/2 does what it meant to do.
+- **Clients made from a description of an API (OpenAPI):** after the description of [part 7](http-routing.md).
+- **HTTP/3.**
+
+## What the language gains
+
+Nothing. `Url` takes a formatted text with its template and its values apart, the feature
+[`localization.md`](localization.md#what-the-language-gains) adds; the client, the pools and the handlers are code
+of `std`.
+
+## What it costs, and how it is measured
+
+- **Calls a second** to a server on the same machine, over kept connections and over new ones, by one task and by a
+  thousand; **the time a call adds** to a remote that answers at once, at the middle and at the 99th percentile; **the
+  memory of an idle connection of the pool**; against .NET's `HttpClient`, Go's `net/http` and reqwest.
+- **The handlers:** the default set of proposal 9 against none, on a call that succeeds: what resilience costs when
+  nothing fails.
+
+## The slices
+
+1. **`Url`** with `$"..."`, the client over HTTP/1.1, the pool, the limits.
+2. **HTTPS** with [part 12](tls.md).
+3. **The chain of handlers** and the set of resilience.
+4. **Redirects, the policy of addresses, decompression,** proxies.
+5. **HTTP/2,** with part 15.
+
+Each slice is tested interpreted and compiled, under the sanitizers, against the server of part 5 and against
+servers of other languages; the readers of heads and of bodies are fuzzed as a remote's answers; each is measured
+before and after, the two taken in turns.
