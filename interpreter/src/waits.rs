@@ -89,12 +89,18 @@ pub fn check(prog: &Program, fields: &Fields) -> Res<()> {
     // The lambdas, each a body a call through a `read Func` may run (choice 3021), as a
     // function whose address is taken may be: looked at after the others, and its `lock`
     // blocks with the body it is written in.
+    // A lambda given to a method of the items (choice 3023) runs only where it is written, and
+    // is looked at there.
     let own = bodies.len();
     let mut lambdas: Vec<(String, &Block, usize, Ty)> = Vec::new();
+    let mut in_place: HashSet<usize> = HashSet::new();
     for body in bodies.iter().map(|(_, body)| *body).chain(prog.tests.iter().map(|test| &test.body)) {
         walk_block(
             body,
             &mut |expr| {
+                if let Some(ExprKind::Lambda(lambda)) = crate::lent::item_func(expr).map(|arg| &arg.kind) {
+                    in_place.insert(lambda.id);
+                }
                 if let (ExprKind::Lambda(lambda), Ty::Read(func)) = (&expr.kind, &expr.ty) {
                     if let Ty::Func(params, ret) = &**func {
                         lambdas.push((format!("{LAMBDA}{}", lambda.id), &lambda.body, params.len(), (**ret).clone()));
@@ -104,6 +110,7 @@ pub fn check(prog: &Program, fields: &Fields) -> Res<()> {
             &mut |_| {},
         );
     }
+    lambdas.retain(|(name, ..)| !name.strip_prefix(LAMBDA).and_then(|id| id.parse().ok()).is_some_and(|id: usize| in_place.contains(&id)));
     let mut taken: Vec<(String, usize, Ty)> = Vec::new();
     for (name, body, params, ret) in lambdas {
         taken.push((name.clone(), params, ret));
@@ -265,6 +272,7 @@ fn held_in(body: &Block, holds: &HashMap<String, Why>, taken: &[(String, usize, 
     // The calls a `.name`, `[i]` or `[a..b]` follows: `await` takes all of what follows it, so
     // one of them is awaited in parentheses.
     let mut followed: HashSet<(usize, usize)> = HashSet::new();
+    let lambdas = item_lambdas(body);
     walk_block(
         body,
         &mut |expr| {
@@ -295,8 +303,23 @@ fn held_in(body: &Block, holds: &HashMap<String, Why>, taken: &[(String, usize, 
                 Some(explained(diag, name, holds).note(NO_HOLD).hint(RUN_APART))
             };
             error = match &expr.kind {
+                // A lambda given to a method of the items runs here (choice 3023); the checker
+                // does not look for `wait` in a lambda, which may run elsewhere.
+                ExprKind::Method { callee: Callee::Wait, name_span, .. } if lambdas.iter().any(|lambda| lambda.start <= expr.span.start && expr.span.end <= lambda.end) => Some(
+                    Diag::error(*name_span, "this lambda runs where the method it is given to is called, in an async function, and an async function does not `wait`")
+                        .note(NO_HOLD)
+                        .hint("wait for the task before the call or after it"),
+                ),
                 // `wait` itself is refused by the checker, with its own hint.
                 ExprKind::Method { callee: Callee::Wait, .. } => None,
+                // A method of the items calls the function it is given (choice 3023).
+                _ if item_func(expr).is_some() => match item_func(expr).expect("tested") {
+                    ItemFunc::Named(name, span) => call(name, span),
+                    ItemFunc::Value(count, ret, span) => value_target(taken, holds, count, &ret).map(|target| {
+                        let diag = Diag::error(span, format!("this function value could be {}, which holds the thread until it is done, and an async function does not hold its thread", could_be(&target)));
+                        explained(diag, &target, holds).note(NO_HOLD).hint(RUN_APART)
+                    }),
+                },
                 _ if holding(expr).is_some() => {
                     let (span, what) = holding(expr).expect("just seen");
                     let diag = Diag::error(span, format!("{what} holds the thread until it is done, and an async function does not hold its thread")).note(NO_HOLD);
@@ -524,6 +547,46 @@ fn could_be(target: &str) -> String {
         true => "a lambda given to the function".to_string(),
         false => format!("`{}`", short_name(target)),
     }
+}
+
+/// The function a method of the items is given (choice 3023), which the method calls where it
+/// is called: a function of the program named there, or a function value, with how many
+/// parameters it has and what it returns. A lambda given to it is looked at where it is written.
+enum ItemFunc<'a> {
+    Named(&'a str, Span),
+    Value(usize, Ty, Span),
+}
+
+fn item_func(expr: &Expr) -> Option<ItemFunc<'_>> {
+    let arg = crate::lent::item_func(expr)?;
+    let named = match &arg.kind {
+        ExprKind::Borrow { mutable: false, expr } => &**expr,
+        _ => arg,
+    };
+    match &named.kind {
+        ExprKind::FuncRef(name) => Some(ItemFunc::Named(name, arg.span)),
+        ExprKind::Lambda(_) => None,
+        _ => match arg.ty.strip_borrow() {
+            Ty::Func(params, ret) => Some(ItemFunc::Value(params.len(), (**ret).clone(), arg.span)),
+            _ => None,
+        },
+    }
+}
+
+/// Where the lambdas given to the methods of the items are written in a block: their bodies
+/// run where the method is called.
+fn item_lambdas(block: &Block) -> Vec<Span> {
+    let mut spans = Vec::new();
+    walk_block(
+        block,
+        &mut |expr| {
+            if let Some(arg) = crate::lent::item_func(expr).filter(|arg| matches!(arg.kind, ExprKind::Lambda(_))) {
+                spans.push(arg.span);
+            }
+        },
+        &mut |_| {},
+    );
+    spans
 }
 
 fn shown(name: &str) -> String {
@@ -797,6 +860,11 @@ fn look(expr: &Expr, scan: &mut Body, taken: &mut Vec<(String, usize, Ty)>, find
         ExprKind::Call { name, name_span, callee: Callee::Plain, .. } => scan.calls.push((name.clone(), *name_span)),
         ExprKind::Call { args, name_span, callee: Callee::Value | Callee::FieldValue(_), .. }
         | ExprKind::Method { args, name_span, callee: Callee::FieldValue(_), .. } => scan.values.push((args.len(), expr.ty.clone(), *name_span)),
+        // A method of the items calls the function it is given (choice 3023).
+        _ if item_func(expr).is_some() => match item_func(expr).expect("tested") {
+            ItemFunc::Named(name, span) => scan.calls.push((name.to_string(), span)),
+            ItemFunc::Value(count, ret, span) => scan.values.push((count, ret, span)),
+        },
         ExprKind::FuncRef(name) => {
             if let Ty::Func(params, ret) = &expr.ty {
                 taken.push((name.clone(), params.len(), (**ret).clone()));
@@ -1146,6 +1214,14 @@ fn inside(body: &Block, waits: &HashMap<String, Why>, taken: &[(String, usize, T
                 | ExprKind::Call { callee: Callee::Static { owner, name }, name_span, .. }
                 | ExprKind::Method { callee: Callee::Static { owner, name }, name_span, .. } => called(&format!("{owner}.{name}"), *name_span, waits),
                 ExprKind::Call { name, name_span, callee: Callee::Plain, .. } => called(name, *name_span, waits),
+                // A method of the items calls the function it is given (choice 3023).
+                _ if item_func(expr).is_some() => match item_func(expr).expect("tested") {
+                    ItemFunc::Named(name, span) => called(name, span, waits),
+                    ItemFunc::Value(count, ret, span) => value_target(taken, waits, count, &ret).map(|target| {
+                        let diag = Diag::error(span, format!("this function value could be {}, which waits, and a `lock` block does not wait", could_be(&target)));
+                        explained(diag, &target, waits).note(NO_WAIT).hint("call it before the block or after it")
+                    }),
+                },
                 // A call through an interface may run the method of any type that has it.
                 ExprKind::Method { name_span, callee: Callee::Interface { interface, .. }, .. } => interface_targets(expr).find(|(target, _)| waits.contains_key(target)).map(|(target, _)| {
                     // `Slow.step`: the type says which of the methods of that name it is.

@@ -1,0 +1,5 @@
+error: `List<int>` has no method `retain`
+  --> error_lambda_method_retain.sg:4:8
+ 4 |     xs.retain(x => x > 1)
+   |        ^^^^^^
+  hint: `removeAll` takes out the items a function says yes to: `xs.removeAll(x => !(...))`

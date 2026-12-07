@@ -1,0 +1,5 @@
+// An array keeps as many items as its type says: it has no `removeAll` (choice 3023).
+void main() {
+    var xs = int[2] { 1, 2 }
+    xs.removeAll(x => x > 1)
+}

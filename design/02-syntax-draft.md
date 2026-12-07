@@ -2015,6 +2015,20 @@ by its name; the body reaches what it reaches through addresses in a struct on t
 call through a pointer, and the C compiler puts the body in place. The rules are in
 ["Lambda"](rules/types.md#lambda) and ["Lent function"](rules/types.md#lent-function).
 
+A list, an array and a window take one in their own methods, so the `count` above is a method of the list:
+
+```
+print(orders.count(o => o.amount > limit))
+print(orders.any(o => !o.paid))
+var big = orders.find(o => o.amount > limit)        // a `read Order?`: a look at the item, borrowed
+nint? at = orders.findIndex(o => o.amount > limit)
+var paid = orders.filter(o => o.paid)               // a new list of clones
+orders.removeAll(o => o.amount == 0)                // in place, giving nothing
+orders.sortBy((a, b) => a.amount.compare(b.amount))
+```
+
+The rules are in ["Asking the items with a function"](rules/collections.md#asking-the-items-with-a-function).
+
 ### Slices
 
 A window onto someone else's data: pointer + length. What `read string` is for text, `read byte[]` is for raw data.

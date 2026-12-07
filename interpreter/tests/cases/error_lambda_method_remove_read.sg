@@ -1,0 +1,9 @@
+// `removeAll` changes the list (choice 3023), which a `read` borrow does not.
+void dropBig(read List<int> xs) {
+    xs.removeAll(x => x > 1)
+}
+
+void main() {
+    var xs = List<int> { 1, 2 }
+    dropBig(read xs)
+}

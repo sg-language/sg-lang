@@ -398,6 +398,9 @@ changes `seen`: the lambda reaches the variables around it as if they were more 
 while the call runs, so the code around it does not change them meanwhile. `(sum, x) => ...` takes two, and
 `() => ...` none. A named function goes to the same parameter by its name.
 
+The methods of a list take one too, so `countWhere` above is `numbers.count(x => x > limit)`; `any`, `all`,
+`find`, `findIndex`, `filter`, `removeAll` and `sortBy` are the others ([Collections](08-collections.md)).
+
 A lambda lives only as long as the call it is given to. It is written as an argument and nowhere else: not in a
 variable or a field, not returned, and not given to a `Func` the function could keep:
 

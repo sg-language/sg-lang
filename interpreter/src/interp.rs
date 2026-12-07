@@ -3173,10 +3173,11 @@ fn fresh(value: &Value) -> Value {
     }
 }
 
-/// The named function an order is taken from (2438-2440), and whether each of the two it is
-/// given is lent: an item that is not a borrow itself, a key it takes as `read`.
-struct By<'a> {
-    func: &'a Func,
+/// The function an order is taken from (2438-2440), named or a lambda (choice 3023), and
+/// whether each of the two it is given is lent: an item that is not a borrow itself, a key it
+/// takes as `read`.
+struct By {
+    func: Value,
     lend: [bool; 2],
 }
 
@@ -8343,14 +8344,22 @@ impl<'a, 'e> Interp<'a, 'e> {
                     values.push(strip(self.expr(arg, frame)?));
                 }
                 self.change_reserved(mark..lent)?;
-                // The order of a named function (2438-2440), on a list, an array or a slice.
+                // The methods given a function of an item (choice 3023).
+                if name != "sortBy" && crate::lent::item_func(expr).is_some() {
+                    let (Ty::Func(params, _), Some(item)) = (args[0].ty.strip_borrow(), items_in(&recv_expr.ty)) else {
+                        unreachable!("the checker gives these a function and items")
+                    };
+                    let lend = params[0] != *item;
+                    return self.item_func_method(recv, name, &values[0], item, lend, &expr.ty, expr.span);
+                }
+                // The order of a function (2438-2440), named or a lambda (choice 3023), on a
+                // list, an array or a slice.
                 if matches!(name.as_str(), "sortBy" | "binarySearchBy" | "lowerBoundBy" | "upperBoundBy") {
                     let func = &args[args.len() - 1];
                     let (Ty::Func(params, _), Some(item)) = (func.ty.strip_borrow(), items_in(&recv_expr.ty)) else {
                         unreachable!("the checker gives these a function and items")
                     };
-                    let Value::Func(target) = &values[values.len() - 1] else { unreachable!("a function value") };
-                    let by = By { func: self.funcs[&**target], lend: [params[0] != *item, matches!(params[1], Ty::Read(_))] };
+                    let by = By { func: values[values.len() - 1].clone(), lend: [params[0] != *item, matches!(params[1], Ty::Read(_))] };
                     return self.by_method(recv, name, values, &by, expr.span);
                 }
                 // The items given are read before any is written over, as C's `memmove`.
@@ -9615,12 +9624,87 @@ impl<'a, 'e> Interp<'a, 'e> {
         }
     }
 
+    /// A call of a function a call was given (choice 3023): a function of the program, or a
+    /// lambda.
+    fn call_lent(&mut self, func: &Value, args: Vec<Value>, span: Span) -> Res<Value> {
+        match func {
+            Value::Func(target) => {
+                let func = self.funcs[&**target];
+                self.call(func, None, args, span)
+            }
+            Value::Lambda(lambda) => self.run_lambda(lambda, args, span),
+            _ => unreachable!("the checker gives a function"),
+        }
+    }
+
+    /// `any`, `all`, `count`, `find`, `findIndex`, `filter` and `removeAll` (choice 3023): the
+    /// function is called on the items in order, each lent where it takes it as `read`, until
+    /// the answer is known. `filter` keeps copies of the items, `removeAll` the items that stay,
+    /// put in the list once every item is asked about.
+    #[allow(clippy::too_many_arguments)]
+    fn item_func_method(&mut self, recv: Value, name: &str, func: &Value, item: &Ty, lend: bool, gives: &Ty, span: Span) -> Res<Value> {
+        let items = cells_of(&recv);
+        // A list of borrows (1732) gives the borrow it holds; any other gives a look at the item
+        // or a copy of it.
+        let (borrows, looks) = (matches!(item, Ty::Read(_)), matches!(gives, Ty::Read(_)));
+        let mut count = 0;
+        let mut kept: Vec<Cell> = Vec::new();
+        let mut gone: Vec<Cell> = Vec::new();
+        let mut copies: Vec<Value> = Vec::new();
+        let mut at = 0;
+        while at < items.len() {
+            let Some(value) = items.get(at) else { break };
+            let held = (lend || looks || name == "removeAll").then(|| items.cells().get(at).cloned()).flatten();
+            let given = match (&held, lend) {
+                (Some(place), true) => Value::Borrow(place.clone()),
+                _ if lend => Value::Borrow(cell(value.clone())),
+                _ => fresh(&value),
+            };
+            let yes = matches!(strip(self.call_lent(func, vec![given], span)?), Value::Bool(true));
+            match name {
+                "any" if yes => return Ok(Value::Bool(true)),
+                "all" if !yes => return Ok(Value::Bool(false)),
+                "findIndex" if yes => return Ok(Value::Int(IntTy::Nint, at as i128)),
+                "find" if yes => {
+                    return Ok(match (borrows, looks, held) {
+                        (true, _, _) | (false, false, _) => fresh(&value),
+                        (false, true, Some(place)) => Value::Borrow(place),
+                        (false, true, None) => Value::Borrow(cell(value)),
+                    });
+                }
+                "count" if yes => count += 1,
+                "filter" if yes => copies.push(self.cloned(&value, span)?),
+                "removeAll" => match yes {
+                    true => gone.push(held.expect("a list keeps cells")),
+                    false => kept.push(held.expect("a list keeps cells")),
+                },
+                _ => {}
+            }
+            at += 1;
+        }
+        Ok(match name {
+            "any" => Value::Bool(false),
+            "all" => Value::Bool(true),
+            "count" => Value::Int(IntTy::Nint, count),
+            "filter" => Value::List(Items::of_values(copies)),
+            "removeAll" => {
+                let Value::List(list) = &recv else { unreachable!("the checker gives `removeAll` a list") };
+                *list.cells_mut() = kept;
+                for item in gone {
+                    let_go_cell(item);
+                }
+                Value::Void
+            }
+            _ => Value::Null,
+        })
+    }
+
     /// What the function of `sortBy` or of a search by a function (2438-2440) says of an item
     /// and a second item or the key: each is lent where the function takes it as `read`.
-    fn by_order(&mut self, by: &By<'a>, item: &Value, other: &Value, span: Span) -> Res<std::cmp::Ordering> {
+    fn by_order(&mut self, by: &By, item: &Value, other: &Value, span: Span) -> Res<std::cmp::Ordering> {
         let given = |value: &Value, lend: bool| if lend { Value::Borrow(cell(value.clone())) } else { value.clone() };
         let args = vec![given(item, by.lend[0]), given(other, by.lend[1])];
-        match strip(self.call(by.func, None, args, span)?) {
+        match strip(self.call_lent(&by.func, args, span)?) {
             Value::Int(_, result) => Ok(result.cmp(&0)),
             _ => unreachable!("the checker has the function give an `int`"),
         }
@@ -9629,7 +9713,7 @@ impl<'a, 'e> Interp<'a, 'e> {
     /// `sortBy(f)` and `binarySearchBy`, `lowerBoundBy` and `upperBoundBy` of `(key, f)` on a
     /// list, an array or a slice: the same steps as `sort` and the searches, each comparison the
     /// function's.
-    fn by_method(&mut self, recv: Value, name: &str, values: Vec<Value>, by: &By<'a>, span: Span) -> Res<Value> {
+    fn by_method(&mut self, recv: Value, name: &str, values: Vec<Value>, by: &By, span: Span) -> Res<Value> {
         if name == "sortBy" {
             match &recv {
                 Value::List(items) => {
@@ -9692,7 +9776,7 @@ impl<'a, 'e> Interp<'a, 'e> {
     }
 
     /// The same, in the order of a named function (`sortBy`) where one is given.
-    fn sorted_by(&mut self, cells: Vec<Cell>, by: Option<&By<'a>>, span: Span) -> Res<Vec<Cell>> {
+    fn sorted_by(&mut self, cells: Vec<Cell>, by: Option<&By>, span: Span) -> Res<Vec<Cell>> {
         const RUN: usize = 32;
         let count = cells.len();
         let mut from = cells;

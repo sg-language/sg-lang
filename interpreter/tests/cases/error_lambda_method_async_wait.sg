@@ -1,0 +1,16 @@
+// A lambda given to a method of the items runs where the method is called (choice 3023): in an
+// async function it does not `wait`.
+async void slow() {
+    await Task.delay(1)
+}
+
+async void run(List<int> xs) {
+    print(xs.any(x => {
+        slow().wait()
+        return true
+    }))
+}
+
+void main() {
+    run(List<int> { 1, 2 }).wait()
+}

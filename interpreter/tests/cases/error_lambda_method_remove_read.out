@@ -1,0 +1,5 @@
+error: `removeAll` changes the list, but it is reached through a `read` borrow
+  --> error_lambda_method_remove_read.sg:3:5
+ 3 |     xs.removeAll(x => x > 1)
+   |     ^^
+  hint: take the value as `ref` instead of `read`

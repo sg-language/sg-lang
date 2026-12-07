@@ -130,6 +130,39 @@ EXAMPLES
      walk gives visit on to itself as it is, so the compiled walk is one copy,
      made for this lambda.
 
+   The methods of a list
+         struct Person {
+             string name
+             int age
+         }
+
+         void main() {
+             var people = List<Person> {
+                 Person { name = "Grace", age = 45 },
+                 Person { name = "Ada", age = 36 },
+                 Person { name = "Linus", age = 21 },
+             }
+             var adult = 30
+             print(people.count(p => p.age >= adult))
+             var first = people.find(p => p.name.startsWith("A"))
+             if first is not null {
+                 print($"{first.name} {first.age}")
+             }
+             people.sortBy((a, b) => a.age.compare(b.age))
+             print(people[0].name)
+             people.removeAll(p => p.age < adult)
+             print(people.length())
+         }
+
+         2
+         Ada 36
+         Linus
+         2
+
+     A list, an array and a window take a lambda in any, all, count, find,
+     findIndex, filter, removeAll and sortBy (Collections). find gives a look
+     at the person where it is, which borrows from the list.
+
 WHAT THE COMPILER REFUSES
    A lambda kept
          void main() {
@@ -168,6 +201,6 @@ WHAT THE COMPILER REFUSES
 
 SEE ALSO
      sg help func, sg help read, sg help ref, sg help return, sg help
-     type-parameter, sg help yield, sg help lock
+     type-parameter, sg help yield, sg help lock, sg help list
 
      https://sg-lang.org/reference/lambda.html

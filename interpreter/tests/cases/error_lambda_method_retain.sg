@@ -1,0 +1,5 @@
+// Rust's `retain` keeps what the function says yes to; `removeAll` takes it out (choice 3023).
+void main() {
+    var xs = List<int> { 1, 2 }
+    xs.retain(x => x > 1)
+}

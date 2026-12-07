@@ -1258,11 +1258,25 @@ fn search_name(name: &str) -> Option<&'static str> {
     }
 }
 
+/// The methods given a function of an item (choice 3023), by the names other languages give
+/// them.
+fn item_func_name(name: &str) -> Option<&'static str> {
+    match name {
+        "some" | "Any" | "exists" | "anyMatch" => Some("any"),
+        "every" | "All" | "forall" | "allMatch" => Some("all"),
+        "where" | "Where" | "filtered" | "FindAll" | "findAll" => Some("filter"),
+        "firstWhere" | "First" | "FirstOrDefault" | "Find" | "findFirst" | "first" => Some("find"),
+        "FindIndex" | "indexWhere" | "position" | "indexOfFirst" | "findFirstIndex" => Some("findIndex"),
+        "removeIf" | "removeWhere" | "RemoveAll" | "DeleteFunc" | "deleteFunc" => Some("removeAll"),
+        _ => None,
+    }
+}
+
 /// The methods of an array and a slice: those of a list that only look, the ones that change
 /// the order of the items, and the one that copies over them.
 const ITEM_METHODS: &[&str] = &[
     "length", "get", "indexOf", "contains", "binarySearch", "lowerBound", "upperBound", "sort", "binarySearchBy", "lowerBoundBy", "upperBoundBy", "sortBy",
-    "reverse", "copyFrom",
+    "reverse", "copyFrom", "any", "all", "count", "find", "findIndex", "filter",
 ];
 
 /// An order by a key, as other languages write it: here a function compares two items.
@@ -12990,10 +13004,13 @@ impl<'a> Checker<'a> {
                     lent.extend(self.loans_of(arg, matches!(arg.ty, Ty::Ref(_))));
                 }
             }
-            ExprKind::Method { recv, args, callee, .. } => {
+            ExprKind::Method { recv, name, args, callee, .. } => {
                 let how = match callee {
                     Callee::Method { this: This::Read, .. } => Some(false),
                     Callee::Method { this: This::Ref, .. } => Some(true),
+                    // A method of the items (choice 3023) reads them while the lambda runs, or
+                    // changes them.
+                    Callee::Plain => Some(matches!(name.as_str(), "removeAll" | "sortBy")),
                     _ => None,
                 };
                 if let Some(mutable) = how {
@@ -14628,6 +14645,10 @@ impl<'a> Checker<'a> {
         let found = self.expr(arg, None)?;
         if let Ty::Func(params, ret) = found.strip_borrow() {
             if params.len() == 2 && params[0] == param && **ret == Ty::Int(IntTy::Int) && (keyed || params[1] == param) {
+                // A `read Func` given on as it is, which may hold a lambda (choice 3023).
+                if !keyed && found.is_borrow() {
+                    return Ok(param);
+                }
                 let func = found.strip_borrow().clone();
                 let key = params[1].clone();
                 // The key is given at each step of the search, so it is lent or copied, never
@@ -14652,6 +14673,27 @@ impl<'a> Checker<'a> {
         };
         let first = if keyed { "item" } else { "a" };
         Err(diag.hint(format!("a function of the program, written `int name({param} {first}, {given})`, for the items of a `{shown}`")))
+    }
+
+    /// The function a method of the items is given (choice 3023), lent for the call: a lambda,
+    /// a function of the program named there, or a `read Func` given on as it is. It takes each
+    /// item as `key_param` does.
+    fn item_func(&mut self, arg: &mut Expr, params: Vec<Ty>, ret: Ty, name: &str, shown: &Ty) -> Res<()> {
+        let func = Ty::Func(params.clone(), Box::new(ret.clone()));
+        let lent = Ty::Read(Box::new(func.clone()));
+        let found = self.expr(arg, Some(&lent))?;
+        if matches!(arg.kind, ExprKind::Lambda(_)) {
+            return Ok(());
+        }
+        if *found.strip_borrow() == func {
+            return self.coerce(arg, found, &lent);
+        }
+        let (what, lambda, written) = match params.len() {
+            1 => (format!("asks a `{lent}` about each item"), "x => ...", format!("{ret} name({} item)", params[0])),
+            _ => (format!("puts the items in order with a `{lent}`"), "(a, b) => a.compare(b)", format!("{ret} name({} a, {} b)", params[0], params[1])),
+        };
+        Err(Diag::error(arg.span, format!("`{name}` {what}, and this is a `{found}`"))
+            .hint(format!("a lambda, `{lambda}`, or a function of the program, written `{written}`, for the items of a `{shown}`")))
     }
 
     /// How a table takes a key it only looks up: as `key_param`, and a list as a slice of what it
@@ -23287,10 +23329,10 @@ impl<'a> Checker<'a> {
                     return Err(diag.hint(hint));
                 }
                 return Err(match name {
-                    "add" | "addAll" | "removeLast" | "clear" => diag.note(format!("`{target}` has a fixed number of items; a `List<{item}>` grows and shrinks")),
+                    "add" | "addAll" | "removeLast" | "clear" | "removeAll" => diag.note(format!("`{target}` has a fixed number of items; a `List<{item}>` grows and shrinks")),
                     "copyFromSlice" | "copy_from_slice" => diag.hint("`copyFrom`"),
                     "reversed" => diag.hint(reversed_hint(&self.src[recv.span.start..recv.span.end])),
-                    _ => match search_name(name).or_else(|| nearest(name, ITEM_METHODS.iter().copied())) {
+                    _ => match search_name(name).or_else(|| item_func_name(name).filter(|&found| found != "removeAll")).or_else(|| nearest(name, ITEM_METHODS.iter().copied())) {
                         Some(close) => diag.meant(close),
                         None => diag.note(format!("methods for now: {}", ITEM_METHODS.join(", "))),
                     },
@@ -23951,7 +23993,7 @@ impl<'a> Checker<'a> {
             Ty::Slice(_) => "slice",
             _ => "set",
         };
-        let changing = matches!(name, "add" | "addAll" | "clear" | "removeLast" | "reverse" | "remove" | "getOrAdd" | "sort" | "sortBy" | "copyFrom");
+        let changing = matches!(name, "add" | "addAll" | "clear" | "removeLast" | "reverse" | "remove" | "getOrAdd" | "sort" | "sortBy" | "copyFrom" | "removeAll");
         if changing && writable {
             self.not_locked(recv, Access::Write)?;
         }
@@ -24115,8 +24157,56 @@ impl<'a> Checker<'a> {
                 compares(item, "IComparable")?;
                 Ok(Ty::Void)
             }
+            // The methods given a function of an item (choice 3023): a lambda, a function of the
+            // program named there, or a `read Func` given on as it is.
+            (Ty::List(_), "count") if args.is_empty() => {
+                let list = &self.src[recv.span.start..recv.span.end];
+                Err(Diag::error(name_span, format!("`count` counts the items a function says yes to: `{list}.count(x => ...)`")).hint(format!("the number of items is `{list}.length()`")))
+            }
+            (Ty::List(item), "any" | "all" | "count" | "find" | "findIndex" | "filter" | "removeAll") => {
+                arity(1)?;
+                if name == "removeAll" {
+                    changes()?;
+                }
+                // The items it keeps are copies, in a list of its own.
+                if name == "filter" {
+                    if self.holds(item) {
+                        return Err(Diag::error(name_span, format!("`filter` on a `{shown}` is not in the language yet: the items carry borrows"))
+                            .hint("go over the items with `for` and add the ones to keep to a list"));
+                    }
+                    if !can_clone(item, &self.names.clonable, self.copyable) {
+                        let diag = Diag::error(name_span, format!("`filter` keeps a copy of each item it keeps, and `{item}` cannot be copied"));
+                        return Err(match &**item {
+                            Ty::Struct(inner) | Ty::Enum(inner) => diag.hint(format!("make `{inner}` `IClonable`, or keep the items in place with `removeAll`")),
+                            _ => diag.hint("keep the items in place with `removeAll`, or find them with `findIndex`"),
+                        });
+                    }
+                }
+                let param = self.key_param(item);
+                self.item_func(&mut args[0], vec![param], Ty::Bool, name, shown)?;
+                Ok(match name {
+                    "any" | "all" => Ty::Bool,
+                    "count" => Ty::Int(IntTy::Nint),
+                    "findIndex" => nullable(&Ty::Int(IntTy::Nint)),
+                    // The item itself, a copy of it, or a look at it where it is.
+                    "find" => match &**item {
+                        Ty::Read(inner) => Ty::Read(Box::new(nullable(inner))),
+                        _ if item.is_copyable(self.copyable) => nullable(item),
+                        _ => Ty::Read(Box::new(nullable(item))),
+                    },
+                    "filter" => Ty::List(item.clone()),
+                    _ => Ty::Void,
+                })
+            }
             // The order is a named function's, which compares two items (2438): any item, and
-            // as many orders for one type as there are functions.
+            // as many orders for one type as there are functions; or a lambda's (choice 3023).
+            (Ty::List(item), "sortBy") if matches!(args.first().map(|arg| &arg.kind), Some(ExprKind::Lambda(_))) => {
+                arity(1)?;
+                changes()?;
+                let param = self.key_param(item);
+                self.item_func(&mut args[0], vec![param.clone(), param], Ty::Int(IntTy::Int), name, shown)?;
+                Ok(Ty::Void)
+            }
             (Ty::List(item), "sortBy") => {
                 arity(1)?;
                 changes()?;
@@ -24201,7 +24291,10 @@ impl<'a> Checker<'a> {
             }
             _ => {
                 let known: &[&str] = match target {
-                    Ty::List(_) => &["add", "addAll", "get", "length", "indexOf", "contains", "binarySearch", "lowerBound", "upperBound", "sort", "sortBy", "binarySearchBy", "lowerBoundBy", "upperBoundBy", "removeLast", "reverse", "clear", "copyFrom"],
+                    Ty::List(_) => &[
+                        "add", "addAll", "get", "length", "indexOf", "contains", "binarySearch", "lowerBound", "upperBound", "sort", "sortBy", "binarySearchBy", "lowerBoundBy", "upperBoundBy", "removeLast", "reverse", "clear", "copyFrom", "any", "all",
+                        "count", "find", "findIndex", "filter", "removeAll",
+                    ],
                     Ty::Map(..) => &["add", "get", "getOrAdd", "contains", "remove", "length", "clear"],
                     _ => &["add", "contains", "remove", "length", "clear"],
                 };
@@ -24213,8 +24306,8 @@ impl<'a> Checker<'a> {
                     (_, "count" | "size" | "len" | "Count") => Some("length"),
                     (Ty::List(_), "pop") => Some("removeLast"),
                     (_, "containsKey" | "has" | "includes") => Some("contains"),
-                    (Ty::List(_), "find") => Some("indexOf"),
                     (Ty::List(_), _) if search_name(name).is_some() => search_name(name),
+                    (Ty::List(_), _) if item_func_name(name).is_some() => item_func_name(name),
                     (Ty::List(_), "at") => Some("get"),
                     _ => None,
                 };
@@ -24228,6 +24321,10 @@ impl<'a> Checker<'a> {
                 }
                 if let (Ty::List(_), "reversed") = (target, name) {
                     return Err(diag.hint(reversed_hint(&self.src[recv.span.start..recv.span.end])));
+                }
+                // Rust's `retain` keeps what the function says yes to; `removeAll` takes it out.
+                if let (Ty::List(_), "retain" | "retainWhere" | "keepIf" | "keepWhere") = (target, name) {
+                    return Err(diag.hint(format!("`removeAll` takes out the items a function says yes to: `{}.removeAll(x => !(...))`", &self.src[recv.span.start..recv.span.end])));
                 }
                 if let (Ty::List(_), Some(hint)) = (target, by_key_hint(name)) {
                     return Err(diag.hint(hint));

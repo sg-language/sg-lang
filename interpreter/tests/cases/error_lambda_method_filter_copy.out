@@ -1,0 +1,5 @@
+error: `filter` keeps a copy of each item it keeps, and `Job` cannot be copied
+  --> error_lambda_method_filter_copy.sg:9:22
+ 9 |     var named = jobs.filter(job => job.name == "a")
+   |                      ^^^^^^
+  hint: make `Job` `IClonable`, or keep the items in place with `removeAll`

@@ -1,0 +1,5 @@
+error: `any` asks a `read Func<int, bool>` about each item, and this is a `Func<int, int>`
+  --> error_lambda_method_func.sg:8:18
+ 8 |     print(xs.any(twice))
+   |                  ^^^^^
+  hint: a lambda, `x => ...`, or a function of the program, written `bool name(int item)`, for the items of a `List<int>`

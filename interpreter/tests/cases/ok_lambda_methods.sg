@@ -1,0 +1,165 @@
+// The methods of the items given a function of an item (choice 3023): `any`, `all`, `count`,
+// `find`, `findIndex`, `filter` and `removeAll` (choice 3032: it gives nothing), and `sortBy`
+// given a lambda. Each takes a lambda, a function of the program, or a `read Func` given on, on
+// a list, an array or a window.
+
+struct Job {
+    string name
+    List<int> parts
+
+    // A lambda in a method reaches `this`.
+    void dropShort(ref this, int limit) {
+        this.parts.removeAll(p => p < limit)
+    }
+
+    bool hasPart(read this, int wanted) {
+        return this.parts.any(p => p == wanted && this.name.length() > 0)
+    }
+}
+
+bool isOdd(int x) {
+    return x % 2 == 1
+}
+
+// A `read Func` given on as it is to a method of the items.
+bool anyOver(read List<int> xs, read Func<int, bool> f) {
+    return xs.any(f)
+}
+
+nint countIn(read int[] window, read Func<int, bool> f) {
+    return window.count(f)
+}
+
+void sortWith(ref List<int> xs, read Func<int, int, int> order) {
+    xs.sortBy(order)
+}
+
+bool hasBig<T>(read List<T> xs, read T limit) where T : IComparable {
+    return xs.any(x => x.compare(limit) > 0)
+}
+
+async nint countOver(List<int> xs, int limit) {
+    await Task.delay(1)
+    return xs.count(x => x > limit)
+}
+
+// An iterator function whose loop asks the items it goes over.
+yield int evensBelowTheMost(read List<int> xs) {
+    for x in read xs {
+        if x % 2 == 0 && xs.any(y => y > x) {
+            yield x
+        }
+    }
+}
+
+void main() {
+    var xs = List<int>()
+    for i in 0..10 {
+        xs.add(i * 3 % 7)
+    }
+    print(xs)
+    var limit = 4
+    print(xs.any(x => x > limit))
+    print(xs.all(x => x >= 0))
+    print(xs.all(x => x > 0))
+    print(xs.count(x => x > limit))
+    print(xs.count(isOdd))
+    print(xs.findIndex(x => x == 5) ?? -1)
+    print(xs.findIndex(x => x == 100) ?? -1)
+    print(xs.find(x => x > 5) ?? -1)
+    print(xs.filter(x => x > limit))
+
+    // A lambda that changes what it reaches, run once for each item.
+    var asked = 0
+    xs.removeAll(x => {
+        asked += 1
+        return x < 3
+    })
+    print(xs)
+    print(asked)
+    xs.sortBy((a, b) => b.compare(a))
+    print(xs)
+    print(anyOver(read xs, x => x == 6))
+    print(anyOver(read xs, isOdd))
+
+    // Text: a look at the item found, copies kept, the items taken out dropped.
+    var words = List<string> { "pear", "fig", "apple", "kiwi" }
+    var found = words.find(x => x.startsWith("a"))
+    print(found ?? "none")
+    print(words.filter(x => x.length() <= 4))
+    words.removeAll(x => x.length() == 4)
+    print(words)
+    words.sortBy((a, b) => a.compare(b))
+    print(words)
+    print(words.findIndex(x => x == "fig") ?? -1)
+
+    // Items that own, taken out of the list and dropped.
+    var jobs = List<Job>()
+    for i in 0..4 {
+        var parts = List<int>()
+        for j in 0..i + 2 {
+            parts.add(j * i)
+        }
+        jobs.add(Job { name = $"job{i}".toString(), parts = parts })
+    }
+    jobs[2].dropShort(3)
+    print(jobs[2].parts)
+    print(jobs[3].hasPart(6))
+    jobs.removeAll(j => j.parts.length() < 3)
+    for j in read jobs {
+        print(j.name)
+    }
+    var big = jobs.find(j => j.parts.length() > 4)
+    if big is not null {
+        print(big.name)
+    }
+
+    // A window and an array.
+    var nums = List<int>()
+    for i in 0..12 {
+        nums.add((i * 7) % 11)
+    }
+    print(nums[2..6].any(x => x == 10))
+    print(nums[2..6].count(x => x > 3))
+    nums[0..5].sortBy((a, b) => a.compare(b))
+    print(nums)
+    print(countIn(nums[3..9], x => x % 2 == 0))
+    var arr = int[4] { 4, 3, 2, 1 }
+    print(arr.all(x => x > 0))
+    print(arr.find(x => x < 3) ?? -1)
+    print(arr.filter(x => x > 2))
+    arr.sortBy((a, b) => a.compare(b))
+    print(arr)
+
+    // Generic, given on, a lambda in a lambda, an async function and an iterator function.
+    print(hasBig(read nums, read 9))
+    print(hasBig(read words, read "zz"))
+    sortWith(ref nums, (a, b) => b.compare(a))
+    print(nums)
+    print(nums.filter(x => nums.any(y => y == x + 1)))
+    print(countOver(nums.clone(), 5).wait())
+    for even in evensBelowTheMost(read nums) {
+        print(even)
+    }
+
+    // A list of borrows gives the borrow it holds; a list of `T?` asks about each.
+    var lent = List<read string>()
+    for word in read words {
+        lent.add(word)
+    }
+    print(lent.find(x => x.length() > 3) ?? "none")
+    var maybe = List<int?> { 3, null, 5 }
+    print(maybe.count(x => x is null))
+    print(maybe.findIndex(x => x is not null && x > 4) ?? -1)
+
+    // `return` leaves the lambda alone.
+    var empty = List<int>()
+    print(empty.any(x => true))
+    print(empty.all(x => false))
+    print(xs.any(x => {
+        if x > 5 {
+            return true
+        }
+        return false
+    }))
+}

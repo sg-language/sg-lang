@@ -1,0 +1,9 @@
+// The function a method of the items is given says yes or no about an item (choice 3023).
+int twice(int x) {
+    return x * 2
+}
+
+void main() {
+    var xs = List<int> { 1, 2 }
+    print(xs.any(twice))
+}

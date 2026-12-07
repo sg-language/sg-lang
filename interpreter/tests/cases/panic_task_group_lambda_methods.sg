@@ -1,0 +1,46 @@
+// A lambda given to `removeAll` or `filter` that panics in a task of a `TaskGroup` (choice
+// 3023): the task unwinds, and the list is dropped with every item it held once, the items
+// asked about so far moved but none lost or dropped twice; the copies `filter` made so far are
+// dropped. The leak check of the compiled program holds it.
+
+async void removing(int stop) {
+    var words = List<string> { "one", "two", "three", "four", "five", "six" }
+    await Task.delay(1)
+    var asked = 0
+    words.removeAll(word => {
+        asked += 1
+        if asked == stop {
+            panic($"removeAll stops at {word}")
+        }
+        return word.length() == 3
+    })
+    print(words)
+}
+
+async void filtering(int stop) {
+    var words = List<string> { "one", "two", "three", "four", "five", "six" }
+    await Task.delay(1)
+    var asked = 0
+    var kept = words.filter(word => {
+        asked += 1
+        if asked == stop {
+            panic($"filter stops at {word}")
+        }
+        return word.length() > 3
+    })
+    print(kept)
+}
+
+async void main() {
+    var group = TaskGroup()
+    group.add(removing(5))
+    await group.whenAll()
+    var second = TaskGroup()
+    second.add(filtering(5))
+    await second.whenAll()
+    var third = TaskGroup()
+    third.add(removing(100))
+    third.add(filtering(100))
+    await third.whenAll()
+    print("after the groups")
+}

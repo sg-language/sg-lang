@@ -2,7 +2,7 @@
 name: x => ...
 kind: sign
 summary: A lambda: a function written where a call gives it to a read Func parameter, which reaches the variables around it while the call runs.
-see: Func, read, ref, return, f<T>, yield, lock
+see: Func, read, ref, return, f<T>, yield, lock, List
 learn: ../docs/learn/book/04-functions.md#lambdas
 ---
 
@@ -128,6 +128,44 @@ void main() {
 ```
 
 `walk` gives `visit` on to itself as it is, so the compiled walk is one copy, made for this lambda.
+
+### The methods of a list
+
+```sg
+struct Person {
+    string name
+    int age
+}
+
+void main() {
+    var people = List<Person> {
+        Person { name = "Grace", age = 45 },
+        Person { name = "Ada", age = 36 },
+        Person { name = "Linus", age = 21 },
+    }
+    var adult = 30
+    print(people.count(p => p.age >= adult))
+    var first = people.find(p => p.name.startsWith("A"))
+    if first is not null {
+        print($"{first.name} {first.age}")
+    }
+    people.sortBy((a, b) => a.age.compare(b.age))
+    print(people[0].name)
+    people.removeAll(p => p.age < adult)
+    print(people.length())
+}
+```
+
+```text
+2
+Ada 36
+Linus
+2
+```
+
+A list, an array and a window take a lambda in `any`, `all`, `count`, `find`, `findIndex`, `filter`,
+`removeAll` and `sortBy` ([Collections](../docs/library/collections.md#listt)). `find` gives a look at the
+person where it is, which borrows from the list.
 
 ## What the compiler refuses
 

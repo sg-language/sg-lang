@@ -178,10 +178,12 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 | `dst.copy_from_slice(&src)` | `dst.copyFrom(src)` | built | For `ICopyable` items; lengths that differ are a panic, as in Rust. `dst` is a list, an array, a `ref T[]` or a range (`buf[0..n].copyFrom(...)`) (1597) |
 | `v.copy_within(k..k + n, 0)` | `v[0..n].copyFrom(v[k..k + n])` | built | The two may be windows of one place: copied as `memmove` copies (1609) |
 | `memchr::memmem::find(&bytes, b"\r\n")` | `bytes.indexOf(read "\r\n".asBytes())` | built | Of a list, an array or a slice of bytes, by the search of text |
-| `v.sort()`, `v.reverse()`, `v.contains(&x)`, `v.iter().position(...)` | `xs.sort()`, `xs.reverse()`, `xs.contains(x)`, `xs.indexOf(x)` | built | `sort` is stable; a `compare` that gives no single order leaves the items in some order and does not panic, where Rust's `sort_by` may |
+| `v.sort()`, `v.reverse()`, `v.contains(&x)`, `v.iter().position(\|y\| *y == x)` | `xs.sort()`, `xs.reverse()`, `xs.contains(x)`, `xs.indexOf(x)` | built | `sort` is stable; a `compare` that gives no single order leaves the items in some order and does not panic, where Rust's `sort_by` may |
 | `v.binary_search(&x).ok()` | `xs.binarySearch(x)` | built | `nint?`, the first of equal items, where Rust gives any one of them; the place to insert is `lowerBound` |
 | `v.partition_point(\|y\| *y < x)`, `v.partition_point(\|y\| *y <= x)` | `xs.lowerBound(x)`, `xs.upperBound(x)` | built | By the order of the items; with a function, see the next row; `partition_point` on any test is not there |
-| `v.sort_by(\|a, b\| a.age.cmp(&b.age))`, `v.binary_search_by(\|p\| p.age.cmp(&30)).ok()` | `xs.sortBy(byAge)`, `xs.binarySearchBy(30, ageVs)`, `lowerBoundBy`, `upperBoundBy` | built | A named function, no closure: `int byAge(read Person a, read Person b)` gives below zero, zero or above zero, as `compare`; the search's function takes the item and the key, `int ageVs(read Person p, int age)`, the key first at the call. Stable. No `sort_by_key`: `return a.key.compare(b.key)` |
+| `v.sort_by(\|a, b\| a.age.cmp(&b.age))`, `v.binary_search_by(\|p\| p.age.cmp(&30)).ok()` | `xs.sortBy((a, b) => a.age.compare(b.age))`, `xs.sortBy(byAge)`, `xs.binarySearchBy(30, ageVs)`, `lowerBoundBy`, `upperBoundBy` | built | `sortBy` takes a lambda or a named function, `int byAge(read Person a, read Person b)`, which gives below zero, zero or above zero, as `compare` (3023); the search's function is a named one that takes the item and the key, `int ageVs(read Person p, int age)`, the key first at the call. Stable. No `sort_by_key`: `return a.key.compare(b.key)` |
+| `v.iter().any(\|x\| ...)`, `v.iter().all(...)`, `v.iter().filter(...).count()`, `v.iter().find(...)`, `v.iter().position(...)` | `xs.any(x => ...)`, `xs.all(...)`, `xs.count(...)`, `xs.find(...)`, `xs.findIndex(...)` | built | On a list, an array and a window. The lambda takes an item as `sortBy`'s does; `find` gives a copy of a number and a `read T?` of any other item, as `get` does; `count` and `findIndex` give `nint`. Compiled, each is the loop written by hand (3023) |
+| `v.iter().filter(\|x\| ...).cloned().collect::<Vec<_>>()`, `v.retain(\|x\| ...)` | `xs.filter(x => ...)`, `xs.removeAll(x => ...)` | built | `filter` gives a new `List` of the items kept, each cloned; `removeAll` takes out the items the lambda says yes to, the opposite of `retain`, where they are, and gives nothing (3023, 3032) |
 | `[i32; 3]`, `[0u8; 16]`, `[255u8; 16]` | `int[3]`, `byte[16]`, `byte[16](255)` | built | |
 | `[[i32; 3]; 2]`, `[[1, 2, 3], [4, 5, 6]]`, `[[0.0f64; 4]; 4]` | `int[2][3]`, `int[2][3] { {1, 2, 3}, {4, 5, 6} }`, `double[4][4]` | built | The counts are written outermost first, as in C and Zig, where Rust nests them the other way; one block, each index checked (choices 2390-2397) |
 | `&[[f64; 4]]`, `&mut [[f64; 4]]` | `read double[][4]`, `ref double[][4]` | built | Rows of one length, `m[..]` gives every row; `&[&[T]]` of rows of any length is a `List<List<T>>` lent |
@@ -200,7 +202,7 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 | `for x in v` / `&v` / `&mut v` | `for x in xs` / `read xs` / `ref xs` | built | |
 | `for x in f()? { }` | `for x in try f() { }` | built | |
 | `for (k, v) in &m` | `for e in read map` with `e.key`, `e.value` | built | |
-| `v.iter().map(...).filter(...)` | a `for` loop | not in SG | There are no chains of adapters: a lambda goes to one call, and a loop does the rest |
+| `v.iter().map(...).filter(...)` | a `for` loop | not in SG | There are no chains of adapters: a lambda goes to one call, and a loop does the rest; `filter` gives a list, not an iterator |
 
 ## Structs, unions, enums and methods
 

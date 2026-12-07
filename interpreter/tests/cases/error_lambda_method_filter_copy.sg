@@ -1,0 +1,10 @@
+// `filter` keeps copies of the items it keeps (choice 3023): an item that cannot be copied is
+// kept in its list with `removeAll`.
+struct Job {
+    string name
+}
+
+void main() {
+    var jobs = List<Job>()
+    var named = jobs.filter(job => job.name == "a")
+}

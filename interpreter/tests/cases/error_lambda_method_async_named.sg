@@ -1,0 +1,18 @@
+// A method of the items calls the function it is given (choice 3023): in an async function,
+// one that holds the thread is refused, as a call of it is.
+async void slow() {
+    await Task.delay(1)
+}
+
+bool waits(int x) {
+    slow().wait()
+    return x > 1
+}
+
+async void run(List<int> xs) {
+    print(xs.any(waits))
+}
+
+void main() {
+    run(List<int> { 1, 2 }).wait()
+}
