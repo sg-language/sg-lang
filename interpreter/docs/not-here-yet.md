@@ -7,8 +7,7 @@
   code around the lambda from inside it (3030, not taken); a lambda that awaits given to a method of the library,
   through an interface or a `Func`, or to a function that is not async (3045); a lambda that gives a borrow of a variable around it, `p => read first.name` (3038: only a
   part of what the lambda is lent); a `try` in a lambda whose result type is found from its body, or a type found
-  from a `null` or a `$"..."` it returns (3036: the types are written after the call's name); a replacement of
-  `Regex` made by a lambda, and the lazy argument of `Log` (3025). A function that gives a new lambda to itself at every level deep is an error (3020): a lambda
+  from a `null` or a `$"..."` it returns (3036: the types are written after the call's name). A function that gives a new lambda to itself at every level deep is an error (3020): a lambda
   given on as it is runs the same copy.
 - **Of the example of a declaration (2802-2811)**: an example inside a `//` comment, lines of one hidden from the
   reader, one that must fail to compile or is not run (2809, not taken); what an example prints compared with
@@ -77,8 +76,9 @@
   (`Z_RLE`, `Z_HUFFMAN_ONLY`) and its smaller windows and memory levels; the `async` versions of a
   `Compressor` and a `Decompressor`; a gzip or a zip written into memory, for the reason above.
 - **Of regular expressions (1457-1481)**: matching bytes (`read byte[]`, 1470); the scripts of Unicode in
-  `\p` (`\p{Greek}`) and its long names (`\p{Letter}`); POSIX's leftmost-longest match (1473); the groups of every match at once (Go's `FindAllStringSubmatch`), a
-  replacement made by a function, and going over the matches without a list. The tests of Rust's `regex`,
+  `\p` (`\p{Greek}`) and its long names (`\p{Letter}`); POSIX's leftmost-longest match (1473); the groups of every match at once (Go's `FindAllStringSubmatch`) and
+  going over the matches without a list, to come when a program needs them; a replacement made by a function,
+  which with them is a short loop, after them only if that loop is not enough (3063). The tests of Rust's `regex`,
   which 1468 named, are not taken: RE2's are, and the comparison with Go's `regexp` was run while the slice
   was written, not kept as a test. `(?i)` with `\p` goes over every code point up to U+1E943 once in a
   program (the table of each category's foldings), which takes 3 ms compiled and a quarter of a second in
@@ -403,8 +403,9 @@
   logs of the system (syslog, the journal of systemd, the event log of Windows) (3011), a level for each
   module (`RUST_LOG=my_crate=debug`), the file and line of the call, and a way to force colours on (1412,
   1455). A writer of the log behind an interface is not coming: a static cannot hold one that owns a file
-  (3008); `Log.toFile` writes a file, and rotation is the file opened again (3009). A general lazy argument,
-  of which `Log`'s is one case, would be a closure (1447); a lambda may do it (3025).
+  (3008); `Log.toFile` writes a file, and rotation is the file opened again (3009). `Log` takes no lambda: it
+  builds nothing at a level that is off (1447), and a lazy argument of the program's own is a `read Func<string>`
+  given a lambda (3064).
 - Copying (`clone`), `==`, `compare`, `hash` and the writing of a value go by recursion in compiled code, one frame
   or two for each level of a value that holds itself; the stack of 1 GB holds some thirty million levels (1821).
   Dropping such a value goes on from a list on the heap past 256 calls (2692), as the interpreter lets go of one

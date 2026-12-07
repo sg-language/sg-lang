@@ -823,7 +823,7 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 | `(?x)` | `(?x)` | built | Spaces and `#` comments outside a class passed over; in a class they stay, as in Perl and PCRE, where Rust passes over them there too (1822) |
 | `\p{Greek}`, `\p{Letter}` | none yet | | `\p` names the general categories by their short names |
 | `regex::bytes::Regex`, `re.is_match(&bytes)`, `re.find_iter(&bytes)` | `re.isMatchBytes(read bytes)`, `re.findAllBytes(read bytes)`, `findBytes`, `capturesBytes` | built | The same `Regex` searches text and bytes; a byte that is not UTF-8 matches nothing, and no empty match lies inside a character (Rust's `regex::bytes` gives one there) |
-| `replace_all(text, \|caps\| ...)` | none | | Not yet: a replacement made by a lambda is planned |
+| `replace_all(text, \|caps\| ...)` | none | | Not built (3063): from the whole match, a loop over `re.findAll(text)` writing the text between the matches; the groups of every match are not here yet |
 | `fancy-regex` (back references, look-around) | none | not planned | A match grows with the text and no more |
 
 ## Compression

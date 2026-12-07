@@ -89,6 +89,37 @@ looked 0 times
 looked 1 times
 ```
 
+A function of the program's own is lazy the same way when it takes the text as a lambda, a `read Func<string>`,
+and calls it only in the line it writes:
+
+```sg
+int look(ref int count) {
+    count += 1
+    return count
+}
+
+// A line about one connection, its number first; `text` runs only when the line is written.
+void connectionDebug(int id, read Func<string> text) {
+    Log.debug($"connection {id}: {text()}")
+}
+
+void main() {
+    var count = 0
+    connectionDebug(7, () => $"found {look(ref count)}".toString())
+    print($"looked {count} times")
+    Log.setLevel(LogLevel.Debug)
+    connectionDebug(7, () => $"found {look(ref count)}".toString())
+    print($"looked {count} times")
+}
+```
+
+It prints:
+
+```text
+looked 0 times
+looked 1 times
+```
+
 Work done only for the log goes inside `Log.isOn`:
 
 ```sg nocheck
