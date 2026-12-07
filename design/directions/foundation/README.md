@@ -72,7 +72,7 @@ The order follows what each part needs (3070). A page is linked here once it is 
 | | Page | What it sets out |
 |---|---|---|
 | 1 | This page | Where SG stands, the aim, where it takes from, how the work is done, the order |
-| 2 | `fields.md` | The language: code the compiler makes from the fields of a struct, which JSON, settings and the rows of a database read into and write from |
+| 2 | [`fields.md`](fields.md) | The language: code the compiler makes from the fields of a struct, which JSON, settings and the rows of a database read into and write from |
 | 3 | `async-function-values.md` | The language: an async function of the program kept as a value, which routing keeps for each endpoint |
 | 4 | `json.md` | Reading into a struct and writing one, a reader and a writer over a stream, limits for input from outside, speed |
 | 5 | `http-server.md` | The layer of Kestrel: listeners and transports, the limits, middleware of a connection, several processes, stopping gracefully, the memory of an idle connection, the slowest answers |
