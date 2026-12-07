@@ -193,12 +193,12 @@ which needs no token.
     body the link has whole) is answered 304 to an `if-none-match` that names it, with no body, and a `PUT` with an
     `if-match` that does not is answered 412; what a cache in the browser or a client that writes needs.
 
-18. **Answers compressed,** gzip and deflate here, brotli and zstd with part 16, by the filter of an answer
-    ([part 6, proposal 18](http-framework.md#the-pipeline)), as it is written, never gathered whole: for types of
-    text (HTML, CSS, JavaScript, JSON, XML, SVG, plain text), from 1 KB, at a level that costs little, with
-    `vary: accept-encoding`. Over HTTPS only for the routes that say so: an answer that holds a secret beside text
-    a client sent lets an attacker who sends text read the secret from the sizes (BREACH), so ASP.NET Core leaves it
-    off for HTTPS by default too; files compressed beforehand (proposal 8) are always sent.
+18. **Answers compressed,** gzip and deflate here, brotli and zstd with [part 16](compression.md), by the filter of
+    an answer ([part 6, proposal 18](http-framework.md#the-pipeline)), as it is written, never gathered whole: for
+    types of text (HTML, CSS, JavaScript, JSON, XML, SVG, plain text), from 1 KB, at a level that costs little,
+    with `vary: accept-encoding`. Over HTTPS only for the routes that say so: an answer that holds a secret beside
+    text a client sent lets an attacker who sends text read the secret from the sizes (BREACH), so ASP.NET Core
+    leaves it off for HTTPS by default too; files compressed beforehand (proposal 8) are always sent.
 
 ## Health
 
