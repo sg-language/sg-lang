@@ -206,7 +206,7 @@ compiler, not text in a tag or the arguments of an attribute.
   client can show them in its own language, from the code.
 - **The standard messages are English** (3080), as every message of SG, one for each code, with what it needs:
   "is missing", "must be a whole number".
-- **Translation is a part of its own** (3081, [`localization.md`](README.md#the-parts-in-order)): the text of a
+- **Translation is a part of its own** (3081, [`localization.md`](localization.md)): the text of a
   message is its key in a catalog, so without a catalog a message is its text, and with one its translation, as
   ASP.NET Core translates its messages. Go's library translates nothing and gives errors as values, which a
   program or a package of translations turns into text.
@@ -309,7 +309,7 @@ Not taken, each with its reason:
   read into a number on the way.
 - **The log** ([`observability.md`](README.md#the-parts-in-order)): the fields of a struct written as the fields
   of a line; a field with `skip` is not written there either (proposal 10).
-- **Messages in the language of the reader** ([`localization.md`](README.md#the-parts-in-order)): the standard
+- **Messages in the language of the reader** ([`localization.md`](localization.md)): the standard
   messages of reading, translated from a catalog.
 - **The command line** could read into a struct too, as clap's derive does; it is not in the order of parts,
   and is proposed when its module is next opened.

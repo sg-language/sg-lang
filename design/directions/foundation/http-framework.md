@@ -422,7 +422,7 @@ server, which `TestServer` does not.
     `instance` is the path, never the query, which may hold a token. `errors` lists each error of reading with
     the place of the value, its code and its message ([choices 3079 to
     3081](../../decisions/2026-12-07.md#attributes-of-a-field-for-json)), in RFC 9457's own example's shape; the
-    message is English, or in the language of the reader once [`localization.md`](README.md#the-parts-in-order) is
+    message is English, or in the language of the reader once [`localization.md`](localization.md) is
     built. No value from the request is written back. A 500 says nothing of the error: it is written in the log
     with the trace, and the client is given the trace. A program's `Problem` has the same members and may add its
     own, a type of the program that names `IEncodable`.
