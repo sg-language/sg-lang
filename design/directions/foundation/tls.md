@@ -18,7 +18,7 @@ check of what the other side sends are SG.*
 
 A server on the internet answers over HTTPS, or is not used: browsers mark plain HTTP, HTTP/2 is spoken by browsers
 only over TLS, and HSTS of [part 8](http-middleware.md#in-front) needs it. A client of HTTP
-([part 14](README.md#the-parts-in-order)) reaches nearly every API over it, PostgreSQL
+([part 14](http-client.md)) reaches nearly every API over it, PostgreSQL
 ([part 13](postgres.md#reaching-the-server)) is reached over it outside one machine, and a service behind a mesh
 proves who it is with a certificate of its own.
 
@@ -143,7 +143,7 @@ roots where it has not.
     certificates. The key that seals tickets turns every day, the one before kept to read; the master of
     [several processes](http-server.md#several-processes) makes it and gives it to its workers, so a client that
     reaches another worker still resumes; several machines share one through the settings. A client keeps its
-    tickets in the pool of its connections ([part 14](README.md#the-parts-in-order)), for each server.
+    tickets in the pool of its connections ([part 14](http-client.md#connections)), for each server.
 
 ## Limits
 
