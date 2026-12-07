@@ -79,7 +79,7 @@ The order follows what each part needs (3070; the translation of messages added,
 | 6 | `http-framework.md` | The layer of ASP.NET Core: the context of a request, the pipeline, the state and the services of a program, its start and its end, a server in memory for tests |
 | 7 | `http-routing.md` | Templates, constraints, groups, what an endpoint asks for, links made from a route |
 | 8 | `http-middleware.md` | Middleware ready to use: errors, CORS, static files, compression, limits on rate, caching, health, authentication |
-| 9 | `localization.md` | Messages in the language of the reader: a catalog for each language, the language chosen from `Accept-Language`, plural rules after CLDR; the text of a message, an attribute's among them, is its key (3081) |
+| 9 | `localization.md` | Messages in the language of the reader: a catalog for each language, the language chosen from `Accept-Language`, plural rules after CLDR; the text of a message is its key (3081) |
 | 10 | `sql.md` | The contracts of a database after ADO.NET: a source with a pool, a connection, a command, a transaction, a reader |
 | 11 | `crypto.md` | Hashes, HMAC, AES-GCM, ChaCha20, Ed25519, ECDSA, RSA, a hash of a password; for TLS, tokens and databases |
 | 12 | `tls.md` | TLS 1.3 and 1.2, X.509, the store of certificates of the system, SNI, ALPN, on the three systems |

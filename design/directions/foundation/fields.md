@@ -3,13 +3,14 @@
 *Part 2 of [the foundation](README.md). Written on 7 December 2026, before any of it is built. Nothing here is
 decided until the part starts and this page is gone over together (choice
 [3069](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)); the proposals are numbered on this page,
-and get the numbers of choices then. The options of a field were decided before the part started: they are
-attributes of the language, for JSON ([proposals 9 and 10](#attributes), choices
-[3074 to 3082](../../decisions/2026-12-07.md#attributes-of-a-field-for-json)).*
+and get the numbers of choices then. The options of a field were decided before the part started: two words,
+`as "name"` and `skip`, for every format ([proposals 9 and 10](#words-on-a-field), choices
+[3083 and 3084](../../decisions/2026-12-07.md#two-words-on-a-field-again)), which took the place of the
+attributes decided before them the same day.*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The two interfaces](#the-two-interfaces) · [The model](#the-model) ·
-[Writing](#writing) · [Reading](#reading) · [Attributes](#attributes) · [Limits](#limits) ·
+[Writing](#writing) · [Reading](#reading) · [Words on a field](#words-on-a-field) · [Limits](#limits) ·
 [Reading without a copy](#reading-without-a-copy) · [Formats](#formats) · [What uses it](#what-uses-it) ·
 [What the language gains](#what-the-language-gains) · [What it costs](#what-it-costs-and-how-it-is-measured) ·
 [The slices](#the-slices)
@@ -70,8 +71,8 @@ There are three ways among them.
 SG takes the third, as it already takes it for `equals`, `hash`, `format` and `clone`. Its differences from
 serde: no macro, the language does it; the model is made of SG's own types, smaller than serde's; a format reads
 by asking for the next value (a reader that pulls), where serde hands a visitor to the format, the hardest part
-of a format of serde to write; and the options on a field are attributes of the language alone, checked by the
-compiler where they are written, never before a function, and not text in a tag.
+of a format of serde to write; and the options on a field are two words of the language, checked by the
+compiler, not text in a tag or the arguments of an attribute.
 
 ## The two interfaces
 
@@ -198,85 +199,59 @@ compiler where they are written, never before a function, and not text in a tag.
    outside past those checks, which is what a field that is not `public` already prevents for a literal in
    another module.
 
-## Attributes
+**The errors of reading** (choices 3079 to 3081, decided with the attributes and kept when they were let go):
+- **An error is a value, not only a text** (3079): its code (a member missing, a `null` in a field that is not a
+  `T?`, a value of another kind or out of the range of its type, a member twice), the path of the value
+  (`$.user.age`) and the message. The JSON of an HTTP answer carries them as problem details (RFC 9457), so a
+  client can show them in its own language, from the code.
+- **The standard messages are English** (3080), as every message of SG, one for each code, with what it needs:
+  "is missing", "must be a whole number".
+- **Translation is a part of its own** (3081, [`localization.md`](README.md#the-parts-in-order)): the text of a
+  message is its key in a catalog, so without a catalog a message is its text, and with one its translation, as
+  ASP.NET Core translates its messages. Go's library translates nothing and gives errors as values, which a
+  program or a package of translations turns into text.
+- Proposed: **the errors of one value are gathered.** An error of the format (its syntax) or of a limit
+  (proposal 11) stops the reading; any other (a member missing, a `null`, a value of another kind or out of the
+  range of its type, a member twice) is kept, the reading goes on, and all are given together, up to a limit, so
+  an answer lists every member that is wrong at once, as ASP.NET Core's validation does.
 
-*Decided on 7 December 2026, before the part started: proposal 9 whole (choices 3074 to 3077), and the parts of
-proposal 10 that name a choice (3078 to 3082); the rest of proposal 10 is proposed.*
+## Words on a field
 
-9. **The options of a field are attributes of the language, for JSON:**
+*Decided on 7 December 2026, before the part started (choice 3083), in the place of the attributes decided before
+them the same day (3074 to 3078 and 3082); a check on a field waits (3084).*
+
+9. **`as "name"` gives the name outside**, for every format, and no case changes it:
 
    ```sg
-   struct SignUp : IDecodable {
-       [Name("user_name")]
-       [NotNull("A name is needed")]
-       string userName
-
-       [Range(min: 13, max: 120)]
-       int age
-
-       [Ignore]
-       string passwordHash = ""
+   struct Token : IEncodable, IDecodable {
+       string accessToken as "access_token"
+       long expiresIn as "expires_in" = 3600
    }
    ```
 
-   - **Before a field, or before a variant of an enum or a union, and nowhere else** (3074). Before a function, a
-     method, a type or a module an attribute is an error. Routing, authorization and filters stay code: the
-     language does not become a framework of attributes, as Go never did, whose tags stand on fields alone.
-   - **The language's own** (3075). A program or a package defines none, for now.
-   - Proposed: **they are checked where they are written,** as the macro of Rust's derive checks its own: an
-     unknown name, an argument that is wrong or missing, an attribute twice before one field, and one before a
-     field of a type that names neither `IEncodable` nor `IDecodable` are compile errors. Nothing is passed over
-     in silence, as a mistyped key of a tag is in Go.
-   - **One argument is written without a name; more, each with its name and a colon** (3076):
-     `[Range(min: 1, max: 123)]`, and an argument the attribute lets go is left out, `[Range(min: 1)]`. An
-     argument is what a const can be. Names of arguments exist in attributes alone; a call has none.
-   - **For JSON** (3077). The code made for a type applies them in its copy for the writer and the reader of
-     `std.json`, which the JSON of an HTTP request and answer is, and in no other copy. The other formats
-     (settings, the rows of a database, the values of a route and a query) see the fields without them and set
-     out their own rule on their own pages. The table of names of the type (proposal 7) holds them as consts.
-   - Proposed: each attribute stands in brackets of its own, on a line of its own before the field, in any
-     order; `sg fmt` writes them so.
+   The name is not empty, not another field's, and has no character a format would have to escape: checked when
+   compiled, so the table holds it ready to write. `as` already gives a name in SG (`read x as n { }`,
+   `jobs.receive() as job =>`).
 
-10. **What each attribute does:**
-    - **`[Name("user_name")]`**: the name of the member in JSON, written and read; no case of the format changes
-      it. It is not empty and not the name of another member of the type, and a character JSON escapes is
-      escaped when compiled, so the table holds the name ready to write. Before a variant, the name the variant
-      is written and read by.
-    - **`[Ignore]`**: the field is neither written nor read in JSON, so it needs a default value, and one
-      without is an error. For a cache, or the hash of a password that must never go into an answer.
-    - **`[NotNull("message")]`** (3078): the message of the error the type already makes, a `null` or a member
-      missing where the field has no default value. The rule is the type's, since a field that is not a `T?` is
-      never null, and before a `T?` the attribute is a compile error.
-    - **`[Range(min: 1, max: 123)]`** (3082): the number of the field lies between `min` and `max`, both of
-      them values it lets through, as .NET's `[Range]`: `[Range(min: 13, max: 120)]` takes 13 and 120. Either
-      may be given alone, which leaves the other side open, `[Range(min: 1)]`; with neither it is an error.
-      Proposed besides: it stands before a number, whole or a fraction or of a distinct type of one, and before
-      anything else is an error; each bound fits the type of the field and `min` is not above `max`, checked
-      when compiled. `message:` gives the message.
-    - **A failed check is a value, not only a text** (3079): its code (the attribute, `NotNull` or `Range`, or
-      one of the model's, a member missing, a value of another kind or out of the range of its type, a member
-      twice), the path of the value (`$.user.age`), the arguments of the attribute (`min` 13, `max` 120) and
-      the message. The JSON of an HTTP answer carries the code, the path and the message as problem details
-      (RFC 9457), so a client can show them in its own language, from the code.
-    - **The standard messages are English** (3080), as every message of SG, one for each code, with its
-      arguments: "must be between 13 and 120". A message left out or empty is the standard one (3078).
-    - **Translation is a part of its own** (3081, [`localization.md`](README.md#the-parts-in-order)): the text
-      of a message is its key in a catalog, so without a catalog a message is its text, and with one its
-      translation. This is how ASP.NET Core translates the message of an attribute; Go's library translates
-      nothing and gives errors as values, which a program or a package of translations turns into text.
-    - Proposed: **the errors of one value are gathered.** An error of the format (its syntax) or of a limit
-      (proposal 11) stops the reading; any other (a member missing, a `null`, a value of another kind or out of
-      its range, a failed check) is kept, the reading goes on, and all are given together, up to a limit, so an
-      answer lists every member that is wrong at once, as ASP.NET Core's validation does.
-    - Proposed: **a check runs where a value is read, and nowhere else.** A value the program builds is not
-      checked: `SignUp { userName = "a", age = 500 }` builds, since a check at every literal would cost what no
-      line shows. A type whose every value must keep a rule writes `create` (proposal 8).
+10. **`skip` in front of a field leaves it out of both:** it is not written, and it is not read, so it needs a
+    default value, and one without is an error. For a cache, or the hash of a password that must never go into
+    an answer or a line of the log: `public skip string passwordHash = ""`. It stands where `readonly` stands.
+
+    **Both words hold for every format** (3083): JSON, settings, the rows of a database, the values of a route
+    and a query, and the log, since each writes and reads through the same `encode` and `decode`, and the table
+    of names (proposal 7) is one for each type. Proposed: a word on a field of a type that names neither
+    `IEncodable` nor `IDecodable` is an error, since nothing would read it.
 
 Not taken, each with its reason:
-- **Words in place of attributes**, `as "name"` after a field and `skip` in front of it, proposed first: they
-  take neither the arguments of a check nor its message (3074).
-- **Attributes a program or a package defines**, as in .NET and Rust: not now (3075).
-- **Attributes before a function, a method, a type or a module**: never (3074).
+- **Attributes in brackets**, `[Name("user_name")]`, `[Ignore]`, `[NotNull("message")]` and `[Range(min: 13,
+  max: 120)]`, decided first (3074 to 3078, 3082) and let go the same day (3083). JSON alone read them, so a check
+  held on one path of a value: the same struct read from settings or a row, or built by the program, was never
+  checked, and a rule of a type that holds on one path is not a rule of the type. They brought names of
+  arguments that no call has, and `[NotNull]` said what the type says already, since a field that is not a `T?`
+  is never null.
+- **A check on a field** (`range(13, 120)`, `[EmailAddress]`), for now (3084): a check is code, a `create` that
+  checks (proposal 8), a distinct type or an enum. When a page of HTTP asks for one, it comes as a word in front
+  of a field, held wherever the field gets a value, as [what is deferred](../../deferred.md) sets out.
 - **Text in a tag**, as in Go: checked by nothing, and read while the program runs.
 - **Moving the fields of an inner struct up one level** (serde's `flatten`, Go's embedded struct): serde holds
   every member in a buffer to do it and is slower for it; a field of the inner type does the same with one
@@ -322,8 +297,7 @@ Not taken, each with its reason:
 ## What uses it
 
 - **JSON** ([`json.md`](README.md#the-parts-in-order)): a struct read from a text or a stream and written into
-  one, the names of its calls, how a union is written, the options of the format, the attributes (proposals 9
-  and 10), reading in place.
+  one, the names of its calls, how a union is written, the options of the format, reading in place.
 - **Settings**: a file, the environment and the command line, one over the other, read into one struct of the
   program; a source keyed by paths (`DATABASE__PORT`) sees a struct as fields at each level. Set out with the
   start of a program in [`http-framework.md`](README.md#the-parts-in-order).
@@ -334,9 +308,9 @@ Not taken, each with its reason:
   headers and a form read into the struct an endpoint asks for, as ASP.NET Core's `[AsParameters]`; a text
   read into a number on the way.
 - **The log** ([`observability.md`](README.md#the-parts-in-order)): the fields of a struct written as the fields
-  of a line. A field `[Ignore]` leaves out of JSON is one the log must not write either; that page says how.
-- **Messages in the language of the reader** ([`localization.md`](README.md#the-parts-in-order)): the messages of
-  the attributes and the standard ones, translated from a catalog.
+  of a line; a field with `skip` is not written there either (proposal 10).
+- **Messages in the language of the reader** ([`localization.md`](README.md#the-parts-in-order)): the standard
+  messages of reading, translated from a catalog.
 - **The command line** could read into a struct too, as clap's derive does; it is not in the order of parts,
   and is proposed when its module is next opened.
 - **Formats others write** (MessagePack, CBOR, TOML, YAML) implement the two interfaces of `std`, and every
@@ -350,8 +324,7 @@ Not taken, each with its reason:
   value. Interfaces of a program do not get them now
   ([an interface of your own](../../rules/types.md#an-interface-of-your-own)); they can come when a program
   needs them.
-- Attributes of the language before a field or a variant, `[Name]`, `[Ignore]`, `[NotNull]` and `[Range]`,
-  with names of arguments inside them alone, and the errors of a value gathered as values (proposals 9, 10).
+- Two words on a field, `as "name"` and `skip` (proposals 9, 10), and the errors of reading as values.
 - A table of names for each type that names one of the two interfaces, and its lookup (proposal 7).
 - Reading into a type that carries a borrow (proposal 12).
 
@@ -377,7 +350,7 @@ Not taken, each with its reason:
    on the site gains `IEncodable`.
 2. **Reading.** `decode`, the table of names and its lookup, the rules of proposal 6, the limits of proposal 11
    and the errors; `IDecodable` on the site.
-3. **The attributes** and the errors of their checks, gathered, and the rule of `create`.
+3. **The words on a field**, `as` and `skip`, and the rule of `create`.
 4. **Reading without a copy,** with the reader of JSON, when [`json.md`](README.md#the-parts-in-order) is built.
 
 Each slice is tested interpreted and compiled, under the sanitizers, with the cases a hostile input makes
