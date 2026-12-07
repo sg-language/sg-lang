@@ -34,6 +34,14 @@ that names the type, the field, the bounds and the value, as an index outside a 
 itself is an error, since the function given it could write any number there. Only a field with the word pays:
 two comparisons where a value is not known when compiled.
 
+*Deferred on 7 December 2026: another name for the tag of a union* ([choice 3088](decisions/2026-12-07.md#four-choices-of-json-before-its-part)).
+A union is written in JSON with a member `"type"` that names its variant, `{"type":"Circle","radius":3}`; a
+service that names it otherwise (`"kind"`, .NET's `"$type"`) is not read into the union directly. serde writes
+the name on the type (`#[serde(tag = "kind")]`), .NET too (`[JsonPolymorphic]`); SG has no attributes. When a
+program needs another name, it comes as a word on the union, as `as "name"` is on a field, so that a variant
+whose field has that name is still an error found when the program is compiled; an option of the format would
+name the tag of every union in a value at once, and could not be checked then.
+
 *Deferred on 12 November 2026: generics of your own.* They cost nothing at run time, but they are the largest source of
 concepts in the design (type parameters, `where`, your own `interface`, associated types, conditional `ICopyable`), and
 eleven slices of the interpreter ran without them. `Result<T, E>`, `T?`, `List<T>`, `HashMap<K, V>` and `HashSet<T>`
