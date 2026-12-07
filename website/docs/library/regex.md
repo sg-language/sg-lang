@@ -247,4 +247,28 @@ takes their product, about 500 MB, as Go's `regexp` does.
 ## What it leaves out
 
 `\p` names the general categories and not the scripts (`\p{Greek}`); there
-is no leftmost-longest match of POSIX, and no replacement made by a function.
+is no leftmost-longest match of POSIX, no groups of every match at once (`captures` gives those of the first
+match), and no replacement made by a function. A replacement made from the whole match is a loop over
+`findAll` that writes the text between the matches:
+
+```sg
+void main() {
+    var word = Regex.of("""\b[a-z]+\b""")
+    var text = "go 2 the store"
+    var out = string.withCapacity(text.length())
+    nint last = 0
+    for found in word.findAll(read text) {
+        out.write(text[last..found.start])
+        out.write(found.of(read text).toUpper())
+        last = found.end
+    }
+    out.write(text[last..])
+    print(out)
+}
+```
+
+It prints:
+
+```text
+GO 2 THE STORE
+```

@@ -1196,7 +1196,11 @@ time they took, and a machine that comes back to a place passes one branch more 
 a cost of 2 to 3% where a channel stops both tasks at every item. The copy of an async function given a lambda no
 longer has the start of a task.
 
-The rest of the lambdas comes next: a replacement of `Regex` made by a lambda and the lazy argument of `Log` (3025).
+A replacement of `Regex` made by a lambda and a lambda given to `Log`, which were to end the lambdas (3025), are
+not built (3063, 3064): a replacement made from the whole match is a short loop over `findAll`, one made from the
+groups of each match needs the groups of every match, which wait for a program that needs them, and `Log` builds
+nothing at a level that is off already. A lazy argument of the program's own is a `read Func<string>` given a
+lambda.
 
 Next come the heavy level of the stand and the whole table of the file server, run at night. XML is not in `std` (1551, in place of 1413)
 and is left to the community, not an official package (2427). After them come the reference of the language on the site
