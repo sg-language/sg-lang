@@ -283,7 +283,7 @@ Not taken, each with its reason:
     (`\n`, `\u00e9`) differs from its bytes in the input; the way proposed is RapidJSON's reading in place: the
     decoder writes the text without its escapes over the input, which it never makes longer, and lends that.
     Only the model's part is here: a decoder that lends text, and a `decode` of a type with a source. The JSON
-    part is set out in [`json.md`](README.md#the-parts-in-order) and decided with it.
+    part is set out in [`json.md`](json.md) and decided with it.
 
 ## Formats
 
@@ -296,7 +296,7 @@ Not taken, each with its reason:
 
 ## What uses it
 
-- **JSON** ([`json.md`](README.md#the-parts-in-order)): a struct read from a text or a stream and written into
+- **JSON** ([`json.md`](json.md)): a struct read from a text or a stream and written into
   one, the names of its calls, how a union is written, the options of the format, reading in place.
 - **Settings**: a file, the environment and the command line, one over the other, read into one struct of the
   program; a source keyed by paths (`DATABASE__PORT`) sees a struct as fields at each level. Set out with the
@@ -338,7 +338,7 @@ Not taken, each with its reason:
   text either.
 - **The size of the program and the time to compile it,** a copy for each type and each format a program uses:
   measured on a program of fifty types written to two formats.
-- **At the end** (`json.md` and `benchmarks.md`): serde_json with its derive, System.Text.Json with its source
+- **At the end** ([`json.md`](json.md) and `benchmarks.md`): serde_json with its derive, System.Text.Json with its source
   generator, Go's `encoding/json` in both versions and Zig's `std.json`, reading the files of json-benchmark
   (canada, citm_catalog, twitter) into types and writing them back, and the small objects of an API, with C
   where it marks the ceiling.
@@ -351,7 +351,7 @@ Not taken, each with its reason:
 2. **Reading.** `decode`, the table of names and its lookup, the rules of proposal 6, the limits of proposal 11
    and the errors; `IDecodable` on the site.
 3. **The words on a field**, `as` and `skip`, and the rule of `create`.
-4. **Reading without a copy,** with the reader of JSON, when [`json.md`](README.md#the-parts-in-order) is built.
+4. **Reading without a copy,** with the reader of JSON, when [`json.md`](json.md) is built.
 
 Each slice is tested interpreted and compiled, under the sanitizers, with the cases a hostile input makes
 (proposal 11); then JSON is built on it, the fourth part.
