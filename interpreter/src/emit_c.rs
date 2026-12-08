@@ -4791,6 +4791,9 @@ impl<'a> Emitter<'a> {
                     false => Ty::Struct(made.clone()),
                 }
             }
+            // `(shared Node)[2]`: the type in the parentheses, with what is written around them
+            // around it (choices 3172, 3173).
+            (None, [inner]) if ty.name == PARENS => self.written(inner)?,
             (None, items) if is_tuple(&ty.name) => {
                 let items = items.iter().map(|item| self.written(item)).collect::<Res<Vec<Ty>>>()?;
                 crate::tuples::named(&items, self.tuple_structs).ok_or_else(unknown)?
@@ -4829,6 +4832,18 @@ impl<'a> Emitter<'a> {
                 Holder::Weak => Ty::Weak(Box::new(inner), ty.checked),
             }
         };
+        // `atomic int`, `raw atomic int`: atomic before the suffixes and the `raw`s around it;
+        // `atomic raw Node`: the pointers after `atomic` are taken in first, as in the checker.
+        // The C type of an atomic value is the type it holds, but an array or a list of them is
+        // a type of C of its own (`sg_A3_AT_int`), named as the checker's type is.
+        let mut raw = ty.raw;
+        if let Some(before) = ty.atomic {
+            while raw > before {
+                found = Ty::Raw(Box::new(found));
+                raw -= 1;
+            }
+            found = Ty::Atomic(Box::new(found));
+        }
         let mut holder = ty.holder;
         for (position, suffix) in ty.suffixes.iter().enumerate() {
             if *suffix == Suffix::Nullable {
@@ -4851,7 +4866,7 @@ impl<'a> Emitter<'a> {
             }
         }
         // `raw byte`: the checker has seen that no `?` follows it.
-        for _ in 0..ty.raw {
+        for _ in 0..raw {
             found = Ty::Raw(Box::new(found));
         }
         if let Some(word) = holder {
@@ -5418,6 +5433,10 @@ impl<'a> Emitter<'a> {
         }
         if ty.holder.is_some() || ty.raw > 0 || ty.suffixes.iter().any(|suffix| matches!(suffix, Suffix::Pointer | Suffix::Nullable)) {
             return false;
+        }
+        // `(atomic raw Node)[4]`: atomic pointers, lying in the array (choice 3173).
+        if ty.name == PARENS {
+            return ty.args.iter().any(|inner| self.holds_atomic(inner));
         }
         match self.full(&ty.name, ty.span) {
             Some(full) => match (self.structs.get(full.as_str()), self.enums.get(full.as_str())) {

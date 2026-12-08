@@ -912,7 +912,7 @@ impl<'a> Parser<'a> {
             }
         }
         // `vector byte[16]`: a word only here, right before the name of a type (2413).
-        let mut vector = self.at_word("vector") && matches!(self.peek_at(1), Tok::Ident(_));
+        let vector = self.at_word("vector") && matches!(self.peek_at(1), Tok::Ident(_));
         let vector_at = self.span().start;
         if vector {
             self.bump();
@@ -923,19 +923,16 @@ impl<'a> Parser<'a> {
             self.bump();
         }
         let mut args = Vec::new();
-        // `(vector byte[16])[4]`: a vector in parentheses, an array of vectors, with the count
-        // of the vector and where the parentheses are (choice 3172).
-        let mut group: Option<(Vec<Suffix>, Span)> = None;
+        // `(shared Node)[2]`, `(vector byte[16])[4]`: a type with a word in front of it, in
+        // parentheses where a name stands, and where they are (choices 3172, 3173).
+        let mut parens = None;
         let name = if *self.peek() == Tok::LParen {
             let open = self.span().start;
             match self.tuple_type(&mut args)? {
                 Some(labels) => format!("({})", labels.join(", ")),
                 None => {
-                    let inner = args.pop().expect("one item");
-                    vector = true;
-                    args = inner.args;
-                    group = Some((inner.suffixes, Span::new(open, self.prev_end())));
-                    inner.name
+                    parens = Some(Span::new(open, self.prev_end()));
+                    PARENS.to_string()
                 }
             }
         } else {
@@ -947,7 +944,7 @@ impl<'a> Parser<'a> {
             }
             self.map.full_name(&name)
         };
-        if group.is_none() && !is_tuple(&name) && self.eat(&Tok::Lt) {
+        if parens.is_none() && !is_tuple(&name) && self.eat(&Tok::Lt) {
             loop {
                 args.push(self.type_expr()?);
                 if !self.eat(&Tok::Comma) {
@@ -1011,15 +1008,11 @@ impl<'a> Parser<'a> {
             self.bump();
         }
         let counts = suffixes.iter().filter(|suffix| matches!(suffix, Suffix::Array(_) | Suffix::Named(..) | Suffix::Slice)).count();
-        match &group {
-            // The parentheses show where a vector ends, before the counts of an array of
-            // vectors; one vector alone is written without them (choice 3172).
-            Some((_, parens)) if counts == 0 => {
-                let written = self.src[parens.start + 1..parens.end - 1].trim().to_string();
-                return Err(Diag::error(*parens, "a `vector` is written in parentheses only before the counts of an array of vectors: `(vector byte[16])[4]`")
-                    .hint(format!("one vector is written without parentheses: `{written}`"))
-                    .fix(*parens, written));
-            }
+        match parens {
+            // The parentheses show where the words in front of a type end, before the counts of
+            // an array of such values; one value alone is written without them (choices 3172,
+            // 3173).
+            Some(parens) if counts == 0 => return Err(self.parens_alone(parens, &args[0], &suffixes)),
             // `vector byte[16][4]` would not show whether it is an array of vectors or a vector
             // of arrays (2413); the vector of an array of vectors is written in parentheses.
             None if vector && counts > 1 && matches!(suffixes.first(), Some(Suffix::Array(_) | Suffix::Named(..))) => {
@@ -1039,22 +1032,16 @@ impl<'a> Parser<'a> {
             suffixes[at..at + run].reverse();
             at += run.max(1);
         }
-        // The count of a vector in parentheses comes first, as it does without them, and then
-        // what is written after the `)`.
-        if let Some((mut inner, _)) = group {
-            inner.append(&mut suffixes);
-            suffixes = inner;
-        }
         self.mark(first, Role::Type);
         Ok(TypeExpr { mode, holder, checked, locked, atomic, raw, vector, is_async, name, args, suffixes, span: Span::new(start.start, self.prev_end()) })
     }
 
     /// `(int, string)`, `(int quotient, int remainder)`: the types of the items of a tuple, two
-    /// or more, each with a name or none with one (choices 2742, 2755).
-    /// `(int, string)`, `(int quotient, int remainder)`: the items go into `args`, and the names
-    /// of the items, if they have them, are given back. `None` for a vector alone in
-    /// parentheses, `(vector byte[16])`, which the counts of an array of vectors follow (choice
-    /// 3172): its one item is in `args`.
+    /// or more, each with a name or none with one (choices 2742, 2755). The items go into
+    /// `args`, and the names of the items, if they have them, are given back. `None` for a type
+    /// with a word in front of it alone in parentheses, `(shared Node)`, `(vector byte[16])`,
+    /// which the counts of an array of such values follow (choices 3172, 3173): its one item is
+    /// in `args`.
     fn tuple_type(&mut self, args: &mut Vec<TypeExpr>) -> Res<Option<Vec<String>>> {
         let mut labels: Vec<(String, Span)> = Vec::new();
         let open = self.bump().span;
@@ -1086,11 +1073,22 @@ impl<'a> Parser<'a> {
         }
         self.skip_newlines();
         self.expect(Tok::RParen, "`,` or `)`")?;
+        // `(shared Node)`, `(raw int[4])`, `(atomic raw Node)`: the type in them is written as it
+        // is anywhere else, with its own counts (choice 3173).
         if let ([item], true) = (args.as_slice(), labels.is_empty()) {
-            if item.vector {
-                let alone = item.mode.is_none() && item.holder.is_none() && item.raw == 0 && item.atomic.is_none() && matches!(item.suffixes.as_slice(), [Suffix::Array(_) | Suffix::Named(..)]);
-                if !alone {
-                    return Err(Diag::error(Span::new(open.start, self.prev_end()), "the parentheses hold a `vector` and its count alone: what follows the `)` is the array's")
+            if item.holder.is_some() || item.raw > 0 || item.atomic.is_some() || item.vector {
+                let span = Span::new(open.start, self.prev_end());
+                if let Some(mode) = item.mode {
+                    let word = if mode == Mode::Read { "read" } else { "ref" };
+                    let rest = self.src[item.span.start..item.span.end].trim_start_matches(word).trim_start();
+                    return Err(Diag::error(span, format!("`{word}` is written in front of the parentheses, where it lends the whole array: an item of an array is not a borrow"))
+                        .hint(format!("`{word} ({rest})[]`")));
+                }
+                // A vector holds its count alone in them: what follows the `)` is the array's
+                // (choice 3172).
+                let vector_only = item.vector && item.holder.is_none() && item.raw == 0 && item.atomic.is_none();
+                if vector_only && !matches!(item.suffixes.as_slice(), [Suffix::Array(_) | Suffix::Named(..)]) {
+                    return Err(Diag::error(span, "the parentheses hold a `vector` and its count alone: what follows the `)` is the array's")
                         .hint("`(vector byte[16])[4]` is four vectors, `(vector byte[16])?[4]` four that may be `null`"));
                 }
                 return Ok(None);
@@ -1107,6 +1105,26 @@ impl<'a> Parser<'a> {
                 .note("either every item of a tuple has a name, or none has: `(int quotient, int remainder)`, `(int, int)`"));
         }
         Ok(Some(labels.into_iter().map(|(label, _)| label).collect()))
+    }
+
+    /// A type with a word in front of it in `parens`, with no count of an array after them,
+    /// only `after`: one value is written without the parentheses (choices 3172, 3173). The
+    /// edit takes them away where the type stays the same: not before a `*`, which a `raw` or a
+    /// `shared` written without them would take in (`raw int*` points at an `int*`).
+    fn parens_alone(&self, parens: Span, inner: &TypeExpr, after: &[Suffix]) -> Diag {
+        let written = self.src[parens.start + 1..parens.end - 1].trim().to_string();
+        let (a, one, many) = word_of(inner);
+        let diag = Diag::error(parens, format!("{a} is written in parentheses only before the counts of an array of {many}: `({written})[4]`"));
+        let vector_only = inner.vector && inner.holder.is_none() && inner.raw == 0 && inner.atomic.is_none();
+        let same = vector_only || after.is_empty() || (inner.holder.is_some() && after.iter().all(|suffix| *suffix == Suffix::Nullable));
+        let marks: String = self.src[parens.end..self.prev_end()].split_whitespace().collect();
+        match same {
+            true => diag.hint(format!("{one} is written without parentheses: `{written}{marks}`")).fix(parens, written),
+            false => {
+                let word = written.split_whitespace().next().unwrap_or_default();
+                diag.note(format!("without them it is `{written}{marks}`, where `{word}` holds the `*` too"))
+            }
+        }
     }
 
     /// The full name of a const of a block around here, written `name`.
@@ -2903,8 +2921,8 @@ impl<'a> Parser<'a> {
         }
         let mut n;
         if *self.peek_at(first) == Tok::LParen {
-            // `(int, string)`, `(int quotient, int remainder)`: two items or more; or a vector
-            // alone, `(vector byte[16])[4]` (choice 3172).
+            // `(int, string)`, `(int quotient, int remainder)`: two items or more; or a type
+            // with a word in front of it alone, `(shared Node)[2]` (choices 3172, 3173).
             n = first;
             let mut items = 0;
             loop {
@@ -2912,12 +2930,14 @@ impl<'a> Parser<'a> {
                 if matches!(self.peek_at(n), Tok::Read | Tok::Ref) {
                     n += 1;
                 }
-                // The word `vector`, after those written in front of it, which the type then
-                // refuses inside the parentheses.
+                // A word in front of the type, which makes one alone in parentheses the type of
+                // the items of an array: `(shared Node)[2]`, `(vector byte[16])[4]` (choices
+                // 3172, 3173). A borrow written in them is refused by the type.
                 let mut word = n;
                 while matches!(self.peek_at(word), Tok::Ident(written) if matches!(written.as_str(), "shared" | "weak" | "checked" | "locked" | "raw" | "atomic")) {
                     word += 1;
                 }
+                let worded = word > n || matches!(self.peek_at(word), Tok::Ident(written) if written == "vector");
                 n += self.type_len(n)?;
                 let named = matches!(self.peek_at(n), Tok::Ident(_));
                 if named {
@@ -2927,7 +2947,7 @@ impl<'a> Parser<'a> {
                 match self.peek_at(n) {
                     Tok::Comma => {}
                     Tok::RParen if items > 1 => break,
-                    Tok::RParen if !named && matches!(self.peek_at(word), Tok::Ident(written) if written == "vector") => break,
+                    Tok::RParen if !named && worded => break,
                     _ => return None,
                 }
             }
@@ -3031,7 +3051,8 @@ impl<'a> Parser<'a> {
     }
 
     /// `(int a, int b) = ...`: a tuple type whose every item has a name, and then `=`, where it
-    /// is written and the names.
+    /// is written and the names. A type alone in parentheses has no name in them: in
+    /// `(shared Node)`, `Node` is the type's (choice 3173).
     fn named_items(&self) -> Option<(Span, Vec<String>)> {
         let n = self.type_len(0).filter(|n| *self.peek_at(*n) == Tok::Assign)?;
         let (mut names, mut items, mut depth) = (Vec::new(), 1, 0);
@@ -3044,7 +3065,7 @@ impl<'a> Parser<'a> {
                 _ => {}
             }
         }
-        (names.len() == items).then(|| (Span::new(self.span().start, self.toks[self.i + n - 1].span.end), names))
+        (names.len() == items && items > 1).then(|| (Span::new(self.span().start, self.toks[self.i + n - 1].span.end), names))
     }
 
     /// Whether a declaration starts here and is followed by `=`.
@@ -4428,7 +4449,8 @@ impl<'a> Parser<'a> {
             // an address as a function of C; `(ref State)data`: an address lent as a value.
             // `(vector byte[16])items` and `(byte[16])v`: an array made a vector and a vector made
             // an array again (2414), read as the casts with `raw` are and told apart by the checker.
-            Tok::LParen if matches!(self.peek_at(1), Tok::Ident(word) if word == "raw" || word == "CFunc") || self.lends_address() || self.vector_cast() => {
+            // `(raw int)[4]` is an array of raw pointers (choice 3173).
+            Tok::LParen if (matches!(self.peek_at(1), Tok::Ident(word) if word == "raw" || word == "CFunc") && !self.at_array()) || self.lends_address() || self.vector_cast() => {
                 self.bump();
                 let ty = self.type_expr()?;
                 self.expect(Tok::RParen, "`)`")?;
@@ -5227,14 +5249,20 @@ impl<'a> Parser<'a> {
     /// name, a number in brackets and nothing after them (`byte[16]`) reads like an index; the
     /// checker tells the two apart, since only it knows whether the name is a type.
     fn at_array(&self) -> bool {
+        // `(vector byte[16])[4]`, `(shared Node)[2]`: an array of values with a word in front of
+        // their type (choices 3172, 3173). No value in parentheses is indexed so: `(weak x)` and
+        // `(atomic x)` are values, but neither has items. Any other `(` starts a value, told
+        // before the type is read on, so that parentheses nested deep are read in time.
+        let parens = *self.peek() == Tok::LParen;
+        if parens && !matches!(self.peek_at(1), Tok::Ident(word) if matches!(word.as_str(), "vector" | "shared" | "weak" | "raw" | "atomic")) {
+            return false;
+        }
         let Some(n) = self.type_len(0) else { return false };
         if *self.peek_at(n - 1) != Tok::RBracket {
             return false;
         }
-        // `(vector byte[16])[4]`: an array of vectors, which no value in parentheses can be
-        // (choice 3172).
-        if *self.peek() == Tok::LParen {
-            return matches!(self.peek_at(1), Tok::Ident(word) if word == "vector");
+        if parens {
+            return true;
         }
         let first = (0..n).find(|at| *self.peek_at(*at) == Tok::LBracket).expect("the type ends in `]`");
         let typed = (0..first).any(|at| matches!(self.peek_at(at), Tok::Lt | Tok::Star | Tok::Question));
@@ -5255,12 +5283,12 @@ impl<'a> Parser<'a> {
 
     /// The items of an array of the type `ty`: `{ 1, 2, 3 }`, and for an array of arrays
     /// `{ {1, 2, 3}, {4, 5, 6} }`, each row in braces an array of the row's type, or a value of
-    /// that type (2392); line ends do not matter. The count of a vector is no row's
-    /// (`(vector byte[16])[4]`, choice 3172).
+    /// that type (2392); line ends do not matter. A count in parentheses is no row's:
+    /// `(vector byte[16])[4]`, `(raw int[2])[4]` (choices 3172, 3173).
     fn array_items(&mut self, ty: &TypeExpr) -> Res<Vec<Expr>> {
         let mut row = ty.clone();
         row.suffixes.pop();
-        let rows = !(row.vector && row.suffixes.len() == 1) && matches!(row.suffixes.last(), Some(Suffix::Array(_) | Suffix::Named(..)));
+        let rows = matches!(row.suffixes.last(), Some(Suffix::Array(_) | Suffix::Named(..)));
         self.bump();
         let values = self.bracketed(|p| {
             let mut values = Vec::new();
@@ -5495,6 +5523,19 @@ fn atomic_rows(expr: &mut Expr) {
         for row in items.iter_mut().flatten() {
             atomic_rows(row);
         }
+    }
+}
+
+/// What a value of a type with a word in front of it is called, by the word that holds the
+/// rest: with "a", with "one", and many of them. `atomic raw Node` is an atomic value, and
+/// `raw atomic int` a raw pointer.
+fn word_of(ty: &TypeExpr) -> (&'static str, &'static str, &'static str) {
+    match ty.holder {
+        Some(Holder::Shared) => ("a `shared` value", "one `shared` value", "`shared` values"),
+        Some(Holder::Weak) => ("a `weak` value", "one `weak` value", "`weak` values"),
+        None if ty.atomic == Some(0) => ("an atomic value", "one atomic value", "atomic values"),
+        None if ty.raw > 0 => ("a raw pointer", "one raw pointer", "raw pointers"),
+        None => ("a `vector`", "one vector", "vectors"),
     }
 }
 

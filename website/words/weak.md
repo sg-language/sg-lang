@@ -12,6 +12,7 @@ learn: ../docs/learn/book/07-ownership.md#several-owners-shared-t-and-weak-t
 |---|---|
 | `weak x` | a look at the value the owner `x` points to; of a `shared T?`, a `weak T?` |
 | `weak T`, `weak T?` | the type of a look, one that may be missing |
+| `(weak T)[4]` | four looks: the type in parentheses, before the count |
 | `weak checked T`, `weak locked T` | a look at a `shared checked` or a `shared locked` value |
 | `share w` | an owner from the look: a `shared T?`, `null` once the value is gone |
 | `w is null` | on a `weak T?`: whether it looks at anything at all |
@@ -42,6 +43,9 @@ A look keeps the same word as the owner: `weak checked T` looks at a `shared che
 `shared locked T`, and `share` gives that owner back. A `weak T` and a `weak locked T` go to another task, a
 `weak checked T` does not, as its owner does not. `share w` is one atomic step, which adds an owner only while
 there is one.
+
+An array of looks has their type in parentheses, `(weak Node)[2] { weak a, weak b }`: without them `weak` would
+hold the count too, as `shared Node[2]` is one owner of two nodes.
 
 ## Examples
 

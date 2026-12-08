@@ -13,6 +13,7 @@ learn: ../docs/learn/book/07-ownership.md#several-owners-shared-t-and-weak-t
 | `new shared x` | puts `x` on the heap and gives its first owner |
 | `share x` | one more owner of the same value |
 | `shared T`, `shared T?` | the type of an owner, one that may be missing |
+| `(shared T)[4]`, `shared T[4]` | four owners; one owner of four values |
 | `weak x` | a look that does not keep the value alive |
 | `share w` | an owner from a `weak` look, or `null` once the value is gone |
 | `same(a, b)` | whether two owners point to one value |
@@ -35,6 +36,10 @@ ends; a borrow of a `shared` value does not touch it.
 
 Owners that point at each other in a circle keep each other alive. The side that does not own is made `weak`;
 the interpreter, the tests and a debug build report such a circle when the program ends.
+
+An array of owners has their type in parentheses, `(shared Node)[2]`, and a function takes any number of them as
+`read (shared Node)[]`. Without them `shared` holds the count too: `new shared Node[2] { ... }` is one owner of
+two nodes. Two owners that may each be missing are `shared Node?[2]`, the same as `(shared Node)?[2]`.
 
 ## Examples
 

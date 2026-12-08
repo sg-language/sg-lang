@@ -300,6 +300,10 @@
             "named": true
           },
           {
+            "type": "shared_type",
+            "named": true
+          },
+          {
             "type": "slice_type",
             "named": true
           }
@@ -8608,7 +8612,23 @@
         "required": true,
         "types": [
           {
+            "type": "atomic_type",
+            "named": true
+          },
+          {
+            "type": "raw_pointer_type",
+            "named": true
+          },
+          {
+            "type": "shared_type",
+            "named": true
+          },
+          {
             "type": "vector_type",
+            "named": true
+          },
+          {
+            "type": "weak_type",
             "named": true
           }
         ]

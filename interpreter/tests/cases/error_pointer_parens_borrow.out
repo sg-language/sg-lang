@@ -1,0 +1,5 @@
+error: `read` is written in front of the parentheses, where it lends the whole array: an item of an array is not a borrow
+  --> error_pointer_parens_borrow.sg:7:16
+ 7 | int count(read (read shared Node)[] nodes) {
+   |                ^^^^^^^^^^^^^^^^^^
+  hint: `read (shared Node)[]`

@@ -21,6 +21,8 @@ library: ../docs/library/tasks.md#atomic-t
 | `x.wait(old)` | sleeps while the value is `old`, until a notify finds it changed |
 | `x.notifyOne()`, `x.notifyAll()` | wakes a thread asleep in `wait` on it, or all of them |
 | `x.load(MemoryOrder.Acquire)` | with an order written last |
+| `(atomic uint)[4]`, `atomic uint[4] { atomic 1, ... }` | four atomic values: at 0, or each written |
+| `(atomic raw Node)[4]` | four atomic pointers, at `null` |
 
 ## What it means
 
@@ -34,6 +36,13 @@ thread holds its thread while it waits, so an async function waits with `await l
 
 The zero value of an `atomic T` is the zero of `T`: an `atomic long` field that a literal leaves out starts at 0,
 ready to count.
+
+`atomic` goes on the type alone, before the counts: the type `atomic uint[4]` is four atomic values, as is
+`(atomic uint)[4]`. Built alone, four at 0, they are written in parentheses, `(atomic uint)[4]`, since
+`atomic uint[4]` alone would make one atomic value of an array; with their items they are
+`atomic uint[4] { atomic 1, atomic 2, atomic 3, atomic 4 }`. An array of atomic pointers has their type in
+parentheses, `(atomic raw Node)[4]`: without them the count would go inside the pointer, and
+`atomic raw Node[4]` is refused.
 
 Each operation is sequentially consistent unless an order is written last: `Relaxed`, `Acquire`, `Release`,
 `AcquireRelease` or `SequentiallyConsistent`, the variants of `MemoryOrder`. An order the operation cannot keep

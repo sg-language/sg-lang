@@ -1,0 +1,16 @@
+// One value of a type with a word in front of it is written without parentheses: they show
+// where the words end, before the counts of an array of such values (choice 3173). Taken away
+// before a `*`, they would change the type, `raw int*` being a pointer to an `int*`.
+struct Node {
+    int value
+}
+
+int boxed((raw int)* p) {
+    return 0
+}
+
+void main() {
+    var a = new shared Node { value = 1 }
+    (shared Node) one = share a
+    _ = one
+}

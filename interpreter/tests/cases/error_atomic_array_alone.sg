@@ -1,0 +1,6 @@
+// `atomic uint[2][3]` alone reads as one atomic value of an array: the hint writes the array of
+// atomic values alone, its type in parentheses (choice 3173).
+void main() {
+    var counts = atomic uint[2][3]
+    _ = counts
+}

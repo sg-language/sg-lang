@@ -1122,16 +1122,25 @@ impl fmt::Display for Ty {
                         _ => break,
                     }
                 }
-                // An array of vectors has the vector in parentheses, and what is written between
-                // them after it: `(vector byte[16])[4]`, `(vector byte[16])?[4]` (choice 3172).
-                let (mut vector, mut marks) = (base, String::new());
-                while let Ty::Nullable(inner) | Ty::Ptr(inner) = vector {
-                    marks.insert(0, if matches!(vector, Ty::Nullable(_)) { '?' } else { '*' });
-                    vector = inner;
+                // The type of the items is in parentheses where the word in front of it would
+                // take the counts in, and what is written between them follows the `)`:
+                // `(vector byte[16])?[4]`, `(raw int)[4]`, `(shared Node)[2]`, `(atomic raw
+                // Node)[4]` (choices 3172, 3173). `shared Node?[2]` and `atomic int[4]` read so
+                // without them: a `?` takes the holder in, and `atomic` goes on the type alone.
+                let (mut item, mut marks) = (base, String::new());
+                while let Ty::Nullable(inner) | Ty::Ptr(inner) = item {
+                    marks.insert(0, if matches!(item, Ty::Nullable(_)) { '?' } else { '*' });
+                    item = inner;
                 }
-                match vector {
-                    Ty::Vector(..) => write!(f, "({vector}){marks}{counts}"),
-                    _ => write!(f, "{base}{counts}"),
+                let parens = match item {
+                    Ty::Vector(..) | Ty::Raw(_) => true,
+                    Ty::Shared(..) | Ty::Weak(..) => !marks.starts_with('?'),
+                    Ty::Atomic(inner) => matches!(**inner, Ty::Raw(_)),
+                    _ => false,
+                };
+                match parens {
+                    true => write!(f, "({item}){marks}{counts}"),
+                    false => write!(f, "{base}{counts}"),
                 }
             }
             Ty::TextIter(kind) => f.write_str(kind.name()),

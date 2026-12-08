@@ -1,0 +1,9 @@
+error: expected `(shared Node)[2]`, found `shared Node[2]`
+  --> error_pointer_array_types.sg:10:28
+ 10 |     (shared Node)[2] two = new shared Node[2] { Node { value = 1 }, Node { value = 2 } }
+    |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: expected `raw int[4]`, found `(raw int)[4]`
+  --> error_pointer_array_types.sg:15:23
+ 15 |     raw int[4] four = Ptr[4]
+    |                       ^^^^^^

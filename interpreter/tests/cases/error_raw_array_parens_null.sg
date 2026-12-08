@@ -1,0 +1,5 @@
+// A raw pointer can be `null` already, in parentheses as well (choice 3173).
+void main() {
+    (raw int)?[4] maybe = (raw int)[4](null)
+    _ = maybe
+}

@@ -1,0 +1,5 @@
+error: a raw pointer can be `null` already, so it is not written with `?`
+  --> error_raw_array_parens_null.sg:3:5
+ 3 |     (raw int)?[4] maybe = (raw int)[4](null)
+   |     ^^^^^^^^^^^^^
+  hint: write `(raw int)`, and compare an item with `null` using `==` or `!=`

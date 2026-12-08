@@ -11,6 +11,10 @@ SYNOPSIS
      raw raw byte
             the address of an address, C's char
 
+     (raw int)[4], raw int[4]
+            four addresses, C's int a[4]; one address of four int, C's int
+            (a)[4]
+
      Memory.allocate<T>(n)
             room for n items, all zero, as a raw T
 
@@ -71,6 +75,12 @@ DESCRIPTION
      and does not outlive what it borrows. A raw T is copied freely, kept in a
      field, given back from a function and compared with null; it is already
      nullable, so raw T? is not written.
+
+     An array of raw pointers has their type in parentheses, (raw int)[4]:
+     four addresses, each null when the array is written alone. Without them
+     raw holds the count too, and raw int[4] is one address of four int. The
+     type in the parentheses is written as it is anywhere else, so (raw
+     int[4])[2] is two addresses of four int each.
 
      A raw pointer points at plain data only: numbers, bool, char, raw
      pointers, and arrays and structs of them, laid out as C lays them out.

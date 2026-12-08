@@ -5540,7 +5540,7 @@ fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
                 _ => "a vector holds numbers, and a type parameter may be any type",
             }));
     }
-    if param.is_none() && !matches!(ty.name.as_str(), "Result" | "List" | "HashMap" | "HashSet" | "Func" | "CFunc" | "Task" | "Channel" | "Sender") && !is_tuple(&ty.name) && !ty.args.is_empty() {
+    if param.is_none() && !matches!(ty.name.as_str(), "Result" | "List" | "HashMap" | "HashSet" | "Func" | "CFunc" | "Task" | "Channel" | "Sender" | PARENS) && !is_tuple(&ty.name) && !ty.args.is_empty() {
         // A type of the program says below whether it takes types, and a name that is no type
         // is told as one.
         if !own && (Ty::from_name(&ty.name).is_some() || is_builtin_name(&ty.name)) {
@@ -5616,6 +5616,9 @@ fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
             }
             param.expect("tested")
         }
+        // `(shared Node)[2]`, `(raw int)[4]`, `(vector byte[16])[4]` (choices 3172, 3173): the
+        // type in the parentheses as it is alone, and what is written around them around it.
+        _ if ty.name == PARENS => resolve_type(&ty.args[0], names, false)?,
         // `(int, string)`, `(int quotient, int remainder)` (choices 2742, 2755): values, each
         // of a type that is a value of its own.
         _ if is_tuple(&ty.name) => {
@@ -5957,8 +5960,27 @@ fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
     if let Some(before) = ty.atomic {
         if before < raw {
             if !ty.suffixes.is_empty() {
-                return Err(Diag::error(ty.span, "an atomic pointer is written without `*`, `?` or `[...]` after it")
-                    .hint("name the pointer with `alias`: `alias NodeRef = raw Node`, then `atomic NodeRef`"));
+                let diag = Diag::error(ty.span, "an atomic pointer is written without `*`, `?` or `[...]` after it");
+                // `atomic raw Node[4]`: an array of atomic pointers has the pointer in parentheses
+                // (choice 3173), its counts written as they were; one with `*` or `?` is named first.
+                let counts = ty.suffixes.iter().all(|suffix| matches!(suffix, Suffix::Array(_) | Suffix::Named(..) | Suffix::Slice));
+                return Err(match counts && before == 0 && ty.holder.is_none() {
+                    true => {
+                        let pointer = (0..raw).fold(resolved.clone(), |inner, _| Ty::Raw(Box::new(inner)));
+                        let written: String = ty.suffixes.iter().rev().map(|suffix| match suffix {
+                            Suffix::Array(count) => format!("[{count}]"),
+                            Suffix::Named(name, _) => format!("[{name}]"),
+                            _ => "[]".to_string(),
+                        }).collect();
+                        let lent = match ty.mode {
+                            Some(Mode::Read) => "read ",
+                            Some(Mode::Ref) => "ref ",
+                            None => "",
+                        };
+                        diag.hint(format!("an array of atomic pointers has the pointer in parentheses: `{lent}(atomic {pointer}){written}`"))
+                    }
+                    false => diag.hint("name the pointer with `alias`: `alias NodeRef = raw Node`, then `atomic NodeRef`"),
+                });
             }
             RAW.with(|found| found.borrow_mut().push((resolved.clone(), ty.span)));
             while raw > before {
@@ -5970,9 +5992,9 @@ fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
         let alone = ty.mode.is_none() && ty.holder.is_none() && ty.raw == 0 && ty.suffixes.is_empty() && ty.args.is_empty();
         resolved = atomic_of(resolved, ty.span, alone)?;
     }
-    // `vector byte[16]`: the first count makes the vector (2413). Counts after it are those of
-    // an array of vectors, whose vector the parser has read in parentheses,
-    // `(vector byte[16])[4]` (choice 3172): it refuses them after a vector written without.
+    // `vector byte[16]`: the first count makes the vector (2413), and the parser refuses more
+    // after it: an array of vectors has the vector in parentheses, `(vector byte[16])[4]`
+    // (choice 3172).
     let mut suffixes = &ty.suffixes[..];
     if ty.vector {
         let (count, rest) = match suffixes.split_first() {
@@ -5998,6 +6020,11 @@ fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
                 // The edit is the whole type, written so only when nothing else is (choice 2526).
                 let alone = ty.mode.is_none() && ty.holder.is_none() && ty.atomic.is_none() && std::ptr::eq(suffix, suffixes.last().expect("in the list"));
                 return Err(if alone { diag.fix(ty.span, written) } else { diag });
+            }
+            // `(raw int)?[4]`: a raw pointer in parentheses as well (choice 3173).
+            if ty.name == PARENS && matches!(resolved, Ty::Raw(_)) {
+                return Err(Diag::error(ty.span, "a raw pointer can be `null` already, so it is not written with `?`")
+                    .hint(format!("write `({resolved})`, and compare an item with `null` using `==` or `!=`")));
             }
             if let Some(word) = holder.take() {
                 resolved = held(word, resolved, ty, names)?;
@@ -9697,6 +9724,10 @@ impl<'a> Checker<'a> {
             if let Suffix::Named(written, _) = suffix {
                 self.at_hole(written);
             }
+        }
+        // `(vector byte[HOLE])[4]`: a count in the parentheses too (choices 3172, 3173).
+        if ty.name == PARENS {
+            ty.args.iter().for_each(|inner| self.hole_in_count(inner));
         }
     }
 
@@ -17270,7 +17301,19 @@ impl<'a> Checker<'a> {
                     return Err(Diag::error(inner.span, "the type of an atomic pointer is not known from `null` alone")
                         .hint("write the type: `atomic raw Node head = atomic null`"));
                 }
-                atomic_of(ty, span, false)
+                // `atomic uint[3]` alone reads as one atomic value of an array: an array of atomic
+                // values alone has their type in parentheses, `(atomic uint)[3]` (choice 3173).
+                let alone = matches!(&inner.kind, ExprKind::Array { ty, args, items: None } if args.is_empty() && ty.atomic.is_none());
+                let (mut item, mut counts) = (&ty, String::new());
+                while let (Ty::Array(inner, count), true) = (item, alone) {
+                    counts.push_str(&format!("[{count}]"));
+                    item = inner;
+                }
+                let hint = (!counts.is_empty() && atomic_of(item.clone(), span, false).is_ok()).then(|| format!("an array of atomic values alone has their type in parentheses: `(atomic {item}){counts}`"));
+                atomic_of(ty, span, false).map_err(|diag| match hint {
+                    Some(hint) => diag.hint(hint),
+                    None => diag,
+                })
             }
             ExprKind::Share(inner) => {
                 self.not_a_static_owner(inner, "share")?;
