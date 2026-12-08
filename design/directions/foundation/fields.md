@@ -11,7 +11,9 @@ value, was decided on 8 December 2026 ([proposal 14](#a-description-of-a-type), 
 3103](../../decisions/2026-12-08.md#a-description-of-a-type-for-openapi)). The same day, with what the log writes,
 the text the compiler makes for `IFormattable` was decided to leave a field with `skip` out ([proposal
 10](#words-on-a-field), choice
-[3144](../../decisions/2026-12-08.md#what-the-log-writes-of-a-value-and-of-a-request)).*
+[3144](../../decisions/2026-12-08.md#what-the-log-writes-of-a-value-and-of-a-request)). Then a member the input
+leaves out was decided to be missing only when its field is a `T?` or has a default written, beside the zero values
+a literal gains ([proposal 6](#reading), choices [3154 and 3155](../../decisions/2026-12-08.md#zero-values)).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The two interfaces](#the-two-interfaces) · [The model](#the-model) ·
@@ -173,11 +175,14 @@ compiler, not text in a tag or the arguments of an attribute.
 
 6. **The `decode` the compiler writes pulls.** It asks the decoder for the name of the next member, finds it
    among the names of the type, and reads the value with the field's own `decode`; at the end it builds the
-   struct. The rules are those of a literal of the struct, so that there is one rule to learn:
-   - **A member the input leaves out is a field a literal leaves out:** its default value if it has one, and an
-     error that names it if not ([the default value of a field](../../rules/types.md#the-default-value-of-a-field)).
-     A `T?` is no exception: a member that may be missing is written `string? note = null`. This is Kotlin's
-     rule; serde and .NET take a missing `Option` or reference as empty.
+   struct. The rules are those of a literal of the struct but one, so that there is little to learn:
+   - **A member the input leaves out is an error, unless its field is a `T?` or has a default written.** *Decided
+     before the part started ([choices 3154 and 3155](../../decisions/2026-12-08.md#zero-values)).* A `T?` is then
+     `null`, as serde and .NET take a missing `Option` or reference, and a field with a default written takes it
+     ([the default value of a field](../../rules/types.md#the-default-value-of-a-field)); any other member left out
+     is an error that names it. Here alone the reading differs from a literal, which gives a field left out the zero
+     value of its type: input from outside never makes a `0` or a `""` up, where .NET reads a member left out as its
+     zero unless it is `[JsonRequired]`.
    - **A `null` is a value of a `T?` alone;** in any other field it is an error, never its default.
    - **A member twice is an error,** in every format: the code knows which fields it has read. `std.json`
      already refuses a name twice in an object.
@@ -238,9 +243,10 @@ them the same day (3074 to 3078 and 3082); a check on a field waits (3084).*
    compiled, so the table holds it ready to write. `as` already gives a name in SG (`read x as n { }`,
    `jobs.receive() as job =>`).
 
-10. **`skip` in front of a field leaves it out of both:** it is not written, and it is not read, so it needs a
-    default value, and one without is an error. For a cache, or the hash of a password that must never go into
-    an answer or a line of the log: `public skip string passwordHash = ""`. It stands where `readonly` stands.
+10. **`skip` in front of a field leaves it out of both:** it is not written, and it is not read, so it takes its
+    default, written or the zero value of its type ([choice 3154](../../decisions/2026-12-08.md#zero-values)), and a
+    field of a type with neither is an error. For a cache, or the hash of a password that must never go into an
+    answer or a line of the log: `public skip string passwordHash = ""`. It stands where `readonly` stands.
 
     **Both words hold for every format** (3083): JSON, settings, the rows of a database and the values of a route
     and a query, since each writes and reads through the same `encode` and `decode`, and the table of names

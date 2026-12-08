@@ -5,9 +5,10 @@ decided until the part starts and this page is gone over together (choice
 [3069](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)); the proposals are numbered on this page,
 and get the numbers of choices then. Some were decided before, on 8 December 2026, each marked where it stands:
 the template, the case of a path and the slash at its end (proposals 1 to 3, choices 3098 to 3100), the shapes of
-an endpoint (proposal 9, choice 3096), and a description of the API as the last slice (proposal 15, choices 3102
-and 3103). It sets out how a request finds its endpoint, what an endpoint asks for and gives, and the links made
-from a route, inside [the framework](http-framework.md) of part 6; middleware ready to use is part 8.*
+an endpoint (proposal 9, choice 3096), a description of the API as the last slice (proposal 15, choices 3102 and
+3103), and what a query and a link may leave out (proposals 7 and 14, choice 3155). It sets out how a request finds
+its endpoint, what an endpoint asks for and gives, and the links made from a route, inside [the
+framework](http-framework.md) of part 6; middleware ready to use is part 8.*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [Templates](#templates) · [Finding the endpoint](#finding-the-endpoint) ·
@@ -141,14 +142,15 @@ itself for the links before it, and its links made from a route by its name.
    ```
 
    The struct is read by [`fields.md`](fields.md) from a format of the route and the query: a field whose name is
-   in the template takes the value of the route, any other a value of the query (`?withLines=true`), a field with
-   a default may be left out, a list takes a key written several times, and a field of a struct is not read from
-   them. A value that does not read, a field without a default that nothing gives, a template's name that is not a
-   field (an error at the start) and a check of [`IValidatable`](http-framework.md#errors) that fails are
-   answered 400 with their places (`"parameter": "id"`, `"parameter": "withLines"`), as part 6 answers every
-   error of reading ([choice 3093](../../decisions/2026-12-08.md#checks-of-what-a-request-sent)). It is
-   ASP.NET Core's `[AsParameters]`, by one rule and not by attributes: the template says which fields are the
-   route's. An endpoint that asks for nothing takes `NoArgs`, a struct of `std` with no fields.
+   in the template takes the value of the route, any other a value of the query (`?withLines=true`), a field that is
+   a `T?` or has a default written may be left out ([choice 3155](../../decisions/2026-12-08.md#zero-values)), a
+   list takes a key written several times, and a field of a struct is not read from them. A value that does not
+   read, any other field that nothing gives, a template's name that is not a field (an error at the start) and a
+   check of [`IValidatable`](http-framework.md#errors) that fails are answered 400 with their places
+   (`"parameter": "id"`, `"parameter": "withLines"`), as part 6 answers every error of reading ([choice
+   3093](../../decisions/2026-12-08.md#checks-of-what-a-request-sent)). It is ASP.NET Core's `[AsParameters]`, by
+   one rule and not by attributes: the template says which fields are the route's. An endpoint that asks for nothing
+   takes `NoArgs`, a struct of `std` with no fields.
 
 8. **An endpoint of a method that sends a body takes it after the struct,** read by its type:
 
@@ -263,11 +265,12 @@ itself for the links before it, and its links made from a route by its name.
     ```
 
     The context lends the links of the app, `ctx.links`. The struct is written by `fields.md` into the template:
-    the fields named in it fill its segments, the others the query, a field at its default left out. Each value is
-    escaped for where it goes, so a `/` in a value is `%2F` in a segment and an `&` is `%26` in a query, and a link
-    never leads elsewhere than its route. A name that no route has, or a struct of another type than its route
-    reads, is a panic, a mistake of the program, shown with the name and both types; a test that makes each link
-    once finds them all. A program behind a path taken off in front (`pathBase`) gets it in front of every link.
+    the fields named in it fill its segments, the others the query, a field at the default written for it, or a `T?`
+    that is `null`, left out, so that the link reads back as the same value. Each value is escaped for where it
+    goes, so a `/` in a value is `%2F` in a segment and an `&` is `%26` in a query, and a link never leads elsewhere
+    than its route. A name that no route has, or a struct of another type than its route reads, is a panic, a
+    mistake of the program, shown with the name and both types; a test that makes each link once finds them all. A
+    program behind a path taken off in front (`pathBase`) gets it in front of every link.
 
 ## A description of the API
 

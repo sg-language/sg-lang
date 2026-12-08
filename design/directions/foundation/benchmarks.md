@@ -9,7 +9,8 @@ ceiling; [3067](../../decisions/2026-12-07.md#the-tagline-and-the-foundation) ho
 safe in every case, faster than every rival on its work, low in memory and processor time, answering under load.
 This page says how the end shows whether they hold. Some were decided before the part started, on 8 December 2026,
 each marked where it stands: the rivals (proposal 1, choice 3142), the escaping of fortunes (proposal 2, choice
-3143), and the machines (proposal 10, choice 3141).*
+3143), the machines (proposal 10, choice 3141), and the services a program keeps in its state (proposal 4, choice
+3158).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [The rivals](#the-rivals) · [The cases](#the-cases) · [Under load](#under-load) · [The rules](#the-rules) ·
@@ -66,7 +67,11 @@ program in each rival, so that what a user of SG gets is measured, and not a par
 
 4. **The parts on their own,** each against its rivals as its page says: handshakes of TLS, HTTP/2 with h2load,
    WebSocket's echo and broadcast, compression at the levels of a server, the hash of a password, a row read into a
-   struct.
+   struct. *Its services of the state were decided before the part started ([choice
+   3158](../../decisions/2026-12-08.md#locks-and-input-and-output)):* the pool of `DbSource`, the pools of
+   `HttpClient`, the table of a limiter of rate and the metrics are measured under load with one task and with
+   1,000, each with its answers a second, its p99 and the time spent waiting for its lock, so that a lock every
+   request takes shows what it costs.
 
 ## Under load
 

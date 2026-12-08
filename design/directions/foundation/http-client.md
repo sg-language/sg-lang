@@ -162,7 +162,9 @@ open: a bound on connections and on their life, a time on every call, and trying
 
 11. **Every client says what it may reach.** *Decided before the part started ([choice
     3128](../../decisions/2026-12-08.md#addresses-trying-again-and-what-a-client-may-reach)).*
-    `HttpClientOptions.addresses` has no default, so a client is not compiled until its program writes one of two:
+    `HttpClientOptions.addresses` has no default, and an `AddressPolicy` has no zero value ([choice
+    3154](../../decisions/2026-12-08.md#zero-values)), so a client is not compiled until its program writes one of
+    two:
 
     ```sg
     var hooks = HttpClient(HttpClientOptions { addresses = AddressPolicy.PublicOnly })   // what users give it

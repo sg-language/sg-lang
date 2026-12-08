@@ -9,8 +9,9 @@ connection opened and closed, commands with parameters, prepared, transactions w
 a column as its type, async and cancellation all the way through, and no ORM. Some were decided before the part
 started, on 8 December 2026, each marked where it stands: the names of the contracts (proposals 1 and 2, choice
 3113), the pool's defaults (proposal 4, choice 3112), a command run by the source itself (proposal 5, choice
-3095), the text of a command (proposal 6, choices 3110 and 3111), and procedures and functions (proposal 18,
-choice 3114). A driver of PostgreSQL on these contracts is [part 13](postgres.md).*
+3095), the text of a command (proposal 6, choices 3110 and 3111), procedures and functions (proposal 18, choice
+3114), and `DbValue` and `DbError` open (proposals 7 and 16, choice 3148). A driver of PostgreSQL on these contracts
+is [part 13](postgres.md).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The contracts](#the-contracts) ·
@@ -166,7 +167,10 @@ as Dapper reads them; and a command that cannot be written with a value inside i
 
 7. **Values of a parameter** are the types `std` has: a whole number, a fraction, a `bool`, a text, bytes, a
    `DateTime`, `null` through `T?`, and a list of one of them (for `= any({ids})`); a value of a program's type
-   that names `IEncodable` goes as JSON. `DbValue` gains `Bool` and `Time` for them.
+   that names `IEncodable` goes as JSON. `DbValue` gains `Bool` and `Time` for them. *Its being `open` was decided
+   before the part started ([choice 3148](../../decisions/2026-12-08.md#growing-without-breaking)):* a `match` on a
+   `DbValue` outside `std` ends with `_` ([choice 3153](../../decisions/2026-12-08.md#open-unions)), so a kind a
+   later version adds breaks no driver and no program.
 
 8. **Prepared by the driver, by itself.** A driver keeps the statements it has prepared on each connection, by
    their text, up to a number (256 by default), the least used let go of; a text run again skips the database's
@@ -238,7 +242,7 @@ as Dapper reads them; and a command that cannot be written with a value inside i
 16. **An error says what refused, and whether to try again:**
 
     ```sg
-    public union DbError {
+    public open union DbError {
         NoDriver(string address)
         CannotConnect(string message)
         PoolTimeout
@@ -252,10 +256,14 @@ as Dapper reads them; and a command that cannot be written with a value inside i
     }
     ```
 
-    A `DbFailure` holds the database's code (SQLSTATE: `23505` for a unique key), the name of the rule, the table
-    and the column when the database gives them, and its message. `isTransient()` says whether trying again may
-    work. Part 6's `HttpError` gains `Db(DbError)`: a 500 by default, with nothing of it in the answer; a program
-    turns `Constraint` with the name of its rule into the 409 it means.
+    *Its being `open` was decided before the part started ([choice
+    3148](../../decisions/2026-12-08.md#growing-without-breaking)):* a `match` on a `DbError` outside `std` ends
+    with `_`, so a variant a later version adds breaks no program, and what a variant may come to carry more of goes
+    in a struct, `DbFailure` ([choice 3149](../../decisions/2026-12-08.md#growing-without-breaking)). A `DbFailure`
+    holds the database's code (SQLSTATE: `23505` for a unique key), the name of the rule, the table and the column
+    when the database gives them, and its message. `isTransient()` says whether trying again may work. Part 6's
+    `HttpError` gains `Db(DbError)`: a 500 by default, with nothing of it in the answer; a program turns
+    `Constraint` with the name of its rule into the 409 it means.
 
 17. **The log of a command** ([`observability.md`](observability.md)) writes its text, never the values of its
     parameters, and its time; the values of a command are the data of the program's users.
