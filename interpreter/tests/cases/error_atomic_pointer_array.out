@@ -1,0 +1,5 @@
+error: an atomic pointer is written without `*`, `?` or `[...]` after it
+  --> error_atomic_pointer_array.sg:8:5
+ 8 |     atomic raw Node[2][4] slots
+   |     ^^^^^^^^^^^^^^^^^^^^^
+  hint: an array of atomic pointers has the pointer in parentheses: `(atomic raw Node)[2][4]`

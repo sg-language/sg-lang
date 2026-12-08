@@ -513,9 +513,16 @@ module.exports = grammar({
 
     vector_type: $ => seq('vector', field('type', $._plain_type)),
 
-    // `(vector byte[16])[4]`: the vector of an array of vectors in parentheses, which show
-    // where it ends; what follows them is the array's (choice 3172).
-    parenthesized_type: $ => seq('(', field('type', $.vector_type), ')'),
+    // `(vector byte[16])[4]`, `(raw int)[4]`, `(shared Node)[2]`: a type with a word in front
+    // of it in parentheses, which show where the words end, before the counts of an array of
+    // such values; what follows them is the array's (choices 3172, 3173).
+    parenthesized_type: $ => seq('(', field('type', choice(
+      $.shared_type,
+      $.weak_type,
+      $.raw_pointer_type,
+      $.atomic_type,
+      $.vector_type,
+    )), ')'),
 
     // `read async Func<int, bool>`: a function lent to an async function that may wait.
     async_type: $ => prec.dynamic(-1, seq('async', field('type', $.generic_type))),
@@ -1031,14 +1038,26 @@ module.exports = grammar({
     // like an index, as it does to the compiler: only the checker knows that `long` is a type.)
     array_expression: $ => choice(
       seq(
-        field('type', choice($.array_type, $.slice_type)),
+        field('type', choice($.array_type, $.slice_type, alias($._shared_array_type, $.shared_type))),
         choice(
           seq(field('arguments', $.argument_list), optional(field('body', $.initializer_list))),
           field('body', $.initializer_list),
         ),
       ),
       field('type', alias($._standalone_array_type, $.array_type)),
+      field('type', alias($._shared_standalone_array_type, $.shared_type)),
     ),
+
+    // `shared Node?[2] { share a, null }`, `shared Node?[2]`: owners that may each be missing,
+    // built as an array, which the compiler reads as `(shared Node)?[2]` (choice 3174). After
+    // `new`, `shared` is the word of `new`: `new shared int[4](0)` is one owner of an array.
+    _shared_array_type: $ => prec(-1, seq('shared', optional(choice('checked', 'locked')), field('type', $.array_type))),
+
+    _shared_standalone_array_type: $ => prec(-1, seq(
+      'shared',
+      optional(choice('checked', 'locked')),
+      field('type', alias($._standalone_array_type, $.array_type)),
+    )),
 
     _standalone_array_type: $ => seq(
       field('element', choice($.nullable_type, $.pointer_type, $.generic_type, $.parenthesized_type)),

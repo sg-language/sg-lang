@@ -1865,6 +1865,13 @@ pub struct TypeExpr {
 /// its name, `(quotient, remainder)` (choice 2755), so that a type written takes no more room.
 pub const TUPLE: &str = "()";
 
+/// The name a `TypeExpr` has when a type with a word in front of it is written in parentheses,
+/// before the counts of an array of such values: `(shared Node)[2]`, `(raw int)[4]`,
+/// `(vector byte[16])[4]` (choices 3172, 3173). The type in the parentheses is its one item
+/// in `args`, and what is written around them goes around it as around a name. No name can be
+/// written so.
+pub const PARENS: &str = "#parens";
+
 /// Whether a `TypeExpr` of this name is a tuple.
 pub fn is_tuple(name: &str) -> bool {
     name.starts_with('(')

@@ -138,8 +138,9 @@
 - **Of consts**: a text inside an array, a struct or an enum (1110).
 - **Of arrays of arrays (2398)**: one `read T[]` that looks at every item of an array of arrays at once, row after
   row; an array of arrays seen in another shape; C#'s `T[,]`; counts that come from a variable, which a
-  `List` holds; an array as a key. `embed` gives one level. An array of atomic items is built only with its
-  items written, at one level as at several (`atomic uint[3]` alone and `atomic uint[3](0)` are refused).
+  `List` holds; an array as a key. `embed` gives one level. An array of atomic items alone has their type in
+  parentheses, `(atomic uint)[3]` (3173), since `atomic uint[3]` alone reads as one atomic value of an array; one
+  value is not put in every item (`atomic uint[3](0)` is refused).
 - **Of statics**: a static that holds a function is copied to a local to be called (`var f = Double`, 1140); a `static
   locked` value aligned to more than 16 bytes is refused by the C compiler (1145). Without an operating
   system a circle through a function value spins instead of panicking (1142).

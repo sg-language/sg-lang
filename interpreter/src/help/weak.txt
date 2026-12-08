@@ -9,6 +9,9 @@ SYNOPSIS
      weak T, weak T?
             the type of a look, one that may be missing
 
+     (weak T)[4]
+            four looks: the type in parentheses, before the count
+
      weak checked T, weak locked T
             a look at a shared checked or a shared locked value
 
@@ -51,6 +54,10 @@ DESCRIPTION
      back. A weak T and a weak locked T go to another task, a weak checked T
      does not, as its owner does not. share w is one atomic step, which adds
      an owner only while there is one.
+
+     An array of looks has their type in parentheses, (weak Node)[2] { weak a,
+     weak b }: without them weak would hold the count too, as shared Node[2]
+     is one owner of two nodes.
 
 EXAMPLES
    A look that does not keep it alive

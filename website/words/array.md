@@ -20,6 +20,7 @@ library: ../docs/library/collections.md#tn
 | `int[2][3] { {1, 2, 3}, {4, 5, 6} }` | each row in braces of its own |
 | `m[i][j]`, `m[i]` | an item, and a row |
 | `read int[][3]` | rows of one length lent to a function, C's `int m[][3]` |
+| `(raw int)[4]`, `(shared Node)[2]`, `(vector byte[16])[4]` | items of a type with a word in front of it, the type in parentheses |
 
 ## What it means
 
@@ -35,6 +36,15 @@ and `m[i][j]` has `i` below 2 and `j` below 3. It is one block, row after row, t
 `int m[2][3]`. A row is a value of its own: `var r = m[1]` copies it, `ref m[1]` lends it, and `m[1][..2]` is a
 part of it. A function that takes rows of any number but one length takes `read T[][N]`; rows of different
 lengths are a `List<List<T>>`.
+
+An item whose type has a word in front of it, `raw`, `shared`, `weak`, `atomic` or `vector`, has that type in
+parentheses: `(raw int)[4]` is four raw pointers, `(shared Node)[2]` two owners, `(atomic raw Node)[4]` four atomic
+pointers. Without them the word holds the counts too: `raw int[4]` is one pointer to four `int`, and
+`shared Node[2]` one owner of two nodes. What follows the `)` is the array's, so `(shared Node)[2]?` is an array
+that may be missing, and the type inside is written as it is anywhere else: `(raw int[4])[2]` is two pointers, each
+to four `int`. The parentheses change nothing in `(atomic int)[4]`, which is `atomic int[4]`, nor in
+`(shared Node)?[2]`, which is `shared Node?[2]`: `atomic` goes on the type alone, and a `?` takes `shared` in. The
+compiler shows each type so, and an alias names the same one.
 
 ## Examples
 
@@ -95,6 +105,39 @@ void main() {
 
 `m[1]` is the second row, an `int[3]`. `m[..]` lends every row as a `read int[][3]`, which `total` walks row by
 row. `double[3][3](0.5)` puts the value in every item of every row.
+
+### Owners and raw pointers as items
+
+```sg
+struct Node {
+    int value
+}
+
+int total(read (shared Node)[] nodes) {
+    var sum = 0
+    for node in nodes {
+        sum += node.value
+    }
+    return sum
+}
+
+void main() {
+    var a = new shared Node { value = 1 }
+    var b = new shared Node { value = 2 }
+    var two = (shared Node)[2] { share a, b }
+    print($"{total(read two)} {same(two[0], a)}")
+    var pointers = (raw int)[4]
+    print($"{pointers[3] == null} {Memory.sizeOf<(raw int)[4]>()} {Memory.sizeOf<raw int[4]>()}")
+}
+```
+
+```text
+3 true
+true 32 8
+```
+
+`two` holds two owners, and a function takes any number of them as `read (shared Node)[]`. Written alone,
+`(raw int)[4]` is four raw pointers at `null`, 32 bytes; `raw int[4]` is one pointer to four `int`, 8 bytes.
 
 ### A row in braces of its own
 

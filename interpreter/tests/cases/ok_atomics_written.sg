@@ -1,0 +1,42 @@
+// Atomic values in an array, a list and a `shared` value, with their type written: in a field
+// of a struct, a static, a variable, a parameter and through an alias. A built program names
+// each type as the checker does, so an array of atomic values written as a type is the type of
+// the array made with `atomic uint[3] { ... }`.
+alias Count = atomic int
+
+struct Gauge {
+    atomic int[3] counts
+    List<atomic int> cells
+    atomic long hits
+}
+
+static atomic long[2] Totals = atomic long[2] { atomic 0, atomic 5 }
+
+int sum(read atomic int[3] counts) {
+    return counts[0].load() + counts[1].load() + counts[2].load()
+}
+
+void add(shared atomic long total, long n) {
+    _ = total.fetchAdd(n)
+}
+
+void main() {
+    var gauge = Gauge { counts = atomic int[3] { atomic 1, atomic 2, atomic 3 }, cells = List<atomic int>(), hits = atomic 0 }
+    _ = gauge.counts[1].fetchAdd(5)
+    gauge.cells.add(atomic 4)
+    _ = gauge.hits.fetchAdd(9)
+    print($"{gauge.counts[1].load()} {gauge.cells[0].load()} {gauge.hits.load()} {sum(read gauge.counts)}")
+
+    atomic int[3] counts = atomic int[3] { atomic 1, atomic 2, atomic 3 }
+    _ = counts[2].fetchAdd(40)
+    Count[2] named = Count[2] { atomic 1, atomic 2 }
+    _ = named[1].fetchOr(4)
+    List<atomic int> typed = List<atomic int>()
+    typed.add(atomic 9)
+    print($"{counts[2].load()} {named[1].load()} {typed[0].load()}")
+
+    _ = Totals[1].fetchAdd(2)
+    shared atomic long total = new shared atomic 10
+    add(share total, 7)
+    print($"{Totals[1].load()} {total.load()}")
+}

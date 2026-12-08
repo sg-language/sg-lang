@@ -1,0 +1,145 @@
+// An array of values with a word in front of their type has that type in parentheses, as the
+// compiler shows it (choice 3173): `(raw int)[4]` is four raw pointers and `raw int[4]` one
+// pointer to four `int`; `(shared Node)[2]` is two owners and `shared Node[2]` one owner of two
+// nodes; `(weak Node)[2]` two looks; `(atomic raw Node)[2]` two atomic pointers. What follows
+// the `)` is the array's, and the type inside is written as anywhere else: `(raw int[4])[2]`
+// is two pointers to four `int`. An alias names the same type; `(atomic int)[3]` is `atomic
+// int[3]`, and `(shared Node)?[2]` is `shared Node?[2]`. Alone, `(atomic uint)[2][3]` holds
+// zeros, which `atomic uint[2][3]` alone cannot write.
+struct Node {
+    int value
+}
+
+alias Held = shared Node
+alias Look = weak Node
+alias Slot = atomic raw Node
+
+struct Family {
+    string name
+    (shared Node)[2] children
+    (weak Node)[2] seen
+}
+
+struct Pair<T> {
+    (shared T)[2] both
+}
+
+static (atomic long)[2] Hits = atomic long[2] { atomic 0, atomic 5 }
+
+(shared Node)[2] twins(int value) {
+    var node = new shared Node { value = value }
+    return (shared Node)[2] { share node, node }
+}
+
+int total(read (shared Node)[] nodes) {
+    int sum = 0
+    for node in nodes {
+        sum += node.value
+    }
+    return sum
+}
+
+int alive(read (weak Node)[] looks) {
+    int count = 0
+    for look in looks {
+        if share look is not null {
+            count += 1
+        }
+    }
+    return count
+}
+
+shared T first<T>(read (shared T)[] items) {
+    return share items[0]
+}
+
+void main() {
+    // Owners: two of them, and one owner of two nodes.
+    var a = new shared Node { value = 1 }
+    var b = new shared Node { value = 2 }
+    (shared Node)[2] two = (shared Node)[2] { share a, share b }
+    print($"{two[0].value} {two[1].value} {total(read two)} {same(two[0], a)}")
+    shared Node[2] one = new shared Node[2] { Node { value = 3 }, Node { value = 4 } }
+    print($"{one[1].value} {total(read twins(5))}")
+
+    // The alias and the parentheses name one type.
+    Held[2] named = two
+    (shared Node)[2] back = named
+    print(back[1].value)
+
+    // Looks, which keep nothing alive.
+    (weak Node)[2] looks = (weak Node)[2] { weak a, weak b }
+    print(alive(read looks))
+    b = new shared Node { value = 6 }
+    back[1] = share a
+    print(alive(read looks))
+    Look[2] lookNamed = looks
+    print(alive(read lookNamed))
+
+    // Owners that may be missing, written either way, and an array that may be missing.
+    (shared Node)?[2] maybe = shared Node?[2] { share a, null }
+    shared Node?[2] same = maybe
+    (shared Node)[2]? none = null
+    print($"{same[0]?.value ?? 0} {same[1]?.value ?? 0} {none is null}")
+
+    // Rows, a field of a struct, a list, a tuple and a generic struct.
+    var grid = (shared Node)[2][2] { {share a, share b}, {share b, share a} }
+    print($"{grid[0][1].value} {grid[1][1].value}")
+    var family = Family { name = "f", children = twins(7), seen = (weak Node)[2] { weak a, weak a } }
+    print($"{family.name} {family.children[1].value} {alive(read family.seen)}")
+    var list = List<(shared Node)[2]>()
+    for k in 0..3 {
+        list.add(twins(k))
+    }
+    print($"{list.length()} {list[2][0].value}")
+    ((shared Node)[2], int) pair = (twins(8), 1)
+    var (nodes, count) = pair
+    print($"{nodes[0].value} {count}")
+    var held = Pair<Node> { both = (shared Node)[2] { share a, share b } }
+    print($"{held.both[1].value} {first<Node>(read held.both).value}")
+
+    // Raw pointers: four of them, and one pointer to four `int`.
+    var block = Memory.allocate<int>(4)
+    var four = (raw int)[4]
+    unsafe {
+        for i in 0..4 {
+            block[i] = (i + 1) * 10
+            four[i] = block + i
+        }
+        print($"{four[3][0]} {four[0][0]}")
+    }
+    print($"{four[2] - four[0]} {Memory.sizeOf<(raw int)[4]>()} {Memory.sizeOf<raw int[4]>()}")
+    (raw int)[2][3] rows = (raw int)[2][3](null)
+    rows[1][2] = block
+    print($"{rows[1][2] == block} {rows[0][0] == null}")
+    (raw int[4])[2] blocks = (raw int[4])[2](null)
+    blocks[1] = unsafe (raw int[4])block
+    unsafe {
+        print(blocks[1][0][3])
+    }
+    print(Memory.sizeOf<(raw int[4])[2]>())
+
+    // Atomic pointers, and atomic numbers written either way, in a static too.
+    var cells = Memory.allocate<Node>(2)
+    (atomic raw Node)[2] heads = (atomic raw Node)[2] { atomic null, atomic null }
+    heads[1].store(cells)
+    print(heads[1].load() == cells)
+    print(heads[0].compareExchange(null, unsafe (cells + 1)) is Ok(_))
+    print(heads[0].load() - cells)
+    Slot[2] slots = heads
+    print($"{slots[1].exchange(null) == cells} {slots[1].load() == null} {Memory.sizeOf<(atomic raw Node)[2]>()}")
+    (atomic int)[3] counts = atomic int[3] { atomic 1, atomic 2, atomic 3 }
+    atomic int[3] alike = counts
+    _ = alike[2].fetchAdd(40)
+    _ = Hits[1].fetchAdd(2)
+    print($"{alike[2].load()} {Hits[1].load()}")
+    // Alone, in parentheses: every item at the zero of its type, an atomic pointer at `null`.
+    var zeros = (atomic uint)[2][3]
+    _ = zeros[1][2].fetchAdd(9)
+    var empty = (atomic raw Node)[3]
+    print($"{zeros[0][0].load()} {zeros[1][2].load()} {empty[2].load() == null} {Memory.sizeOf<(atomic uint)[2][3]>()}")
+    unsafe {
+        Memory.free(block)
+        Memory.free(cells)
+    }
+}

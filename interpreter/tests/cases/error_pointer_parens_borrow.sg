@@ -1,0 +1,13 @@
+// A borrow is written in front of the parentheses: an item of an array is not a borrow
+// (choice 3173).
+struct Node {
+    int value
+}
+
+int count(read (read shared Node)[] nodes) {
+    return nodes.length()
+}
+
+void main() {
+    print(1)
+}

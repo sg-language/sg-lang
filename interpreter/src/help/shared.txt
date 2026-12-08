@@ -11,6 +11,9 @@ SYNOPSIS
      shared T, shared T?
             the type of an owner, one that may be missing
 
+     (shared T)[4], shared T[4]
+            four owners; one owner of four values
+
      weak x a look that does not keep the value alive
 
      share w
@@ -47,6 +50,12 @@ DESCRIPTION
      Owners that point at each other in a circle keep each other alive. The
      side that does not own is made weak; the interpreter, the tests and a
      debug build report such a circle when the program ends.
+
+     An array of owners has their type in parentheses, (shared Node)[2], and a
+     function takes any number of them as read (shared Node)[]. Without them
+     shared holds the count too: new shared Node[2] { ... } is one owner of
+     two nodes. Two owners that may each be missing are shared Node?[2], the
+     same as (shared Node)?[2].
 
 EXAMPLES
    Two owners of one value

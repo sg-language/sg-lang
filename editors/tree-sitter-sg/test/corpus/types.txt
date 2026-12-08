@@ -434,6 +434,149 @@ void f(read (vector byte[16])[] a, (vector byte[16])?[2] b) {
             (identifier)))))))
 
 ================================================================================
+An array of values with a word in front of their type, the type in parentheses
+================================================================================
+
+void f(read (shared Node)[] a, (raw int[4])[2] b, (weak checked Node)?[2] c) {
+    (atomic raw Node)[4] d = (atomic raw Node)[4]
+    var e = (shared Node)[2] { x, y }
+    var g = (raw int)[4](null)
+    var h = (raw byte)p
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    return_type: (primitive_type)
+    name: (identifier)
+    parameters: (parameter_list
+      (parameter
+        type: (reference_type
+          type: (slice_type
+            element: (parenthesized_type
+              type: (shared_type
+                type: (type_identifier)))))
+        name: (identifier))
+      (parameter
+        type: (array_type
+          element: (parenthesized_type
+            type: (raw_pointer_type
+              type: (array_type
+                element: (primitive_type)
+                length: (integer_literal))))
+          length: (integer_literal))
+        name: (identifier))
+      (parameter
+        type: (array_type
+          element: (nullable_type
+            type: (parenthesized_type
+              type: (weak_type
+                type: (type_identifier))))
+          length: (integer_literal))
+        name: (identifier)))
+    body: (block
+      (variable_declaration
+        type: (array_type
+          element: (parenthesized_type
+            type: (atomic_type
+              type: (raw_pointer_type
+                type: (type_identifier))))
+          length: (integer_literal))
+        name: (identifier)
+        value: (array_expression
+          type: (array_type
+            element: (parenthesized_type
+              type: (atomic_type
+                type: (raw_pointer_type
+                  type: (type_identifier))))
+            length: (integer_literal))))
+      (variable_declaration
+        name: (identifier)
+        value: (array_expression
+          type: (array_type
+            element: (parenthesized_type
+              type: (shared_type
+                type: (type_identifier)))
+            length: (integer_literal))
+          body: (initializer_list
+            (identifier)
+            (identifier))))
+      (variable_declaration
+        name: (identifier)
+        value: (array_expression
+          type: (array_type
+            element: (parenthesized_type
+              type: (raw_pointer_type
+                type: (primitive_type)))
+            length: (integer_literal))
+          arguments: (argument_list
+            (null_literal))))
+      (variable_declaration
+        name: (identifier)
+        value: (cast_expression
+          type: (raw_pointer_type
+            type: (primitive_type))
+          value: (identifier))))))
+
+================================================================================
+Owners that may each be missing, built as an array, and one owner of an array
+================================================================================
+
+void f() {
+    var x = shared Node?[2] { share a, null }
+    var y = shared checked Node?[2]
+    var z = new shared int[4](0)
+    shared Node?[2] same = x
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    return_type: (primitive_type)
+    name: (identifier)
+    parameters: (parameter_list)
+    body: (block
+      (variable_declaration
+        name: (identifier)
+        value: (array_expression
+          type: (shared_type
+            type: (array_type
+              element: (nullable_type
+                type: (type_identifier))
+              length: (integer_literal)))
+          body: (initializer_list
+            (share_expression
+              value: (identifier))
+            (null_literal))))
+      (variable_declaration
+        name: (identifier)
+        value: (array_expression
+          type: (shared_type
+            type: (array_type
+              element: (nullable_type
+                type: (type_identifier))
+              length: (integer_literal)))))
+      (variable_declaration
+        name: (identifier)
+        value: (new_expression
+          value: (array_expression
+            type: (array_type
+              element: (primitive_type)
+              length: (integer_literal))
+            arguments: (argument_list
+              (integer_literal)))))
+      (variable_declaration
+        type: (shared_type
+          type: (array_type
+            element: (nullable_type
+              type: (type_identifier))
+            length: (integer_literal)))
+        name: (identifier)
+        value: (identifier)))))
+
+================================================================================
 Types in the body of a function
 ================================================================================
 

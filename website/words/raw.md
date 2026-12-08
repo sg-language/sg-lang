@@ -13,6 +13,7 @@ learn: ../docs/learn/book/12-unsafe.md#raw-memory
 | `raw T` | the address of a `T`, C's `T*`: it owns nothing and may be `null` |
 | `raw void` | the address of memory of no known type, C's `void*` |
 | `raw raw byte` | the address of an address, C's `char**` |
+| `(raw int)[4]`, `raw int[4]` | four addresses, C's `int* a[4]`; one address of four `int`, C's `int (*a)[4]` |
 | `Memory.allocate<T>(n)` | room for `n` items, all zero, as a `raw T` |
 | `unsafe Memory.reallocate(p, old, new)` | the block of `p`, which holds `old` items, made to hold `new`, as a new `raw T` |
 | `unsafe p[i]`, `unsafe (p + n)` | an item, and the address `n` items further |
@@ -45,6 +46,10 @@ It differs from the other ways to reach a value. A `T*` owns its value, is freed
 moved and not copied, and is never `null` unless it is a `T*?`. A borrow, `read T` or `ref T`, is followed by
 the checker and does not outlive what it borrows. A `raw T` is copied freely, kept in a field, given back from
 a function and compared with `null`; it is already nullable, so `raw T?` is not written.
+
+An array of raw pointers has their type in parentheses, `(raw int)[4]`: four addresses, each `null` when the array
+is written alone. Without them `raw` holds the count too, and `raw int[4]` is one address of four `int`. The type
+in the parentheses is written as it is anywhere else, so `(raw int[4])[2]` is two addresses of four `int` each.
 
 A raw pointer points at plain data only: numbers, `bool`, `char`, raw pointers, and arrays and structs of them,
 laid out as C lays them out. `Memory.sizeOf<T>()` gives the bytes a `T` takes, and `Memory.offsetOf<T>(field)`

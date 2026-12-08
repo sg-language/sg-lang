@@ -1,0 +1,11 @@
+error: a raw pointer is written in parentheses only before the counts of an array of raw pointers: `(raw int)[4]`
+  without them it is `raw int*`, where `raw` holds the `*` too
+  --> error_pointer_parens_alone.sg:8:11
+ 8 | int boxed((raw int)* p) {
+   |           ^^^^^^^^^
+
+error: a `shared` value is written in parentheses only before the counts of an array of `shared` values: `(shared Node)[4]`
+  --> error_pointer_parens_alone.sg:14:5
+ 14 |     (shared Node) one = share a
+    |     ^^^^^^^^^^^^^
+  hint: one `shared` value is written without parentheses: `shared Node`

@@ -1,0 +1,12 @@
+// Without parentheses the count of an array of atomic pointers would go inside the pointer: the
+// hint writes the pointer in parentheses, its counts as they were (choice 3173).
+struct Node {
+    int value
+}
+
+struct Table {
+    atomic raw Node[2][4] slots
+}
+
+void main() {
+}

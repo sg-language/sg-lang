@@ -1,0 +1,18 @@
+// Two owners and one owner of an array of two are two types, and so are four raw pointers and
+// one pointer to four `int`: the compiler shows each as it is written (choice 3173).
+struct Node {
+    int value
+}
+
+alias Ptr = raw int
+
+void owners() {
+    (shared Node)[2] two = new shared Node[2] { Node { value = 1 }, Node { value = 2 } }
+    _ = two
+}
+
+void main() {
+    raw int[4] four = Ptr[4]
+    _ = four
+    owners()
+}
