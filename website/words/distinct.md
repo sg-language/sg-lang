@@ -33,7 +33,8 @@ becomes a distinct type on its own, and a distinct type becomes no other: nothin
 A cast says the change where it is made, `(UserId)n` to the type and `(long)id` from it, and follows the rules
 of a cast to and from the base, so `(Level)wide` panics when `wide` does not fit a `byte` under `Level`. A cast
 between two distinct types is written the same way: `(OrderId)id`. A name in parentheses in front of `-` is a
-value, so `(Cents)-5` subtracts 5 from the type and is an error, whose fix is `(Cents)(-5)`.
+value, so `(Cents)-5` subtracts 5 from the type and is an error, whose fix is `(Cents)(-5)`. A distinct type has
+no zero value, since user 0 is an id nobody chose: a field of one is given in its literal, or has a default.
 
 A distinct type has the operators of its base, between two values of the one type: `+`, `-`, `*`, `/`, `%`,
 the comparisons, and for an integer the bit operators and the shifts. Arithmetic gives the type again, so

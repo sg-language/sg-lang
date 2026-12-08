@@ -32,6 +32,9 @@ tasks share one as a `shared atomic T` and need no `lock` around it.
 `notifyOne` or `notifyAll`, and it looks again after every wake. A change without a notify wakes nobody. A
 thread holds its thread while it waits, so an async function waits with `await lock ... when` instead.
 
+The zero value of an `atomic T` is the zero of `T`: an `atomic long` field that a literal leaves out starts at 0,
+ready to count.
+
 Each operation is sequentially consistent unless an order is written last: `Relaxed`, `Acquire`, `Release`,
 `AcquireRelease` or `SequentiallyConsistent`, the variants of `MemoryOrder`. An order the operation cannot keep
 is a compile error.

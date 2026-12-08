@@ -1,7 +1,12 @@
-// `T {}` as a default value builds a value from the default values of its fields: every field
-// has one.
+// `T {}` as a default value builds a value from the default values of its fields and the zero
+// values of their types: a field of an enum has neither (choice 3154).
+enum Unit {
+    Meter
+    Foot
+}
+
 struct Range {
-    int low
+    Unit unit
     int high = 10
 }
 

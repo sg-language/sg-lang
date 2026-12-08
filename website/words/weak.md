@@ -30,7 +30,8 @@ keeps the value alive for as long as it lives.
 
 A `weak T?` may also be missing. There is one `null` for both cases: `w is null` asks whether it looks at
 anything, and `share w is null` whether what it looks at is still alive. A program asks both only where the
-difference matters.
+difference matters. A field of a `weak T?` that a literal leaves out is `null`, its zero value; a `weak T`
+always looks at a value, so it has none and is given.
 
 What `weak` is for is a circle. Owners that point at each other, as a parent and its children, keep each
 other alive, and nothing frees them. The side that does not own is made `weak`: a child's link to its parent,

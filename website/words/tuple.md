@@ -34,7 +34,8 @@ An item is read by its place, `pair.0`, `pair.1`. The items may also have names,
 Either every item has a name or none has. A value has no names of its own: `(a / b, a % b)` takes them from the
 type it is given to, and a tuple with names goes where one without names of the same types is taken, and back.
 Two tuples whose items are named otherwise, `(int width, int height)` and `(int height, int width)`, do not go
-into each other: their names say different things.
+into each other: their names say different things. A tuple has a zero value when each item has one, the tuple of
+their zeros: a field of `(int, string)` that a literal leaves out is `(0, "")`.
 
 `var (q, r) = value` takes a tuple apart: each name is given the item at its place, and `_` passes one over. A
 name that is the name of another item of the tuple is an error, so a swapped pair is not taken for the right

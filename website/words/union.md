@@ -34,7 +34,8 @@ which does not. The two are not mixed in one union.
 A union lists its variants, one per line, with no commas. A value of it is always exactly one of them. A variant
 carries values, written like the parameters of a function: `Rect(int width, int height)`, or nothing, `Empty`;
 at least one variant carries values, since a list of names is an [`enum`](enum.md). A value is built with the
-union's name in front, `Shape.Rect(3, 4)`, and every value the variant carries must be given.
+union's name in front, `Shape.Rect(3, 4)`, and every value the variant carries must be given. A union has no
+zero value, since no variant is one nobody chose: a field of one is given in its literal.
 
 `match` looks inside a union and must have an arm for every variant, so a variant added later shows each place
 that has to handle it. `is` tests for one variant in a condition. In a pattern the variant is written without

@@ -1,0 +1,22 @@
+// A raw pointer and a pointer to a function of C may be `null` as they are, so `null` is a
+// default of a field and of a parameter of them, as it is of a `T?` (choice 3170); left out,
+// each is `null`, its zero value (choice 3169).
+struct Handles {
+    raw int data = null
+    CFunc<int, int> callback = null
+    raw byte other
+    CFunc<int, int> fallback
+}
+
+bool missing(raw int data = null, CFunc<int, int> callback = null) {
+    return data == null && callback == null
+}
+
+void main() {
+    var handles = Handles {}
+    print(handles.data == null)
+    print(handles.callback == null)
+    print(handles.other == null)
+    print(handles.fallback == null)
+    print(missing())
+}

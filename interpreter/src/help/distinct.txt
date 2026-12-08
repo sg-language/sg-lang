@@ -48,7 +48,8 @@ DESCRIPTION
      byte under Level. A cast between two distinct types is written the same
      way: (OrderId)id. A name in parentheses in front of - is a value, so
      (Cents)-5 subtracts 5 from the type and is an error, whose fix is
-     (Cents)(-5).
+     (Cents)(-5). A distinct type has no zero value, since user 0 is an id
+     nobody chose: a field of one is given in its literal, or has a default.
 
      A distinct type has the operators of its base, between two values of the
      one type: +, -, *, /, %, the comparisons, and for an integer the bit

@@ -1,0 +1,12 @@
+// A distinct type has no zero value: user 0 is an id nobody chose (choice 3168).
+distinct UserId = long
+
+struct Order {
+    UserId owner
+    long total
+}
+
+void main() {
+    var order = Order { total = 5 }
+    _ = order
+}

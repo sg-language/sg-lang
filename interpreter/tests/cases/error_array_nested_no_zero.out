@@ -1,6 +1,6 @@
-error: `string` has no zero value, so `string[2][2]` alone cannot fill the array
-  the zero values are 0 for a number, `false` for a `bool` and `null` for a `T?`
-  --> error_array_nested_no_zero.sg:2:13
- 2 |     var m = string[2][2]
-   |             ^^^^^^^^^^^^
-  hint: write the items one by one: `string[2][2] { ... }`
+error: `Shape` has no zero value, so `Shape[2][2]` alone cannot fill the array
+  the zero values are 0, `false`, `null`, `""`, an empty collection and the set of no flag, and the structs, tuples and arrays made of them
+  --> error_array_nested_no_zero.sg:8:13
+ 8 |     var m = Shape[2][2]
+   |             ^^^^^^^^^^^
+  hint: write the items one by one: `Shape[2][2] { ... }`

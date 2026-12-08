@@ -280,6 +280,7 @@ pub(crate) fn children<'a>(expr: &'a Expr, each: &mut dyn FnMut(&'a Expr)) {
         | ExprKind::Embed(_)
         | ExprKind::FuncRef(_)
         | ExprKind::CVar(_)
+        | ExprKind::Zero(None)
         | ExprKind::End => {}
         ExprKind::Interp(parts) => {
             for part in parts {
@@ -302,6 +303,7 @@ pub(crate) fn children<'a>(expr: &'a Expr, each: &mut dyn FnMut(&'a Expr)) {
         | ExprKind::Try { expr: inner, .. }
         | ExprKind::Await(inner)
         | ExprKind::Unsafe(inner)
+        | ExprKind::Zero(Some(inner))
         | ExprKind::RawCast { expr: inner, .. }
         | ExprKind::Unbox(inner)
         | ExprKind::AsSlice(inner)

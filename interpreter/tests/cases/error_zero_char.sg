@@ -1,0 +1,11 @@
+// A `char` has no zero value: `'\0'` is a character nobody chose (choice 3165). A default is
+// written where one is meant.
+struct Format {
+    char separator
+    bool quoted
+}
+
+void main() {
+    var format = Format { quoted = true }
+    _ = format
+}

@@ -1,0 +1,6 @@
+error: `Order` has no zero value, so `Order[2]` alone cannot fill the array
+  its field `shape` is a `Shape`, a union, which has none
+  --> error_array_struct_no_zero.sg:14:18
+ 14 |     var orders = Order[2]
+    |                  ^^^^^^^^
+  hint: write the items one by one: `Order[2] { ... }`

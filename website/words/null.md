@@ -13,7 +13,7 @@ learn: ../docs/learn/book/06-null-and-errors.md#t-and-null
 | `int? count = null` | a variable that holds nothing yet |
 | `return null` | a function that returns a `T?` gives nothing back |
 | `greet(null)` | an argument for a parameter of a `T?` |
-| `User { nickname = null }`, `string? nickname = null` | a field that holds nothing, and a default of a field |
+| `User { nickname = null }`, `string? nickname = null` | a field that holds nothing, and a default of a field; a `T?` left out is `null` too |
 | `x is null`, `x is not null` | the test |
 | `null => ...`, `Go(null)` | a pattern in a `match`, at the top or inside a variant |
 | `ready ? value : null` | an arm of `?:` that makes it a `T?` |
@@ -80,7 +80,8 @@ hello, Ada
 User { name = "Ada", nickname = null, age = null }
 ```
 
-`nickname` has a default, so it is left out where `ada` is built; `age` has none and is given `null` by hand.
+`nickname` has a default, so it is left out where `ada` is built; `age` is given `null` by hand, which it would
+hold left out too, since `null` is the zero value of a `T?`.
 
 ### `null` in a `match`
 

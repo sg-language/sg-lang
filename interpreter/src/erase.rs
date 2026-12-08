@@ -273,6 +273,7 @@ pub(crate) fn expr(expr: &mut Expr) {
         | ExprKind::Embed(_)
         | ExprKind::FuncRef(_)
         | ExprKind::CVar(_)
+        | ExprKind::Zero(None)
         | ExprKind::End => {}
         ExprKind::SizeOf { of, .. } => ty(of),
         ExprKind::Constant { ty: of, .. } => ty(of),
@@ -304,6 +305,7 @@ pub(crate) fn expr(expr: &mut Expr) {
         | ExprKind::Try { expr: inner, .. }
         | ExprKind::Await(inner)
         | ExprKind::Unsafe(inner)
+        | ExprKind::Zero(Some(inner))
         | ExprKind::RawCast { expr: inner, .. }
         | ExprKind::Unbox(inner)
         | ExprKind::AsSlice(inner)

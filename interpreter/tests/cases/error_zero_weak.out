@@ -1,0 +1,6 @@
+error: `Child` is missing `parent`
+  a field left out takes its default, or else the zero value of its type
+  `weak Node` has no zero value
+  --> error_zero_weak.sg:13:17
+ 13 |     var child = Child { value = 1 }
+    |                 ^^^^^^^^^^^^^^^^^^^

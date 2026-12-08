@@ -13,7 +13,7 @@ library: ../docs/library/collections.md#tn
 |---|---|
 | `int[4] { 2, 3, 5, 7 }` | an array of its items, every one written |
 | `int[5](7)` | one value in every item |
-| `byte[16]` | every item zero: 0, `false` or `null` |
+| `byte[16]`, `string[4]`, `Point[3]` | every item at the zero value of its type: `0`, `false`, `null`, `""`, `Point {}` |
 | `byte[BlockSize]` | the count an integer `const` holds |
 | `xs[i]`, `xs[i] = v`, `xs[^1]` | one item, read or written |
 | `int[2][3]` | an array of arrays: two items, each an `int[3]`, as in C |

@@ -2176,6 +2176,13 @@ pub enum ExprKind {
     /// (1921). It stands only as the left of that `-`, the whole of an index or of an end of
     /// a range, and each back end gives it the length of the receiver it computed once.
     End,
+    /// Inserted by the checker where a literal leaves out a field that has no default, and for
+    /// `T[N]` written alone: the zero value of the type of the expression (choices 3154 and
+    /// 3164 to 3171), which owns nothing and is all zero bytes in compiled code: 0, `false`,
+    /// `null`, `""`, an empty collection, and tuples and arrays of them. A struct's zero is the
+    /// literal of its defaults, which the checker writes as a `StructLit`; with one inside it,
+    /// an array is `Zero(Some(item))`, each item the value `item` makes, made anew for each.
+    Zero(Option<Box<Expr>>),
 }
 
 /// How a `shared checked T` is reached.

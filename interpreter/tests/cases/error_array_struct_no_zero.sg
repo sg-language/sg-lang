@@ -1,0 +1,16 @@
+// A struct whose field has no zero value has none either, and an array of it alone says which
+// field (choices 3154, 3167).
+union Shape {
+    Circle(int radius)
+    Square(int side)
+}
+
+struct Order {
+    int id
+    Shape shape
+}
+
+void main() {
+    var orders = Order[2]
+    _ = orders
+}

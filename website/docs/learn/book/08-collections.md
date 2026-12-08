@@ -39,8 +39,9 @@ true
 
 The length is part of the type: an `int[4]` is four `int`s, kept in the variable or inside the struct that holds
 it, with nothing on the heap. It is built from its items (`int[4] { 2, 3, 5, 7 }`), from one value for every
-item (`int[5](7)`), or with zeros (`byte[3]`; `false` and `null` for those types). An array of `ICopyable` items
-is copied like a number, as `copy` shows; any other array is moved.
+item (`int[5](7)`), or alone, every item at the zero value of its type (`byte[3]` is zeros, `string[2]` two
+`""`, `Point[3]` three `Point {}`). An item with no zero value, an enum, a union or a `char`, is written. An array
+of `ICopyable` items is copied like a number, as `copy` shows; any other array is moved.
 
 An index is checked. When the compiler knows it, a wrong one does not compile:
 

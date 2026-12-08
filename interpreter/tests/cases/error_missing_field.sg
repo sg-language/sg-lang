@@ -1,9 +1,16 @@
-struct Point {
-    int x
-    int y
+// A field without a default is given in the literal when its type has no zero value: no variant
+// of a union is one nobody chose (choice 3154).
+union Shape {
+    Circle(int radius)
+    Square(int side)
+}
+
+struct Order {
+    int id
+    Shape shape
 }
 
 void main() {
-    var p = Point { x = 1 }
-    print(p.x)
+    var order = Order { id = 1 }
+    _ = order
 }

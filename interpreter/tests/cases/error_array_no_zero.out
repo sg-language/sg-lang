@@ -1,6 +1,6 @@
-error: `string` has no zero value, so `string[2]` alone cannot fill the array
-  the zero values are 0 for a number, `false` for a `bool` and `null` for a `T?`
-  --> error_array_no_zero.sg:2:17
- 2 |     var names = string[2]
-   |                 ^^^^^^^^^
-  hint: write the items one by one: `string[2] { ... }`
+error: `char` has no zero value, so `char[2]` alone cannot fill the array
+  the zero values are 0, `false`, `null`, `""`, an empty collection and the set of no flag, and the structs, tuples and arrays made of them
+  --> error_array_no_zero.sg:3:19
+ 3 |     var letters = char[2]
+   |                   ^^^^^^^
+  hint: write the items one by one: `char[2] { ... }`

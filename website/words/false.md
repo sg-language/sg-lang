@@ -11,7 +11,7 @@ learn: ../docs/learn/book/02-values.md#bool-and-char
 | Form | What it is |
 |---|---|
 | `var found = false`, `return false` | the value, kept or given back |
-| `bool done = false` in a struct | the default of a field |
+| `bool done` in a struct | `false` where a literal leaves it out: the zero value of a `bool` |
 | `bool verbose = false` in a parameter | the default of a parameter |
 | `bool[30]`, `bool[30](false)` | an array of `false`: alone, it is filled with its zero value |
 | `i < n && xs[i] > 0` | when the left side is `false`, the right side never runs |
@@ -27,20 +27,20 @@ that is not there, `add` of a `HashSet` for an item that already was. `!false` i
 `&&` stops at `false`: when its left side is `false`, so is the whole, and the right side is not run. That is
 what makes `i < xs.length() && xs[i] > 0` safe. `||` with a `false` on the left gives its right side.
 
-A variable and a field get no value by themselves: a struct literal that leaves out a `bool` field is an
-error, unless the field has a default, `bool done = false`. A parameter may have one too. In an array, `false`
-is the zero value: `bool[30]` alone holds thirty `false`.
+`false` is the zero value of a `bool`: a `bool` field that a struct literal leaves out is `false`, unless the
+field has a default written, `bool open = true`, and `bool[30]` alone holds thirty `false`. A variable gets no
+value by itself, and a call leaves a parameter out only when it has a default, `bool verbose = false`.
 
 `false` is not `0`: `bool found = 0` is refused, and so is `!` on a number. It is printed as `false`.
 
 ## Examples
 
-### A default
+### Left out
 
 ```sg
 struct Job : IFormattable {
     string title
-    bool done = false
+    bool done
 }
 
 void show(read List<Job> jobs, bool verbose = false) {
@@ -71,7 +71,8 @@ all:
   Job { title = "test", done = true }
 ```
 
-`write` is built without `done`, and gets `false`. A call that leaves out `verbose` gives it `false`.
+`write` is built without `done`, which is then `false`, the zero value of a `bool`. A call that leaves out
+`verbose` gives it `false`, its default.
 
 ### `&&` stops at `false`
 
@@ -188,30 +189,6 @@ false
 `return false` after the loop is the answer when nothing was found, an empty list included.
 
 ## What the compiler refuses
-
-### A field left out
-
-```sg error
-struct Job {
-    string title
-    bool done
-}
-
-void main() {
-    var job = Job { title = "write" }
-    print(job.done)
-}
-```
-
-```text
-error: `Job` is missing `done`
-  every field gets a value; there is no uninitialized memory
-  --> example.sg:7:15
- 7 |     var job = Job { title = "write" }
-   |               ^^^^^^^^^^^^^^^^^^^^^^^
-```
-
-`bool done = false` in the struct gives the field its default.
 
 ### `0` for `false`
 

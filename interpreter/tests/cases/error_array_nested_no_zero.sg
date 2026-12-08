@@ -1,4 +1,10 @@
+// The items of an array of arrays of a union: a union has no zero value (choice 3154).
+union Shape {
+    Circle(int radius)
+    Square(int side)
+}
+
 void main() {
-    var m = string[2][2]
-    print(m)
+    var m = Shape[2][2]
+    _ = m
 }

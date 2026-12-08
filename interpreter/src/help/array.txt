@@ -9,8 +9,9 @@ SYNOPSIS
      int[5](7)
             one value in every item
 
-     byte[16]
-            every item zero: 0, false or null
+     byte[16], string[4], Point[3]
+            every item at the zero value of its type: 0, false, null, "",
+            Point {}
 
      byte[BlockSize]
             the count an integer const holds

@@ -1,0 +1,6 @@
+error: `Event` is missing `at`
+  a field left out takes its default, or else the zero value of its type
+  `DateTime`, made by its functions, has no zero value
+  --> error_zero_made_by_functions.sg:9:17
+ 9 |     var event = Event { name = "start" }
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^

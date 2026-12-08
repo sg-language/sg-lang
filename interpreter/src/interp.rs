@@ -3278,7 +3278,9 @@ fn filled(item: &Ty, value: &Value) -> Value {
     }
 }
 
-/// The value every item of `byte[16]` starts with; a row of zeros in an array of arrays.
+/// The zero value of a type (choice 3154): what every item of `byte[16]` starts with, a row of
+/// zeros in an array of arrays, and what `ExprKind::Zero` gives. The checker puts one in only
+/// where the type has it and no struct is inside, each item made anew: no two share a list.
 fn zero(ty: &Ty) -> Value {
     match ty {
         Ty::Array(item, length) => match (matches!(**item, Ty::Array(..)), Items::filled(&zero(item), *length)) {
@@ -3288,7 +3290,17 @@ fn zero(ty: &Ty) -> Value {
         Ty::Int(ty) => Value::Int(*ty, 0),
         Ty::Float(ty) => Value::Float(*ty, 0.0),
         Ty::Bool => Value::Bool(false),
-        Ty::Nullable(_) => Value::Null,
+        Ty::Nullable(_) | Ty::Raw(_) | Ty::CFunc(..) => Value::Null,
+        Ty::Str => Value::Str(String::new().into()),
+        Ty::List(item) => Value::List(Items::empty(item, 0).unwrap_or_else(|| Items::of_values(Vec::new()))),
+        Ty::Map(..) => Value::Map(Rc::new(RefCell::new(Entries::new()))),
+        Ty::Set(_) => Value::Set(Rc::new(RefCell::new(Table::new()))),
+        // What an atomic value holds; a vector is held as the array it is made from (2418).
+        Ty::Atomic(inner) => zero(inner),
+        Ty::Vector(item, length) => zero(&Ty::Array(item.clone(), *length)),
+        // The set of a `flags enum` with no flag in it, as `Access.none()` gives it (3164).
+        Ty::Enum(owner) => Value::Enum(owner.as_str().into(), 0, Rc::new(Vec::new())),
+        Ty::Tuple(items, _) => Value::Struct(TUPLE.into(), Fields::plain(items.iter().map(|item| cell(zero(item))).collect())),
         _ => unreachable!("the checker only lets a type with a zero value be filled this way"),
     }
 }
@@ -6952,6 +6964,8 @@ impl<'a, 'e> Interp<'a, 'e> {
             // `Memory.allocate<T>(n)`
             ExprKind::Allocate { .. } => self.allocate_value(expr, frame),
             ExprKind::Array { .. } => self.array_value(expr, frame),
+            ExprKind::Zero(None) => Ok(zero(&expr.ty)),
+            ExprKind::Zero(Some(item)) => self.zeros(expr, item, frame),
             ExprKind::Slice { .. } => self.slice_value(expr, frame),
             ExprKind::Cast { .. } => self.cast_value(expr, frame),
             // A union is its bytes: zero, with the one field given written over them.
@@ -7444,6 +7458,21 @@ impl<'a, 'e> Interp<'a, 'e> {
         }
         // A window in the design; a copy here, which cannot be told apart.
         Ok(Value::Str(text[start..end].to_string().into()))
+    }
+
+    /// An array each of whose items is the value `item` makes, made anew for each: the zero of
+    /// an array of structs, each the literal of their defaults (choices 3154, 3167).
+    #[inline(never)]
+    fn zeros(&mut self, expr: &'a Expr, item: &'a Expr, frame: &mut Frame) -> Res<Value> {
+        let Ty::Array(_, length) = &expr.ty else { unreachable!("the checker gives an array its type") };
+        let mut cells = Vec::new();
+        if cells.try_reserve_exact(*length).is_err() {
+            return Err(Diag::panic(expr.span, format!("there is no memory for an array of {length} items")).into());
+        }
+        for _ in 0..*length {
+            cells.push(cell(strip(self.expr(item, frame)?)));
+        }
+        Ok(Value::Array(Items::of(cells)))
     }
 
     #[inline(never)]

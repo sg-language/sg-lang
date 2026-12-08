@@ -26,7 +26,8 @@ one. The items are integers of a size of their own (`byte` to `ulong`, `nint`, `
 or a distinct type of one of them (`vector Cents[4]`, cast to and from `Cents[4]`), and the vector is 8, 16, 32 or 64 bytes in all: one register, or two or four. It lies at a multiple of its size
 wherever it is kept, on the heap too, and a struct that holds one is aligned so.
 
-It has no operations of its own. It is made from its array by a cast and turned back into one by another; it is
+It has no operations of its own. It is made from its array by a cast and turned back into one by another, and a
+field of one that a literal leaves out, or an item of `Block[4]` alone, is zeros, the zero value of its items; it is
 copied as a value, kept in a field, a `List`, an array, a `T?` or a `shared` value, and given to functions and
 returned. What is done with the numbers, an addition of sixteen bytes at once or a lookup in a table, is written
 in a library of C with the instructions of the processor (`<arm_neon.h>`, `<immintrin.h>`), which SG calls with

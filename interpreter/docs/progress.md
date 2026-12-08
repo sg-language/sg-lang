@@ -1216,6 +1216,14 @@ finder waited for a read, and a delay that read waited for never ended, since th
 every task waits. A panic while a static is found ends the program in the interpreter too, as in compiled code
 (2622, 3163): under a group it ended the task alone, and the next task that read the static found it again.
 
+A field a literal leaves out takes its default, or else the zero value of its type (3154), and `T[N]` alone fills
+its items with the zero of any type that has one (3167): `""` for a text, an empty collection, the set of no flag
+for a `flags enum` (3164), the zero of `T` for an `atomic T` (3166), `null` for a raw pointer and a `CFunc` (3169),
+zeros for a vector, and a struct built from its defaults and zeros, each made anew. A `char`, a `distinct` type, a
+union, an enum, a `T*`, a token and a struct whose literal cannot be written there have none, and the error says
+why, down the fields of a struct (3165, 3168, 3171). `null` is a default of a `raw` or `CFunc` field or parameter,
+where two hints pointed at each other (3170).
+
 Next come the heavy level of the stand and the whole table of the file server, run at night. XML is not in `std` (1551, in place of 1413)
 and is left to the community, not an official package (2427). After them come the reference of the language on the site
 (1394), the rest of the third stage of the generator of programs, which moves, and the preview (942) with

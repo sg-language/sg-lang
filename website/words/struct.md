@@ -14,7 +14,7 @@ learn: ../docs/learn/book/05-structs-and-enums.md#structs-and-their-fields
 | `T field = value` | a field with a default value |
 | `readonly T field`, `public T field` | a field given only when the value is built; a field other modules see |
 | `struct Name : ICopyable, IFormattable` | a type that takes built-in interfaces |
-| `Name { field = value, ... }` | a value, every field given or left to its default |
+| `Name { field = value, ... }` | a value; a field left out takes its default, or the zero value of its type |
 | `value.field` | a field, read or written |
 | `T m(read this)`, `ref this`, `this` | a method that looks, changes, or takes the value |
 | `Name create(...)`, `Name(...)` | a constructor, and the short way to call it |
@@ -26,9 +26,12 @@ learn: ../docs/learn/book/05-structs-and-enums.md#structs-and-their-fields
 
 A struct puts several values together under one name. Each field is written type first, one per line. A value
 is built by naming its fields, in any order: `Book { title = "Dune", pages = 412 }`. Every field gets a value
-when the value is built. A field with a default may be left out; any other field must be given. In the head of
-an `if`, `while` or `for`, where `{` starts the block, a literal goes in parentheses:
-`if p == (Point { x = 1, y = 2 }) {`.
+when the value is built: a field left out takes its default, or else the zero value of its type, which is `0`,
+`false`, `null`, `""`, an empty collection, the set of no flag, or a struct, a tuple or an array of them. A type
+with no zero value is given, or its field has a default written: an enum or a union, since no variant is one
+nobody chose, a `char`, a `distinct` type, a `T*`, a `Func`, a task, and a type its module builds with its own
+functions, as `DateTime`. In the head of an `if`, `while` or `for`, where `{` starts the block, a literal goes
+in parentheses: `if p == (Point { x = 1, y = 2 }) {`.
 
 Methods are written inside the struct. The first parameter says what a method does with the value it is called
 on: `read this` only looks, `ref this` may change it, and `this` takes it, so the caller's variable is used up.
@@ -254,13 +257,18 @@ is kept, the heap included.
 
 ## What the compiler refuses
 
-### A field left out
+### A field with no zero value left out
 
 ```sg error
+enum Cover {
+    Hard
+    Soft
+}
+
 struct Book {
     string title
     int pages
-    bool lent = false
+    Cover cover
 }
 
 void main() {
@@ -270,14 +278,16 @@ void main() {
 ```
 
 ```text
-error: `Book` is missing `pages`
-  every field gets a value; there is no uninitialized memory
-  --> example.sg:8:16
- 8 |     var book = Book { title = "Dune" }
-   |                ^^^^^^^^^^^^^^^^^^^^^^^
+error: `Book` is missing `cover`
+  a field left out takes its default, or else the zero value of its type
+  `Cover`, an enum, has no zero value
+  --> example.sg:13:16
+ 13 |     var book = Book { title = "Dune" }
+    |                ^^^^^^^^^^^^^^^^^^^^^^^
 ```
 
-`lent` may be left out, since it has a default; `pages` has none.
+`pages` may be left out, and is `0`; an enum has no zero value, since neither cover is one nobody chose. `cover`
+is given, or the field has a default: `Cover cover = Cover.Soft`.
 
 ### Changing a `readonly` field
 

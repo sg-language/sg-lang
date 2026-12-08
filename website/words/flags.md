@@ -45,7 +45,8 @@ comparisons, so `a & b == c` compares `a & b` with `c`.
 
 `a.has(b)` tells whether `a` has every flag of `b`; `b` may be several flags, `a.has(Access.Read |
 Access.Write)`, and every set has the set with no flag. `a.isEmpty()` tells whether `a` has no flag, and
-`Access.none()` is that set. A set is not a `bool`: `if a & Access.Write` is an error whose hint is `has`.
+`Access.none()` is that set, the zero value of the enum: a field of it that a literal leaves out holds it, and so
+does each item of `Access[4]` alone. A set is not a `bool`: `if a & Access.Write` is an error whose hint is `has`.
 
 `for flag in a` gives each flag of the set, one bit each, in the order the enum declares them: a variant of
 several bits is not given, its flags are. The loop goes over a copy of the set made as it starts, so a change of

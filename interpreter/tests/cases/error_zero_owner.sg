@@ -1,0 +1,15 @@
+// An owner of a value on the heap has no zero value: it would make a value nobody chose
+// (choice 3171).
+struct Node {
+    int value
+}
+
+struct Tree {
+    int size
+    Node* root
+}
+
+void main() {
+    var tree = Tree { size = 0 }
+    _ = tree
+}

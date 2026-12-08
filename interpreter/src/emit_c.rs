@@ -2662,7 +2662,8 @@ fn may_leave(expr: &Expr) -> bool {
     let any = |list: &mut dyn Iterator<Item = &Expr>| list.filter(|inner| may_leave(inner)).count() > 0;
     match &expr.kind {
         ExprKind::Try { .. } | ExprKind::Return(_) | ExprKind::Match { .. } | ExprKind::Select { .. } => true,
-        ExprKind::Await(inner) | ExprKind::Unsafe(inner) | ExprKind::RawCast { expr: inner, .. } => may_leave(inner),
+        ExprKind::Await(inner) | ExprKind::Unsafe(inner) | ExprKind::RawCast { expr: inner, .. } | ExprKind::Zero(Some(inner)) => may_leave(inner),
+        ExprKind::Zero(None) => false,
         ExprKind::Int(..) | ExprKind::Float(..) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Char(_) | ExprKind::Null | ExprKind::Var(_) | ExprKind::FuncRef(_) | ExprKind::CVar(_) | ExprKind::Constant { .. } | ExprKind::Const(_) | ExprKind::Static(_) | ExprKind::Embed(_) | ExprKind::SizeOf { .. } | ExprKind::End => false,
         // A `return` or a `try` in a lambda leaves the lambda.
         ExprKind::Lambda(_) => false,
@@ -11427,6 +11428,9 @@ impl<'a> Emitter<'a> {
             }
             ExprKind::Index { recv, index, .. } => Effect::Stops.max(of(recv)).max(of(index)),
             ExprKind::Unsafe(inner) | ExprKind::RawCast { expr: inner, .. } => of(inner),
+            // A zero value is made of nothing the program holds (choice 3154).
+            ExprKind::Zero(None) => Effect::Reads,
+            ExprKind::Zero(Some(item)) => of(item),
             // It allocates, and stops the program on a count below 0.
             ExprKind::Allocate { args, .. } => Effect::Acts.max(all(&mut args.iter())),
             ExprKind::Slice { recv, from, to } => Effect::Stops.max(of(recv)).max(all(&mut from.iter().chain(to).map(|inner| &**inner))),
@@ -15606,6 +15610,20 @@ impl<'a> Emitter<'a> {
                         Ok(format!("(({ctype}){{ {{ {zero} }} }})"))
                     }
                 }
+            }
+            // The zero value of a field a literal leaves out (choice 3154): its bytes at zero, which
+            // are 0, `null`, `""` (whose capacity 0 frees nothing) and an empty collection.
+            ExprKind::Zero(None) => {
+                let (ctype, temp) = (self.ctype(&expr.ty, expr.span)?, self.temp());
+                Ok(format!("({{ {ctype} {temp}; memset(&{temp}, 0, sizeof {temp}); {temp}; }})"))
+            }
+            // An array of structs at their zero, the literal of their defaults (choice 3167): made
+            // once and copied into every item, as a zero value owns nothing.
+            ExprKind::Zero(Some(item)) => {
+                let Ty::Array(of, length) = &expr.ty else { unreachable!("the checker gives an array its type") };
+                let (ctype, held, temp) = (self.ctype(&expr.ty, expr.span)?, self.ctype(of, expr.span)?, self.temp());
+                let value = self.first_as(item, of, head)?;
+                Ok(format!("({{ {ctype} {temp}; {held} {temp}v = {value}; for (int64_t {temp}i = 0; {temp}i < {length}; {temp}i++) {temp}.items[{temp}i] = {temp}v; {temp}; }})"))
             }
             // A new list: the items are added one after the other.
             // A new map or set: an entry is added for each item; a key written twice stops the program.

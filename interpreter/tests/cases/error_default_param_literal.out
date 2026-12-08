@@ -1,5 +1,6 @@
-error: `Range` is missing `low`
-  every field gets a value; there is no uninitialized memory
-  --> error_default_param_literal.sg:8:26
- 8 | void count(Range range = Range {}) {
-   |                          ^^^^^^^^
+error: `Range` is missing `unit`
+  a field left out takes its default, or else the zero value of its type
+  `Unit`, an enum, has no zero value
+  --> error_default_param_literal.sg:13:26
+ 13 | void count(Range range = Range {}) {
+    |                          ^^^^^^^^

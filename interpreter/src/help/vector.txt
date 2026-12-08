@@ -37,13 +37,15 @@ DESCRIPTION
      aligned so.
 
      It has no operations of its own. It is made from its array by a cast and
-     turned back into one by another; it is copied as a value, kept in a
-     field, a List, an array, a T? or a shared value, and given to functions
-     and returned. What is done with the numbers, an addition of sixteen bytes
-     at once or a lookup in a table, is written in a library of C with the
-     instructions of the processor (<arm_neon.h>, <immintrin.h>), which SG
-     calls with the vector by value. A loop of SG that calls such a function
-     for each block runs as fast as the same loop in C.
+     turned back into one by another, and a field of one that a literal leaves
+     out, or an item of Block[4] alone, is zeros, the zero value of its items;
+     it is copied as a value, kept in a field, a List, an array, a T? or a
+     shared value, and given to functions and returned. What is done with the
+     numbers, an addition of sixteen bytes at once or a lookup in a table, is
+     written in a library of C with the instructions of the processor
+     (<arm_neon.h>, <immintrin.h>), which SG calls with the vector by value. A
+     loop of SG that calls such a function for each block runs as fast as the
+     same loop in C.
 
      A function of a C file writes a vector with the same items and count: on
      Arm with the machine's type (uint8x16_t, float32x4_t), or anywhere with a

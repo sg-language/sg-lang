@@ -56,7 +56,9 @@ DESCRIPTION
      parameters of a function: Rect(int width, int height), or nothing, Empty;
      at least one variant carries values, since a list of names is an enum. A
      value is built with the union's name in front, Shape.Rect(3, 4), and
-     every value the variant carries must be given.
+     every value the variant carries must be given. A union has no zero value,
+     since no variant is one nobody chose: a field of one is given in its
+     literal.
 
      match looks inside a union and must have an arm for every variant, so a
      variant added later shows each place that has to handle it. is tests for
