@@ -6,7 +6,10 @@ decided until the part starts and this page is gone over together (choice
 get the numbers of choices then. The log keeps what choices
 [3008 to 3012](../../decisions/2026-12-06.md#the-log-into-a-file) decided: no writer behind an interface, each line
 one write, a file of its own that the log reopens, a full disk that does not stop a server; 3011 left structured
-lines, lines kept for a test, and the logs of the systems, which this page takes up.*
+lines, lines kept for a test, and the logs of the systems, which this page takes up. Some were decided before the
+part started, on 8 December 2026, each marked where it stands: the template of a line (proposal 1, choice 3137),
+metrics as fields of the state, counted without a lock (proposals 8 and 9, choice 3138), OTLP in Protocol Buffers
+(proposal 11, choice 3140), and baggage not passed on (proposal 12, choice 3139).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The log](#the-log) · [Metrics](#metrics) · [Traces](#traces) ·
@@ -61,10 +64,12 @@ SG takes .NET's templates whose values become fields, slog's two formats, OpenTe
    {"time":"2026-12-08T09:14:03.120Z","level":"info","message":"order 7 placed for 42, total 99.50","template":"order {order.id} placed for {customer.id}, total {total}","order.id":7,"customer.id":42,"total":99.5,"traceId":"4bf92f35...","route":"orders.place"}
    ```
 
-   It is the feature of [`Message`](localization.md#a-message), [`SqlText`](sql.md#commands) and
-   [`Url`](http-client.md#addresses) a fourth time: a formatted text given to `LogText` keeps its template and its
-   values apart, so a collector counts the lines of one template whatever their values. A line that is off formats
-   nothing, as today. Each line is still one write (3009).
+   It is the template of [`Message`](localization.md#a-message), [`SqlText`](sql.md#commands) and
+   [`Url`](http-client.md#addresses) a fourth time, decided before the part started ([choice
+   3137](../../decisions/2026-12-08.md#a-template-one-feature-for-texts-kept-apart)): a `$"..."` given to `LogText`
+   keeps its template and its values apart, each value with the name it is written by (`order.id`), so a collector
+   counts the lines of one template whatever their values. A line that is off formats nothing, as today. Each line
+   is still one write (3009).
 
 2. **The fields of a request:** `ctx.log` is a value that carries the trace, the span, the route and the user's
    identifier (never a name or an email), added to each line written through it; `Log.info` stays as it is for a
@@ -91,13 +96,16 @@ SG takes .NET's templates whose values become fields, slog's two formats, OpenTe
 
 ## Metrics
 
-8. **Counters, gauges and histograms are fields of a program's state,** shared and atomic, as a source of a
-   database is; SG has no globals, so there is no registry every module adds to: the server, the pools, the client
-   and the database of `std` keep theirs, and the program gives the exporter its own beside them.
+8. **Counters, gauges and histograms are fields of a program's state,** shared and atomic, as a source of a database
+   is. *Decided before the part started ([choice
+   3138](../../decisions/2026-12-08.md#metrics-baggage-and-the-format-of-otlp)).* SG has no globals, so there is no
+   registry every module adds to: the server, the pools, the client and the database of `std` keep theirs, and the
+   program gives the exporter its own beside them, and those of a package it uses when it wants them sent.
 
-9. **Counted without a lock:** an increment adds to the slot of its worker, the slots added when they are read;
-   a histogram's buckets are OpenTelemetry's exponential ones, kept the same way, so that a time is counted with
-   no lock and no allocation.
+9. **Counted without a lock.** *Decided before the part started ([choice
+   3138](../../decisions/2026-12-08.md#metrics-baggage-and-the-format-of-otlp)).* An increment adds to the slot of
+   its worker, the slots added when they are read; a histogram's buckets are OpenTelemetry's exponential ones, kept
+   the same way, so that a time is counted with no lock and no allocation.
 
 10. **Named as OpenTelemetry names them:** `http.server.request.duration` in seconds, `http.server.active_requests`,
     `db.client.connection.count`, `http.client.request.duration`, with the route's template, never its path, as an
@@ -106,13 +114,19 @@ SG takes .NET's templates whose values become fields, slog's two formats, OpenTe
 
 11. **Read or sent:** Prometheus's format of text at `/metrics`, on a listener of its own that the settings name
     (not the public one); or OTLP over HTTP, sent every 60 s by a task of its own through the client of part 14.
+    *OTLP's format was decided before the part started ([choice
+    3140](../../decisions/2026-12-08.md#metrics-baggage-and-the-format-of-otlp)).* OTLP goes in Protocol Buffers
+    (`http/protobuf`): its messages are few and fixed, so `std` writes them by hand, with no coder of Protocol
+    Buffers in general and no code made from `.proto` files.
 
 ## Traces
 
-12. **W3C's trace context everywhere:** `traceparent` read from a request (part 6), sent on every call of the
-    client (a handler of [part 14](http-client.md#the-chain-of-handlers)), and the trace written in every line of
-    the log; `tracestate` passed on as it came. Baggage is not passed on: it carries what a program put in it to
-    every service it calls, a third party's included.
+12. **W3C's trace context everywhere.** *Decided before the part started ([choice
+    3139](../../decisions/2026-12-08.md#metrics-baggage-and-the-format-of-otlp)).* `traceparent` read from a request
+    (part 6), sent on every call of the client (a handler of [part 14](http-client.md#the-chain-of-handlers)), and
+    the trace written in every line of the log; `tracestate` passed on as it came. Baggage is not passed on: it
+    carries what a program put in it to every service it calls, a third party's included, where OpenTelemetry's SDKs
+    pass it on by default (their propagators are `tracecontext,baggage` unless told).
 
 13. **Spans made by `std`:** one for a request, one for each call of the client, one for each command of a
     database (its text, never its values, [`sql.md`, proposal 17](sql.md#errors)); a program makes its own with
@@ -138,16 +152,18 @@ SG takes .NET's templates whose values become fields, slog's two formats, OpenTe
 - **A global registry of metrics, or a global tracer:** SG has no globals; each is a value of the state.
 - **OpenTelemetry's whole SDK and API:** its views, its exemplars, its logs sent by OTLP; a collector reads the lines
   of proposal 1 from the standard error.
-- **Protocol Buffers for OTLP:** OTLP over HTTP takes JSON; a coder of Protocol Buffers waits until JSON is
-  measured to cost too much.
+- **OTLP in JSON:** proposal 11. OpenTelemetry's specification of exporters says an SDK should send `grpc` and
+  `http/protobuf`, must send one of them, and may send `http/json`; Grafana Cloud takes JSON ideally only for
+  testing with little traffic.
 - **Baggage:** proposal 12.
 - **Levels changed while the program runs:** settings are read once (part 6).
 
 ## What the language gains
 
-Nothing new: `LogText` takes a formatted text with its template and its values apart, the feature
-[`localization.md`](localization.md#what-the-language-gains) adds; `Log.capture` is a function only a `test` block
-may call, as other functions of tests are.
+Nothing new: `LogText` takes a template ([choice
+3137](../../decisions/2026-12-08.md#a-template-one-feature-for-texts-kept-apart)), a feature of the language with a
+page of its own, as `Message`, `SqlText` and `Url` do; `Log.capture` is a function only a `test` block may call, as
+other functions of tests are.
 
 ## What it costs, and how it is measured
 
@@ -163,7 +179,8 @@ may call, as other functions of tests are.
 1. **The log:** `LogText`, JSON lines, `ctx.log` and its fields, categories and their levels, lines in a storm,
    `[sensitive]`, `Log.capture`.
 2. **Metrics:** counters, gauges and histograms by worker, `/metrics`, the names of `std`'s parts.
-3. **Traces:** spans of `std`, sampling, the queue, OTLP over HTTP for traces and metrics.
+3. **Traces:** spans of `std`, sampling, the queue, OTLP's messages in Protocol Buffers over HTTP for traces and
+   metrics.
 4. **The journal of systemd and the event log of Windows,** the runtime's own metrics.
 
 Each slice is tested interpreted and compiled, under the sanitizers; what is sent is read back by OpenTelemetry's

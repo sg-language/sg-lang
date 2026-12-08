@@ -6,7 +6,10 @@ decided until the part starts and this page is gone over together (choice
 get the numbers of choices then. Choice [3066](../../decisions/2026-12-07.md#the-tagline-and-the-foundation) has
 TLS written for HTTP, where [1406](../../decisions/2026-11-19.md#124-the-library-hex-and-base64) had
 left encryption to C libraries; this page says what TLS, tokens, cookies and a database's sign-in need under it,
-and where the arithmetic comes from.*
+and where the arithmetic comes from. Some were decided before the part started, on 8 December 2026, each marked
+where it stands: where the arithmetic comes from (proposals 1 to 4, choice 3115), RSA keys read and never made
+(proposal 11, choice 3117), the hash of a password (proposals 14 and 16, choice 3116), and SHA-1 for WebSocket
+alone (proposal 5, choice 3118).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [Where the arithmetic comes from](#where-the-arithmetic-comes-from) ·
@@ -56,26 +59,43 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
 
 ## Where the arithmetic comes from
 
-1. **Arithmetic on secrets comes from code proven correct, in C.** HACL\* generates C proven memory safe,
-   functionally correct against its specification, and free of branches and memory reads that depend on a
-   secret; that C is under the MIT licence, and Python's `hashlib` carries it. SG takes from it SHA-2, BLAKE2b,
+1. **Arithmetic on secrets comes from code proven correct, in C.** *Decided before the part started ([choice
+   3115](../../decisions/2026-12-08.md#where-the-arithmetic-of-secrets-comes-from)).* HACL\* generates C proven
+   memory safe, functionally correct against its specification, and free of branches and memory reads that depend
+   on a secret; that C is under the MIT licence, and Python's `hashlib` carries it. SG takes from it BLAKE2b,
    ChaCha20-Poly1305, X25519, Ed25519, P-256, the arithmetic of large numbers for RSA, and AES-GCM on x86-64;
    ML-KEM from libcrux, proven by the same group, which OpenSSH carries; the field of P-384 from fiat-crypto, as
    Go takes it. The files are compiled into a program as the files of the runtime are, each only
    when the program uses it, and none of them is reached by a program but through the types of `std`.
 
-2. **What is around the arithmetic is SG:** the formats of keys, the padding of RSA, the checks of every length
-   and value given, the building of HMAC, HKDF and PBKDF2 from the hashes, the hash of a password, and the protocol
-   of TLS. An error there is a bounds check or a refused value, not a write out of bounds.
+   SHA-2 is not taken: it is SG's own, as SHA-256 is today, handed to the processor's instructions (choices
+   [1409](../../decisions/2026-11-19.md#126-the-library-sha-256-and-hmac) and
+   [1657](../../decisions/2026-11-21.md#151-sha-256-hmac-crc-32-and-adler-32-measured-against-rust-and-zig));
+   SHA-384 and SHA-512 by the SHA-512 instructions of ARMv8.2, and by a portable path on a processor without
+   them. A hash of SHA-2 is additions, rotations and logic on words, with no branch and no table that depends on
+   what it hashes.
 
-3. **AES-GCM on ARM64** has no code proven correct. It is written in SG with the processor's AES and polynomial
-   multiplication instructions (`AESE`, `AESMC`, `PMULL`), as SHA-256 already is with its own, whose time does not
-   depend on the data; tested against every vector of NIST and Wycheproof and against the proven x86-64 code on the
-   same input. A processor without those instructions gets a constant-time AES without tables, slower, and TLS on
-   it prefers ChaCha20-Poly1305, as Go's does.
+   If P-256, RSA or Ed25519 lose to aws-lc at the last measurement, the arithmetic of s2n-bignum, assembly for
+   x86-64 and ARM64 proven correct, under Apache-2.0, ISC or MIT-0, which aws-lc carries, can take their place
+   file by file; no interface changes.
 
-4. **No library of the system.** The same code on Linux, macOS and Windows: one answer, one speed, and an
-   algorithm missing nowhere. `SecureRandom` alone reads the system, as it does today.
+2. **What is around the arithmetic is written in SG.** *Decided before the part started ([choice
+   3115](../../decisions/2026-12-08.md#where-the-arithmetic-of-secrets-comes-from)).* The formats of keys, the
+   padding of RSA, the checks of every length and value given, the building of HMAC, HKDF and PBKDF2 from the
+   hashes, the hash of a password, and the protocol of TLS are SG's own. An error there is a bounds check or a
+   refused value, not a write out of bounds.
+
+3. **AES-GCM on ARM64** has no code proven correct. *Decided before the part started ([choice
+   3115](../../decisions/2026-12-08.md#where-the-arithmetic-of-secrets-comes-from)).* It is written in SG with the
+   processor's AES and polynomial multiplication instructions (`AESE`, `AESMC`, `PMULL`), as SHA-256 already is with
+   its own, whose time does not depend on the data; tested against every vector of NIST and Wycheproof and against
+   the proven x86-64 code on the same input. A processor without those instructions gets a constant-time AES without
+   tables, slower, and TLS on it prefers ChaCha20-Poly1305, as Go's does.
+
+4. **No library of the system.** *Decided before the part started ([choice
+   3115](../../decisions/2026-12-08.md#where-the-arithmetic-of-secrets-comes-from)).* The same code on Linux, macOS
+   and Windows: one answer, one speed, and an algorithm missing nowhere. `SecureRandom` alone reads the system, as
+   it does today.
 
 ## What is offered
 
@@ -84,7 +104,7 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
    | Algorithm | Who needs it |
    |---|---|
    | SHA-256, SHA-384, SHA-512 | TLS, JWT, HMAC, HKDF |
-   | SHA-1 | The handshake of WebSocket alone; its page says it is not for security |
+   | SHA-1 | The handshake of WebSocket alone; its page says it is not for security. *Decided before the part started ([choice 3118](../../decisions/2026-12-08.md#where-the-arithmetic-of-secrets-comes-from)).* |
    | HMAC, HKDF | JWT (`HS256`), the key ring of cookies, TLS 1.3, SCRAM |
    | PBKDF2-HMAC-SHA-256 | SCRAM of PostgreSQL, and hashes of passwords made by other programs |
    | Argon2id | The hash of a password |
@@ -137,9 +157,10 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
 10. **`ISigner`, for a key that is not in memory:** TLS and JWT sign through an interface that `PrivateKey`
     implements, so that a key kept by a cloud's key service or a hardware module signs without leaving it.
 
-11. **RSA keys are read, never made;** a modulus of 2,048 to 8,192 bits, the largest Go's TLS takes since 2023,
-    since checking a larger one costs a server its time. Signing uses the constant-time exponentiation of HACL\*
-    with the key blinded.
+11. **RSA keys are read, never made.** *Decided before the part started ([choice
+    3117](../../decisions/2026-12-08.md#where-the-arithmetic-of-secrets-comes-from)).* A modulus has 2,048 to 8,192
+    bits, the largest Go's TLS takes since 2023, since checking a larger one costs a server its time. Signing uses
+    the constant-time exponentiation of HACL\* with the key blinded.
 
 12. **Key exchange:** `X25519`, `P256` and the hybrid `X25519MlKem768`, each a key made for one exchange and wiped
     after it; a public value from the other side that is not on its curve, or is the point of no value, is
@@ -156,8 +177,10 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
 
 ## Passwords
 
-14. **Argon2id, by OWASP's first setting** (19 MiB of memory, 2 passes, 1 lane), written in the PHC string format
-    (`$argon2id$v=19$m=19456,t=2,p=1$...`) with a salt of 16 random bytes:
+14. **Argon2id, by OWASP's first setting.** *Decided before the part started ([choice
+    3116](../../decisions/2026-12-08.md#where-the-arithmetic-of-secrets-comes-from)).* Its setting is 19 MiB of
+    memory, 2 passes and 1 lane, written in the PHC string format (`$argon2id$v=19$m=19456,t=2,p=1$...`) with a salt
+    of 16 random bytes:
 
     ```sg
     string stored = try await Password.hashAsync(read password, read ctx.aborted)
@@ -175,9 +198,11 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
 15. **A user who does not exist costs the same:** `Password.verifyNoneAsync(read password)` does the work of a
     verification against nothing, so that the time of a sign-in does not say whether the account exists.
 
-16. **Hashes made elsewhere are verified, never made:** PBKDF2 in the format of ASP.NET Core Identity, so that a
-    program that takes over its users signs them in and stores an Argon2id hash at their next sign-in
-    (`RightButOld`). A password longer than 4,096 bytes is refused before any work.
+16. **Hashes made elsewhere are verified, never made.** *Decided before the part started ([choice
+    3116](../../decisions/2026-12-08.md#where-the-arithmetic-of-secrets-comes-from)).* PBKDF2 in the format of
+    ASP.NET Core Identity is verified, so that a program that takes over its users signs them in and stores an
+    Argon2id hash at their next sign-in (`RightButOld`). A password longer than 4,096 bytes is refused before any
+    work.
 
 ## Errors
 
@@ -206,15 +231,16 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
   is not. `dispose` of a key calls it. A panic ends the program without `dispose`, and the memory with it.
 - **A barrier for constant time:** a call only `std` makes, which stops the C compiler from turning the masks of
   `equalInConstantTime` and of the code of item 3 into branches; today their machine code is looked at by hand.
-- **The processor's AES and polynomial multiplication**, calls only `std` makes, as CRC-32's and SHA-256's are
-  (1656, 1657).
+- **The processor's AES, its polynomial multiplication and its SHA-512**, calls only `std` makes, as CRC-32's and
+  SHA-256's are (1656, 1657).
 - No feature of the language that a program writes.
 
 ## What it costs, and how it is measured
 
 - **Against Go's `crypto`, aws-lc as rustls uses it, .NET on Linux, and Zig's `std.crypto`:** AES-128-GCM and
   ChaCha20-Poly1305 for 16 bytes, 1 KB and 16 KB on one core; X25519, X25519MLKEM768, Ed25519 and ECDSA over P-256,
-  signed and verified, each a second; RSA-2048 signed and verified; Argon2id at the setting of item 14.
+  signed and verified, each a second; RSA-2048 signed and verified; Argon2id at the setting of item 14. A loss
+  in P-256, RSA or Ed25519 is mended by s2n-bignum, as item 1 says.
 - **Size:** a program that uses TLS's set against one that uses none, which must be the same as before.
 - **Time that does not depend on a secret:** the code SG writes itself (item 3, the padding of RSA, the comparison)
   is measured with secrets chosen to differ, by a test of statistics (dudect's), in the tests of every release.
@@ -222,7 +248,7 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
 ## The slices
 
 1. **The ground:** the wipe and the barrier in the compiler, the files of HACL\* taken in as files of the runtime,
-   SHA-384, SHA-512, SHA-1, HMAC, HKDF, PBKDF2.
+   SHA-384 and SHA-512 in SG with the instructions of ARM64, SHA-1, HMAC, HKDF, PBKDF2.
 2. **Encryption:** ChaCha20-Poly1305 and AES-GCM, with the code of ARM64.
 3. **Signatures and key exchange:** Ed25519, ECDSA over P-256 and P-384, RSA, X25519, ML-KEM-768 and the hybrid.
 4. **Keys in files:** the reader of DER, PEM, PKCS #8, SPKI, JWK, `ISigner`.

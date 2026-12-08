@@ -138,11 +138,13 @@ as Dapper reads them; and a command that cannot be written with a value inside i
    // sent as: select * from orders where customer = $1 and total > $2, with name and min apart
    ```
 
-   It is the same feature of the language as [`Message`](localization.md#a-message): a formatted text given to a
-   type of `std` that keeps its template and its values apart. The driver writes each place in its database's way
-   (`?`, `$1`, `@p1`). A text made while the program runs (a name of a table chosen from a list) goes through
-   `SqlText.trusted(text)`, written where it is used, so that a review finds every one. A value put into SQL as
-   text is the oldest flaw of programs on the web; here it is not a rule a program follows but one it cannot break.
+   It is the template of the language ([choice
+   3137](../../decisions/2026-12-08.md#a-template-one-feature-for-texts-kept-apart)), as
+   [`Message`](localization.md#a-message) is: a formatted text given to a type that keeps its template and its
+   values apart. The driver writes each place in its database's way (`?`, `$1`, `@p1`). A text made while the
+   program runs (a name of a table chosen from a list) goes through `SqlText.trusted(text)`, written where it is
+   used, so that a review finds every one. A value put into SQL as text is the oldest flaw of programs on the web;
+   here it is not a rule a program follows but one it cannot break.
 
    A `SqlText` written into another's `$"..."` is not a value: its text and its values join the command, the
    places numbered again, so a command is put together in parts with no builder:
@@ -303,10 +305,11 @@ as Dapper reads them; and a command that cannot be written with a value inside i
 
 ## What the language gains
 
-- **`SqlText`** (choices 3110 and 3111) takes `$"..."` with its template and its values apart: the feature of
-  [`Message`](localization.md#what-the-language-gains), one feature for both, a type of `std` that a formatted text
-  given to it keeps apart. A text made while the program runs reaches a command only through `SqlText.trusted`,
-  and a `SqlText` written into another's `$"..."` joins it with its values.
+- **`SqlText`** (choices 3110 and 3111) takes `$"..."` with its template and its values apart: the template of the
+  language ([choice 3137](../../decisions/2026-12-08.md#a-template-one-feature-for-texts-kept-apart)), one feature
+  for [`Message`](localization.md#what-the-language-gains), `SqlText` and the others, with a page of its own. A text
+  made while the program runs reaches a command only through `SqlText.trusted`, and a `SqlText` written into
+  another's `$"..."` joins it with its values, as a value of a template's own type joins any template.
 - Nothing else: the contracts, the pool and the transactions are code of `std`; rows into structs are a format of
   `fields.md`; a transaction tried again takes a lent async function, which the language has.
 

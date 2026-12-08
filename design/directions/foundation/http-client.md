@@ -4,7 +4,10 @@
 decided until the part starts and this page is gone over together (choice
 [3069](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)); the proposals are numbered on this page, and
 get the numbers of choices then. It takes .NET's `HttpClient` with its chain of handlers, over the stream of
-[`tls.md`](tls.md); HTTP/2 joins it with [part 15](http2.md#the-client).*
+[`tls.md`](tls.md); HTTP/2 joins it with [part 15](http2.md#the-client). Some were decided before the part started,
+on 8 December 2026, each marked where it stands: `Url` (proposal 4, choice 3126), a proxy only when named (proposal
+7, choice 3129), the set of resilience (proposal 9, choice 3127), and what a client may reach, which every client
+says (proposal 11, choice 3128).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The client](#the-client) · [Addresses](#addresses) ·
@@ -52,7 +55,8 @@ open: a bound on connections and on their life, a time on every call, and trying
    ([part 6](http-framework.md#the-program)) as the source of a database is, and every task calls through it:
 
    ```sg
-   var api = HttpClient(HttpClientOptions { base = Url.parse("https://pay.example.com/v2/") })
+   var pay = Url.parse("https://pay.example.com/v2/")
+   var api = HttpClient(HttpClientOptions { base = pay, addresses = AddressPolicy.PublicOnly })   // proposal 11
    Order order = try await api.getJsonAsync<Order>($"orders/{id}", read ctx.aborted)
    var created = try await api.postJsonAsync<Charge, Receipt>($"charges", read charge, read ctx.aborted)
    ```
@@ -72,19 +76,20 @@ open: a bound on connections and on their life, a time on every call, and trying
 
 ## Addresses
 
-4. **`Url`, a type of `std`,** read by RFC 3986 with `http` and `https` only, a host checked (no space, no `@` in
-   it but the user's place, a port of 1 to 65,535). A `Url` made from `$"..."` encodes each value for the place it
-   stands in:
+4. **`Url`, a type of `std`.** *Decided before the part started ([choice
+   3126](../../decisions/2026-12-08.md#addresses-trying-again-and-what-a-client-may-reach)).* It is read by RFC 3986
+   with `http` and `https` only, a host checked (no space, no `@` in it but the user's place, a port of 1 to
+   65,535). A `Url` made from `$"..."` encodes each value for the place it stands in:
 
    ```sg
    Url url = $"https://shop.example.com/users/{name}/orders?status={status}"
    // name = "a/../b" is written users/a%2F..%2Fb, status = "x&admin=1" as status=x%26admin%3D1
    ```
 
-   It is the feature of [`Message`](localization.md#a-message) and [`SqlText`](sql.md#commands) a third time: a
-   value given to the address cannot add a segment, a parameter or a fragment, and cannot change the host, which
-   the template must write or take from a `Url`. A text made while the program runs goes through `Url.parse`,
-   which checks it.
+   It is the template ([choice 3137](../../decisions/2026-12-08.md#a-template-one-feature-for-texts-kept-apart)) of
+   [`Message`](localization.md#a-message) and [`SqlText`](sql.md#commands) a third time: a value given to the
+   address cannot add a segment, a parameter or a fragment, and cannot change the host, which the template must
+   write or take from a `Url`. A text made while the program runs goes through `Url.parse`, which checks it.
 
 ## Connections
 
@@ -97,8 +102,12 @@ open: a bound on connections and on their life, a time on every call, and trying
    ALPN of the protocols the client speaks, tickets kept for each origin to resume. A certificate of the client and
    roots of its own are options of the client.
 
-7. **A proxy only when named:** `proxy = Proxy.fromEnvironment()` reads `HTTPS_PROXY` and `NO_PROXY` when a program
-   says so; Go and .NET read them by themselves, and a program does not see that its calls go elsewhere.
+7. **A proxy only when named.** *Decided before the part started ([choice
+   3129](../../decisions/2026-12-08.md#addresses-trying-again-and-what-a-client-may-reach)).*
+   `proxy = Proxy.fromEnvironment()` reads `HTTPS_PROXY` and `NO_PROXY` when a program says so; Go and .NET read
+   them by themselves, and a program does not see that its calls go elsewhere. In 2016 (httpoxy), a header `Proxy:`
+   sent to a server that ran a program by CGI became that program's `HTTP_PROXY`, and clients that read it by
+   themselves sent their calls through the sender's proxy.
 
 ## The chain of handlers
 
@@ -126,7 +135,8 @@ open: a bound on connections and on their life, a time on every call, and trying
 
 ## Trying again
 
-9. **The set of resilience, on by default,** .NET's standard one but for what it tries:
+9. **The set of resilience, on by default,** .NET's standard one but for what it tries. *Decided before the part
+   started ([choice 3127](../../decisions/2026-12-08.md#addresses-trying-again-and-what-a-client-may-reach)).*
 
    | | Default |
    |---|---|
@@ -150,13 +160,23 @@ open: a bound on connections and on their life, a time on every call, and trying
 
 ## Reaching only what may be reached
 
-11. **A client says what it may reach.** `addresses = AddressPolicy.PublicOnly` refuses the addresses of the machine,
-    of private networks, of links (`169.254.0.0/16`, where clouds keep their metadata), and the others RFC 6890
-    reserves, for IPv4 and IPv6 and IPv4 written in IPv6. It is checked on the address connected to, after the name
-    is looked up and on every redirect, so that a name that points elsewhere the second time it is looked up (DNS
-    rebinding) gains nothing. A client that fetches what users give it (a webhook, the picture at a link) is made
-    with it; a client of a program's own services is not, since they live on private networks. A list of hosts
-    allowed (`hosts = { "pay.example.com" }`) narrows it further.
+11. **Every client says what it may reach.** *Decided before the part started ([choice
+    3128](../../decisions/2026-12-08.md#addresses-trying-again-and-what-a-client-may-reach)).*
+    `HttpClientOptions.addresses` has no default, so a client is not compiled until its program writes one of two:
+
+    ```sg
+    var hooks = HttpClient(HttpClientOptions { addresses = AddressPolicy.PublicOnly })   // what users give it
+    var pay = HttpClient(HttpClientOptions { base = settings.pay, addresses = AddressPolicy.Any })
+    ```
+
+    `PublicOnly` refuses the addresses of the machine, of private networks, of links (`169.254.0.0/16`:
+    `169.254.169.254` is where clouds answer a machine with its metadata and the credentials it runs with), and the
+    others RFC 6890 reserves, for IPv4 and IPv6 and IPv4 written in IPv6. It is checked on the address connected to,
+    after the name is looked up and on every redirect, so that a name that points elsewhere the second time it is
+    looked up (DNS rebinding) gains nothing. `Any` is for a client of a program's own services, which live on
+    private networks. A client is made once or twice, in `start`, so the choice costs a line, and a client that
+    fetches what users give it (a webhook, the picture at a link) is never left open by a line forgotten. A list of
+    hosts allowed (`hosts = { "pay.example.com" }`) narrows either further.
 
 ## Limits
 
@@ -186,9 +206,9 @@ open: a bound on connections and on their life, a time on every call, and trying
 
 ## What the language gains
 
-Nothing. `Url` takes a formatted text with its template and its values apart, the feature
-[`localization.md`](localization.md#what-the-language-gains) adds; the client, the pools and the handlers are code
-of `std`.
+Nothing. `Url` takes a template ([choice
+3137](../../decisions/2026-12-08.md#a-template-one-feature-for-texts-kept-apart)), a feature of the language with a
+page of its own, as `Message` and `SqlText` do; the client, the pools and the handlers are code of `std`.
 
 ## What it costs, and how it is measured
 
@@ -200,10 +220,11 @@ of `std`.
 
 ## The slices
 
-1. **`Url`** with `$"..."`, the client over HTTP/1.1, the pool, the limits.
+1. **`Url`** with `$"..."`, the client over HTTP/1.1, the pool, the limits, the policy of addresses, which every
+   client names from the first slice on.
 2. **HTTPS** with [part 12](tls.md).
 3. **The chain of handlers** and the set of resilience.
-4. **Redirects, the policy of addresses, decompression,** proxies.
+4. **Redirects, decompression,** proxies.
 5. **HTTP/2,** with [part 15](http2.md).
 
 Each slice is tested interpreted and compiled, under the sanitizers, against the server of part 5 and against

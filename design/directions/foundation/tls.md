@@ -5,7 +5,9 @@ decided until the part starts and this page is gone over together (choice
 [3069](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)); the proposals are numbered on this page, and
 get the numbers of choices then. Choice [3066](../../decisions/2026-12-07.md#the-tagline-and-the-foundation) has
 TLS written for HTTP. Its arithmetic is that of [`crypto.md`](crypto.md); the protocol, the certificates and every
-check of what the other side sends are SG.*
+check of what the other side sends are SG. Some were decided before the part started, on 8 December 2026, each
+marked where it stands: TLS 1.2 kept beside 1.3 (proposal 1, choice 3120), how a server's certificate is checked
+(proposals 12 to 14, choice 3119), and no checking turned off (proposal 15, choice 3121).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [What it speaks](#what-it-speaks) · [The stream](#the-stream) ·
@@ -52,10 +54,11 @@ roots where it has not.
 
 ## What it speaks
 
-1. **TLS 1.3 and TLS 1.2, nothing older** (RFC 8996 retired 1.0 and 1.1). 1.3 is preferred; 1.2 is kept because
-   clients and servers that speak nothing newer are still met, and a program may ask for 1.3 alone. 1.2 is spoken
-   only with ECDHE and an AEAD (the suites of ECDSA and RSA with AES-GCM and ChaCha20-Poly1305), always with the
-   extended master secret (RFC 7627), never renegotiated, never compressed.
+1. **TLS 1.3 and TLS 1.2, nothing older** (RFC 8996 retired 1.0 and 1.1). *Decided before the part started ([choice
+   3120](../../decisions/2026-12-08.md#the-check-of-a-certificate-and-tls-12)).* 1.3 is preferred; 1.2 is kept
+   because clients and servers that speak nothing newer are still met, and a program may ask for 1.3 alone. 1.2 is
+   spoken only with ECDHE and an AEAD (the suites of ECDSA and RSA with AES-GCM and ChaCha20-Poly1305), always with
+   the extended master secret (RFC 7627), never renegotiated, never compressed.
 
 2. **The key exchange:** X25519MLKEM768 first, then X25519, then P-256. **The ciphers:** AES-128-GCM, AES-256-GCM
    and ChaCha20-Poly1305, AES first when the server has the processor's AES instructions and the client puts AES
@@ -116,26 +119,38 @@ roots where it has not.
 
 ## Checking the other side
 
-12. **A server's certificate is checked as the machine would check it.** On macOS and Windows, the system checks
-    the chain (`SecTrustEvaluateWithError`, `CertGetCertificateChain`), so that the roots an administrator added,
-    the constraints the system puts on a root, and what the system knows of revoked certificates count, as Go and
-    `rustls-platform-verifier` do. On Linux, SG's own check, with the roots in the system's file of certificates
-    (each distribution's place, as Go looks for them), read once and read again when it changes. The name is
-    checked by SG on every system, against the names of the certificate alone (never its common name), as
-    RFC 9525 says.
+12. **A server's certificate is checked as the machine would check it.** *Decided before the part started ([choice
+    3119](../../decisions/2026-12-08.md#the-check-of-a-certificate-and-tls-12)).* On macOS and Windows, the system
+    checks the chain (`SecTrustEvaluateWithError`, `CertGetCertificateChain`), so that the roots an administrator
+    added, the constraints the system puts on a root, and what the system knows of revoked certificates count, as Go
+    and `rustls-platform-verifier` do. On Linux, SG's own check, with the roots in the system's file of certificates
+    (each distribution's place, as Go looks for them), read once and read again when it changes. The name is checked
+    by SG on every system, against the names of the certificate alone (never its common name), as RFC 9525 says.
 
-13. **SG's own check,** on Linux and wherever a program names its roots: the certificate is read by the reader of DER
-    of [`crypto.md`](crypto.md#keys-in-files); a path to a root is built with a bound on the certificates tried and on
-    its length (8), each certificate checked for its time, its use (`serverAuth`), the constraints of names and of
-    the path, and a signature by an algorithm of proposal 2 (never SHA-1); RSA keys of 2,048 bits or more.
+    This leaves one answer on every system, knowingly. The roots a company adds (its own authority, or a proxy
+    that reads its traffic, such as Zscaler's), what a management of devices sets, and what the system knows of
+    revoked certificates reach a program only through the system's check. The cost: a certificate a Mac accepts
+    can be refused on Linux.
 
-14. **Roots a program names:** a private CA (`sslrootcert` of PostgreSQL, a mesh) is given as a PEM file, and only
-    it is trusted, by SG's check on every system. `Roots.mozilla()` gives Mozilla's set, built into the program,
-    for a container that has no file of roots (`scratch`, distroless), as Rust's `webpki-roots`.
+13. **SG's own check,** on Linux and wherever a program names its roots. *Decided before the part started ([choice
+    3119](../../decisions/2026-12-08.md#the-check-of-a-certificate-and-tls-12)).* The certificate is read by the
+    reader of DER of [`crypto.md`](crypto.md#keys-in-files); a path to a root is built with a bound on the
+    certificates tried and on its length (8), each certificate checked for its time, its use (`serverAuth`), the
+    constraints of names and of the path, and a signature by an algorithm of proposal 2 (never SHA-1); RSA keys of
+    2,048 bits or more.
 
-15. **No checking turned off.** There is no option that accepts any certificate. A test reaches a server of its own
-    by giving its certificate as the root; a program that must reach a server whose certificate cannot be checked
-    names its key (`pinnedKey`), which is a check and not the lack of one.
+14. **Roots a program names.** *Decided before the part started ([choice
+    3119](../../decisions/2026-12-08.md#the-check-of-a-certificate-and-tls-12)).* A private CA (`sslrootcert` of
+    PostgreSQL, a mesh) is given as a PEM file, and only it is trusted, by SG's check on every system.
+    `Roots.mozilla()` gives Mozilla's set, built into the program, for a container that has no file of roots
+    (`scratch`, distroless), as Rust's `webpki-roots`.
+
+15. **No checking turned off.** *Decided before the part started ([choice
+    3121](../../decisions/2026-12-08.md#the-check-of-a-certificate-and-tls-12)).* There is no option that accepts
+    any certificate: nothing like Go's `InsecureSkipVerify`, .NET's `DangerousAcceptAnyServerCertificateValidator`
+    or curl's `-k`. A test reaches a server of its own by giving its certificate as the root; a program that must
+    reach a server whose certificate cannot be checked names its key (`pinnedKey`), which is a check and not the
+    lack of one.
 
 ## Resuming
 
