@@ -1,0 +1,17 @@
+error: a raw pointer is not a `T?`: it is an address, compared with `null`
+  --> error_null_already_tests.sg:11:21
+ 11 |     raw int first = items.get(0) ?? none
+    |                     ^^^^^^^^^^^^
+  hint: keep it in a variable, and compare that with `null`: `var p = items.get(0)`, then `p != null ? p : none`
+
+error: a `CFunc` is not a `T?`: it is a pointer of C, compared with `null`
+  --> error_null_already_tests.sg:17:11
+ 17 |     print(funcs.get(0) is null)
+    |           ^^^^^^^^^^^^^^^^^^^^
+  hint: `funcs.get(0) == null`
+
+error: a `CFunc` is not a `T?`: it is a pointer of C, compared with `null`
+  --> error_null_already_tests.sg:22:25
+ 22 |     CFunc<int, int> g = f ?? twice
+    |                         ^
+  hint: `f != null ? f : twice`

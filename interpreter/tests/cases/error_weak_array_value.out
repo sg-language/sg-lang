@@ -1,0 +1,11 @@
+error: `weak` here makes a look at the array after it, and a `Node[2]` is not `shared`
+  --> error_weak_array_value.sg:8:22
+ 8 |     var looks = weak Node[2] { weak a, weak a }
+   |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  hint: an array of looks has the look in parentheses: `(weak Node)[2] { weak a, weak a }`
+
+error: `weak` here makes a look at the array after it, and a `Node?[2]` is not `shared`
+  --> error_weak_array_value.sg:14:22
+ 14 |     var looks = weak Node?[2] { weak a, null }
+    |                      ^^^^^^^^^^^^^^^^^^^^^^^^^
+  hint: an array of looks has the look in parentheses: `(weak Node)?[2] { weak a, null }`

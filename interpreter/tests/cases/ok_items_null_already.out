@@ -1,0 +1,23 @@
+list: true true 1
+find: true
+last: true true 0
+map: true true true false
+removed: true true 0
+array: true true
+funcs: false true
+ints: true 4 true
+found: 4
+last: 4 true true 0
+int map: true 3 true true
+int removed: 3 true 0
+array: true 3 true
+words: one true true
+find words: one true
+last word: true 1
+texts: true bee true
+text removed: bee true 0
+boxes: true 7 true
+box found: 7
+box last: 7 1
+chain: true true
+cond: true true

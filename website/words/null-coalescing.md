@@ -32,6 +32,9 @@ The right side may also leave instead of giving a value. `?? return ...` returns
 `panic(...)` and `exit(code)` stop the program; after such a line the name holds a `T`. `return` is the only
 statement written there: there is no `?? break` or `?? continue`.
 
+A raw pointer and a `CFunc` may be `null` without being a `T?`, so they take no `??`: one is compared with
+`null`, `p != null ? p : fallback`.
+
 `??` binds more loosely than every operator but `?:`. `n ?? 0 * 10` is `n ?? (0 * 10)`, and a sum or a
 comparison of the result is written `(n ?? 0) * 10`. There is no `??=`.
 

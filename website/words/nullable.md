@@ -45,6 +45,10 @@ takes nothing more: it is the pointer of a `T*`, with `null` as the address zero
 (for text, the pointer and the length of a `read string`), and `list.get(i)` gives one into the list, with
 nothing copied.
 
+What gives an item or `null` gives one that can be `null` already as it is, and `null` is then either: `get` of
+a `List<int?>` is a `read int?`, `null` for an item that is `null` and for one that is not there, and `contains`
+or `length()` tells them apart. Of a list of raw pointers it gives a raw pointer, which may be `null` as it is.
+
 ## Examples
 
 ### Test, then use
@@ -133,6 +137,28 @@ Grace
 
 `names.get(0)` gives a `read string?`, a look into the list with nothing copied. Where `names[9]` would stop the
 program, `get(9)` gives `null`.
+
+### Items that may be `null` themselves
+
+```sg
+void main() {
+    var scores = List<int?> { 7, null }
+    print(scores.get(1) is null)
+    print(scores.get(5) is null)
+    print(scores.length())
+    print(scores.get(0) ?? 0)
+}
+```
+
+```text
+true
+true
+2
+7
+```
+
+`get` of a `List<int?>` gives a `read int?`: `null` for the item that is `null` and for the one past the end
+alike, and `length()` tells them apart.
 
 ### `match`, with an arm for `null`
 

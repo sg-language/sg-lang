@@ -993,6 +993,13 @@ impl Ty {
         matches!(self, Ty::Read(_) | Ty::Ref(_))
     }
 
+    /// A type whose values can be `null` already: a `T?`, a raw pointer and a `CFunc`. One
+    /// is not written with `?`, and what gives an item or `null` gives it as it is, `null`
+    /// either way (choices 3175, 3179).
+    pub fn is_null_already(&self) -> bool {
+        matches!(self, Ty::Nullable(_) | Ty::Null | Ty::Raw(_) | Ty::CFunc(..))
+    }
+
     /// For a type of the language that has contracts of the language's own module (choice 2944):
     /// the struct of that module whose functions do the methods for it, by its full name, each
     /// with the value as its first parameter (`std.StreamReaderAs.readBytes(ref StreamReader

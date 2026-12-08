@@ -166,31 +166,43 @@ pub(crate) fn bounded<T: Send + 'static>(
     });
     let mut got = None;
     let mut pause = Duration::from_micros(200);
-    let status = loop {
+    let watched = loop {
         match got {
             None => match told.recv_timeout(Duration::from_millis(50)) {
                 Ok(Ok(value)) => got = Some(value),
-                Ok(Err(why)) => return Err(Stopped::Refused(why)),
+                Ok(Err(why)) => break Err(Stopped::Refused(why)),
                 Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return Err(unread()),
+                Err(RecvTimeoutError::Disconnected) => break Err(unread()),
             },
             Some(_) => match running.child.try_wait() {
                 Ok(Some(status)) => {
                     running.over();
-                    break status;
+                    break Ok(status);
                 }
                 Ok(None) => {
                     std::thread::sleep(pause);
                     pause = (pause * 2).min(Duration::from_millis(20));
                 }
-                Err(error) => return Err(Stopped::Refused(error.to_string())),
+                Err(error) => break Err(Stopped::Refused(error.to_string())),
             },
         }
         if Instant::now() >= until {
-            return Err(Stopped::Refused(limit.said.clone()));
+            break Err(Stopped::Refused(limit.said.clone()));
         }
         if let Some(grows) = grows.filter(|grows| bytes_in(grows.folder) > grows.most) {
-            return Err(Stopped::Refused(grows.said.clone()));
+            break Err(Stopped::Refused(grows.said.clone()));
+        }
+    };
+    let status = match watched {
+        Ok(status) => status,
+        Err(stopped) => {
+            // What git started goes on a moment after git is stopped: `index-pack`, ending a
+            // pack, writes its index, and makes the folders of the pack again when they were
+            // taken away. Each holds the errors of git open, so their end is waited for, as
+            // long as it is when git fails, before the caller takes the folder away.
+            running.stop();
+            let _ = said.recv_timeout(Duration::from_secs(2));
+            return Err(stopped);
         }
     };
     if !status.success() {
@@ -289,6 +301,25 @@ mod tests {
         }
         gone("fills");
         assert!(start.elapsed() < Duration::from_secs(20), "{:?}", start.elapsed());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A program git started and left running, as `index-pack` is while it ends a pack, has
+    /// ended when the call that stopped git returns, so that it writes nothing after it.
+    #[test]
+    fn what_a_stopped_git_started_ends_first() {
+        let dir = std::env::temp_dir().join(format!("sg-git-started-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let after = dir.join("after");
+        let script = format!("(sleep 0.3; mkdir {}) & exec sleep 600", after.display());
+        let start = Instant::now();
+        match bounded(&mut shell(&script), None, &limit(100), None, all_within(1 << 10, "too much")) {
+            Err(Stopped::Refused(why)) => assert_eq!(why, "it took too long"),
+            other => panic!("{other:?}"),
+        }
+        assert!(after.exists(), "the program left running was not waited for: {:?}", start.elapsed());
+        assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

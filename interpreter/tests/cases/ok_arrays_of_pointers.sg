@@ -128,6 +128,10 @@ void main() {
     print(heads[0].load() - cells)
     Slot[2] slots = heads
     print($"{slots[1].exchange(null) == cells} {slots[1].load() == null} {Memory.sizeOf<(atomic raw Node)[2]>()}")
+    // `atomic` in front of the parentheses is a third way to write it (choice 3177).
+    atomic (raw Node)[2] third = (atomic raw Node)[2] { atomic null, atomic cells }
+    (atomic raw Node)[2] spelled = third
+    print($"{spelled[1].load() == cells} {Memory.sizeOf<atomic (raw Node)[2]>()}")
     (atomic int)[3] counts = atomic int[3] { atomic 1, atomic 2, atomic 3 }
     atomic int[3] alike = counts
     _ = alike[2].fetchAdd(40)

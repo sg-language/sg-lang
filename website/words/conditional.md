@@ -30,8 +30,9 @@ value fits a variable of that type: after a `long`, an `int` arm is taken, but n
 the type is written where the result goes (`long sum = c ? small : big`), both arms are checked against it. An arm
 that is only a number takes the type of the other arm, so `c ? 1 : 2.5` is a `double`, and `c ? 1 : 5000000000`
 a `long`, as `var big = 5000000000` is. An arm that is only `null` does too, and makes the result a `T?`:
-`c ? "Pasha" : null` is a `string?`, and `c ? null : 10` an `int?`. Two arms that are only `null` need the type
-written where the result goes: `int? limit = c ? null : null`.
+`c ? "Pasha" : null` is a `string?`, and `c ? null : 10` an `int?`; with an arm that can be `null` already, a `T?`
+or a raw pointer, the result is of its type. Two arms that are only `null` need the type written where the result
+goes: `int? limit = c ? null : null`.
 
 `?:` binds more loosely than any other operator, `??`, `&&` and `||` too: `verbose ?? false ? a : b` is
 `(verbose ?? false) ? a : b`, and `1 + (c ? 10 : 20)` needs its parentheses. It groups to the right, so

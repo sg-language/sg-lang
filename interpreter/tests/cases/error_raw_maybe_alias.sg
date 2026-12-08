@@ -1,0 +1,14 @@
+// A raw pointer can be `null` already, so it is not written with `?` on any path: as written,
+// and through an alias, here alone and as the item of a list (choice 3175).
+alias Ptr = raw int
+
+void listed() {
+    List<Ptr?> items = List<Ptr?> {}
+    _ = items
+}
+
+void main() {
+    Ptr? p = null
+    _ = p
+    listed()
+}

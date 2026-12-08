@@ -21,7 +21,9 @@ learn: ../docs/learn/book/07-ownership.md#pointers-t-and-new
 
 `new` puts a value on the heap and gives a `T*`, a pointer that owns it. It does not mean "make an object": a
 struct is made without it and lives where its variable is. A value is never put on the heap by itself, so each
-`new` in the code is one allocation, and a `Point` is not taken where a `Point*` is wanted.
+`new` in the code is one allocation, and a `Point` is not taken where a `Point*` is wanted. A `shared` or `weak`
+value is on the heap already and a raw pointer is plain data: `new` takes none of them, and gives the value as it
+is in its hint.
 
 Through a `T*`, fields and methods are reached with `.`, as on the value itself, and `print` writes what it points
 to. `==` and the order compare what two pointers own: `a == b` on two `Point*` compares the points, as on two
@@ -356,3 +358,28 @@ error: a `Node*?` field cannot be moved out through a borrow
 
 A borrow must leave the value whole. With `list = list.next.take()` the next node moves up, and the first node,
 written over, is freed.
+
+### An owner put in a box
+
+```sg error
+struct Node {
+    int value
+}
+
+void main() {
+    var a = new shared Node { value = 1 }
+    var box = new a
+    print(box.value)
+}
+```
+
+```text
+error: a `shared Node` is not put in a box with `new`: a `shared` value is on the heap already
+  --> example.sg:7:19
+ 7 |     var box = new a
+   |                   ^
+  hint: the value as it is: `a`
+```
+
+A box of an owner would be one more allocation and one more step for each read. The owner itself is moved, or
+shared with `share a`.

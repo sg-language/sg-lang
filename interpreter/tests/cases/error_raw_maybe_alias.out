@@ -1,0 +1,11 @@
+error: `Ptr` is `raw int`, which can be `null` already, so it is not written with `?`
+  --> error_raw_maybe_alias.sg:6:10
+ 6 |     List<Ptr?> items = List<Ptr?> {}
+   |          ^^^^
+  hint: write `Ptr`, and compare it with `null` using `==` or `!=`
+
+error: `Ptr` is `raw int`, which can be `null` already, so it is not written with `?`
+  --> error_raw_maybe_alias.sg:11:5
+ 11 |     Ptr? p = null
+    |     ^^^^
+  hint: write `Ptr`, and compare it with `null` using `==` or `!=`

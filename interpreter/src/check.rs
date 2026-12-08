@@ -5669,6 +5669,12 @@ fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
                 return Err(Diag::error(item.span, format!("the items of a channel are not `{item_ty}`: `receive` gives `null` when the channel has ended, and a `null` item would read the same"))
                     .hint(format!("a union with a variant for the missing value, or a `List<{inner}>` of one item or none")));
             }
+            // A `CFunc` can be `null` as well (choice 3180). A raw pointer is left to the thread
+            // rule, which refuses it as an item that goes to another task.
+            if let Ty::CFunc(..) = &item_ty {
+                return Err(Diag::error(item.span, format!("the items of a channel are not `{item_ty}`, which can be `null`: `receive` gives `null` when the channel has ended, and a `null` item would read the same"))
+                    .hint(format!("a struct with it in a field, where it may be `null`: `struct Job {{ {item_ty} run }}`")));
+            }
             match ty.name.as_str() {
                 "Channel" => Ty::Channel(Box::new(item_ty)),
                 _ => Ty::Sender(Box::new(item_ty)),
@@ -6046,7 +6052,34 @@ fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
             Suffix::Array(length) => Ty::Array(Box::new(resolved), *length),
             Suffix::Named(written, at) => Ty::Array(Box::new(resolved), named_size(written, *at, names)?),
             Suffix::Slice => Ty::Slice(Box::new(resolved)),
+            // `Held*` with `alias Held = shared Node`, and `T*` where a call gives `T` as one:
+            // an owner, a look or a raw pointer is not put in a box on any path, as it is not
+            // where it is written (choice 3176).
+            Suffix::Pointer if matches!(resolved, Ty::Shared(..) | Ty::Weak(..) | Ty::Raw(_)) => {
+                let why = not_boxed(&resolved);
+                return Err(match is_alias(ty, names)? {
+                    true => {
+                        let diag = Diag::error(ty.span, format!("`{}` is `{resolved}`, which is not put in a box with `*`: {why}", ty.name));
+                        let alone = ty.mode.is_none() && ty.holder.is_none() && ty.atomic.is_none() && ty.raw == 0 && suffixes.len() == 1;
+                        if alone { diag.hint_fix(ty.span, ty.name.clone()) } else { diag.hint(format!("`{}`", ty.name)) }
+                    }
+                    false => Diag::error(ty.span, format!("a `{resolved}` is not put in a box with `*`: {why}")),
+                });
+            }
             Suffix::Pointer => Ty::Ptr(Box::new(resolved)),
+            // `Ptr?` with `alias Ptr = raw int`, and `T?` where a call gives `T` as one: a raw
+            // pointer can be `null` already, on any path (choice 3175).
+            Suffix::Nullable if matches!(resolved, Ty::Raw(_)) => {
+                return Err(match is_alias(ty, names)? {
+                    true => {
+                        let diag = Diag::error(ty.span, format!("`{}` is `{resolved}`, which can be `null` already, so it is not written with `?`", ty.name));
+                        let alone = ty.mode.is_none() && ty.holder.is_none() && ty.atomic.is_none() && ty.raw == 0 && suffixes.len() == 1;
+                        let hint = format!("write `{}`, and compare it with `null` using `==` or `!=`", ty.name);
+                        if alone { diag.hint(hint).fix(ty.span, ty.name.clone()) } else { diag.hint(hint) }
+                    }
+                    false => Diag::error(ty.span, "a raw pointer can be `null` already, so it is not written with `?`"),
+                });
+            }
             Suffix::Nullable if matches!(resolved, Ty::CFunc(..)) => {
                 return Err(Diag::error(ty.span, "a `CFunc` may be `null` as it is, as a pointer of C may be")
                     .hint(format!("`{}`, compared with `null` before it is called", resolved)));
@@ -6057,8 +6090,7 @@ fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
             }
             Suffix::Nullable if matches!(resolved, Ty::Nullable(_)) => {
                 // `MaybeInt?` with `alias MaybeInt = int?`: nobody wrote `??`.
-                let alias = names.full(&ty.name, ty.span)?.is_some_and(|full| names.kinds.get(&full) == Some(&TypeKind::Alias));
-                if alias {
+                if is_alias(ty, names)? {
                     let diag = Diag::error(ty.span, format!("`{}` is `{resolved}` already, and a value is either there or `null`", ty.name));
                     let alone = ty.mode.is_none() && ty.holder.is_none() && ty.atomic.is_none() && ty.raw == 0 && suffixes.len() == 1;
                     return Err(if alone { diag.hint_fix(ty.span, ty.name.clone()) } else { diag.hint(format!("`{}`", ty.name)) });
@@ -6589,6 +6621,47 @@ fn not_shared(word: &str, span: Span, found: &Ty) -> Diag {
         Ty::Null => diag,
         Ty::Ptr(inner) => diag.note(format!("a `{found}` has one owner; a value with several is made with `new shared`: `shared {inner}`")),
         _ => diag.hint("a value with several owners is made with `new shared`: `var owner = new shared Node { ... }`"),
+    }
+}
+
+/// What is said of `is null` or `??` on a value that can be `null` but is not a `T?`: a raw
+/// pointer, and a `CFunc`, a pointer of C; each is compared with `null`.
+fn compared_with_null(ty: &Ty) -> Option<&'static str> {
+    match ty {
+        Ty::Raw(_) => Some("a raw pointer is not a `T?`: it is an address, compared with `null`"),
+        Ty::CFunc(..) => Some("a `CFunc` is not a `T?`: it is a pointer of C, compared with `null`"),
+        _ => None,
+    }
+}
+
+/// Whether the name of a written type is an alias of the program's, so that an error names
+/// what it stands for: a type parameter is told by the call that gives it.
+fn is_alias(ty: &TypeExpr, names: &Names) -> Res<bool> {
+    Ok(names.full(&ty.name, ty.span)?.is_some_and(|full| names.kinds.get(&full) == Some(&TypeKind::Alias)))
+}
+
+/// A written type cut where its name ends and what is written after it begins: `Node?[2]`
+/// gives `Node` and `?[2]`, `Pair<int?>[2]` gives `Pair<int?>` and `[2]`.
+fn type_base(written: &str) -> (&str, &str) {
+    let mut depth = 0i32;
+    for (at, c) in written.char_indices() {
+        match c {
+            '<' | '(' => depth += 1,
+            '>' | ')' => depth -= 1,
+            '?' | '[' | '*' if depth == 0 => return written.split_at(at),
+            _ => {}
+        }
+    }
+    (written, "")
+}
+
+/// Why an owner, a look or a raw pointer is not put in a box with `*` or `new` (choice 3176):
+/// the first two are on the heap already, and a raw pointer is plain data, copied as it is.
+fn not_boxed(ty: &Ty) -> &'static str {
+    match ty {
+        Ty::Shared(..) => "a `shared` value is on the heap already",
+        Ty::Weak(..) => "a `weak` value is on the heap already",
+        _ => "a raw pointer is plain data, copied as it is",
     }
 }
 
@@ -9082,13 +9155,25 @@ fn chain_steps<'e>(expr: &'e Expr, held: &str, steps: &mut Vec<&'e Expr>) -> boo
 }
 
 /// The type made one that may be `null`: `int` gives `int?`, `read string` gives `read
-/// string?`, and a `T?` stays as it is.
+/// string?`, and one that can be `null` already stays as it is: a `T?`, a raw pointer and a
+/// `CFunc` (choices 3175, 3179).
 fn nullable_of(ty: Ty) -> Ty {
     match ty {
-        Ty::Nullable(_) | Ty::Null => ty,
+        _ if ty.is_null_already() => ty,
         Ty::Read(inner) => Ty::Read(Box::new(nullable_of(*inner))),
         Ty::Ref(inner) => Ty::Ref(Box::new(nullable_of(*inner))),
         other => Ty::Nullable(Box::new(other)),
+    }
+}
+
+/// What a method gives as a look at an item that may not be there, `get` and `find`: a `read
+/// T?`; of an item that can be `null` already, a look at the value in it, `read T?` for a
+/// `T?`, and a raw pointer or a `CFunc` itself, copied as it is (choice 3179).
+fn lent_or_null(item: &Ty) -> Ty {
+    match item {
+        Ty::Raw(_) | Ty::CFunc(..) => item.clone(),
+        Ty::Nullable(_) => Ty::Read(Box::new(item.clone())),
+        _ => Ty::Read(Box::new(Ty::Nullable(Box::new(item.clone())))),
     }
 }
 
@@ -17208,6 +17293,16 @@ impl<'a> Checker<'a> {
                 if matches!(ty, Ty::Void | Ty::Null | Ty::Never) || ty.is_borrow() {
                     return Err(Diag::error(inner.span, format!("`new` needs a value to own, found `{ty}`")));
                 }
+                // `new owner`: no box of an owner, a look or a raw pointer, as no type of one
+                // is written (choice 3176).
+                if matches!(ty, Ty::Shared(..) | Ty::Weak(..) | Ty::Raw(_)) {
+                    let text = &self.src[inner.span.start..inner.span.end];
+                    let diag = Diag::error(inner.span, format!("a `{ty}` is not put in a box with `new`: {}", not_boxed(&ty)));
+                    return Err(match text.contains('\n') {
+                        true => diag,
+                        false => diag.hint(format!("the value as it is: `{text}`")),
+                    });
+                }
                 // A task on the heap would be waited for by nobody the compiler can see.
                 if task_inside(&ty) {
                     return Err(task_kept(inner.span));
@@ -17331,6 +17426,20 @@ impl<'a> Checker<'a> {
                 }
             }
             ExprKind::WeakOf(inner) => {
+                // `weak Node?[2] { weak a, null }`: `weak` in front of a value makes a look at
+                // it, and an array of looks has the look in parentheses (choice 3178).
+                if let ExprKind::Array { ty: array, args, .. } = &inner.kind {
+                    let written = &self.src[array.span.start..array.span.end];
+                    let (base, counts) = type_base(written);
+                    let after = &self.src[array.span.end..inner.span.end];
+                    let after = match (after.contains('\n'), args.is_empty()) {
+                        (false, _) => after,
+                        (true, true) => " { ... }",
+                        (true, false) => "(...)",
+                    };
+                    return Err(Diag::error(inner.span, format!("`weak` here makes a look at the array after it, and a `{written}` is not `shared`"))
+                        .hint(format!("an array of looks has the look in parentheses: `(weak {base}){counts}{after}`")));
+                }
                 self.not_a_static_owner(inner, "weak")?;
                 let found = self.operand(inner, None)?;
                 match found.strip_borrow() {
@@ -17416,10 +17525,11 @@ impl<'a> Checker<'a> {
             }
             ExprKind::IsNull { expr: inner, negated } => {
                 let ty = self.operand(inner, None)?;
-                if matches!(ty.strip_borrow(), Ty::Raw(_)) {
+                // A `CFunc` too: a pointer of C, which may be `null` as it is.
+                if let Some(what) = compared_with_null(ty.strip_borrow()) {
                     let text = &self.src[inner.span.start..inner.span.end];
                     let op = if *negated { "!=" } else { "==" };
-                    return Err(Diag::error(span, "a raw pointer is not a `T?`: it is an address, compared with `null`").hint_fix(span, format!("{text} {op} null")));
+                    return Err(Diag::error(span, what).hint_fix(span, format!("{text} {op} null")));
                 }
                 if !matches!(ty.strip_borrow(), Ty::Nullable(_) | Ty::Null) {
                     let diag = Diag::error(inner.span, format!("this is `{ty}`, which is never `null`")).note("only a `T?` can be `null`");
@@ -17467,6 +17577,17 @@ impl<'a> Checker<'a> {
                 if matches!(found.strip_borrow(), Ty::Result(..)) {
                     return Err(Diag::error(left.span, format!("`??` takes the value out of the `Result`, and this `{found}` is only borrowed"))
                         .hint("look at it with `match` or `is`"));
+                }
+                // A raw pointer and a `CFunc` can be `null`, and are compared with it: `get` of a
+                // list of them gives one as it is (choice 3179).
+                if let Some(what) = compared_with_null(found.strip_borrow()) {
+                    let (a, b) = (&self.src[left.span.start..left.span.end], &self.src[right.span.start..right.span.end]);
+                    let diag = Diag::error(left.span, what);
+                    // A name or a field is read twice; anything else is kept once.
+                    return Err(match matches!(peel_widen(left).kind, ExprKind::Var(_) | ExprKind::Field { .. }) {
+                        true => diag.hint(format!("`{a} != null ? {a} : {b}`")),
+                        false => diag.hint(format!("keep it in a variable, and compare that with `null`: `var p = {a}`, then `p != null ? p : {b}`")),
+                    });
                 }
                 let Some(inner) = without_null(&found) else {
                     let diag = Diag::error(left.span, format!("this is `{found}`, which is never `null`, so `??` has nothing to do"));
@@ -24713,7 +24834,12 @@ impl<'a> Checker<'a> {
                 }))
             }
         };
-        let nullable = |ty: &Ty| Ty::Nullable(Box::new(ty.clone()));
+        // What a method gives when an item may not be there: an item that can be `null`
+        // already is given as it is, and `null` is either (choice 3179).
+        let nullable = |ty: &Ty| match ty.is_null_already() {
+            true => ty.clone(),
+            false => Ty::Nullable(Box::new(ty.clone())),
+        };
         match (target, name) {
             (_, "length") => {
                 arity(0)?;
@@ -24780,7 +24906,7 @@ impl<'a> Checker<'a> {
             (Ty::List(item), "get") => {
                 arity(1)?;
                 self.index(&mut args[0], "an index")?;
-                Ok(Ty::Read(Box::new(nullable(item.strip_borrow()))))
+                Ok(lent_or_null(item.strip_borrow()))
             }
             (Ty::List(item), "removeLast") => {
                 arity(0)?;
@@ -24868,7 +24994,7 @@ impl<'a> Checker<'a> {
                     "findIndex" => nullable(&Ty::Int(IntTy::Nint)),
                     // The item itself, a copy of it, or a look at it where it is.
                     "find" => match &**item {
-                        Ty::Read(inner) => Ty::Read(Box::new(nullable(inner))),
+                        Ty::Read(inner) => lent_or_null(inner),
                         _ if item.is_copyable(self.copyable) => nullable(item),
                         _ => Ty::Read(Box::new(nullable(item))),
                     },
@@ -25007,7 +25133,7 @@ impl<'a> Checker<'a> {
             (Ty::Map(key, value), "get") => {
                 arity(1)?;
                 self.typed(&mut args[0], &self.table_key_param(key))?;
-                Ok(Ty::Read(Box::new(nullable(value))))
+                Ok(lent_or_null(value))
             }
             (Ty::Map(key, _), "contains") => {
                 arity(1)?;

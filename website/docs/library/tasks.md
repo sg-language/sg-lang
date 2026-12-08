@@ -325,8 +325,9 @@ it ends once every sender has ended and nothing is left.
 | `for item in jobs` | Receives until then |
 | `sendAsync(item)`, `receiveAsync()` | The same in an async function, awaited |
 
-A token may come last on all four (`tx.send(x, read token)`), which then give a `Result` whose error is
-`Cancelled`: `Result<bool, Cancelled>` for `send`. An item is never a `T?`, since `null` means the end.
+A token may come last on all four (`tx.send(x, read token)`), which then give a `Result` whose error is `Cancelled`:
+`Result<bool, Cancelled>` for `send`. An item is never a `T?`, nor a `CFunc`, which can be `null` too, since `null`
+means the end.
 
 A channel no sender holds has ended, so its first sender is made before anything else is done with it: in the
 function that makes `var jobs = Channel<T>(n)`, using `jobs` in any other way before `jobs.sender()` (a

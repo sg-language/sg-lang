@@ -1,0 +1,24 @@
+// A raw pointer and a `CFunc` can be `null` without being a `T?`: each is compared with
+// `null`, with `==` and `!=`, and is not tested with `is null` or `??`, also where `get` of a
+// list gives one as it is (choice 3179).
+export int twice(int x) {
+    return x * 2
+}
+
+void pointers() {
+    raw int none = null
+    List<raw int> items = List<raw int> { none }
+    raw int first = items.get(0) ?? none
+    _ = first
+}
+
+void funcs() {
+    List<CFunc<int, int>> funcs = List<CFunc<int, int>> { twice }
+    print(funcs.get(0) is null)
+}
+
+void main() {
+    CFunc<int, int> f = twice
+    CFunc<int, int> g = f ?? twice
+    _ = g
+}

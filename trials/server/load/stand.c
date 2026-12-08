@@ -22,12 +22,13 @@
                 first they are held open for two seconds, in which the server must use less than
                 half a second of the processor (it must not spin on a full table); then each asks
                 once and must be answered (choice 1751 a). A connection reset or closed before
-                any answer is made again 20 ms later, as a client would: macOS does that to one
-                that waited in a full queue of the listener, to the C server's too. On macOS,
-                whose listener holds 128 in its queue, the same is done in answers, reset, half,
-                split and trickle: with more connections at once than that and a busy machine,
-                the server takes them more slowly than they come (a reset the stand made itself,
-                or one after any answer, is not made again; on Linux nothing is)
+                any answer, or found so by its first send, is made again 20 ms later, as a
+                client would: macOS does that to one that waited in a full queue of the
+                listener, to the C server's too. On macOS, whose listener holds 128 in its
+                queue, the same is done in answers, reset, half, split and trickle: with more
+                connections at once than that and a busy machine, the server takes them more
+                slowly than they come (a reset the stand made itself, or one after any answer,
+                is not made again; on Linux nothing is)
      reset      connections reset at random points: before a request, in the middle of one, while
                 the answer is awaited, in the middle of an answer of 1 MB (RESP) or of 2,000
                 (HTTP) (b)
@@ -531,6 +532,7 @@ static void cut(conn* c) {
 }
 
 static void open_conn(conn* c);
+static void again(conn* c);
 
 static void check_done(conn* c) {
     if (!c->used || c->hold || !c->sent_all || (c->shut_after && !c->shut) || c->any) return;
@@ -566,6 +568,12 @@ static void do_send(conn* c) {
                 c->sent_all = true;
                 c->shut = true;
                 want_out(c, false);
+                return;
+            }
+            if ((errno == EPIPE || errno == ECONNRESET) && c->out_pos == 0 && c->got == 0 && tries_again(c)) {
+                /* What waited in a full queue of the listener can be found closed by the first
+                   send as well (macOS: EPIPE): made again, as when recv finds it so. */
+                again(c);
                 return;
             }
             fail(c, "send: %s (%zu of %zu bytes sent)", strerror(errno), c->out_pos, c->out_len);

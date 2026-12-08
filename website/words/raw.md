@@ -45,7 +45,10 @@ of 0 leaves a block of no items, still given back with `Memory.free`. It also ta
 It differs from the other ways to reach a value. A `T*` owns its value, is freed where its owner ends, is
 moved and not copied, and is never `null` unless it is a `T*?`. A borrow, `read T` or `ref T`, is followed by
 the checker and does not outlive what it borrows. A `raw T` is copied freely, kept in a field, given back from
-a function and compared with `null`; it is already nullable, so `raw T?` is not written.
+a function and compared with `null`; it is already nullable, so `raw T?` is not written, through an alias or a
+type parameter either, and what gives an item or `null` gives the pointer as it is: `pointers.get(9)` is `null`
+when there is no item, as when the item is `null`. It is plain data, so it is never put in a box: `new` takes
+none, and a `T*` holds none.
 
 An array of raw pointers has their type in parentheses, `(raw int)[4]`: four addresses, each `null` when the array
 is written alone. Without them `raw` holds the count too, and `raw int[4]` is one address of four `int`. The type
@@ -459,6 +462,27 @@ error: a raw pointer can be `null` already, so it is not written with `?`
    |     ^^^^^^^^
   hint: write `raw int`, and compare it with `null` using `==` or `!=`
 ```
+
+### A `?` on an alias of a raw pointer
+
+```sg error
+alias Ptr = raw int
+
+void main() {
+    Ptr? missing = null
+    print(missing == null)
+}
+```
+
+```text
+error: `Ptr` is `raw int`, which can be `null` already, so it is not written with `?`
+  --> example.sg:4:5
+ 4 |     Ptr? missing = null
+   |     ^^^^
+  hint: write `Ptr`, and compare it with `null` using `==` or `!=`
+```
+
+An alias names the same type, so the rule is the same, as it is for a type parameter a call gives a raw pointer.
 
 ### A place lent from a pointer with no name
 

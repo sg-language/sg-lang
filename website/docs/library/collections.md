@@ -16,7 +16,9 @@ compile error instead. `get` gives `null` where an index would panic.
 
 In the signatures, `read T` is how a method that only looks takes an item or a key: a text as a `read
 string`, a number or a `bool` by value. `read T?` is what such a method gives: an `int?` for numbers, a
-`read string?` for text.
+`read string?` for text. An item that can be `null` already is given as it is, by `get`, `find`, `removeLast`
+and a map's `get` and `remove`: an `int?` item as an `int?`, a raw pointer as itself. `null` is then an item that
+is `null` or no item, and `contains` or `length()` tells them apart.
 
 A collection is `IEquatable` when its items are (`==`), and printed when its items can be: `[1, 2, 3]`,
 `{"ada": 36}`, `{1, 2}`. A `HashMap` and a `HashSet` promise no order: go over a map's keys in order by

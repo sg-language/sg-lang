@@ -72,8 +72,9 @@ a struct, a union, an enum, a distinct type, a tuple, an array, a collection, a 
 and a type made of these. A borrow (`read T`, `ref T`, a slice), a type that carries a borrow and a formatted
 text are not, since the function may keep the value, return it or let go of it; nor is a `Task` or a program
 that runs, which the code that started it waits for. A type that the function writes something around must
-take it: `T?` of a type that may be `null` already is no type, and neither is `shared T` of a value that is on
-the heap already; such a call is an error at the call.
+take it: `T?` of a type that may be `null` already, a `T?` or a raw pointer, is no type, and neither is
+`shared T` or `T*` of a `shared` or `weak` value, which is on the heap already, or `T*` of a raw pointer; such a
+call is an error at the call.
 
 A struct with type parameters is written once too: `struct Stack<T>` holds values of one type, whatever it
 is. Where a type is written the struct is written with its types, `Stack<int>`, and in its own body with its

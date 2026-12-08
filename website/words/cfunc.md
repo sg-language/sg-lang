@@ -30,10 +30,11 @@ refused, since C takes and gives values.
 
 It is plain data, as a raw pointer is: it is copied, compared with `==`, and kept in a struct C reads, a
 `packed` struct or a union of C. It may be `null` as a pointer of C may, so `CFunc<...>?` is not written, and
-it is compared with `null` before it is called. Every call through it is inside `unsafe`, since what it points
-at may be any function of C, and the checker cannot see what that does. A call through a `null` one stops the
-program, in the interpreter and in compiled code alike. `null` is its zero value, and a default of a field or a
-parameter of one, `CFunc<int, int> callback = null`.
+it is compared with `null` before it is called, with `==` or `!=`, as a raw pointer is: it is not a `T?`, so
+`is null` and `??` are not written on it, and a channel, whose `receive` gives `null` at its end, holds none. Every
+call through it is inside `unsafe`, since what it points at may be any function of C, and the checker cannot see
+what that does. A call through a `null` one stops the program, in the interpreter and in compiled code alike. `null`
+is its zero value, and a default of a field or a parameter of one, `CFunc<int, int> callback = null`.
 
 A `Func` is not a `CFunc`, nor the other way: a `Func` holds a function of SG, which SG calls with no `unsafe`,
 and a `CFunc` one that C can call. A function of C that takes `...` (`printf`) is no `CFunc`: C calls such a
