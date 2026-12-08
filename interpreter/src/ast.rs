@@ -686,6 +686,10 @@ pub struct EnumDecl {
     /// each variant is a bit of the integer type, or the bits of variants above it, and every
     /// variant has a const for its number (choices 2715 to 2724).
     pub flags: Option<Span>,
+    /// `open union DbError`, `open enum Signal`: a later version may add variants, so a `match`
+    /// on it outside its package ends with `_` (choice 3153). Inside its package it is matched as
+    /// any other.
+    pub open: bool,
     pub variants: Vec<VariantDecl>,
     /// Functions written in the enum body after or between the variants, with or without
     /// `this`.

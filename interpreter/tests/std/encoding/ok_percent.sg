@@ -6,6 +6,7 @@ void show(read string text) {
         Ok(bytes) => print($"{text} -> {Hex.encode(read bytes)}")
         Error(InvalidCharacter(at)) => print($"{text}: not percent at {at}")
         Error(InvalidLength) => print($"{text}: length")
+        Error(cause) => print($"{text}: {cause}")
     }
 }
 

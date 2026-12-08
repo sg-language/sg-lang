@@ -1,0 +1,24 @@
+// A `match` on an `open` type of a package that names every variant of it and has no `_` is
+// refused outside the package, on the type itself and inside a pattern (choice 3153); the
+// package's own `match` with no `_` is not.
+use faults
+
+string tell(read Fault fault) {
+    return match fault {
+        Missing(name) => name.clone()
+        Busy(_) => "busy"
+    }
+}
+
+int count(read string name) {
+    return match lookup(name) {
+        Ok(n) => n
+        Error(Missing(_)) => 0
+        Error(Busy(seconds)) => seconds
+    }
+}
+
+void main() {
+    print(tell(read Fault.Busy(2)))
+    print(count("disk"))
+}

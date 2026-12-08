@@ -1,0 +1,128 @@
+// `open` in front of a union or an enum (choice 3153). The program's own open types are matched
+// as any other, every variant and no `_`, since the program is their package; an open type of
+// `std` is matched with `_`, on the type itself, inside a pattern, after `null` and in a tuple,
+// where an arm with a name takes what `_` takes. A closed type of `std` is matched whole with no
+// `_` (choice 3181). Elsewhere `open` is a name.
+public open union Shape : IFormattable {
+    Circle(int radius)
+    Square(int side)
+}
+
+open enum Level : ICopyable, IEquatable {
+    Low
+    High
+}
+
+open union Maybe<T> {
+    Some(T value)
+    Nothing(int why)
+}
+
+struct Door {
+    bool open
+}
+
+int area(read Shape shape) {
+    return match shape {
+        Circle(r) => 3 * r * r
+        Square(side) => side * side
+    }
+}
+
+string levelName(Level level) {
+    return match level {
+        Low => "low"
+        High => "high"
+    }
+}
+
+int open(int x) {
+    return x + 1
+}
+
+string told(read IoError cause) {
+    return match cause {
+        NotFound => "not found"
+        PermissionDenied => "not allowed"
+        _ => $"another: {cause}".toString()
+    }
+}
+
+string loaded(read string path) {
+    return match File.readText(path) {
+        Ok(text) => text
+        Error(NotFound) => "no file"
+        Error(other) => $"failed: {other}".toString()
+    }
+}
+
+string maybeTold(read IoError? cause) {
+    return match cause {
+        null => "fine"
+        NotFound => "not found"
+        _ => "another"
+    }
+}
+
+string paired(int code, IoError cause) {
+    return match (code, cause) {
+        (0, _) => "nothing wrong"
+        (_, NotFound) => "missing"
+        (_, _) => "else"
+    }
+}
+
+string day(DayOfWeek d) {
+    return match d {
+        Monday => "Mon"
+        Tuesday => "Tue"
+        Wednesday => "Wed"
+        Thursday => "Thu"
+        Friday => "Fri"
+        Saturday => "Sat"
+        Sunday => "Sun"
+    }
+}
+
+string kind(read JsonValue value) {
+    return match value {
+        Null => "null"
+        Bool(_) => "bool"
+        Integer(_) => "integer"
+        Number(_) => "number"
+        String(_) => "text"
+        Array(_) => "array"
+        Object(_) => "object"
+    }
+}
+
+void main() {
+    print(area(read Shape.Circle(2)))
+    print(area(read Shape.Square(3)))
+    print(levelName(Level.High))
+    var some = Maybe.Some(5)
+    match some {
+        Some(v) => print(v)
+        Nothing(why) => print(why)
+    }
+    var open = open(41)
+    print(open)
+    var door = Door { open = true }
+    print(door.open)
+    print(told(read IoError.NotFound))
+    print(told(read IoError.NoSpace))
+    print(loaded("/no/such/folder/file.txt"))
+    print(maybeTold(null))
+    print(maybeTold(read IoError.NotFound))
+    print(maybeTold(read IoError.NoSpace))
+    print(paired(0, IoError.NotFound))
+    print(paired(1, IoError.NotFound))
+    print(paired(1, IoError.NoSpace))
+    print(day(DayOfWeek.Friday))
+    print(kind(read JsonValue.Bool(true)))
+    var level = match Level.Low {
+        Low => 1
+        High => 2
+    }
+    print(level)
+}

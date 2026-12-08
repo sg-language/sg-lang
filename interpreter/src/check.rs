@@ -263,6 +263,7 @@ impl Instanced for EnumInfo {
             methods,
             numbers: self.numbers,
             flags: self.flags.clone(),
+            open: self.open,
             generics: Vec::new(),
             asked: Asked::default(),
         }
@@ -422,6 +423,8 @@ struct EnumInfo {
     numbers: Option<IntTy>,
     /// A `flags enum`: the consts of its variants, in the order they are written.
     flags: Option<Vec<String>>,
+    /// `open union`, `open enum`: a `match` on it outside its package ends with `_` (choice 3153).
+    open: bool,
     /// The type parameters of a generic union, as `StructInfo::generics` has those of a struct.
     generics: Vec<Generic>,
     asked: Asked,
@@ -669,6 +672,16 @@ impl Names {
     /// The module of the file a position is in; empty for the root.
     fn module(&self, at: Span) -> &str {
         self.file(at).map_or("", |file| file.module.as_str())
+    }
+
+    /// The package a module is in, which bounds an `open` type (choice 3153): `std` for the
+    /// language's own module and every module inside it, which have its privileges (choice 2970),
+    /// the module of a package's root files for its modules, and nothing for the program's own.
+    fn package<'m>(&self, module: &'m str) -> &'m str {
+        if crate::source::names_std(module) {
+            return &module[..STD_MODULE.len()];
+        }
+        self.files.first().map_or("", |file| file.map.package_of(module))
     }
 
     fn known(&self, full: &str) -> bool {
@@ -1391,7 +1404,7 @@ fn number_error() -> EnumDecl {
         VariantDecl { name: "Invalid".to_string(), span: nowhere, fields: vec![position], number: None },
         VariantDecl { name: "OutOfRange".to_string(), span: nowhere, fields: Vec::new(), number: None },
     ];
-    EnumDecl { public: true, name: NUMBER_ERROR.to_string(), name_span: nowhere, sources: Vec::new(), generics: Vec::new(), made_of: None, interfaces, numbers: None, flags: None, variants, methods: Vec::new(), generic_methods: Vec::new() }
+    EnumDecl { public: true, name: NUMBER_ERROR.to_string(), name_span: nowhere, sources: Vec::new(), generics: Vec::new(), made_of: None, interfaces, numbers: None, flags: None, open: true, variants, methods: Vec::new(), generic_methods: Vec::new() }
 }
 
 /// What a cancelled wait gives: `token.check()`, `Task.delay(ms, read token)`.
@@ -1503,7 +1516,7 @@ fn io_error() -> EnumDecl {
         variant("OutsideRoot", Vec::new()),
         variant("InvalidData", Vec::new()),
     ];
-    EnumDecl { public: true, name: IO_ERROR.to_string(), name_span: nowhere, sources: Vec::new(), generics: Vec::new(), made_of: None, interfaces, numbers: None, flags: None, variants, methods: Vec::new(), generic_methods: Vec::new() }
+    EnumDecl { public: true, name: IO_ERROR.to_string(), name_span: nowhere, sources: Vec::new(), generics: Vec::new(), made_of: None, interfaces, numbers: None, flags: None, open: true, variants, methods: Vec::new(), generic_methods: Vec::new() }
 }
 
 /// One place a returned borrow may come from.
@@ -3155,7 +3168,7 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
             return Err(Diag::error(func.name_span, format!("`{}` has numbers, and the language gives it `fromValue`", short_name(&decl.name))));
         }
         let flags = decl.flags.map(|_| decl.variants.iter().map(|variant| variant.number.clone().expect("every flag has a const")).collect());
-        enums.insert(decl.name.clone(), EnumInfo { variants, methods, numbers: decl.numbers.map(|(ty, _)| ty), flags, generics, asked: Asked::default() });
+        enums.insert(decl.name.clone(), EnumInfo { variants, methods, numbers: decl.numbers.map(|(ty, _)| ty), flags, open: decl.open, generics, asked: Asked::default() });
     }
 
     grows_without_end(prog, &structs, &enums, names)?;
@@ -9892,6 +9905,13 @@ impl<'a> Checker<'a> {
     fn inside(&self, owner: &str) -> bool {
         let module = module_of(owner);
         module == self.module || (crate::source::names_std(module) && crate::source::names_std(self.module))
+    }
+
+    /// Whether a `match` here ends with `_` on the union or enum `owner` (choice 3153): it is
+    /// `open`, and this code is outside its package, so a variant a later version adds goes
+    /// there.
+    fn open_outside(&self, owner: &str) -> bool {
+        self.enums.get(owner).is_some_and(|info| info.open) && self.names.package(module_of(owner)) != self.names.package(self.module)
     }
 
     fn not_public(&self, member: &str, owner: &str, span: Span) -> Diag {
@@ -18417,7 +18437,7 @@ impl<'a> Checker<'a> {
         use exhaust::Pat;
         let core = ty.strip_borrow();
         if let Ty::Nullable(inner) = core {
-            let shape = Rc::new(exhaust::Enum { names: vec!["null".to_string(), String::new()], arities: vec![0, 1] });
+            let shape = Rc::new(exhaust::Enum::closed(vec!["null".to_string(), String::new()], vec![0, 1]));
             return match &pattern.kind {
                 PatternKind::Wildcard | PatternKind::Bind(_) => Pat::Any,
                 PatternKind::Null => Pat::Variant { of: shape, index: 0, args: Vec::new() },
@@ -18446,7 +18466,7 @@ impl<'a> Checker<'a> {
             },
             PatternKind::Str(text) => Pat::Text(text.clone()),
             PatternKind::Bool(value) => {
-                let shape = Rc::new(exhaust::Enum { names: vec!["false".to_string(), "true".to_string()], arities: vec![0, 0] });
+                let shape = Rc::new(exhaust::Enum::closed(vec!["false".to_string(), "true".to_string()], vec![0, 0]));
                 Pat::Variant { of: shape, index: *value as usize, args: Vec::new() }
             }
             PatternKind::Null => unreachable!("the checker allows `null` only for a `T?`"),
@@ -18454,15 +18474,19 @@ impl<'a> Checker<'a> {
             // A tuple is an enum of one variant, which carries the items (`exhaust::TUPLE`).
             PatternKind::Tuple(patterns) => {
                 let Some((Ty::Tuple(items, _), _)) = tuple_behind(ty) else { unreachable!("the pattern was checked against the type") };
-                let shape = Rc::new(exhaust::Enum { names: vec![exhaust::TUPLE.to_string()], arities: vec![items.len()] });
+                let shape = Rc::new(exhaust::Enum::closed(vec![exhaust::TUPLE.to_string()], vec![items.len()]));
                 Pat::Variant { of: shape, index: 0, args: patterns.iter().zip(items.iter()).map(|(pattern, item)| self.search_pattern(pattern, item)).collect() }
             }
             PatternKind::Variant { index, args, .. } => {
                 let (of, _) = self.enum_behind(ty, pattern.span, "a pattern").expect("the pattern was checked against the type");
-                let shape = Rc::new(exhaust::Enum {
-                    names: of.list.iter().map(|(name, _)| name.clone()).collect(),
-                    arities: of.list.iter().map(|(_, fields)| fields.len()).collect(),
-                });
+                let mut shape = exhaust::Enum::closed(of.list.iter().map(|(name, _)| name.clone()).collect(), of.list.iter().map(|(_, fields)| fields.len()).collect());
+                // The variants a later version of an `open` type may add (choice 3153).
+                if self.open_outside(&of.owner) {
+                    shape.names.push("_".to_string());
+                    shape.arities.push(0);
+                    shape.open = Some(of.owner.clone());
+                }
+                let shape = Rc::new(shape);
                 let fields = &of.list[*index].1;
                 let args = match args {
                     None => vec![Pat::Any; fields.len()],
@@ -18944,16 +18968,32 @@ impl<'a> Checker<'a> {
             true => diag.note("an arm with `when` does not settle what it matches: the condition may be false"),
             false => diag,
         };
+        // A value of an `open` type of another package, which only `_` takes, whatever the arms
+        // name of it (choice 3153).
+        let opened = |diag: Diag, found: Option<&Vec<exhaust::Pat>>| match found.and_then(|found| exhaust::open_in(&found[0])) {
+            Some(open) => diag.note(format!("`{open}` is open: a later version may add variants to it, and only `_` takes them")),
+            None => diag,
+        };
+        if !handled_all && self.open_outside(owner) && left_over().is_some() {
+            let diag = Diag::error(subject.span, format!("this `match` does not handle every `{owner}` value"))
+                .note(format!("`{owner}` is open: a later version may add variants to it, and only `_` takes them"));
+            return Err(unsettled(diag).hint("add `_ => ...` for everything else"));
+        }
         match (missing, number) {
+            // `IoError?` whose every variant has an arm, `null` too.
+            (Some(value), Some(Literal::Other)) if value == "_" && left_over().as_ref().and_then(|found| exhaust::open_in(&found[0])).is_some() => {
+                let diag = Diag::error(subject.span, format!("this `match` does not handle every `{owner}` value"));
+                return Err(unsettled(opened(diag, left_over().as_ref())).hint("add `_ => ...` for everything else"));
+            }
             (Some(value), Some(Literal::Other)) => {
                 let diag = Diag::error(subject.span, format!("this `match` does not handle `{value}`"))
                     .hint("add an arm for it, or `_ => ...` for everything else");
-                return Err(unsettled(diag));
+                return Err(unsettled(opened(diag, left_over().as_ref())));
             }
             (Some(value), _) if value != "_" => {
                 let diag = Diag::error(subject.span, format!("this `match` does not handle every `{owner}` value"))
                     .note(format!("no arm takes `{value}`"));
-                return Err(unsettled(diag).hint("add `_ => ...` for everything else"));
+                return Err(unsettled(opened(diag, left_over().as_ref())).hint("add `_ => ...` for everything else"));
             }
             (None, Some(_)) if nested => {}
             _ if !handled_all && number.is_some() => {
@@ -18985,7 +19025,7 @@ impl<'a> Checker<'a> {
                 let value = exhaust::show(&found[0]);
                 let diag = Diag::error(subject.span, format!("this `match` does not handle `{value}`"))
                     .hint("add an arm for it, or `_ => ...` for everything else");
-                return Err(unsettled(diag));
+                return Err(unsettled(opened(diag, Some(found))));
             }
         }
         if let Some(after) = &after {

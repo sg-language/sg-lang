@@ -2,7 +2,7 @@
 name: match
 kind: keyword
 summary: Chooses by the shape of a value; every case must be covered.
-see: is, when, or, union, enum, try
+see: is, when, or, union, enum, open, try
 learn: ../docs/learn/book/05-structs-and-enums.md#match
 ---
 
@@ -29,7 +29,8 @@ numbers, characters, texts, `bool` and tuples. Written where a value goes, it gi
 
 Every value must be taken by some arm. A `match` on a union or an enum names each variant or ends with `_`; on a number or
 a text, `_` or `var name` takes the rest. A variant added to a union or an enum later makes every `match` that misses it
-an error, so the compiler shows each place to look at. An arm that can never run is an error too.
+an error, so the compiler shows each place to look at. On an [`open`](open.md) type of another package, which a
+later version may add variants to, the `match` ends with `_` or `var name`, inside a pattern too: `Error(_)`. An arm that can never run is an error too.
 
 Arms are written one per line, without commas. An arm with `when` does not count as covering its pattern, since
 the condition may be false.
@@ -134,6 +135,7 @@ void main() {
         Ok(n) => print(n)
         Error(Invalid(at)) => print($"not a number from byte {at}")
         Error(OutOfRange) => print("too big")
+        Error(cause) => print(cause)
     }
 }
 ```

@@ -745,6 +745,42 @@ impl<'a> Parser<'a> {
         self.at_word("flags") && *self.peek_at(1) == Tok::Enum
     }
 
+    /// Whether `open` stands in front of the declaration of a type: `open union DbError {`,
+    /// `open enum Signal {` (choice 3153), or a struct or a set of flags it is refused on (choice
+    /// 3182). `open` is a word only there, as `flags` is in front of `enum`, and a name everywhere
+    /// else: `File.open` keeps its name.
+    fn at_open(&self) -> bool {
+        if !self.at_word("open") {
+            return false;
+        }
+        match self.peek_at(1) {
+            Tok::Enum | Tok::Struct => true,
+            Tok::Ident(word) if word == "union" => matches!(self.peek_at(2), Tok::Ident(_)),
+            Tok::Ident(word) if word == "flags" => *self.peek_at(2) == Tok::Enum,
+            _ => false,
+        }
+    }
+
+    /// `open union Name { ... }` or `open enum Name { ... }`, with `open` read here: what it is
+    /// written on is a union of variants or an enum, whose variants a later version may add to.
+    fn open_decl(&mut self) -> Res<EnumDecl> {
+        let open = self.bump().span;
+        let word = Span { start: open.start, end: self.span().start };
+        let refused = |what: &str, why: &str| Diag::error(open, format!("`open` is written in front of a union or an enum, and this is {what}")).note(why.to_string()).hint("leave the word out").fix(word, "");
+        if self.at_flags() {
+            return Err(refused("a `flags enum`", "a set of flags is not taken apart by `match`, so a flag a later version adds breaks no program"));
+        }
+        if *self.peek() == Tok::Struct {
+            return Err(refused("a struct", "a `match` takes the variants of a union or an enum; a struct grows by fields a literal may leave out"));
+        }
+        if self.at_word("union") && !self.at_tagged_union() {
+            return Err(refused("a union of fields", "a union of fields is laid out as C lays it out, and no `match` takes it apart"));
+        }
+        let mut decl = self.enum_decl(None)?;
+        decl.open = true;
+        Ok(decl)
+    }
+
     /// `test` is a word only in front of the name of a test, `test "name"`, or of the
     /// declaration a test is the example of, `test half {` or `test Path.join {` (choice 2802).
     fn at_test(&self) -> bool {
@@ -1461,7 +1497,11 @@ impl<'a> Parser<'a> {
             return Err(diag);
         }
         *first = false;
-        self.no_private(matches!(self.peek_at(1), Tok::Struct | Tok::Enum) || matches!(self.peek_at(1), Tok::Ident(word) if word == "union" || word == "alias" || word == "distinct" || word == "flags" || word == "interface"))?;
+        self.no_private(matches!(self.peek_at(1), Tok::Struct | Tok::Enum) || matches!(self.peek_at(1), Tok::Ident(word) if word == "union" || word == "alias" || word == "distinct" || word == "flags" || word == "open" || word == "interface"))?;
+        // `open public union`: the words come in the other order, as `export public` does.
+        if self.at_word("open") && *self.peek_at(1) == Tok::Public {
+            return Err(Diag::error(self.toks[self.i + 1].span, "`public` is written before `open`").hint("`public open union Name { ... }`"));
+        }
         let public_span = self.span();
         let public = self.eat(&Tok::Public);
         let export_span = self.span();
@@ -1472,7 +1512,7 @@ impl<'a> Parser<'a> {
             if *self.peek() == Tok::Public {
                 return Err(Diag::error(self.span(), "`public` is written before `export`").hint("`public export int name(...) { ... }`"));
             }
-            if matches!(self.peek(), Tok::Struct | Tok::Enum) || self.at_alias() || self.at_distinct() || self.at_flags() || self.at_word("interface") || self.at_word("extern") || self.at_test() {
+            if matches!(self.peek(), Tok::Struct | Tok::Enum) || self.at_alias() || self.at_distinct() || self.at_flags() || self.at_open() || self.at_word("interface") || self.at_word("extern") || self.at_test() {
                 return Err(Diag::error(export_span, "`export` is written in front of a function that C calls").hint("`export int compare(raw void a, raw void b) { ... }`"));
             }
             if self.at_word("async") {
@@ -1483,7 +1523,7 @@ impl<'a> Parser<'a> {
         let is_async = self.at_word("async");
         if is_async {
             self.bump();
-            if matches!(self.peek(), Tok::Struct | Tok::Enum) || self.at_alias() || self.at_distinct() || self.at_flags() || self.at_word("interface") || self.at_test() {
+            if matches!(self.peek(), Tok::Struct | Tok::Enum) || self.at_alias() || self.at_distinct() || self.at_flags() || self.at_open() || self.at_word("interface") || self.at_test() {
                 return Err(Diag::error(async_span, "`async` is written in front of a function").hint("`async int count(string path) { ... }`"));
             }
         }
@@ -1491,7 +1531,7 @@ impl<'a> Parser<'a> {
         let yield_span = self.span();
         let yields = self.eat_yield()?;
         if yields {
-            if matches!(self.peek(), Tok::Struct | Tok::Enum) || self.at_alias() || self.at_distinct() || self.at_flags() || self.at_word("interface") || self.at_test() || self.at_word("extern") || self.at_word("const") || self.at_word("static") {
+            if matches!(self.peek(), Tok::Struct | Tok::Enum) || self.at_alias() || self.at_distinct() || self.at_flags() || self.at_open() || self.at_word("interface") || self.at_test() || self.at_word("extern") || self.at_word("const") || self.at_word("static") {
                 return Err(Diag::error(yield_span, "`yield` is written in front of a function, before the type of what it gives").hint("`yield long multiples(read List<long> xs) { ... }`"));
             }
             if export {
@@ -1564,6 +1604,11 @@ impl<'a> Parser<'a> {
             program.interfaces.push(decl);
         } else if self.at_word("align") && *self.peek_at(1) == Tok::LParen && !self.at_layout() {
             return Err(self.misplaced_align());
+        } else if self.at_open() {
+            let mut decl = self.open_decl()?;
+            decl.public = public;
+            self.extent(decl.name_span, public_span.start);
+            program.enums.push(decl);
         } else if self.at_tagged_union() {
             let mut decl = self.enum_decl(None)?;
             decl.public = public;
@@ -1574,6 +1619,13 @@ impl<'a> Parser<'a> {
             decl.public = public;
             self.extent(decl.name_span, public_span.start);
             program.structs.push(decl);
+        } else if self.at_word("flags") && matches!(self.peek_at(1), Tok::Ident(word) if word == "open") && *self.peek_at(2) == Tok::Enum {
+            let open = self.toks[self.i + 1].span;
+            let word = Span { start: open.start, end: self.toks[self.i + 2].span.start };
+            return Err(Diag::error(open, "`open` is written in front of a union or an enum, and this is a `flags enum`")
+                .note("a set of flags is not taken apart by `match`, so a flag a later version adds breaks no program")
+                .hint("leave the word out")
+                .fix(word, ""));
         } else if self.at_word("flags") && *self.peek_at(1) == Tok::Struct {
             return Err(Diag::error(self.span(), "`flags` is written in front of an enum, whose variants are the flags").hint("`flags enum Access : uint { Read` / `Write }`"));
         } else if *self.peek() == Tok::Enum || self.at_flags() {
@@ -2333,7 +2385,7 @@ impl<'a> Parser<'a> {
                     .fix(keyword, "union"));
             }
         }
-        Ok(EnumDecl { public: false, name, name_span, sources, generics, made_of: None, interfaces, numbers, flags, variants, methods, generic_methods: Vec::new() })
+        Ok(EnumDecl { public: false, name, name_span, sources, generics, made_of: None, interfaces, numbers, flags, open: false, variants, methods, generic_methods: Vec::new() })
     }
 
     /// A line of an enum or a union of variants: a variant or a method, with the end of its line.

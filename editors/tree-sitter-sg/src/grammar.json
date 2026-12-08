@@ -776,20 +776,37 @@
           ]
         },
         {
-          "type": "REPEAT",
-          "content": {
-            "type": "CHOICE",
-            "members": [
-              {
-                "type": "SYMBOL",
-                "name": "packed_modifier"
-              },
-              {
-                "type": "SYMBOL",
-                "name": "align_modifier"
-              }
-            ]
-          }
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": "open"
+                },
+                {
+                  "type": "REPEAT1",
+                  "content": {
+                    "type": "CHOICE",
+                    "members": [
+                      {
+                        "type": "SYMBOL",
+                        "name": "packed_modifier"
+                      },
+                      {
+                        "type": "SYMBOL",
+                        "name": "align_modifier"
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
         },
         {
           "type": "STRING",
@@ -1411,8 +1428,17 @@
           "type": "CHOICE",
           "members": [
             {
-              "type": "STRING",
-              "value": "flags"
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": "flags"
+                },
+                {
+                  "type": "STRING",
+                  "value": "open"
+                }
+              ]
             },
             {
               "type": "BLANK"

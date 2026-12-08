@@ -93,6 +93,7 @@
   "interface"
   "locked"
   "new"
+  "open"
   "packed"
   "public"
   "raw"

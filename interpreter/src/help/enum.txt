@@ -21,6 +21,9 @@ SYNOPSIS
      flags enum Name : uint { A ... }
             an enum whose value is a set of its variants: see flags
 
+     public open enum Name { A ... }
+            an enum that a later version may add variants to: see open
+
      (byte)value, Name.fromValue(n)
             the number of a variant; the variant of a number, or null
 
@@ -32,8 +35,10 @@ DESCRIPTION
      Red.
 
      match on an enum must have an arm for every variant, so a variant added
-     later shows each place that has to handle it. is tests for one variant in
-     a condition. An enum has no zero value, since no variant is one nobody
+     later shows each place that has to handle it. An enum of a package that a
+     later version may add variants to is open: outside the package, a match
+     on it ends with _, which takes them. is tests for one variant in a
+     condition. An enum has no zero value, since no variant is one nobody
      chose: a field of one is given in its literal, or has a default, Light
      light = Light.Red.
 
@@ -153,7 +158,7 @@ WHAT THE COMPILER REFUSES
      what a file or a protocol stored keeps its meaning.
 
 SEE ALSO
-     sg help union, sg help match, sg help is, sg help flags, sg help struct,
-     sg help interface
+     sg help union, sg help match, sg help is, sg help flags, sg help open, sg
+     help struct, sg help interface
 
      https://sg-lang.org/reference/enum.html

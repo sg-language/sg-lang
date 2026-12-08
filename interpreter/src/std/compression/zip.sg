@@ -13,7 +13,7 @@
 // program writes it where it decides.
 
 // Why an archive could not be read or written.
-public union ZipError : IEquatable, IFormattable {
+public open union ZipError : IEquatable, IFormattable {
     // No end of a central directory: the bytes are not a zip archive.
     NotZip
     // The archive is not what the format says, at this byte of it (counted from 0).
@@ -63,7 +63,7 @@ public union ZipError : IEquatable, IFormattable {
 }
 
 // How `ZipWriter` keeps an entry's bytes: as they are, or compressed by DEFLATE at level 6.
-public enum ZipMethod : ICopyable, IEquatable, IFormattable {
+public open enum ZipMethod : ICopyable, IEquatable, IFormattable {
     Stored
     Deflated
 }

@@ -29,10 +29,10 @@ DESCRIPTION
      are not computed.
 
      The result is a U?, where U is the type of the end of the chain, and
-     never a U??: a field that is a T? already gives a T?. One ?. covers the
-     whole chain after it, so x?.a.b needs a second ?. only where a itself may
-     be null. The result is mostly given to ??, tested with is, or kept in a
-     variable.
+     never a U??: a field that can be null already, a T? or a raw pointer,
+     gives its own type. One ?. covers the whole chain after it, so x?.a.b
+     needs a second ?. only where a itself may be null. The result is mostly
+     given to ??, tested with is, or kept in a variable.
 
      A field that can be copied is copied: p?.age is an int?. A field that
      cannot is lent, not moved: p?.name is a read string?, and p?.name.clone()

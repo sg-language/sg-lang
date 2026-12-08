@@ -673,6 +673,64 @@ void main() {
                 (field_identifier)))))))))
 
 ================================================================================
+Open unions and enums
+================================================================================
+
+public open union DbError {
+    Missing(string name)
+    Busy(int seconds)
+}
+
+open enum Signal {
+    Interrupt
+    Terminate
+}
+
+void main() {
+    var open = File.open("a")
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (union_declaration
+    (type_identifier)
+    (enum_variant_list
+      (enum_variant
+        (identifier)
+        (variant_field_list
+          (variant_field
+            (primitive_type)
+            (field_identifier))))
+      (enum_variant
+        (identifier)
+        (variant_field_list
+          (variant_field
+            (primitive_type)
+            (field_identifier))))))
+  (enum_declaration
+    (type_identifier)
+    (enum_variant_list
+      (enum_variant
+        (identifier))
+      (enum_variant
+        (identifier))))
+  (function_declaration
+    (primitive_type)
+    (identifier)
+    (parameter_list)
+    (block
+      (variable_declaration
+        (identifier)
+        (call_expression
+          (member_expression
+            (identifier)
+            (field_identifier))
+          (argument_list
+            (string_literal
+              (string_content))))))))
+
+================================================================================
 Distinct types
 ================================================================================
 

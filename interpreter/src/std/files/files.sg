@@ -8,7 +8,7 @@
 
 // What a name in a folder is. `File.info` follows a link to what it points at, so only a listing of a
 // folder and `File.linkInfo` tell a `Link`. On Windows a junction of folders is `Other`.
-public enum FileKind : ICopyable, IEquatable, IHashable, IFormattable {
+public open enum FileKind : ICopyable, IEquatable, IHashable, IFormattable {
     File
     Directory
     Link
@@ -800,7 +800,7 @@ List<DirectoryEntry> entriesOf(read List<string> names, read List<byte> kinds) {
 // changes in a folder that could not be watched is not told. A file made and at once written
 // may come as made and changed, or only as made; one made as its folder came in may come twice
 // as made.
-public union FileChange : IEquatable, IFormattable {
+public open union FileChange : IEquatable, IFormattable {
     Created(string path)
     Deleted(string path)
     Changed(string path)

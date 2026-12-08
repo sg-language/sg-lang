@@ -10,7 +10,7 @@
 // Linux. A program that listens for one takes the place of what it does by default: a listener of
 // `TerminalStop` is not paused by Ctrl-Z, as a shell is not. Windows sends a program only
 // `Interrupt` and `Terminate`; the others come there only from `Signals.raise`.
-public enum Signal : ICopyable, IEquatable, IHashable, IFormattable {
+public open enum Signal : ICopyable, IEquatable, IHashable, IFormattable {
     // Ctrl-C at a terminal: SIGINT.
     Interrupt
     // The polite stop, `kill` without a number: SIGTERM.

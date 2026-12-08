@@ -15,6 +15,7 @@ void get(read List<string> args) {
         match Environment.get(read name) {
             Ok(value) => print($"{name} {value}")
             Error(Missing) => print($"{name} missing")
+            Error(cause) => print($"{name} {cause}")
         }
     }
 }

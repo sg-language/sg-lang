@@ -1,3 +1,5 @@
+// A `match` on `IoError` that names some of its variants ends with `_`: the type is open (choice
+// 3153). Before it, each variant `std` added was one more arm here, `Cancelled` the first.
 void tell(IoError cause) {
     match cause {
         NotFound => print("missing")

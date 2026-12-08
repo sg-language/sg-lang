@@ -46,6 +46,27 @@ pub struct Domain {
 pub struct Enum {
     pub names: Vec<String>,
     pub arities: Vec<usize>,
+    /// The name of an `open` union or enum matched outside its package (choice 3153): its last
+    /// variant, named `_`, stands for those a later version may add, which no pattern names and
+    /// only `_` takes.
+    pub open: Option<String>,
+}
+
+impl Enum {
+    /// The variants of a type that is not an `open` one of another package.
+    pub fn closed(names: Vec<String>, arities: Vec<usize>) -> Enum {
+        Enum { names, arities, open: None }
+    }
+}
+
+/// The `open` type of another package a value the search found is of, or holds: `IoError` in
+/// `Error(_)` of a `Result<string, IoError>`.
+pub fn open_in(pat: &Pat) -> Option<&str> {
+    match pat {
+        Pat::Variant { of, args, .. } => of.open.as_deref().or_else(|| args.iter().find_map(open_in)),
+        Pat::Or(alternatives) => alternatives.iter().find_map(open_in),
+        _ => None,
+    }
 }
 
 /// What the first pattern of a row tests for.

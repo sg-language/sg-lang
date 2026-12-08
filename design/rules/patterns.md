@@ -8,7 +8,7 @@ of each slice are in [the records by day](../decisions/README.md), and the other
 
 | Topic | Decision | Reason |
 |---|---|---|
-| <a id="match"></a>`match` | `match x { Circle(r) => ... }`, as an expression or a statement. A missing variant is a compile error. Short names in patterns | When a new variant is added, every place that needs a look gives an error |
+| <a id="match"></a>`match` | `match x { Circle(r) => ... }`, as an expression or a statement. A missing variant is a compile error. Short names in patterns. *(8 December 2026, choices 3153 and 3181 to 3183: on an [`open`](types.md#open-union-and-enum) type of another package, the `match` ends with `_` or `var name`, inside a pattern too, `Error(_)`, since a later version may add variants to it.)* | When a new variant is added, every place that needs a look gives an error |
 | <a id="patterns"></a>Patterns | `_` catches everything, `var other` also takes the value, an unknown bare name is an error. The condition is `when` *(28 November 2026, choice 2210: `when` is a word only after the pattern of an arm and after what a `lock` holds, and `not` only right after `is`; elsewhere both are names, `var when = DateTime.fromUnixSeconds(0)`, as `alias` is (1919). `or` stays a keyword)* | A mistyped name should not silently become "catch everything" |
 | <a id="match-and-ownership"></a>`match` and ownership | `match x` behaves like `var y = x`: it moves if `x` is an owner, `match read x` and `match ref x` borrow, and if `x` is already a borrow it gives the same kind of borrow | No new rule |
 | <a id="testing-a-single-variant"></a>Testing a single variant | `if s is Circle(r) { }`, the same word as `is null` | The counterpart of Rust's `if let` |

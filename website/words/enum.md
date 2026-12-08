@@ -2,7 +2,7 @@
 name: enum
 kind: keyword
 summary: Declares a type whose value is one of a list of names, which can stand for numbers or be flags.
-see: union, match, is, flags, struct, interface
+see: union, match, is, flags, open, struct, interface
 learn: ../docs/learn/book/05-structs-and-enums.md#enums
 ---
 
@@ -16,6 +16,7 @@ learn: ../docs/learn/book/05-structs-and-enums.md#enums
 | `T m(read this)`, `ref this`, `this` | a method, written after or between the variants |
 | `enum Name : byte { A = 1 ... }` | an enum with numbers: an integer type first, a number for each variant |
 | `flags enum Name : uint { A ... }` | an enum whose value is a set of its variants: see `flags` |
+| `public open enum Name { A ... }` | an enum that a later version may add variants to: see `open` |
 | `(byte)value`, `Name.fromValue(n)` | the number of a variant; the variant of a number, or `null` |
 
 ## What it means
@@ -25,7 +26,8 @@ variants are names and carry nothing; a type whose variants carry values is a [`
 written with its name in front, `Light.Red`, and in a pattern without it: `Red`.
 
 `match` on an enum must have an arm for every variant, so a variant added later shows each place that has to
-handle it. `is` tests for one variant in a condition. An enum has no zero value, since no variant is one nobody
+handle it. An enum of a package that a later version may add variants to is [`open`](open.md): outside the
+package, a `match` on it ends with `_`, which takes them. `is` tests for one variant in a condition. An enum has no zero value, since no variant is one nobody
 chose: a field of one is given in its literal, or has a default, `Light light = Light.Red`.
 
 An enum has one owner and is moved like a struct, unless it is marked `ICopyable`. It is printed only when it is

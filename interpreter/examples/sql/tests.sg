@@ -32,6 +32,8 @@ bool identical(read DbValue a, read DbValue b) {
             Bytes(y) => return x == y
             _ => return false
         }
+        // A kind of value a later version adds, which these tests do not know.
+        _ => return false
     }
 }
 

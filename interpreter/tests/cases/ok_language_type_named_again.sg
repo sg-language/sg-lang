@@ -90,6 +90,7 @@ void main() {
         Ok(n) => print(n)
         Error(Invalid(at)) => print($"invalid at {at}")
         Error(OutOfRange) => print("out of range")
+        Error(_) => print("another")
     }
     var m = Memory { size = 2 }
     print(m.size)

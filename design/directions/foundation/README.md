@@ -70,7 +70,9 @@ latency, and low use of memory and of the processor.
    the language more than it must. Options are a struct, and a new option a new field, which takes the zero value of
    its type unless its default is written (3147, [3154](../../decisions/2026-12-08.md#zero-values)). A type that
    will grow is `open`, matched with `_` outside its package (3148,
-   [3153](../../decisions/2026-12-08.md#open-unions)), and a variant that may carry more carries a struct (3149).
+   [3153](../../decisions/2026-12-08.md#open-unions), built with
+   [3181 to 3183](../../decisions/2026-12-08.md#open-unions-and-enums-as-built)), and a variant that may carry more
+   carries a struct (3149).
    Others plug in through interfaces (3150), and a published interface of `std` gains no method: a new one comes in
    an interface beside it (3151). The page of each part says, when the part starts, what grows without breaking
    (3152).
@@ -117,7 +119,7 @@ once, with a page and choices of its own (3068):
 | A `test` block that awaits | [`http-framework.md`](http-framework.md#what-the-language-gains) | A test with an `await` runs as an async function, as `main` does; one without runs as before (3097) |
 | A description of a type | [`fields.md`](fields.md#a-description-of-a-type), for OpenAPI, the last slice of [routing](http-routing.md#a-description-of-the-api) | `describe`, a third member made from the fields of every type that names `IEncodable` or `IDecodable`, written into a describer, and left out of a program that never calls it (3102, 3103) |
 | A wipe and a barrier for constant time | [`crypto.md`](crypto.md#what-the-language-gains) | Calls only `std` makes, which the C compiler cannot remove or turn into branches |
-| A union or an enum that will grow | [This page](#how-the-work-is-done), for the errors of `std`, [`HttpError`](http-framework.md#errors), [`DbError` and `DbValue`](sql.md#errors) | `open union`: a `match` outside the package of the type ends with `_`, so a variant a new version adds breaks no program, while inside it every variant is checked as today (3153) |
+| A union or an enum that will grow | [This page](#how-the-work-is-done), for the errors of `std`, [`HttpError`](http-framework.md#errors), [`DbError` and `DbValue`](sql.md#errors) | `open union`: a `match` outside the package of the type ends with `_`, so a variant a new version adds breaks no program, while inside it every variant is checked as today (3153). Built on 8 December 2026, and on the errors of `std` and its lists that grow ([3181 to 3183](../../decisions/2026-12-08.md#open-unions-and-enums-as-built)) |
 | The zero value of a type | [This page](#how-the-work-is-done), for options; [`fields.md`](fields.md#reading) | A field a literal leaves out takes the zero value of its type, `0`, `false`, `null`, `""`, an empty collection, unless its default is written; input from outside never makes one up (3154, 3155). Built for a literal and for `T[N]` alone on 8 December 2026, with the zero of each type ([3164 to 3171](../../decisions/2026-12-08.md#the-zero-value-of-each-type)); the reading of input comes with its part |
 
 The pages of the server, middleware, TLS, PostgreSQL, HTTP/2, WebSocket and compression ask nothing of the language.

@@ -220,6 +220,9 @@ int bind(raw sqlite3_stmt statement, int index, read DbValue value) {
             }
             return unsafe sqlite3_bind_blob(statement, index, data.pointer(), (int)data.length(), transient())
         }
+        // A kind of value a later version adds, which this driver does not know: SQLite's code
+        // for a value of the wrong type.
+        _ => return 20
     }
 }
 

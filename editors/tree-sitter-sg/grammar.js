@@ -280,10 +280,11 @@ module.exports = grammar({
     // `union Shape { Circle(int radius)` / `Empty }` holds variants and knows which one it holds;
     // `union Address { uint value` / `byte[4] octets }` holds fields, laid out as C lays them out.
     // `union Option<T>`, `union Either<L, R> : ICopyable where L : IFormattable`: a union of
-    // variants written for any types, as a struct is.
+    // variants written for any types, as a struct is. `open union DbError` may gain variants in a
+    // later version: `open` is a word only in front of `union` and `enum`.
     union_declaration: $ => seq(
       optional('public'),
-      repeat(choice($.packed_modifier, $.align_modifier)),
+      optional(choice('open', repeat1(choice($.packed_modifier, $.align_modifier)))),
       'union',
       field('name', $._type_identifier),
       optional(choice(
@@ -344,10 +345,11 @@ module.exports = grammar({
       optional(seq('=', field('default', $._expression))),
     ),
 
-    // `flags enum Access : uint { Read` / `Write }`: `flags` is a word only in front of `enum`.
+    // `flags enum Access : uint { Read` / `Write }`: `flags` is a word only in front of `enum`, as
+    // `open` is, `open enum Signal`; the two are not written together.
     enum_declaration: $ => seq(
       optional('public'),
-      optional('flags'),
+      optional(choice('flags', 'open')),
       'enum',
       field('name', $._type_identifier),
       optional(field('sources', $.source_parameters)),

@@ -165,7 +165,7 @@ public enum DayOfWeek : ICopyable, IEquatable, IHashable, IFormattable {
 // a `DateTime` holds, an offset from UTC of a day or more or with a part of a second, a time the
 // clocks of the place skipped (`DateTimeOffset.local`), or where a text stops being one that
 // `parse` reads.
-public union DateError : ICopyable, IEquatable, IHashable, IFormattable {
+public open union DateError : ICopyable, IEquatable, IHashable, IFormattable {
     InvalidMonth
     InvalidDay
     InvalidHour

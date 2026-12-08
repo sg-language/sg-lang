@@ -3240,6 +3240,9 @@ fn the_modules_of_std_are_as_the_compiler_says() {
             files.push(format!("{name}/{}", path.file_name().unwrap().to_string_lossy()));
             let text = std::fs::read_to_string(&path).unwrap();
             for line in text.lines() {
+                // `open` or `flags` may stand in front of `union` and `enum`: `public open union DbError`.
+                let declared = line.strip_prefix("public open ").or_else(|| line.strip_prefix("public flags ")).map_or(line.to_string(), |rest| format!("public {rest}"));
+                let line = declared.as_str();
                 let Some(rest) = line.strip_prefix("public struct ").or_else(|| line.strip_prefix("public enum ")).or_else(|| line.strip_prefix("public union ")).or_else(|| line.strip_prefix("public interface ")) else {
                     // What a module gives is its types, seen with no line (choice 2965): a function
                     // at the top would have no name a program could write.

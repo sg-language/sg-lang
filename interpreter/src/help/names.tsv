@@ -29,6 +29,7 @@ match	keyword	Keywords	chooses by the shape of a value; every case must be cover
 new	keyword	Keywords	puts a value on the heap and gives the pointer that owns it	new	https://sg-lang.org/reference/new
 not	keyword	Keywords	turns the test of is around: x is not P, whose names are seen where the test failed	not	https://sg-lang.org/reference/not
 notImplemented	keyword	Keywords	notImplemented(): the body of a function that is not written yet; reached, it stops the program, and a release build refuses it	not-implemented	https://sg-lang.org/reference/not-implemented
+open	keyword	Keywords	marks a union or an enum that a later version may add variants to: a `match` on it outside its package ends with `_`	open	https://sg-lang.org/reference/open
 or	keyword	Keywords	joins patterns: the arm, or the is, fits when one of them does	or	https://sg-lang.org/reference/or
 packed	keyword	Keywords	a struct with no padding between its fields and an alignment of 1, or packed to N bytes, for a layout a file or a device gives	packed	https://sg-lang.org/reference/packed
 panic	keyword	Keywords	panic(message): stops the program for a bug, with the message and the place, and the exit code 1	panic	https://sg-lang.org/reference/panic

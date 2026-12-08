@@ -2,7 +2,7 @@
 name: union
 kind: keyword
 summary: Declares a type whose value is one of its variants, each with values of its own; with fields instead, C's union.
-see: match, is, enum, struct, new, unsafe, packed, f<T>
+see: match, is, enum, open, struct, new, unsafe, packed, f<T>
 learn: ../docs/learn/book/05-structs-and-enums.md#unions
 ---
 
@@ -16,6 +16,7 @@ learn: ../docs/learn/book/05-structs-and-enums.md#unions
 | `T m(read this)`, `ref this`, `this` | a method, written after or between the variants |
 | `new Name.Node(...)`, `Name* field` | a variant on the heap, for a union that holds itself |
 | `union Option<T> { Some(T value)` / `None }`, `Option<int>` | a union written for any type, and written with a type: see `f<T>` |
+| `public open union Name { ... }` | a union that a later version may add variants to: see `open` |
 | `Result<T, E>` | the union the language gives for a value or an error: `Ok(T value)`, `Error(E cause)` |
 | `union Bits { uint word` / `float number }` | a union of fields, as C lays it out: one field to a line, as a struct is written |
 | `Bits { number = 1.5 }` | a value, built with one field; the bytes it does not cover are zero |
@@ -38,7 +39,8 @@ union's name in front, `Shape.Rect(3, 4)`, and every value the variant carries m
 zero value, since no variant is one nobody chose: a field of one is given in its literal.
 
 `match` looks inside a union and must have an arm for every variant, so a variant added later shows each place
-that has to handle it. `is` tests for one variant in a condition. In a pattern the variant is written without
+that has to handle it. A union of a package that a later version may add variants to is [`open`](open.md): outside
+the package, a `match` on it ends with `_`, which takes them. `is` tests for one variant in a condition. In a pattern the variant is written without
 the union's name: `Rect(w, h)`. `Result<T, E>`, which a function that can fail returns, is a union the language
 gives, with `try` and `??` to open it.
 
