@@ -13,15 +13,17 @@ the text the compiler makes for `IFormattable` was decided to leave a field with
 10](#words-on-a-field), choice
 [3144](../../decisions/2026-12-08.md#what-the-log-writes-of-a-value-and-of-a-request)). Then a member the input
 leaves out was decided to be missing only when its field is a `T?` or has a default written, beside the zero values
-a literal gains ([proposal 6](#reading), choices [3154 and 3155](../../decisions/2026-12-08.md#zero-values)).*
+a literal gains ([proposal 6](#reading), choices [3154 and 3155](../../decisions/2026-12-08.md#zero-values)). A
+decimal, a uuid and a moment were proposed as kinds of the model of their own on 9 December 2026, with the pages of
+[`Uuid`](uuid.md) and [`decimal`](decimal.md) ([proposal 15](#kinds-of-their-own)).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The two interfaces](#the-two-interfaces) · [The model](#the-model) ·
 [Writing](#writing) · [Reading](#reading) · [Words on a field](#words-on-a-field) · [Limits](#limits) ·
 [Reading without a copy](#reading-without-a-copy) · [Formats](#formats) ·
-[A description of a type](#a-description-of-a-type) · [What uses it](#what-uses-it) ·
-[What the language gains](#what-the-language-gains) · [What it costs](#what-it-costs-and-how-it-is-measured) ·
-[The slices](#the-slices)
+[A description of a type](#a-description-of-a-type) · [Kinds of their own](#kinds-of-their-own) ·
+[What uses it](#what-uses-it) · [What the language gains](#what-the-language-gains) ·
+[What it costs](#what-it-costs-and-how-it-is-measured) · [The slices](#the-slices)
 
 ## What it is for
 
@@ -130,6 +132,7 @@ compiler, not text in a tag or the arguments of an attribute.
    | `bool` | a truth value |
    | A whole number of any width, a distinct type of one | a whole number, signed or not; read back into the range of its field |
    | `float`, `double`, a distinct type of one | a fraction |
+   | `decimal`, a distinct type of one | a decimal ([proposal 15](#kinds-of-their-own)) |
    | `char`, `string` | text |
    | `List<byte>`, `byte[]` | bytes |
    | `T?` | null, or what `T` is seen as |
@@ -145,10 +148,11 @@ compiler, not text in a tag or the arguments of an attribute.
    is an error at the type, which names the field. "One of these types" is a union, whose variants the model
    knows.
 
-4. **The types of `std` that have a text of their own write and read it by hand:** `DateTime`,
-   `DateTimeOffset`, `Duration`, `Instant`, `SocketAddress`, `DbValue`, and `JsonValue`, which holds any value,
-   and goes through the model, so it is written to every format. A format says whether people read it
-   (`readable`, serde's `is_human_readable`): a time is text in JSON and a number in a format of bytes.
+4. **The types of `std` that have a text of their own write and read it by hand:** `Duration`, `Instant`,
+   `SocketAddress`, `DbValue`, and `JsonValue`, which holds any value, and goes through the model, so it is written
+   to every format. A format says whether people read it (`readable`, serde's `is_human_readable`): a `Duration` is
+   text in JSON and a number in a format of bytes. `DateTime`, `DateTimeOffset` and `Uuid` are kinds of the model
+   of their own, as `decimal` is ([proposal 15](#kinds-of-their-own)).
 
 ## Writing
 
@@ -306,9 +310,10 @@ Not taken, each with its reason:
 13. **`IEncoder` and `IDecoder` are interfaces of `std`,** asked for after `where`, so a format is given as a
     type and every call is direct; a format is a type of its own module (the writer and the reader of JSON, the
     reader of a row, the reader of settings). The encoder takes a null, a truth value, a whole number, a
-    fraction, a text, bytes, the beginning and the end of a list, a map and a struct, the field that comes, and a
-    variant; the decoder gives the same back, the next field, item or key, and passes over a value. The exact
-    list is set by the first slice, with the writer and the reader of JSON written against it.
+    fraction, a text, bytes, the beginning and the end of a list, a map and a struct, the field that comes, a
+    variant, and the kinds of proposal 15; the decoder gives the same back, the next field, item or key, and passes
+    over a value. The exact list is set by the first slice, with the writer and the reader of JSON written against
+    it.
 
 ## A description of a type
 
@@ -337,13 +342,32 @@ API that [routing](http-routing.md#a-description-of-the-api) makes.*
     pays nothing for it: what nothing calls is left out of the C ([slice
     204](../../decisions/2026-11-29.md#slice-204), choice 2300), so the member is written only into a program
     that makes a schema. A type that writes its `encode` or `decode` by hand writes its `describe` too, since only
-    it knows what its text is: the types of `std` with a text of their own (proposal 4) write theirs, a
-    `DateTime` a text in the format `date-time`. A description asked of a type that has none is an error of the
-    compiler that names the type.
+    it knows what its text is: the types of `std` with a text of their own (proposal 4) write theirs. The kinds of
+    proposal 15 are described as what they are, a moment as a text in the format `date-time` and a uuid in the
+    format `uuid`. A description asked of a type that has none is an error of the compiler that names the type.
 
     What `validate` checks ([`IValidatable`](http-framework.md#errors)) is code, so a schema does not hold it; a
     check written as a word on a field ([deferred by choice
     3084](../../decisions/2026-12-07.md#two-words-on-a-field-again)) would be written into it.
+
+## Kinds of their own
+
+15. **A decimal, a uuid and a moment are kinds of the model, beside a whole number and a text:** a
+    [`decimal`](decimal.md), a [`Uuid`](uuid.md), and a `DateTime` or a `DateTimeOffset` with its offset. The
+    encoder takes each and the decoder gives each by a call of its own, and a format writes what it has for it: a
+    format of text its text, JSON a decimal as a number with its digits and the other two as strings, a moment in
+    RFC 3339; a format of bytes its own kinds, PostgreSQL's `numeric`, `uuid` and `timestamptz`, CBOR's tags 4, 37
+    and 1, and their text where it has none. Through them a driver sends a parameter as its type and tells a column
+    from another, which a whole number, a text and bytes cannot say: a `uuid` from a `bytea`, a `timestamptz` from
+    an `int8`, so that a column read as a type it is not stays an error ([`sql.md`, proposal
+    11](sql.md#reading-rows)).
+
+    Serde has no such kinds, and the formats that need them pass them through a struct of a special name,
+    `$serde_json::private::Number` for a number of any length and `$__toml_private_Datetime` for a time of TOML;
+    its numbers of 128 bits came after its first version, as methods whose body fails in a format that has not
+    written them. These come before `IEncoder` and `IDecoder` are published, since an interface of `std` gains no
+    method once it is ([choice 3151](../../decisions/2026-12-08.md#growing-without-breaking)): each in the first
+    slice, or with its type if the type comes later.
 
 ## What uses it
 
@@ -385,6 +409,8 @@ API that [routing](http-routing.md#a-description-of-the-api) makes.*
 - Reading into a type that carries a borrow (proposal 12).
 - `describe`, a third member made from the fields for every type that names one of the two interfaces, which
   describes the type without a value (proposal 14, choices 3102 and 3103).
+- A decimal, a uuid and a moment as kinds of the model, which the members the compiler writes give to a format
+  (proposal 15).
 
 ## What it costs, and how it is measured
 
@@ -403,9 +429,9 @@ API that [routing](http-routing.md#a-description-of-the-api) makes.*
 
 ## The slices
 
-1. **Writing.** The model and the two interfaces in `std`, `encode` made for every kind of type, `encode`
-   written by hand, and an encoder of the tests that writes what it is told, line by line. The page of types
-   on the site gains `IEncodable`.
+1. **Writing.** The model and the two interfaces in `std`, the kinds of proposal 15 of the types that are built by
+   then, `encode` made for every kind of type, `encode` written by hand, and an encoder of the tests that writes
+   what it is told, line by line. The page of types on the site gains `IEncodable`.
 2. **Reading.** `decode`, the table of names and its lookup, the rules of proposal 6, the limits of proposal 11
    and the errors; `IDecodable` on the site.
 3. **The words on a field**, `as` and `skip`, `skip` in the text the compiler makes for `IFormattable` too, and the

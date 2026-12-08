@@ -6,8 +6,10 @@ decided until the part starts and this page is gone over together (choice
 get the numbers of choices then. It is a driver behind the contracts of [`sql.md`](sql.md), over the stream of
 [`tls.md`](tls.md), signing in with the hashes of [`crypto.md`](crypto.md). Some were decided before the part
 started, on 8 December 2026, each marked where it stands: a password in an address (proposal 3, choice 3123), TLS
-checked by default (proposal 4, choice 3124), `Uuid` and `Decimal` in `std` for `uuid` and `numeric` (proposal 6,
-choice 3122), and one connection not shared among tasks ([not taken](#not-taken), choice 3125).*
+checked by default (proposal 4, choice 3124), a UUID and a decimal for `uuid` and `numeric` (proposal 6, choice
+3122), and one connection not shared among tasks ([not taken](#not-taken), choice 3125). On 9 December 2026 the
+decimal was decided to be a number type of the language, `decimal` (choice 3186), and the two got their pages,
+[`uuid.md`](uuid.md) and [`decimal.md`](decimal.md).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The protocol](#the-protocol) · [Reaching the server](#reaching-the-server)
@@ -31,9 +33,10 @@ of the fastest driver of the rivals.
 
 - No driver of PostgreSQL. The contracts of [`sql.md`](sql.md) are written for one: async sides, a pool, `SqlText`
   whose values become parameters, prepared statements, batches, cancellation, `DbFailure` with SQLSTATE.
-- `std` has `DateTime`. It has no UUID and no decimal number, which PostgreSQL's `uuid` and `numeric` are; both come
-  to it before the slice of values ([choice
-  3122](../../decisions/2026-12-08.md#uuid-decimal-and-reaching-postgresql)).
+- `std` has `DateTime`. SG has no UUID and no decimal number, which PostgreSQL's `uuid` and `numeric` are; both come
+  before the slice of values ([choice 3122](../../decisions/2026-12-08.md#uuid-decimal-and-reaching-postgresql)),
+  [`Uuid`](uuid.md) as a type of `std` and [`decimal`](decimal.md) as a number type of the language ([choice
+  3186](../../decisions/2026-12-09.md#a-decimal-number-of-the-language)).
 
 ## How others do it
 
@@ -113,13 +116,16 @@ tokio-postgres's commands sent without waiting, and not their default of TLS.
    | `json`, `jsonb` | A text, or a struct read by [`json.md`](json.md) |
    | An array of any of these | `List<T>` |
    | An `enum` of PostgreSQL | An `enum` of the program, by the names of its values |
-   | `uuid` | `Uuid` of `std`, its 16 bytes |
-   | `numeric` | `Decimal` of `std`; a value past what a `Decimal` holds is an error when it is read, never rounded |
+   | `uuid` | [`Uuid`](uuid.md) of `std`, its 16 bytes |
+   | `numeric` | [`decimal`](decimal.md); a value past what a `decimal` holds is an error when it is read, never rounded |
 
-   `Uuid` and `Decimal` come to `std` before the slice of values, each by a page of its own ([choice
-   3122](../../decisions/2026-12-08.md#uuid-decimal-and-reaching-postgresql)). A column read as a type it is not is
-   an error ([`sql.md`, proposal 11](sql.md#reading-rows)), never a value turned; a `numeric` read as a `double` is
-   asked for by name (`getDoubleOf(i)`), since it loses digits.
+   `Uuid` and `decimal` come before the slice of values, each with a page of its own ([choice
+   3122](../../decisions/2026-12-08.md#uuid-decimal-and-reaching-postgresql)), `decimal` as a number type of the
+   language ([choice 3186](../../decisions/2026-12-09.md#a-decimal-number-of-the-language)): a `numeric` read into
+   it keeps every digit, and its zeros past the 28th after the point are left out ([`decimal.md`, proposal
+   10](decimal.md#read-from-outside)). A column read as a type it is not is an error ([`sql.md`, proposal
+   11](sql.md#reading-rows)), never a value turned; a `numeric` read as a `double` is asked for by name
+   (`getDoubleOf(i)`), since it loses digits.
 
 ## Commands
 
@@ -171,10 +177,11 @@ tokio-postgres's commands sent without waiting, and not their default of TLS.
 
 ## What the language gains
 
-Nothing. Two types `std` lacks come to it before the slice of values, each with a page of its own ([choice
-3122](../../decisions/2026-12-08.md#uuid-decimal-and-reaching-postgresql)): `Uuid`, 16 bytes, made by the versions 4
-and 7 of RFC 9562, which many APIs pass; and `Decimal`, which money needs. How a `Decimal` is held is its page's to
-say; the page leans to .NET's, 128 bits that hold 28 or 29 digits.
+`decimal`, a number type for `numeric` and for money, held as C#'s `decimal` is, 128 bits that hold 28 or 29 digits,
+with [a page of its own](decimal.md) ([choice
+3186](../../decisions/2026-12-09.md#a-decimal-number-of-the-language)). `std` gains `Uuid`, 16 bytes made by the
+versions 4 and 7 of RFC 9562, which many APIs pass, also with [a page of its own](uuid.md). Both come before the
+slice of values ([choice 3122](../../decisions/2026-12-08.md#uuid-decimal-and-reaching-postgresql)).
 
 ## What it costs, and how it is measured
 
@@ -189,7 +196,7 @@ say; the page leans to .NET's, 128 bits that hold 28 or 29 digits.
 ## The slices
 
 1. **Connecting:** the protocol, TLS, SCRAM with channel binding, the extended protocol, the bounds of messages.
-2. **Values:** binary for the types of proposal 6, arrays, enums, JSON, after `Uuid` and `Decimal` are in `std`.
+2. **Values:** binary for the types of proposal 6, arrays, enums, JSON, after `Uuid` and `decimal` are built.
 3. **Speed:** preparation by itself, batches and commands without waiting, cancelling.
 4. **`COPY`, `LISTEN` and `NOTIFY`,** several hosts.
 

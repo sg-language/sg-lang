@@ -165,12 +165,14 @@ as Dapper reads them; and a command that cannot be written with a value inside i
    Without it, a part that holds values would reach a command only as text, through `SqlText.trusted`, which
    takes a text and no values.
 
-7. **Values of a parameter** are the types `std` has: a whole number, a fraction, a `bool`, a text, bytes, a
-   `DateTime`, `null` through `T?`, and a list of one of them (for `= any({ids})`); a value of a program's type
-   that names `IEncodable` goes as JSON. `DbValue` gains `Bool` and `Time` for them. *Its being `open` was decided
-   before the part started ([choice 3148](../../decisions/2026-12-08.md#growing-without-breaking)):* a `match` on a
-   `DbValue` outside `std` ends with `_` ([choice 3153](../../decisions/2026-12-08.md#open-unions)), so a kind a
-   later version adds breaks no driver and no program.
+7. **Values of a parameter** are the types `std` has: a whole number, a fraction, a [`decimal`](decimal.md), a
+   `bool`, a text, bytes, a [`Uuid`](uuid.md), a `DateTime`, `null` through `T?`, and a list of one of them (for
+   `= any({ids})`), each by its kind in the model ([`fields.md`, proposal 15](fields.md#kinds-of-their-own)); a
+   value of a program's type that names `IEncodable` goes as JSON. `DbValue` gains `Bool`, `Decimal`, `Uuid` and
+   `Time` for them. *Its being `open` was decided before the part started ([choice
+   3148](../../decisions/2026-12-08.md#growing-without-breaking)):* a `match` on a `DbValue` outside `std` ends with
+   `_` ([choice 3153](../../decisions/2026-12-08.md#open-unions)), so a kind a later version adds breaks no driver
+   and no program.
 
 8. **Prepared by the driver, by itself.** A driver keeps the statements it has prepared on each connection, by
    their text, up to a number (256 by default), the least used let go of; a text run again skips the database's
@@ -188,9 +190,10 @@ as Dapper reads them; and a command that cannot be written with a value inside i
 
 ## Reading rows
 
-11. **A column read as its type, its text lent:** `getLong(i)`, `getDouble(i)`, `getBool(i)`, `getText(i)` (a `read
-    string` lent until the next row, no copy), `getBytes(i)`, `getTime(i)`, `isNull(i)`, `ordinal(name)`, and
-    `value(i)`, a `DbValue`, as today. A column of another type than asked is an error, never a value turned.
+11. **A column read as its type, its text lent:** `getLong(i)`, `getDouble(i)`, `getDecimal(i)`, `getBool(i)`,
+    `getText(i)` (a `read string` lent until the next row, no copy), `getBytes(i)`, `getUuid(i)`, `getTime(i)`,
+    `isNull(i)`, `ordinal(name)`, and `value(i)`, a `DbValue`, as today. A column of another type than asked is an
+    error, never a value turned.
 
 12. **Rows read into a struct,** by the names of its columns, as Dapper does:
 
