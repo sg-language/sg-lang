@@ -1,6 +1,6 @@
 NAME
-     lock - a short block that alone touches a locked value; it never waits,
-     so locks cannot deadlock
+     lock - a short block that alone touches a locked value; it waits for no
+     other lock, task or channel
 
 SYNOPSIS
      lock v as name { ... }
@@ -29,18 +29,20 @@ DESCRIPTION
      until the closing }. Whatever way the block is left, its end, return,
      break, continue or try, the lock is let go there.
 
-     A lock block never waits. Inside it there is no other lock, no wait, no
-     await, no send, receive or select on a channel, and no call of a function
-     that does one of these, followed through the calls. The calls the
-     language makes for you count too: == calls equals, < and sort call
-     compare, print and a text call format, and a value that ends in the block
-     calls its dispose. A task that holds a lock therefore always lets it go,
-     and locks cannot deadlock. Values needed together are locked in one
-     block: lock a as x, b as y takes them in the order of their addresses,
-     whatever order it names them in, so two tasks never hold one each. A task
-     may be started in a lock block; since it is not waited for there, it goes
-     into a list of tasks or a TaskGroup made before the block, and is waited
-     for after it.
+     A lock block waits for no other lock, task or channel. Inside it there is
+     no other lock, no wait, no await, no send, receive or select on a
+     channel, and no call of a function that does one of these, followed
+     through the calls. The calls the language makes for you count too: ==
+     calls equals, < and sort call compare, print and a text call format, and
+     a value that ends in the block calls its dispose. Locks, tasks and
+     channels therefore cannot deadlock one another. A read or a write may
+     stand in the block, and the lock is held while it waits for its other
+     end: a read whose other end needs the same lock waits for ever, as in C#,
+     Go and Rust. Values needed together are locked in one block: lock a as x,
+     b as y takes them in the order of their addresses, whatever order it
+     names them in, so two tasks never hold one each. A task may be started in
+     a lock block; since it is not waited for there, it goes into a list of
+     tasks or a TaskGroup made before the block, and is waited for after it.
 
      when waits before the block, not in it. The condition is computed under
      the lock, with each name lent to read; while it fails the lock is let go
@@ -275,8 +277,8 @@ EXAMPLES
          5 letters read
 
      await lock lets the thread go on with other tasks while this one waits. A
-     lock without when is written as it is: it never waits, so there is
-     nothing to await.
+     lock without when is written as it is: its block waits for no other task,
+     so there is nothing to await.
 
 WHAT STOPS THE PROGRAM
    One value under two names
@@ -345,7 +347,7 @@ WHAT THE COMPILER REFUSES
          }
 
          error: a `lock` block does not take another lock
-           a task that holds a lock never waits, so it always lets the lock go: locks and waits cannot deadlock
+           a task that holds a lock waits for no other lock, task or channel, so locks, tasks and channels cannot deadlock one another
            --> example.sg:9:9
           9 |         lock bob as b {
             |         ^^^^^^^^^^^^^^^
@@ -365,7 +367,7 @@ WHAT THE COMPILER REFUSES
          }
 
          error: a `lock` block does not wait for a task
-           a task that holds a lock never waits, so it always lets the lock go: locks and waits cannot deadlock
+           a task that holds a lock waits for no other lock, task or channel, so locks, tasks and channels cannot deadlock one another
            --> example.sg:9:19
           9 |         t += task.wait()
             |                   ^^^^
@@ -389,7 +391,7 @@ WHAT THE COMPILER REFUSES
          }
 
          error: `ask` waits, and a `lock` block does not wait
-           a task that holds a lock never waits, so it always lets the lock go: locks and waits cannot deadlock
+           a task that holds a lock waits for no other lock, task or channel, so locks, tasks and channels cannot deadlock one another
            --> example.sg:13:14
           13 |         t += ask()
              |              ^^^
@@ -415,7 +417,7 @@ WHAT THE COMPILER REFUSES
          }
 
          error: a `lock` block does not await a task
-           a task that holds a lock never waits, so it always lets the lock go: locks and waits cannot deadlock
+           a task that holds a lock waits for no other lock, task or channel, so locks, tasks and channels cannot deadlock one another
            --> example.sg:9:14
           9 |         t += await answer()
             |              ^^^^^^^^^^^^^^
@@ -433,7 +435,7 @@ WHAT THE COMPILER REFUSES
          }
 
          error: `send` waits on a channel, and a `lock` block does not wait
-           a task that holds a lock never waits, so it always lets the lock go: locks and waits cannot deadlock
+           a task that holds a lock waits for no other lock, task or channel, so locks, tasks and channels cannot deadlock one another
            --> example.sg:7:17
           7 |         _ = out.send(t)
             |                 ^^^^

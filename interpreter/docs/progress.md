@@ -71,10 +71,10 @@ build reports the leaks; the folder tree takes 1.53 times the same tree in C wit
 
 Tasks start with `Task.run(work, x)` and are waited for with `t.wait()`; a task that is not waited for is a
 compile error, and what goes to a task owns all it holds. What several tasks change is a `shared locked`
-value, reached only inside a `lock` block, and nothing in such a block waits, so locks and waits cannot
-deadlock. In the interpreter a task runs on a thread of its own when it is waited for, and the output is the
-same on every run; the counter of the syntax draft and the two files of the examples run as the design wrote
-them.
+value, reached only inside a `lock` block, and nothing in such a block waits for a lock, a task or a channel,
+so these cannot deadlock one another; a read or a write in it holds the lock while it waits (3156). In the
+interpreter a task runs on a thread of its own when it is waited for, and the output is the same on every run;
+the counter of the syntax draft and the two files of the examples run as the design wrote them.
 
 All of it is compiled too: a task is a thread of the system with a stack of 8 MB (1 GB since the hundred-and-sixty-sixth slice), a `locked` value has a
 mutex in front of its counts, the output stays whole and a panic names its task as in the interpreter, and
@@ -698,7 +698,7 @@ file with no name, and compare a file written and read at random places with wha
 
 Slice 201 (2266-2286) takes JSON, regular expressions, compression with zip archives, and HTTP out of `std`: they
 are the official packages `sg-lang.org/json`, `regex`, `compression` and `http`, kept in
-[`packages/`](../../packages/README.md) until the preview, which a program takes with a `require` line and `use`
+`packages/` until the preview, which a program takes with a `require` line and `use`
 like any other package. A type of one named without it is told the line that brings it. They lost what only
 `std` had: `char.foldCase()`, `UnicodeCategory.hides` and `escape`, and `Path.staysInside` became public for
 them; JSON goes on with its own list past 256 levels; `Regex` checks the index of its DFA, 3 to 6 per cent of a
@@ -1201,6 +1201,14 @@ not built (3063, 3064): a replacement made from the whole match is a short loop 
 groups of each match needs the groups of every match, which wait for a program that needs them, and `Log` builds
 nothing at a level that is off already. A lazy argument of the program's own is a `read Func<string>` given a
 lambda.
+
+A `lock` block may read and write, as C#'s may, and holds its lock while it does (3156). The interpreter, which let
+a second task into a lock while the first waited for a read in its block, keeps each lock with the task in whose
+block it is: a task that comes to it waits until the block ends and takes it again, as with a mutex of the system
+(3157, 3160), for about 5 ns more a `lock` block. The note of the compiler says what a `lock` block promises, that
+locks, tasks and channels cannot deadlock one another (3159); a read whose other end needs the same lock, or the
+same static, waits for ever, as in C#, Go and Rust (3162). A test stopped while tasks waited for a lock no longer
+leaves them to be given the turn in the next test, where the interpreter waited for ever (3161).
 
 Next come the heavy level of the stand and the whole table of the file server, run at night. XML is not in `std` (1551, in place of 1413)
 and is left to the community, not an official package (2427). After them come the reference of the language on the site

@@ -1,0 +1,46 @@
+// The first test stops with a panic while one task waits for a read inside its `lock` block and
+// another waits for the same lock in `lock ... when`. As the stop ends them, the first lets the
+// lock go and wakes the second, which ends too; the next test starts a task of its own, and the
+// run goes on (choice 3161). Until 8 December 2026 the second was left among those to be given
+// the turn, and the interpreter waited for it for ever.
+Result<void, IoError> hold(shared locked List<string> names, TcpListener listener) {
+    var conn = try listener.accept()
+    try conn.writeBytes("y".asBytes())
+    var answer = byte[2](0)
+    lock names as l {
+        l.add("held")
+        _ = try conn.readBytes(ref answer)
+    }
+    return Ok()
+}
+
+void waitFor(shared locked List<string> names) {
+    lock names as l when l.length() > 5 {
+        print("never")
+    }
+}
+
+int seven() {
+    return 7
+}
+
+test "stops while tasks wait" {
+    var names = new shared locked List<string>()
+    var listener = TcpListener.bind("127.0.0.1:0") ?? panic("no listener")
+    var port = listener.port()
+    var holder = Task.run(hold, share names, listener)
+    var waiter = Task.run(waitFor, share names)
+    var conn = TcpStream.connect(read $"127.0.0.1:{port}".toString()) ?? panic("no connection")
+    var buffer = byte[2](0)
+    _ = conn.readBytes(ref buffer)
+    if buffer[0] == 121 {
+        panic("the first test stops here")
+    }
+    _ = holder.wait()
+    waiter.wait()
+}
+
+test "starts a task" {
+    var task = Task.run(seven)
+    assert(task.wait() == 7)
+}

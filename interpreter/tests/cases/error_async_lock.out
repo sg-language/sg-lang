@@ -1,5 +1,5 @@
 error: a `lock` block does not await a task
-  a task that holds a lock never waits, so it always lets the lock go: locks and waits cannot deadlock
+  a task that holds a lock waits for no other lock, task or channel, so locks, tasks and channels cannot deadlock one another
   --> error_async_lock.sg:8:9
  8 |         await Task.delay(1)
    |         ^^^^^^^^^^^^^^^^^^^

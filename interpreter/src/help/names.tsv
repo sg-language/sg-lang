@@ -23,7 +23,7 @@ if	keyword	Keywords	runs a block when a condition holds	if	https://sg-lang.org/r
 in	keyword	Keywords	stands between the name and the items in a for	in	https://sg-lang.org/reference/in
 interface	keyword	Keywords	what a type can do: eight of the language, named after the colon of a type, and those a program declares itself, which are types of values too	interface	https://sg-lang.org/reference/interface
 is	keyword	Keywords	tests whether a value is one variant, or null, and names what it carries	is	https://sg-lang.org/reference/is
-lock	keyword	Keywords	a short block that alone touches a locked value; it never waits, so locks cannot deadlock	lock	https://sg-lang.org/reference/lock
+lock	keyword	Keywords	a short block that alone touches a locked value; it waits for no other lock, task or channel	lock	https://sg-lang.org/reference/lock
 locked	keyword	Keywords	shared locked T: a value that tasks reach only inside a lock	locked	https://sg-lang.org/reference/locked
 match	keyword	Keywords	chooses by the shape of a value; every case must be covered	match	https://sg-lang.org/reference/match
 new	keyword	Keywords	puts a value on the heap and gives the pointer that owns it	new	https://sg-lang.org/reference/new

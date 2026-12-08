@@ -569,7 +569,7 @@ void main() {
 
 ```text
 error: this function value could be `slow`, which waits, and a `lock` block does not wait
-  a task that holds a lock never waits, so it always lets the lock go: locks and waits cannot deadlock
+  a task that holds a lock waits for no other lock, task or channel, so locks, tasks and channels cannot deadlock one another
   --> example.sg:14:9
  14 |         step(1)
     |         ^^^^

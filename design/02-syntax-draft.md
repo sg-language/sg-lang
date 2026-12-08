@@ -267,8 +267,9 @@ void main() {
 If an argument of `Task.run` carries a borrow or an unlocked `checked`, it is a compile error. Because the counter
 is always atomic, Rust's `Send` and `Sync` distinction comes down to this single rule. A `lock` block does not wait:
 another `lock`, a `wait`, or a call of a function that does one inside it is a compile error, and two values are locked
-together with `lock a as x, b as y { }`, so locks and waits cannot deadlock. The task a call gives can be waited for
-in the same line: `Task.delay(100).wait()` pauses code that is not async. The rules are in [the decisions by topic](rules/README.md)
+together with `lock a as x, b as y { }`, so locks and waits for tasks cannot deadlock one another; a read or a write in
+the block holds the lock while it waits for its other end. The task a call gives can be waited for in the same line:
+`Task.delay(100).wait()` pauses code that is not async. The rules are in [the decisions by topic](rules/README.md)
 (rows ["Starting a task"](rules/concurrency.md#starting-a-task) to ["Tasks in the interpreter"](rules/concurrency.md#tasks-in-the-interpreter)), and async is to come the same way (["Async, the direction"](directions/async.md)).
 
 A task that waits until a locked value is ready writes `when` after the names. The wait is at the head of the block

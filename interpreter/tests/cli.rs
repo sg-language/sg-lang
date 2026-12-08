@@ -1110,6 +1110,44 @@ fn a_call_of_c_gives_the_output_only_where_it_may_be_waiting() {
     assert!(!c.contains("sg_xq_say(v_") && !c.contains("_given("), "{c}");
 }
 
+/// A `lock` block may read and write, and holds its lock while it does (choices 3156, 3157):
+/// a read whose other end is a task of the same program that needs the lock before it answers
+/// waits for ever, interpreted as compiled. Until 8 December 2026 the interpreter let the task
+/// into the lock as the read gave the turn away, and the program ended. `tests/waits/` holds the
+/// program; once each side has said in a file that it came to its wait, the program has to be
+/// still going a moment later.
+#[test]
+fn a_read_under_a_lock_whose_answer_needs_the_lock_waits() {
+    let dir = work("a_read_under_a_lock_whose_answer_needs_the_lock_waits");
+    write(&dir, "asks.sg", include_str!("waits/asks_under_a_lock.sg"));
+    let mut ways = vec![("interpreted", dir.join("interpreted"), Command::new(env!("CARGO_BIN_EXE_sg")))];
+    ways[0].2.arg(dir.join("asks.sg"));
+    if has_compiler() {
+        assert_eq!(ran(&sg(&dir, &["build", "asks.sg"])).0, 0);
+        ways.push(("compiled", dir.join("compiled"), Command::new(program(&dir, "asks"))));
+    }
+    let children: Vec<_> = ways
+        .into_iter()
+        .map(|(way, folder, mut command)| {
+            std::fs::create_dir_all(&folder).unwrap();
+            let child = command.current_dir(&folder).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+            (way, folder, child)
+        })
+        .collect();
+    let start = std::time::Instant::now();
+    for (way, folder, mut child) in children {
+        while !(folder.join("main.txt").exists() && folder.join("serve.txt").exists()) && child.try_wait().unwrap().is_none() && start.elapsed() < PROGRAM_LIMIT {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let going = child.try_wait().unwrap().is_none();
+        let _ = child.kill();
+        let out = child.wait_with_output().unwrap();
+        assert!(going, "{way}: the program ended: {}{}", text(&out.stdout), text(&out.stderr));
+        assert!(folder.join("main.txt").exists() && folder.join("serve.txt").exists(), "{way}: a side never came to its wait");
+    }
+}
+
 /// A program with a `notImplemented()` runs, is tested and is built for debugging, and stops
 /// where it reaches one, saying which function is not written (choices 2931, 2932). A build
 /// for release refuses it, `emit-c --release` too, and names each one with its file and line,

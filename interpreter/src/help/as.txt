@@ -41,9 +41,10 @@ DESCRIPTION
      lock x as name takes a shared locked value, or a static locked one, and
      name is a ref to what it holds for the block. Only one task is inside a
      lock block of the value at a time. With when, the task waits until the
-     condition, which sees the names as read, holds. A lock block itself never
-     waits: no other lock, no wait and no channel inside it, so locks cannot
-     deadlock.
+     condition, which sees the names as read, holds. A lock block itself waits
+     for no other lock, task or channel: no other lock, no wait and no channel
+     inside it, so these cannot deadlock one another. A read or a write in it
+     holds the lock while it waits.
 
      In a select, receive() as name names the item an arm receives; the item
      is owned by the arm.

@@ -1,6 +1,7 @@
 //! A `lock` block does not wait: inside it there is no other `lock`, no `wait`, and no call of
 //! a function that does one of these, followed through the calls. A task that holds a lock
-//! then never waits, so it always lets the lock go, and locks and waits cannot deadlock.
+//! then waits for no other lock, task or channel, and these cannot deadlock one another; a
+//! read or a write in the block may still wait for its other end (choices 3156, 3159).
 //!
 //! An async function does not hold its thread: inside it there is no `wait`, no input or
 //! output that holds the thread until it is done, and no call of a function that does one of
@@ -1391,7 +1392,9 @@ fn static_waits(decl: &StaticDecl, scan: &Body, waits: &HashMap<String, Why>, ta
     Err(diag.note("a task that finds the value of a static never waits, so every task that reads the static meanwhile goes on"))
 }
 
-const NO_WAIT: &str = "a task that holds a lock never waits, so it always lets the lock go: locks and waits cannot deadlock";
+/// What a `lock` block that does not wait gives (choice 3159): a read or a write in it may still
+/// wait for its other end, which is not a lock, a task or a channel (choice 3156).
+const NO_WAIT: &str = "a task that holds a lock waits for no other lock, task or channel, so locks, tasks and channels cannot deadlock one another";
 
 /// The error for a call, inside a `lock` block, of a function that waits.
 fn called(name: &str, span: Span, waits: &HashMap<String, Why>) -> Option<Diag> {

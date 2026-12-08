@@ -874,7 +874,8 @@ struct State {
     /// The tasks of `Task.run` started in this run, which run when they are waited for, or
     /// when a fiber is about to wait outside the run.
     lazy: Vec<std::rc::Weak<RefCell<Task>>>,
-    /// The fibers that wait in `lock ... when` for their condition, in the order they began.
+    /// The fibers that wait in `lock ... when` for their condition, or for a lock another
+    /// fiber holds, in the order they began.
     lock_waits: Vec<LockWait>,
     /// The fibers that wait on a channel, in the order they began.
     chan_waits: Vec<ChanWait>,
@@ -898,18 +899,24 @@ struct State {
 
 /// A fiber that waits in `lock ... when`: a `lock` block that ends on one of its values wakes
 /// it to look again, and so does an owner of them that lets go, when it is left the only one.
+/// Or, `taking`, a fiber that waits for a lock another fiber holds (choice 3157): the end of
+/// that fiber's block wakes it to take the locks again.
 struct LockWait {
     fiber: usize,
     /// The cells of what the values hold, by address.
     keys: Vec<usize>,
     /// The `shared` values, each with how many of its counted owners are not owners of the
     /// program: this one, and the copy the `lock` took of a value that lies in a place. Empty
-    /// when one of the values is a static, which every task reaches.
+    /// when one of the values is a static, which every task reaches, and when `taking`: the
+    /// fiber that holds the lock owns its value too, so the wait is never alone.
     held: Vec<(Rc<Held>, usize)>,
     /// Given a token (2386): an exit with an error that lets this task go ends the wait.
     told: bool,
     /// Given a token that can be cancelled: the wait ends then, so it is never alone.
     cancellable: bool,
+    /// It waits to take the locks, not for its condition: a token does not end that wait, as
+    /// none ends the wait of compiled code for a mutex.
+    taking: bool,
 }
 
 impl LockWait {
@@ -1298,6 +1305,11 @@ struct Shared<'e> {
     sources: &'e crate::source::Sources,
     /// The values of SG an `export` function gave C to keep (`T*`), by the address C holds.
     handles: RefCell<HashMap<usize, Handle>>,
+    /// The locks taken, each by the address of the cell of what its value holds, with the
+    /// fiber in whose `lock` block it is. Another fiber finds one taken only while that fiber
+    /// waits outside the run in its block, for a socket or a call of C, and waits until the
+    /// block ends (choice 3157), as a thread of compiled code waits for the mutex.
+    holders: RefCell<Vec<(usize, usize)>>,
 }
 
 /// The file of `Log` (choice 3009), opened to be written at its end, and its path, which the
@@ -3780,7 +3792,7 @@ impl Frame {
 fn shared<'a>(out: &'a mut dyn Write, mut world: World<'a>, ffi: crate::ffi::Library, sources: &'a crate::source::Sources) -> Shared<'a> {
     let source = std::mem::replace(&mut world.input, Box::new(std::io::empty()));
     let input = crate::input::Input::new(source, world.input_waits);
-    Shared { out: RefCell::new(out), world: RefCell::new(world), input: RefCell::new(input), test_err: RefCell::new(String::new()), log_file: RefCell::new(None), sched: Sched::new(), ffi, children: RefCell::new(HashMap::new()), sources, handles: RefCell::new(HashMap::new()) }
+    Shared { out: RefCell::new(out), world: RefCell::new(world), input: RefCell::new(input), test_err: RefCell::new(String::new()), log_file: RefCell::new(None), sched: Sched::new(), ffi, children: RefCell::new(HashMap::new()), sources, handles: RefCell::new(HashMap::new()), holders: RefCell::new(Vec::new()) }
 }
 
 pub fn run_program<'a>(prog: &'a Program, sources: &'a crate::source::Sources, out: &'a mut dyn Write, world: World<'a>) -> Result<(), Stop> {
@@ -5424,16 +5436,19 @@ impl<'a, 'e> Interp<'a, 'e> {
         let told = source.is_some();
         let source = source.and_then(Option::as_ref);
         loop {
+            self.take_locks(keys, at)?;
             self.locking += 1;
             LOCKS.with(|locks| locks.set(locks.get() + 1));
-        LOCKS.with(|locks| locks.set(locks.get() + 1));
             let holds = self.condition(when, frame);
             self.locking -= 1;
             LOCKS.with(|locks| locks.set(locks.get() - 1));
-        LOCKS.with(|locks| locks.set(locks.get() - 1));
-            if holds? {
+            if holds.as_ref().is_ok_and(|holds| *holds) {
                 return Ok(false);
             }
+            // The condition changed nothing, so only those that wait to take the locks look
+            // again: a call of C in it may have given the turn to one of them.
+            self.let_locks_go(keys, false);
+            holds?;
             if source.is_some_and(|source| source.borrow().cancelled) || (told && self.cut_now()) {
                 return Ok(true);
             }
@@ -5441,7 +5456,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                 true => Vec::new(),
                 false => taken.iter().zip(placed).map(|(held, placed)| (held.clone(), 1 + usize::from(*placed))).collect(),
             };
-            let wait = LockWait { fiber: self.me, keys: keys.to_vec(), held, told, cancellable: source.is_some() };
+            let wait = LockWait { fiber: self.me, keys: keys.to_vec(), held, told, cancellable: source.is_some(), taking: false };
             if wait.alone() {
                 return Err(Diag::panic(when.span, lonely_wait(&self.src[when.span.start..when.span.end], items, |item| &self.src[item.value.span.start..item.value.span.end]))
                     .hint(lonely_hint(&self.src[items[0].value.span.start..items[0].value.span.end], &items[0].name, &items[0].value.ty))
@@ -5466,14 +5481,40 @@ impl<'a, 'e> Interp<'a, 'e> {
         }
     }
 
-    /// A `lock` block on the values whose cells are `keys` has ended: the fibers that wait in
-    /// `lock ... when` on one of them look again.
-    fn lock_ended(&self, keys: &[usize]) {
+    /// Takes the locks of the values whose cells are `keys` for this fiber. Another fiber holds
+    /// one of them only while it waits outside the run inside its `lock` block, for a socket or
+    /// a call of C: this fiber then waits until that block ends, and takes them all again, or
+    /// none, as a thread of compiled code waits for the mutex (choice 3157).
+    fn take_locks(&mut self, keys: &[usize], at: Span) -> Res<()> {
+        loop {
+            {
+                let mut holders = self.io.holders.borrow_mut();
+                match holders.iter().find(|(key, _)| keys.contains(key)) {
+                    None => {
+                        holders.extend(keys.iter().map(|key| (*key, self.me)));
+                        return Ok(());
+                    }
+                    Some(&(_, holder)) if holder == self.me => unreachable!("the checker refuses a `lock` inside a `lock` block"),
+                    Some(_) => {}
+                }
+            }
+            self.io.sched.lock().lock_waits.push(LockWait { fiber: self.me, keys: keys.to_vec(), held: Vec::new(), told: false, cancellable: false, taking: true });
+            let waited = self.io.sched.block(self.me, at);
+            self.io.sched.lock().lock_waits.retain(|wait| wait.fiber != self.me);
+            waited?;
+        }
+    }
+
+    /// The locks of the values whose cells are `keys` are let go: the fibers that wait to take
+    /// one of them look again, and when a `lock` block on them has `ended`, so do those that
+    /// wait in `lock ... when` on one of them.
+    fn let_locks_go(&self, keys: &[usize], ended: bool) {
+        self.io.holders.borrow_mut().retain(|(key, _)| !keys.contains(key));
         let mut state = self.io.sched.lock();
         if state.lock_waits.is_empty() {
             return;
         }
-        let (woken, waiting): (Vec<LockWait>, Vec<LockWait>) = std::mem::take(&mut state.lock_waits).into_iter().partition(|wait| wait.keys.iter().any(|key| keys.contains(key)));
+        let (woken, waiting): (Vec<LockWait>, Vec<LockWait>) = std::mem::take(&mut state.lock_waits).into_iter().partition(|wait| (ended || wait.taking) && wait.keys.iter().any(|key| keys.contains(key)));
         state.lock_waits = waiting;
         state.ready.extend(woken.iter().map(|wait| wait.fiber));
     }
@@ -5976,6 +6017,9 @@ impl<'a, 'e> Interp<'a, 'e> {
                 thread.put();
             }
         }
+        // A fiber that let a lock go as it unwound made those that waited for it ready, and
+        // they have ended since: the next test, or `main` after the tests, finds none of them.
+        state.ready.clear();
         state.ending = false;
         state.stop = None;
     }
@@ -6591,6 +6635,9 @@ impl<'a, 'e> Interp<'a, 'e> {
                 }
                 Ok(false) => {}
             }
+        } else if let Err(unwind) = self.take_locks(&keys, stmt.span) {
+            frame.scopes.pop();
+            return Err(unwind);
         }
         self.locking += 1;
         LOCKS.with(|locks| locks.set(locks.get() + 1));
@@ -6598,7 +6645,7 @@ impl<'a, 'e> Interp<'a, 'e> {
         self.locking -= 1;
         LOCKS.with(|locks| locks.set(locks.get() - 1));
         frame.scopes.pop();
-        self.lock_ended(&keys);
+        self.let_locks_go(&keys, true);
         flow
     }
 
