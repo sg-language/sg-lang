@@ -34,6 +34,17 @@ that names the type, the field, the bounds and the value, as an index outside a 
 itself is an error, since the function given it could write any number there. Only a field with the word pays:
 two comparisons where a value is not known when compiled.
 
+*Deferred on 8 December 2026: an endpoint that asks for what it needs by its type* ([choice
+3094](decisions/2026-12-08.md#the-state-of-a-program-and-commands-on-the-pool)). An endpoint takes the shapes of
+[routing](directions/foundation/http-routing.md#what-an-endpoint-asks-for): what the request says, a body, `read`
+the state of the program, and the context. The step after it lets each parameter be found by its type when the
+program is compiled, as axum's extractors and ASP.NET Core's services are: `read DbSource db` the field of the
+state of that type, and `ref Orders orders` a value made for the request by a function of `Orders`, once however
+many ask for it, and let go of when the request ends (ASP.NET Core's scoped service). It needs the compiler to
+write the call of a function given to the routes, and it comes when programs show the need; the shapes are then
+the first it takes, so no endpoint written for them changes. A container found while the program runs (ASP.NET
+Core's, actix-web's `Data<T>`) is not the way: a service missing would be found at the first request.
+
 *Deferred on 7 December 2026: another name for the tag of a union* ([choice 3088](decisions/2026-12-07.md#four-choices-of-json-before-its-part)).
 A union is written in JSON with a member `"type"` that names its variant, `{"type":"Circle","radius":3}`; a
 service that names it otherwise (`"kind"`, .NET's `"$type"`) is not read into the union directly. serde writes
