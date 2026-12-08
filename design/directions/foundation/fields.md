@@ -1,29 +1,31 @@
 # Code made from the fields of a struct
 
-*Part 2 of [the foundation](README.md). Written on 7 December 2026, before any of it is built. Nothing here is
-decided until the part starts and this page is gone over together (choice
-[3069](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)); the proposals are numbered on this page,
-and get the numbers of choices then. The options of a field were decided before the part started: two words,
-`as "name"` and `skip`, for every format ([proposals 9 and 10](#words-on-a-field), choices
-[3083 and 3084](../../decisions/2026-12-07.md#two-words-on-a-field-again)), which took the place of the
-attributes decided before them the same day. A third member beside the two, which describes a type without a
-value, was decided on 8 December 2026 ([proposal 14](#a-description-of-a-type), choices [3102 and
-3103](../../decisions/2026-12-08.md#a-description-of-a-type-for-openapi)). The same day, with what the log writes,
-the text the compiler makes for `IFormattable` was decided to leave a field with `skip` out ([proposal
+*Part 2 of [the foundation](README.md). Written on 7 December 2026, before any of it was built, and gone over
+together when the part started, on 9 December 2026 (choice
+[3069](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)): every proposal on it is decided, each marked
+where it stands ([choices 3187 to 3202](../../decisions/2026-12-09.md#the-start-of-the-part-of-the-fields)), and
+[what grows without breaking](#what-grows-without-breaking) was written then. Some were decided before the part
+started. The options of a field were decided as two words, `as "name"` and `skip`, for every format ([proposals 9
+and 10](#words-on-a-field), choices [3083 and 3084](../../decisions/2026-12-07.md#two-words-on-a-field-again)),
+which took the place of the attributes decided before them the same day. A third member beside the two, which
+describes a type without a value, was decided on 8 December 2026 ([proposal 14](#a-description-of-a-type), choices
+[3102 and 3103](../../decisions/2026-12-08.md#a-description-of-a-type-for-openapi)). The same day, with what the log
+writes, the text the compiler makes for `IFormattable` was decided to leave a field with `skip` out ([proposal
 10](#words-on-a-field), choice
 [3144](../../decisions/2026-12-08.md#what-the-log-writes-of-a-value-and-of-a-request)). Then a member the input
 leaves out was decided to be missing only when its field is a `T?` or has a default written, beside the zero values
 a literal gains ([proposal 6](#reading), choices [3154 and 3155](../../decisions/2026-12-08.md#zero-values)). A
-decimal, a uuid and a moment were proposed as kinds of the model of their own on 9 December 2026, with the pages of
-[`Uuid`](uuid.md) and [`decimal`](decimal.md) ([proposal 15](#kinds-of-their-own)).*
+decimal, a uuid and a moment came into the model as kinds of their own with the pages of [`Uuid`](uuid.md) and
+[`decimal`](decimal.md), on 9 December 2026 ([proposal 15](#kinds-of-their-own)).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The two interfaces](#the-two-interfaces) · [The model](#the-model) ·
 [Writing](#writing) · [Reading](#reading) · [Words on a field](#words-on-a-field) · [Limits](#limits) ·
 [Reading without a copy](#reading-without-a-copy) · [Formats](#formats) ·
 [A description of a type](#a-description-of-a-type) · [Kinds of their own](#kinds-of-their-own) ·
-[What uses it](#what-uses-it) · [What the language gains](#what-the-language-gains) ·
-[What it costs](#what-it-costs-and-how-it-is-measured) · [The slices](#the-slices)
+[What uses it](#what-uses-it) · [What grows without breaking](#what-grows-without-breaking) ·
+[What the language gains](#what-the-language-gains) · [What it costs](#what-it-costs-and-how-it-is-measured) ·
+[The slices](#the-slices)
 
 ## What it is for
 
@@ -85,8 +87,9 @@ compiler, not text in a tag or the arguments of an attribute.
 
 ## The two interfaces
 
-1. **`IEncodable` and `IDecodable` are interfaces of the language.** A struct, a union or an enum names them,
-   and when it writes no body the compiler writes it from the fields, as it writes `equals`:
+1. **`IEncodable` and `IDecodable` are interfaces of the language.** *Decided when the part started ([choice
+   3187](../../decisions/2026-12-09.md#the-start-of-the-part-of-the-fields)).* A struct, a union or an enum names
+   them, and when it writes no body the compiler writes it from the fields, as it writes `equals`:
 
    ```sg
    struct Order : IEncodable, IDecodable {
@@ -109,23 +112,28 @@ compiler, not text in a tag or the arguments of an attribute.
    decoded out of one, and the words do not meet `IReader` and `IWriter`, which are streams. A type that only
    goes out (an answer) names `IEncodable` alone.
 
-2. **Their members:**
+2. **Their members.** *Decided when the part started ([choice
+   3188](../../decisions/2026-12-09.md#the-start-of-the-part-of-the-fields)).*
 
    ```sg
    void encode<E>(read this, ref E to) where E : IEncoder
    Result<Self, DecodeError> decode<D>(ref D from) where D : IDecoder
    ```
 
-   `encode` has a type parameter, so there is a copy for each format a program uses, and each call inside it
-   goes straight to the format, with no table: the walk the compiler writes is the walk a program would write by
-   hand. An error of writing stays in the encoder, which writes nothing after it and gives it to the call that
-   started the writing, as an error stays in the `Formatter` ([`IFormattable`](../../rules/types.md#formattable)):
-   no `try` at every field of a hand-written `encode`. `decode` is a function of the type, since there is no
-   value before it is read, and gives a `Result`.
+   `encode` has a type parameter, so there is a copy for each format a program uses, and each call inside it goes
+   straight to the format, with no table: the walk the compiler writes is the walk a program would write by hand. An
+   error of writing stays in the encoder, which writes nothing after it and gives it to the call that started the
+   writing, as an error stays in the `Formatter` ([`IFormattable`](../../rules/types.md#formattable)): no `try` at
+   every field of a hand-written `encode`. `decode` is a function of the type, since there is no value before it is
+   read, and gives a `Result`. `DecodeError` is the error of reading a value, and its codes are `open`; the error of
+   `std.encoding`, which had the name first, is `EncodingError`, after its module, as `JsonError` and `ZipError` are
+   ([choice 3200](../../decisions/2026-12-09.md#the-start-of-the-part-of-the-fields)).
 
 ## The model
 
-3. **What a format sees** is one of a few kinds of value:
+3. **What a format sees** is one of a few kinds of value. *Decided when the part started ([choice
+   3189](../../decisions/2026-12-09.md#the-start-of-the-part-of-the-fields)), with the arrays of a fixed length
+   added then.*
 
    | Type in SG | Seen as |
    |---|---|
@@ -134,30 +142,34 @@ compiler, not text in a tag or the arguments of an attribute.
    | `float`, `double`, a distinct type of one | a fraction |
    | `decimal`, a distinct type of one | a decimal ([proposal 15](#kinds-of-their-own)) |
    | `char`, `string` | text |
-   | `List<byte>`, `byte[]` | bytes |
+   | `List<byte>`, `byte[]`, `byte[N]` | bytes; a `byte[N]` read back only from exactly N |
    | `T?` | null, or what `T` is seen as |
-   | `List<T>`, `T[]`, `HashSet<T>`, a tuple | a list |
+   | `List<T>`, `T[]`, `T[N]`, `HashSet<T>`, a tuple | a list; a `T[N]` read back only from exactly N items |
    | `HashMap<K, V>`, `K` text, a whole number, an enum or a distinct type | a map, in the order the `HashMap` gives, which is [not promised](../../rules/collections.md#order-of-a-hashmap) |
    | A struct | its fields, in the order they are written, each by its name |
    | An enum | a variant: its name, and its number for an enum with numbers; a flags enum, the names it holds |
    | A union | a variant: its name, and what it carries as the fields of a struct (`Circle(int radius)` carries `radius`) |
    | `T*`, `shared T` | what it owns |
 
-   A borrow (but see [proposal 12](#reading-without-a-copy)), `weak`, `locked`, `atomic` and `raw` values, a
-   task, a channel, a function value and an interface as a type (`IShape*`) are not in the model: a field of one
-   is an error at the type, which names the field. "One of these types" is a union, whose variants the model
-   knows.
+   A borrow (but see [proposal 12](#reading-without-a-copy)), `weak`, `locked`, `atomic` and `raw` values, a task, a
+   channel, a function value and an interface as a type (`IShape*`) are not in the model: a field of one is an error
+   at the type, which names the field, and so is the key of a map of a type the table does not give for one. "One of
+   these types" is a union, whose variants the model knows. So the input never names a type, as Jackson's default
+   typing and .NET's `BinaryFormatter` let it, which were holes for years; .NET 9 took the second out.
 
 4. **The types of `std` that have a text of their own write and read it by hand:** `Duration`, `Instant`,
    `SocketAddress`, `DbValue`, and `JsonValue`, which holds any value, and goes through the model, so it is written
-   to every format. A format says whether people read it (`readable`, serde's `is_human_readable`): a `Duration` is
-   text in JSON and a number in a format of bytes. `DateTime`, `DateTimeOffset` and `Uuid` are kinds of the model
-   of their own, as `decimal` is ([proposal 15](#kinds-of-their-own)).
+   to every format. *Decided when the part started ([choice
+   3189](../../decisions/2026-12-09.md#the-start-of-the-part-of-the-fields)).* A format says whether people read it
+   (`readable`, serde's `is_human_readable`): a `Duration` is text in JSON and a number in a format of bytes.
+   `DateTime`, `DateTimeOffset` and `Uuid` are kinds of the model of their own, as `decimal` is ([proposal
+   15](#kinds-of-their-own)).
 
 ## Writing
 
-5. **The `encode` the compiler writes** tells the encoder where a struct begins and ends and which field comes,
-   by its place among the names of the type, and lets the value of each field encode itself. Shown in SG for
+5. **The `encode` the compiler writes** tells the encoder where a struct begins and ends and which field comes, by
+   its place among the names of the type, and lets the value of each field encode itself. *Decided when the part
+   started ([choice 3190](../../decisions/2026-12-09.md#the-start-of-the-part-of-the-fields)).* Shown in SG for
    reading; the compiler makes it as a tree, checked as any body:
 
    ```sg
@@ -177,9 +189,11 @@ compiler, not text in a tag or the arguments of an attribute.
 
 ## Reading
 
-6. **The `decode` the compiler writes pulls.** It asks the decoder for the name of the next member, finds it
-   among the names of the type, and reads the value with the field's own `decode`; at the end it builds the
-   struct. The rules are those of a literal of the struct but one, so that there is little to learn:
+6. **The `decode` the compiler writes pulls.** *Decided when the part started ([choice
+   3191](../../decisions/2026-12-09.md#the-start-of-the-part-of-the-fields)).* It asks the decoder for the name of
+   the next member, finds it among the names of the type, and reads the value with the field's own `decode`; at the
+   end it builds the struct. The rules are those of a literal of the struct but one, so that there is little to
+   learn:
    - **A member the input leaves out is an error, unless its field is a `T?` or has a default written.** *Decided
      before the part started ([choices 3154 and 3155](../../decisions/2026-12-08.md#zero-values)).* A `T?` is then
      `null`, as serde and .NET take a missing `Option` or reference, and a field with a default written takes it
@@ -199,19 +213,22 @@ compiler, not text in a tag or the arguments of an attribute.
    - **A number that does not fit its field is an error,** never wrapped or cut, and a fraction is an error in a
      field of whole numbers.
 
-7. **The names of a type are a table made while compiling,** one for each type that names one of the two
-   interfaces: each name as it is written (camelCase), and in the cases formats ask for, snake_case,
-   kebab-case, PascalCase and UPPER_CASE with underscores, made once, so a case asked for at run time costs
-   nothing. A format picks one case for a whole value; the names of a JSON answer are the fields as written,
-   which is what the web writes. The lookup is code made for the type, called straight from its `decode`: by the
-   length of the name, then by its bytes, trying first the field after the one found last, since members mostly
-   come in the order they were written (the order System.Text.Json tries first too).
+7. **The names of a type are a table made while compiling,** one for each type that names one of the two interfaces:
+   each name as it is written (camelCase), and in the cases formats ask for, snake_case, kebab-case, PascalCase and
+   UPPER_CASE with underscores, made once, so a case asked for at run time costs nothing. *Decided when the part
+   started ([choice 3192](../../decisions/2026-12-09.md#the-start-of-the-part-of-the-fields)).* A format picks one
+   case for a whole value; the names of a JSON answer are the fields as written, which is what the web writes. The
+   lookup is code made for the type, called straight from its `decode`: by the length of the name, then by its
+   bytes, trying first the field after the one found last, since members mostly come in the order they were written
+   (the order System.Text.Json tries first too).
 
-8. **A type that writes its own `create` gets no `decode` made for it;** it writes its own, which may read a
-   plain struct and give it to `create`. `create` is where a type checks what it is given
-   ([constructor](../../rules/types.md#constructor)), and a `decode` made from the fields would let input from
-   outside past those checks, which is what a field that is not `public` already prevents for a literal in
-   another module.
+8. **A type that writes its own `create` gets no `decode` made for it;** it writes its own, which may read a plain
+   struct and give it to `create`. *Decided when the part started ([choice
+   3193](../../decisions/2026-12-09.md#the-start-of-the-part-of-the-fields)).* `create` is where a type checks what
+   it is given ([constructor](../../rules/types.md#constructor)), and a `decode` made from the fields would let
+   input from outside past those checks, which is what a field that is not `public` already prevents for a literal
+   in another module. Java's serialization made objects without their constructors, and its records are read through
+   theirs.
 
 **The errors of reading** (choices 3079 to 3081, decided with the attributes and kept when they were let go):
 - **An error is a value, not only a text** (3079): its code (a member missing, a `null` in a field that is not a
@@ -224,10 +241,13 @@ compiler, not text in a tag or the arguments of an attribute.
   message is its key in a catalog, so without a catalog a message is its text, and with one its translation, as
   ASP.NET Core translates its messages. Go's library translates nothing and gives errors as values, which a
   program or a package of translations turns into text.
-- Proposed: **the errors of one value are gathered.** An error of the format (its syntax) or of a limit
-  (proposal 11) stops the reading; any other (a member missing, a `null`, a value of another kind or out of the
-  range of its type, a member twice) is kept, the reading goes on, and all are given together, up to a limit, so
-  an answer lists every member that is wrong at once, as ASP.NET Core's validation does.
+- **The errors of one value are gathered.** *Decided when the part started ([choice
+  3194](../../decisions/2026-12-09.md#the-start-of-the-part-of-the-fields)).* An error of the format (its syntax) or
+  of a limit (proposal 11) stops the reading; any other (a member missing, a `null`, a value of another kind or out
+  of the range of its type, a member twice) is kept, the reading goes on, and all are given together, up to the
+  limit the format is given, 100 for a request ([choice
+  3093](../../decisions/2026-12-08.md#checks-of-what-a-request-sent)), so an answer lists every member that is wrong
+  at once, as ASP.NET Core's validation does.
 
 ## Words on a field
 
@@ -258,9 +278,10 @@ them the same day (3074 to 3078 and 3082); a check on a field waits (3084).*
     *Its text was decided before the part started ([choice
     3144](../../decisions/2026-12-08.md#what-the-log-writes-of-a-value-and-of-a-request)):* the text the compiler
     makes for `IFormattable` leaves a field with `skip` out, so `print(user)` does not show `passwordHash`, and
-    neither does a line that writes `user` whole. Proposed: a word on a field that nothing reads is an error,
-    `as "name"` on a type that names neither `IEncodable` nor `IDecodable`, and `skip` on one that names none of
-    `IEncodable`, `IDecodable` and `IFormattable`.
+    neither does a line that writes `user` whole. *Decided when the part started ([choice
+    3195](../../decisions/2026-12-09.md#the-start-of-the-part-of-the-fields)):* a word on a field that nothing reads
+    is an error, `as "name"` on a type that names neither `IEncodable` nor `IDecodable`, and `skip` on one that
+    names none of `IEncodable`, `IDecodable` and `IFormattable`.
 
 Not taken, each with its reason:
 - **Attributes in brackets**, `[Name("user_name")]`, `[Ignore]`, `[NotNull("message")]` and `[Range(min: 13,
@@ -283,7 +304,8 @@ Not taken, each with its reason:
 
 ## Limits
 
-11. **Input from outside cannot break a program that reads it:**
+11. **Input from outside cannot break a program that reads it.** *Decided when the part started ([choice
+    3196](../../decisions/2026-12-09.md#the-start-of-the-part-of-the-fields)).*
     - **Depth.** The decoder counts the levels of structs, lists and maps against its limit and looks at the
       stack at each (`System.stackLow()`, as `std.json` does), so an input that goes too deep is an error,
       never a crash, also through a `T*` field that holds its own type. Writing stops at the same limit, so a
@@ -296,24 +318,31 @@ Not taken, each with its reason:
 
 ## Reading without a copy
 
-12. **A struct that carries a borrow can be read without copying its text.** `struct Login<from input>` with
-    `read string user` lends its text from the buffer it was read from, so a request read from its body
-    allocates nothing for its text; the struct lives while the request does, which ownership already checks
-    ([types that carry a borrow](../../rules/ownership.md#types-that-carry-a-borrow)). A text with an escape
-    (`\n`, `\u00e9`) differs from its bytes in the input; the way proposed is RapidJSON's reading in place: the
-    decoder writes the text without its escapes over the input, which it never makes longer, and lends that.
-    Only the model's part is here: a decoder that lends text, and a `decode` of a type with a source. The JSON
-    part is set out in [`json.md`](json.md) and decided with it.
+12. **A struct that carries a borrow can be read without copying its text.** *Decided when the part started ([choice
+    3197](../../decisions/2026-12-09.md#the-start-of-the-part-of-the-fields)).* `struct Login<from input>` with
+    `read string user` lends its text from the buffer it was read from, so a request read from its body allocates
+    nothing for its text; the struct lives while the request does, which ownership already checks ([types that carry
+    a borrow](../../rules/ownership.md#types-that-carry-a-borrow)). A text with an escape (`\n`, `\u00e9`) differs
+    from its bytes in the input; the way proposed is RapidJSON's reading in place: the decoder writes the text
+    without its escapes over the input, which it never makes longer, and lends that. Only the model's part is here:
+    a decoder that lends text, and a `decode` of a type with a source, whose signature is set in the slice of
+    reading, with a decoder of the tests that lends, before any format is written against `IDecodable`; serde added
+    the borrow to `Deserialize` in its 1.0, and every `Deserialize` written by hand broke. The JSON part is set out
+    in [`json.md`](json.md) and decided with it.
 
 ## Formats
 
-13. **`IEncoder` and `IDecoder` are interfaces of `std`,** asked for after `where`, so a format is given as a
-    type and every call is direct; a format is a type of its own module (the writer and the reader of JSON, the
-    reader of a row, the reader of settings). The encoder takes a null, a truth value, a whole number, a
-    fraction, a text, bytes, the beginning and the end of a list, a map and a struct, the field that comes, a
-    variant, and the kinds of proposal 15; the decoder gives the same back, the next field, item or key, and passes
-    over a value. The exact list is set by the first slice, with the writer and the reader of JSON written against
-    it.
+13. **`IEncoder` and `IDecoder` are interfaces of `std`,** asked for after `where`, so a format is given as a type
+    and every call is direct; a format is a type of its own module (the writer and the reader of JSON, the reader of
+    a row, the reader of settings). *Decided when the part started ([choice
+    3198](../../decisions/2026-12-09.md#the-start-of-the-part-of-the-fields)).* The encoder takes a null, a truth
+    value, a whole number, a fraction, a text, bytes, the beginning and the end of a list, a map and a struct, the
+    field that comes, a variant, and the kinds of proposal 15 by one call; the decoder gives the same back, the next
+    field, item or key, and passes over a value. They are complete when they are published, and so is `IDescriber`
+    (proposal 14), since an interface of `std` gains no method after ([choice
+    3151](../../decisions/2026-12-08.md#growing-without-breaking)): every call the members the compiler writes make
+    is in them from their first version, and a call that may carry more takes a struct, which gains fields. The
+    exact list is set by the first slice, with the writer and the reader of JSON written against it.
 
 ## A description of a type
 
@@ -327,15 +356,16 @@ API that [routing](http-routing.md#a-description-of-the-api) makes.*
     void describe<S>(ref S to) where S : IDescriber
     ```
 
-    It is a function of the type, as `decode` is, since it describes the type and there is no value to give it;
-    it has a type parameter, as `encode` has, so a format of schemas (OpenAPI, JSON Schema) gets a copy of its own
-    and calls it straight. The compiler writes it from the fields, over the same model (proposal 3) and the same
-    table of names (proposal 7): a struct's fields, each with its name outside, its type described by that type's
-    own `describe`, and whether it has a default; an enum's variants; a union's variants, with what each carries.
+    It is a function of the type, as `decode` is, since it describes the type and there is no value to give it; it
+    has a type parameter, as `encode` has, so a format of schemas (OpenAPI, JSON Schema) gets a copy of its own and
+    calls it straight. The compiler writes it from the fields, over the same model (proposal 3) and the same table
+    of names (proposal 7): a struct's fields, each with its name outside, its type described by that type's own
+    `describe`, and whether it has a default; an enum's variants; a union's variants, with what each carries.
     `as "name"` and `skip` hold for it as they hold for the other two: `encode`, `decode` and `describe` are one
-    design, three walks of the same fields. The describer is given the name of each type, so that a format writes
-    a type once and points to it after, as OpenAPI's components do, and a type that holds itself through a `T*`
-    is not described for ever.
+    design, three walks of the same fields. The describer is given the name of each type, so that a format writes a
+    type once and points to it after, as OpenAPI's components do, and a type that holds itself through a `T*` is not
+    described for ever. What it is told of a field comes in a struct, which gains a field for the check of choice
+    3084 when it comes ([choice 3198](../../decisions/2026-12-09.md#the-start-of-the-part-of-the-fields)).
 
     No interface names it, and there is no `IDescribable`: every type that names `IEncodable` or `IDecodable` has
     it, since what is read or written is what a schema describes. A program that never asks for a description
@@ -353,21 +383,26 @@ API that [routing](http-routing.md#a-description-of-the-api) makes.*
 ## Kinds of their own
 
 15. **A decimal, a uuid and a moment are kinds of the model, beside a whole number and a text:** a
-    [`decimal`](decimal.md), a [`Uuid`](uuid.md), and a `DateTime` or a `DateTimeOffset` with its offset. The
-    encoder takes each and the decoder gives each by a call of its own, and a format writes what it has for it: a
-    format of text its text, JSON a decimal as a number with its digits and the other two as strings, a moment in
-    RFC 3339; a format of bytes its own kinds, PostgreSQL's `numeric`, `uuid` and `timestamptz`, CBOR's tags 4, 37
-    and 1, and their text where it has none. Through them a driver sends a parameter as its type and tells a column
-    from another, which a whole number, a text and bytes cannot say: a `uuid` from a `bytea`, a `timestamptz` from
-    an `int8`, so that a column read as a type it is not stays an error ([`sql.md`, proposal
-    11](sql.md#reading-rows)).
+    [`decimal`](decimal.md), a [`Uuid`](uuid.md), and a `DateTime` or a `DateTimeOffset` with its offset. *Decided
+    when the part started ([choice 3199](../../decisions/2026-12-09.md#the-start-of-the-part-of-the-fields)).* The
+    encoder takes them by one call, whose value is an `open` union with a variant for each kind, and the decoder is
+    asked for one by its kind and gives it, or the text the format keeps for it, which the type reads. A format
+    writes what it has for each: a format of text its text, JSON a decimal as a number with its digits and the other
+    two as strings, a moment in RFC 3339; a format of bytes its own kinds, PostgreSQL's `numeric`, `uuid` and
+    `timestamptz`, CBOR's tags 4, 37 and 1; and a kind it does not know, in the `_` of its `match`, as its text.
+    Through them a driver sends a parameter as its type and tells a column from another, which a whole number, a
+    text and bytes cannot say: a `uuid` from a `bytea`, a `timestamptz` from an `int8`, so that a column read as a
+    type it is not stays an error ([`sql.md`, proposal 11](sql.md#reading-rows)).
 
     Serde has no such kinds, and the formats that need them pass them through a struct of a special name,
-    `$serde_json::private::Number` for a number of any length and `$__toml_private_Datetime` for a time of TOML;
-    its numbers of 128 bits came after its first version, as methods whose body fails in a format that has not
-    written them. These come before `IEncoder` and `IDecoder` are published, since an interface of `std` gains no
-    method once it is ([choice 3151](../../decisions/2026-12-08.md#growing-without-breaking)): each in the first
-    slice, or with its type if the type comes later.
+    `$serde_json::private::Number` for a number of any length and `$__toml_private_Datetime` for a time of TOML; its
+    numbers of 128 bits came after its first version, as methods whose body fails in a format that has not written
+    them. One call with an `open` union lets a kind come after `IEncoder` and `IDecoder` are published, since an
+    interface of `std` gains no method once it is ([choice
+    3151](../../decisions/2026-12-08.md#growing-without-breaking)) and a union that is `open` gains variants: a day
+    without its time, which .NET added in its sixth version and Java in its eighth, or PostgreSQL's `inet`,
+    `interval` and `jsonb`, is a new variant, which a format that does not know it writes as its text. The variants
+    of the types built by the first slice come with it, the others with their types.
 
 ## What uses it
 
@@ -394,6 +429,37 @@ API that [routing](http-routing.md#a-description-of-the-api) makes.*
   and is proposed when its module is next opened.
 - **Formats others write** (MessagePack, CBOR, TOML, YAML) implement the two interfaces of `std`, and every
   type that names `IEncodable` goes to them with nothing more written.
+
+## What grows without breaking
+
+*Written when the part started ([choice 3152](../../decisions/2026-12-08.md#growing-without-breaking)) and decided
+with the rest ([choice 3201](../../decisions/2026-12-09.md#the-start-of-the-part-of-the-fields)).*
+
+- **A format.** A module writes a type that names `IEncoder`, `IDecoder` or both, and every type that names
+  `IEncodable` goes to it with nothing more written; nothing in `std` changes.
+- **An option of a format,** a field of the struct of its options, with its default written where zero is not the
+  right value ([choice 3147](../../decisions/2026-12-08.md#growing-without-breaking)).
+- **A code of an error of reading:** `DecodeError` is `open`, so a code a new version adds goes to the `_` of a
+  program's `match`.
+- **A type the model does not take today,** an `atomic` value or a `weak` one, as a field or as the key of a map: a
+  field or a key of one is an error at its type today, so taking it later changes no program that compiles. Swift
+  wrote a dictionary whose keys were neither texts nor numbers as a list of keys and values, and could give it the
+  form of an object only for the types that ask for it (SE-0320), since what programs had written was read that way.
+- **A kind of its own** (proposal 15): a variant of the `open` union the encoder takes, which a format that does not
+  know it writes as its text, so that none breaks.
+- **A word on a field,** the check of [choice 3084](../../decisions/2026-12-07.md#two-words-on-a-field-again) or
+  another: a program that does not write it never meets it, and what it says reaches a describer through the struct
+  of the facts of a field, which gains a field for it (proposal 13).
+- **A case of names:** the cases a format picks from are an `open` enum, and a case added is one more column in each
+  table of names (proposal 7).
+- **Reading without a copy in another format:** the signature of a `decode` that lends is there from the slice of
+  reading (proposal 12), so a format that lends adds no member.
+
+What does not grow: the calls of `IEncoder`, `IDecoder` and `IDescriber`, which gain no method once they are
+published ([choice 3151](../../decisions/2026-12-08.md#growing-without-breaking)), so every call the members the
+compiler writes make is in them before they are, and a call that may carry more takes a struct. And what the
+compiler writes for a type is what a format reads, so the fields go to it in the order they are written and by the
+names of the table, in every version.
 
 ## What the language gains
 
@@ -429,14 +495,16 @@ API that [routing](http-routing.md#a-description-of-the-api) makes.*
 
 ## The slices
 
-1. **Writing.** The model and the two interfaces in `std`, the kinds of proposal 15 of the types that are built by
-   then, `encode` made for every kind of type, `encode` written by hand, and an encoder of the tests that writes
-   what it is told, line by line. The page of types on the site gains `IEncodable`.
-2. **Reading.** `decode`, the table of names and its lookup, the rules of proposal 6, the limits of proposal 11
-   and the errors; `IDecodable` on the site.
+1. **Writing.** The error of `std.encoding` renamed `EncodingError` (choice 3200); the model and the two interfaces
+   in `std`; the `open` union of the kinds of proposal 15, with the variants of the types that are built by then,
+   `DateTime` and `DateTimeOffset`; `encode` made for every kind of type, `encode` written by hand, and an encoder
+   of the tests that writes what it is told, line by line. The page of types on the site gains `IEncodable`.
+2. **Reading.** `decode`, the table of names and its lookup, the rules of proposal 6, the limits of proposal 11, the
+   errors, gathered, and the signature of a `decode` that lends, tried with a decoder of the tests that lends
+   (proposal 12); `IDecodable` on the site.
 3. **The words on a field**, `as` and `skip`, `skip` in the text the compiler makes for `IFormattable` too, and the
    rule of `create`.
-4. **Reading without a copy,** with the reader of JSON, when [`json.md`](json.md) is built.
+4. **Reading without a copy in JSON,** its reading in place, when [`json.md`](json.md) is built.
 5. **A description of a type,** `describe` and `IDescriber`, with the last slice of
    [routing](http-routing.md#the-slices), which writes it into OpenAPI.
 
