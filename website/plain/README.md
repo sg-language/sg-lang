@@ -65,8 +65,10 @@ What it makes, and from what:
   ALSO named `sg help ref` (`sg help sg-build` for a command) and wrapped again to 78 columns, is what
   `sg help read` prints, and `sg build --help` for a command (choice 2088):
   the build writes it into `../../interpreter/src/help/` (`read.txt`, and `names.tsv`, a line for every name of
-  the index), which `sg` carries in itself. Commit those files with the change of a word; `cargo test` fails
-  when a word has no page there, or its first line differs from its Markdown.
+  the index), which `sg` carries in itself. Commit those files with the change of a word or of the build:
+  `cargo test` fails when a word has no page there, or its first line differs from its Markdown, and on every
+  push to `main` the job `help` of `../../.github/workflows/linux.yml` builds the site again and fails when a
+  file it writes there is not the one committed, changed, added or taken away (choice 3184).
 - **Search.** `build/search-index.js` lists every name, page and heading; the search runs in the page, with
   nothing sent anywhere.
 - **Files asked for by their content.** A page asks for `style.css`, `site.js`, `theme.js` and `search-index.js`
