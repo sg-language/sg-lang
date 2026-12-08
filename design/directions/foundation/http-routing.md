@@ -117,7 +117,7 @@ an endpoint says of itself for the links before it, and its links made from a ro
    }
 
    async Result<Json<Order>, HttpError> getOrder(OrderKey key, read Shop shop, ref HttpContext ctx) {
-       var order = try await shop.db.findOrder(key.id, key.withLines, read ctx.aborted)
+       var order = try await shop.db.queryFirstAsync<Order>($"select ... where id = {key.id}", read ctx.aborted)
            ?? return Error(HttpError.status(404))
        return Ok(Json(order))
    }
@@ -128,7 +128,8 @@ an endpoint says of itself for the links before it, and its links made from a ro
    a default may be left out, a list takes a key written several times, and a field of a struct is not read from
    them. A value that does not read, a field without a default that nothing gives, a template's name that is not a
    field (an error at the start) and a check of [`IValidatable`](http-framework.md#errors) that fails are
-   answered 400 with their places (`route/id`, `query/withLines`), as part 6 answers every error of reading. It is
+   answered 400 with their places (`"parameter": "id"`, `"parameter": "withLines"`), as part 6 answers every
+   error of reading ([choice 3093](../../decisions/2026-12-08.md#checks-of-what-a-request-sent)). It is
    ASP.NET Core's `[AsParameters]`, by one rule and not by attributes: the template says which fields are the
    route's. An endpoint that asks for nothing takes `NoArgs`, a struct of `std` with no fields.
 

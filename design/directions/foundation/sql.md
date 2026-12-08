@@ -96,9 +96,28 @@ as Dapper reads them; and a command that cannot be written with a value inside i
    [`observability.md`](observability.md). Several processes ([part 5](http-server.md#several-processes)) have a
    pool each, and their `max` together is what the database must take.
 
-5. **What a source is for a program's state.** A `DbSource` is shared by every task (its count is atomic and its
-   list is locked), so it is a field of the state of [part 6](http-framework.md#the-program); a connection is a
-   value of the endpoint that takes it, given back on every way out by ownership.
+5. **What a source is for a program's state, and a command run on it.** *Decided before the part started
+   ([choice 3095](../../decisions/2026-12-08.md#the-state-of-a-program-and-commands-on-the-pool)).* A `DbSource`
+   is shared by every task (its count is atomic and its list is locked only while a connection is taken or given
+   back), so it is a field of the state of [part 6](http-framework.md#the-program). It runs a command itself, as
+   Go's `sql.DB` and ADO.NET's `DbDataSource` do: `queryAsync`, `queryFirstAsync`, `queryValueAsync`,
+   `executeAsync` and `batch()` of a source take a connection of the pool for that command alone and give it back
+   when it ends, on every way out, and `rowsAsync` gives a reader that holds its connection until it ends:
+
+   ```sg
+   // one command: a connection of the pool for it alone
+   Order? order = try await shop.db.queryFirstAsync<Order>($"select ... where id = {id}", read ctx.aborted)
+
+   // what must run on one connection: taken, and given back when conn ends
+   var conn = try await shop.db.connectAsync(read ctx.aborted)
+   var tx = try await conn.beginAsync(Isolation.ReadCommitted)
+   ```
+
+   So an endpoint that runs one command at a time takes no connection, and a long query holds one connection of
+   the pool, never the others: six endpoints on one source wait for each other only when every connection is
+   busy, and then for `wait` at most. A connection is taken for what must run on one: a transaction, a state of
+   the session (`set`), a temporary table. It is a value of the endpoint that takes it, given back on every way
+   out by ownership.
 
 ## Commands
 

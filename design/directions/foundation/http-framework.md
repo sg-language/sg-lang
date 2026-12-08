@@ -3,7 +3,9 @@
 *Part 6 of [the foundation](README.md). Written on 7 December 2026, before any of it is built. Nothing here is
 decided until the part starts and this page is gone over together (choice
 [3069](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)); the proposals are numbered on this page,
-and get the numbers of choices then. It is the layer of ASP.NET Core: what a program writes, above
+and get the numbers of choices then. Some were decided before, on 8 December 2026, each marked where it stands:
+the state of a program and its items (proposals 3, 4 and 11, choice 3094), the problems that answer errors and the
+check of what was read (proposals 20 and 21, choices 3092 and 3093). It is the layer of ASP.NET Core: what a program writes, above
 [the server](http-server.md) of part 5. Routing, what an endpoint asks for and the links made from a route are
 [`http-routing.md`](http-routing.md), part 7; middleware ready to use is part 8.*
 
@@ -83,12 +85,12 @@ server, which `TestServer` does not.
    ```sg
    struct Shop {
        ShopSettings settings
-       Database db
+       DbSource db
    }
 
    async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
        var settings = try host.settings<ShopSettings>()
-       var db = try await Database.openAsync(read settings.database, host.stopping())
+       var db = try await DbSource.openAsync(read drivers, read settings.database.url, PoolOptions {})
        var shop = new shared Shop { settings = settings, db = db }
        var app = HttpApp(read host, share shop)
        app.use(Audit { shop = share shop })
@@ -116,7 +118,8 @@ server, which `TestServer` does not.
    of the program, the pipeline and the routes. A program that wants the server bare still writes its own
    `IHttpApplication`, as part 5 shows.
 
-3. **The state of a program is a struct of its own.** Its services are its fields: a source of connections to
+3. **The state of a program is a struct of its own.** *Decided before the part started ([choice
+   3094](../../decisions/2026-12-08.md#the-state-of-a-program-and-commands-on-the-pool)).* Its services are its fields: a source of connections to
    a database, a client of another service, a cache, the settings. It is made in `start`, in the order the
    program writes, each given what it needs, and held `shared`: every connection's task reads it, so what it
    changes while it serves is `atomic` or `locked`, and the compiler holds a program to that
@@ -124,9 +127,21 @@ server, which `TestServer` does not.
    (part 7); a link of the pipeline is given a `share` of it, or of the one service it needs, when it is built,
    as a middleware of ASP.NET Core is given its singletons in its constructor. There is no container: what a
    service needs is passed by the code that makes it, and a service missing is an error of the compiler, not of
-   the first request.
+   the first request. A source of a database is a pool, and runs a command on a connection of its own for that
+   command alone ([`sql.md`, proposal 5](sql.md#a-source-with-a-pool)), so endpoints that share it wait for no
+   one's long query, as Go's `sql.DB` and ADO.NET's `DbDataSource` let them.
 
-4. **What lives for one request is a value of the endpoint.** A connection taken from the pool, a transaction: an
+   Go's `net/http` started the same way in 2012, with the state a struct of the program and no container, and
+   Rust's frameworks came to it: actix-web's `Data<T>` and axum's `Extension<T>`, found by their type while the
+   program ran, answered 500 when one was missing, and axum 0.6 made the state a type known when the program is
+   compiled. The step after this one is [deferred](../../deferred.md): an endpoint that asks for what it needs by
+   the type of each parameter, a service of the state or a value made for the request and let go of after it
+   (ASP.NET Core's scoped service, axum's extractor), each found when the program is compiled. The shapes of
+   [part 7](http-routing.md#what-an-endpoint-asks-for) are then the shapes it takes first, so an endpoint
+   written for them does not change.
+
+4. **What lives for one request is a value of the endpoint.** *Decided ([choice
+   3094](../../decisions/2026-12-08.md#the-state-of-a-program-and-commands-on-the-pool)).* A connection taken from the pool, a transaction: an
    endpoint takes it and it is let go of when the endpoint ends, on every way out, by ownership; ASP.NET Core
    makes it a scoped service and lets it go with the scope. One that a link begins for the rest of the pipeline
    (a transaction for each request) is [an item](#the-context-of-a-request) the link sets and ends after `next`.
@@ -263,7 +278,8 @@ server, which `TestServer` does not.
     `ctx.user` is a `User?`: an identifier, a name, the scheme that said so, and claims (roles among them), set by
     a link of authentication (part 8) and read by the links of authorization and by endpoints.
 
-11. **Items: a value of each type, for the rest of the request.** A link sets one, and what runs after it reads
+11. **Items: a value of each type, for the rest of the request.** *Decided ([choice
+    3094](../../decisions/2026-12-08.md#the-state-of-a-program-and-commands-on-the-pool)).* A link sets one, and what runs after it reads
     it by its type; ASP.NET Core's `Features`, axum's `Extensions`, Go's values of a context:
 
     ```sg
@@ -386,7 +402,7 @@ server, which `TestServer` does not.
     ```sg
     public union HttpError {
         Problem(Problem problem)        // an answer the program chose: 404, 409, 422 ...
-        Json(JsonError error)           // a body that did not read: 400
+        Json(JsonError error)           // a body that did not read: 400 or 422
         Io(IoError error)               // the connection, a file, a limit
     }
     ```
@@ -397,37 +413,66 @@ server, which `TestServer` does not.
     their parts are built. An error of the program's own type is turned by the program, `HttpError.status(404)`,
     `HttpError.problem(...)`. The framework answers an error given back before the answer has begun, as
     [part 5, proposal 3](http-server.md#the-server) answers one of the application: a `Problem` as it says, a
-    `Json` 400, an `Io` 500, but an `Io` of a client that has gone gets no answer, as part 5 counts it. Once the
+    `Json` 400 or 422 (proposal 20), an `Io` 500, but an `Io` of a client that has gone gets no answer, as part 5 counts it. Once the
     answer has begun, the connection is cut. A panic ends the task of the connection alone (choices 2619 to
     2634).
 
-20. **The answers of errors are problems of RFC 9457.** Every error the framework answers, its own (404, 405,
-    413, 415, a body that did not read) and the program's, is `application/problem+json`, as ASP.NET Core writes
-    it with `AddProblemDetails`, or one line of text for a client whose `Accept` takes no JSON:
+20. **The answers of errors are problems of RFC 9457.** *Decided before the part started ([choice
+    3093](../../decisions/2026-12-08.md#checks-of-what-a-request-sent)).* Every error the framework answers, its
+    own (404, 405, 413, 415, a body that did not read) and the program's, is `application/problem+json`, as
+    ASP.NET Core writes it with `AddProblemDetails`, or one line of text for a client whose `Accept` takes no
+    JSON. RFC 9457 sets the members `type`, `title`, `status`, `detail` and `instance`; it does not set a member
+    for the errors of a request, and gives one only as an example, in its section 3. The framework writes that
+    example's shape:
 
     ```json
     {
-      "type": "about:blank",
-      "title": "Bad Request",
-      "status": 400,
+      "type": "https://sg-lang.org/problems/invalid-request",
+      "title": "The request has values that are not taken.",
+      "status": 422,
       "detail": "The body does not read as the type the endpoint asks for.",
       "instance": "/orders",
       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
       "errors": [
-        { "pointer": "#/lines/2/price", "code": "number", "detail": "must be a number" }
+        { "pointer": "#/lines/2/price", "code": "number", "detail": "must be a number" },
+        { "pointer": "#/email", "code": "email", "detail": "is not an address" }
       ]
     }
     ```
 
-    `instance` is the path, never the query, which may hold a token. `errors` lists each error of reading with
-    the place of the value, its code and its message ([choices 3079 to
-    3081](../../decisions/2026-12-07.md#attributes-of-a-field-for-json)), in RFC 9457's own example's shape; the
-    message is English, or in the language of the reader once [`localization.md`](localization.md) is
-    built. No value from the request is written back. A 500 says nothing of the error: it is written in the log
-    with the trace, and the client is given the trace. A program's `Problem` has the same members and may add its
-    own, a type of the program that names `IEncodable`.
+    - **The status.** A body that is not JSON, or is cut short, is a 400, with no list: the request itself did
+      not read. A body that reads as JSON but whose values are not taken, a text where the type has a number or
+      a check of [proposal 21](#errors) that fails, is a 422, which RFC 9110 gives to content that reads but
+      cannot be done, and which RFC 9457's example gives. A value of the query, the route or a header that is
+      not taken is a 400 with the list, since it is not content. ASP.NET Core answers 400 in each case.
+    - **The place of an error.** A value of the body, JSON or a form, is placed by `pointer`, a JSON Pointer
+      (RFC 6901) in the names the client sent, those of `as "name"` included. A value of the query or the route
+      is placed by `"parameter": "page"`, one of a header by `"header": "if-match"`, the names JSON:API gives
+      them, since RFC 9457's pointer is for the content alone.
+    - **The type.** `about:blank` says nothing more than the status, and defines no member, so the answer of
+      a request whose values are not taken has a type of its own, an address of `sg-lang.org` whose page says
+      what `errors`, `pointer`, `parameter`, `header` and `code` are (RFC 9457 asks that an address of a type
+      opened by a person shows such a page). Every other answer of the framework is `about:blank`, its `title`
+      the words of its status. A program gives its own `type` to its own problems.
+    - **What is written.** `instance` is the path, never the query, which may hold a token. `errors` lists each
+      error with its place, its code and its message ([choices 3079 to
+      3081](../../decisions/2026-12-07.md#attributes-of-a-field-for-json)); the message is English, or in the
+      language of the reader once [`localization.md`](localization.md) is built. No value from the request is
+      written back, where ASP.NET Core writes `The value 'abc' is not valid`. A 500 says nothing of the error: it
+      is written in the log with the trace, and the client is given the trace.
+    - **How many.** All the errors are gathered into one answer, up to 100; at the hundredth the reading stops,
+      so a list of a million wrong items does not make an answer of a million errors. ASP.NET Core stops at 200
+      (`MaxModelValidationErrors`).
 
-21. **A type checks what was read.** A type that names `IValidatable` writes one method,
+    ASP.NET Core's answer of the same kind is `ValidationProblemDetails`. Its envelope is the same; its `errors`
+    is its own shape, not RFC 9457's example: a map from the path of a property of C# to its messages,
+    `{"Lines[2].Price": ["The value 'abc' is not valid."]}`, with no code and the value written back. A
+    program's `Problem` has the members above and may add its own, a type of the program that names
+    `IEncodable`.
+
+21. **A type checks what was read.** *Decided before the part started ([choice
+    3092](../../decisions/2026-12-08.md#checks-of-what-a-request-sent)).* A type that names `IValidatable`
+    writes one method,
 
     ```sg
     struct SignUp : IDecodable, IValidatable {
@@ -447,13 +492,16 @@ server, which `TestServer` does not.
 
     and the `decode` that the compiler makes ([`fields.md`](fields.md#reading)) calls it once the fields are read,
     so every way a value comes in, a body, a form, a query, the settings, a row, checks it, and what it finds are
-    errors of reading, with their codes, places and messages, all of them gathered. A rule over two fields is
-    written the same way. A name given to `check` is a field's, and its place is written in the name the format
+    errors of reading, with their codes, places and messages, all of them gathered ([proposal 20](#errors)).
+    Each `check` adds its error and goes on to the next line. A field that did not read leaves no value to
+    check, so `validate` is called only when every field has read: a client is told first of the values that
+    did not read, then, once they read, of those that fail a check, as ASP.NET Core calls `IValidatableObject`
+    only when its properties are valid. A rule over two fields is written the same way. A name given to `check` is a field's, and its place is written in the name the format
     reads (`as "name"`, [`fields.md`](fields.md#words-on-a-field)). This is a check of what comes in, not a rule
     that every value of the type holds: a program that builds a `SignUp` is not checked. The rule on every value,
     a word in front of a field (`range(13, 120) int age`, [deferred by choice
-    3084](../../decisions/2026-12-07.md#two-words-on-a-field-again)), is not needed for the framework to start;
-    it can come later beside this, its failures errors of reading too.
+    3084](../../decisions/2026-12-07.md#two-words-on-a-field-again)), is not needed for the framework to start
+    and waits; it can come later beside this, its failures errors of reading too.
 
 22. **In development, the error is shown.** When the environment ([proposal 27](#settings)) is `development`, the
     answer of a 500 says the error and where it was given back, as ASP.NET Core shows its page of exceptions
@@ -573,7 +621,7 @@ server, which `TestServer` does not.
     ```sg
     async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
         var settings = try host.settings<ShopSettings>()
-        return build(read host, new shared Shop { settings = settings, db = try await Database.openAsync(...) })
+        return build(read host, new shared Shop { settings = settings, db = try await DbSource.openAsync(...) })
     }
 
     Result<HttpApp<Shop>, AppError> build(read AppHost host, shared Shop shop) { ... }
@@ -592,7 +640,9 @@ server, which `TestServer` does not.
 
 - **A container of services** (ASP.NET Core's): the services are fields of the state, made in `start` in the
   order a program writes. A container finds them while the program runs, and its mistakes, a service missing or
-  one that lives for a request held by one that lives for the program, are found then too.
+  one that lives for a request held by one that lives for the program, are found then too. What it gives an
+  endpoint, a service asked for by its type, comes later without it, found when the program is compiled
+  ([proposal 3](#the-program)).
 - **A context generic in the program's state,** `HttpContext<S>`, with a package's link asking
   `where S : IHasUser`: every link and every endpoint would be generic, and interfaces would need type
   parameters, which the language does not have. A link holds what it needs, and items carry what it finds for
