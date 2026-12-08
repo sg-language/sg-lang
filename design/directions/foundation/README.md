@@ -81,7 +81,8 @@ latency, and low use of memory and of the processor.
 
 The order follows what each part needs (3070; the translation of messages added, 3081). Every part has its page
 since 8 December 2026. No part is decided yet; some of their proposals were decided before their parts start, on 8
-December 2026 (choices [3092 to 3158](../../decisions/2026-12-08.md)), each marked where it stands on its page.
+December 2026 (choices [3092 to 3158](../../decisions/2026-12-08.md)) and on 9 December 2026 (choice
+[3186](../../decisions/2026-12-09.md#a-decimal-number-of-the-language)), each marked where it stands on its page.
 
 | | Page | What it sets out |
 |---|---|---|
