@@ -119,9 +119,6 @@
   output that a cancel ended still holds the count while the call of the system it began goes on, so a deadlock
   after it is seen only once that call returns. Tasks that wait for each other while others go on are not seen, in
   compiled code or in the interpreter, as in Go.
-- **Of a static found by a read (3162)**: in the interpreter a task that waits for a static another task is
-  finding, while that one waits for a read or a write, hands the turn back and forth until the value is found,
-  about a quarter of a core, where compiled code sleeps; it is to sleep until the value is found.
 - **Of `select` (192)**: an arm that waits on what is not
   a channel (a task, a socket, a delay: `Task.whenAny` and a token do those today); a condition on an arm; an
   item sent out of a field kept in it when its arm is not chosen (1999: it is computed and dropped).

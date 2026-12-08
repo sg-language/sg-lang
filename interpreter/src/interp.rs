@@ -4139,8 +4139,9 @@ pub struct Consts<'a> {
     static_inits: HashMap<&'a str, &'a str>,
     /// Each static that has been used: its value, or the fiber that is finding it.
     statics: RefCell<HashMap<String, StaticState>>,
-    /// The static each fiber waits for, while another finds it.
-    static_waits: RefCell<HashMap<usize, String>>,
+    /// The fibers that sleep until a static another fiber finds is found, each with its name,
+    /// in the order they began: the end of the finding makes them ready in that order.
+    static_waits: RefCell<Vec<(usize, String)>>,
 }
 
 /// A static that has been used: found, or being found by a fiber.
@@ -4154,7 +4155,7 @@ impl<'a> Consts<'a> {
     fn given(prog: &'a Program) -> Consts<'a> {
         let static_values = prog.statics.iter().filter_map(|decl| decl.value.as_ref().map(|value| (decl.name.as_str(), value))).collect();
         let static_inits = prog.statics.iter().map(|decl| (decl.name.as_str(), decl.init.as_str())).collect();
-        Consts { inits: HashMap::new(), given: &prog.const_values, embeds: &prog.embeds, cells: RefCell::new(HashMap::new()), finding: RefCell::new(Vec::new()), static_values, static_inits, statics: RefCell::new(HashMap::new()), static_waits: RefCell::new(HashMap::new()) }
+        Consts { inits: HashMap::new(), given: &prog.const_values, embeds: &prog.embeds, cells: RefCell::new(HashMap::new()), finding: RefCell::new(Vec::new()), static_values, static_inits, statics: RefCell::new(HashMap::new()), static_waits: RefCell::new(Vec::new()) }
     }
 
     /// The statics are let go, as if never used: before each test, and when a program or a
@@ -4270,7 +4271,7 @@ fn run_consts(prog: &Program, src: &str, given: &BTreeMap<String, (Ty, ConstVal)
     let mut err = std::io::sink();
     let world = World { args: Vec::new(), input: Box::new(std::io::empty()), input_is_terminal: false, input_waits: false, err_colour: false, output_is_terminal: false, err_is_terminal: false, err: &mut err };
     let io = shared(&mut sink, world, crate::ffi::Library::default(), &sources);
-    let mut consts = Consts { inits: HashMap::new(), given, embeds: &prog.embeds, cells: RefCell::new(HashMap::new()), finding: RefCell::new(Vec::new()), static_values: HashMap::new(), static_inits: HashMap::new(), statics: RefCell::new(HashMap::new()), static_waits: RefCell::new(HashMap::new()) };
+    let mut consts = Consts { inits: HashMap::new(), given, embeds: &prog.embeds, cells: RefCell::new(HashMap::new()), finding: RefCell::new(Vec::new()), static_values: HashMap::new(), static_inits: HashMap::new(), statics: RefCell::new(HashMap::new()), static_waits: RefCell::new(Vec::new()) };
     consts.inits = decls.iter().map(|decl| (decl.name.as_str(), &decl.init)).collect();
     let funcs = prog.funcs.iter().map(|func| (func.name.as_str(), func)).collect();
     let mut methods: HashMap<&str, HashMap<&str, &Func>> = HashMap::new();
@@ -4496,8 +4497,8 @@ impl<'a, 'e> Interp<'a, 'e> {
     }
 
     /// The cell of a static: its value, found the first time it is used. A fiber that finds it
-    /// being found by another waits for it, giving the turn away; one that finds it being found
-    /// by itself, or by a fiber that waits for a static this one is finding, would wait forever,
+    /// being found by another sleeps until that one is done; one that finds it being found by
+    /// itself, or by a fiber that waits for a static this one is finding, would wait forever,
     /// and panics.
     fn static_cell(&mut self, name: &str, span: Span) -> Res<Cell> {
         let shown = |full: &str| full.split('#').next().map(|written| short_name(written).to_string()).unwrap_or_default();
@@ -4515,7 +4516,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                     // finds that one: back to this fiber is a circle of waits.
                     let mut at = by;
                     for _ in 0..self.consts.static_waits.borrow().len() {
-                        let next = self.consts.static_waits.borrow().get(&at).cloned();
+                        let next = self.consts.static_waits.borrow().iter().find(|(fiber, _)| *fiber == at).map(|(_, waits_for)| waits_for.clone());
                         let Some(next) = next else { break };
                         let Some(StaticState::Finding(finder)) = self.consts.statics.borrow().get(&next).cloned() else { break };
                         if finder == self.me {
@@ -4525,10 +4526,17 @@ impl<'a, 'e> Interp<'a, 'e> {
                         }
                         at = finder;
                     }
-                    self.consts.static_waits.borrow_mut().insert(self.me, name.to_string());
-                    let passed = self.hand_turn();
-                    self.consts.static_waits.borrow_mut().remove(&self.me);
-                    passed?;
+                    // A task of `Task.run` that has not run may be what the finder waits for: it
+                    // starts now, as on a thread of its own, and the static is looked at again.
+                    if self.start_lazy()? {
+                        continue;
+                    }
+                    // The fiber sleeps until the finding ends, as a thread of compiled code
+                    // sleeps on the lock of the runtime: the finder makes it ready then.
+                    self.consts.static_waits.borrow_mut().push((self.me, name.to_string()));
+                    let waited = self.io.sched.block(self.me, span);
+                    self.consts.static_waits.borrow_mut().retain(|(fiber, _)| *fiber != self.me);
+                    waited?;
                 }
                 None => {
                     if let Some(value) = self.consts.static_values.get(name) {
@@ -4552,20 +4560,41 @@ impl<'a, 'e> Interp<'a, 'e> {
                     }
                     self.consts.statics.borrow_mut().insert(name.to_string(), StaticState::Finding(self.me));
                     let func = self.funcs[self.consts.static_inits[name]];
-                    match self.call(func, None, Vec::new(), span) {
+                    // A panic while it is found ends the run, also under a group, as in a `lock`
+                    // block and as in compiled code, where the tasks that wait for it would wait
+                    // for ever (choice 2622).
+                    LOCKS.with(|locks| locks.set(locks.get() + 1));
+                    let found = self.call(func, None, Vec::new(), span);
+                    LOCKS.with(|locks| locks.set(locks.get() - 1));
+                    let found = match found {
                         Ok(value) => {
                             let slot = cell(owned(value));
                             self.consts.statics.borrow_mut().insert(name.to_string(), StaticState::Found(slot.clone()));
-                            return Ok(slot);
+                            Ok(slot)
                         }
                         Err(stop) => {
                             self.consts.statics.borrow_mut().remove(name);
-                            return Err(stop);
+                            Err(stop)
                         }
-                    }
+                    };
+                    self.static_waits_end(name);
+                    return found;
                 }
             }
         }
+    }
+
+    /// The finding of the static `name` has ended, with its value or with a stop of the run
+    /// (choice 2622): the fibers that sleep until it is found are ready, in the order they began
+    /// to wait.
+    fn static_waits_end(&self, name: &str) {
+        let mut waits = self.consts.static_waits.borrow_mut();
+        if waits.is_empty() {
+            return;
+        }
+        let (woken, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut *waits).into_iter().partition(|(_, waits_for)| waits_for == name);
+        *waits = waiting;
+        self.io.sched.lock().ready.extend(woken.into_iter().map(|(fiber, _)| fiber));
     }
 
     /// Runs the `export` function numbered `number` for C, with the arguments whose addresses
@@ -5526,11 +5555,6 @@ impl<'a, 'e> Interp<'a, 'e> {
         if self.locking > 0 {
             return Ok(());
         }
-        self.hand_turn()
-    }
-
-    /// `pass_turn`, inside a `lock` block too: a fiber that waits for a static another finds.
-    fn hand_turn(&mut self) -> Res<()> {
         {
             let state = self.io.sched.lock();
             let lazy = state.lazy.iter().any(|task| task.upgrade().is_some_and(|task| matches!(task.borrow().state, TaskState::Lazy(..))));
@@ -5550,12 +5574,13 @@ impl<'a, 'e> Interp<'a, 'e> {
     }
 
     /// The tasks of `Task.run` that have not run start now, as they would on threads of their
-    /// own in compiled code, and each runs until it waits.
-    fn start_lazy(&mut self) -> Res<()> {
+    /// own in compiled code, and each runs until it waits. Gives whether one started.
+    fn start_lazy(&mut self) -> Res<bool> {
+        let mut started = false;
         loop {
             let lazy = std::mem::take(&mut self.io.sched.lock().lazy);
             if lazy.is_empty() {
-                return Ok(());
+                return Ok(started);
             }
             for task in lazy.iter().filter_map(std::rc::Weak::upgrade) {
                 if !matches!(task.borrow().state, TaskState::Lazy(..)) {
@@ -5564,6 +5589,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                 let TaskState::Lazy(name, args) = std::mem::replace(&mut task.borrow_mut().state, TaskState::Running) else { unreachable!("just seen") };
                 let func = self.funcs[&*name];
                 self.start_fiber(&task, func, None, args, true)?;
+                started = true;
             }
         }
     }

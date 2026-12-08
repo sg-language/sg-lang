@@ -1,0 +1,45 @@
+// Two statics, each found through a function value that reads the other, found at once by
+// two tasks: the one that comes second to the value the other finds sees the circle of waits
+// and panics, where both would wait for ever.
+static atomic int Port = atomic 0
+static int First = asked(readSecond)
+static int Second = through(readFirst)
+
+int readFirst() {
+    return First + 1
+}
+
+int readSecond() {
+    return Second + 1
+}
+
+// Finding `First` asks the task that will find `Second` to begin, and reads `Second` once it
+// has answered.
+int asked(Func<int> give) {
+    var conn = TcpStream.connect(read $"127.0.0.1:{Port.load()}".toString()) ?? panic("no connection")
+    _ = conn.writeBytes("hi".asBytes())
+    var answer = byte[2](0)
+    _ = conn.readBytes(ref answer)
+    return give()
+}
+
+int through(Func<int> give) {
+    return give()
+}
+
+Result<void, IoError> serve(TcpListener listener) {
+    var conn = try listener.accept()
+    var question = byte[2](0)
+    _ = try conn.readBytes(ref question)
+    try conn.writeBytes("ok".asBytes())
+    print(Second)
+    return Ok()
+}
+
+void main() {
+    var listener = TcpListener.bind("127.0.0.1:0") ?? panic("no listener")
+    Port.store(listener.port())
+    var server = Task.run(serve, listener)
+    print(First)
+    _ = server.wait()
+}

@@ -1,0 +1,23 @@
+// Two tasks under a group read a static whose finding panics: the panic ends the program, as
+// one in a `lock` block does, since the tasks that wait for the value would wait for ever
+// (choice 2622). The interpreter ended the task alone before, the other task found the value
+// again and panicked too, and the program went on after the group.
+static int Value = find()
+
+int find() {
+    panic("no value")
+}
+
+async void reads() {
+    await Task.delay(1)
+    print(Value)
+}
+
+async void main() {
+    var group = TaskGroup()
+    for _ in 0..2 {
+        group.add(reads())
+    }
+    await group.whenAll()
+    print("after the group")
+}

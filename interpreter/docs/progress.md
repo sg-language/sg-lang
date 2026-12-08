@@ -1210,6 +1210,12 @@ locks, tasks and channels cannot deadlock one another (3159); a read whose other
 same static, waits for ever, as in C#, Go and Rust (3162). A test stopped while tasks waited for a lock no longer
 leaves them to be given the turn in the next test, where the interpreter waited for ever (3161).
 
+A task of the interpreter that comes to a static another task is finding sleeps until the value is found, as a
+thread of compiled code does (3162). It handed the turn back and forth before, about a quarter of a core while the
+finder waited for a read, and a delay that read waited for never ended, since the clock of the run moves only when
+every task waits. A panic while a static is found ends the program in the interpreter too, as in compiled code
+(2622, 3163): under a group it ended the task alone, and the next task that read the static found it again.
+
 Next come the heavy level of the stand and the whole table of the file server, run at night. XML is not in `std` (1551, in place of 1413)
 and is left to the community, not an official package (2427). After them come the reference of the language on the site
 (1394), the rest of the third stage of the generator of programs, which moves, and the preview (942) with

@@ -1,0 +1,54 @@
+// Tasks read a static while `main` finds it, two of them inside a `lock` block, and finding it
+// reads a connection that another task answers after a delay: each reader sleeps until the
+// value is found, the next waits for the lock meanwhile, and the delay ends as it would on
+// threads (choice 3162). The interpreter handed the turn back and forth instead, so the
+// clock of the run never moved and the delay never ended.
+static atomic int Port = atomic 0
+static string Greeting = ask()
+static locked nint Total = 0
+
+string ask() {
+    print("finding the greeting")
+    var conn = TcpStream.connect(read $"127.0.0.1:{Port.load()}".toString()) ?? panic("no connection")
+    _ = conn.writeBytes("hi".asBytes())
+    var answer = byte[2](0)
+    _ = conn.readBytes(ref answer)
+    return "hello"
+}
+
+Result<void, IoError> serve(TcpListener listener) {
+    var conn = try listener.accept()
+    var question = byte[2](0)
+    _ = try conn.readBytes(ref question)
+    Task.delay(50).wait()
+    try conn.writeBytes("ok".asBytes())
+    return Ok()
+}
+
+nint length(nint n) {
+    return Greeting.length() * n
+}
+
+void add(nint n) {
+    lock Total as total {
+        total += Greeting.length() * n
+    }
+}
+
+void main() {
+    var listener = TcpListener.bind("127.0.0.1:0") ?? panic("no listener")
+    Port.store(listener.port())
+    var server = Task.run(serve, listener)
+    var one = Task.run(length, 1)
+    var two = Task.run(length, 2)
+    var three = Task.run(add, 3)
+    var four = Task.run(add, 4)
+    print(Greeting)
+    print(one.wait() + two.wait())
+    three.wait()
+    four.wait()
+    lock Total as total {
+        print(total)
+    }
+    _ = server.wait()
+}
