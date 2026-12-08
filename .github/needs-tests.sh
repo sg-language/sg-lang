@@ -4,8 +4,9 @@
 # describes the language (the site, the design notes, the measurements, the brand) runs nothing: no
 # test reads it. What tests read stays in: `benchmarks/library.md`, and the pages of `website/words/`
 # and of the library, which `src/help/` must match (`tests/cli.rs`, `tests/members.rs`; the job `help`
-# of `linux.yml`, which holds the whole of `src/help/` to the build of the site, runs on every push,
-# whatever this prints, choice 3184). Neither does
+# of `linux.yml`, which holds the whole of `src/help/` to the build of the site, and the counts of
+# `design/rules/README.md` to its pages, runs on every push, whatever this prints, choices 3184 and
+# 3185). Neither does
 # a change of only the programs of Rust the trials are measured against (a folder `rust`, which every
 # test that walks the folders passes over, and the server of hyper of the conformance of HTTP) or of
 # the images of podman (`Containerfile`, which the

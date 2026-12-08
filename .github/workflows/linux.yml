@@ -5,8 +5,8 @@
 # a time, do not read, send what is not the protocol, and SIGTERM, against the servers built for
 # release and under the sanitizers; and, on a machine narrowed to 100 local ports, a client that
 # runs out of them. Beside them, the pages of `sg help` are held to the build of the site that writes
-# them (`help`, choice 3184). The only action is GitHub's own checkout, pinned to its
-# commit; the token only reads.
+# them, and the counts of rows of `design/rules/README.md` to the pages they count (`help`, choices
+# 3184 and 3185). The only action is GitHub's own checkout, pinned to its commit; the token only reads.
 name: linux
 
 on:
@@ -178,14 +178,9 @@ jobs:
         run: |
           sudo sysctl -w net.ipv4.ip_local_port_range="40000 40099"
           cargo test --release --test cli a_client_out_of_local_ports -- --nocapture
-  # The pages `sg help` prints (choice 3184): `interpreter/src/help/` holds what the build of the
-  # site writes from the pages of the words and of the library, and the tests of `sg` hold only the
-  # first line of each page and the rows of `members.tsv` to the Markdown. Here the site is built
-  # as Cloudflare builds it, with the Node of the machine and the one package of the lockfile, no
-  # script of it run, and the job fails when a file it wrote there is not the one the commit holds,
-  # changed, added or taken away, and shows the difference. On every push, whatever `changes` says:
-  # a change of only the build (`website/plain/build.mjs`) runs no test and can change every page.
-  # Five minutes, where all of it takes under one.
+  # The pages of `sg help` and the counts of rows of the rules, each held to what it is made from or
+  # counts (choices 3184 and 3185). On every push, whatever `changes` says: a change of only the
+  # build of the site or of `design/` runs no test. Five minutes, where all of it takes under one.
   help:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -193,6 +188,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The pages `sg help` prints (choice 3184): `interpreter/src/help/` holds what the build of the
+      # site writes from the pages of the words and of the library, and the tests of `sg` hold only
+      # the first line of each page and the rows of `members.tsv` to the Markdown. Here the site is
+      # built as Cloudflare builds it, with the Node of the machine and the one package of the
+      # lockfile, no script of it run, and the step fails when a file it wrote there is not the one
+      # the commit holds, changed, added or taken away, and shows the difference. A change of only
+      # the build (`website/plain/build.mjs`) can change every page.
       - name: The pages of sg help
         working-directory: website/plain
         run: |
@@ -208,3 +210,9 @@ jobs:
             exit 1
           fi
           echo "interpreter/src/help/ is what the build of the site writes"
+      # The column Rows of the table of `design/rules/README.md`, how many decisions each page of the
+      # rules holds (choice 3185), which nothing else reads. It runs when the step before it failed
+      # too, so that one failure does not hide the other.
+      - name: The rows of the rules
+        if: ${{ !cancelled() }}
+        run: .github/rule-rows.sh
