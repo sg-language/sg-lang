@@ -198,9 +198,9 @@ request's language comes from.
 - **`Message`** (choice 3107): a formatted text given to a parameter of this type keeps its template, a const, and
   its arguments apart, and the compiler lists every such text of a program (proposals 1 and 3). It is the first use
   of the template ([choice 3137](../../decisions/2026-12-08.md#a-template-one-feature-for-texts-kept-apart)), a
-  feature of the language with a page of its own, which [`SqlText`](sql.md#commands), `Url`, `LogText` and
-  `HtmlText` take too, and a program's own types after them. The template's hash is a const too, so a lookup hashes
-  nothing while the program runs.
+  feature of the language with [a page of its own](template.md), which [`SqlText`](sql.md#commands), `Url`,
+  `LogText` and `HtmlText` take too, and a program's own types after them. The template's hash is a const too, so a
+  lookup hashes nothing while the program runs.
 - Nothing else: catalogs and their reader of `.po`, plural rules, the choice of a language and the formats of
   numbers are code of `std`, the code of a language made from CLDR's data when `std` is built.
 

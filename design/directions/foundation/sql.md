@@ -315,9 +315,10 @@ as Dapper reads them; and a command that cannot be written with a value inside i
 
 - **`SqlText`** (choices 3110 and 3111) takes `$"..."` with its template and its values apart: the template of the
   language ([choice 3137](../../decisions/2026-12-08.md#a-template-one-feature-for-texts-kept-apart)), one feature
-  for [`Message`](localization.md#what-the-language-gains), `SqlText` and the others, with a page of its own. A text
-  made while the program runs reaches a command only through `SqlText.trusted`, and a `SqlText` written into
-  another's `$"..."` joins it with its values, as a value of a template's own type joins any template.
+  for [`Message`](localization.md#what-the-language-gains), `SqlText` and the others, with [a page of its
+  own](template.md). A text made while the program runs reaches a command only through `SqlText.trusted`, and a
+  `SqlText` written into another's `$"..."` joins it with its values, as a value of a template's own type joins any
+  template.
 - Nothing else: the contracts, the pool and the transactions are code of `std`; rows into structs are a format of
   `fields.md`; a transaction tried again takes a lent async function, which the language has.
 

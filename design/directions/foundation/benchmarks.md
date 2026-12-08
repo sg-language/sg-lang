@@ -56,8 +56,8 @@ program in each rival, so that what a user of SG gets is measured, and not a par
    updates, and fortunes (a page of HTML from rows, its text escaped). They are the cases every rival has tuned for,
    so a number of SG's means what theirs mean. *How fortunes escapes was decided before the part started ([choice
    3143](../../decisions/2026-12-08.md#the-last-measurement-and-html-from-a-template)):* SG's fortunes writes its
-   page with `HtmlText`, the template that escapes each value for its place in the page, as Go's `html/template`
-   does, with no engine of views.
+   page with [`HtmlText`](template.md#htmltext), the template that escapes each value for its place in the page, as
+   Go's `html/template` does, with no engine of views.
 
 3. **A shop:** the program of [part 6](http-framework.md#the-program) grown to what a service is: 50 routes,
    authentication by a cookie, authorization, a body of JSON read and checked, two queries and a transaction on
