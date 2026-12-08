@@ -1,0 +1,104 @@
+// What gives an item or `null` gives an item that can be `null` already as it is, and `null`
+// is then either (choice 3179): `get` of a `List<int?>` is a `read int?`, of a `List<raw int>`
+// a `raw int`, and `find`, `removeLast` and a map's `get` and `remove` alike; `contains` and
+// `length()` tell an item that is `null` from no item. `?.` and `?:` give a raw pointer as it
+// is too. Interpreted and compiled, a `null` that is there and one that is not read the same.
+struct Node {
+    int value
+    raw int spot
+}
+
+export int twice(int x) {
+    return x * 2
+}
+
+void pointers() {
+    raw int none = null
+    List<raw int> items = List<raw int> { none }
+    print($"list: {items.get(0) == null} {items.get(9) == null} {items.length()}")
+    var found = items.find(p => p == null)
+    print($"find: {found == null}")
+    var last = items.removeLast()
+    var after = items.removeLast()
+    print($"last: {last == null} {after == null} {items.length()}")
+    HashMap<string, raw int> table = HashMap<string, raw int> {}
+    table.add("a", none)
+    print($"map: {table.get("a") == null} {table.get("b") == null} {table.contains("a")} {table.contains("b")}")
+    var taken = table.remove("a")
+    var again = table.remove("a")
+    print($"removed: {taken == null} {again == null} {table.length()}")
+    (raw int)[3] spots = (raw int)[3](none)
+    print($"array: {spots.get(1) == null} {spots.get(5) == null}")
+    List<CFunc<int, int>> funcs = List<CFunc<int, int>> { twice }
+    print($"funcs: {funcs.get(0) == null} {funcs.get(3) == null}")
+}
+
+void optionals() {
+    List<int?> numbers = List<int?> { null, 4 }
+    var none = numbers.get(0)
+    var four = numbers.get(1)
+    var past = numbers.get(7)
+    print($"ints: {none is null} {four ?? 0} {past is null}")
+    var first = numbers.find(n => n is not null)
+    print($"found: {first ?? -1}")
+    var top = numbers.removeLast()
+    var bottom = numbers.removeLast()
+    var empty = numbers.removeLast()
+    print($"last: {top ?? -1} {bottom is null} {empty is null} {numbers.length()}")
+    HashMap<string, int?> counts = HashMap<string, int?> {}
+    counts.add("a", null)
+    counts.add("b", 3)
+    print($"int map: {counts.get("a") is null} {counts.get("b") ?? 0} {counts.get("c") is null} {counts.contains("a")}")
+    var gone = counts.remove("b")
+    var nothing = counts.remove("a")
+    print($"int removed: {gone ?? 0} {nothing is null} {counts.length()}")
+    int?[3] three = int?[3] { 1, null, 3 }
+    var two = three.get(1)
+    var missing = three.find(m => m is null)
+    print($"array: {two is null} {three.get(2) ?? 0} {missing is null}")
+    List<string?> words = List<string?> { "one", null }
+    print($"words: {words.get(0) ?? "-"} {words.get(1) is null} {words.get(2) is null}")
+    var said = words.find(w => w is not null)
+    var unsaid = words.find(u => u is null)
+    print($"find words: {said ?? "-"} {unsaid is null}")
+    var word = words.removeLast()
+    print($"last word: {word is null} {words.length()}")
+    HashMap<string, string?> texts = HashMap<string, string?> {}
+    texts.add("a", null)
+    texts.add("b", "bee")
+    print($"texts: {texts.get("a") is null} {texts.get("b") ?? "-"} {texts.get("c") is null}")
+    var bee = texts.remove("b")
+    var blank = texts.remove("a")
+    print($"text removed: {bee ?? "-"} {blank is null} {texts.length()}")
+}
+
+void boxes() {
+    raw int none = null
+    List<Node*?> boxes = List<Node*?> { null, new Node { value = 7, spot = none } }
+    print($"boxes: {boxes.get(0) is null} {boxes.get(1)?.value ?? 0} {boxes.get(2) is null}")
+    var full = boxes.find(b => b is not null)
+    print($"box found: {full?.value ?? 0}")
+    var last = boxes.removeLast()
+    print($"box last: {last?.value ?? 0} {boxes.length()}")
+}
+
+void chains() {
+    raw int none = null
+    Node? here = Node { value = 1, spot = none }
+    Node? gone = null
+    var a = here?.spot
+    var b = gone?.spot
+    print($"chain: {a == null} {b == null}")
+    bool yes = true
+    var c = yes ? none : null
+    var d = yes ? null : none
+    raw int e = c
+    print($"cond: {e == null} {d == null}")
+}
+
+void main() {
+    pointers()
+    optionals()
+    boxes()
+    chains()
+}

@@ -1,0 +1,53 @@
+error: `Held` is `shared Node`, which is not put in a box with `*`: a `shared` value is on the heap already
+  --> error_boxed_owner.sg:17:5
+ 17 |     Held* box = null
+    |     ^^^^^
+  hint: `Held`
+
+error: `Look` is `weak Node`, which is not put in a box with `*`: a `weak` value is on the heap already
+  --> error_boxed_owner.sg:22:5
+ 22 |     Look* box = null
+    |     ^^^^^
+  hint: `Look`
+
+error: `Ptr` is `raw int`, which is not put in a box with `*`: a raw pointer is plain data, copied as it is
+  --> error_boxed_owner.sg:27:5
+ 27 |     Ptr* box = null
+    |     ^^^^
+  hint: `Ptr`
+
+error: `Wrap` cannot be written with `T` as `shared Node`: a `shared Node` is not put in a box with `*`: a `shared` value is on the heap already
+  --> error_boxed_owner.sg:32:5
+ 32 |     Wrap<shared Node>? w = null
+    |     ^^^^^^^^^^^^^^^^^^
+  in `Wrap`, here:
+  --> error_boxed_owner.sg:9:5
+ 9 |     T* item
+   |     ^^
+
+error: a `shared Node` is not put in a box with `new`: a `shared` value is on the heap already
+  --> error_boxed_owner.sg:42:19
+ 42 |     var box = new (share a)
+    |                   ^^^^^^^^^
+  hint: the value as it is: `(share a)`
+
+error: a `weak Node` is not put in a box with `new`: a `weak` value is on the heap already
+  --> error_boxed_owner.sg:48:19
+ 48 |     var box = new seen
+    |                   ^^^^
+  hint: the value as it is: `seen`
+
+error: a `raw int` is not put in a box with `new`: a raw pointer is plain data, copied as it is
+  --> error_boxed_owner.sg:54:19
+ 54 |     var box = new none
+    |                   ^^^^
+  hint: the value as it is: `none`
+
+error: `keep` cannot be called with `T` as `shared Node`: a `shared Node` is not put in a box with `new`: a `shared` value is on the heap already
+  --> error_boxed_owner.sg:60:5
+ 60 |     keep(share a)
+    |     ^^^^^^^^^^^^^
+  in `keep`, here:
+  --> error_boxed_owner.sg:37:19
+ 37 |     var box = new value
+    |                   ^^^^^

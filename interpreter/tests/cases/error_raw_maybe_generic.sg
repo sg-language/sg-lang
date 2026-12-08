@@ -1,0 +1,24 @@
+// A type parameter given as a raw pointer is not written with `?` either (choice 3175): the
+// copy of `Holder` and the one of `pick` would hold a `raw int?`.
+struct Holder<T> {
+    T? item
+}
+
+T? pick<T>(T value, bool keep) {
+    if keep {
+        return value
+    }
+    return null
+}
+
+void held() {
+    Holder<raw int> h = Holder<raw int> { item = null }
+    _ = h
+}
+
+void main() {
+    raw int none = null
+    var p = pick(none, true)
+    _ = p
+    held()
+}

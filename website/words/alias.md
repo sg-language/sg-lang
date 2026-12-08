@@ -40,7 +40,8 @@ show a type that is not `public`.
 
 An alias cannot be a borrow (`read Text` is written where the borrow is), cannot take type parameters, cannot
 take the name of another type, and cannot come back to itself, directly or through other aliases. `shared`
-cannot be put around an alias that is `shared` already.
+cannot be put around an alias that is `shared` already, a `?` after an alias of a raw pointer, which can be
+`null` already, or a `*` after an alias of a `shared` or `weak` value or of a raw pointer, which no box holds.
 
 `alias` is a word only at the top of a file, in front of a name and `=`. Elsewhere it is a name: a variable, a
 field or a function can be called `alias`.

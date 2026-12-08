@@ -1,0 +1,29 @@
+// A `CFunc` can be `null`, and `receive` gives `null` once the channel has ended, so a channel
+// holds none: written out, through a type parameter, or as the type of a sender (choice 3180).
+export int twice(int x) {
+    return x * 2
+}
+
+bool sent<T>(T first) where T : ISendable {
+    var items = Channel<T>(2)
+    var tx = items.sender()
+    return tx.send(first)
+}
+
+void throughParameter() {
+    CFunc<int, int> f = twice
+    print(sent(f))
+}
+
+void asSender() {
+    var numbers = Channel<int>(2)
+    Sender<CFunc<int, int>> tx = numbers.sender()
+    _ = tx
+}
+
+void main() {
+    var jobs = Channel<CFunc<int, int>>(4)
+    _ = jobs
+    throughParameter()
+    asSender()
+}

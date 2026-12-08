@@ -45,7 +45,10 @@ A look keeps the same word as the owner: `weak checked T` looks at a `shared che
 there is one.
 
 An array of looks has their type in parentheses, `(weak Node)[2] { weak a, weak b }`: without them `weak` would
-hold the count too, as `shared Node[2]` is one owner of two nodes.
+hold the count too, as `shared Node[2]` is one owner of two nodes. Where an array is built, `weak` in front of it
+makes a look at the array, so `weak Node?[2] { weak a, null }` is an error whose hint is
+`(weak Node)?[2] { weak a, null }`. A look, as an owner, is on the heap already, and is never put in a box with
+`new` or `*`.
 
 ## Examples
 
@@ -453,3 +456,28 @@ error: `peek` takes a `weak checked Counter` here, which cannot go to another ta
 
 `share` in the task would give a `shared checked` owner there, whose checks belong to one task. A value that
 tasks change is `shared locked`, and a task looks at it with `weak locked`.
+
+### A look at an array, where looks were meant
+
+```sg error
+struct Node {
+    int value
+}
+
+void main() {
+    var a = new shared Node { value = 1 }
+    var looks = weak Node?[2] { weak a, null }
+    print(share looks[0] is not null)
+}
+```
+
+```text
+error: `weak` here makes a look at the array after it, and a `Node?[2]` is not `shared`
+  --> example.sg:7:22
+ 7 |     var looks = weak Node?[2] { weak a, null }
+   |                      ^^^^^^^^^^^^^^^^^^^^^^^^^
+  hint: an array of looks has the look in parentheses: `(weak Node)?[2] { weak a, null }`
+```
+
+In front of a value, `weak` makes a look at it. The parentheses say that the array holds looks, each of which may
+be missing.

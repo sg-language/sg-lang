@@ -342,7 +342,7 @@ void main() {
 
 var tx = jobs.sender()
 for job in jobs { }                              // error: `tx` lives on in this function, so the loop would never end
-int? next = jobs.receive()                       // `null` at the end; `Channel<int?>` is an error
+int? next = jobs.receive()                       // `null` at the end, so no `int?` or `CFunc` items
 var got = jobs.receive(read token)               // Result<int?, Cancelled>
 var item = await jobs.receiveAsync()             // in an async function; `await tx.sendAsync(x)` sends
 ```

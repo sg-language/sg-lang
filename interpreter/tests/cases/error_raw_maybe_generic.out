@@ -1,0 +1,17 @@
+error: `Holder` cannot be written with `T` as `raw int`: a raw pointer can be `null` already, so it is not written with `?`
+  --> error_raw_maybe_generic.sg:15:5
+ 15 |     Holder<raw int> h = Holder<raw int> { item = null }
+    |     ^^^^^^^^^^^^^^^
+  in `Holder`, here:
+  --> error_raw_maybe_generic.sg:4:5
+ 4 |     T? item
+   |     ^^
+
+error: `pick` cannot be called with `T` as `raw int`: a raw pointer can be `null` already, so it is not written with `?`
+  --> error_raw_maybe_generic.sg:21:13
+ 21 |     var p = pick(none, true)
+    |             ^^^^^^^^^^^^^^^^
+  in `pick`, here:
+  --> error_raw_maybe_generic.sg:7:1
+ 7 | T? pick<T>(T value, bool keep) {
+   | ^^

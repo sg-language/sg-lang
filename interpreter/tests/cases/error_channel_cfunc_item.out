@@ -1,0 +1,20 @@
+error: `sent` cannot be called with `T` as `CFunc<int, int>`: the items of a channel are not `CFunc<int, int>`, which can be `null`: `receive` gives `null` when the channel has ended, and a `null` item would read the same
+  --> error_channel_cfunc_item.sg:15:11
+ 15 |     print(sent(f))
+    |           ^^^^^^^
+  in `sent`, here:
+  --> error_channel_cfunc_item.sg:8:25
+ 8 |     var items = Channel<T>(2)
+   |                         ^
+
+error: the items of a channel are not `CFunc<int, int>`, which can be `null`: `receive` gives `null` when the channel has ended, and a `null` item would read the same
+  --> error_channel_cfunc_item.sg:20:12
+ 20 |     Sender<CFunc<int, int>> tx = numbers.sender()
+    |            ^^^^^^^^^^^^^^^
+  hint: a struct with it in a field, where it may be `null`: `struct Job { CFunc<int, int> run }`
+
+error: the items of a channel are not `CFunc<int, int>`, which can be `null`: `receive` gives `null` when the channel has ended, and a `null` item would read the same
+  --> error_channel_cfunc_item.sg:25:24
+ 25 |     var jobs = Channel<CFunc<int, int>>(4)
+    |                        ^^^^^^^^^^^^^^^
+  hint: a struct with it in a field, where it may be `null`: `struct Job { CFunc<int, int> run }`

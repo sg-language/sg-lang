@@ -2711,6 +2711,19 @@ fn is_option(ty: &Ty) -> bool {
     }
 }
 
+/// What `get` gives a look at, and `removeLast` and `remove` give: a `T?` of the item, or the
+/// item itself when it can be `null` already (choice 3179).
+fn or_null(item: &Ty) -> Ty {
+    if item.is_null_already() { item.clone() } else { Ty::Nullable(Box::new(item.clone())) }
+}
+
+/// Whether what `get` gives is the helper's value as it is: a look made in the helper, or an
+/// item given as it is, a raw pointer or a `CFunc`; a `T*?`, a `shared T?` or a `weak T?` is
+/// kept beside the statement and pointed at instead.
+fn got_as_it_is(option: &Ty) -> bool {
+    !matches!(option, Ty::Nullable(_)) || is_option(option)
+}
+
 /// A `T*?`, a `shared T?` or a `weak T?` is the pointer, null for nothing: the type it is.
 fn unpointed(ty: &Ty) -> &Ty {
     match ty {
@@ -6166,6 +6179,16 @@ impl<'a> Emitter<'a> {
             return Ok(helper);
         }
         match what {
+            // An item that can be `null` already is given as it is (choice 3179), as a list
+            // gives it.
+            "get" if item.is_null_already() => {
+                let lent = is_option(item);
+                let gives = if lent { self.ctype(&Ty::Read(item.clone()), span)? } else { held.clone() };
+                let none = if lent { self.lent_none(item) } else { "NULL".to_string() };
+                let at = if lent { self.lend("&v.ptr[at]", item, span)? } else { "v.ptr[at]".to_string() };
+                let _ = writeln!(self.glue, "static inline {gives} {helper}({window} v, int64_t at) {{ if ((uint64_t)at >= (uint64_t)v.len) return {none}; return {at}; }}");
+                self.sigs.insert(helper.clone(), vec![Ty::Int(IntTy::Nint)]);
+            }
             "get" => {
                 let option = Ty::Nullable(item.clone());
                 if mangle(&option).is_none() {
@@ -6469,6 +6492,34 @@ impl<'a> Emitter<'a> {
             );
             return Ok(helper);
         }
+        // A value that can be `null` already is given as it is (choice 3179): a raw pointer or
+        // a `CFunc` itself, and of a `T?` a look at the value in it from `get` and the value
+        // itself from `remove`; `null` when the key is not there.
+        if value.is_null_already() {
+            let lent = what == "get" && is_option(value);
+            let gives = if lent { self.ctype(&Ty::Read(value.clone()), span)? } else { value_c.clone() };
+            let none = match (lent, is_option(value)) {
+                (true, _) => self.lent_none(value),
+                (false, true) => format!("({value_c}){{ false }}"),
+                (false, false) => "NULL".to_string(),
+            };
+            let drop_key = if self.droppable(key) { self.drop_of(key, "gone") } else { String::new() };
+            let _ = match what {
+                "get" => {
+                    let at = if lent { self.lend("&m->entries[entry].m_value", value, span)? } else { "m->entries[entry].m_value".to_string() };
+                    writeln!(
+                        self.glue,
+                        "static inline {gives} {helper}(const sg_{name}* m, {given} key) {{ int64_t entry = sg_find_{name}(m, key); if (entry < 0) return {none}; return {at}; }}"
+                    )
+                }
+                _ => writeln!(
+                    self.glue,
+                    "static inline {gives} {helper}(sg_{name}* m, {given} key) {{ int64_t entry = sg_find_{name}(m, key); if (entry < 0) return {none}; \
+                     {gives} out = m->entries[entry].m_value; {key_c} gone = m->entries[entry].m_key; sg_take_{name}(m, entry); {drop_key} (void)gone; return out; }}"
+                ),
+            };
+            return Ok(helper);
+        }
         let option = Ty::Nullable(value.clone());
         if mangle(&option).is_none() {
             return Err(not_yet(span, &format!("`{what}` on a `{table}`")));
@@ -6527,6 +6578,26 @@ impl<'a> Emitter<'a> {
                 let _ = match what {
                     "get" => writeln!(self.glue, "static inline {lent_c} {helper}(const {list_c}* v, int64_t at) {{ if ((uint64_t)at >= (uint64_t)v->len) return {none}; return v->ptr[at]; }}"),
                     _ => writeln!(self.glue, "static inline {lent_c} {helper}({list_c}* v) {{ if (v->len == 0) return {none}; v->len--; return v->ptr[v->len]; }}"),
+                };
+                self.sigs.insert(helper.clone(), if what == "get" { vec![nint] } else { Vec::new() });
+            }
+            // An item that can be `null` already is given as it is (choice 3179): a raw pointer
+            // or a `CFunc` itself, and of a `T?` a look at the value in it from `get` and the
+            // item itself from `pop`; `null` when there is none.
+            "get" | "pop" if item.is_null_already() => {
+                let lent = what == "get" && is_option(item);
+                let gives = if lent { self.ctype(&Ty::Read(item.clone()), span)? } else { held.clone() };
+                let none = match (lent, is_option(item)) {
+                    (true, _) => self.lent_none(item),
+                    (false, true) => format!("({held}){{ false }}"),
+                    (false, false) => "NULL".to_string(),
+                };
+                let _ = match what {
+                    "get" => {
+                        let at = if lent { self.lend("&v->ptr[at]", item, span)? } else { "v->ptr[at]".to_string() };
+                        writeln!(self.glue, "static inline {gives} {helper}(const {list_c}* v, int64_t at) {{ if ((uint64_t)at >= (uint64_t)v->len) return {none}; return {at}; }}")
+                    }
+                    _ => writeln!(self.glue, "static inline {gives} {helper}({list_c}* v) {{ if (v->len == 0) return {none}; v->len--; return v->ptr[v->len]; }}"),
                 };
                 self.sigs.insert(helper.clone(), if what == "get" { vec![nint] } else { Vec::new() });
             }
@@ -6643,8 +6714,10 @@ impl<'a> Emitter<'a> {
     /// or of a search by a function takes it (`param`): copied when it can be, lent otherwise.
     fn item_given(&mut self, item: &Ty, param: &Ty, at: &str, span: Span) -> Res<String> {
         let held = self.ctype(item, span)?;
+        // `const` after the type, so that of a raw pointer it is the pointer that is not
+        // written to, not what it points at.
         if param == item {
-            return Ok(format!("(*(const {held}*)({at}))"));
+            return Ok(format!("(*({held} const*)({at}))"));
         }
         if *item == Ty::Str {
             return Ok(format!("sg_view((const sg_string*)({at}))"));
@@ -6850,6 +6923,10 @@ impl<'a> Emitter<'a> {
                 let (some, none) = match (&returned, item) {
                     // A list of borrows (1732) gives the borrow it holds.
                     (_, Ty::Read(inner)) => ("v.ptr[i]".to_string(), self.lent_none(&Ty::Nullable(inner.clone()))),
+                    // An item that is a `T?` already is given as it is (choice 3179): a look at
+                    // the value in it, or the item itself when it is copied.
+                    (Ty::Read(option), _) if is_option(item) => (self.lend("&v.ptr[i]", item, span)?, self.lent_none(option)),
+                    (option, _) if option == item && is_option(item) => ("v.ptr[i]".to_string(), format!("({ret_c}){{ false }}")),
                     // A look at the item where it is.
                     (Ty::Read(option), _) => {
                         let at = if *item == Ty::Str { "sg_view(&v.ptr[i])" } else { "&v.ptr[i]" };
@@ -16265,10 +16342,11 @@ impl<'a> Emitter<'a> {
                             let Ty::Map(_, value) = &table else { unreachable!("it is a map") };
                             let helper = self.table_helper(table, "get", expr.span)?;
                             let called = sequence(&names, format!("{helper}({address}, {})", values[0]));
-                            if is_option(&Ty::Nullable(value.clone())) {
+                            let option = or_null(value);
+                            if got_as_it_is(&option) {
                                 return Ok(called);
                             }
-                            let (ctype, temp) = (self.ctype(&Ty::Nullable(value.clone()), expr.span)?, self.temp());
+                            let (ctype, temp) = (self.ctype(&option, expr.span)?, self.temp());
                             self.pre.push(format!("{ctype} {temp} = {called};"));
                             return Ok(format!("(&{temp})"));
                         }
@@ -16407,10 +16485,11 @@ impl<'a> Emitter<'a> {
                         // owns the item, so this copy of it is never dropped.
                         "get" => {
                             let Ty::List(item) = &list else { unreachable!("it is a list") };
-                            if is_option(&Ty::Nullable(item.clone())) {
+                            let option = or_null(item);
+                            if got_as_it_is(&option) {
                                 return Ok(called);
                             }
-                            let (ctype, temp) = (self.ctype(&Ty::Nullable(item.clone()), expr.span)?, self.temp());
+                            let (ctype, temp) = (self.ctype(&option, expr.span)?, self.temp());
                             self.pre.push(format!("{ctype} {temp} = {called};"));
                             Ok(format!("(&{temp})"))
                         }
@@ -16453,9 +16532,9 @@ impl<'a> Emitter<'a> {
                     };
                     match name.as_str() {
                         // See `get` of a list.
-                        "get" if is_option(&Ty::Nullable(item.clone())) => Ok(called),
+                        "get" if got_as_it_is(&or_null(item)) => Ok(called),
                         "get" => {
-                            let (ctype, temp) = (self.ctype(&Ty::Nullable(item.clone()), expr.span)?, self.temp());
+                            let (ctype, temp) = (self.ctype(&or_null(item), expr.span)?, self.temp());
                             self.pre.push(format!("{ctype} {temp} = {called};"));
                             Ok(format!("(&{temp})"))
                         }

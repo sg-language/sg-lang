@@ -1,0 +1,16 @@
+// `weak` in front of a value makes a look at it, so an array of looks built with its items
+// has the look in parentheses (choice 3178): `(weak Node)?[2] { weak a, null }`.
+struct Node {
+    int value
+}
+
+void two(shared Node a) {
+    var looks = weak Node[2] { weak a, weak a }
+    _ = looks
+}
+
+void main() {
+    var a = new shared Node { value = 1 }
+    var looks = weak Node?[2] { weak a, null }
+    _ = looks
+}

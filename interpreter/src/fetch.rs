@@ -378,9 +378,10 @@ impl Scratch {
 
 impl Drop for Scratch {
     /// A git stopped on Unix ends alone, and what it started (`index-pack`, `upload-pack`) may
-    /// write in the folder a moment more, until it finds its pipes closed; a folder that could not
-    /// be taken away is tried again, a twentieth of a second apart, for up to two seconds (choice
-    /// 2685). One left still is taken away by `sweep` once it is old.
+    /// write in the folder a moment more, until it finds its pipes closed: `git::bounded` waits
+    /// until they have let go of the errors of git, for up to two seconds, and a folder that could
+    /// not be taken away is tried again, a twentieth of a second apart, for up to two seconds
+    /// (choice 2685). One left still is taken away by `sweep` once it is old.
     fn drop(&mut self) {
         for _ in 0..SCRATCH_TRIES {
             if std::fs::remove_dir_all(&self.0).is_ok() || !self.0.exists() {

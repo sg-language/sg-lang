@@ -240,14 +240,15 @@ ada, edsger, grace
 
 A list is built empty, `List<int>()`, or with its items, `List<int> { 1, 2 }`. `add` puts an item at the end and
 `length()` counts them. `xs[i]` reads and writes an item and panics outside the list; `get(i)` gives `null`
-there. `removeLast()` takes the last item out and gives a `T?`, `null` for an empty list. `sort()` needs items
-that are `IComparable` (numbers and texts are), and `indexOf` and `contains` items that are `IEquatable`.
-`binarySearch(v)` looks for a value in a sorted list by halving it, and gives its place or `null`. There are
-also `reverse()`, `clear()`, `addAll(...)`, and `lowerBound` and `upperBound` for ranges of sorted values.
-`sortBy` puts the items in the order of a function, which gives below zero when `a` comes first: a lambda,
+there. `removeLast()` takes the last item out and gives a `T?`, `null` for an empty list. An item that can be
+`null` already, an `int?` or a raw pointer, is given as it is, so `null` is then either, and `length()` tells
+them apart. `sort()` needs items that are `IComparable` (numbers and texts are), and `indexOf` and `contains` items
+that are `IEquatable`. `binarySearch(v)` looks for a value in a sorted list by halving it, and gives its place or
+`null`. There are also `reverse()`, `clear()`, `addAll(...)`, and `lowerBound` and `upperBound` for ranges of sorted
+values. `sortBy` puts the items in the order of a function, which gives below zero when `a` comes first: a lambda,
 `words.sortBy((a, b) => a.length().compare(b.length()))` sorts texts by their length, or a function you name,
-`int byLength(read string a, read string b)`. `binarySearchBy(key, f)`, `lowerBoundBy` and `upperBoundBy` search
-in such an order.
+`int byLength(read string a, read string b)`. `binarySearchBy(key, f)`, `lowerBoundBy` and `upperBoundBy` search in
+such an order.
 
 A [lambda](04-functions.md#lambdas) asks the items too. `xs.any(x => x > limit)` says whether one says yes,
 `all` whether every one does, `count` how many, `find` gives the first (or `null`) and `findIndex` its place;

@@ -41,7 +41,8 @@ a type would have no size; it also keeps a large value from being copied byte by
 
 Since each value has one owner, owning pointers make chains and trees, never circles. A value reached from
 several places, or one that looks back at what holds it, has several owners: `shared T`, with a `weak T` for the
-link back.
+link back. Such a value is on the heap already, and a raw pointer is plain data, so a `T*` holds none of them, also
+through an alias or a type parameter, and `new` takes none.
 
 ## Examples
 
