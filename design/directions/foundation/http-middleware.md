@@ -3,8 +3,11 @@
 *Part 8 of [the foundation](README.md). Written on 8 December 2026, before any of it is built. Nothing here is
 decided until the part starts and this page is gone over together (choice
 [3069](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)); the proposals are numbered on this page,
-and get the numbers of choices then. It sets out the links of the pipeline that `std` gives, written on the
-contracts of [the framework](http-framework.md) (part 6) and of [routing](http-routing.md) (part 7). The answers
+and get the numbers of choices then. Some were decided before, on 8 December 2026, each marked where it stands:
+the order checked at the start (proposal 1, choice 3106), authorization open until a fallback closes it (proposal
+12, choice 3104), and compression over HTTPS asked for by a route (proposal 18, choice 3105). It sets out the links
+of the pipeline that `std` gives, written on the contracts of [the framework](http-framework.md) (part 6) and of
+[routing](http-routing.md) (part 7). The answers
 of errors are part 6's own; TLS is part 12, compression beyond gzip and deflate part 16, the log's format part 17.*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
@@ -55,13 +58,17 @@ which needs no token.
 
 ## The order
 
-1. **Each link of `std` has its place, and a program that adds one out of it is told at the start.** The places,
+1. **Each link of `std` has its place, and a program that adds one out of it is told at the start.** *Decided
+   before the part started ([choice
+   3106](../../decisions/2026-12-08.md#authorization-compression-and-the-order-of-the-links)).* The places,
    in order: in front (forwarded headers, the host, HTTPS), the log of requests, files, cross-origin rules,
    authentication, the language of the request ([`localization.md`](localization.md#the-language-of-a-request)),
    protection against other sites, authorization, limits on rate, timeouts, caching, compression,
    the endpoint. `app.use(Authorization {})` before `app.use(Authentication {...})` is an error when the program
-   starts, naming both and the order; ASP.NET Core gives an order in its documentation and finds a wrong one at a
-   request, or never. A link of the program's own runs where it is written.
+   starts, which names the two links and writes the whole order of the links of `std`, so that the program is
+   mended at once; the links are never put in order quietly, since a program then runs in an order it does not
+   say. ASP.NET Core gives an order in its documentation and finds a wrong one at a request, or never. A link of
+   the program's own runs where it is written.
 
 2. **`app.useDefaults()` adds the links a server on the internet should have, in their places:** forwarded headers
    when the settings name proxies, the host when they name hosts, the headers of security, the log of requests.
@@ -153,12 +160,22 @@ which needs no token.
       email only with the provider's word that it is verified (`email_verified`), and a program that links such a
       login to an account of its own links only on that. After [part 14](http-client.md).
 
-12. **Authorization by policies, read from the endpoint.** A policy is a list of requirements: a user, roles,
-    claims, or a requirement of the program's own, an async check given the user and the endpoint; a route names
-    its policy (`Route { policy = "staff" }`). Without a user the scheme asks for credentials (401), with one that
-    does not meet it the answer is 403. Once a program authorizes, **a route with no policy needs a user**, unless
-    it says `Route { anonymous = true }`: deny by default, so that an endpoint added without a thought is closed,
-    where ASP.NET Core leaves it open unless a fallback policy is set.
+12. **Authorization by policies, read from the endpoint.** *Decided before the part started ([choice
+    3104](../../decisions/2026-12-08.md#authorization-compression-and-the-order-of-the-links)).* A policy is a
+    list of requirements: a user, roles, claims, or a requirement of the program's own, an async check given the
+    user and the endpoint; a route or a group names its policy (`Route { policy = "staff" }`). Without a user the
+    scheme asks for credentials (401), with one that does not meet it the answer is 403. A route with no policy
+    is open, as in ASP.NET Core, until the program sets a fallback:
+
+    ```sg
+    app.use(Authorization { fallback = Policy.user() })
+    app.routes.post("/login", logIn, Route { anonymous = true })
+    ```
+
+    With a fallback, every route that names no policy takes it, ASP.NET Core's `FallbackPolicy`, so that an
+    endpoint added without a thought is closed; `Route { anonymous = true }` opens a route or a group under it,
+    ASP.NET Core's `[AllowAnonymous]`. One `Route` that names a policy and `anonymous` both is an error at the
+    start, since one of the two would be passed over.
 
 ## Limits
 
@@ -196,9 +213,12 @@ which needs no token.
 18. **Answers compressed,** gzip and deflate here, brotli and zstd with [part 16](compression.md), by the filter of
     an answer ([part 6, proposal 18](http-framework.md#the-pipeline)), as it is written, never gathered whole: for
     types of text (HTML, CSS, JavaScript, JSON, XML, SVG, plain text), from 1 KB, at a level that costs little,
-    with `vary: accept-encoding`. Over HTTPS only for the routes that say so: an answer that holds a secret beside
-    text a client sent lets an attacker who sends text read the secret from the sizes (BREACH), so ASP.NET Core
-    leaves it off for HTTPS by default too; files compressed beforehand (proposal 8) are always sent.
+    with `vary: accept-encoding`. *Decided before the part started ([choice
+    3105](../../decisions/2026-12-08.md#authorization-compression-and-the-order-of-the-links)).* Over HTTPS
+    it is off, and on only for the routes and groups that say `Route { compress = true }`: an answer that holds a
+    secret beside text a client sent lets an attacker who sends text read the secret from the sizes (BREACH), so
+    ASP.NET Core leaves it off for HTTPS by default too; files compressed beforehand (proposal 8) are always
+    sent.
 
 ## Health
 

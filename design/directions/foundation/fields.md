@@ -6,12 +6,15 @@ decided until the part starts and this page is gone over together (choice
 and get the numbers of choices then. The options of a field were decided before the part started: two words,
 `as "name"` and `skip`, for every format ([proposals 9 and 10](#words-on-a-field), choices
 [3083 and 3084](../../decisions/2026-12-07.md#two-words-on-a-field-again)), which took the place of the
-attributes decided before them the same day.*
+attributes decided before them the same day. A third member beside the two, which describes a type without a
+value, was decided on 8 December 2026 ([proposal 14](#a-description-of-a-type), choices
+[3102 and 3103](../../decisions/2026-12-08.md#a-description-of-a-type-for-openapi)).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The two interfaces](#the-two-interfaces) · [The model](#the-model) ·
 [Writing](#writing) · [Reading](#reading) · [Words on a field](#words-on-a-field) · [Limits](#limits) ·
-[Reading without a copy](#reading-without-a-copy) · [Formats](#formats) · [What uses it](#what-uses-it) ·
+[Reading without a copy](#reading-without-a-copy) · [Formats](#formats) ·
+[A description of a type](#a-description-of-a-type) · [What uses it](#what-uses-it) ·
 [What the language gains](#what-the-language-gains) · [What it costs](#what-it-costs-and-how-it-is-measured) ·
 [The slices](#the-slices)
 
@@ -294,6 +297,41 @@ Not taken, each with its reason:
     variant; the decoder gives the same back, the next field, item or key, and passes over a value. The exact
     list is set by the first slice, with the writer and the reader of JSON written against it.
 
+## A description of a type
+
+*Decided on 8 December 2026, before the part started (choices
+[3102 and 3103](../../decisions/2026-12-08.md#a-description-of-a-type-for-openapi)), for the description of an
+API that [routing](http-routing.md#a-description-of-the-api) makes.*
+
+14. **`describe` says what a type holds, without a value:**
+
+    ```sg
+    void describe<S>(ref S to) where S : IDescriber
+    ```
+
+    It is a function of the type, as `decode` is, since it describes the type and there is no value to give it;
+    it has a type parameter, as `encode` has, so a format of schemas (OpenAPI, JSON Schema) gets a copy of its own
+    and calls it straight. The compiler writes it from the fields, over the same model (proposal 3) and the same
+    table of names (proposal 7): a struct's fields, each with its name outside, its type described by that type's
+    own `describe`, and whether it has a default; an enum's variants; a union's variants, with what each carries.
+    `as "name"` and `skip` hold for it as they hold for the other two: `encode`, `decode` and `describe` are one
+    design, three walks of the same fields. The describer is given the name of each type, so that a format writes
+    a type once and points to it after, as OpenAPI's components do, and a type that holds itself through a `T*`
+    is not described for ever.
+
+    No interface names it, and there is no `IDescribable`: every type that names `IEncodable` or `IDecodable` has
+    it, since what is read or written is what a schema describes. A program that never asks for a description
+    pays nothing for it: what nothing calls is left out of the C ([slice
+    204](../../decisions/2026-11-29.md#slice-204), choice 2300), so the member is written only into a program
+    that makes a schema. A type that writes its `encode` or `decode` by hand writes its `describe` too, since only
+    it knows what its text is: the types of `std` with a text of their own (proposal 4) write theirs, a
+    `DateTime` a text in the format `date-time`. A description asked of a type that has none is an error of the
+    compiler that names the type.
+
+    What `validate` checks ([`IValidatable`](http-framework.md#errors)) is code, so a schema does not hold it; a
+    check written as a word on a field ([deferred by choice
+    3084](../../decisions/2026-12-07.md#two-words-on-a-field-again)) would be written into it.
+
 ## What uses it
 
 - **JSON** ([`json.md`](json.md)): a struct read from a text or a stream and written into
@@ -309,6 +347,8 @@ Not taken, each with its reason:
   read into a number on the way.
 - **The log** ([`observability.md`](observability.md)): the fields of a struct written as the fields
   of a line; a field with `skip` is not written there either (proposal 10).
+- **A description of an API** ([`http-routing.md`](http-routing.md#a-description-of-the-api)): the types an
+  endpoint reads and gives, written into the schemas of an OpenAPI document by `describe` (proposal 14).
 - **Messages in the language of the reader** ([`localization.md`](localization.md)): the standard
   messages of reading, translated from a catalog.
 - **The command line** could read into a struct too, as clap's derive does; it is not in the order of parts,
@@ -327,6 +367,8 @@ Not taken, each with its reason:
 - Two words on a field, `as "name"` and `skip` (proposals 9, 10), and the errors of reading as values.
 - A table of names for each type that names one of the two interfaces, and its lookup (proposal 7).
 - Reading into a type that carries a borrow (proposal 12).
+- `describe`, a third member made from the fields for every type that names one of the two interfaces, which
+  describes the type without a value (proposal 14, choices 3102 and 3103).
 
 ## What it costs, and how it is measured
 
@@ -352,6 +394,8 @@ Not taken, each with its reason:
    and the errors; `IDecodable` on the site.
 3. **The words on a field**, `as` and `skip`, and the rule of `create`.
 4. **Reading without a copy,** with the reader of JSON, when [`json.md`](json.md) is built.
+5. **A description of a type,** `describe` and `IDescriber`, with the last slice of
+   [routing](http-routing.md#the-slices), which writes it into OpenAPI.
 
 Each slice is tested interpreted and compiled, under the sanitizers, with the cases a hostile input makes
 (proposal 11); then JSON is built on it, the fourth part.

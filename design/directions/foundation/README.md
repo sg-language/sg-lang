@@ -68,7 +68,8 @@ latency, and low use of memory and of the processor.
 ## The parts, in order
 
 The order follows what each part needs (3070; the translation of messages added, 3081). Every part has its page
-since 8 December 2026; none of them is decided yet.
+since 8 December 2026. No part is decided yet; some of their proposals were decided before their parts start, on 8
+December 2026 (choices [3092 to 3114](../../decisions/2026-12-08.md)), each marked where it stands on its page.
 
 | | Page | What it sets out |
 |---|---|---|
@@ -80,7 +81,7 @@ since 8 December 2026; none of them is decided yet.
 | 6 | [`http-framework.md`](http-framework.md) | The layer of ASP.NET Core: the context of a request, the pipeline, errors answered in one format, settings, the state and the services of a program, its start and its end, a server in memory for tests |
 | 7 | [`http-routing.md`](http-routing.md) | Templates, finding the endpoint, what an endpoint asks for and gives, groups, links made from a route, a description of the API |
 | 8 | [`http-middleware.md`](http-middleware.md) | Middleware ready to use, in an order checked at the start: what a proxy says, the host, headers of security, files, CORS, requests from other sites, authentication, authorization, limits on rate, timeouts, caching, compression, health, the log of requests, sessions |
-| 9 | [`localization.md`](localization.md) | Messages in the language of the reader: a catalog for each language, the language chosen from `Accept-Language`, plural rules after CLDR; the text of a message is its key (3081) |
+| 9 | [`localization.md`](localization.md) | Messages in the language of the reader: a catalog for each language in gettext's `.po` (3108), the language chosen from `Accept-Language`, plural rules after CLDR; the text of a message is its key (3081) |
 | 10 | [`sql.md`](sql.md) | The contracts of a database after ADO.NET: a source with a pool, a connection, a command whose text cannot hold a value, a transaction, a reader, rows into structs |
 | 11 | [`crypto.md`](crypto.md) | Hashes, HMAC, AES-GCM, ChaCha20, Ed25519, ECDSA, RSA, the key exchange of TLS, keys in files, a hash of a password; arithmetic on secrets from code proven correct, the rest in SG |
 | 12 | [`tls.md`](tls.md) | TLS 1.3 and 1.2, a stream that wraps any stream, certificates taken again without stopping, SNI, ALPN, the system's check of a certificate on the three systems, resuming, limits |
@@ -100,11 +101,11 @@ once, with a page and choices of its own (3068):
 |---|---|---|
 | Code made from the fields of a struct | [`fields.md`](fields.md#what-the-language-gains), for [JSON](json.md), settings, rows | Two interfaces whose bodies the compiler writes, a table of names, two words on a field |
 | An async function kept as a value | [`async-function-values.md`](async-function-values.md#what-the-language-gains), for [routing](http-routing.md) | `async Func<...>` by value, awaited on the stack of the task |
-| A formatted text kept apart | [`localization.md`](localization.md#what-the-language-gains) (`Message`), [`sql.md`](sql.md#what-the-language-gains) (`SqlText`), [`http-client.md`](http-client.md#addresses) (`Url`), [`observability.md`](observability.md#the-log) (`LogText`) | A `$"..."` given to a type of `std` that asks for it keeps its template and its values apart: a message translated, a command whose values cannot become SQL, an address whose values cannot change its shape, a line whose values become fields |
-| A record of a type | [`http-framework.md`](http-framework.md#what-the-language-gains), for the items of a request | Its size, its alignment and how a value of it ends; not reflection |
-| `IValidatable` | [`http-framework.md`](http-framework.md#what-the-language-gains) | A check the decoding the compiler makes calls |
-| A `test` block that awaits | [`http-framework.md`](http-framework.md#what-the-language-gains) | A test with an `await` runs as an async function |
-| A description of a type | [`http-routing.md`](http-routing.md#what-the-language-gains), for OpenAPI, last | A member made from the fields, written into a describer |
+| A formatted text kept apart | [`localization.md`](localization.md#what-the-language-gains) (`Message`), [`sql.md`](sql.md#what-the-language-gains) (`SqlText`), [`http-client.md`](http-client.md#addresses) (`Url`), [`observability.md`](observability.md#the-log) (`LogText`) | A `$"..."` given to a type of `std` that asks for it keeps its template and its values apart: a message translated, a command whose values cannot become SQL, an address whose values cannot change its shape, a line whose values become fields. `Message` (3107) and `SqlText` (3110) are decided, and a `SqlText` written into another joins it with its values (3111) |
+| A record of a type | [`http-framework.md`](http-framework.md#what-the-language-gains), for the items of a request | Its size, its alignment and how a value of it ends; not reflection. Items kept by their type are decided (3094) |
+| `IValidatable` | [`http-framework.md`](http-framework.md#what-the-language-gains) | A check the decoding the compiler makes calls, once every field has read (3092) |
+| A `test` block that awaits | [`http-framework.md`](http-framework.md#what-the-language-gains) | A test with an `await` runs as an async function, as `main` does; one without runs as before (3097) |
+| A description of a type | [`fields.md`](fields.md#a-description-of-a-type), for OpenAPI, the last slice of [routing](http-routing.md#a-description-of-the-api) | `describe`, a third member made from the fields of every type that names `IEncodable` or `IDecodable`, written into a describer, and left out of a program that never calls it (3102, 3103) |
 | A wipe and a barrier for constant time | [`crypto.md`](crypto.md#what-the-language-gains) | Calls only `std` makes, which the C compiler cannot remove or turn into branches |
 
 The pages of the server, middleware, TLS, PostgreSQL, HTTP/2, WebSocket and compression ask nothing of the

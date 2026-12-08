@@ -5,7 +5,10 @@
 built. Nothing here is decided until the part starts and this page is gone over together (choice
 [3069](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)); the proposals are numbered on this page, and
 get the numbers of choices then. What 3081 decided stays: a catalog for each language, the language chosen from
-`Accept-Language`, plural rules after CLDR, and the text of a message as its key.*
+`Accept-Language`, plural rules after CLDR, and the text of a message as its key. Some were decided before the part
+started, on 8 December 2026, each marked where it stands: `Message` in the language (proposals 1 to 4, choice
+3107), catalogs in gettext's `.po` alone (proposals 5 and 6, choice 3108), and the case of a text in a language
+(proposal 11, choice 3109).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [A message](#a-message) · [Catalogs](#catalogs) ·
@@ -22,10 +25,10 @@ Polish. A message written as code (`$"{count} orders were placed"`) cannot be tr
 text its parts are gone; a message looked up by a key (`orders.placed`) has to be written twice, once as the key
 and once in a file, and the code no longer says what it shows.
 
-The aim: a message written in the code as it reads in English, which is its key; catalogs that a translator's tools
-read and write; plural forms by the rules of each language; the reader's language found from the request; every
-translation checked when the program starts, so that a `{name}` written wrong in Turkish is found before a Turk
-reads it; and a program with no catalog that pays nothing.
+The aim: a message written in the code as it reads in English, which is its key; catalogs in the format a
+translator's tools read and write; plural forms by the rules of each language; the reader's language found from the
+request; every translation checked when the program starts, so that a `{name}` written wrong in Turkish is found
+before a Turk reads it; and a program with no catalog that pays nothing.
 
 ## Where SG stands
 
@@ -47,11 +50,15 @@ reads it; and a program with no catalog that pays nothing.
 | Swift | `Text("Hello, \(name)")`: the interpolation is made a key, `Hello, %@`, by the type it is given to | String catalogs (`.xcstrings`), filled by Xcode from the code | By CLDR, in the catalog | The system's |
 | Fluent (Mozilla), ICU MessageFormat | An ID | `.ftl` files; ICU's in any store | Inside the message, by CLDR (`{n, plural, one {...} other {...}}`) | The program's |
 
-SG takes the English text as the key from gettext and ASP.NET Core; Swift's interpolation made a key by the type it
-is given to, so that a message is written as any formatted text; CLDR's plural rules, as Go, Swift and ICU follow
-them; and ASP.NET Core's order of where a request's language comes from.
+SG takes the English text as the key from gettext and ASP.NET Core, and gettext's `.po` as the one format of a
+catalog; Swift's interpolation made a key by the type it is given to, so that a message is written as any
+formatted text; CLDR's plural rules, as Go, Swift and ICU follow them; and ASP.NET Core's order of where a
+request's language comes from.
 
 ## A message
+
+*Proposals 1 to 4 were decided before the part started ([choice
+3107](../../decisions/2026-12-08.md#messages-and-their-catalogs)): the language gains `Message`.*
 
 1. **A message is a formatted text given to `Message`.** A parameter of the type `Message` takes `$"..."` and keeps
    its template apart from its arguments, as Swift's `LocalizedStringKey` keeps `Hello, \(name)`:
@@ -82,27 +89,48 @@ them; and ASP.NET Core's order of where a request's language comes from.
 
 ## Catalogs
 
-5. **A catalog is a file of JSON for each language,** `messages/tr.json`, with comments, as the files of settings
-   ([part 6, proposal 24](http-framework.md#settings)):
+*Proposals 5 and 6 were decided before the part started ([choice
+3108](../../decisions/2026-12-08.md#messages-and-their-catalogs)): a catalog has one format, gettext's `.po`.*
 
-   ```json
-   {
-     // the messages of the shop, in Turkish
-     "language": "tr",
-     "messages": {
-       "Hello, {user.name}. Your order {order.id} is on its way.": "Merhaba {user.name}, {order.id} numaralı siparişiniz yolda.",
-       "{count} orders were placed": { "one": "{count} sipariş verildi", "other": "{count} sipariş verildi" }
-     },
-     "contexts": {
-       "menu": { "Open": "Aç" }
-     }
-   }
+5. **A catalog is gettext's `.po`, a file for each language,** `messages/tr.po`, the format the tools of
+   translators read and write (Poedit, Weblate, Crowdin, Lokalize):
+
+   ```po
+   msgid ""
+   msgstr ""
+   "Language: tr\n"
+   "Content-Type: text/plain; charset=UTF-8\n"
+   "Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+   #. The line under an order on its page.
+   #: shop/orders.sg:42
+   msgid "Hello, {user.name}. Your order {order.id} is on its way."
+   msgstr "Merhaba {user.name}, {order.id} numaralı siparişiniz yolda."
+
+   #: shop/orders.sg:57
+   msgid "{count} order was placed"
+   msgid_plural "{count} orders were placed"
+   msgstr[0] "{count} sipariş verildi"
+   msgstr[1] "{count} sipariş verildi"
+
+   #: shop/menu.sg:12
+   msgctxt "menu"
+   msgid "Open"
+   msgstr "Aç"
    ```
 
-   A message's translation is a text, or an object of the plural forms of the language (proposal 7). `sg messages`
-   writes and reads gettext's `.po` beside it, which the tools of translators read (Poedit, Weblate, Crowdin), so a
-   program keeps one format and its translators another. A message missing from a catalog is written in English,
-   and `sg messages` lists what each catalog misses.
+   What gettext has is taken as it is: `msgctxt` is the context of proposal 2; `#:` the file and line of each place
+   a message is written; `#.` a note for the translator; and `#, fuzzy` a translation that `sg messages` guessed for
+   a message that changed, not used until a translator takes the mark away, as `msgfmt` leaves it out. `sg messages`
+   writes the catalogs and updates them from the code, as `msgmerge` does. A plural's `msgstr[0]`, `msgstr[1]` and
+   on are the forms of CLDR's categories that the language has, in CLDR's order (`zero`, `one`, `two`, `few`,
+   `many`, `other`), and the header's `Plural-Forms` must say the same: its formula, tried on CLDR's own examples of
+   each category, gives each its place, or the catalog is an error at the start that writes the header CLDR gives. A
+   catalog that `sg messages` begins has that header, so the tools show the translator CLDR's forms: Polish has
+   four, `other` for a fraction, where catalogs written by hand often have three. A message missing from a catalog
+   is written in English, and `sg messages` lists what each catalog misses. `std` reads `.po` with a reader of its
+   own, small, as strict as the reader of settings; a catalog is never JSON, whose comments only the files of
+   settings take ([part 6, proposal 24](http-framework.md#settings)).
 
 6. **Every catalog is checked when the program starts,** as its settings are ([part 6, proposal
    25](http-framework.md#settings)): each translation names the places its key names and no other (a `{nmae}` in
@@ -142,10 +170,12 @@ them; and ASP.NET Core's order of where a request's language comes from.
     message, `$"..."` writes as it does today, one way on every machine: a program's numbers never change with
     the machine it runs on, where C#'s follow the culture of the machine unless told otherwise.
 
-11. **The case of a text in a language:** `toUpperIn(read Language)`, `toLowerIn` and `equalsIgnoreCaseIn` take
-    the mappings of Turkish and Azeri (`i` to `İ`, `ı` to `I`) and of Lithuanian, from Unicode's `SpecialCasing`,
-    which [the case of a text](../../rules/text.md#the-case-of-a-text) left for later. `toUpper` stays as it is,
-    one answer everywhere, so that a name of a protocol or a key is never turned by a language.
+11. **The case of a text in a language.** *Decided before the part started ([choice
+    3109](../../decisions/2026-12-08.md#messages-and-their-catalogs)).* `toUpperIn(read Language)`, `toLowerIn`
+    and `equalsIgnoreCaseIn` take the mappings of Turkish and Azeri (`i` to `İ`, `ı` to `I`) and of Lithuanian,
+    from Unicode's `SpecialCasing`, which [the case of a text](../../rules/text.md#the-case-of-a-text) left for
+    later: `"DIŞ".toLowerIn(read tr)` is `dış`, where `toLower` gives `diş`. `toUpper` and `toLower` stay as they
+    are, one answer everywhere, so that a name of a protocol or a key is never turned by a language.
 
 ## Not taken
 
@@ -160,16 +190,18 @@ them; and ASP.NET Core's order of where a request's language comes from.
 - **ICU as a library of the system:** its size, and an answer that changes with the version of the system; the
   rules a program needs are made from CLDR's data into its code.
 - **Catalogs fetched or changed while the program runs:** read once, as settings.
+- **Catalogs of JSON** (with `sg messages` writing `.po` beside them): two formats of one catalog, the program's
+  and the translator's, to keep in step; `.po` is the one every tool of translators reads.
 
 ## What the language gains
 
-- **`Message`:** a formatted text given to a parameter of this type keeps its template, a const, and its
-  arguments apart, and the compiler lists every such text of a program (proposals 1 and 3). The same feature
+- **`Message`** (choice 3107): a formatted text given to a parameter of this type keeps its template, a const,
+  and its arguments apart, and the compiler lists every such text of a program (proposals 1 and 3). The same feature
   makes the text of a database's command safe from its values ([`SqlText`](sql.md#commands)): one feature, for
   the types of `std` that ask for it. The template's hash is a const too, so a lookup hashes nothing while the
   program runs.
-- Nothing else: catalogs, plural rules, the choice of a language and the formats of numbers are code of `std`,
-  the code of a language made from CLDR's data when `std` is built.
+- Nothing else: catalogs and their reader of `.po`, plural rules, the choice of a language and the formats of
+  numbers are code of `std`, the code of a language made from CLDR's data when `std` is built.
 
 ## What it costs, and how it is measured
 
@@ -183,8 +215,8 @@ them; and ASP.NET Core's order of where a request's language comes from.
 
 ## The slices
 
-1. **Messages and catalogs:** `Message` in the language, `Messages`, catalogs of JSON checked at the start,
-   `sg messages` with its list and its `.po`.
+1. **Messages and catalogs:** `Message` in the language, `Messages`, the reader of `.po`, catalogs checked at the
+   start, `sg messages` with its list and its updates.
 2. **Plurals** and ordinals by CLDR.
 3. **The language of a request:** `RequestLanguage`, `Accept-Language` matched, `ctx.text`, and the problems of
    part 6 translated.
