@@ -3,7 +3,9 @@
 *Part 15 of [the foundation](README.md), with [`http2.md`](http2.md). Written on 8 December 2026, before any of it
 is built. Nothing here is decided until the part starts and this page is gone over together (choice
 [3069](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)); the proposals are numbered on this page, and
-get the numbers of choices then.*
+get the numbers of choices then. Some were decided before the part started, on 8 December 2026, each marked where it
+stands: who may open one (proposal 3, choice 3130), no token in the address (proposal 4, choice 3131), the bound of
+a message (proposal 5, choice 3132), and compression off by default (proposal 8, choice 3133).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [An endpoint](#an-endpoint) · [Who may open one](#who-may-open-one) ·
@@ -63,20 +65,26 @@ hold more; an idle connection that holds no buffer; and the speed of the fastest
 
 ## Who may open one
 
-3. **Only the site's own pages, by default.** A browser sends its cookies with the handshake of a WebSocket to any
-   site, and does not hold it to CORS: a page of an attacker could open a socket as the user (cross-site WebSocket
-   hijacking). The `origin` of the handshake must be the server's own or one the route names; a request with no
-   `origin` (not a browser) is taken. ASP.NET Core takes every origin unless told.
+3. **Only the site's own pages, by default.** *Decided before the part started ([choice
+   3130](../../decisions/2026-12-08.md#websockets-and-http2-without-tls)).* A browser sends its cookies with the
+   handshake of a WebSocket to any site, and does not hold it to CORS: a page of an attacker could open a socket as
+   the user (cross-site WebSocket hijacking). The `origin` of the handshake must be the server's own or one the
+   route names; a request with no `origin` (not a browser) is taken. ASP.NET Core takes every origin unless told.
 
-4. **No token in the address.** A browser cannot set headers on a WebSocket, so programs put a bearer token in the
-   query, where logs and proxies keep it. A page signs in with its cookie (and the check of proposal 3), or asks
-   an endpoint for a ticket of one use that lives 30 s and sends it as its first message; `std` gives the ticket.
+4. **No token in the address.** *Decided before the part started ([choice
+   3131](../../decisions/2026-12-08.md#websockets-and-http2-without-tls)).* A browser cannot set headers on a
+   WebSocket, so programs put a bearer token in the query, where logs and proxies keep it. A page of the same site
+   signs in with its cookie (and the check of proposal 3); a page elsewhere asks an endpoint for a ticket of one use
+   that lives 30 s and sends it as its first message, `std` giving the ticket; a client that is not a browser sends
+   `authorization` with the handshake, as with any request.
 
 ## Messages
 
-5. **Bounded:** a message 64 KB by default, the route may name more; the frames of one message counted together; a
-   text checked as UTF-8 as it comes (`1007` when it is not); a frame from a client that is not masked, or a
-   control frame over 125 bytes, ends the connection (`1002`), as RFC 6455 says.
+5. **Bounded.** *Decided before the part started ([choice
+   3132](../../decisions/2026-12-08.md#websockets-and-http2-without-tls)).* A message is 64 KB at most by default
+   (ASP.NET Core sets no bound, SignalR 32 KB, Node's `ws` 100 MiB), and the route may name more; the frames of one
+   message counted together; a text checked as UTF-8 as it comes (`1007` when it is not); a frame from a client that
+   is not masked, or a control frame over 125 bytes, ends the connection (`1002`), as RFC 6455 says.
 
 6. **Read whole or as a stream:** `receiveAsync` gives a message whole within its bound, as text, bytes, or a type
    read by [`json.md`](json.md); `receiveStreamAsync` reads a large one as it comes, for a route that names no
@@ -85,10 +93,11 @@ hold more; an idle connection that holds no buffer; and the speed of the fastest
 7. **Sending waits for the client:** a send waits while the socket's buffer is full, and a client that has not read
    for the time of an answer is closed, so a slow client cannot make the server keep what it sends.
 
-8. **Compressed messages (`permessage-deflate`) are off by default,** and on for a route that asks: they cost
+8. **Compressed messages (`permessage-deflate`) are off by default,** and on for a route that asks. *Decided before
+   the part started ([choice 3133](../../decisions/2026-12-08.md#websockets-and-http2-without-tls)).* They cost
    memory on every connection, a secret and what an attacker sends in one compressed message tell the secret by
-   their size, and a small message can inflate to a large one. On, each message is counted after it is
-   decompressed, and the window is bounded.
+   their size, and a small message can inflate to a large one. On, each message is counted after it is decompressed,
+   and the window is bounded.
 
 ## Keeping it alive
 

@@ -5,7 +5,9 @@ decided until the part starts and this page is gone over together (choice
 [3069](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)); the proposals are numbered on this page, and
 get the numbers of choices then. It adds Brotli and zstd beside the DEFLATE, zlib and gzip `std` has, gives every
 one an async side for the server of [part 5](http-server.md) and the client of [part 14](http-client.md), and lets
-a zip archive be written as a stream.*
+a zip archive be written as a stream. Some were decided before the part started, on 8 December 2026, each marked
+where it stands: Brotli and zstd written in SG at every level (proposal 1, choices 3135 and 3136), and the bounds of
+a decompression (proposal 6, choice 3135).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [Brotli and zstd](#brotli-and-zstd) · [Over HTTP](#over-http) ·
@@ -45,11 +47,13 @@ memory it holds; and the speed of the libraries of C that the rivals call.
 
 ## Brotli and zstd
 
-1. **Both written in SG, both ways,** as DEFLATE is: the decoders first, since what they read comes from outside
-   and is where memory safety pays most, then the encoders of the levels a server uses as it answers (Brotli 1 to
-   6, zstd 1 to 9). The highest levels, which cost seconds for a file and are used once for files compressed
-   ahead (Brotli 11, zstd 19), are made by the tools of their authors when a site is built; part 8 sends the files
-   they made.
+1. **Both written in SG, both ways, at every level,** as DEFLATE is. *Decided before the part started ([choices 3135
+   and 3136](../../decisions/2026-12-08.md#brotli-and-zstd-every-level-in-sg)).* The decoders come first, since what
+   they read comes from outside and is where memory safety pays most; then the encoders of the levels a server uses
+   as it answers (Brotli 1 to 6, zstd 1 to 9); last the highest levels (Brotli 7 to 11, zstd 10 to 19 and its ultra
+   levels 20 to 22), which cost seconds for a file and are used for files compressed ahead, when a site is built;
+   part 8 sends the files they made. No library of C is under any of them. The dictionary of Brotli, 122 KB that RFC
+   7932 sets, is in a program only when the program uses Brotli.
 
 2. **The same shape as gzip's:** `Brotli.compress(read data, level)`, `decompress(read data, limit)`, a `reader`
    and a `writer` over a stream; and now `asyncReader` and `asyncWriter` for each codec, DEFLATE, zlib and gzip
@@ -71,10 +75,11 @@ memory it holds; and the speed of the libraries of C that the rivals call.
 
 ## Bounds
 
-6. **Every decompression is bounded twice:** by the bytes it gives (the limit every call already takes), and by the
-   memory it holds: a zstd frame that asks for a window larger than 8 MB is refused, as RFC 9659 bounds it for HTTP,
-   and a Brotli stream larger than its 16 MB. The decoders at work at once are counted for
-   [`observability.md`](observability.md), so that what they hold together is seen.
+6. **Every decompression is bounded twice.** *Decided before the part started ([choice
+   3135](../../decisions/2026-12-08.md#brotli-and-zstd-every-level-in-sg)).* It is bounded by the bytes it gives
+   (the limit every call already takes), and by the memory it holds: a zstd frame that asks for a window larger than
+   8 MB is refused, as RFC 9659 bounds it for HTTP, and a Brotli stream larger than its 16 MB. The decoders at work
+   at once are counted for [`observability.md`](observability.md), so that what they hold together is seen.
 
 ## Zip as a stream
 
@@ -90,7 +95,6 @@ memory it holds; and the speed of the libraries of C that the rivals call.
 
 - **Dictionaries shared between a server and a browser** (Compression Dictionary Transport): new, and a cache of
   dictionaries is a store of its own; waits for a program that asks.
-- **The highest levels written in SG:** proposal 1.
 - **Libraries of C** for the codecs: SG's own, as DEFLATE is, so that a bomb or a broken stream meets a bounds
   check and not a write out of bounds.
 - **Other formats** (xz, bzip2, lz4, tar): packages.
@@ -101,9 +105,9 @@ Nothing.
 
 ## What it costs, and how it is measured
 
-- **Bytes a second and the size made,** each codec at each level a server uses, on JSON, pages and logs, against the
-  libraries of C (zlib-ng, libdeflate, Google's Brotli, Meta's zstd), Go's klauspost/compress and Rust's ports;
-  **the memory** of an encoder and a decoder of each.
+- **Bytes a second and the size made,** each codec at every level, on JSON, pages and logs, against the libraries of
+  C (zlib-ng, libdeflate, Google's Brotli, Meta's zstd), Go's klauspost/compress and Rust's ports; **the memory** of
+  an encoder and a decoder of each.
 - **An answer of 10 KB of JSON** sent compressed and plain from the server of part 5: answers a second, and the
   bytes.
 
@@ -112,7 +116,8 @@ Nothing.
 1. **Async sides** for DEFLATE, zlib, gzip and zip; a zip written as a stream.
 2. **The decoder of zstd,** with its bound; HTTP's choice of a coding.
 3. **The decoder of Brotli.**
-4. **The encoders** of zstd and of Brotli, at the levels of proposal 1.
+4. **The encoders** of zstd and of Brotli, at the levels a server uses (proposal 1).
+5. **The highest levels** of both, the last slice.
 
 Each slice is tested interpreted and compiled, under the sanitizers, against the files of the reference libraries
 both ways; the decoders are fuzzed, with streams made to ask for more than their bounds; each is measured before and

@@ -4,7 +4,10 @@
 decided until the part starts and this page is gone over together (choice
 [3069](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)); the proposals are numbered on this page, and
 get the numbers of choices then. It is a driver behind the contracts of [`sql.md`](sql.md), over the stream of
-[`tls.md`](tls.md), signing in with the hashes of [`crypto.md`](crypto.md).*
+[`tls.md`](tls.md), signing in with the hashes of [`crypto.md`](crypto.md). Some were decided before the part
+started, on 8 December 2026, each marked where it stands: a password in an address (proposal 3, choice 3123), TLS
+checked by default (proposal 4, choice 3124), `Uuid` and `Decimal` in `std` for `uuid` and `numeric` (proposal 6,
+choice 3122), and one connection not shared among tasks ([not taken](#not-taken), choice 3125).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The protocol](#the-protocol) · [Reaching the server](#reaching-the-server)
@@ -21,14 +24,16 @@ waiting for each answer, prepares what it runs often, reads values without turni
 cancels what the client no longer waits for, saves more than any speed of its own code.
 
 The aim: a driver in SG, as Npgsql is in C# and pgx in Go, with no C library under it; TLS checked by default; a
-password never in an address; every message from the server read within a bound; and the speed of the fastest
-driver of the rivals.
+password never written out, even inside an address; every message from the server read within a bound; and the speed
+of the fastest driver of the rivals.
 
 ## Where SG stands
 
 - No driver of PostgreSQL. The contracts of [`sql.md`](sql.md) are written for one: async sides, a pool, `SqlText`
   whose values become parameters, prepared statements, batches, cancellation, `DbFailure` with SQLSTATE.
-- `std` has `DateTime`. It has no UUID and no decimal number, which PostgreSQL's `uuid` and `numeric` are.
+- `std` has `DateTime`. It has no UUID and no decimal number, which PostgreSQL's `uuid` and `numeric` are; both come
+  to it before the slice of values ([choice
+  3122](../../decisions/2026-12-08.md#uuid-decimal-and-reaching-postgresql)).
 
 ## How others do it
 
@@ -57,7 +62,8 @@ tokio-postgres's commands sent without waiting, and not their default of TLS.
 
 ## Reaching the server
 
-3. **An address holds no password:**
+3. **An address holds no password, unless it is a `Secret`.** *Decided before the part started ([choice
+   3123](../../decisions/2026-12-08.md#uuid-decimal-and-reaching-postgresql)).*
 
    ```json
    "database": {
@@ -68,13 +74,18 @@ tokio-postgres's commands sent without waiting, and not their default of TLS.
    ```
 
    An address with a password in it is an error when it is read, so an address can be written in a log, as the
-   settings of [part 6](http-framework.md#settings) are. A socket of the machine is
-   `postgres:///shop?host=/run/postgresql`. Several hosts may be named, and `target=primary` takes the first that
-   answers and accepts writes, for a database that fails over.
+   settings of [part 6](http-framework.md#settings) are. Hosts hand a database's address over with its password in
+   it, Heroku, Render, Railway and Supabase among them, most often as `DATABASE_URL`: such an address is read into a
+   `Secret` of [part 6](http-framework.md#settings), which may hold the password, and it is written as `***`, whole,
+   wherever it is written. A socket of the machine is `postgres:///shop?host=/run/postgresql`. Several hosts may be
+   named, and `target=primary` takes the first that answers and accepts writes, for a database that fails over.
 
-4. **TLS is checked unless the program says otherwise.** `verify` by default: TLS, the certificate checked as
-   [`tls.md`](tls.md#checking-the-other-side) checks it, with the roots of the system or the program's
-   (`roots = "ca.pem"`). `none` is written by a program that means it, for a socket of the machine or a network of
+4. **TLS is checked unless the program says otherwise.** *Decided before the part started ([choice
+   3124](../../decisions/2026-12-08.md#uuid-decimal-and-reaching-postgresql)).* `verify` by default: TLS, the
+   certificate checked as [`tls.md`](tls.md#checking-the-other-side) checks it, with the roots of the system or the
+   program's (`roots = "ca.pem"`). A socket of the machine and the loopback (`localhost`, `127.0.0.1`, `::1`) are
+   `none` by default, since nothing stands between the two ends there, and the image of PostgreSQL for Docker speaks
+   no TLS until it is given a certificate. Elsewhere `none` is written by a program that means it, for a network of
    its own; there is no `prefer`, which turns to plain text when someone between the two drops the offer of TLS.
    `direct` begins TLS at the first byte, with ALPN `postgresql` (PostgreSQL 17), and saves a trip.
 
@@ -102,10 +113,13 @@ tokio-postgres's commands sent without waiting, and not their default of TLS.
    | `json`, `jsonb` | A text, or a struct read by [`json.md`](json.md) |
    | An array of any of these | `List<T>` |
    | An `enum` of PostgreSQL | An `enum` of the program, by the names of its values |
-   | `uuid`, `numeric` | Their 16 bytes and their exact text, until `std` has a UUID and a decimal number |
+   | `uuid` | `Uuid` of `std`, its 16 bytes |
+   | `numeric` | `Decimal` of `std`; a value past what a `Decimal` holds is an error when it is read, never rounded |
 
-   A column read as a type it is not is an error ([`sql.md`, proposal 11](sql.md#reading-rows)), never a value
-   turned; a `numeric` read as a `double` is asked for by name (`getDoubleOf(i)`), since it loses digits.
+   `Uuid` and `Decimal` come to `std` before the slice of values, each by a page of its own ([choice
+   3122](../../decisions/2026-12-08.md#uuid-decimal-and-reaching-postgresql)). A column read as a type it is not is
+   an error ([`sql.md`, proposal 11](sql.md#reading-rows)), never a value turned; a `numeric` read as a `double` is
+   asked for by name (`getDoubleOf(i)`), since it loses digits.
 
 ## Commands
 
@@ -146,17 +160,21 @@ tokio-postgres's commands sent without waiting, and not their default of TLS.
 ## Not taken
 
 - **libpq under the driver:** a library of C, its text values, and a connection it blocks on.
-- **`sslmode=prefer`,** and a password in an address.
+- **`sslmode=prefer`,** and a password in an address written as plain text.
 - **The simple query protocol** for a command: it takes several statements in one text.
 - **Sharing one connection among tasks** (Npgsql's multiplexing): commands without waiting and a pool give most of
-  it, and its order of commands is hard to reason about.
+  it, and its order of commands is hard to reason about. *Decided before the part started ([choice
+  3125](../../decisions/2026-12-08.md#uuid-decimal-and-reaching-postgresql)).* ASP.NET Core's entries of TechEmpower
+  turn it on (`Multiplexing=true`); if the last measurement loses to them for it, it is looked at again.
 - **Composite types and ranges:** wait for a program that asks.
 - **Logical replication:** a library of its own.
 
 ## What the language gains
 
-Nothing. Two types `std` lacks are asked of `std`, each with a page of its own when it comes: a UUID, which many
-APIs pass, and a decimal number, which money needs.
+Nothing. Two types `std` lacks come to it before the slice of values, each with a page of its own ([choice
+3122](../../decisions/2026-12-08.md#uuid-decimal-and-reaching-postgresql)): `Uuid`, 16 bytes, made by the versions 4
+and 7 of RFC 9562, which many APIs pass; and `Decimal`, which money needs. How a `Decimal` is held is its page's to
+say; the page leans to .NET's, 128 bits that hold 28 or 29 digits.
 
 ## What it costs, and how it is measured
 
@@ -171,7 +189,7 @@ APIs pass, and a decimal number, which money needs.
 ## The slices
 
 1. **Connecting:** the protocol, TLS, SCRAM with channel binding, the extended protocol, the bounds of messages.
-2. **Values:** binary for the types of proposal 6, arrays, enums, JSON.
+2. **Values:** binary for the types of proposal 6, arrays, enums, JSON, after `Uuid` and `Decimal` are in `std`.
 3. **Speed:** preparation by itself, batches and commands without waiting, cancelling.
 4. **`COPY`, `LISTEN` and `NOTIFY`,** several hosts.
 

@@ -4,7 +4,8 @@
 any of it is built. Nothing here is decided until the part starts and this page is gone over together (choice
 [3069](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)); the proposals are numbered on this page, and
 get the numbers of choices then. It joins the server of [part 5](http-server.md) and the client of
-[part 14](http-client.md), over the stream of [`tls.md`](tls.md).*
+[part 14](http-client.md), over the stream of [`tls.md`](tls.md). One was decided before the part started, on 8
+December 2026, and is marked where it stands: how HTTP/2 is begun (proposal 1, choice 3134).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [Speaking it](#speaking-it) ·
@@ -44,7 +45,9 @@ or do; and the speed of Kestrel's and Go's HTTP/2.
 ## Speaking it
 
 1. **Over TLS by ALPN (`h2`), and without TLS by prior knowledge** on a listener whose options say so (gRPC behind a
-   proxy, services on a private network). Not by `Upgrade` from HTTP/1.1, which RFC 9113 retired.
+   proxy, services on a private network). *Decided before the part started ([choice
+   3134](../../decisions/2026-12-08.md#websockets-and-http2-without-tls)).* Not by `Upgrade` from HTTP/1.1, which
+   RFC 9113 retired.
 
 2. **The same context:** a stream of HTTP/2 is a request with the `HttpContext` of
    [part 6](http-framework.md#the-context-of-a-request), its body a stream, its answer written as an answer of

@@ -69,7 +69,7 @@ latency, and low use of memory and of the processor.
 
 The order follows what each part needs (3070; the translation of messages added, 3081). Every part has its page
 since 8 December 2026. No part is decided yet; some of their proposals were decided before their parts start, on 8
-December 2026 (choices [3092 to 3114](../../decisions/2026-12-08.md)), each marked where it stands on its page.
+December 2026 (choices [3092 to 3143](../../decisions/2026-12-08.md)), each marked where it stands on its page.
 
 | | Page | What it sets out |
 |---|---|---|
@@ -84,13 +84,13 @@ December 2026 (choices [3092 to 3114](../../decisions/2026-12-08.md)), each mark
 | 9 | [`localization.md`](localization.md) | Messages in the language of the reader: a catalog for each language in gettext's `.po` (3108), the language chosen from `Accept-Language`, plural rules after CLDR; the text of a message is its key (3081) |
 | 10 | [`sql.md`](sql.md) | The contracts of a database after ADO.NET: a source with a pool, a connection, a command whose text cannot hold a value, a transaction, a reader, rows into structs |
 | 11 | [`crypto.md`](crypto.md) | Hashes, HMAC, AES-GCM, ChaCha20, Ed25519, ECDSA, RSA, the key exchange of TLS, keys in files, a hash of a password; arithmetic on secrets from code proven correct, the rest in SG |
-| 12 | [`tls.md`](tls.md) | TLS 1.3 and 1.2, a stream that wraps any stream, certificates taken again without stopping, SNI, ALPN, the system's check of a certificate on the three systems, resuming, limits |
+| 12 | [`tls.md`](tls.md) | TLS 1.3 and 1.2, a stream that wraps any stream, certificates taken again without stopping, SNI, ALPN, a certificate checked as the machine checks it (the system's check on macOS and Windows, SG's on Linux), resuming, limits |
 | 13 | [`postgres.md`](postgres.md) | A driver of PostgreSQL in SG behind the contracts of [`sql.md`](sql.md): TLS checked by default, SCRAM with channel binding, binary values, statements prepared by themselves, commands sent without waiting, `COPY`, `LISTEN` |
 | 14 | [`http-client.md`](http-client.md) | A client shared by the program, a chain of handlers, a pool for each origin with a bound and a life, trying again only what may be repeated, an address whose values cannot change its shape, what a client may reach |
 | 15 | [`http2.md`](http2.md), [`websockets.md`](websockets.md) | HTTP/2 behind the same context, windows that follow the reading, a bound on every attack of recent years; WebSocket from an endpoint through the same middleware, only the site's own pages, bounded messages, no token in the address |
-| 16 | [`compression.md`](compression.md) | Brotli and zstd in SG beside gzip and deflate, an async side for every codec, the coding chosen for HTTP, decompression bounded by what it gives and what it holds, zip written as a stream |
+| 16 | [`compression.md`](compression.md) | Brotli and zstd in SG at every level beside gzip and deflate, an async side for every codec, the coding chosen for HTTP, decompression bounded by what it gives and what it holds, zip written as a stream |
 | 17 | [`observability.md`](observability.md) | Lines whose values become fields, as text or JSON; metrics named as OpenTelemetry names them, counted without a lock; traces after W3C sent without making a request wait; nothing of a user's written unless the program says so |
-| 18 | [`benchmarks.md`](benchmarks.md) | The measurement at the end: the rivals and their fastest frameworks, TechEmpower's six cases and a service as people write one, a load at a fixed rate, past the breaking point, idle, long and under attack, every loss published |
+| 18 | [`benchmarks.md`](benchmarks.md) | The measurement at the end, on three machines of a cloud: the rivals and their fastest frameworks, TechEmpower's six cases and a service as people write one, a load at a fixed rate, past the breaking point, idle, long and under attack, every loss published |
 
 ## What the pages ask of the language
 
@@ -101,16 +101,16 @@ once, with a page and choices of its own (3068):
 |---|---|---|
 | Code made from the fields of a struct | [`fields.md`](fields.md#what-the-language-gains), for [JSON](json.md), settings, rows | Two interfaces whose bodies the compiler writes, a table of names, two words on a field |
 | An async function kept as a value | [`async-function-values.md`](async-function-values.md#what-the-language-gains), for [routing](http-routing.md) | `async Func<...>` by value, awaited on the stack of the task |
-| A formatted text kept apart | [`localization.md`](localization.md#what-the-language-gains) (`Message`), [`sql.md`](sql.md#what-the-language-gains) (`SqlText`), [`http-client.md`](http-client.md#addresses) (`Url`), [`observability.md`](observability.md#the-log) (`LogText`) | A `$"..."` given to a type of `std` that asks for it keeps its template and its values apart: a message translated, a command whose values cannot become SQL, an address whose values cannot change its shape, a line whose values become fields. `Message` (3107) and `SqlText` (3110) are decided, and a `SqlText` written into another joins it with its values (3111) |
+| A template | [`localization.md`](localization.md#what-the-language-gains) (`Message`), [`sql.md`](sql.md#what-the-language-gains) (`SqlText`), [`http-client.md`](http-client.md#addresses) (`Url`), [`observability.md`](observability.md#the-log) (`LogText`), [`benchmarks.md`](benchmarks.md#the-cases) (`HtmlText`) | A `$"..."` given to a type that names `IFromTemplate` becomes calls of that type, its template and its values apart, each value with its type, the text it was written by and its format: a message translated, a command whose values cannot become SQL, an address whose values cannot change its shape, a line whose values become fields, a page whose values are escaped for their place. One feature with a page of its own, written before the first slice that takes it, which programs can name too (3137); `Message` (3107), `SqlText` (3110, 3111), `Url` (3126) and `HtmlText` (3143) are decided |
 | A record of a type | [`http-framework.md`](http-framework.md#what-the-language-gains), for the items of a request | Its size, its alignment and how a value of it ends; not reflection. Items kept by their type are decided (3094) |
 | `IValidatable` | [`http-framework.md`](http-framework.md#what-the-language-gains) | A check the decoding the compiler makes calls, once every field has read (3092) |
 | A `test` block that awaits | [`http-framework.md`](http-framework.md#what-the-language-gains) | A test with an `await` runs as an async function, as `main` does; one without runs as before (3097) |
 | A description of a type | [`fields.md`](fields.md#a-description-of-a-type), for OpenAPI, the last slice of [routing](http-routing.md#a-description-of-the-api) | `describe`, a third member made from the fields of every type that names `IEncodable` or `IDecodable`, written into a describer, and left out of a program that never calls it (3102, 3103) |
 | A wipe and a barrier for constant time | [`crypto.md`](crypto.md#what-the-language-gains) | Calls only `std` makes, which the C compiler cannot remove or turn into branches |
 
-The pages of the server, middleware, TLS, PostgreSQL, HTTP/2, WebSocket and compression ask nothing of the
-language. [`postgres.md`](postgres.md#what-the-language-gains) asks `std` for two types it lacks, a UUID and a
-decimal number.
+The pages of the server, middleware, TLS, PostgreSQL, HTTP/2, WebSocket and compression ask nothing of the language.
+[`postgres.md`](postgres.md#what-the-language-gains) asks `std` for two types it lacks, `Uuid` and `Decimal`, which
+come before its slice of values, each with a page of its own (3122).
 
 ## Measured at the end
 

@@ -7,7 +7,9 @@ get the numbers of choices then. Choice [3071](../../decisions/2026-12-07.md#the
 every part against ASP.NET Core with Kestrel, Rust, Go and Zig, on Linux, with C beside them where it marks the
 ceiling; [3067](../../decisions/2026-12-07.md#the-tagline-and-the-foundation) holds every module to four things:
 safe in every case, faster than every rival on its work, low in memory and processor time, answering under load.
-This page says how the end shows whether they hold.*
+This page says how the end shows whether they hold. Some were decided before the part started, on 8 December 2026,
+each marked where it stands: the rivals (proposal 1, choice 3142), the escaping of fortunes (proposal 2, choice
+3143), and the machines (proposal 10, choice 3141).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [The rivals](#the-rivals) · [The cases](#the-cases) · [Under load](#under-load) · [The rules](#the-rules) ·
@@ -32,7 +34,9 @@ program in each rival, so that what a user of SG gets is measured, and not a par
 
 ## The rivals
 
-1. **For each language, the framework its people use for the work, and its fastest one where that is another:**
+1. **For each language, the framework its people use for the work, and its fastest one where that is another.**
+   *Decided before the part started ([choice
+   3142](../../decisions/2026-12-08.md#the-last-measurement-and-html-from-a-template)).*
 
    | | Used for the work | The fastest in ordinary use |
    |---|---|---|
@@ -49,7 +53,10 @@ program in each rival, so that what a user of SG gets is measured, and not a par
 
 2. **TechEmpower's six,** written to its rules and its bytes: plain text, JSON, a query, twenty queries, twenty
    updates, and fortunes (a page of HTML from rows, its text escaped). They are the cases every rival has tuned for,
-   so a number of SG's means what theirs mean.
+   so a number of SG's means what theirs mean. *How fortunes escapes was decided before the part started ([choice
+   3143](../../decisions/2026-12-08.md#the-last-measurement-and-html-from-a-template)):* SG's fortunes writes its
+   page with `HtmlText`, the template that escapes each value for its place in the page, as Go's `html/template`
+   does, with no engine of views.
 
 3. **A shop:** the program of [part 6](http-framework.md#the-program) grown to what a service is: 50 routes,
    authentication by a cookie, authorization, a body of JSON read and checked, two queries and a transaction on
@@ -86,10 +93,15 @@ program in each rival, so that what a user of SG gets is measured, and not a par
    `--release`, Zig's `ReleaseFast`), the same work byte for byte, every case published, SG as it ships with every
    check it has.
 
-10. **The same ground for all:** Linux on one machine of 16 cores or more for the servers, and the client on another
-    over a network of 25 Gb/s, so that the client is never what is measured; PostgreSQL on a third, the same for
-    all; each server given the pools and the workers that are its best, found by trying, as TechEmpower's entrants
-    are.
+10. **The same ground for all, in a cloud, by the hour.** *Decided before the part started ([choice
+    3141](../../decisions/2026-12-08.md#the-last-measurement-and-html-from-a-template)).* Three machines of one
+    type, in one group placed together, on Linux: the servers on one, the client on another, so that the client is
+    never what is measured, and PostgreSQL on the third, the same for all. x86-64 is the main column; a network that
+    holds 25 Gb/s, never one of "up to" that holds only in bursts. For instance AWS's `c7i.16xlarge`, 64 vCPUs on 32
+    cores and 25 Gb/s, about 2.86 dollars an hour each: a whole campaign of one or two days costs about 200 to 400
+    dollars, both estimates. A column on ARM64 (Graviton) may come after. The provider and the budget are asked when
+    the slice of the ground starts. Each server is given the pools and the workers that are its best, found by
+    trying, as TechEmpower's entrants are.
 
 11. **Taken in turns:** each round runs every rival once, in an order that changes each round, five rounds at least,
     the median reported with its spread; never all the runs of one and then of the next, which shows differences
@@ -108,13 +120,13 @@ program in each rival, so that what a user of SG gets is measured, and not a par
 
 - **A number from one case as the headline:** the end is read as its tables.
 - **Numbers taken on other machines,** TechEmpower's included: SG's runs are its own, and its programs can be sent
-  to TechEmpower's rounds once they hold here.
+  to TechEmpower's rounds once they hold here, beside its own runs and never in their place.
 - **A rival slowed by its build or its settings:** proposal 9.
 
 ## The slices
 
-1. **The ground:** the machines, the client at a fixed rate, the harness that runs the rounds in turns and writes the
-   tables.
+1. **The ground:** the machines, their provider and budget asked first, the client at a fixed rate, the harness that
+   runs the rounds in turns and writes the tables.
 2. **TechEmpower's six,** as soon as the parts they need are built (the server, JSON, routing, the driver of
    PostgreSQL); the cases of the parts with each part.
 3. **The shop,** in SG and in each rival.
