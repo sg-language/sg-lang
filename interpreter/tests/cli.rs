@@ -1118,14 +1118,59 @@ fn a_call_of_c_gives_the_output_only_where_it_may_be_waiting() {
 /// still going a moment later.
 #[test]
 fn a_read_under_a_lock_whose_answer_needs_the_lock_waits() {
-    let dir = work("a_read_under_a_lock_whose_answer_needs_the_lock_waits");
-    write(&dir, "asks.sg", include_str!("waits/asks_under_a_lock.sg"));
+    let _ = waits_for_ever("a_read_under_a_lock_whose_answer_needs_the_lock_waits", include_str!("waits/asks_under_a_lock.sg"), std::time::Duration::from_millis(300));
+}
+
+/// The value of a static may be found by a read (choice 3162): a read whose other end is a task
+/// of the same program that reads the static before it answers waits for ever, interpreted as
+/// compiled, and the task that waits for the value sleeps meanwhile. Until 8 December 2026 the
+/// interpreter handed the turn back and forth, a quarter of a core for as long as it waited:
+/// here 1.5 s of waiting may take 0.1 s of the processor at most, start included (it took 0.36 s).
+#[test]
+fn a_read_while_a_static_is_found_whose_answer_needs_the_static_waits_asleep() {
+    let spent = waits_for_ever("a_read_while_a_static_is_found_whose_answer_needs_the_static_waits_asleep", include_str!("waits/asks_while_found.sg"), std::time::Duration::from_millis(1500));
+    for (way, spent) in spent {
+        if let Some(spent) = spent {
+            assert!(spent < std::time::Duration::from_millis(100), "{way}: {spent:?} of the processor while the tasks waited");
+        }
+    }
+}
+
+/// Two statics, each found through a function value that reads the other, found at once by two
+/// tasks: the task that comes second to the value the other finds sees the circle of waits and
+/// panics, where both would wait for ever (`tests/waits/statics_in_a_circle.sg`). The order of
+/// the interpreter is fixed, and so is its message; in compiled code the threads may come in
+/// either order, and one that comes first to both values finds the circle in itself.
+#[test]
+fn statics_found_in_a_circle_by_two_tasks_panic() {
+    let dir = work("statics_found_in_a_circle_by_two_tasks_panic");
+    write(&dir, "circle.sg", include_str!("waits/statics_in_a_circle.sg"));
+    let second = "panic: the value of `Second` is being found by another task, which waits for `First`, which this task is finding\n  the compiler follows the calls, not a function value, so the circle was found when the program ran\n  --> circle.sg:13:12\n 13 |     return Second + 1\n    |            ^^^^^^\n";
+    assert_eq!(ran(&sg(&dir, &["circle.sg"])), (1, String::new(), second.to_string()));
+    if !has_compiler() {
+        return;
+    }
+    assert_eq!(ran(&sg(&dir, &["build", "circle.sg"])).0, 0);
+    let (code, out, err) = ran(&Command::new(program(&dir, "circle")).current_dir(&dir).stdin(Stdio::null()).finished());
+    let circles = ["panic: the value of `Second` is being found by another task, which waits for `First`,", "panic: the value of `First` is being found by another task, which waits for `Second`,", "panic: the value of `First` needs itself"];
+    assert!(code == 1 && out.is_empty() && circles.iter().any(|circle| err.starts_with(circle)), "{code} {out}{err}");
+}
+
+/// Runs a program of `tests/waits/` interpreted and, with a C compiler, compiled, each in a
+/// folder of its own. Once each side has said in a file that it came to its wait (`main.txt`,
+/// `serve.txt`), the program has to be still going `moment` later; then it is ended. Gives what
+/// each run spent of the processor, where the system says.
+fn waits_for_ever(test: &str, source: &str, moment: std::time::Duration) -> Vec<(&'static str, Option<std::time::Duration>)> {
+    let dir = work(test);
+    write(&dir, "asks.sg", source);
     let mut ways = vec![("interpreted", dir.join("interpreted"), Command::new(env!("CARGO_BIN_EXE_sg")))];
     ways[0].2.arg(dir.join("asks.sg"));
     if has_compiler() {
         assert_eq!(ran(&sg(&dir, &["build", "asks.sg"])).0, 0);
         ways.push(("compiled", dir.join("compiled"), Command::new(program(&dir, "asks"))));
     }
+    // Each child is waited for below, by `killed` or by `wait_with_output`.
+    #[allow(clippy::zombie_processes)]
     let children: Vec<_> = ways
         .into_iter()
         .map(|(way, folder, mut command)| {
@@ -1135,17 +1180,41 @@ fn a_read_under_a_lock_whose_answer_needs_the_lock_waits() {
         })
         .collect();
     let start = std::time::Instant::now();
+    let mut spent = Vec::new();
     for (way, folder, mut child) in children {
         while !(folder.join("main.txt").exists() && folder.join("serve.txt").exists()) && child.try_wait().unwrap().is_none() && start.elapsed() < PROGRAM_LIMIT {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        let going = child.try_wait().unwrap().is_none();
+        std::thread::sleep(moment);
+        if child.try_wait().unwrap().is_some() {
+            let out = child.wait_with_output().unwrap();
+            panic!("{way}: the program ended: {}{}", text(&out.stdout), text(&out.stderr));
+        }
         let _ = child.kill();
-        let out = child.wait_with_output().unwrap();
-        assert!(going, "{way}: the program ended: {}{}", text(&out.stdout), text(&out.stderr));
+        spent.push((way, killed(child)));
         assert!(folder.join("main.txt").exists() && folder.join("serve.txt").exists(), "{way}: a side never came to its wait");
     }
+    spent
+}
+
+/// Waits for a child that was killed, and gives what it spent of the processor, its own and
+/// the system's for it.
+#[cfg(all(unix, target_pointer_width = "64"))]
+fn killed(child: std::process::Child) -> Option<std::time::Duration> {
+    let (mut usage, mut status) = (Usage::default(), 0);
+    // SAFETY: the child is this process's and no one else waits for it; the status and the
+    // usage are written into places of this function.
+    let ended = unsafe { wait4(child.id() as i32, &mut status, 0, &mut usage) };
+    assert_eq!(ended, child.id() as i32, "the child could not be waited for");
+    // A time is seconds, then microseconds in the low half of the second word.
+    let micros = |seconds: i64, micros: i64| seconds * 1_000_000 + (micros & 0xffff_ffff);
+    Some(std::time::Duration::from_micros((micros(usage.times[0], usage.times[1]) + micros(usage.times[2], usage.times[3])) as u64))
+}
+
+#[cfg(not(all(unix, target_pointer_width = "64")))]
+fn killed(child: std::process::Child) -> Option<std::time::Duration> {
+    let _ = child.wait_with_output();
+    None
 }
 
 /// A program with a `notImplemented()` runs, is tested and is built for debugging, and stops
@@ -5413,21 +5482,26 @@ fn what_stands_for_much_costs_what_is_written() {
     assert_eq!((code, out.as_str(), err.as_str()), (0, "0\n7\n", ""));
 }
 
+/// `struct rusage` where a word is 64 bits: two times of two words each, then `ru_maxrss`.
+#[cfg(all(unix, target_pointer_width = "64"))]
+#[repr(C)]
+#[derive(Default)]
+struct Usage {
+    times: [i64; 4],
+    most: i64,
+    rest: [i64; 13],
+}
+
+#[cfg(all(unix, target_pointer_width = "64"))]
+extern "C" {
+    fn wait4(pid: i32, status: *mut i32, options: i32, usage: *mut Usage) -> i32;
+}
+
 /// The most memory a program held while it ran, in the unit the system counts it in (bytes on
 /// macOS, kilobytes on Linux), and what it wrote. It is given `PROGRAM_LIMIT` to end with 0.
 #[cfg(all(unix, target_pointer_width = "64"))]
 fn most_memory(command: &mut Command) -> (i64, String) {
     use std::io::Read;
-    /// `struct rusage` where a word is 64 bits: two times of two words each, then `ru_maxrss`.
-    #[repr(C)]
-    struct Usage {
-        times: [i64; 4],
-        most: i64,
-        rest: [i64; 13],
-    }
-    extern "C" {
-        fn wait4(pid: i32, status: *mut i32, options: i32, usage: *mut Usage) -> i32;
-    }
     const NO_HANG: i32 = 1;
     // The child is waited for below by `wait4`, which says what memory it took; `Child::wait`
     // after it would wait for whatever process has its number by then.
@@ -5439,7 +5513,7 @@ fn most_memory(command: &mut Command) -> (i64, String) {
         let _ = out.read_to_string(&mut text);
         text
     });
-    let (mut usage, mut status) = (Usage { times: [0; 4], most: 0, rest: [0; 13] }, 0);
+    let (mut usage, mut status) = (Usage::default(), 0);
     let (pid, start) = (child.id() as i32, std::time::Instant::now());
     loop {
         // SAFETY: the child is this process's and no one else waits for it; the status and

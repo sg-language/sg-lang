@@ -1,0 +1,8 @@
+panic: no value
+  --> panic_task_group_static_found.sg:8:5
+ 8 |     panic("no value")
+   |     ^^^^^^^^^^^^^^^^^
+  in the task `reads` started here:
+  --> panic_task_group_static_found.sg:19:19
+ 19 |         group.add(reads())
+    |                   ^^^^^^^

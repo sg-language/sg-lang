@@ -1,0 +1,33 @@
+// The value of a static is found where it is first used, and finding it reads a connection
+// whose other end is a task of the same program that reads the static before it answers: the
+// two wait for each other for ever, as they would in C#, Go and Rust (choice 3162). The two
+// files say how far each came.
+static atomic int Port = atomic 0
+static string Greeting = ask()
+
+string ask() {
+    var conn = TcpStream.connect(read $"127.0.0.1:{Port.load()}".toString()) ?? panic("no connection")
+    _ = File.writeText("main.txt", "finding")
+    _ = conn.writeBytes("hi".asBytes())
+    var answer = byte[2](0)
+    _ = conn.readBytes(ref answer)
+    return "asked"
+}
+
+Result<void, IoError> serve(TcpListener listener) {
+    var conn = try listener.accept()
+    var question = byte[2](0)
+    _ = try conn.readBytes(ref question)
+    try File.writeText("serve.txt", "at the static")
+    print($"the greeting is {Greeting}")
+    try conn.writeBytes("ok".asBytes())
+    return Ok()
+}
+
+void main() {
+    var listener = TcpListener.bind("127.0.0.1:0") ?? panic("no listener")
+    Port.store(listener.port())
+    var server = Task.run(serve, listener)
+    print(Greeting)
+    _ = server.wait()
+}
