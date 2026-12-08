@@ -1,0 +1,5 @@
+error: the parentheses hold a `vector` and its count alone: what follows the `)` is the array's
+  --> error_vector_parens_more.sg:4:17
+ 4 |     var maybe = (vector byte[16]?)[2]
+   |                 ^^^^^^^^^^^^^^^^^^
+  hint: `(vector byte[16])[4]` is four vectors, `(vector byte[16])?[4]` four that may be `null`

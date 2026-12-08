@@ -1,0 +1,5 @@
+error: a `vector` is written in parentheses only before the counts of an array of vectors: `(vector byte[16])[4]`
+  --> error_vector_parens_alone.sg:5:5
+ 5 |     (vector byte[16]) one = (vector byte[16])items
+   |     ^^^^^^^^^^^^^^^^^
+  hint: one vector is written without parentheses: `vector byte[16]`

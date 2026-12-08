@@ -367,6 +367,73 @@ void f(raw byte a, raw raw byte b, raw void c, atomic int d, atomic raw Node e, 
     body: (block)))
 
 ================================================================================
+An array of vectors, the vector in parentheses
+================================================================================
+
+void f(read (vector byte[16])[] a, (vector byte[16])?[2] b) {
+    (vector byte[16])[4] c = (vector byte[16])[4]
+    var d = (vector byte[16])[2] { x, y }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    return_type: (primitive_type)
+    name: (identifier)
+    parameters: (parameter_list
+      (parameter
+        type: (reference_type
+          type: (slice_type
+            element: (parenthesized_type
+              type: (vector_type
+                type: (array_type
+                  element: (primitive_type)
+                  length: (integer_literal))))))
+        name: (identifier))
+      (parameter
+        type: (array_type
+          element: (nullable_type
+            type: (parenthesized_type
+              type: (vector_type
+                type: (array_type
+                  element: (primitive_type)
+                  length: (integer_literal)))))
+          length: (integer_literal))
+        name: (identifier)))
+    body: (block
+      (variable_declaration
+        type: (array_type
+          element: (parenthesized_type
+            type: (vector_type
+              type: (array_type
+                element: (primitive_type)
+                length: (integer_literal))))
+          length: (integer_literal))
+        name: (identifier)
+        value: (array_expression
+          type: (array_type
+            element: (parenthesized_type
+              type: (vector_type
+                type: (array_type
+                  element: (primitive_type)
+                  length: (integer_literal))))
+            length: (integer_literal))))
+      (variable_declaration
+        name: (identifier)
+        value: (array_expression
+          type: (array_type
+            element: (parenthesized_type
+              type: (vector_type
+                type: (array_type
+                  element: (primitive_type)
+                  length: (integer_literal))))
+            length: (integer_literal))
+          body: (initializer_list
+            (identifier)
+            (identifier)))))))
+
+================================================================================
 Types in the body of a function
 ================================================================================
 

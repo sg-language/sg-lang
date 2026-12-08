@@ -1122,9 +1122,15 @@ impl fmt::Display for Ty {
                         _ => break,
                     }
                 }
-                match base {
-                    // An array of vectors, named with an alias: `(vector byte[16])[4]`.
-                    Ty::Vector(..) => write!(f, "({base}){counts}"),
+                // An array of vectors has the vector in parentheses, and what is written between
+                // them after it: `(vector byte[16])[4]`, `(vector byte[16])?[4]` (choice 3172).
+                let (mut vector, mut marks) = (base, String::new());
+                while let Ty::Nullable(inner) | Ty::Ptr(inner) = vector {
+                    marks.insert(0, if matches!(vector, Ty::Nullable(_)) { '?' } else { '*' });
+                    vector = inner;
+                }
+                match vector {
+                    Ty::Vector(..) => write!(f, "({vector}){marks}{counts}"),
                     _ => write!(f, "{base}{counts}"),
                 }
             }

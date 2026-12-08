@@ -5970,7 +5970,9 @@ fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
         let alone = ty.mode.is_none() && ty.holder.is_none() && ty.raw == 0 && ty.suffixes.is_empty() && ty.args.is_empty();
         resolved = atomic_of(resolved, ty.span, alone)?;
     }
-    // `vector byte[16]`: the first count makes the vector, and no other count follows (2413).
+    // `vector byte[16]`: the first count makes the vector (2413). Counts after it are those of
+    // an array of vectors, whose vector the parser has read in parentheses,
+    // `(vector byte[16])[4]` (choice 3172): it refuses them after a vector written without.
     let mut suffixes = &ty.suffixes[..];
     if ty.vector {
         let (count, rest) = match suffixes.split_first() {
@@ -5983,10 +5985,6 @@ fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
         };
         if ty.atomic.is_some() {
             return Err(Diag::error(ty.span, "a `vector` is not atomic: it is read and written as one value of C, not as one step every task sees"));
-        }
-        if rest.iter().any(|suffix| matches!(suffix, Suffix::Array(_) | Suffix::Named(..) | Suffix::Slice)) {
-            return Err(Diag::error(ty.span, "a `vector` is one count of numbers: whether more counts make an array of vectors or a vector of arrays would not show")
-                .hint("an array of vectors with an alias: `alias Block = vector byte[16]`, then `Block[4]`; or a `List<vector ...>`"));
         }
         resolved = vector_of(resolved, count, ty.span)?;
         suffixes = rest;
@@ -6008,8 +6006,10 @@ fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
         // A slice that may be missing (1774) is lent: `read T[]?`, checked where the mode is.
         // `read int[][]`, `int[3][]`: the rows of a block all have one length, written (2395).
         if let (Ty::Slice(item), Suffix::Slice | Suffix::Array(_) | Suffix::Named(..)) = (&resolved, suffix) {
+            // Written as a type is shown, so that a vector has its parentheses (choice 3172).
+            let rows = Ty::Slice(Box::new(Ty::Array(item.clone(), 4)));
             return Err(Diag::error(ty.span, format!("rows of `{item}` with no length written are not one block of items"))
-                .hint(format!("rows of one length: `read {item}[][4]`; rows of any length: `List<List<{item}>>`")));
+                .hint(format!("rows of one length: `read {rows}`; rows of any length: `List<List<{item}>>`")));
         }
         if matches!(resolved, Ty::Slice(_)) && *suffix != Suffix::Nullable {
             return Err(bare_slice(ty.span, &resolved));
@@ -24665,7 +24665,7 @@ impl<'a> Checker<'a> {
             } else {
                 let diag = Diag::error(recv.span, format!("`{name}` changes the {what}, but it is reached through a `read` borrow"));
                 Err(self.read_only(recv, match shown {
-                    Ty::Slice(item) => diag.hint(format!("lend it as a `ref {item}[]`: `ref xs` or `ref xs[a..b]`")),
+                    Ty::Slice(_) => diag.hint(format!("lend it as a `ref {shown}`: `ref xs` or `ref xs[a..b]`")),
                     _ => diag.hint("take the value as `ref` instead of `read`"),
                 }))
             }

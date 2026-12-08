@@ -1,4 +1,9 @@
-// Whether more counts make an array of vectors or a vector of arrays would not show (choice 2413).
+// Whether more counts make an array of vectors or a vector of arrays would not show (choice 2413):
+// the hint writes the vector in parentheses (choice 3172), with what is written in front of it.
+int count(read vector byte[16][] rows) {
+    return rows.length()
+}
+
 void main() {
     vector byte[16][4] rows = (vector byte[16][4])byte[16][4]
     _ = rows

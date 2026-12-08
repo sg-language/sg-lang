@@ -132,7 +132,7 @@ void main() {
     print(string[2][2])
     print(Server[1])
     print(Access[2])
-    Block[2] blocks = Block[2]
+    var blocks = Block[2]
     print((byte[16])blocks[1])
 
     // A zero collection and a zero text grow as any other, each its own.

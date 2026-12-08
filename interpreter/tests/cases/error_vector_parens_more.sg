@@ -1,0 +1,6 @@
+// The parentheses hold a vector and its count alone: what follows the `)` is the array's
+// (choice 3172).
+void main() {
+    var maybe = (vector byte[16]?)[2]
+    _ = maybe
+}

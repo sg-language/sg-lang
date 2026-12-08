@@ -912,7 +912,8 @@ impl<'a> Parser<'a> {
             }
         }
         // `vector byte[16]`: a word only here, right before the name of a type (2413).
-        let vector = self.at_word("vector") && matches!(self.peek_at(1), Tok::Ident(_));
+        let mut vector = self.at_word("vector") && matches!(self.peek_at(1), Tok::Ident(_));
+        let vector_at = self.span().start;
         if vector {
             self.bump();
         }
@@ -922,9 +923,21 @@ impl<'a> Parser<'a> {
             self.bump();
         }
         let mut args = Vec::new();
+        // `(vector byte[16])[4]`: a vector in parentheses, an array of vectors, with the count
+        // of the vector and where the parentheses are (choice 3172).
+        let mut group: Option<(Vec<Suffix>, Span)> = None;
         let name = if *self.peek() == Tok::LParen {
-            let labels = self.tuple_type(&mut args)?;
-            format!("({})", labels.join(", "))
+            let open = self.span().start;
+            match self.tuple_type(&mut args)? {
+                Some(labels) => format!("({})", labels.join(", ")),
+                None => {
+                    let inner = args.pop().expect("one item");
+                    vector = true;
+                    args = inner.args;
+                    group = Some((inner.suffixes, Span::new(open, self.prev_end())));
+                    inner.name
+                }
+            }
         } else {
             let (mut name, _) = self.ident("a type name")?;
             // `billing.Line`: the module is written in front.
@@ -934,7 +947,7 @@ impl<'a> Parser<'a> {
             }
             self.map.full_name(&name)
         };
-        if !is_tuple(&name) && self.eat(&Tok::Lt) {
+        if group.is_none() && !is_tuple(&name) && self.eat(&Tok::Lt) {
             loop {
                 args.push(self.type_expr()?);
                 if !self.eat(&Tok::Comma) {
@@ -997,6 +1010,27 @@ impl<'a> Parser<'a> {
             }
             self.bump();
         }
+        let counts = suffixes.iter().filter(|suffix| matches!(suffix, Suffix::Array(_) | Suffix::Named(..) | Suffix::Slice)).count();
+        match &group {
+            // The parentheses show where a vector ends, before the counts of an array of
+            // vectors; one vector alone is written without them (choice 3172).
+            Some((_, parens)) if counts == 0 => {
+                let written = self.src[parens.start + 1..parens.end - 1].trim().to_string();
+                return Err(Diag::error(*parens, "a `vector` is written in parentheses only before the counts of an array of vectors: `(vector byte[16])[4]`")
+                    .hint(format!("one vector is written without parentheses: `{written}`"))
+                    .fix(*parens, written));
+            }
+            // `vector byte[16][4]` would not show whether it is an array of vectors or a vector
+            // of arrays (2413); the vector of an array of vectors is written in parentheses.
+            None if vector && counts > 1 && matches!(suffixes.first(), Some(Suffix::Array(_) | Suffix::Named(..))) => {
+                let span = Span::new(start.start, self.prev_end());
+                let (before, written) = (&self.src[span.start..vector_at], &self.src[vector_at..span.end]);
+                let close = written.find(']').map_or(written.len(), |at| at + 1);
+                return Err(Diag::error(span, "a `vector` is one count of numbers: whether more counts make an array of vectors or a vector of arrays would not show")
+                    .hint(format!("an array of vectors has the vector in parentheses: `{before}({}){}`", &written[..close], &written[close..])));
+            }
+            _ => {}
+        }
         // `int[3][4]` is three items, each an `int[4]`, as in C (2391): the counts are written
         // outermost first, and the suffixes are kept innermost first, the order a type is built.
         let mut at = 0;
@@ -1005,6 +1039,12 @@ impl<'a> Parser<'a> {
             suffixes[at..at + run].reverse();
             at += run.max(1);
         }
+        // The count of a vector in parentheses comes first, as it does without them, and then
+        // what is written after the `)`.
+        if let Some((mut inner, _)) = group {
+            inner.append(&mut suffixes);
+            suffixes = inner;
+        }
         self.mark(first, Role::Type);
         Ok(TypeExpr { mode, holder, checked, locked, atomic, raw, vector, is_async, name, args, suffixes, span: Span::new(start.start, self.prev_end()) })
     }
@@ -1012,8 +1052,10 @@ impl<'a> Parser<'a> {
     /// `(int, string)`, `(int quotient, int remainder)`: the types of the items of a tuple, two
     /// or more, each with a name or none with one (choices 2742, 2755).
     /// `(int, string)`, `(int quotient, int remainder)`: the items go into `args`, and the names
-    /// of the items, if they have them, are given back.
-    fn tuple_type(&mut self, args: &mut Vec<TypeExpr>) -> Res<Vec<String>> {
+    /// of the items, if they have them, are given back. `None` for a vector alone in
+    /// parentheses, `(vector byte[16])`, which the counts of an array of vectors follow (choice
+    /// 3172): its one item is in `args`.
+    fn tuple_type(&mut self, args: &mut Vec<TypeExpr>) -> Res<Option<Vec<String>>> {
         let mut labels: Vec<(String, Span)> = Vec::new();
         let open = self.bump().span;
         if *self.peek() == Tok::RParen {
@@ -1044,6 +1086,16 @@ impl<'a> Parser<'a> {
         }
         self.skip_newlines();
         self.expect(Tok::RParen, "`,` or `)`")?;
+        if let ([item], true) = (args.as_slice(), labels.is_empty()) {
+            if item.vector {
+                let alone = item.mode.is_none() && item.holder.is_none() && item.raw == 0 && item.atomic.is_none() && matches!(item.suffixes.as_slice(), [Suffix::Array(_) | Suffix::Named(..)]);
+                if !alone {
+                    return Err(Diag::error(Span::new(open.start, self.prev_end()), "the parentheses hold a `vector` and its count alone: what follows the `)` is the array's")
+                        .hint("`(vector byte[16])[4]` is four vectors, `(vector byte[16])?[4]` four that may be `null`"));
+                }
+                return Ok(None);
+            }
+        }
         if args.len() == 1 {
             let written = &self.src[args[0].span.start..args[0].span.end];
             return Err(Diag::error(Span::new(open.start, self.prev_end()), "a tuple has two items or more")
@@ -1054,7 +1106,7 @@ impl<'a> Parser<'a> {
             return Err(Diag::error(at, "this item has no name, and others of the tuple have one")
                 .note("either every item of a tuple has a name, or none has: `(int quotient, int remainder)`, `(int, int)`"));
         }
-        Ok(labels.into_iter().map(|(label, _)| label).collect())
+        Ok(Some(labels.into_iter().map(|(label, _)| label).collect()))
     }
 
     /// The full name of a const of a block around here, written `name`.
@@ -2851,7 +2903,8 @@ impl<'a> Parser<'a> {
         }
         let mut n;
         if *self.peek_at(first) == Tok::LParen {
-            // `(int, string)`, `(int quotient, int remainder)`: two items or more.
+            // `(int, string)`, `(int quotient, int remainder)`: two items or more; or a vector
+            // alone, `(vector byte[16])[4]` (choice 3172).
             n = first;
             let mut items = 0;
             loop {
@@ -2859,14 +2912,22 @@ impl<'a> Parser<'a> {
                 if matches!(self.peek_at(n), Tok::Read | Tok::Ref) {
                     n += 1;
                 }
+                // The word `vector`, after those written in front of it, which the type then
+                // refuses inside the parentheses.
+                let mut word = n;
+                while matches!(self.peek_at(word), Tok::Ident(written) if matches!(written.as_str(), "shared" | "weak" | "checked" | "locked" | "raw" | "atomic")) {
+                    word += 1;
+                }
                 n += self.type_len(n)?;
-                if matches!(self.peek_at(n), Tok::Ident(_)) {
+                let named = matches!(self.peek_at(n), Tok::Ident(_));
+                if named {
                     n += 1;
                 }
                 items += 1;
                 match self.peek_at(n) {
                     Tok::Comma => {}
                     Tok::RParen if items > 1 => break,
+                    Tok::RParen if !named && matches!(self.peek_at(word), Tok::Ident(written) if written == "vector") => break,
                     _ => return None,
                 }
             }
@@ -4935,6 +4996,8 @@ impl<'a> Parser<'a> {
             // `select { ... }`, `select (read token) { ... }`: a word only where it starts one
             // (1998); `var select = db.prepare(...)` is a name.
             Tok::Ident(ref word) if word == "select" && self.at_select(0) => return self.select_expr(start),
+            // `(vector byte[16])[4]`, alone or with its items (choice 3172).
+            Tok::LParen if self.at_array() => self.array_built()?,
             Tok::LParen => {
                 self.bump();
                 let inner = self.bracketed(|p| p.expr())?;
@@ -4969,15 +5032,7 @@ impl<'a> Parser<'a> {
                 let ty = self.type_expr()?;
                 self.built_of(ty)?
             }
-            Tok::Ident(_) if self.at_array() => {
-                let ty = self.type_expr()?;
-                let args = if *self.peek() == Tok::LParen { self.args()? } else { Vec::new() };
-                let items = match *self.peek() == Tok::LBrace && self.struct_literals {
-                    true => Some(self.array_items(&ty)?),
-                    false => None,
-                };
-                ExprKind::Array { ty, args, items }
-            }
+            Tok::Ident(_) if self.at_array() => self.array_built()?,
             // `embed("logo.gif")`: the bytes of a file, read when the program is compiled.
             Tok::Ident(ref word) if word == "embed" && *self.peek_at(1) == Tok::LParen => {
                 self.bump();
@@ -5176,18 +5231,36 @@ impl<'a> Parser<'a> {
         if *self.peek_at(n - 1) != Tok::RBracket {
             return false;
         }
+        // `(vector byte[16])[4]`: an array of vectors, which no value in parentheses can be
+        // (choice 3172).
+        if *self.peek() == Tok::LParen {
+            return matches!(self.peek_at(1), Tok::Ident(word) if word == "vector");
+        }
         let first = (0..n).find(|at| *self.peek_at(*at) == Tok::LBracket).expect("the type ends in `]`");
         let typed = (0..first).any(|at| matches!(self.peek_at(at), Tok::Lt | Tok::Star | Tok::Question));
         typed || *self.peek_at(n) == Tok::LParen || (*self.peek_at(n) == Tok::LBrace && self.struct_literals)
     }
 
+    /// The array `at_array` found: its type, then one value for every item in parentheses, its
+    /// items in braces, or neither.
+    fn array_built(&mut self) -> Res<ExprKind> {
+        let ty = self.type_expr()?;
+        let args = if *self.peek() == Tok::LParen { self.args()? } else { Vec::new() };
+        let items = match *self.peek() == Tok::LBrace && self.struct_literals {
+            true => Some(self.array_items(&ty)?),
+            false => None,
+        };
+        Ok(ExprKind::Array { ty, args, items })
+    }
+
     /// The items of an array of the type `ty`: `{ 1, 2, 3 }`, and for an array of arrays
     /// `{ {1, 2, 3}, {4, 5, 6} }`, each row in braces an array of the row's type, or a value of
-    /// that type (2392); line ends do not matter.
+    /// that type (2392); line ends do not matter. The count of a vector is no row's
+    /// (`(vector byte[16])[4]`, choice 3172).
     fn array_items(&mut self, ty: &TypeExpr) -> Res<Vec<Expr>> {
         let mut row = ty.clone();
         row.suffixes.pop();
-        let rows = matches!(row.suffixes.last(), Some(Suffix::Array(_) | Suffix::Named(..)));
+        let rows = !(row.vector && row.suffixes.len() == 1) && matches!(row.suffixes.last(), Some(Suffix::Array(_) | Suffix::Named(..)));
         self.bump();
         let values = self.bracketed(|p| {
             let mut values = Vec::new();
