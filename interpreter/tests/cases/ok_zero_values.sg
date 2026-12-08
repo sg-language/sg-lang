@@ -1,0 +1,174 @@
+// A field a literal leaves out takes its default, or else the zero value of its type (choices
+// 3154 and 3164 to 3171): 0, `false`, `null`, `""`, an empty collection, the set of no flag, and
+// the structs, tuples and arrays made of them. Each zero is a value of its own: no two share a
+// list, in the interpreter as in compiled code.
+flags enum Access : uint {
+    Read
+    Write
+}
+
+alias Block = vector byte[16]
+
+struct Node {
+    int value
+}
+
+struct Point : IFormattable, ICopyable {
+    int x
+    int y
+}
+
+struct Server : IFormattable {
+    int port = 8080
+    string host
+    List<string> aliases
+}
+
+struct Bag : IFormattable {
+    HashMap<string, int> counts
+    HashSet<string> seen
+    List<string> names
+    string text
+    string? note
+    (HashMap<int, int>, string) pair
+}
+
+struct Box<T> : IFormattable {
+    T value
+    List<T> more
+}
+
+struct Everything {
+    byte small
+    int whole
+    ulong large
+    double fraction
+    float single
+    bool flag
+    int? maybe
+    string name
+    List<int> numbers
+    HashMap<string, int> counts
+    HashSet<string> seen
+    Point point
+    Server server
+    Box<string> box
+    Access access
+    atomic long hits
+    int[3] cells
+    string[2] names
+    Point[2] points
+    Server[2] servers
+    (int, string) pair
+    (Point, bool) placed
+    raw int pointer
+    CFunc<int, int> callback
+    weak Node? parent
+    Block lanes
+}
+
+// A default that is a literal of no field takes the zeros of its fields too.
+void show(Server server = Server {}) {
+    print(server)
+}
+
+// In a generic function each copy gives the zero of its own types.
+Box<T> boxed<T>(T value) {
+    return Box<T> { value = value }
+}
+
+const Point Corner = Point { x = 3 }
+static Point Origin = Point {}
+
+void main() {
+    var all = Everything {}
+    print(all.small)
+    print(all.whole)
+    print(all.large)
+    print(all.fraction)
+    print(all.single)
+    print(all.flag)
+    print(all.maybe is null)
+    print($"[{all.name}]")
+    print(all.numbers)
+    print(all.counts.length())
+    print(all.seen.length())
+    print(all.point)
+    print(all.server)
+    print(all.box)
+    print(all.access)
+    print(all.hits.load())
+    print(all.cells)
+    print(all.names)
+    print(all.points)
+    print(all.servers)
+    print(all.pair)
+    print(all.placed.0)
+    print(all.placed.1)
+    print(all.pointer == null)
+    print(all.callback == null)
+    print(all.parent is null)
+    print((byte[16])all.lanes)
+
+    // Each is a value of its own.
+    all.numbers.add(1)
+    all.servers[0].aliases.add("www")
+    _ = all.hits.fetchAdd(2)
+    var other = Everything {}
+    print(other.numbers.length())
+    print(all.servers[1].aliases.length())
+    print(all.servers[0].aliases)
+    print(all.hits.load())
+    print(other.hits.load())
+
+    // An array written alone: every item at its zero, made anew for each.
+    var lists = List<int>[3]
+    lists[0].add(7)
+    print(lists)
+    var grid = Point[2][3]
+    grid[1][2].x = 5
+    print(grid[0][2])
+    print(grid[1][2])
+    print(string[2][2])
+    print(Server[1])
+    print(Access[2])
+    Block[2] blocks = Block[2]
+    print((byte[16])blocks[1])
+
+    // A zero collection and a zero text grow as any other, each its own.
+    var bags = Bag[2]
+    for i in 0..1000 {
+        bags[0].counts.add($"k{i}".toString(), i)
+        _ = bags[0].seen.add($"s{i}".toString())
+        bags[0].names.add($"n{i}".toString())
+        bags[0].text.write("x")
+        bags[0].pair.0.add(i, i)
+        bags[0].pair.1.write("y")
+    }
+    print(bags[0].counts.length())
+    print(bags[0].counts["k999"])
+    print(bags[0].seen.contains("s5"))
+    print(bags[0].names[999])
+    print(bags[0].text.length())
+    print(bags[0].note is null)
+    print(bags[0].pair.0.length())
+    print(bags[0].pair.1.length())
+    print(bags[1])
+    print(bags[1].text == "")
+    print($"[{bags[1].text}]")
+    for part in bags[1].text.split(",") {
+        print($"[{part}]")
+    }
+    var one = Bag {}
+    one.text.write("ab")
+    var moved = one.text
+    moved.write("c")
+    print(moved.toUpper())
+
+    show()
+    print(boxed(1))
+    print(boxed("a"))
+    print(Corner)
+    print(Origin)
+    print(Point { y = 2 } with { x = 1 })
+}

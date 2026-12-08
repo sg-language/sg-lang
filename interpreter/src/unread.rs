@@ -296,7 +296,7 @@ impl<'p> Pass<'p> {
         match &expr.kind {
             ExprKind::Var(name) => self.read(expr.span.start, name),
             ExprKind::Str(text) => self.texts.push(text),
-            ExprKind::Int(..) | ExprKind::Float(..) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Null | ExprKind::SizeOf { .. } | ExprKind::Constant { .. } | ExprKind::Const(_) | ExprKind::Static(_) | ExprKind::Embed(_) | ExprKind::FuncRef(_) | ExprKind::CVar(_) | ExprKind::End => {}
+            ExprKind::Int(..) | ExprKind::Float(..) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Null | ExprKind::SizeOf { .. } | ExprKind::Constant { .. } | ExprKind::Const(_) | ExprKind::Static(_) | ExprKind::Embed(_) | ExprKind::FuncRef(_) | ExprKind::CVar(_) | ExprKind::Zero(None) | ExprKind::End => {}
             ExprKind::Interp(parts) => {
                 for part in parts {
                     if let InterpPart::Expr(value, _) = part {
@@ -314,6 +314,7 @@ impl<'p> Pass<'p> {
             | ExprKind::IsNull { expr: inner, .. }
             | ExprKind::Try { expr: inner, .. }
             | ExprKind::Unsafe(inner)
+            | ExprKind::Zero(Some(inner))
             | ExprKind::RawCast { expr: inner, .. }
             | ExprKind::Await(inner)
             | ExprKind::Unbox(inner)

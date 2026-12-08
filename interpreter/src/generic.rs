@@ -216,6 +216,7 @@ fn expr(expr: &mut Expr, on: &mut Visit) {
         | ExprKind::FuncRef(_)
         | ExprKind::CVar(_)
         | ExprKind::Constant { .. }
+        | ExprKind::Zero(None)
         | ExprKind::End => {}
         ExprKind::Interp(parts) => {
             for part in parts {
@@ -242,6 +243,7 @@ fn expr(expr: &mut Expr, on: &mut Visit) {
         | ExprKind::Try { expr: inner, .. }
         | ExprKind::Await(inner)
         | ExprKind::Unsafe(inner)
+        | ExprKind::Zero(Some(inner))
         | ExprKind::Unbox(inner)
         | ExprKind::AsSlice(inner)
         | ExprKind::AsInterface { inner, .. }

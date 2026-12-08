@@ -1,0 +1,14 @@
+// In a generic function a field of a type parameter has no zero value: the type may be any
+// (choice 3154).
+struct Pair<T> {
+    T first
+    T second
+}
+
+Pair<T> half<T>(T first) {
+    return Pair<T> { first = first }
+}
+
+void main() {
+    _ = half(1)
+}

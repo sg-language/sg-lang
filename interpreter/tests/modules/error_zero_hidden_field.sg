@@ -1,0 +1,13 @@
+use stock
+
+// A struct built field by field only inside its module has no zero value outside it: its module
+// makes it, with `Product(code, price)` (choice 3154).
+struct Cart {
+    int count
+    Product item
+}
+
+void main() {
+    var cart = Cart { count = 1 }
+    _ = cart
+}

@@ -1,0 +1,11 @@
+// A token nobody chose would never cancel what it is given to, so it has no zero value
+// (choice 3171).
+struct Job {
+    string name
+    CancellationToken token
+}
+
+void main() {
+    var job = Job { name = "copy" }
+    _ = job
+}

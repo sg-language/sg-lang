@@ -1,0 +1,6 @@
+error: `Pair<T>` is missing `second`
+  a field left out takes its default, or else the zero value of its type
+  `T`, a type parameter, has no zero value
+  --> error_zero_type_parameter.sg:9:12
+ 9 |     return Pair<T> { first = first }
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^

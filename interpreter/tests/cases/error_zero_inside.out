@@ -1,0 +1,6 @@
+error: `Order` is missing `item`
+  a field left out takes its default, or else the zero value of its type
+  `Item` has no zero value: its field `line.shape` is a `Shape`, a union, which has none
+  --> error_zero_inside.sg:24:17
+ 24 |     var order = Order { id = 1 }
+    |                 ^^^^^^^^^^^^^^^^

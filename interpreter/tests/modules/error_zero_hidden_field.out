@@ -1,0 +1,6 @@
+error: `Cart` is missing `item`
+  a field left out takes its default, or else the zero value of its type
+  `stock.Product`, whose field `quantity` is not public here, has no zero value
+  --> error_zero_hidden_field.sg:11:16
+ 11 |     var cart = Cart { count = 1 }
+    |                ^^^^^^^^^^^^^^^^^^

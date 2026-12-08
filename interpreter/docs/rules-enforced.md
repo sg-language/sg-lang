@@ -101,8 +101,9 @@ behind them is in [`design/decisions/`](../../design/decisions/README.md).
 - A method that takes `this` by value uses the receiver up, like passing it to a function.
 - The receiver is never written with `read` or `ref` at the call; the method's first parameter decides.
 - Inside a method a bare field name is an error whose hint is `this.name`.
-- Every field of a struct literal gets a value, written or its default. A struct or an enum cannot contain itself by value; the hint
-  is `T*`.
+- Every field of a struct literal gets a value: written, its default, or the zero value of its type. A field of a type
+  with no zero value (an enum, a union, a `char`, a `distinct` type, a `T*` and others) is given or has a default, and
+  the error says why its type has none. A struct or an enum cannot contain itself by value; the hint is `T*`.
 - A `match` handles every variant, or the error names the missing ones. An arm with `when` does not settle its
   variant. A bare name that is not a variant is an error whose hint is `var name`.
 - `match x` is `var y = x`: an owner is moved in and the names in the arms own what the variant carried;
@@ -233,8 +234,8 @@ behind them is in [`design/decisions/`](../../design/decisions/README.md).
   (`xs[^k + 1]` is an error whose hint is `xs[^(k + 1)]`), and has no end to count from in a `HashMap` or a
   `raw T`. A count that depends on data panics naming `^n` and the length.
 - An array gets every item when it is built: `int[3] { 1, 2 }` is an error, `string[2]("ada")` is one
-  (text is not copied silently) and so is `string[2]` (text has no zero value). There is no memory that
-  was never written.
+  (text is not copied silently) and so is `char[2]` (a `char` has no zero value; `string[2]` is two `""`).
+  There is no memory that was never written.
 - An array of arrays gets every row and every item: `int[2][3] { {1, 2, 3}, {4, 5} }` and
   `int[2][3] { 1, 2, 3, 4, 5, 6 }` are errors, the second with the hint of rows in braces; `int[3] { {1, 2} }`
   is one (an `int` is not a row). An index known at any level is checked when the program is compiled.

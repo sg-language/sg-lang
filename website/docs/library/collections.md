@@ -401,7 +401,7 @@ An array has its length in its type and lies where it is kept: in a variable, or
 |---|---|
 | `int[3] { 1, 2, 3 }` | The items, every one of them |
 | `byte[16](255)` | One value in every item |
-| `byte[16]` | Zeros: 0, `false` or `null` in every item; a type with no zero value (text) needs the items written |
+| `byte[16]` | Every item at the zero value of its type: `0`, `false`, `null`, `""`, an empty collection, a struct of its defaults and zeros; a type with no zero value (an enum, a union, a `char`) needs the items written |
 | `xs[i]`, `xs[i] = v` | Reads or writes one item; `xs[^1]` is the last |
 | `length`, `get`, `indexOf`, `contains`, `binarySearch`, `lowerBound`, `upperBound`, `sort`, `sortBy`, `sortByKey`, `binarySearchBy`, `lowerBoundBy`, `upperBoundBy`, `reverse`, `copyFrom`, `any`, `all`, `count`, `find`, `findIndex`, `filter`, `map` | As on a `List`; `filter` and `map` give a `List` |
 | `int[2][3] { {1, 2, 3}, {4, 5, 6} }` | An array of arrays: two rows, each an `int[3]`, every row in braces |

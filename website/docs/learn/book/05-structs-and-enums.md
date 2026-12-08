@@ -20,7 +20,7 @@ struct Server : IFormattable {
 }
 
 void main() {
-    var local = Server { secure = false }
+    var local = Server {}
     var remote = Server { host = "example.org", port = 443, secure = true }
     print(local)
     print(remote.host)
@@ -38,18 +38,22 @@ example.org
 ```
 
 A field is written type first, one per line. A struct is built by naming its fields, `Server { port = 443, ... }`,
-in any order. A field with a default value may be left out, and gets the default. A default is a value the
-compiler can find on its own when it compiles the program (a number, a text, a const, a call it can run then),
-`null`, or an empty collection.
+in any order. A field left out gets its default value, when it has one. A default is a value the compiler can
+find on its own when it compiles the program (a number, a text, a const, a call it can run then), `null`, or an
+empty collection.
 
-A field without a default must be given. Every field gets a value when the struct is built, so there is never
-memory that holds whatever happened to be there:
+A field with no default gets the zero value of its type, as `secure` of `local` gets `false`: `0` for a number,
+`false` for a `bool`, `null` for a `T?`, `""` for a text, an empty collection, and for a struct the struct of its
+own defaults and zeros. Every field gets a value when the struct is built, so there is never memory that holds
+whatever happened to be there. A type with no zero value, a `char` since no character is one nobody chose, or
+the enums and unions below, is given, or its field has a default:
 
 ```sg error
 struct Server {
     string host = "localhost"
     int port = 8080
-    bool secure
+    int retries
+    char prompt
 }
 
 void main() {
@@ -58,12 +62,15 @@ void main() {
 ```
 
 ```text
-error: `Server` is missing `secure`
-  every field gets a value; there is no uninitialized memory
-  --> example.sg:8:17
- 8 |     var local = Server { port = 80 }
+error: `Server` is missing `prompt`
+  a field left out takes its default, or else the zero value of its type
+  `char` has no zero value
+  --> example.sg:9:17
+ 9 |     var local = Server { port = 80 }
    |                 ^^^^^^^^^^^^^^^^^^^^
 ```
+
+`retries` is left out and is `0`; `char prompt = '>'` would give `prompt` a default.
 
 ## A copy with some fields changed: `with`
 

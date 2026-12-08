@@ -27,7 +27,9 @@ the escapes of a text: `\n`, `\t`, `\r`, `\0`, `\\`, `\"`, `\'` and `\u{...}` wi
 
 A `char` is not a number. It has no arithmetic and is never compared with an integer; `(int)c` gives its code
 and `(char)n` the character of a code. `(char)n` stops the program when no character has the code, and
-`n.tryToChar()` gives `null` there. Two characters compare by their codes, so `'a' < 'b'`.
+`n.tryToChar()` gives `null` there. Two characters compare by their codes, so `'a' < 'b'`. A `char` has no zero
+value, since no character is one nobody chose: a field of one is given in its literal, or has a default,
+`char separator = ','`.
 
 A text is UTF-8, so a `char` takes one to four bytes in it. `text[i]` reads a byte, not a character; `chars()`
 reads the text character by character. A character constant of ASCII is a `byte` where a `byte` goes, as in

@@ -1,0 +1,6 @@
+error: `Format` is missing `separator`
+  a field left out takes its default, or else the zero value of its type
+  `char` has no zero value
+  --> error_zero_char.sg:9:18
+ 9 |     var format = Format { quoted = true }
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^

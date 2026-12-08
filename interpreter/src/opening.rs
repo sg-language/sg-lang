@@ -440,7 +440,7 @@ impl Opener<'_> {
             ExprKind::Load(inner) | ExprKind::Widen(_, inner) | ExprKind::Cast { expr: inner, .. } | ExprKind::Unary(_, inner) => self.expr(inner, Use::Value)?,
             ExprKind::New(inner) | ExprKind::Atomic(inner) | ExprKind::NewShared { value: inner, .. } | ExprKind::Share(inner) | ExprKind::WeakOf(inner) => self.expr(inner, Use::Value)?,
             ExprKind::IsNull { expr: inner, .. } | ExprKind::Try { expr: inner, .. } | ExprKind::Await(inner) => self.expr(inner, Use::Value)?,
-            ExprKind::Unsafe(inner) | ExprKind::RawCast { expr: inner, .. } => self.expr(inner, Use::Value)?,
+            ExprKind::Unsafe(inner) | ExprKind::RawCast { expr: inner, .. } | ExprKind::Zero(Some(inner)) => self.expr(inner, Use::Value)?,
             ExprKind::Allocate { args, .. } => {
                 for arg in args {
                     self.expr(arg, Use::Value)?;
@@ -647,7 +647,7 @@ impl Opener<'_> {
                 self.why = why;
             }
             ExprKind::Open { .. } | ExprKind::Within(_) => unreachable!("a function is opened once"),
-            ExprKind::Int(..) | ExprKind::Float(..) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Char(_) | ExprKind::Null | ExprKind::SizeOf { .. } | ExprKind::Var(_) | ExprKind::FuncRef(_) | ExprKind::CVar(_) | ExprKind::Constant { .. } | ExprKind::Const(_) | ExprKind::Static(_) | ExprKind::Embed(_) | ExprKind::End => {}
+            ExprKind::Int(..) | ExprKind::Float(..) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Char(_) | ExprKind::Null | ExprKind::SizeOf { .. } | ExprKind::Var(_) | ExprKind::FuncRef(_) | ExprKind::CVar(_) | ExprKind::Constant { .. } | ExprKind::Const(_) | ExprKind::Static(_) | ExprKind::Embed(_) | ExprKind::Zero(None) | ExprKind::End => {}
         }
         if let Some(mark) = call {
             self.end_call(expr, mark);

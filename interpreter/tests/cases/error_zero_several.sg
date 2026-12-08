@@ -1,0 +1,15 @@
+// Each field that is missing is told, with why its type has no zero value (choices 3154, 3165,
+// 3168).
+distinct UserId = long
+
+struct Order {
+    UserId owner
+    int count
+    char mark
+    Func<int, int> rule
+}
+
+void main() {
+    var order = Order { count = 1 }
+    _ = order
+}

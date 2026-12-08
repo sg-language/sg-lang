@@ -1419,7 +1419,8 @@ byte[4] small = buf                          // error: byte[16] cannot be used a
 toHex(id, ref text)                          // error: byte[4] cannot be used as read byte[]. Hint: read id
 var names = string[2]("ada")                 // error: string is not ICopyable, it cannot be repeated.
                                              // Hint: string[2] { "ada", "grace" }
-var empty = string[2]                        // error: string has no zero value. Same hint
+var empty = string[2]                        // two "": the zero value of a text
+var letters = char[2]                        // error: char has no zero value. Same hint
 
 read byte[] make() {
     var buf = byte[16]
@@ -1439,7 +1440,7 @@ performance is not met; the feature adds no new keyword.
 | Decision | Rust | C# | Cost |
 |---|---|---|---|
 | The type is `T[N]`, `N` an integer constant. It is a value, no heap. `length()` is known at compile time. `xs[i]` is bounds-checked, a known out-of-bounds index is a compile error | `[T; N]`, the same behaviour | No natural counterpart: `stackalloc` only for locals, `fixed` inside a struct only in `unsafe` | `T[]` (a slice, needs `read`/`ref`) and `T[N]` (a value) look alike |
-| Construction: `int[3] { 1, 2, 3 }` writes the elements one by one, `byte[16](255)` puts the same value in every element (`T` must be `ICopyable`), `byte[16]` on its own fills with zeros. There is no uninitialised memory | `[1, 2, 3]`, `[255; 16]`; no short form for zero | `new int[] { 1, 2, 3 }`, `new byte[16]` is always zero | The cost of zeroing a large buffer. A zero value is defined only for numbers, `bool` (`false`) and `T?` (`null`) |
+| Construction: `int[3] { 1, 2, 3 }` writes the elements one by one, `byte[16](255)` puts the same value in every element (`T` must be `ICopyable`), `byte[16]` on its own fills with zeros. There is no uninitialised memory | `[1, 2, 3]`, `[255; 16]`; no short form for zero | `new int[] { 1, 2, 3 }`, `new byte[16]` is always zero | The cost of zeroing a large buffer. Any type with a zero value fills an array alone; an enum, a union and a `char` have none |
 | If `T` is `ICopyable`, `T[N]` is `ICopyable` too: assignment and parameter passing copy all the elements. Otherwise it is moved | The same | An array is a reference, it is not copied | If `byte[4096]` is passed by value, 4 KB is copied silently; the right thing is to pass a slice |
 | Conversion to a slice: `read xs` and `ref xs` give a slice where a slice is expected. For `List<T>` and `T[N]`, the same rule as `string` → `read string`. `xs[..]` stays valid as range notation | `&buf` becomes a slice where a slice is expected, the same | Converts to `Span` without writing `read` | One conversion rule, an extension of the one for `string` |
 

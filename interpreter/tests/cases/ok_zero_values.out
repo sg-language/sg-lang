@@ -1,0 +1,58 @@
+0
+0
+0
+0
+0
+false
+true
+[]
+[]
+0
+0
+Point { x = 0, y = 0 }
+Server { port = 8080, host = "", aliases = [] }
+Box { value = "", more = [] }
+none
+0
+[0, 0, 0]
+["", ""]
+[Point { x = 0, y = 0 }, Point { x = 0, y = 0 }]
+[Server { port = 8080, host = "", aliases = [] }, Server { port = 8080, host = "", aliases = [] }]
+(0, "")
+Point { x = 0, y = 0 }
+false
+true
+true
+true
+[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+0
+0
+["www"]
+2
+0
+[[7], [], []]
+Point { x = 0, y = 0 }
+Point { x = 5, y = 0 }
+[["", ""], ["", ""]]
+[Server { port = 8080, host = "", aliases = [] }]
+[none, none]
+[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+1000
+999
+true
+n999
+1000
+true
+1000
+1000
+Bag { counts = {}, seen = {}, names = [], text = "", note = null, pair = ({}, "") }
+true
+[]
+[]
+ABC
+Server { port = 8080, host = "", aliases = [] }
+Box { value = 1, more = [] }
+Box { value = "a", more = [] }
+Point { x = 3, y = 0 }
+Point { x = 0, y = 0 }
+Point { x = 1, y = 2 }

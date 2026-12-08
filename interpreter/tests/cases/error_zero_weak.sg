@@ -1,0 +1,15 @@
+// A `weak` value always looks at a value, so it has no zero value; `weak Node?` is one that may
+// look at nothing, and its zero is `null` (choice 3171).
+struct Node {
+    int value
+}
+
+struct Child {
+    int value
+    weak Node parent
+}
+
+void main() {
+    var child = Child { value = 1 }
+    _ = child
+}

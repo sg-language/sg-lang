@@ -1,5 +1,6 @@
-error: `Point` is missing `y`
-  every field gets a value; there is no uninitialized memory
-  --> error_missing_field.sg:7:13
- 7 |     var p = Point { x = 1 }
-   |             ^^^^^^^^^^^^^^^
+error: `Order` is missing `shape`
+  a field left out takes its default, or else the zero value of its type
+  `Shape`, a union, has no zero value
+  --> error_missing_field.sg:14:17
+ 14 |     var order = Order { id = 1 }
+    |                 ^^^^^^^^^^^^^^^^

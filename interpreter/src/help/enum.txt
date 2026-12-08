@@ -33,7 +33,9 @@ DESCRIPTION
 
      match on an enum must have an arm for every variant, so a variant added
      later shows each place that has to handle it. is tests for one variant in
-     a condition.
+     a condition. An enum has no zero value, since no variant is one nobody
+     chose: a field of one is given in its literal, or has a default, Light
+     light = Light.Red.
 
      An enum has one owner and is moved like a struct, unless it is marked
      ICopyable. It is printed only when it is IFormattable, and compared with

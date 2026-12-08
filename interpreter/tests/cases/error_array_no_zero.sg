@@ -1,3 +1,5 @@
+// A `char` has no zero value (choice 3165), so an array of them is written item by item.
 void main() {
-    var names = string[2]
+    var letters = char[2]
+    _ = letters
 }

@@ -1,0 +1,26 @@
+// A struct has a zero value when each field without a default has one; the note says which
+// field of which struct has none (choice 3154).
+union Shape {
+    Circle(int radius)
+    Square(int side)
+}
+
+struct Line {
+    int count
+    Shape shape
+}
+
+struct Item {
+    string name
+    Line line
+}
+
+struct Order {
+    int id
+    Item item
+}
+
+void main() {
+    var order = Order { id = 1 }
+    _ = order
+}

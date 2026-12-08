@@ -1,0 +1,11 @@
+// A type of `std` that its functions make has no zero value, so that a field forgotten never
+// holds a date nobody chose (choice 3154).
+struct Event {
+    string name
+    DateTime at
+}
+
+void main() {
+    var event = Event { name = "start" }
+    _ = event
+}

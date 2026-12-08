@@ -30,7 +30,8 @@ learn: ../docs/learn/book/12-unsafe.md#raw-memory
 A `raw T` is an address, as C has it: compiled, it is a `T*` of C and costs what C costs. It owns nothing.
 Nothing frees what it points at when it ends, nothing stops two copies of it, and nothing stops a use after the
 memory is gone. Memory from `Memory.allocate` is given back with `Memory.free`; memory C gave is given back
-the way C says, and `Memory.free` also takes what C's `malloc` gave.
+the way C says, and `Memory.free` also takes what C's `malloc` gave. `null` is the zero value of a `raw T`, and a
+default of a field or a parameter of one, `raw byte data = null`.
 
 `Memory.reallocate(p, oldCount, newCount)` makes a block hold another count of items, as C's `realloc` does:
 the first items are kept, the new ones are zero, and it gives a new pointer, which may be the same address or

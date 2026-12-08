@@ -1828,7 +1828,7 @@ fn func_sig_of(func: &Func, names: &Names, owner: Option<&str>) -> Res<FuncSig> 
         if let Some(FieldDefault::Expr(written)) = &param.default {
             let held = ty.strip_borrow();
             match &written.kind {
-                ExprKind::Null if !matches!(held, Ty::Nullable(_)) => {
+                ExprKind::Null if !takes_null_value(held) => {
                     return Err(Diag::error(written.span, format!("`{held}` cannot be `null`")).hint(format!("a value that may be missing has the type `{held}?`")));
                 }
                 ExprKind::Collection { ty: made, .. } => {
@@ -3067,7 +3067,7 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
             // only in the literals that leave the field out.
             if let Some(FieldDefault::Expr(written)) = &field.default {
                 match &written.kind {
-                    ExprKind::Null if !matches!(field_ty, Ty::Nullable(_)) => {
+                    ExprKind::Null if !takes_null_value(&field_ty) => {
                         return Err(Diag::error(written.span, format!("`{field_ty}` cannot be `null`")).hint(format!("a value that may be missing has the type `{field_ty}?`")));
                     }
                     ExprKind::Collection { ty, .. } => {
@@ -4569,6 +4569,9 @@ fn plain_constant(expr: &Expr) -> bool {
         ExprKind::Array { args, items, .. } => args.iter().chain(items.iter().flatten()).all(plain_constant),
         ExprKind::StructLit { fields, .. } => fields.iter().all(|field| plain_constant(&field.value)),
         ExprKind::Variant { args, .. } => args.iter().all(plain_constant),
+        // The zero value of a field left out (choice 3154).
+        ExprKind::Zero(None) => true,
+        ExprKind::Zero(Some(item)) => plain_constant(item),
         _ => false,
     }
 }
@@ -6279,6 +6282,60 @@ pub fn innermost(ty: &Ty) -> &Ty {
     }
 }
 
+/// A type that has no zero value (choices 3154 and 3164 to 3171): the type, what it is where
+/// its name does not say (`a union`), and the struct and the field it was reached through for
+/// each struct on the way, from the outside in.
+struct NoZero {
+    ty: Ty,
+    what: Option<String>,
+    through: Vec<(Ty, String)>,
+}
+
+impl NoZero {
+    /// What a note says of it: "`Shape`, a union, has no zero value", or, reached through a
+    /// field, "`Inner` has no zero value: its field `shape` is a `Shape`, a union, which has
+    /// none".
+    fn said(&self) -> String {
+        let ty = &self.ty;
+        match (self.through.first(), &self.what, self.inside()) {
+            (Some((outer, _)), _, Some(inside)) => format!("`{outer}` has no zero value: {inside}"),
+            (_, Some(what), _) => format!("`{ty}`, {what}, has no zero value"),
+            (_, None, _) => format!("`{ty}` has no zero value"),
+        }
+    }
+
+    /// Where it was reached through a field of a struct, the field that has none: "its field
+    /// `line.shape` is a `Shape`, a union, which has none".
+    fn inside(&self) -> Option<String> {
+        if self.through.is_empty() {
+            return None;
+        }
+        let path: Vec<&str> = self.through.iter().map(|(_, field)| field.as_str()).collect();
+        let what = self.what.as_ref().map_or(String::new(), |what| format!(", {what}"));
+        Some(format!("its field `{}` is a `{}`{what}, which has none", path.join("."), self.ty))
+    }
+}
+
+/// Which values are zero values, for a message that says a type has none.
+const ZERO_VALUES: &str = "the zero values are 0, `false`, `null`, `\"\"`, an empty collection and the set of no flag, and the structs, tuples and arrays made of them";
+
+/// Whether the zero value of the type has a struct in it, whose zero is the literal of its
+/// defaults and not all zero bytes.
+fn holds_struct(ty: &Ty) -> bool {
+    match ty {
+        Ty::Struct(_) => true,
+        Ty::Array(item, _) => holds_struct(item),
+        Ty::Tuple(items, _) => items.iter().any(holds_struct),
+        _ => false,
+    }
+}
+
+/// Whether `null` is a value of the type as it is: a `T?`, and a raw pointer and a pointer to a
+/// function of C, which are written without `?` (choice 3170).
+fn takes_null_value(ty: &Ty) -> bool {
+    matches!(ty, Ty::Nullable(_) | Ty::Raw(_) | Ty::CFunc(..))
+}
+
 /// The type of a const, with the count of `T[]` taken from `embed` (`{ ... }` was counted by the
 /// parser). What it holds is plain data the program can read from every thread.
 fn const_type(decl: &ConstDecl, names: &Names, structs: &Structs, enums: &Enums, copyable: &Said, embeds: &[usize]) -> Res<Ty> {
@@ -6378,6 +6435,10 @@ fn constant_only(expr: &Expr, measures: bool) -> Res<()> {
         ExprKind::Array { args, items, .. } => args.iter().chain(items.iter().flatten()).try_for_each(|arg| constant_only(arg, measures)),
         ExprKind::StructLit { fields, .. } => fields.iter().try_for_each(|field| constant_only(&field.value, measures)),
         ExprKind::Variant { args, .. } | ExprKind::Tuple(args) => args.iter().try_for_each(|arg| constant_only(arg, measures)),
+        // The zero value of a field left out (choice 3154), which the type of the const allows
+        // or refuses as it does one written.
+        ExprKind::Zero(None) => Ok(()),
+        ExprKind::Zero(Some(item)) => constant_only(item, measures),
         // The length of a text or of an array, and the number of a variant, are known from
         // the value.
         ExprKind::Method { recv, name, args, .. } if (name == "length" && args.is_empty()) || name == NUMBER_OF || name == NEXT_FLAG => constant_only(recv, measures),
@@ -10109,16 +10170,7 @@ impl<'a> Checker<'a> {
             return Ok(());
         }
         let short = short_name(name);
-        // A struct of options (`JsonOptions`) has every field public and none `readonly`: the
-        // program writes what it wants. The others of `std` are made by their functions.
-        let options = !info.open.is_empty() && info.open.iter().all(|open| *open) && !info.readonly.iter().any(|readonly| *readonly);
-        // So are those of the modules that were files at the top of `std` (`FileInfo`,
-        // `DirectoryRoot`; choices 2972 to 2976), as they were there, and those of the other modules
-        // inside it that the table of makers names; the others, which were packages, are told which
-        // field is not public, as before.
-        let module = module_of(name);
-        let told = module == STD_MODULE || STD_FROM_THE_TOP.contains(&module) || (crate::source::names_std(module) && std_makers(short) != STD_MADE_ON_THE_TYPE);
-        if told && !options && !is_error_type(name) {
+        if self.std_made(name, info) {
             return Err(Diag::error(span, format!("a `{short}` is made by its functions, not field by field")).hint(std_makers(short)));
         }
         if let Some(position) = info.open.iter().position(|open| !open) {
@@ -10135,6 +10187,100 @@ impl<'a> Checker<'a> {
             });
         }
         Ok(())
+    }
+
+    /// Whether a value of `ty` has a zero (choices 3154 and 3164 to 3171): what a field that a
+    /// literal at `at` leaves out takes when it has no default, and every item of `T[N]` written
+    /// alone. `None` when it has one; otherwise the type that has none, the field's own or one
+    /// inside it. A struct has one where it may be built field by field and each field without
+    /// a default has one: `S {}`.
+    fn no_zero(&self, ty: &Ty, at: Span, seen: &mut Vec<String>) -> Option<NoZero> {
+        let none = |what: Option<String>| Some(NoZero { ty: ty.clone(), what, through: Vec::new() });
+        let named = |what: &str| none(Some(what.to_string()));
+        match ty {
+            Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Str | Ty::Nullable(_) | Ty::Raw(_) | Ty::CFunc(..) | Ty::List(_) | Ty::Map(..) | Ty::Set(_) | Ty::Vector(..) => None,
+            // What it holds starts at its zero (3166); every item of an array does (3167), and
+            // every item of a tuple.
+            Ty::Atomic(inner) | Ty::Array(inner, _) => self.no_zero(inner, at, seen),
+            Ty::Tuple(items, _) => items.iter().find_map(|item| self.no_zero(item, at, seen)),
+            // The set with no flag in it (3164).
+            Ty::Enum(_) if self.flags_of(ty).is_some() => None,
+            // No variant is one nobody chose.
+            Ty::Enum(name) => match self.enums.get(name.as_str()).is_some_and(|info| info.variants.iter().any(|(_, fields)| !fields.is_empty())) {
+                true => named("a union"),
+                false => named("an enum"),
+            },
+            Ty::Result(..) => named("a union"),
+            Ty::Struct(name) => {
+                let info = self.structs.get(name.as_str())?;
+                if info.opaque {
+                    return named("a type of C whose insides SG does not see");
+                }
+                if info.shape.union {
+                    return named("a union");
+                }
+                // `DateTime`, `Duration` and `Instant` are made by their functions, so that a field
+                // forgotten never holds a date nobody chose (3154).
+                if self.built_here(name, info, at, "built field by field").is_err() {
+                    return match (self.std_made(name, info), info.open.iter().position(|open| !open)) {
+                        (false, Some(position)) => named(&format!("whose field `{}` is not public here", info.fields[position].0)),
+                        _ => named("made by its functions"),
+                    };
+                }
+                if seen.contains(name) {
+                    return named("a struct that holds itself");
+                }
+                seen.push(name.clone());
+                let inside = info.fields.iter().zip(&info.defaults).filter(|(_, default)| default.is_none()).find_map(|((field, field_ty), _)| {
+                    self.no_zero(field_ty, at, seen).map(|mut why| {
+                        why.through.insert(0, (ty.clone(), field.clone()));
+                        why
+                    })
+                });
+                seen.pop();
+                inside
+            }
+            // An id that nobody chose (3168); a character nobody chose (3165).
+            Ty::Distinct(..) => named("a distinct type"),
+            Ty::Param(..) => named("a type parameter"),
+            Ty::Interface(_) | Ty::Func(..) | Ty::Ptr(_) | Ty::Shared(..) | Ty::Weak(..) | Ty::Locked(_) | Ty::Task(_) | Ty::Group | Ty::Channel(_) | Ty::Sender(_) | Ty::Source | Ty::Token => none(None),
+            Ty::Listener(_) | Ty::Socket(_) | Ty::Reader(_) | Ty::Writer | Ty::CString | Ty::Char | Ty::Read(_) | Ty::Ref(_) | Ty::Slice(_) | Ty::TextIter(_) => none(None),
+            Ty::Fmt | Ty::Void | Ty::Never | Ty::Null | Ty::Entry(..) | Ty::Formatter => none(None),
+        }
+    }
+
+    /// Whether `name` is a type of `std` that a program never builds field by field, made by
+    /// its functions (`built_here`).
+    fn std_made(&self, name: &str, info: &StructInfo) -> bool {
+        // A struct of options (`JsonOptions`) has every field public and none `readonly`: the
+        // program writes what it wants. The others of `std` are made by their functions.
+        let options = !info.open.is_empty() && info.open.iter().all(|open| *open) && !info.readonly.iter().any(|readonly| *readonly);
+        // So are those of the modules that were files at the top of `std` (`FileInfo`,
+        // `DirectoryRoot`; choices 2972 to 2976), as they were there, and those of the other modules
+        // inside it that the table of makers names; the others, which were packages, are told which
+        // field is not public, as before.
+        let module = module_of(name);
+        let told = module == STD_MODULE || STD_FROM_THE_TOP.contains(&module) || (crate::source::names_std(module) && std_makers(short_name(name)) != STD_MADE_ON_THE_TYPE);
+        told && !options && !is_error_type(name)
+    }
+
+    /// The zero value of `ty`, which `no_zero` found it has, where a literal at `span` leaves a
+    /// field out: all zero bytes, with the literal of a struct's defaults wherever a struct is.
+    fn zero_of(&mut self, ty: &Ty, span: Span) -> Res<Expr> {
+        let kind = match ty {
+            Ty::Struct(name) => {
+                let mut literal = Expr { kind: ExprKind::StructLit { name: name.clone(), name_span: span, types: Vec::new(), fields: Vec::new() }, span, ty: Ty::Void, moved: false };
+                self.typed(&mut literal, ty)?;
+                return Ok(literal);
+            }
+            Ty::Tuple(items, _) if items.iter().any(holds_struct) => {
+                note_tuple(items);
+                ExprKind::Tuple(items.iter().map(|item| self.zero_of(item, span)).collect::<Res<_>>()?)
+            }
+            Ty::Array(item, _) if holds_struct(item) => ExprKind::Zero(Some(Box::new(self.zero_of(item, span)?))),
+            _ => ExprKind::Zero(None),
+        };
+        Ok(Expr { kind, span, ty: ty.clone(), moved: false })
     }
 
     /// The fields written in a literal or after `with`: each one of the struct, once, of its
@@ -10716,6 +10862,8 @@ impl<'a> Checker<'a> {
             ExprKind::Unary(..) | ExprKind::Binary(..) | ExprKind::Cast { .. } | ExprKind::Atomic(_) | ExprKind::IsNull { .. } | ExprKind::IsVariant { .. } => Vec::new(),
             ExprKind::Allocate { .. } | ExprKind::SizeOf { .. } | ExprKind::RawCast { .. } | ExprKind::CVar(_) | ExprKind::Return(_) | ExprKind::Constant { .. } => Vec::new(),
             ExprKind::FuncRef(_) | ExprKind::Const(_) | ExprKind::Static(_) | ExprKind::Embed(..) => Vec::new(),
+            // A zero value owns nothing and borrows nothing (choice 3154).
+            ExprKind::Zero(_) => Vec::new(),
         }
     }
 
@@ -14411,7 +14559,7 @@ impl<'a> Checker<'a> {
                 _ if is_simple(expr) => fixed(format!("a set with a flag in it: `!{text}.isEmpty()`"), format!("!{text}.isEmpty()")),
                 _ => mismatch(Some(format!("a set with a flag in it: `!({text}).isEmpty()`"))),
             },
-            (Ty::Null, _) if matches!(expected.strip_borrow(), Ty::Nullable(_) | Ty::Raw(_) | Ty::CFunc(..)) => Ok(()),
+            (Ty::Null, _) if takes_null_value(expected.strip_borrow()) => Ok(()),
             (Ty::Null, _) => Err(Diag::error(expr.span, format!("`{expected}` cannot be `null`"))
                 .hint(format!("a value that may be missing has the type `{expected}?`"))),
             (Ty::Void, _) => Err(Diag::error(expr.span, "this call does not return a value, and one is needed here")),
@@ -16177,6 +16325,8 @@ impl<'a> Checker<'a> {
         match &mut expr.kind {
             // Put in after a function is checked; nothing is checked twice.
             ExprKind::Open { .. } | ExprKind::Within(_) => unreachable!("the opening of `shared checked` values comes after the check"),
+            // Put in by the checker with its type, where a literal leaves a field out.
+            ExprKind::Zero(_) => unreachable!("a zero value is put in by the checker, which checks nothing twice"),
             // A lambda given where a `read Func` goes takes the type of the `Func`; its body is
             // checked once the call is (`lambda_bodies`).
             ExprKind::Lambda(lambda) => {
@@ -16466,12 +16616,18 @@ impl<'a> Checker<'a> {
                         }
                         self.typed(value, item)?;
                     }
+                    // Every item at the zero value of its type (choice 3167): a number, a `bool` and
+                    // a `T?` as before, and any other type that has one through `Zero`.
                     (None, []) => {
-                        let item = innermost(item);
-                        if !matches!(item, Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Nullable(_)) {
-                            return Err(Diag::error(span, format!("`{item}` has no zero value, so `{built}` alone cannot fill the array"))
-                                .note("the zero values are 0 for a number, `false` for a `bool` and `null` for a `T?`")
-                                .hint(one_by_one));
+                        let bottom = innermost(item);
+                        if !matches!(bottom, Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Nullable(_)) {
+                            if let Some(why) = self.no_zero(bottom, span, &mut Vec::new()) {
+                                let diag = Diag::error(span, format!("`{bottom}` has no zero value, so `{built}` alone cannot fill the array"));
+                                let diag = diag.note(why.inside().unwrap_or_else(|| ZERO_VALUES.to_string()));
+                                return Err(diag.hint(one_by_one));
+                            }
+                            expr.kind = self.zero_of(&built, span)?.kind;
+                            return Ok(built);
                         }
                     }
                     (None, [_, extra, ..]) => {
@@ -16910,42 +17066,43 @@ impl<'a> Checker<'a> {
                             .note("a union holds one field at a time: they all start where it starts")),
                     };
                 }
-                // A field left out takes its default value, as if it were written here.
+                // A field left out takes its default value, as if it were written here, or else
+                // the zero value of its type (choice 3154); one whose type has none is missing.
+                let mut missing = Vec::new();
                 for (position, (field, field_ty)) in info.fields.iter().enumerate() {
                     if given[position] {
                         continue;
                     }
-                    let mut value = match &info.defaults[position] {
-                        None => continue,
-                        Some(FieldDefault::Expr(written)) => written.clone(),
-                        Some(FieldDefault::Const(full)) => {
-                            let kind = match (self.consts.types.get(full), self.consts.values.get(full)) {
-                                (_, Some((_, ConstVal::Str(text)))) => ExprKind::Str(text.clone()),
-                                _ => ExprKind::Const(full.clone()),
+                    let value = match &info.defaults[position] {
+                        None => match self.no_zero(field_ty, span, &mut Vec::new()) {
+                            Some(why) => {
+                                missing.push((field, why));
+                                continue;
+                            }
+                            None => self.zero_of(field_ty, span)?,
+                        },
+                        Some(default) => {
+                            let mut value = match default {
+                                FieldDefault::Expr(written) => written.clone(),
+                                FieldDefault::Const(full) => {
+                                    let kind = match (self.consts.types.get(full), self.consts.values.get(full)) {
+                                        (_, Some((_, ConstVal::Str(text)))) => ExprKind::Str(text.clone()),
+                                        _ => ExprKind::Const(full.clone()),
+                                    };
+                                    Expr { kind, span, ty: Ty::Void, moved: false }
+                                }
                             };
-                            Expr { kind, span, ty: Ty::Void, moved: false }
+                            self.typed(&mut value, field_ty)?;
+                            value
                         }
                     };
-                    self.typed(&mut value, field_ty)?;
                     given[position] = true;
                     fields.push(FieldInit { name: field.clone(), span, value, index: position });
                 }
-                let missing: Vec<String> = info
-                    .fields
-                    .iter()
-                    .zip(&given)
-                    .filter(|(_, given)| !**given)
-                    .map(|((field, _), _)| format!("`{field}`"))
-                    .collect();
                 if !missing.is_empty() {
-                    let diag = Diag::error(span, format!("`{name}` is missing {}", missing.join(", ")))
-                        .note("every field gets a value; there is no uninitialized memory");
-                    // A `T?` is not `null` on its own: it is given, or has a default.
-                    let nullable: Vec<(&String, &Ty)> = info.fields.iter().zip(&given).filter(|(_, given)| !**given).map(|((field, ty), _)| (field, ty)).filter(|(_, ty)| matches!(ty, Ty::Nullable(_))).collect();
-                    return Err(match nullable.as_slice() {
-                        [(field, ty)] => diag.hint(format!("give it here, `{field} = null`, or give the field a default where `{}` is written: `{ty} {field} = null`", short_name(name))),
-                        _ => diag,
-                    });
+                    let named: Vec<String> = missing.iter().map(|(field, _)| format!("`{field}`")).collect();
+                    let diag = Diag::error(span, format!("`{name}` is missing {}", named.join(", "))).note("a field left out takes its default, or else the zero value of its type");
+                    return Err(missing.iter().fold(diag, |diag, (_, why)| diag.note(why.said())));
                 }
                 Ok(Ty::Struct(name.clone()))
             }
@@ -25458,6 +25615,7 @@ fn parts(expr: &Expr) -> Vec<Part<'_>> {
         | ExprKind::Try { expr: inner, .. }
         | ExprKind::Await(inner)
         | ExprKind::Unsafe(inner)
+        | ExprKind::Zero(Some(inner))
         | ExprKind::RawCast { expr: inner, .. }
         | ExprKind::Return(Some(inner))
         | ExprKind::Unary(_, inner)
@@ -25487,6 +25645,7 @@ fn parts(expr: &Expr) -> Vec<Part<'_>> {
         | ExprKind::Const(_)
         | ExprKind::Static(_)
         | ExprKind::Embed(_)
+        | ExprKind::Zero(None)
         | ExprKind::End
         | ExprKind::Return(None) => {}
     }
@@ -26749,7 +26908,7 @@ mod tests {
         "int NAME(int n) {\n    var spare = 1\n    return n\n}\n",
         "int NAME(int n) {\n    var point = Point { x = n, y = 2 }\n    return point.z\n}\n",
         "int NAME(int n) {\n    var point = Point { x = n, y = 2 }\n    return point.norm()\n}\n",
-        "int NAME(int n) {\n    var point = Point { x = n }\n    return point.x\n}\n",
+        "int NAME(int n) {\n    var point = Point { x = n, w = n }\n    return point.x\n}\n",
         "int NAME(int n) {\n    var shape = Shape.Square(n)\n    return shape.size()\n}\n",
         "int NAME(int n) {\n    var shape = Shape.Circle(n)\n    return match shape {\n        Circle(r) => r\n    }\n}\n",
         "int NAME(int n) {\n    if n {\n        return 1\n    }\n    return 0\n}\n",
