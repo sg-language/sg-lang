@@ -5,10 +5,11 @@ decided until the part starts and this page is gone over together (choice
 [3069](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)); the proposals are numbered on this page,
 and get the numbers of choices then. Some were decided before, on 8 December 2026, each marked where it stands:
 the order checked at the start (proposal 1, choice 3106), authorization open until a fallback closes it (proposal
-12, choice 3104), and compression over HTTPS asked for by a route (proposal 18, choice 3105). It sets out the links
-of the pipeline that `std` gives, written on the contracts of [the framework](http-framework.md) (part 6) and of
-[routing](http-routing.md) (part 7). The answers
-of errors are part 6's own; TLS is part 12, compression beyond gzip and deflate part 16, the log's format part 17.*
+12, choice 3104), compression over HTTPS asked for by a route (proposal 18, choice 3105), and the template of a
+route in the log of requests, not its path (proposal 20, choice 3145). It sets out the links of the pipeline that
+`std` gives, written on the contracts of [the framework](http-framework.md) (part 6) and of
+[routing](http-routing.md) (part 7). The answers of errors are part 6's own; TLS is part 12, compression beyond gzip
+and deflate part 16, the log's format part 17.*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The order](#the-order) · [In front](#in-front) · [Files](#files) ·
@@ -232,12 +233,16 @@ which needs no token.
 
 ## The log of requests
 
-20. **A line for each request, after its answer:** the method, the path without its query (a query may hold a
-    token), the status, the bytes each way, the time, the trace ([part 6, proposal
-    13](http-framework.md#the-context-of-a-request)), and the endpoint's name. No header, no address of the client,
-    no body, unless the program names them, each a choice of what it keeps of its users ([part 5, proposal
-    23](http-server.md#what-it-counts)). A 5xx is written as an error, the rest as information. The format and
-    where it goes are [`observability.md`](observability.md)'s.
+20. **A line for each request, after its answer:** the method, the template of the route and not its path, the
+    status, the bytes each way, the time, the trace ([part 6, proposal
+    13](http-framework.md#the-context-of-a-request)), and the endpoint's name: `GET /customers/{email} 200`. *Its
+    path was decided before the part started ([choice
+    3145](../../decisions/2026-12-08.md#what-the-log-writes-of-a-value-and-of-a-request)):* a path holds values, an
+    email or the token of a link that resets a password, so a value of the route is written only when the program
+    names it, and a request that matched no route is written `(no route)`, its path only when the program asks for
+    it. No header, no address of the client, no body, unless the program names them, each a choice of what it keeps
+    of its users ([part 5, proposal 23](http-server.md#what-it-counts)). A 5xx is written as an error, the rest as
+    information. The format and where it goes are [`observability.md`](observability.md)'s.
 
 ## Sessions
 
