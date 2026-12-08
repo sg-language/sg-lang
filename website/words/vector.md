@@ -15,6 +15,7 @@ learn: ../docs/learn/book/11-c.md#vectors-for-the-instructions-of-simd
 | `vector byte[BlockSize]` | the count an integer `const` holds |
 | `(vector byte[16])items` | the vector made from a `byte[16]` |
 | `(byte[16])v` | the items of the vector, as an array |
+| `(vector byte[16])[4] blocks` | four vectors: the parentheses show where the vector ends |
 | `alias Block = vector byte[16]`, `(Block)items`, `Block[4]` | a name for it, a cast with the name, an array of vectors |
 | `vector byte[16] both(vector byte[16] a, vector byte[16] b)` in `extern` | a function of C that takes and gives vectors by value |
 
@@ -27,11 +28,12 @@ or a distinct type of one of them (`vector Cents[4]`, cast to and from `Cents[4]
 wherever it is kept, on the heap too, and a struct that holds one is aligned so.
 
 It has no operations of its own. It is made from its array by a cast and turned back into one by another, and a
-field of one that a literal leaves out, or an item of `Block[4]` alone, is zeros, the zero value of its items; it is
-copied as a value, kept in a field, a `List`, an array, a `T?` or a `shared` value, and given to functions and
-returned. What is done with the numbers, an addition of sixteen bytes at once or a lookup in a table, is written
-in a library of C with the instructions of the processor (`<arm_neon.h>`, `<immintrin.h>`), which SG calls with
-the vector by value. A loop of SG that calls such a function for each block runs as fast as the same loop in C.
+field of one that a literal leaves out, or an item of `(vector byte[16])[4]` alone, is zeros, the zero value of its
+items; it is copied as a value, kept in a field, a `List`, an array, a `T?` or a `shared` value, and given to
+functions and returned. What is done with the numbers, an addition of sixteen bytes at once or a lookup in a table,
+is written in a library of C with the instructions of the processor (`<arm_neon.h>`, `<immintrin.h>`), which SG
+calls with the vector by value. A loop of SG that calls such a function for each block runs as fast as the same loop
+in C.
 
 A function of a C file writes a vector with the same items and count: on Arm with the machine's type
 (`uint8x16_t`, `float32x4_t`), or anywhere with a `vector_size` type of its own; C takes one for the other.
@@ -49,6 +51,12 @@ takes one by value is built with the same flags as the program.
 A machine without SIMD runs a vector too: the C compiler makes plain code of it, and one of 32 or 64 bytes is then
 costly. Code built for a kernel often takes the registers of SIMD away, and `sg build` refuses a program that holds
 a vector with those flags of C.
+
+An array of vectors has the vector in parentheses, `(vector byte[16])[4]`: four vectors of sixteen bytes. What is
+written after the `)` is the array's, so `(vector byte[16])?[4]` holds four vectors that may be `null`. Without the
+parentheses a second count is refused, since `vector byte[16][4]` would not show whether it is an array of vectors
+or a vector of arrays, and one vector alone is written without them. An alias names the same type: `Block[4]`, with
+`alias Block = vector byte[16]`.
 
 `vector` is a word only right before the name of a type: a variable or a function may still be named `vector`.
 
@@ -113,6 +121,38 @@ void main() {
 
 `Particle` starts its vector at byte 16, after fifteen empty bytes, and takes its alignment. The function of SG
 works on the array and gives a vector back; a library of C would do the same with one instruction.
+
+### An array of vectors
+
+```sg
+alias Block = vector byte[16]
+
+int total(read (vector byte[16])[] blocks) {
+    int sum = 0
+    for block in blocks {
+        for item in (byte[16])block {
+            sum += item
+        }
+    }
+    return sum
+}
+
+void main() {
+    var blocks = (vector byte[16])[4]
+    blocks[1] = (vector byte[16])byte[16](2)
+    Block[4] same = blocks
+    print(total(read same))
+    print($"{Memory.sizeOf<(vector byte[16])[4]>()} {Memory.alignOf<(vector byte[16])[4]>()}")
+}
+```
+
+```text
+32
+64 16
+```
+
+Written alone, `(vector byte[16])[4]` makes four vectors of zeros. The alias and the parentheses name one type, and
+a function takes any number of vectors as `read (vector byte[16])[]`.
 
 ### Given to C by value
 
@@ -208,7 +248,7 @@ void main() {
 error: a `vector` is one count of numbers: whether more counts make an array of vectors or a vector of arrays would not show
 ```
 
-An array of vectors is written with an alias, `alias Block = vector byte[16]`, then `Block[4]`.
+The hint writes the vector in parentheses, `(vector byte[16])[4]`: an array of four vectors.
 
 ### An operation
 

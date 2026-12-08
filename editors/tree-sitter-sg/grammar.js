@@ -492,6 +492,7 @@ module.exports = grammar({
       $.array_type,
       $.slice_type,
       $.tuple_type,
+      $.parenthesized_type,
     ),
 
     // `(int, string)`, `(int quotient, int remainder)`: two items or more, every one named or
@@ -511,6 +512,10 @@ module.exports = grammar({
     atomic_type: $ => seq('atomic', field('type', $._owned_type)),
 
     vector_type: $ => seq('vector', field('type', $._plain_type)),
+
+    // `(vector byte[16])[4]`: the vector of an array of vectors in parentheses, which show
+    // where it ends; what follows them is the array's (choice 3172).
+    parenthesized_type: $ => seq('(', field('type', $.vector_type), ')'),
 
     // `read async Func<int, bool>`: a function lent to an async function that may wait.
     async_type: $ => prec.dynamic(-1, seq('async', field('type', $.generic_type))),
@@ -1021,7 +1026,8 @@ module.exports = grammar({
     ),
 
     // `int[3] { 1, 2, 3 }`, `byte[16](255)`, `int[2][3] { {1, 2, 3}, {4, 5, 6} }`, and with
-    // nothing after it where what is counted can only be a type: `int?[4]`. (`long[4]` reads
+    // nothing after it where what is counted can only be a type: `int?[4]`,
+    // `(vector byte[16])[4]`. (`long[4]` reads
     // like an index, as it does to the compiler: only the checker knows that `long` is a type.)
     array_expression: $ => choice(
       seq(
@@ -1035,7 +1041,7 @@ module.exports = grammar({
     ),
 
     _standalone_array_type: $ => seq(
-      field('element', choice($.nullable_type, $.pointer_type, $.generic_type)),
+      field('element', choice($.nullable_type, $.pointer_type, $.generic_type, $.parenthesized_type)),
       '[',
       field('length', choice($.integer_literal, $.identifier, $.scoped_identifier)),
       ']',

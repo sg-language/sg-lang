@@ -38,6 +38,10 @@
             "named": true
           },
           {
+            "type": "parenthesized_type",
+            "named": true
+          },
+          {
             "type": "pointer_type",
             "named": true
           },
@@ -321,6 +325,10 @@
           },
           {
             "type": "nullable_type",
+            "named": true
+          },
+          {
+            "type": "parenthesized_type",
             "named": true
           },
           {
@@ -991,6 +999,10 @@
           },
           {
             "type": "nullable_type",
+            "named": true
+          },
+          {
+            "type": "parenthesized_type",
             "named": true
           },
           {
@@ -3192,6 +3204,10 @@
             "named": true
           },
           {
+            "type": "parenthesized_type",
+            "named": true
+          },
+          {
             "type": "pointer_type",
             "named": true
           },
@@ -3471,6 +3487,10 @@
           },
           {
             "type": "nullable_type",
+            "named": true
+          },
+          {
+            "type": "parenthesized_type",
             "named": true
           },
           {
@@ -3873,6 +3893,10 @@
             "named": true
           },
           {
+            "type": "parenthesized_type",
+            "named": true
+          },
+          {
             "type": "pointer_type",
             "named": true
           },
@@ -4120,6 +4144,10 @@
           },
           {
             "type": "nullable_type",
+            "named": true
+          },
+          {
+            "type": "parenthesized_type",
             "named": true
           },
           {
@@ -4805,6 +4833,10 @@
             "named": true
           },
           {
+            "type": "parenthesized_type",
+            "named": true
+          },
+          {
             "type": "pointer_type",
             "named": true
           },
@@ -4928,6 +4960,10 @@
           },
           {
             "type": "nullable_type",
+            "named": true
+          },
+          {
+            "type": "parenthesized_type",
             "named": true
           },
           {
@@ -8024,6 +8060,10 @@
             "named": true
           },
           {
+            "type": "parenthesized_type",
+            "named": true
+          },
+          {
             "type": "pointer_type",
             "named": true
           },
@@ -8326,6 +8366,10 @@
             "named": true
           },
           {
+            "type": "parenthesized_type",
+            "named": true
+          },
+          {
             "type": "pointer_type",
             "named": true
           },
@@ -8556,6 +8600,22 @@
     }
   },
   {
+    "type": "parenthesized_type",
+    "named": true,
+    "fields": {
+      "type": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "vector_type",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "pattern_arguments",
     "named": true,
     "fields": {},
@@ -8640,6 +8700,10 @@
           },
           {
             "type": "nullable_type",
+            "named": true
+          },
+          {
+            "type": "parenthesized_type",
             "named": true
           },
           {
@@ -9063,6 +9127,10 @@
             "named": true
           },
           {
+            "type": "parenthesized_type",
+            "named": true
+          },
+          {
             "type": "pointer_type",
             "named": true
           },
@@ -9132,6 +9200,10 @@
           },
           {
             "type": "nullable_type",
+            "named": true
+          },
+          {
+            "type": "parenthesized_type",
             "named": true
           },
           {
@@ -10169,6 +10241,10 @@
             "named": true
           },
           {
+            "type": "parenthesized_type",
+            "named": true
+          },
+          {
             "type": "pointer_type",
             "named": true
           },
@@ -10415,6 +10491,10 @@
             "named": true
           },
           {
+            "type": "parenthesized_type",
+            "named": true
+          },
+          {
             "type": "pointer_type",
             "named": true
           },
@@ -10491,6 +10571,10 @@
           },
           {
             "type": "nullable_type",
+            "named": true
+          },
+          {
+            "type": "parenthesized_type",
             "named": true
           },
           {
@@ -10656,6 +10740,10 @@
           },
           {
             "type": "nullable_type",
+            "named": true
+          },
+          {
+            "type": "parenthesized_type",
             "named": true
           },
           {
@@ -11381,6 +11469,10 @@
             "named": true
           },
           {
+            "type": "parenthesized_type",
+            "named": true
+          },
+          {
             "type": "pointer_type",
             "named": true
           },
@@ -11536,6 +11628,10 @@
         },
         {
           "type": "nullable_type",
+          "named": true
+        },
+        {
+          "type": "parenthesized_type",
           "named": true
         },
         {
@@ -12119,6 +12215,10 @@
             "named": true
           },
           {
+            "type": "parenthesized_type",
+            "named": true
+          },
+          {
             "type": "pointer_type",
             "named": true
           },
@@ -12355,6 +12455,10 @@
             "named": true
           },
           {
+            "type": "parenthesized_type",
+            "named": true
+          },
+          {
             "type": "pointer_type",
             "named": true
           },
@@ -12461,6 +12565,10 @@
           },
           {
             "type": "nullable_type",
+            "named": true
+          },
+          {
+            "type": "parenthesized_type",
             "named": true
           },
           {
@@ -12677,6 +12785,10 @@
           },
           {
             "type": "nullable_type",
+            "named": true
+          },
+          {
+            "type": "parenthesized_type",
             "named": true
           },
           {

@@ -1,0 +1,7 @@
+// One vector is written without parentheses: they show where a vector ends, before the counts
+// of an array of vectors (choice 3172).
+void main() {
+    var items = byte[16](1)
+    (vector byte[16]) one = (vector byte[16])items
+    _ = one
+}

@@ -1,0 +1,9 @@
+// Rows of vectors with no length are refused as rows of numbers are, and the hint writes the
+// vector in parentheses, as the type is shown (choice 3172).
+int count(read (vector byte[16])[2][] rows) {
+    return rows.length()
+}
+
+void main() {
+    print(1)
+}
