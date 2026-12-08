@@ -132,7 +132,8 @@ are for, the memory, as one budget.
    to the same depth; a name is matched byte for byte once its escapes are read, so `"id"` is `id`, and is a
    name twice beside it. A field of a whole number takes only a number written without a fraction or an exponent,
    `3` and not `3.0` or `3e0`, the rule by which `JsonValue` tells an `Integer` from a `Number` (serde, .NET and
-   Go refuse them too; Zig takes them); a field of a fraction takes a whole number as well.
+   Go refuse them too; Zig takes them); a field of a fraction takes a whole number as well, and a field of a
+   [`decimal`](decimal.md#read-from-outside) any number it holds exactly.
 
 4. **What each type is in JSON:**
 
@@ -141,6 +142,7 @@ are for, the memory, as one budget.
    | `bool` | `true`, `false` |
    | A whole number of any width | a number with no fraction or exponent, in the range of the field |
    | `float`, `double` | a number, with the fewest digits that read back as the same number |
+   | `decimal` | a number, with its digits as it holds them (`12.50`), read exactly and never through a `double` ([`decimal.md`](decimal.md#read-from-outside)) |
    | `char`, `string` | a string; a `char` is one character |
    | `List<byte>`, `byte[]` | a string in Base64 with its padding (RFC 4648), as .NET and Go write bytes; serde writes a list of numbers |
    | `T?` | `null`, or what `T` is |
@@ -149,7 +151,9 @@ are for, the memory, as one budget.
    | A struct | an object, its members written in the order of its fields and read in any order |
    | An enum | the name of its variant, as a string; a flags enum, an array of the names it holds |
    | A union | an object whose first member names the variant, then what the variant carries (proposal 5) |
-   | `DateTime`, `DateTimeOffset`, `Duration`, `Instant` | the text each writes and reads by hand ([`fields.md`](fields.md#the-model), proposal 4) |
+   | `DateTime`, `DateTimeOffset` | a string in RFC 3339, a moment of the model ([`fields.md`, proposal 15](fields.md#kinds-of-their-own)) |
+   | `Uuid` | a string, its text of RFC 9562 ([`uuid.md`](uuid.md#its-text-and-its-bytes)) |
+   | `Duration`, `Instant` | the text each writes and reads by hand ([`fields.md`](fields.md#the-model), proposal 4) |
 
    A distinct type is what its type is. The names written are those of [the table of names](fields.md#reading)
    (proposal 7), in the case the options ask for (proposal 9), and `as "name"` wins over every case.
@@ -229,19 +233,19 @@ are for, the memory, as one budget.
     and a number are lent as the bytes they are written with, with whether an escape is among them; their text
     is read only when it is asked for, into a new `string` or the program's own buffer. A program that compares a
     name with its own looks at the bytes and allocates nothing, as with `Utf8JsonReader`'s `ValueSpan`,
-    `ValueIsEscaped` and `CopyString`. A number is read when asked, as a `long` or a `double`, from its bytes,
-    with no copy, or kept as it is written, as jq keeps it. A token lends from the text it was given, so the
-    reader still keeps no text, and `more` and `rebase` stay: the text grows between two calls, and a token is
-    used before the next.
+    `ValueIsEscaped` and `CopyString`. A number is read when asked, as a `long`, a `double` or a `decimal`, from its
+    bytes, with no copy, or kept as it is written, as jq keeps it. A token lends from the text it was given, so the
+    reader still keeps no text, and `more` and `rebase` stay: the text grows between two calls, and a token is used
+    before the next.
 
 11. **`JsonWriter` writes tokens:** the beginning and the end of an object and of an array, a name, a string, a
-    whole number, a fraction, a truth value and `null`, into its buffer, passed on to an `IWriter` when asked
-    (`flushTo`), or to an `IAsyncWriter` with `await` (`flushToAsync`). It checks the structure (a name before
+    whole number, a fraction, a decimal, a truth value and `null`, into its buffer, passed on to an `IWriter` when
+    asked (`flushTo`), or to an `IAsyncWriter` with `await` (`flushToAsync`). It checks the structure (a name before
     each value of an object, a value after each name, nothing after the end), so that what it gives is JSON: a
     mistake is the program's, and a panic, as adding a member twice is today. It is the `IEncoder` of JSON
-    ([`fields.md`](fields.md#formats), proposal 13), so an `encode` written by hand writes through it, and a
-    program that writes JSON without a type uses it directly. The check costs a bit for each level open; if it
-    costs more than 1% on the records, the `encode` the compiler writes, right by how it is made, is spared it.
+    ([`fields.md`](fields.md#formats), proposal 13), so an `encode` written by hand writes through it, and a program
+    that writes JSON without a type uses it directly. The check costs a bit for each level open; if it costs more
+    than 1% on the records, the `encode` the compiler writes, right by how it is made, is spared it.
 
 ## Streams
 

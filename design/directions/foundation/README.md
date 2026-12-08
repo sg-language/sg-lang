@@ -81,7 +81,8 @@ latency, and low use of memory and of the processor.
 
 The order follows what each part needs (3070; the translation of messages added, 3081). Every part has its page
 since 8 December 2026. No part is decided yet; some of their proposals were decided before their parts start, on 8
-December 2026 (choices [3092 to 3158](../../decisions/2026-12-08.md)), each marked where it stands on its page.
+December 2026 (choices [3092 to 3158](../../decisions/2026-12-08.md)) and on 9 December 2026 (choice
+[3186](../../decisions/2026-12-09.md#a-decimal-number-of-the-language)), each marked where it stands on its page.
 
 | | Page | What it sets out |
 |---|---|---|
@@ -121,10 +122,12 @@ once, with a page and choices of its own (3068):
 | A wipe and a barrier for constant time | [`crypto.md`](crypto.md#what-the-language-gains) | Calls only `std` makes, which the C compiler cannot remove or turn into branches |
 | A union or an enum that will grow | [This page](#how-the-work-is-done), for the errors of `std`, [`HttpError`](http-framework.md#errors), [`DbError` and `DbValue`](sql.md#errors) | `open union`: a `match` outside the package of the type ends with `_`, so a variant a new version adds breaks no program, while inside it every variant is checked as today (3153). Built on 8 December 2026, and on the errors of `std` and its lists that grow ([3181 to 3183](../../decisions/2026-12-08.md#open-unions-and-enums-as-built)) |
 | The zero value of a type | [This page](#how-the-work-is-done), for options; [`fields.md`](fields.md#reading) | A field a literal leaves out takes the zero value of its type, `0`, `false`, `null`, `""`, an empty collection, unless its default is written; input from outside never makes one up (3154, 3155). Built for a literal and for `T[N]` alone on 8 December 2026, with the zero of each type ([3164 to 3171](../../decisions/2026-12-08.md#the-zero-value-of-each-type)); the reading of input comes with its part |
+| A decimal number | [`postgres.md`](postgres.md#what-the-language-gains), for `numeric`, and money everywhere | `decimal`, a number type held as C#'s is, 16 bytes that hold 28 or 29 digits: a number written where one is expected kept exactly, the whole numbers widening into it, operators that panic past its range, the scale kept for writing alone, rounding asked for by its way; its arithmetic written once in `std`. Decided to be a number type of the language before [its page](decimal.md) was written ([3186](../../decisions/2026-12-09.md#a-decimal-number-of-the-language)) |
 
-The pages of the server, middleware, TLS, PostgreSQL, HTTP/2, WebSocket and compression ask nothing of the language.
-[`postgres.md`](postgres.md#what-the-language-gains) asks `std` for two types it lacks, `Uuid` and `Decimal`, which
-come before its slice of values, each with a page of its own (3122).
+The pages of the server, middleware, TLS, HTTP/2, WebSocket and compression ask nothing of the language.
+[`postgres.md`](postgres.md#what-the-language-gains) asks for two types SG lacks, which come before its slice of
+values, each with a page of its own (3122): [`Uuid`](uuid.md), a type of `std`, and [`decimal`](decimal.md), a
+number type of the language (3186).
 
 ## Measured at the end
 

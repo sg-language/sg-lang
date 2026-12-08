@@ -330,8 +330,9 @@ What SG takes from them, by what they had to take back ([choice
 - **A check of every template when the program starts:** a function `check(TemplateText template)` of a type, called
   for each template the program gives it before `main` runs, so that a mistake of proposal 10 stops the program at
   its start rather than at the first run of its line; a member a type may leave out.
-- **More types of `std` that a type treats apart** (a `Uuid` or a `Decimal` in a command, through the model of
-  `fields.md`), each inside the type, by the record of a type.
+- **More types of `std` that a type treats apart,** each inside the type, by the record of a type. A `Uuid` or a
+  `decimal` in a command needs none: each is a kind of its own in [the model of
+  `fields.md`](fields.md#kinds-of-their-own), which `SqlText` reads by its `where`.
 - **The record of a type for a program's own types,** should a package's type need to tell types apart as `std`
   does.
 - **A letter that only one type takes,** as `N` in a message.
