@@ -213,7 +213,8 @@ open: a bound on connections and on their life, a time on every call, and trying
 
 Nothing. `Url` takes a template ([choice
 3137](../../decisions/2026-12-08.md#a-template-one-feature-for-texts-kept-apart)), a feature of the language with a
-page of its own, as `Message` and `SqlText` do; the client, the pools and the handlers are code of `std`.
+[page of its own](template.md), as `Message` and `SqlText` do; the client, the pools and the handlers are code of
+`std`.
 
 ## What it costs, and how it is measured
 

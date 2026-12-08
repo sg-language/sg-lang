@@ -182,8 +182,8 @@ SG takes .NET's templates whose values become fields, slog's two formats, OpenTe
 
 Nothing new: `LogText` takes a template ([choice
 3137](../../decisions/2026-12-08.md#a-template-one-feature-for-texts-kept-apart)), a feature of the language with a
-page of its own, as `Message`, `SqlText` and `Url` do; `Log.capture` is a function only a `test` block may call, as
-other functions of tests are.
+[page of its own](template.md), as `Message`, `SqlText` and `Url` do; `Log.capture` is a function only a `test`
+block may call, as other functions of tests are.
 
 ## What it costs, and how it is measured
 
