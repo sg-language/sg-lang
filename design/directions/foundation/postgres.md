@@ -62,7 +62,7 @@ tokio-postgres's commands sent without waiting, and not their default of TLS.
    ```json
    "database": {
      "address": "postgres://shop@db.internal:5432/shop?application_name=shop",
-     "password": "...",               // a Secret of part 6, or SHOP_DATABASE__PASSWORD_FILE
+     "password": "...",               // a Secret of part 6, or SHOP__DATABASE__PASSWORD_FILE
      "tls": "verify"
    }
    ```

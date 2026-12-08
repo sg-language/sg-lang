@@ -6,13 +6,17 @@ decided until the part starts and this page is gone over together (choice
 and get the numbers of choices then. It takes ADO.NET's way (choice
 [3072](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)): a source of connections with a pool, a
 connection opened and closed, commands with parameters, prepared, transactions with savepoints, readers that read
-a column as its type, async and cancellation all the way through, and no ORM. A driver of PostgreSQL on these
-contracts is [part 13](postgres.md).*
+a column as its type, async and cancellation all the way through, and no ORM. Some were decided before the part
+started, on 8 December 2026, each marked where it stands: the names of the contracts (proposals 1 and 2, choice
+3113), the pool's defaults (proposal 4, choice 3112), a command run by the source itself (proposal 5, choice
+3095), the text of a command (proposal 6, choices 3110 and 3111), and procedures and functions (proposal 18,
+choice 3114). A driver of PostgreSQL on these contracts is [part 13](postgres.md).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The contracts](#the-contracts) ·
 [A source with a pool](#a-source-with-a-pool) · [Commands](#commands) · [Reading rows](#reading-rows) ·
-[Transactions](#transactions) · [Errors](#errors) · [Not taken](#not-taken) ·
+[Transactions](#transactions) · [Errors](#errors) ·
+[Procedures and functions](#procedures-and-functions) · [Not taken](#not-taken) ·
 [What the language gains](#what-the-language-gains) · [What it costs](#what-it-costs-and-how-it-is-measured) ·
 [The slices](#the-slices)
 
@@ -55,9 +59,11 @@ as Dapper reads them; and a command that cannot be written with a value inside i
 
 ## The contracts
 
-1. **The three interfaces stay, and grow.** `IDriver` opens, `IConnection` runs commands and begins transactions,
-   `IRows` reads; each gains what ADO.NET's classes have (proposals 2 to 15). A program and a package write against
-   them and never against a driver.
+1. **The three interfaces stay, and grow.** *Their names were decided before the part started ([choice
+   3113](../../decisions/2026-12-08.md#commands-of-a-database)): `IDriver`, `IConnection` and `IRows`, with
+   `IAsyncConnection` and `IAsyncRows` beside them (proposal 2).* `IDriver` opens, `IConnection` runs commands and
+   begins transactions, `IRows` reads; each gains what ADO.NET's classes have (proposals 2 to 15). A program and a
+   package write against them and never against a driver.
 
 2. **Two sides, as every contract of SG has them:** `IConnection` and `IRows` wait on the thread, for a tool or a
    script; `IAsyncConnection` and `IAsyncRows` have the same methods, async and each with a token, for a server
@@ -74,7 +80,8 @@ as Dapper reads them; and a command that cannot be written with a value inside i
 ## A source with a pool
 
 4. **`DbSource` gives connections from a pool,** ADO.NET's `DbDataSource` and Go's `sql.DB`, written once in
-   `std` over any driver:
+   `std` over any driver. *Decided before the part started ([choice
+   3112](../../decisions/2026-12-08.md#commands-of-a-database)): one pool, in `std`, with the defaults below.*
 
    ```sg
    var db = try await DbSource.openAsync(read drivers, read settings.database.url, PoolOptions { max = 50 })
@@ -121,9 +128,10 @@ as Dapper reads them; and a command that cannot be written with a value inside i
 
 ## Commands
 
-6. **The text of a command cannot hold a value.** A command takes `SqlText`, a type that holds a text known when
-   the program is compiled, or a `$"..."` whose values become the parameters of the command, never parts of its
-   text:
+6. **The text of a command cannot hold a value.** *Decided before the part started ([choices 3110 and
+   3111](../../decisions/2026-12-08.md#commands-of-a-database)).* A command takes `SqlText`, a type that holds
+   a text known when the program is compiled, or a `$"..."` whose values become the parameters of the command,
+   never parts of its text:
 
    ```sg
    var rows = try await conn.queryAsync<Order>($"select * from orders where customer = {name} and total > {min}")
@@ -135,6 +143,24 @@ as Dapper reads them; and a command that cannot be written with a value inside i
    (`?`, `$1`, `@p1`). A text made while the program runs (a name of a table chosen from a list) goes through
    `SqlText.trusted(text)`, written where it is used, so that a review finds every one. A value put into SQL as
    text is the oldest flaw of programs on the web; here it is not a rule a program follows but one it cannot break.
+
+   A `SqlText` written into another's `$"..."` is not a value: its text and its values join the command, the
+   places numbered again, so a command is put together in parts with no builder:
+
+   ```sg
+   SqlText sql = $"select id, customer, total from orders where true"
+   if customer is not null {
+       sql = $"{sql} and customer = {customer}"
+   }
+   if since is not null {
+       sql = $"{sql} and placed >= {since}"
+   }
+   var orders = try await db.queryAsync<Order>(sql, read ctx.aborted)
+   // sent as: select ... where true and customer = $1 and placed >= $2, with customer and since apart
+   ```
+
+   Without it, a part that holds values would reach a command only as text, through `SqlText.trusted`, which
+   takes a text and no values.
 
 7. **Values of a parameter** are the types `std` has: a whole number, a fraction, a `bool`, a text, bytes, a
    `DateTime`, `null` through `T?`, and a list of one of them (for `= any({ids})`); a value of a program's type
@@ -232,6 +258,33 @@ as Dapper reads them; and a command that cannot be written with a value inside i
 17. **The log of a command** ([`observability.md`](observability.md)) writes its text, never the values of its
     parameters, and its time; the values of a command are the data of the program's users.
 
+## Procedures and functions
+
+18. **A procedure or a function of the database is called by the text of a command.** *Decided before the part
+    started ([choice 3114](../../decisions/2026-12-08.md#commands-of-a-database)).* A function is a `select`, a
+    procedure a `call`, written in `SqlText` as any command, their arguments parameters:
+
+    ```sg
+    long total = try await db.queryValueAsync<long>($"select order_total({id})", read ctx.aborted)
+    var lines = try await db.queryAsync<Line>($"select * from order_lines({id})", read ctx.aborted)
+    _ = try await db.executeAsync($"call close_day({day})", read ctx.aborted)
+
+    // archive_orders(before date, out archived bigint): its out parameter comes back as a row
+    Archived? archived = try await db.queryFirstAsync<Archived>($"call archive_orders({before}, null)",
+                                                                read ctx.aborted)
+    ```
+
+    A procedure of PostgreSQL gives its `OUT` and `INOUT` parameters back as one row, read as any row (proposal
+    12), a `null` written in the place of each `OUT`; one that gives several results is read with
+    `nextResultAsync` (proposal 13). A name of a procedure chosen while the program runs goes through
+    `SqlText.trusted`, as any text made then (proposal 6). A function the program gives the database, SQLite's
+    `create_function`, is the driver's own, added when a program asks.
+
+    There is no kind of command and no direction of a parameter, ADO.NET's `CommandType.StoredProcedure` and
+    `ParameterDirection.Output`: they serve a driver that sends the call of a procedure apart from a text, as the
+    protocol of SQL Server can, and even there a text says the same, `declare @id bigint; exec place_order
+    @customer = @p1, @id = @id output; select @id`. Npgsql turns a `StoredProcedure` into such a text itself.
+
 ## Not taken
 
 - **An ORM, change tracking, queries written in the language** (Entity Framework, LINQ): a program writes SQL, and
@@ -244,12 +297,16 @@ as Dapper reads them; and a command that cannot be written with a value inside i
 - **Bulk copy as a contract** (`COPY`, `SqlBulkCopy`): a driver gives it as its own; batches (proposal 10) cover
   most of what it is used for.
 - **Transactions across databases** (`TransactionScope`, two-phase commit).
+- **A kind of command and a direction of a parameter** (`CommandType.StoredProcedure`, `ParameterDirection`): a
+  procedure is called by the text of a command (proposal 18).
+- **A builder of commands:** a `SqlText` joins another's `$"..."` with its values (proposal 6).
 
 ## What the language gains
 
-- **`SqlText`** takes `$"..."` with its template and its values apart: the feature of
+- **`SqlText`** (choices 3110 and 3111) takes `$"..."` with its template and its values apart: the feature of
   [`Message`](localization.md#what-the-language-gains), one feature for both, a type of `std` that a formatted text
-  given to it keeps apart. A text made while the program runs reaches a command only through `SqlText.trusted`.
+  given to it keeps apart. A text made while the program runs reaches a command only through `SqlText.trusted`,
+  and a `SqlText` written into another's `$"..."` joins it with its values.
 - Nothing else: the contracts, the pool and the transactions are code of `std`; rows into structs are a format of
   `fields.md`; a transaction tried again takes a lent async function, which the language has.
 

@@ -3,9 +3,11 @@
 *Part 7 of [the foundation](README.md). Written on 7 December 2026, before any of it is built. Nothing here is
 decided until the part starts and this page is gone over together (choice
 [3069](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)); the proposals are numbered on this page,
-and get the numbers of choices then. It sets out how a request finds its endpoint, what an endpoint asks for and
-gives, and the links made from a route, inside [the framework](http-framework.md) of part 6; middleware ready to
-use is part 8.*
+and get the numbers of choices then. Some were decided before, on 8 December 2026, each marked where it stands:
+the template, the case of a path and the slash at its end (proposals 1 to 3, choices 3098 to 3100), the shapes of
+an endpoint (proposal 9, choice 3096), and a description of the API as the last slice (proposal 15, choices 3102
+and 3103). It sets out how a request finds its endpoint, what an endpoint asks for and gives, and the links made
+from a route, inside [the framework](http-framework.md) of part 6; middleware ready to use is part 8.*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [Templates](#templates) · [Finding the endpoint](#finding-the-endpoint) ·
@@ -53,13 +55,15 @@ a template changed in one place changes every link.
 | http.zig | `/orders/:id`, `*` | A tree | - | The action reads `req.param("id")` | None |
 
 SG takes Go's and axum's error when the program starts for two routes that could take one request, and the most
-specific wins of all three; axum's types that say what an endpoint asks for, in a few shapes since SG has no
-functions of any number of type parameters; ASP.NET Core's struct of parameters (`[AsParameters]`), its groups, what
-an endpoint says of itself for the links before it, and its links made from a route by its name.
+specific wins of all three; ASP.NET Core's matching that ignores the case of a letter, for the letters of ASCII
+alone; axum's types that say what an endpoint asks for, in a few shapes since SG has no functions of any number of
+type parameters; ASP.NET Core's struct of parameters (`[AsParameters]`), its groups, what an endpoint says of
+itself for the links before it, and its links made from a route by its name.
 
 ## Templates
 
-1. **A route is a method, a template and a function:**
+1. **A route is a method, a template and a function.** *Decided before the part started ([choice
+   3098](../../decisions/2026-12-08.md#templates-the-case-of-a-path-and-the-slash-at-its-end)).*
 
    ```sg
    app.routes.get("/orders/{id}", getOrder)
@@ -70,20 +74,31 @@ an endpoint says of itself for the links before it, and its links made from a ro
    A template is segments between `/`: a word matched as written; `{name}`, one whole segment, its value; and
    `{*name}`, last, the rest of the path, slashes and all, possibly empty. A template has no types, no constraints,
    no optional segments and no defaults: the type of what the endpoint asks for reads the value
-   ([proposal 7](#what-an-endpoint-asks-for)), and a segment that may be missing is two routes. A template is
-   checked when it is added: a name twice, a `{` not closed, `{*name}` not last, a segment of a value and a word
-   together (`/v{n}`) are errors at the start.
+   ([proposal 7](#what-an-endpoint-asks-for)), and a segment that may be missing is two routes. So `/orders/abc`
+   reaches the route `/orders/{id}`, and an `id` that does not read as a `long` is answered 400 with
+   `"parameter": "id"`, where ASP.NET Core's `/orders/{id:int}` answers 404, as if no route had the path. A
+   template is checked when it is added: a name twice, a `{` not closed, `{*name}` not last, a segment of a value
+   and a word together (`/v{n}`) are errors at the start.
 
-2. **A path is matched as it was sent, exactly.** The case of each letter counts, as in Go and axum (ASP.NET Core
-   ignores it): `/Orders` is not `/orders`, so that one resource has one name, and a cache in front keeps one copy.
-   The path is cut at each `/` as it came, and each value is decoded after, so a `%2F` inside a segment is a `/` in
-   its value and never makes two segments of one; `.` and `..` segments are refused before any route is looked at
-   (400), as a server of files must refuse them.
+2. **A path is matched with the case of the letters of ASCII ignored, and nothing else changed.** *Decided before
+   the part started ([choice
+   3099](../../decisions/2026-12-08.md#templates-the-case-of-a-path-and-the-slash-at-its-end)).*
+   `/Orders/7` finds the route `/orders/{id}`, as in ASP.NET Core; Go and axum tell the two apart. Only the
+   letters `A` to `Z` are taken as `a` to `z`, and every other character matches itself alone, so `/ürün` and
+   `/ÜRÜN` are two paths: the case of the rest of Unicode is a table that changes with its versions, and an answer
+   that depends on the language (in Turkish `I` is the capital of `ı`, not of `i`), where a route matches the same
+   on every machine and in every version. The value of a route is given as it was sent: `/Orders/AbC` gives the
+   `id` `AbC`. Two routes that differ only in the case of their letters take the same requests, an error at the
+   start ([proposal 4](#finding-the-endpoint)), and a request is answered where it is, never sent to the case its
+   route is written in. The path is cut at each `/` as it came, and each value is decoded after, so a `%2F` inside
+   a segment is a `/` in its value and never makes two segments of one; `.` and `..` segments are refused before
+   any route is looked at (400), as a server of files must refuse them.
 
-3. **A slash at the end counts.** `/orders` and `/orders/` are two paths. When a request finds no route but its
-   path with the slash added or taken away has one, it is sent there with 308, the query kept, so that a link
-   written either way works and the program has one route; `RouterOptions.redirectSlash` turns it off. The
-   target of the redirect is a path of the site, never a host.
+3. **A slash at the end counts.** *Decided before the part started ([choice
+   3100](../../decisions/2026-12-08.md#templates-the-case-of-a-path-and-the-slash-at-its-end)).* `/orders` and
+   `/orders/` are two paths. When a request finds no route but its path with the slash added or taken away has one,
+   it is sent there with 308, the query kept, so that a link written either way works and the program has one route;
+   `RouterOptions.redirectSlash` turns it off. The target of the redirect is a path of the site, never a host.
 
 ## Finding the endpoint
 
@@ -92,7 +107,8 @@ an endpoint says of itself for the links before it, and its links made from a ro
    `/orders/new` goes to the first. Two routes of one method that some path matches and neither is more specific
    than the other (`/{a}/edit` and `/orders/{id}`, both matched by `/orders/edit`) are an error when the program
    starts, naming both and a path they share, as Go and axum refuse them; ASP.NET Core finds the tie only when such
-   a request comes, and answers it 500.
+   a request comes, and answers it 500. Two routes whose words differ only in the case of a letter, `/Orders` and
+   `/orders`, tie the same way ([proposal 2](#templates)).
 
 5. **The method after the path.** A path that matches a route of another method only is answered 405, with
    `allow` naming the methods it has. `HEAD` goes to the route of `GET` when it has none of its own, and the
@@ -100,11 +116,12 @@ an endpoint says of itself for the links before it, and its links made from a ro
    of CORS (part 8) has answered it. What matches nothing goes to the fallback when the program has one
    (`routes.fallback(f)`, for a page that a script in the browser routes itself), else 404.
 
-6. **Matched without allocating, in time that follows the path.** When the program starts, the routes are made
-   into a tree of segments laid out in arrays, a word matched by its length and its bytes, as the names of a type
-   are found ([`fields.md`](fields.md#reading)); a request walks it once, and its values are places in the path,
-   lent, decoded into the context's room only when they hold a `%`. The tree is read by every thread and never
-   changes after the start, so it takes no lock. A program with no routes pays nothing for the router.
+6. **Matched without allocating, in time that follows the path.** When the program starts, the routes are made into
+   a tree of segments laid out in arrays, its words in small letters, a word matched by its length and its bytes, as
+   the names of a type are found ([`fields.md`](fields.md#reading)), each letter of ASCII of the path made small as
+   it is compared ([proposal 2](#templates)); a request walks it once, and its values are places in the path, lent,
+   decoded into the context's room only when they hold a `%`. The tree is read by every thread and never changes
+   after the start, so it takes no lock. A program with no routes pays nothing for the router.
 
 ## What an endpoint asks for
 
@@ -157,7 +174,8 @@ an endpoint says of itself for the links before it, and its links made from a ro
    ([part 6, proposals 7 and 8](http-framework.md#the-context-of-a-request)): a type that borrows from the body
    cannot be given beside the context it borrows.
 
-9. **The shapes, each a method of its own name:**
+9. **The shapes, each a method of its own name.** *Decided before the part started ([choice
+   3096](../../decisions/2026-12-08.md#the-shapes-of-an-endpoint)).*
 
    | Method of the routes | The function | For |
    |---|---|---|
@@ -169,7 +187,10 @@ an endpoint says of itself for the links before it, and its links made from a ro
    are found from the function given, so a route is written with its template and the function's name alone. A
    parameter the function does not use is still written: one shape for each kind of method, as Go's handlers have
    one, where axum has one for each list of extractors. The language has no overloads, and an endpoint of a
-   shape of its own goes through `map` and reads what it needs from the context.
+   shape of its own goes through `map` and reads what it needs from the context. No door of overloads is opened
+   for endpoints: when they grow, it is by the step [deferred](../../deferred.md) with the state of a program
+   (choice [3094](../../decisions/2026-12-08.md#the-state-of-a-program-and-commands-on-the-pool)), each parameter
+   found by its type when the program is compiled, and these shapes are the first it takes.
 
 10. **Kept as a value, called through one table.** Each route keeps its function in an `Endpoint<T, B, S, A>` that
     names `IEndpoint` ([`async-function-values.md`](async-function-values.md#routing-with-it)): it reads `T` and
@@ -222,10 +243,12 @@ an endpoint says of itself for the links before it, and its links made from a ro
     app.routes.get("/orders/{id}", getOrder, Route { name = "order", policy = "staff" })
     ```
 
-    `Route` is a struct of options, as `JsonOptions` is: `name` for links, `policy` for authorization, `cors`,
-    `rateLimit`, `maxBodyBytes` (this route's limit on a body, [part 5, proposal
-    15](http-server.md#what-the-application-is-given)), `timeout`, `tags` and a `summary` for the description of
-    the API; a group gives its own to its routes, a route's own over them. A link reads them in
+    `Route` is a struct of options, as `JsonOptions` is: `name` for links, `policy` and `anonymous` for
+    authorization ([part 8, proposal 12](http-middleware.md#who-asks-and-may-they)), `cors`, `rateLimit`,
+    `maxBodyBytes` (this route's limit on a body, [part 5, proposal
+    15](http-server.md#what-the-application-is-given)), `timeout`, `cache` and `compress` ([part 8, proposals 16
+    and 18](http-middleware.md#caching-and-compression)), `tags` and a `summary` for the description of the API; a
+    group gives its own to its routes, a route's own over them. A link reads them in
     `ctx.endpoint` before the endpoint runs ([part 6, proposal 16](http-framework.md#the-pipeline)), and with them
     the template, the method and the name. A value of a type of the program, for a link of the program, is kept
     as items are, by its type (`Route { extra = ... }`,
@@ -248,13 +271,17 @@ an endpoint says of itself for the links before it, and its links made from a ro
 
 ## A description of the API
 
-15. **An OpenAPI document made from the routes,** as ASP.NET Core makes one since .NET 9: each route's method,
-    template, values of the route and the query, body, answers and errors, from the types of its function, and
-    from `Route`'s `tags` and `summary`; served at a path the program names, or written to a file when the
-    program is built, for the clients made from it. It needs the language to describe a type, its fields, their
-    types and names outside and which have a default, without a value: a third member the compiler makes from
-    the fields, beside `encode` and `decode` ([what the language gains](#what-the-language-gains)). It is the
-    last slice, and may wait for a program that asks.
+15. **An OpenAPI document made from the routes,** as ASP.NET Core makes one since .NET 9. *Decided before the
+    part started ([choices 3102 and
+    3103](../../decisions/2026-12-08.md#a-description-of-a-type-for-openapi)).* Each route's method, template,
+    values of the route and the query, body, answers and errors, from the types of its function, and from
+    `Route`'s `tags` and `summary`; served at a path the program names, or written to a file when the program is
+    built, for the clients made from it. It needs the language to describe a type, its fields, their types and
+    names outside and which have a default, without a value: `describe`, a third member the compiler makes from
+    the fields, beside `encode` and `decode` ([`fields.md`, proposal 14](fields.md#a-description-of-a-type)). It
+    is the last slice of this part, built without waiting for a program that asks. The checks of
+    [`IValidatable`](http-framework.md#errors) are code, so they are not in the schema; a check written as a word
+    on a field ([deferred by choice 3084](../../decisions/2026-12-07.md#two-words-on-a-field-again)) would be.
 
 ## Not taken
 
@@ -262,7 +289,11 @@ an endpoint says of itself for the links before it, and its links made from a ro
   the value, so a template says nothing a type says again; two routes told apart only by a constraint are a door
   to the ties ASP.NET Core finds at a request.
 - **Optional segments and defaults in a template** (`{id?}`, `{id=1}`): two routes.
-- **Matching in any case:** one name for a resource.
+- **The case of every letter of Unicode ignored** (`/ÜRÜN` as `/ürün`): a table that changes with the versions of
+  Unicode, and an answer that depends on the language; only the letters of ASCII are matched in either case
+  (proposal 2).
+- **A request sent to the case its route is written in** (a redirect from `/Orders` to `/orders`): it is
+  answered where it is, as in ASP.NET Core.
 - **A function of any signature** (ASP.NET Core's, axum's extractors): the language has no overloads and no
   functions of any number of type parameters, and a few shapes, each a method of its own, say the same.
 - **Reading a body into a parameter by its kind** (ASP.NET Core's inference of a complex type from the body): the
@@ -275,9 +306,10 @@ an endpoint says of itself for the links before it, and its links made from a ro
 
 ## What the language gains
 
-- **A description of a type** (proposal 15): a member the compiler makes from the fields, beside `encode` and
-  `decode`, written into a describer that a format of schemas implements (OpenAPI, JSON Schema); a type that names
-  `IDescribable` gets it. Only for the last slice.
+- **A description of a type** (proposal 15, choices 3102 and 3103): `describe`, a member the compiler makes from
+  the fields beside `encode` and `decode`, written into a describer that a format of schemas implements (OpenAPI,
+  JSON Schema), for every type that names `IEncodable` or `IDecodable`, and left out of a program that never calls
+  it; [`fields.md`, proposal 14](fields.md#a-description-of-a-type) sets it out. For the last slice.
 - Nothing else: the router is code of `std` over an async function kept as a value (part 3), the code made from
   fields (part 2) and the framework (part 6).
 
@@ -302,7 +334,7 @@ an endpoint says of itself for the links before it, and its links made from a ro
    the answers of `std`.
 3. **Groups and what a route says:** groups of a prefix and of a host, their links, `Route`, `ctx.endpoint`.
 4. **Links made from a route.**
-5. **A description of the API,** with the description of a type, when a program asks.
+5. **A description of the API,** with the description of a type, the last slice of the part.
 
 Each slice is tested interpreted and compiled, under the sanitizers; the reading of a path, a route and a query is
 fuzzed, and so is the making of a tree from templates; each is measured before and after, the two taken in turns.

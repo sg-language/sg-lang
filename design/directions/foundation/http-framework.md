@@ -3,11 +3,12 @@
 *Part 6 of [the foundation](README.md). Written on 7 December 2026, before any of it is built. Nothing here is
 decided until the part starts and this page is gone over together (choice
 [3069](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)); the proposals are numbered on this page,
-and get the numbers of choices then. Some were decided before, on 8 December 2026, each marked where it stands:
-the state of a program and its items (proposals 3, 4 and 11, choice 3094), the problems that answer errors and the
-check of what was read (proposals 20 and 21, choices 3092 and 3093). It is the layer of ASP.NET Core: what a program writes, above
-[the server](http-server.md) of part 5. Routing, what an endpoint asks for and the links made from a route are
-[`http-routing.md`](http-routing.md), part 7; middleware ready to use is part 8.*
+and get the numbers of choices then. Some were decided before, on 8 December 2026, each marked where it stands: the
+state of a program and its items (proposals 3, 4 and 11, choice 3094), the problems that answer errors and the check
+of what was read (proposals 20 and 21, choices 3092 and 3093), the names of settings in the environment (proposal
+23, choice 3101) and a `test` block that awaits (proposal 32, choice 3097). It is the layer of ASP.NET Core: what a
+program writes, above [the server](http-server.md) of part 5. Routing, what an endpoint asks for and the links made
+from a route are [`http-routing.md`](http-routing.md), part 7; middleware ready to use is part 8.*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The program](#the-program) ·
@@ -109,7 +110,8 @@ server, which `TestServer` does not.
    processes](http-server.md#several-processes) (the master runs none of it, so it opens no database), and the
    [server in memory](#the-server-in-memory) of a test, which starts the program the way it starts in
    production. Before it is called the framework has read the settings of the server, set the log and named the
-   environment; `"SHOP"` is the name of the program's settings in the environment ([proposal 23](#settings)).
+   environment; `"SHOP"` is the name of the program's settings in the environment, the first level of their
+   names, `SHOP__` ([proposal 23](#settings)).
    `AppError` holds an error of any part of `std` that a start meets, which `try` turns into it, or a text of
    the program's.
 
@@ -119,17 +121,17 @@ server, which `TestServer` does not.
    `IHttpApplication`, as part 5 shows.
 
 3. **The state of a program is a struct of its own.** *Decided before the part started ([choice
-   3094](../../decisions/2026-12-08.md#the-state-of-a-program-and-commands-on-the-pool)).* Its services are its fields: a source of connections to
-   a database, a client of another service, a cache, the settings. It is made in `start`, in the order the
-   program writes, each given what it needs, and held `shared`: every connection's task reads it, so what it
-   changes while it serves is `atomic` or `locked`, and the compiler holds a program to that
-   ([part 5, proposal 2](http-server.md#the-server)). An endpoint asks for it as a parameter, `read Shop shop`
-   (part 7); a link of the pipeline is given a `share` of it, or of the one service it needs, when it is built,
-   as a middleware of ASP.NET Core is given its singletons in its constructor. There is no container: what a
-   service needs is passed by the code that makes it, and a service missing is an error of the compiler, not of
-   the first request. A source of a database is a pool, and runs a command on a connection of its own for that
-   command alone ([`sql.md`, proposal 5](sql.md#a-source-with-a-pool)), so endpoints that share it wait for no
-   one's long query, as Go's `sql.DB` and ADO.NET's `DbDataSource` let them.
+   3094](../../decisions/2026-12-08.md#the-state-of-a-program-and-commands-on-the-pool)).* Its services are its
+   fields: a source of connections to a database, a client of another service, a cache, the settings. It is made in
+   `start`, in the order the program writes, each given what it needs, and held `shared`: every connection's task
+   reads it, so what it changes while it serves is `atomic` or `locked`, and the compiler holds a program to that
+   ([part 5, proposal 2](http-server.md#the-server)). An endpoint asks for it as a parameter, `read Shop shop` (part
+   7); a link of the pipeline is given a `share` of it, or of the one service it needs, when it is built, as a
+   middleware of ASP.NET Core is given its singletons in its constructor. There is no container: what a service
+   needs is passed by the code that makes it, and a service missing is an error of the compiler, not of the first
+   request. A source of a database is a pool, and runs a command on a connection of its own for that command alone
+   ([`sql.md`, proposal 5](sql.md#a-source-with-a-pool)), so endpoints that share it wait for no one's long query,
+   as Go's `sql.DB` and ADO.NET's `DbDataSource` let them.
 
    Go's `net/http` started the same way in 2012, with the state a struct of the program and no container, and
    Rust's frameworks came to it: actix-web's `Data<T>` and axum's `Extension<T>`, found by their type while the
@@ -141,10 +143,11 @@ server, which `TestServer` does not.
    written for them does not change.
 
 4. **What lives for one request is a value of the endpoint.** *Decided ([choice
-   3094](../../decisions/2026-12-08.md#the-state-of-a-program-and-commands-on-the-pool)).* A connection taken from the pool, a transaction: an
-   endpoint takes it and it is let go of when the endpoint ends, on every way out, by ownership; ASP.NET Core
-   makes it a scoped service and lets it go with the scope. One that a link begins for the rest of the pipeline
-   (a transaction for each request) is [an item](#the-context-of-a-request) the link sets and ends after `next`.
+   3094](../../decisions/2026-12-08.md#the-state-of-a-program-and-commands-on-the-pool)).* A connection taken from
+   the pool, a transaction: an endpoint takes it and it is let go of when the endpoint ends, on every way out, by
+   ownership; ASP.NET Core makes it a scoped service and lets it go with the scope. One that a link begins for the
+   rest of the pipeline (a transaction for each request) is [an item](#the-context-of-a-request) the link sets and
+   ends after `next`.
 
 ## The context of a request
 
@@ -279,8 +282,9 @@ server, which `TestServer` does not.
     a link of authentication (part 8) and read by the links of authorization and by endpoints.
 
 11. **Items: a value of each type, for the rest of the request.** *Decided ([choice
-    3094](../../decisions/2026-12-08.md#the-state-of-a-program-and-commands-on-the-pool)).* A link sets one, and what runs after it reads
-    it by its type; ASP.NET Core's `Features`, axum's `Extensions`, Go's values of a context:
+    3094](../../decisions/2026-12-08.md#the-state-of-a-program-and-commands-on-the-pool)).* A link sets one, and
+    what runs after it reads it by its type; ASP.NET Core's `Features`, axum's `Extensions`, Go's values of a
+    context:
 
     ```sg
     struct Tenant {
@@ -407,14 +411,14 @@ server, which `TestServer` does not.
     }
     ```
 
-    `try` turns a `JsonError` and an `IoError` into it, by
-    [error conversion](../../rules/errors.md#error-conversion); the readers of a form, a query and a route
-    (part 7) and the errors of `std` that a program meets in an endpoint (a database's, part 10) get variants as
-    their parts are built. An error of the program's own type is turned by the program, `HttpError.status(404)`,
-    `HttpError.problem(...)`. The framework answers an error given back before the answer has begun, as
-    [part 5, proposal 3](http-server.md#the-server) answers one of the application: a `Problem` as it says, a
-    `Json` 400 or 422 (proposal 20), an `Io` 500, but an `Io` of a client that has gone gets no answer, as part 5 counts it. Once the
-    answer has begun, the connection is cut. A panic ends the task of the connection alone (choices 2619 to
+    `try` turns a `JsonError` and an `IoError` into it, by [error
+    conversion](../../rules/errors.md#error-conversion); the readers of a form, a query and a route (part 7) and the
+    errors of `std` that a program meets in an endpoint (a database's, part 10) get variants as their parts are
+    built. An error of the program's own type is turned by the program, `HttpError.status(404)`,
+    `HttpError.problem(...)`. The framework answers an error given back before the answer has begun, as [part 5,
+    proposal 3](http-server.md#the-server) answers one of the application: a `Problem` as it says, a `Json` 400 or
+    422 (proposal 20), an `Io` 500, but an `Io` of a client that has gone gets no answer, as part 5 counts it. Once
+    the answer has begun, the connection is cut. A panic ends the task of the connection alone (choices 2619 to
     2634).
 
 20. **The answers of errors are problems of RFC 9457.** *Decided before the part started ([choice
@@ -492,16 +496,16 @@ server, which `TestServer` does not.
 
     and the `decode` that the compiler makes ([`fields.md`](fields.md#reading)) calls it once the fields are read,
     so every way a value comes in, a body, a form, a query, the settings, a row, checks it, and what it finds are
-    errors of reading, with their codes, places and messages, all of them gathered ([proposal 20](#errors)).
-    Each `check` adds its error and goes on to the next line. A field that did not read leaves no value to
-    check, so `validate` is called only when every field has read: a client is told first of the values that
-    did not read, then, once they read, of those that fail a check, as ASP.NET Core calls `IValidatableObject`
-    only when its properties are valid. A rule over two fields is written the same way. A name given to `check` is a field's, and its place is written in the name the format
-    reads (`as "name"`, [`fields.md`](fields.md#words-on-a-field)). This is a check of what comes in, not a rule
-    that every value of the type holds: a program that builds a `SignUp` is not checked. The rule on every value,
-    a word in front of a field (`range(13, 120) int age`, [deferred by choice
-    3084](../../decisions/2026-12-07.md#two-words-on-a-field-again)), is not needed for the framework to start
-    and waits; it can come later beside this, its failures errors of reading too.
+    errors of reading, with their codes, places and messages, all of them gathered ([proposal 20](#errors)). Each
+    `check` adds its error and goes on to the next line. A field that did not read leaves no value to check, so
+    `validate` is called only when every field has read: a client is told first of the values that did not read,
+    then, once they read, of those that fail a check, as ASP.NET Core calls `IValidatableObject` only when its
+    properties are valid. A rule over two fields is written the same way. A name given to `check` is a field's, and
+    its place is written in the name the format reads (`as "name"`, [`fields.md`](fields.md#words-on-a-field)). This
+    is a check of what comes in, not a rule that every value of the type holds: a program that builds a `SignUp` is
+    not checked. The rule on every value, a word in front of a field (`range(13, 120) int age`, [deferred by choice
+    3084](../../decisions/2026-12-07.md#two-words-on-a-field-again)), is not needed for the framework to start and
+    waits; it can come later beside this, its failures errors of reading too.
 
 22. **In development, the error is shown.** When the environment ([proposal 27](#settings)) is `development`, the
     answer of a 500 says the error and where it was given back, as ASP.NET Core shows its page of exceptions
@@ -509,20 +513,30 @@ server, which `TestServer` does not.
 
 ## Settings
 
-23. **One struct, from several sources, each over the one before.** `host.settings<T>()` reads the program's
-    settings into `T`, any type that names `IDecodable`, through [`fields.md`](fields.md#what-uses-it), from:
+23. **One struct, from several sources, each over the one before.** *The names in the environment were decided
+    before the part started ([choice
+    3101](../../decisions/2026-12-08.md#settings-in-the-environment)).*
+    `host.settings<T>()` reads the program's settings into `T`, any type that names `IDecodable`, through
+    [`fields.md`](fields.md#what-uses-it), from:
     1. `settings.json` in the working folder, and `settings.{environment}.json` over it, as ASP.NET Core reads
        `appsettings.json`;
-    2. the environment: a variable named with the program's name, and the path of a field in capitals with `__`
-       between levels and `_` between words, so `SHOP_DATABASE__MAX_CONNECTIONS` is `database.maxConnections`,
-       and an item of a list its number, `SHOP_ADMINS__0`;
+    2. the environment: the program's name and the path of a field, in capitals, with `__` after the name and
+       between levels and `_` between words, so `SHOP__DATABASE__MAX_CONNECTIONS` is `database.maxConnections`,
+       `SHOP__PAGE_SIZE` is `pageSize`, and an item of a list its number, `SHOP__ADMINS__0`;
     3. the command line: `--database.maxConnections=20`;
     4. in a test, what the test gives ([proposal 32](#the-server-in-memory)).
 
     A field with a default may be left out of all of them, and one without a default is an error at the start
     when none sets it. A name under the program's name that is no setting is an error, so that
-    `SHOP_DATABSE__PORT` fails at the start, where ASP.NET Core passes over it and the program runs with the
+    `SHOP__DATABSE__PORT` fails at the start, where ASP.NET Core passes over it and the program runs with the
     default.
+
+    The program's name is a level of its own, `SHOP__` and not `SHOP_`, so that what a platform sets is never
+    under it. Kubernetes gives every container variables for each service beside it, for a service named `shop`
+    `SHOP_SERVICE_HOST`, `SHOP_SERVICE_PORT`, `SHOP_PORT=tcp://10.0.0.11:80` and `SHOP_PORT_80_TCP_ADDR`, and
+    none of them begins with `SHOP__`. Read under `SHOP_`, they would stop the program at its start, as they stop
+    Confluent's images of Kafka, which read every variable that begins with `KAFKA_` as a setting, beside a
+    service named `kafka`.
 
 24. **A file of settings may hold comments,** and a comma after the last item, as .NET's do. JSON gains the
     option (`JsonOptions.comments`), off by default, and the reader of settings alone turns it on: a body of a
@@ -532,7 +546,7 @@ server, which `TestServer` does not.
 
     ```text
     settings.json: $.database.port: must be a number (line 4, column 13)
-    environment SHOP_DATABASE__PORT: must be a number
+    environment SHOP__DATABASE__PORT: must be a number
     settings.production.json: $.pageSize: must be from 1 to 500
     ```
 
@@ -541,7 +555,7 @@ server, which `TestServer` does not.
     first request.
 
 26. **Secrets.** A setting is read from a file when its variable ends in `_FILE`:
-    `SHOP_DATABASE__PASSWORD_FILE=/run/secrets/db` sets `database.password` to the text of that file, without its
+    `SHOP__DATABASE__PASSWORD_FILE=/run/secrets/db` sets `database.password` to the text of that file, without its
     last line break, as the images of PostgreSQL read theirs, and as Docker and Kubernetes hand secrets over. A
     field of the type `Secret` holds its text and writes `***` wherever it is written, `$"{settings}"`, the log,
     JSON; `reveal()` lends the text to the call that needs it, and its bytes are written over when it ends. A
@@ -550,13 +564,13 @@ server, which `TestServer` does not.
 27. **Read once.** Settings are read at the start and do not change while the program serves: a program never
     holds two versions of them at once. A change is taken by a restart, or by [the reload of part
     5](http-server.md#several-processes), which starts new workers. The environment is named by
-    `SHOP_ENVIRONMENT`, `production` by default; `development` and `test` are the other two the framework knows.
+    `SHOP__ENVIRONMENT`, `production` by default; `development` and `test` are the other two the framework knows.
 
 28. **The server's own settings come from the same sources.** The section `server` (its addresses, its limits,
     its times to stop, its processes) is read into the options of [part 5](http-server.md#limits), so an operator
-    changes a limit with a variable, `SHOP_SERVER__LIMITS__MAX_BODY_BYTES`, without a new build. A program that
+    changes a limit with a variable, `SHOP__SERVER__LIMITS__MAX_BODY_BYTES`, without a new build. A program that
     sets one in `start` wins over all of them. With none, the server listens on `localhost:8080`; in a container
-    it is given `SHOP_SERVER__URLS`.
+    it is given `SHOP__SERVER__URLS`.
 
 ## Start and end
 
@@ -612,7 +626,9 @@ server, which `TestServer` does not.
     server of its own and runs none of Kestrel's code. A client sends requests and reads answers (a status,
     headers, a body, JSON read into a type), and keeps cookies when asked; `server.connectAsync()` gives the
     client's end of a stream, for a test that writes bytes no client would. Tests run side by side, each with its
-    server. A `test` block gains `await` ([what the language gains](#what-the-language-gains)).
+    server. A `test` block gains `await` (decided before the part started, [choice
+    3097](../../decisions/2026-12-08.md#a-test-that-awaits); [what the language
+    gains](#what-the-language-gains)).
 
 33. **A test that wants services of its own builds the state itself.** There is no container to replace a service
     in; a program that wants a fake one in a test writes its start in two: one function makes the state, and one
@@ -672,8 +688,10 @@ server, which `TestServer` does not.
   ([`async-function-values.md`, proposal 3](async-function-values.md#the-value)).
 - **`IValidatable`**, an interface of the language beside the two of `fields.md`, whose `validate` the `decode`
   that the compiler makes calls (proposal 21).
-- **A `test` block that awaits,** as `main` does: a test with an `await` runs as an async function. Today it
-  waits for a task with `wait()`.
+- **A `test` block that awaits,** as `main` does (choice 3097, decided before the part started): a test with an
+  `await` in it runs as an async function, and a test without one runs as it runs today; `.wait()` stays, for a
+  test that waits for a task it does not await. Today an `await` in a test is an error,
+  `` `await` is written in an async function ``, with the hint `` a test waits for the task: `twice(21).wait()` ``.
 - **Only if the measurement of proposal 17 asks for it:** a method with a type parameter in an interface of
   `std`, asked for only after `where`.
 
