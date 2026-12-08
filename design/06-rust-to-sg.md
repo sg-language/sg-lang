@@ -731,13 +731,13 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 
 | Rust | SG | Status | Note |
 |---|---|---|---|
-| `hex::encode(bytes)`, `hex::decode(text)` | `Hex.encode(read bytes)`, `Hex.decode(text)` | built | In `std.encoding`, which comes with the compiler, where Rust's are crates<!-- site: leave out --> (choices 2287, 2964)<!-- site: end -->; decoding gives `Result<List<byte>, DecodeError>` |
+| `hex::encode(bytes)`, `hex::decode(text)` | `Hex.encode(read bytes)`, `Hex.decode(text)` | built | In `std.encoding`, which comes with the compiler, where Rust's are crates<!-- site: leave out --> (choices 2287, 2964)<!-- site: end -->; decoding gives `Result<List<byte>, EncodingError>` |
 | `write!(s, "{:02x}", b)` in a loop | `Hex.encodeInto(ref s, read bytes)` | built | Appends to the text, no new one made |
 | `STANDARD.encode_string(bytes, &mut s)`, `URL_SAFE_NO_PAD.encode_string(...)` | `Base64.encodeInto(ref s, read bytes)`, `Base64.encodeUrlInto(ref s, read bytes)` | built | Appends to the text |
 | `STANDARD.decode_vec(text, &mut v)`, `hex::decode_to_slice(text, &mut buf)` | `Base64.decodeInto(ref v, text)`, `Base64.decodeUrlInto(ref v, text)`, `Hex.decodeInto(ref v, text)` | built | Adds to a `List<byte>`; an error leaves it as it was |
 | `base64::engine::general_purpose::STANDARD.encode(bytes)`, `.decode(text)` | `Base64.encode(read bytes)`, `Base64.decode(text)` | built | Strict as the crate is: no white space, padding where it belongs, no bits left over |
 | `URL_SAFE_NO_PAD.encode(bytes)`, `.decode(text)` | `Base64.encodeUrl(read bytes)`, `Base64.decodeUrl(text)` | built | `-` and `_`, no padding |
-| `base64::DecodeError::InvalidByte(i, b)`, `InvalidLength` | `DecodeError.InvalidCharacter(position)`, `InvalidLength` | built | The place of the byte, not the byte |
+| `base64::EncodingError::InvalidByte(i, b)`, `InvalidLength` | `EncodingError.InvalidCharacter(position)`, `InvalidLength` | built | The place of the byte, not the byte |
 | `percent_encoding::utf8_percent_encode(s, NON_ALPHANUMERIC)` | `Percent.encode(s.asBytes())` | built | Everything but RFC 3986's unreserved, upper-case digits |
 | `percent_encoding::percent_decode_str(s).collect::<Vec<u8>>()` | `Percent.decode(s)` | built | Strict where the crate is lenient: a `%` without two hex digits is an error with its place, not kept as it is |
 

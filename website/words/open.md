@@ -32,7 +32,7 @@ shown each place a new variant has to be handled. Every module of a package is i
 of `std`. The modules of a program are one package too, so `open` on a type of a program changes nothing.
 
 These types of `std` are open, since a later version may add to them: `IoError`, `NumberError`, `DateError`,
-`DbError`, `DbValue`, `DecodeError`, `FileKind`, `FileChange`, `Signal`, `ProcessError`, `VariableError`,
+`DbError`, `DbValue`, `EncodingError`, `FileKind`, `FileChange`, `Signal`, `ProcessError`, `VariableError`,
 `CommandLineError`, `CompressError`, `ZipError`, `ZipMethod`, `JsonErrorKind` and `RegexErrorKind`. Those whose
 variants are settled are not: `JsonValue` has what JSON has, and `DayOfWeek` has seven days.
 

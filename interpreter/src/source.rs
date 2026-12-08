@@ -174,7 +174,12 @@ pub static STD_MODULES: &[StdModule] = &[
         types: &["Deflate", "Zlib", "Gzip", "Compressor", "Decompressor", "CompressError", "ZipReader", "ZipWriter", "ZipEntry", "ZipMethod", "ZipError"],
     },
     StdModule { name: "http", module: "std.http", files: &[("http/http.sg", include_str!("std/http/http.sg"), HTTP)], types: HTTP },
-    StdModule { name: "encoding", module: "std.encoding", files: &[("encoding/encoding.sg", include_str!("std/encoding/encoding.sg"), ENCODING)], types: ENCODING },
+    StdModule {
+        name: "encoding",
+        module: "std.encoding",
+        files: &[("encoding/encoding.sg", include_str!("std/encoding/encoding.sg"), ENCODING), ("encoding/model.sg", include_str!("std/encoding/model.sg"), MODEL)],
+        types: &["Hex", "Base64", "Percent", "EncodingError", "IEncoder", "NameCase", "TypeNames", "SpecialValue"],
+    },
     StdModule { name: "commandline", module: "std.commandline", files: &[("commandline/commandline.sg", include_str!("std/commandline/commandline.sg"), COMMAND_LINE)], types: COMMAND_LINE },
     StdModule {
         name: "unicode",
@@ -227,7 +232,8 @@ pub static STD_MODULES: &[StdModule] = &[
 const JSON: &[&str] = &["Json", "JsonValue", "JsonObject", "JsonOptions", "JsonError", "JsonErrorKind", "JsonReader", "JsonToken"];
 const REGEX: &[&str] = &["Regex", "RegexError", "RegexErrorKind", "RegexMatch", "RegexCaptures"];
 const HTTP: &[&str] = &["HttpConnection", "HttpRequest", "HttpOptions"];
-const ENCODING: &[&str] = &["Hex", "Base64", "Percent", "DecodeError"];
+const ENCODING: &[&str] = &["Hex", "Base64", "Percent", "EncodingError"];
+const MODEL: &[&str] = &["IEncoder", "NameCase", "TypeNames", "SpecialValue"];
 const COMMAND_LINE: &[&str] = &["CommandLine", "CommandLineArguments", "CommandLineError"];
 const SQL: &[&str] = &["Sql", "DbValue", "DbError", "IDriver", "IConnection", "IRows"];
 

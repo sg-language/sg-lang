@@ -21,8 +21,8 @@ after they are taken out (`text.replaceAll("\n", "")`).
 |---|---|
 | `string Hex.encode(read byte[] data)` | Two lower-case digits for each byte |
 | `void Hex.encodeInto(ref string target, read byte[] data)` | The same digits written at the end of `target`, with no new text made |
-| `Result<List<byte>, DecodeError> Hex.decode(read string text)` | The bytes of the digits, upper or lower case |
-| `Result<void, DecodeError> Hex.decodeInto(ref List<byte> target, read string text)` | The same bytes added at the end of `target`; a text that is not hex leaves it as it was |
+| `Result<List<byte>, EncodingError> Hex.decode(read string text)` | The bytes of the digits, upper or lower case |
+| `Result<void, EncodingError> Hex.decodeInto(ref List<byte> target, read string text)` | The same bytes added at the end of `target`; a text that is not hex leaves it as it was |
 
 ## `Base64`
 
@@ -30,10 +30,10 @@ after they are taken out (`text.replaceAll("\n", "")`).
 |---|---|
 | `string Base64.encode(read byte[] data)` | The standard alphabet (`+`, `/`), padded with `=` to a multiple of four |
 | `string Base64.encodeUrl(read byte[] data)` | The alphabet safe in a URL or a file name (`-`, `_`), without padding |
-| `Result<List<byte>, DecodeError> Base64.decode(read string text)` | The bytes of a padded text in the standard alphabet |
-| `Result<List<byte>, DecodeError> Base64.decodeUrl(read string text)` | The bytes of an unpadded text in the URL alphabet |
+| `Result<List<byte>, EncodingError> Base64.decode(read string text)` | The bytes of a padded text in the standard alphabet |
+| `Result<List<byte>, EncodingError> Base64.decodeUrl(read string text)` | The bytes of an unpadded text in the URL alphabet |
 | `void Base64.encodeInto(ref string target, read byte[] data)`, `encodeUrlInto` | The digits of `encode` or `encodeUrl` written at the end of `target` |
-| `Result<void, DecodeError> Base64.decodeInto(ref List<byte> target, read string text)`, `decodeUrlInto` | The bytes of `decode` or `decodeUrl` added at the end of `target`; a text that cannot be read leaves it as it was |
+| `Result<void, EncodingError> Base64.decodeInto(ref List<byte> target, read string text)`, `decodeUrlInto` | The bytes of `decode` or `decodeUrl` added at the end of `target`; a text that cannot be read leaves it as it was |
 
 ## `Percent`
 
@@ -41,8 +41,8 @@ after they are taken out (`text.replaceAll("\n", "")`).
 |---|---|
 | `string Percent.encode(read byte[] data)` | Each byte that is not unreserved (`A`-`Z`, `a`-`z`, `0`-`9`, `-`, `.`, `_`, `~`) as `%` and two upper-case digits |
 | `void Percent.encodeInto(ref string target, read byte[] data)` | The same text written at the end of `target` |
-| `Result<List<byte>, DecodeError> Percent.decode(read string text)` | The bytes of the text, each `%` and two digits, upper or lower case, taken as the byte they write |
-| `Result<void, DecodeError> Percent.decodeInto(ref List<byte> target, read string text)` | The same bytes added at the end of `target`; a text that cannot be read leaves it as it was |
+| `Result<List<byte>, EncodingError> Percent.decode(read string text)` | The bytes of the text, each `%` and two digits, upper or lower case, taken as the byte they write |
+| `Result<void, EncodingError> Percent.decodeInto(ref List<byte> target, read string text)` | The same bytes added at the end of `target`; a text that cannot be read leaves it as it was |
 
 What is decoded is bytes, not text: `%FF` is a byte a URL may hold that UTF-8 never writes, and
 `string.fromUtf8` makes text of the bytes where the program wants text. A `+` stays a `+`, as it is in a
@@ -72,7 +72,7 @@ café au+lait
 no digits after the % at 3
 ```
 
-## `DecodeError`
+## `EncodingError`
 
 | Variant | When |
 |---|---|
