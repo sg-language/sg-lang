@@ -41,7 +41,7 @@ the value of a `match`, or the right of `??`, which runs only when the left has 
 items: the loop waits while the function does, and the body of the loop may await as well. The function is
 not awaited as a call; it is called only at the head of such a loop.
 
-A `lock` block never waits, so there is no `await` inside one, and no `await for`.
+A `lock` block waits for no task, so there is no `await` inside one, and no `await for`.
 
 ## Examples
 
@@ -451,7 +451,7 @@ async void main() {
 
 ```text
 error: a `lock` block does not await a task
-  a task that holds a lock never waits, so it always lets the lock go: locks and waits cannot deadlock
+  a task that holds a lock waits for no other lock, task or channel, so locks, tasks and channels cannot deadlock one another
   --> example.sg:4:9
  4 |         await Task.delay(10)
    |         ^^^^^^^^^^^^^^^^^^^^

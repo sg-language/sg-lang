@@ -1,0 +1,7 @@
+FAIL  stops while tasks wait
+panic: the first test stops here
+  --> tests_lock_stopped_while_tasks_wait.sg:37:9
+ 37 |         panic("the first test stops here")
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ok    starts a task
+1 of 2 test(s) failed

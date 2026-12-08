@@ -1,0 +1,42 @@
+// A lock is held while its block reads (choice 3157): main lends the first name of a locked list
+// across a read, and the other task, which writes the answer and then takes the lock, waits until
+// the block of main ends, interpreted as compiled. The name main lent is still the one it lent.
+// Until 8 December 2026 the interpreter let the task into the lock as the read gave the turn away,
+// and main saw `changed` and 1001 names.
+Result<void, IoError> serve(shared locked List<string> names, TcpListener listener) {
+    var conn = try listener.accept()
+    var question = byte[2](0)
+    _ = try conn.readBytes(ref question)
+    try conn.writeBytes("ok".asBytes())
+    lock names as l {
+        print($"serve: inside the lock, after main, with {l.length()} name")
+        for i in 0..1000 {
+            l.add($"name {i}".toString())
+        }
+        l[0] = "changed"
+    }
+    return Ok()
+}
+
+Result<void, IoError> main() {
+    var names = new shared locked List<string>()
+    lock names as l {
+        l.add("first")
+    }
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var port = listener.port()
+    var server = Task.run(serve, share names, listener)
+    var conn = try TcpStream.connect(read $"127.0.0.1:{port}".toString())
+    var answer = byte[2](0)
+    lock names as l {
+        var first = read l[0]
+        try conn.writeBytes("hi".asBytes())
+        _ = try conn.readBytes(ref answer)
+        print($"main: answered, the first name is still {first}, the list holds {l.length()}")
+    }
+    try server.wait()
+    lock names as l {
+        print($"main: the first name is {l[0]}, the list holds {l.length()}")
+    }
+    return Ok()
+}

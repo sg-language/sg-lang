@@ -39,10 +39,11 @@ can be looked at but not changed. A `static atomic` value changes through its me
 is reached only in a `lock` block, where one task at a time holds it; it is the one place `locked` is written
 without [`shared`](shared.md).
 
-What finds a value cannot `lock`, `wait` or `await`, so finding cannot deadlock, and it cannot need the static
-itself. What a static holds follows the rule of tasks: no borrow, no `Task`, no `shared checked` value outside a
-lock. It is never dropped, so it cannot hold a file or another value that must be closed. There is no global
-variable that any task assigns, and none for each thread.
+What finds a value cannot `lock`, `wait` or `await`, so finding cannot deadlock with a lock or a task, and it cannot
+need the static itself. It may read and write, and the tasks that need the static wait meanwhile: a read whose other
+end needs the same static waits for ever. What a static holds follows the rule of tasks: no borrow, no `Task`, no
+`shared checked` value outside a lock. It is never dropped, so it cannot hold a file or another value that must be
+closed. There is no global variable that any task assigns, and none for each thread.
 
 ## Examples
 
@@ -370,8 +371,8 @@ void main() {
 error: the value of the static `Value` is found where it is first used, and `find` waits
 ```
 
-Other tasks may be waiting for `Value` while it is found, so what finds it never waits: no `wait`, no `lock`, no
-`await`, in any function it calls.
+Other tasks may be waiting for `Value` while it is found, so what finds it waits for no lock and no task: no `wait`,
+no `lock`, no `await`, in any function it calls.
 
 ### A static that needs itself
 

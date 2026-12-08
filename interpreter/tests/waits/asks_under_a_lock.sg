@@ -1,0 +1,32 @@
+// A thread that holds a lock asks another task of the same program over a connection, and that
+// task needs the lock before it answers: the two wait for each other for ever, as they would in
+// C#, Go and Rust (choice 3156). The two files say how far each came.
+Result<void, IoError> serve(shared locked int count, TcpListener listener) {
+    var conn = try listener.accept()
+    var question = byte[2](0)
+    _ = try conn.readBytes(ref question)
+    try File.writeText("serve.txt", "at the lock")
+    lock count as c {
+        c += 1
+    }
+    try conn.writeBytes("ok".asBytes())
+    return Ok()
+}
+
+Result<void, IoError> main() {
+    var count = new shared locked 0
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var port = listener.port()
+    var server = Task.run(serve, share count, listener)
+    var conn = try TcpStream.connect(read $"127.0.0.1:{port}".toString())
+    var answer = byte[2](0)
+    lock count as c {
+        try File.writeText("main.txt", "in the lock")
+        try conn.writeBytes("hi".asBytes())
+        _ = try conn.readBytes(ref answer)
+        c += 1
+    }
+    try server.wait()
+    print("done")
+    return Ok()
+}

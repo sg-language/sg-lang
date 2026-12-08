@@ -164,11 +164,12 @@ It prints:
 3 lines, 9 words
 ```
 
-The work outside the lock runs in parallel; only the two additions take turns. A `lock` block never waits:
-inside one there is no other `lock`, no `wait`, no send or receive on a channel, and no call of a function
-that does one, a call the language makes for you among them: `==` calls `equals`, `sort` calls `compare`,
-`print` calls `format`, and a value that ends in the block calls its `dispose`. A task that holds a lock
-therefore always lets it go, and locks cannot deadlock.
+The work outside the lock runs in parallel; only the two additions take turns. A `lock` block waits for no other
+lock, task or channel: inside one there is no other `lock`, no `wait`, no send or receive on a channel, and no call
+of a function that does one, a call the language makes for you among them: `==` calls `equals`, `sort` calls
+`compare`, `print` calls `format`, and a value that ends in the block calls its `dispose`. Locks, tasks and channels
+therefore cannot deadlock one another. A read or a write may stand in the block, and the lock is held while it waits
+for its other end, so a read whose other end needs the same lock waits for ever, as in C#, Go and Rust.
 
 ```sg error
 void main() {
@@ -184,7 +185,7 @@ void main() {
 
 ```text
 error: a `lock` block does not take another lock
-  a task that holds a lock never waits, so it always lets the lock go: locks and waits cannot deadlock
+  a task that holds a lock waits for no other lock, task or channel, so locks, tasks and channels cannot deadlock one another
   --> example.sg:5:9
  5 |         lock other as o {
    |         ^^^^^^^^^^^^^^^^^
@@ -845,8 +846,8 @@ It prints:
 at most two inside: true
 ```
 
-`wait` holds its thread while it sleeps, so an async function waits with `await lock ... when` instead, and a
-`lock` block, which never waits, does not call it.
+`wait` holds its thread while it sleeps, so an async function waits with `await lock ... when` instead, and a `lock`
+block, which waits for no other task, does not call it.
 
 `fetchAdd` follows the rule of overflow (a panic in a debug build, a wrap in a release build), and
 `wrappingFetchAdd` wraps in both. `Atomic.fence(order)` orders memory without a value. With atomic values and

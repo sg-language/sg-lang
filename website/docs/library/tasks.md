@@ -7,7 +7,7 @@ sidebar_position: 6
 # Tasks
 
 This page lists the types of concurrent work and their methods. Why they are shaped as they are (the thread
-rule, why a `lock` block never waits, why every task is waited for) is explained in the chapter
+rule, why a `lock` block waits for no other task, why every task is waited for) is explained in the chapter
 [Concurrency](../learn/book/10-concurrency.md) of the book.
 
 What goes to another task owns all it holds: no borrow, no `shared checked` value, no `Task` or `TaskGroup`, no raw pointer.
@@ -424,10 +424,11 @@ A value that several tasks own and change. What it holds follows the thread rule
 | `await lock v as c when condition { ... }` | The same in an async function |
 | `lock (read token) v as c when condition { ... } cancelled { ... }` | Gives up once the token is cancelled, if the condition still fails, and runs `cancelled` without the lock |
 
-A `lock` block does not wait: no other `lock`, no `wait`, no send or receive, and no call of a function that
-does one, followed through the calls, those the language makes for you too (`==` calls `equals`, `print`
-calls `format`, a value that ends calls `dispose`). So locks cannot deadlock. A `when` is woken each time a `lock` block on
-the value ends, so nothing is told by hand.
+A `lock` block waits for no other lock, task or channel: no other `lock`, no `wait`, no send or receive, and no call
+of a function that does one, followed through the calls, those the language makes for you too (`==` calls `equals`,
+`print` calls `format`, a value that ends calls `dispose`). So these cannot deadlock one another; a read or a write
+in the block holds the lock while it waits. A `when` is woken each time a `lock` block on the value ends, so nothing
+is told by hand.
 
 ```sg
 struct Queue {
@@ -486,7 +487,7 @@ void main() {
 
 ```text
 error: a `lock` block does not take another lock
-  a task that holds a lock never waits, so it always lets the lock go: locks and waits cannot deadlock
+  a task that holds a lock waits for no other lock, task or channel, so locks, tasks and channels cannot deadlock one another
   --> example.sg:9:9
  9 |         lock b as y {
    |         ^^^^^^^^^^^^^

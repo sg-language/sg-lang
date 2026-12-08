@@ -1,5 +1,5 @@
 error: this function value could be a lambda given to the function, which waits, and a `lock` block does not wait
-  a task that holds a lock never waits, so it always lets the lock go: locks and waits cannot deadlock
+  a task that holds a lock waits for no other lock, task or channel, so locks, tasks and channels cannot deadlock one another
   --> error_lambda_method_lock.sg:6:23
  6 |         return xs.any(f)
    |                       ^

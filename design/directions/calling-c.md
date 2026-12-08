@@ -29,10 +29,12 @@ them, opaque C types and structs by value in the seventy-first.
 | <a id="a-variable-nothing-reads"></a>A variable nothing reads | *Decided on 15 November 2026, before the seventy-sixth slice, and built in it.* A local variable whose value nothing reads is a compile error: one never used, and one only written. Writing the variable, `x += 1`, and a write to one of its fields or items are not reads, unless the write goes through a borrow, a `shared` value or raw memory; every other use is one, a method called on it and `ref x` given to a call among them. A parameter is not looked at, nor a variable of an `IDisposable` type or of a struct that holds one. The name of a `for` and of a pattern are held to it too, with `_` for one not needed. A value written over before it is read, or given after the last read, is not looked at yet | Go makes an unused variable an error, Rust warns; a write to a copy (`var p = rect.corner; p.x = 0`) is the mistake gcc warned on in the C, and the hint is the borrow (`var p = ref rect.corner`). No cost at run time: the checker alone |
 
 Once threads and async are built, a program in SG is promised at compile time: no data race (Rust promises this too); no
-deadlock from the order of locks, and none from locks and waits, as long as no channels are used; a wait under a lock (`lock
-... when`) for a value no other task owns is always caught, and waits under locks that wait for each other are caught in the
-interpreter (in compiled code with the hardening before the preview), as are tasks that wait on channels for each other; a `for`
-over a channel that a sender of the same function would keep from ending is a compile error; no `await` while a lock is held; no task cancelled without
+deadlock from the order of locks, and none from locks and waits, as long as no channels are used (a read under a lock whose
+other end needs the lock still waits for ever, as in C#, Go and Rust,
+[choice 3156](../decisions/2026-12-08.md#locks-and-input-and-output)); a wait under a lock (`lock ... when`) for a value no
+other task owns is always caught, and waits under locks that wait for each other are caught in the interpreter (in compiled code
+with the hardening before the preview), as are tasks that wait on channels for each other; a `for` over a channel that a sender
+of the same function would keep from ending is a compile error; no `await` while a lock is held; no task cancelled without
 being told; no task forgotten or left running, and no error of one lost; no deadlock from waiting for async code the wrong
 way and no pool starved by a call that blocks, which C# and Rust both allow; and one runtime. A logic race (a value read in one
 `lock` block and written in another, changed by another task in between) is not caught; a two-step change is written in one
