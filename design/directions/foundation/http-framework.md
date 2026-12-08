@@ -6,9 +6,10 @@ decided until the part starts and this page is gone over together (choice
 and get the numbers of choices then. Some were decided before, on 8 December 2026, each marked where it stands: the
 state of a program and its items (proposals 3, 4 and 11, choice 3094), the problems that answer errors and the check
 of what was read (proposals 20 and 21, choices 3092 and 3093), the names of settings in the environment (proposal
-23, choice 3101) and a `test` block that awaits (proposal 32, choice 3097). It is the layer of ASP.NET Core: what a
-program writes, above [the server](http-server.md) of part 5. Routing, what an endpoint asks for and the links made
-from a route are [`http-routing.md`](http-routing.md), part 7; middleware ready to use is part 8.*
+23, choice 3101), a `test` block that awaits (proposal 32, choice 3097), `HttpError` open (proposal 19, choice 3148)
+and a setting left unset (proposal 23, choice 3155). It is the layer of ASP.NET Core: what a program writes, above
+[the server](http-server.md) of part 5. Routing, what an endpoint asks for and the links made from a route are
+[`http-routing.md`](http-routing.md), part 7; middleware ready to use is part 8.*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The program](#the-program) ·
@@ -404,7 +405,7 @@ server, which `TestServer` does not.
 19. **An error says the answer.** Endpoints and links give back `Result<_, HttpError>`:
 
     ```sg
-    public union HttpError {
+    public open union HttpError {
         Problem(Problem problem)        // an answer the program chose: 404, 409, 422 ...
         Json(JsonError error)           // a body that did not read: 400 or 422
         Io(IoError error)               // the connection, a file, a limit
@@ -414,12 +415,14 @@ server, which `TestServer` does not.
     `try` turns a `JsonError` and an `IoError` into it, by [error
     conversion](../../rules/errors.md#error-conversion); the readers of a form, a query and a route (part 7) and the
     errors of `std` that a program meets in an endpoint (a database's, part 10) get variants as their parts are
-    built. An error of the program's own type is turned by the program, `HttpError.status(404)`,
-    `HttpError.problem(...)`. The framework answers an error given back before the answer has begun, as [part 5,
-    proposal 3](http-server.md#the-server) answers one of the application: a `Problem` as it says, a `Json` 400 or
-    422 (proposal 20), an `Io` 500, but an `Io` of a client that has gone gets no answer, as part 5 counts it. Once
-    the answer has begun, the connection is cut. A panic ends the task of the connection alone (choices 2619 to
-    2634).
+    built. *Its being `open` was decided before the part started ([choice
+    3148](../../decisions/2026-12-08.md#growing-without-breaking)):* a `match` on an `HttpError` outside `std` ends
+    with `_`, so these variants break no program. An error of the program's own type is turned by the program,
+    `HttpError.status(404)`, `HttpError.problem(...)`. The framework answers an error given back before the answer
+    has begun, as [part 5, proposal 3](http-server.md#the-server) answers one of the application: a `Problem` as it
+    says, a `Json` 400 or 422 (proposal 20), an `Io` 500, but an `Io` of a client that has gone gets no answer, as
+    part 5 counts it. Once the answer has begun, the connection is cut. A panic ends the task of the connection
+    alone (choices 2619 to 2634).
 
 20. **The answers of errors are problems of RFC 9457.** *Decided before the part started ([choice
     3093](../../decisions/2026-12-08.md#checks-of-what-a-request-sent)).* Every error the framework answers, its
@@ -526,10 +529,10 @@ server, which `TestServer` does not.
     3. the command line: `--database.maxConnections=20`;
     4. in a test, what the test gives ([proposal 32](#the-server-in-memory)).
 
-    A field with a default may be left out of all of them, and one without a default is an error at the start
-    when none sets it. A name under the program's name that is no setting is an error, so that
-    `SHOP__DATABSE__PORT` fails at the start, where ASP.NET Core passes over it and the program runs with the
-    default.
+    A field that is a `T?` or has a default written may be left out of all of them, and any other is an error at the
+    start when none sets it, never a `0` or a `""` ([choice 3155](../../decisions/2026-12-08.md#zero-values)). A
+    name under the program's name that is no setting is an error, so that `SHOP__DATABSE__PORT` fails at the start,
+    where ASP.NET Core passes over it and the program runs with the default.
 
     The program's name is a level of its own, `SHOP__` and not `SHOP_`, so that what a platform sets is never
     under it. Kubernetes gives every container variables for each service beside it, for a service named `shop`
