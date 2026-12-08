@@ -6,8 +6,8 @@ decided until the part starts and this page is gone over together (choice
 get the numbers of choices then. It takes .NET's `HttpClient` with its chain of handlers, over the stream of
 [`tls.md`](tls.md); HTTP/2 joins it with [part 15](http2.md#the-client). Some were decided before the part started,
 on 8 December 2026, each marked where it stands: `Url` (proposal 4, choice 3126), a proxy only when named (proposal
-7, choice 3129), the set of resilience (proposal 9, choice 3127), and what a client may reach, which every client
-says (proposal 11, choice 3128).*
+7, choice 3129), the set of resilience (proposal 9, choice 3127), what a client may reach, which every client says
+(proposal 11, choice 3128), and the template of an address in the log of a call (proposal 13, choice 3145).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The client](#the-client) · [Addresses](#addresses) ·
@@ -185,8 +185,11 @@ open: a bound on connections and on their life, a time on every call, and trying
     [part 16](compression.md#over-http)) counted after it is decompressed, so that a small answer cannot become
     a large one in memory.
 
-13. **The log of a call** writes its method, origin, path, status and time: never its query, its headers or its
-    body, which carry tokens and the data of users.
+13. **The log of a call** writes its method, its origin, the template of the path of its `Url` and not the path
+    (`GET https://shop.example.com/users/{name}/orders`), its status and its time: never a value given to the
+    address, its query, its headers or its body, which carry tokens and the data of users. A `Url` read from a text
+    by `Url.parse` has no template, and its log writes the origin alone. *Decided before the part started ([choice
+    3145](../../decisions/2026-12-08.md#what-the-log-writes-of-a-value-and-of-a-request)).*
 
 ## Errors
 

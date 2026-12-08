@@ -8,8 +8,9 @@ get the numbers of choices then. The log keeps what choices
 one write, a file of its own that the log reopens, a full disk that does not stop a server; 3011 left structured
 lines, lines kept for a test, and the logs of the systems, which this page takes up. Some were decided before the
 part started, on 8 December 2026, each marked where it stands: the template of a line (proposal 1, choice 3137),
-metrics as fields of the state, counted without a lock (proposals 8 and 9, choice 3138), OTLP in Protocol Buffers
-(proposal 11, choice 3140), and baggage not passed on (proposal 12, choice 3139).*
+what is never written (proposal 4, choice 3144), metrics as fields of the state, counted without a lock (proposals 8
+and 9, choice 3138), OTLP in Protocol Buffers (proposal 11, choice 3140), and baggage not passed on (proposal 12,
+choice 3139).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The log](#the-log) · [Metrics](#metrics) · [Traces](#traces) ·
@@ -79,9 +80,18 @@ SG takes .NET's templates whose values become fields, slog's two formats, OpenTe
    for each (`"log": { "levels": { "std.http": "warn", "shop.orders": "debug" } }`), the longest name that
    matches deciding.
 
-4. **What is never written:** a value of the type `Secret` ([part 6](http-framework.md#settings)) is `***`; a field
-   of a struct marked `[sensitive]` is `***` when the struct is a value of a line; the lines of `std` write no
-   address of a client, no query, no header and no body, as parts 5, 8, 10 and 14 say.
+4. **What is never written.** *Decided before the part started ([choice
+   3144](../../decisions/2026-12-08.md#what-the-log-writes-of-a-value-and-of-a-request)).* A line writes the values
+   its template names, each one field, by its text (`IFormattable`), as `print` writes it: a struct or a union
+   written whole is one field, its text, and no struct is opened field by field. What must never be written is held
+   by its type, on every path and not by the log alone: a value of the type `Secret` ([part
+   6](http-framework.md#settings)) is `***` wherever it is written, and a field with
+   [`skip`](fields.md#words-on-a-field) is in no text, the one the compiler makes for `IFormattable` included. The
+   lines of `std` write the shape of a request and not its values ([choice
+   3145](../../decisions/2026-12-08.md#what-the-log-writes-of-a-value-and-of-a-request)): the template of a route
+   and not its path ([part 8, proposal 20](http-middleware.md#the-log-of-requests)), the template of a `Url` ([part
+   14, proposal 13](http-client.md#limits)), and no address of a client, no query, no header and no body, as parts
+   5, 8, 10 and 14 say.
 
 5. **The same line in a storm:** a template written more than 100 times a second has the rest counted, and a line
    says how many were left out (`... and 4,812 more like it in the last second`), so that a loop that fails cannot
@@ -130,7 +140,9 @@ SG takes .NET's templates whose values become fields, slog's two formats, OpenTe
 
 13. **Spans made by `std`:** one for a request, one for each call of the client, one for each command of a
     database (its text, never its values, [`sql.md`, proposal 17](sql.md#errors)); a program makes its own with
-    `ctx.span("charge")`, ended where its owner ends.
+    `ctx.span("charge")`, ended where its owner ends. What the span of a request writes of its path, which
+    OpenTelemetry names `url.path`, is decided with this part; the lines write the template of the route and not the
+    path ([choice 3145](../../decisions/2026-12-08.md#what-the-log-writes-of-a-value-and-of-a-request)).
 
 14. **Sampled by the parent:** a request that comes with a sampled trace is sampled, one without is sampled at the
     ratio of the settings (1 in 100 by default when traces are on). A span that is not sampled costs its
@@ -157,6 +169,14 @@ SG takes .NET's templates whose values become fields, slog's two formats, OpenTe
   testing with little traffic.
 - **Baggage:** proposal 12.
 - **Levels changed while the program runs:** settings are read once (part 6).
+- **A word on a field for the log alone** (`[sensitive]`, proposed first): the same field would still be written by
+  `print`, by the message of an error and in an answer. *Decided before the part started ([choice
+  3144](../../decisions/2026-12-08.md#what-the-log-writes-of-a-value-and-of-a-request)).*
+- **A classification of data, with a redactor for each class** (.NET's `Microsoft.Extensions.Compliance`):
+  attributes that the logs alone read, so a value of a classified type logged whole is written in clear, through its
+  `ToString()`; here a type holds what is never written, on every path (proposal 4). *Decided before the part
+  started ([choice 3144](../../decisions/2026-12-08.md#what-the-log-writes-of-a-value-and-of-a-request)).*
+- **A pseudonym of a value** (.NET's `HmacRedactor`): [deferred](../../deferred.md) until a program needs one.
 
 ## What the language gains
 
@@ -177,7 +197,7 @@ other functions of tests are.
 ## The slices
 
 1. **The log:** `LogText`, JSON lines, `ctx.log` and its fields, categories and their levels, lines in a storm,
-   `[sensitive]`, `Log.capture`.
+   `Log.capture`.
 2. **Metrics:** counters, gauges and histograms by worker, `/metrics`, the names of `std`'s parts.
 3. **Traces:** spans of `std`, sampling, the queue, OTLP's messages in Protocol Buffers over HTTP for traces and
    metrics.

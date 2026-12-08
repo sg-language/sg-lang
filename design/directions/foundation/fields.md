@@ -7,8 +7,11 @@ and get the numbers of choices then. The options of a field were decided before 
 `as "name"` and `skip`, for every format ([proposals 9 and 10](#words-on-a-field), choices
 [3083 and 3084](../../decisions/2026-12-07.md#two-words-on-a-field-again)), which took the place of the
 attributes decided before them the same day. A third member beside the two, which describes a type without a
-value, was decided on 8 December 2026 ([proposal 14](#a-description-of-a-type), choices
-[3102 and 3103](../../decisions/2026-12-08.md#a-description-of-a-type-for-openapi)).*
+value, was decided on 8 December 2026 ([proposal 14](#a-description-of-a-type), choices [3102 and
+3103](../../decisions/2026-12-08.md#a-description-of-a-type-for-openapi)). The same day, with what the log writes,
+the text the compiler makes for `IFormattable` was decided to leave a field with `skip` out ([proposal
+10](#words-on-a-field), choice
+[3144](../../decisions/2026-12-08.md#what-the-log-writes-of-a-value-and-of-a-request)).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The two interfaces](#the-two-interfaces) · [The model](#the-model) ·
@@ -22,10 +25,9 @@ value, was decided on 8 December 2026 ([proposal 14](#a-description-of-a-type), 
 
 Most values a program takes from outside, or gives out, are structs with names: a request read from JSON and an
 answer written as JSON, the settings of a program read from a file and the environment, a row of a database, the
-values of a route and a query, the fields of a line of the log. Today each is read and written by hand, field by
-field: a `JsonValue` looked into with `get` and `asLong`, a row read with `value(i)` and matched on `DbValue`.
-A struct of twenty fields takes some sixty lines each way, and every line written by hand is a place for a
-mistake that no test of the format finds.
+values of a route and a query. Today each is read and written by hand, field by field: a `JsonValue` looked into
+with `get` and `asLong`, a row read with `value(i)` and matched on `DbValue`. A struct of twenty fields takes some
+sixty lines each way, and every line written by hand is a place for a mistake that no test of the format finds.
 
 The aim: a struct says once what it holds, and every format reads into it and writes from it, with no line
 written for each field, at the cost of a walk written by hand, and with every limit that input from outside
@@ -240,10 +242,15 @@ them the same day (3074 to 3078 and 3082); a check on a field waits (3084).*
     default value, and one without is an error. For a cache, or the hash of a password that must never go into
     an answer or a line of the log: `public skip string passwordHash = ""`. It stands where `readonly` stands.
 
-    **Both words hold for every format** (3083): JSON, settings, the rows of a database, the values of a route
-    and a query, and the log, since each writes and reads through the same `encode` and `decode`, and the table
-    of names (proposal 7) is one for each type. Proposed: a word on a field of a type that names neither
-    `IEncodable` nor `IDecodable` is an error, since nothing would read it.
+    **Both words hold for every format** (3083): JSON, settings, the rows of a database and the values of a route
+    and a query, since each writes and reads through the same `encode` and `decode`, and the table of names
+    (proposal 7) is one for each type; and the log, which writes a struct by its text and opens none field by field.
+    *Its text was decided before the part started ([choice
+    3144](../../decisions/2026-12-08.md#what-the-log-writes-of-a-value-and-of-a-request)):* the text the compiler
+    makes for `IFormattable` leaves a field with `skip` out, so `print(user)` does not show `passwordHash`, and
+    neither does a line that writes `user` whole. Proposed: a word on a field that nothing reads is an error,
+    `as "name"` on a type that names neither `IEncodable` nor `IDecodable`, and `skip` on one that names none of
+    `IEncodable`, `IDecodable` and `IFormattable`.
 
 Not taken, each with its reason:
 - **Attributes in brackets**, `[Name("user_name")]`, `[Ignore]`, `[NotNull("message")]` and `[Range(min: 13,
@@ -345,8 +352,10 @@ API that [routing](http-routing.md#a-description-of-the-api) makes.*
 - **A request** ([`http-routing.md`](http-routing.md#what-an-endpoint-asks-for)): the values of the route, the query, the
   headers and a form read into the struct an endpoint asks for, as ASP.NET Core's `[AsParameters]`; a text
   read into a number on the way.
-- **The log** ([`observability.md`](observability.md)): the fields of a struct written as the fields
-  of a line; a field with `skip` is not written there either (proposal 10).
+- **The log** ([`observability.md`](observability.md#the-log)): no format of the fields, since a line writes the
+  values its template names and a struct written whole is its text ([choice
+  3144](../../decisions/2026-12-08.md#what-the-log-writes-of-a-value-and-of-a-request)); a field with `skip` is not
+  in that text either (proposal 10).
 - **A description of an API** ([`http-routing.md`](http-routing.md#a-description-of-the-api)): the types an
   endpoint reads and gives, written into the schemas of an OpenAPI document by `describe` (proposal 14).
 - **Messages in the language of the reader** ([`localization.md`](localization.md)): the standard
@@ -364,7 +373,8 @@ API that [routing](http-routing.md#a-description-of-the-api) makes.*
   value. Interfaces of a program do not get them now
   ([an interface of your own](../../rules/types.md#an-interface-of-your-own)); they can come when a program
   needs them.
-- Two words on a field, `as "name"` and `skip` (proposals 9, 10), and the errors of reading as values.
+- Two words on a field, `as "name"` and `skip` (proposals 9, 10), and the errors of reading as values; `skip` leaves
+  a field out of the text the compiler makes for `IFormattable` too (choice 3144).
 - A table of names for each type that names one of the two interfaces, and its lookup (proposal 7).
 - Reading into a type that carries a borrow (proposal 12).
 - `describe`, a third member made from the fields for every type that names one of the two interfaces, which
@@ -392,7 +402,8 @@ API that [routing](http-routing.md#a-description-of-the-api) makes.*
    on the site gains `IEncodable`.
 2. **Reading.** `decode`, the table of names and its lookup, the rules of proposal 6, the limits of proposal 11
    and the errors; `IDecodable` on the site.
-3. **The words on a field**, `as` and `skip`, and the rule of `create`.
+3. **The words on a field**, `as` and `skip`, `skip` in the text the compiler makes for `IFormattable` too, and the
+   rule of `create`.
 4. **Reading without a copy,** with the reader of JSON, when [`json.md`](json.md) is built.
 5. **A description of a type,** `describe` and `IDescriber`, with the last slice of
    [routing](http-routing.md#the-slices), which writes it into OpenAPI.

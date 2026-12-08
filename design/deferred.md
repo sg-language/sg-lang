@@ -45,6 +45,15 @@ write the call of a function given to the routes, and it comes when programs sho
 the first it takes, so no endpoint written for them changes. A container found while the program runs (ASP.NET
 Core's, actix-web's `Data<T>`) is not the way: a service missing would be found at the first request.
 
+*Deferred on 8 December 2026: a pseudonym in the log* ([choice
+3144](decisions/2026-12-08.md#what-the-log-writes-of-a-value-and-of-a-request)). A line writes the values it names,
+so a value that must not be written but must be told apart has no way into a line: the email of a login that failed,
+for an account that may not exist, counted to find who is guessing passwords. .NET's `HmacRedactor` writes the
+HMAC-SHA256 of such a value under a key, the same text for the same value and nothing that leads back to it without
+the key. In SG it would be a function of `std` that a line names, `{Log.pseudonym(email)}`, its key a `Secret` of
+the settings. It comes when a program needs it, since the identifier of the user in each line ([proposal 2 of the
+log](directions/foundation/observability.md#the-log)) tells the requests of users apart already.
+
 *Deferred on 7 December 2026: another name for the tag of a union* ([choice 3088](decisions/2026-12-07.md#four-choices-of-json-before-its-part)).
 A union is written in JSON with a member `"type"` that names its variant, `{"type":"Circle","radius":3}`; a
 service that names it otherwise (`"kind"`, .NET's `"$type"`) is not read into the union directly. serde writes
