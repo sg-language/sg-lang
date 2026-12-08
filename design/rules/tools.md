@@ -1,6 +1,6 @@
 # The compiler and its tools
 
-The back end, the `sg` command, tests, the editor, hardening, limits and the leak report. Each row is a decision with its reason, in the order it was made; the choices
+The back end, the `sg` command, flags of C, debugging, tests, the editor, hardening, limits, the leak report, several mistakes told at once, a file that does not read, and a declaration that is wrong. Each row is a decision with its reason, in the order it was made; the choices
 of each slice are in [the records by day](../decisions/README.md), and the other topics in
 [the decisions by topic](README.md).
 

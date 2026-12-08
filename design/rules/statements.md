@@ -1,6 +1,6 @@
 # Statements, variables and names
 
-How a program is laid out: lines, blocks, loops, assignments, the order things run in, and values and names that are not used. Each row is a decision with its reason, in the order it was made; the choices
+How a program is laid out: lines, blocks, loops, assignments, the order things run in, and values and names that are not used; the naming rule. Each row is a decision with its reason, in the order it was made; the choices
 of each slice are in [the records by day](../decisions/README.md), and the other topics in
 [the decisions by topic](README.md).
 

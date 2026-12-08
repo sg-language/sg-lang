@@ -1,6 +1,6 @@
 # Files, streams, the network and other programs
 
-Reading and writing files and the standard streams, the network, signals, folders, and other programs. Each row is a decision with its reason, in the order it was made; the choices
+Reading and writing files and the standard streams, the network, signals, folders, watching them and keeping paths inside them, and other programs. Each row is a decision with its reason, in the order it was made; the choices
 of each slice are in [the records by day](../decisions/README.md), and the other topics in
 [the decisions by topic](README.md).
 
