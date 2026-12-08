@@ -18,12 +18,14 @@
 
 (union_declaration
   "public"? @context
+  "open"? @context
   "union" @context
   name: (_) @name) @item
 
 (enum_declaration
   "public"? @context
   "flags"? @context
+  "open"? @context
   "enum" @context
   name: (_) @name) @item
 

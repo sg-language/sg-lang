@@ -684,7 +684,7 @@ fn closers(text: &str, start: usize, end: usize, line_end: usize) -> String {
     let value = opener(text, line_start).map(str::trim).and_then(|opener| opener.strip_suffix('{')).map(str::trim_end).is_some_and(|front| {
         let first = front.split_whitespace().next().unwrap_or("");
         let last = front.rsplit(|c: char| !is_word(c)).next().unwrap_or("");
-        !["if", "else", "for", "while", "match", "select", "await", "lock", "struct", "union", "enum", "flags", "packed", "public", "test", "unsafe", "extern", "async", "yield", "}"].contains(&first)
+        !["if", "else", "for", "while", "match", "select", "await", "lock", "struct", "union", "enum", "flags", "open", "packed", "public", "test", "unsafe", "extern", "async", "yield", "}"].contains(&first)
             && !front.ends_with("=>")
             && (front.ends_with(['=', '>', ']']) || (front.ends_with(is_word) && last.starts_with(char::is_uppercase)))
     });
@@ -782,7 +782,7 @@ fn closers(text: &str, start: usize, end: usize, line_end: usize) -> String {
     // A word alone in the body of a type with a body below it: the type a method gives, its
     // name still to come.
     let in_type = opener(text, line_start).map(str::trim_start).is_some_and(|opener| {
-        let opener = opener.trim_start_matches("public ").trim_start_matches("flags ").trim_start_matches("packed ");
+        let opener = opener.trim_start_matches("public ").trim_start_matches("open ").trim_start_matches("flags ").trim_start_matches("packed ");
         ["struct ", "union ", "enum "].iter().any(|word| opener.starts_with(word))
     });
     if in_type && body_below && code.trim().is_empty() {
@@ -947,8 +947,9 @@ fn type_params_around(text: &str, at: usize) -> Vec<&str> {
         line_start = text[..line_start - 1].rfind('\n').map_or(0, |found| found + 1);
     };
     // A generic struct or union: its type parameters are seen in its fields and in its methods.
-    // They come after the sources of what it borrows: `struct Items<from list, T>`.
-    let of_type = ["struct ", "union "].iter().find_map(|word| head.find(word).filter(|at| head[..*at].split_whitespace().all(|word| word == "public")).map(|at| &head[at + word.len()..]));
+    // They come after the sources of what it borrows: `struct Items<from list, T>`. `public` and
+    // `open` may stand in front of it: `public open union Reply<T>`.
+    let of_type = ["struct ", "union "].iter().find_map(|word| head.find(word).filter(|at| head[..*at].split_whitespace().all(|word| word == "public" || word == "open")).map(|at| &head[at + word.len()..]));
     if let Some(after) = of_type {
         let name = after.find(|c: char| !is_word(c)).unwrap_or(after.len());
         let inside = after[name..].strip_prefix('<').and_then(|rest| rest.split('>').next()).unwrap_or("");

@@ -36,7 +36,7 @@
 // only Z_SYNC_FLUSH, choice 2995).
 
 // Why compressed data could not be opened.
-public union CompressError : IEquatable, IFormattable {
+public open union CompressError : IEquatable, IFormattable {
     // The data is not what the format says, at this byte of the compressed input (counted from 0).
     Corrupt(long position)
     // The data ends before the stream does.

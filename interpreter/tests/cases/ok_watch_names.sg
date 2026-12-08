@@ -55,6 +55,7 @@ Result<void, IoError> main() {
                     print($"through: {change}")
                 }
             }
+            _ => {}
         }
     }
     print($"through the link: {through}")

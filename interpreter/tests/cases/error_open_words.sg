@@ -1,0 +1,26 @@
+// `open` is written in front of a union of variants or an enum, after `public` (choices 3153,
+// 3182): not on a set of flags, a struct or a union of fields, which no `match` takes apart.
+open flags enum Access : uint {
+    Read
+    Write
+}
+
+flags open enum Mode : uint {
+    Exec
+}
+
+open struct Point {
+    int x
+}
+
+open union Bits {
+    uint value
+    float real
+}
+
+open public union Shape {
+    Circle(int radius)
+}
+
+void main() {
+}

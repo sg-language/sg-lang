@@ -72,7 +72,8 @@ fn system_names(root: &str) {
 
 /// The names the files of `src/std/` and of its folders, the modules inside it, declare at the top
 /// that start with a capital (a module inside `std` is `std`, choice 2970): a line with
-/// nothing before it declares a type (`struct`, `union`, `enum`, `interface`, `alias`: the word after),
+/// nothing before it declares a type (`struct`, `union`, `enum`, `interface`, `alias`, with `open` or
+/// `flags` in front of the two: the word after),
 /// a `const` or a `static` (the word before `=`), or a function (the word before `(`). The test
 /// `std_names_are_those_declared` reads the same files with the parser.
 fn std_names(root: &str) {
@@ -90,6 +91,8 @@ fn std_names(root: &str) {
                 continue;
             }
             let line = line.strip_prefix("public ").unwrap_or(line);
+            // `open union DbError`, `flags enum Access`: the word in front of `union` or `enum`.
+            let line = line.strip_prefix("open ").or_else(|| line.strip_prefix("flags ")).unwrap_or(line);
             let first = line.split(' ').next().unwrap_or("");
             let name = match first {
                 "struct" | "union" | "enum" | "interface" | "alias" => line[first.len()..].trim_start().split(|c: char| !is_word(c)).next(),

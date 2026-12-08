@@ -42,7 +42,9 @@ DESCRIPTION
      names each variant or ends with _; on a number or a text, _ or var name
      takes the rest. A variant added to a union or an enum later makes every
      match that misses it an error, so the compiler shows each place to look
-     at. An arm that can never run is an error too.
+     at. On an open type of another package, which a later version may add
+     variants to, the match ends with _ or var name, inside a pattern too:
+     Error(_). An arm that can never run is an error too.
 
      Arms are written one per line, without commas. An arm with when does not
      count as covering its pattern, since the condition may be false.
@@ -130,6 +132,7 @@ EXAMPLES
                  Ok(n) => print(n)
                  Error(Invalid(at)) => print($"not a number from byte {at}")
                  Error(OutOfRange) => print("too big")
+                 Error(cause) => print(cause)
              }
          }
 
@@ -298,6 +301,6 @@ WHAT THE COMPILER REFUSES
 
 SEE ALSO
      sg help is, sg help when, sg help or, sg help union, sg help enum, sg
-     help try
+     help open, sg help try
 
      https://sg-lang.org/reference/match.html

@@ -4,7 +4,7 @@
 
 // A value of a column, or one given for a `?` of a statement. It is written as what it carries is:
 // `null`, `90000`, `2.5`, the text itself, and `3 bytes` for bytes.
-public union DbValue : IFormattable, IClonable {
+public open union DbValue : IFormattable, IClonable {
     Null
     Integer(long value)
     Real(double value)
@@ -25,7 +25,7 @@ public union DbValue : IFormattable, IClonable {
 // What went wrong, the same for every driver: no driver took the address, the database could not be
 // reached, the statement could not be run (its text, its values, or what it met), a rule of a table
 // refused a row, or the system failed under the driver. The message is the driver's own.
-public union DbError : IFormattable {
+public open union DbError : IFormattable {
     NoDriver(string address)
     CannotConnect(string message)
     Statement(string message)

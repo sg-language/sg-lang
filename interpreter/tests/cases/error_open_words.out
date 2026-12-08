@@ -1,0 +1,33 @@
+error: `open` is written in front of a union or an enum, and this is a `flags enum`
+  a set of flags is not taken apart by `match`, so a flag a later version adds breaks no program
+  --> error_open_words.sg:3:1
+ 3 | open flags enum Access : uint {
+   | ^^^^
+  hint: leave the word out
+
+error: `open` is written in front of a union or an enum, and this is a `flags enum`
+  a set of flags is not taken apart by `match`, so a flag a later version adds breaks no program
+  --> error_open_words.sg:8:7
+ 8 | flags open enum Mode : uint {
+   |       ^^^^
+  hint: leave the word out
+
+error: `open` is written in front of a union or an enum, and this is a struct
+  a `match` takes the variants of a union or an enum; a struct grows by fields a literal may leave out
+  --> error_open_words.sg:12:1
+ 12 | open struct Point {
+    | ^^^^
+  hint: leave the word out
+
+error: `open` is written in front of a union or an enum, and this is a union of fields
+  a union of fields is laid out as C lays it out, and no `match` takes it apart
+  --> error_open_words.sg:16:1
+ 16 | open union Bits {
+    | ^^^^
+  hint: leave the word out
+
+error: `public` is written before `open`
+  --> error_open_words.sg:21:6
+ 21 | open public union Shape {
+    |      ^^^^^^
+  hint: `public open union Name { ... }`

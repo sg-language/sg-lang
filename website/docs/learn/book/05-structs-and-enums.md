@@ -1026,6 +1026,33 @@ hurry
 walk, 20 seconds
 ```
 
+## Unions and enums that grow: `open`
+
+A union or an enum of a package that a later version may add variants to is marked `open`: `public open union
+DbError`. Outside its package, a `match` on it ends with `_` or `var name`, where the variants it gains later go,
+so a program that uses the package still builds when they come. Inside the package, and in the modules of a
+program, it is matched as any other type, every variant named. Many errors of `std` are open, `IoError` among
+them:
+
+```sg
+void main() {
+    match File.readText("/no/such/folder/notes.txt") {
+        Ok(text) => print(text)
+        Error(NotFound) => print("no notes yet")
+        Error(other) => print($"cannot read the notes: {other}")
+    }
+}
+```
+
+It prints:
+
+```text
+no notes yet
+```
+
+`Error(other)` takes every `IoError` the arm above does not, and those a later `std` adds. The rest is on the page
+of `open`.
+
 ## `is`: one variant
 
 When only one variant matters, `is` tests for it in a condition. The names it binds are seen in the block, and

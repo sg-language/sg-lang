@@ -88,6 +88,7 @@ pub(crate) fn copy_union(template: &EnumDecl, name: String, types: &[crate::type
         interfaces: template.interfaces.clone(),
         numbers: None,
         flags: None,
+        open: template.open,
         variants,
         methods: Vec::new(),
         generic_methods: Vec::new(),

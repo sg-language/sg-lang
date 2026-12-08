@@ -1,0 +1,6 @@
+disk: wait 3 s
+cpu: 4
+gpu: no gpu
+missing fan
+high
+low

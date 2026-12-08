@@ -1,0 +1,37 @@
+// A package with an `open` union and an `open` enum (choice 3153). Its own code matches them as
+// it matches any other type, naming every variant with no `_`; a program that uses the package
+// ends each `match` on them with `_`, where the variants a later version adds go.
+
+public open union Fault : IFormattable {
+    Missing(string name)
+    Busy(int seconds)
+}
+
+public open enum Level : ICopyable, IEquatable, IFormattable {
+    Low
+    High
+}
+
+public string describe(read Fault fault) {
+    return match fault {
+        Missing(name) => $"no {name}".toString()
+        Busy(seconds) => $"busy for {seconds} s".toString()
+    }
+}
+
+public string levelName(Level level) {
+    return match level {
+        Low => "low"
+        High => "high"
+    }
+}
+
+public Result<int, Fault> lookup(read string name) {
+    if name == "disk" {
+        return Error(Fault.Busy(3))
+    }
+    if name == "cpu" {
+        return Ok(4)
+    }
+    return Error(Fault.Missing(name.clone()))
+}

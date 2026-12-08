@@ -1,6 +1,6 @@
-error: this `match` does not handle `Link`, `Other`
-  every variant of `FileKind` needs an arm
+error: this `match` does not handle every `FileKind` value
+  `FileKind` is open: a later version may add variants to it, and only `_` takes them
   --> error_file_kind_match.sg:4:11
  4 |     match info.kind {
    |           ^^^^^^^^^
-  hint: add an arm for each, or `_ => ...` for everything else
+  hint: add `_ => ...` for everything else

@@ -59,6 +59,7 @@ void main() {
         Ok(_) => print("read")
         Error(InvalidCharacter(at)) => print($"no digits after the % at {at}")
         Error(InvalidLength) => print("a length")
+        Error(cause) => print(cause)
     }
 }
 ```
@@ -115,6 +116,7 @@ void check(read string text) {
         Ok(bytes) => print($"{text}: {bytes.length()} bytes")
         Error(InvalidCharacter(at)) => print($"{text}: not Base64 at {at}")
         Error(InvalidLength) => print($"{text}: not a length Base64 has")
+        Error(cause) => print($"{text}: {cause}")
     }
 }
 

@@ -1,0 +1,30 @@
+// A `match` on an `open` type of a package ends with `_`, on the type itself and inside a
+// pattern, where an arm with a name takes what `_` takes (choice 3153).
+use faults
+
+void tell(read string name) {
+    match lookup(name) {
+        Ok(count) => print($"{name}: {count}")
+        Error(Busy(seconds)) => print($"{name}: wait {seconds} s")
+        Error(other) => print($"{name}: {describe(read other)}")
+    }
+}
+
+void main() {
+    tell("disk")
+    tell("cpu")
+    tell("gpu")
+    var fault = Fault.Missing("fan")
+    match fault {
+        Missing(name) => print($"missing {name}")
+        Busy(_) => print("busy")
+        _ => print("a fault this program does not know")
+    }
+    print(levelName(Level.High))
+    var told = match Level.Low {
+        Low => "low"
+        High => "high"
+        _ => "another level"
+    }
+    print(told)
+}

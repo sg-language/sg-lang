@@ -198,6 +198,7 @@ EXAMPLES
                      Ok(n) => print($"{text}: {n}")
                      Error(Invalid(at)) => print($"{text}: not a uint from byte {at}")
                      Error(OutOfRange) => print($"{text}: too large for a uint")
+                     Error(cause) => print($"{text}: {cause}")
                  }
              }
              print(uint.parseHex("DEADbeef") ?? 0)

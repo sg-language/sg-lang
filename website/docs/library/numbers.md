@@ -318,6 +318,7 @@ void main() {
         Ok(n) => print(n)
         Error(Invalid(at)) => print($"invalid at {at}")
         Error(OutOfRange) => print("out of range")
+        Error(cause) => print(cause)
     }
 }
 ```

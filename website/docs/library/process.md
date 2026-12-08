@@ -79,6 +79,7 @@ Result<void, ProcessError> main() {
         Ok => print("ran")
         Error(Io(cause)) => print($"could not start: {cause}")
         Error(Failed(status)) => print(status)
+        Error(cause) => print(cause)
     }
     return Ok()
 }

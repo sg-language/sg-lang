@@ -106,6 +106,7 @@ void main() {
             Error(cause) => match cause {
                 Invalid(at) => print($"{text}: not a number from byte {at}")
                 OutOfRange => print($"{text}: too large")
+                _ => print($"{text}: {cause}")
             }
         }
     }

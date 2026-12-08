@@ -188,6 +188,11 @@
           "match": "\\bflags(?=[ \\t]+enum\\b)"
         },
         {
+          "comment": "`open` is a word only in front of `union` or `enum`: `open union DbError`",
+          "name": "storage.type.sg",
+          "match": "\\bopen(?=[ \\t]+(?:union|enum)\\b)"
+        },
+        {
           "comment": "`distinct` is a word only in front of the name of the type it makes: `distinct UserId = long`",
           "name": "storage.type.sg",
           "match": "\\bdistinct(?=[ \\t]+[A-Za-z_]\\w*[ \\t]*=)"

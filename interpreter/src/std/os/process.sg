@@ -54,7 +54,7 @@ public union ProcessChange : ICopyable, IEquatable, IFormattable {
 }
 
 // Why `run` or `output` did not give what the program did.
-public union ProcessError : IEquatable, IFormattable {
+public open union ProcessError : IEquatable, IFormattable {
     // The program could not be started (`NotFound`, `PermissionDenied`, `InvalidInput` for a word
     // with a zero byte in it), or what it wrote was not UTF-8 (`InvalidText`).
     Io(IoError cause)

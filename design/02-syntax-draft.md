@@ -1725,7 +1725,7 @@ each call gives a `Result` whose error is the built-in `IoError`. The words of t
 line into one text:
 
 ```
-public union IoError : IFormattable, IEquatable {  // built in; owns the path it names, e.path()
+public open union IoError : IFormattable, IEquatable {  // built in, open (3181); owns the path, e.path()
     NotFound
     PermissionDenied
     IsDirectory

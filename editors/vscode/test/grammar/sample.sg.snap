@@ -29,6 +29,29 @@
 #    ^^^^^ entity.name.type.sg
 >}
 >
+>public open union Fault {
+#^^^^^^ storage.modifier.sg
+#       ^^^^ storage.type.sg
+#            ^^^^^ storage.type.sg
+#                  ^^^^^ entity.name.type.sg
+>    Missing(string name)
+#    ^^^^^^^ entity.name.type.sg
+#            ^^^^^^ storage.type.primitive.sg
+>    Busy(int seconds)
+#    ^^^^ entity.name.type.sg
+#         ^^^ storage.type.primitive.sg
+>}
+>
+>open enum Level {
+#^^^^ storage.type.sg
+#     ^^^^ storage.type.sg
+#          ^^^^^ entity.name.type.sg
+>    Low
+#    ^^^ entity.name.type.sg
+>    High
+#    ^^^^ entity.name.type.sg
+>}
+>
 >const int Limit = 1_000
 #^^^^^ storage.type.sg
 #      ^^^ storage.type.primitive.sg

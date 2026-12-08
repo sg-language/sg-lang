@@ -455,11 +455,12 @@ impl<'a> Builder<'a> {
             let name = short_name(&decl.name);
             let words = if decl.public { "public " } else { "" };
             let flags = if decl.flags.is_some() { "flags " } else { "" };
+            let open = if decl.open { "open " } else { "" };
             let types = match decl.generics.is_empty() {
                 true => String::new(),
                 false => format!("<{}>", decl.generics.iter().map(|param| param.name.as_str()).collect::<Vec<_>>().join(", ")),
             };
-            let Some(id) = self.symbol(SymbolKind::Enum, &decl.name, name, decl.name_span, None, format!("{words}{flags}{} {name}{types}", decl.word()), Some(Ty::Enum(decl.name.clone())), decl.public) else { continue };
+            let Some(id) = self.symbol(SymbolKind::Enum, &decl.name, name, decl.name_span, None, format!("{words}{open}{flags}{} {name}{types}", decl.word()), Some(Ty::Enum(decl.name.clone())), decl.public) else { continue };
             self.type_params(&decl.generics);
             self.index.symbols[id].made = made(&decl.interfaces, &decl.methods, decl.name_span, false, Some(decl.numbers.is_some()), decl.flags.is_some());
             self.index.symbols[id].interfaces = self.said(&decl.interfaces);

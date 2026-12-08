@@ -17,6 +17,8 @@ Result<void, IoError> main() {
             Deleted(path) => print($"D {path}")
             Changed(path) => print($"M {path}")
             Lost(path) => print($"L {path}")
+            // A change a later version of `std` tells, which this program does not know.
+            _ => print("?")
         }
         _ = Stdout.flush()
     }

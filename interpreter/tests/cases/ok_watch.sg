@@ -13,6 +13,7 @@ string shown(read FileChange change, read string root) {
         Deleted(path) => return $"deleted {path.replaceAll(read root, "ROOT").replaceAll("\\", "/")}".toString()
         Changed(path) => return $"changed {path.replaceAll(read root, "ROOT").replaceAll("\\", "/")}".toString()
         Lost(path) => return $"lost {path.replaceAll(read root, "ROOT").replaceAll("\\", "/")}".toString()
+        _ => return $"another {change}".toString()
     }
 }
 

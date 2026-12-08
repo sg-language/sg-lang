@@ -53,6 +53,7 @@ void show(read string address) {
         Ok(port) => print($"{address}: port {port}")
         Error(OutOfRange) => print($"{address}: past the last port")
         Error(Invalid(at)) => print($"{address}: not a port, from byte {at}")
+        Error(cause) => print($"{address}: {cause}")
     }
 }
 

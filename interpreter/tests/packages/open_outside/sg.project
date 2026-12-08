@@ -1,0 +1,2 @@
+require faults example.com/ada/faults 1.0.0
+local faults ../lib/faults

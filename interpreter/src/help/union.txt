@@ -22,6 +22,9 @@ SYNOPSIS
      union Option<T> { Some(T value) / None }, Option<int>
             a union written for any type, and written with a type: see f<T>
 
+     public open union Name { ... }
+            a union that a later version may add variants to: see open
+
      Result<T, E>
             the union the language gives for a value or an error: Ok(T value),
             Error(E cause)
@@ -61,10 +64,12 @@ DESCRIPTION
      literal.
 
      match looks inside a union and must have an arm for every variant, so a
-     variant added later shows each place that has to handle it. is tests for
-     one variant in a condition. In a pattern the variant is written without
-     the union's name: Rect(w, h). Result<T, E>, which a function that can
-     fail returns, is a union the language gives, with try and ?? to open it.
+     variant added later shows each place that has to handle it. A union of a
+     package that a later version may add variants to is open: outside the
+     package, a match on it ends with _, which takes them. is tests for one
+     variant in a condition. In a pattern the variant is written without the
+     union's name: Rect(w, h). Result<T, E>, which a function that can fail
+     returns, is a union the language gives, with try and ?? to open it.
 
      A union takes the room of its largest variant plus a small tag that says
      which one it holds. It lives where its variable is, with no allocation.
@@ -649,7 +654,7 @@ WHAT THE COMPILER REFUSES
            hint: read the field it holds inside `unsafe` and compare that
 
 SEE ALSO
-     sg help match, sg help is, sg help enum, sg help struct, sg help new, sg
-     help unsafe, sg help packed, sg help type-parameter
+     sg help match, sg help is, sg help enum, sg help open, sg help struct, sg
+     help new, sg help unsafe, sg help packed, sg help type-parameter
 
      https://sg-lang.org/reference/union.html

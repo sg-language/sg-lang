@@ -1,0 +1,13 @@
+error: this `match` does not handle every `faults.Fault` value
+  `faults.Fault` is open: a later version may add variants to it, and only `_` takes them
+  --> error_open_outside/main.sg:7:18
+ 7 |     return match fault {
+   |                  ^^^^^
+  hint: add `_ => ...` for everything else
+
+error: this `match` does not handle `Error(_)`
+  `faults.Fault` is open: a later version may add variants to it, and only `_` takes them
+  --> error_open_outside/main.sg:14:18
+ 14 |     return match lookup(name) {
+    |                  ^^^^^^^^^^^^
+  hint: add an arm for it, or `_ => ...` for everything else

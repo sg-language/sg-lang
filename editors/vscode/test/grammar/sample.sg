@@ -8,6 +8,16 @@ flags enum Access : uint {
     Write
 }
 
+public open union Fault {
+    Missing(string name)
+    Busy(int seconds)
+}
+
+open enum Level {
+    Low
+    High
+}
+
 const int Limit = 1_000
 const uint Mask = 0xFF_00
 const byte Flags = 0b0000_0101

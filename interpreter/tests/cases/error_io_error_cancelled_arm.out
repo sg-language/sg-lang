@@ -1,6 +1,6 @@
-error: this `match` does not handle `Cancelled`, `ConnectionRefused`, `ConnectionReset`, `AddressInUse`, `HostNotFound`, `LineTooLong`, `AlreadyExists`, `NotDirectory`, `DirectoryNotEmpty`, `InvalidInput`, `MessageTooLong`, `NotSeekable`, `TooLong`, `AddressNotAvailable`, `NotAFile`, `NotATerminal`, `OutsideRoot`, `InvalidData`
-  every variant of `IoError` needs an arm
-  --> error_io_error_cancelled_arm.sg:2:11
- 2 |     match cause {
+error: this `match` does not handle every `IoError` value
+  `IoError` is open: a later version may add variants to it, and only `_` takes them
+  --> error_io_error_cancelled_arm.sg:4:11
+ 4 |     match cause {
    |           ^^^^^
-  hint: add an arm for each, or `_ => ...` for everything else
+  hint: add `_ => ...` for everything else

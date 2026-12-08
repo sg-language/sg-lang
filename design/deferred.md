@@ -54,6 +54,15 @@ the key. In SG it would be a function of `std` that a line names, `{Log.pseudony
 the settings. It comes when a program needs it, since the identifier of the user in each line ([proposal 2 of the
 log](directions/foundation/observability.md#the-log)) tells the requests of users apart already.
 
+*Deferred on 8 December 2026: what `_` takes of an open type* ([choice
+3183](decisions/2026-12-08.md#open-unions-and-enums-as-built)). A `match` on an [`open`](rules/types.md#open-union-and-enum)
+type of another package ends with `_`, so the variants a new version adds go there unseen: the program builds, and
+nothing says that `_` now takes a kind of error it may want to handle. Rust's lint `non_exhaustive_omitted_patterns`
+asks for each variant before the `_` and is not stable; Swift's `@unknown default` takes them too and warns when a
+case known when the program is compiled is not handled, and SG has no warnings.
+What may come is a hint of the editor over `_`, the variants it takes today, which costs a program nothing. It
+comes when programs show the need.
+
 *Deferred on 7 December 2026: another name for the tag of a union* ([choice 3088](decisions/2026-12-07.md#four-choices-of-json-before-its-part)).
 A union is written in JSON with a member `"type"` that names its variant, `{"type":"Circle","radius":3}`; a
 service that names it otherwise (`"kind"`, .NET's `"$type"`) is not read into the union directly. serde writes

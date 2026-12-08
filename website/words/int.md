@@ -188,6 +188,7 @@ void main() {
             Ok(n) => sum += n
             Error(Invalid(at)) => print($"{text}: not a number from byte {at}")
             Error(OutOfRange) => print($"{text}: too large for an int")
+            Error(cause) => print($"{text}: {cause}")
         }
     }
     print(sum)

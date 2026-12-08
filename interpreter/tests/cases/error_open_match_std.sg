@@ -1,0 +1,50 @@
+// A `match` on an open type of `std` that names every variant of it, and has no `_`, is refused
+// (choice 3153): on the type itself, inside a pattern, after `null`, and with an arm whose `when`
+// may be false. A closed type of `std` needs no `_` (choice 3181).
+string kind(read FileKind kind) {
+    return match kind {
+        File => "file"
+        Directory => "folder"
+        Link => "link"
+        Other => "other"
+    }
+}
+
+string date(read string text) {
+    return match DateTime.parse(text) {
+        Ok(_) => "a date"
+        Error(InvalidMonth) => "month"
+        Error(InvalidDay) => "day"
+        Error(InvalidHour) => "hour"
+        Error(InvalidMinute) => "minute"
+        Error(InvalidSecond) => "second"
+        Error(OutOfRange) => "range"
+        Error(InvalidOffset) => "offset"
+        Error(SkippedLocalTime) => "skipped"
+        Error(InvalidText(at)) => $"text at {at}".toString()
+    }
+}
+
+string maybe(read VariableError? error) {
+    return match error {
+        null => "set"
+        Missing => "missing"
+    }
+}
+
+string guarded(read FileKind kind, bool strict) {
+    return match kind {
+        File => "file"
+        Directory => "folder"
+        Link => "link"
+        Other => "other"
+        _ when strict => "another"
+    }
+}
+
+void main() {
+    print(kind(read FileKind.File))
+    print(date("2026-12-08"))
+    print(maybe(null))
+    print(guarded(read FileKind.File, true))
+}

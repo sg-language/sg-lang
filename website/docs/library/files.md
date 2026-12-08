@@ -916,6 +916,7 @@ void show(read FileChange change) {
         Deleted(path) => print($"deleted {Path.fileName(read path)}")
         Changed(path) => print($"written {Path.fileName(read path)}")
         Lost(path) => print($"lost, list {path} again")
+        _ => print(change)
     }
 }
 

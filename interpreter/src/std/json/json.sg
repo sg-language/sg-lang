@@ -378,7 +378,7 @@ struct JsonMembers {
 }
 
 // Why a text is not JSON.
-public union JsonErrorKind : IEquatable, IFormattable {
+public open union JsonErrorKind : IEquatable, IFormattable {
     // The text ends before the value does.
     UnexpectedEnd
     // A character where JSON has none of its kind.

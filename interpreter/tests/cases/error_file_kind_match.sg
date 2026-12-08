@@ -1,4 +1,4 @@
-// A `match` on a `FileKind` handles every kind, the link and the rest among them.
+// A `match` on a `FileKind` ends with `_`: the type is open, and a later version may add kinds.
 Result<void, IoError> main() {
     var info = try File.info("notes.txt")
     match info.kind {

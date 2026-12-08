@@ -255,12 +255,12 @@ for (const page of libraryPages) {
 }
 
 // The public types the files of std declare: those at the top of `std` and those of the modules inside it
-// (`files/path.sg`).
+// (`files/path.sg`), with `open` or `flags` in front of `union` and `enum` (`public open union DbError`).
 const stdTypes = new Set();
 {
   const stdDir = join(plain, '..', '..', 'interpreter', 'src', 'std');
   for (const file of readdirSync(stdDir, { recursive: true }).filter((f) => f.endsWith('.sg'))) {
-    for (const found of readFileSync(join(stdDir, file), 'utf8').matchAll(/^public (?:struct|enum|union|interface) ([A-Za-z0-9]+)/gm)) stdTypes.add(found[1]);
+    for (const found of readFileSync(join(stdDir, file), 'utf8').matchAll(/^public (?:(?:open |flags )?(?:enum|union)|struct|interface) ([A-Za-z0-9]+)/gm)) stdTypes.add(found[1]);
   }
 }
 // The types the compiler gives (`File`, `Atomic`, `C`), as its checker lists them.
@@ -850,7 +850,7 @@ const REFERENCE_GROUPS = [
   ['Variables and values', ['const', 'false', 'interpolation', 'lambda', 'null', 'operators', 'static', 'this', 'true', 'var']],
   ['Control flow', ['break', 'conditional', 'continue', 'else', 'for', 'if', 'in', 'is', 'match', 'not', 'or', 'range', 'return', 'when', 'while', 'yield']],
   ['Built-in types', ['array', 'bool', 'byte', 'char', 'double', 'float', 'func', 'index-from-end', 'int', 'list', 'long', 'nint', 'nuint', 'sbyte', 'short', 'slice', 'string', 'tuple', 'uint', 'ulong', 'ushort', 'void']],
-  ['Your own types', ['alias', 'distinct', 'enum', 'flags', 'interface', 'readonly', 'struct', 'type-parameter', 'union', 'where', 'with']],
+  ['Your own types', ['alias', 'distinct', 'enum', 'flags', 'interface', 'open', 'readonly', 'struct', 'type-parameter', 'union', 'where', 'with']],
   ['Ownership and borrowing', ['as', 'checked', 'new', 'read', 'ref', 'same', 'share', 'shared', 'swap', 'weak']],
   ['Errors and null', ['not-implemented', 'null-coalescing', 'null-conditional', 'nullable', 'panic', 'try']],
   ['Input and output', ['exit', 'print', 'print-error', 'stderr', 'stdin', 'stdout']],
