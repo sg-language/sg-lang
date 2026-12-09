@@ -384,7 +384,12 @@ Not taken, each with its reason:
     of its own, the next: a type parameter lent with `ref` may then be a type that carries a borrow, a decoder that
     lends from its input names `ILendingDecoder<from source>`, and a type that borrows reads itself with
     `decode<D>(ref D from) from from.source`. The `decode` of a type that owns what it holds, and `IDecoder`, stay as
-    they are.
+    they are. *Built on 9 December 2026, in [that slice](../../decisions/2026-12-09.md#reading-a-value-that-borrows-from-its-input) (choices 3221 to 3225):*
+    `ILendingDecoder<from source>` is over `IDecoder` with `readLentString` and `readLentBytes`, which lend a text or
+    bytes the input holds; the `decode` the compiler writes lends to a field that is a `read string`, a `read byte[]`,
+    a value of a type that borrows from the input or a `?` of one, and a field that holds borrows inside it is an error
+    that says to write `decode`; a decoder of the tests lends the lines of a text. Such a type is read and not written:
+    a borrow is not `IEncodable`, so a value to write is held in a type whose fields own their values.
 
 ## Formats
 
@@ -532,7 +537,9 @@ names of the table, in every version.
 - Two words on a field, `as "name"` and `skip` (proposals 9, 10), and the errors of reading as values; `skip` leaves
   a field out of the text the compiler makes for `IFormattable` too (choice 3144).
 - A table of names for each type that names one of the two interfaces, and its lookup (proposal 7).
-- Reading into a type that carries a borrow (proposal 12).
+- Reading into a type that carries a borrow (proposal 12), with an interface that lends from a source,
+  `ILendingDecoder<from source>`, and a type parameter only lent with `ref` that may be such a type (choices 3214 and
+  3222).
 - `describe`, a third member made from the fields for every type that names one of the two interfaces, which
   describes the type without a value (proposal 14, choices 3102 and 3103).
 - A decimal, a uuid and a moment as kinds of the model, which the members the compiler writes give to a format
@@ -565,8 +572,9 @@ names of the table, in every version.
    3220](../../decisions/2026-12-09.md#the-second-slice-of-the-fields)).* `decode`, the table of names and its lookup,
    the rules of proposal 6, the limits of proposal 11 as codes of the decoder, the errors, gathered, and the rule of
    `create`, which was to come with the words on a field (choice 3215); `Duration` and `SocketAddress` written and read
-   as their text; `IDecodable` on the site. **Its second half is a slice of its own,** the next (choice 3214): the
-   signature of a `decode` that lends, tried with a decoder of the tests that lends (proposal 12).
+   as their text; `IDecodable` on the site. **Its second half is a slice of its own,** *built the same day ([choices
+   3221 to 3225](../../decisions/2026-12-09.md#reading-a-value-that-borrows-from-its-input))*: the signature of a `decode` that lends, tried with a decoder of the tests that lends
+   (proposal 12), and `ILendingDecoder` on the site.
 3. **The words on a field**, `as` and `skip`, and `skip` in the text the compiler makes for `IFormattable` too.
 4. **Reading without a copy in JSON,** its reading in place, when [`json.md`](json.md) is built.
 5. **A description of a type,** `describe` and `IDescriber`, with the last slice of

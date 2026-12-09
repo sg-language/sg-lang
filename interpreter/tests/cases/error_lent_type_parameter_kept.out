@@ -1,0 +1,6 @@
+error: `L` of `count` cannot be `Cursor`: it is a type that carries a borrow
+  the type in the place of a type parameter is one a value has for itself: the function may keep the value, return it or let go of it
+  a function that only lends a `L` takes one that borrows: each of its parameters that holds a `L` is `ref L`, and its result names no `L`
+  --> error_lent_type_parameter_kept.sg:23:17
+ 23 |     print(count(ref cursor, read others))
+    |                 ^^^^^^^^^^

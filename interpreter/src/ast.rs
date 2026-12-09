@@ -587,6 +587,9 @@ pub struct InterfaceDecl {
     pub public: bool,
     pub name: String,
     pub name_span: Span,
+    /// The name in `interface ILendingDecoder<from source>`: where what its methods lend comes
+    /// from, the source of the type that has it (choices 3214, 3222).
+    pub sources: Vec<(String, Span)>,
     /// The interfaces written after `:`, each where it is written.
     pub over: Vec<(String, Span)>,
     /// The signatures: each a function without a body.

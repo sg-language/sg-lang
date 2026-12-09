@@ -1,0 +1,5 @@
+error: `ICounted` is over `ILender`, whose methods lend from the source `source`, so it names that source too
+  a type that has it carries a borrow, and lends from where that comes from
+  --> error_lending_interface_over.sg:6:11
+ 6 | interface ICounted : ILender {
+   |           ^^^^^^^^

@@ -1,0 +1,9 @@
+error: `text` cannot be changed here: `x` borrows from it and is used again later
+  --> error_lending_interface_source_changed.sg:26:5
+ 26 |     text = "changed".clone()
+    |     ^^^^
+  `x` borrowed it here:
+  --> error_lending_interface_source_changed.sg:24:35
+ 24 |     var cursor = Cursor { input = text[0..6], at = 0 }
+    |                                   ^^^^^^^^^^
+  hint: finish with `x` before this line: a borrow ends at its last use

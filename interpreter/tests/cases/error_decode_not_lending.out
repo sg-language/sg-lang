@@ -1,0 +1,6 @@
+error: `Login` borrows from its input, so it is read from a decoder that lends, a type that names `ILendingDecoder`, and this is a `D`
+  a decoder that lends gives a text or bytes its input holds, without a copy, and the value read borrows them from there
+  --> error_decode_not_lending.sg:7:25
+ 7 |     return Login.decode(ref from)
+   |                         ^^^^^^^^
+  hint: ask for one: `where D : ILendingDecoder`

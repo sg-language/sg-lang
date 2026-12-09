@@ -1,0 +1,6 @@
+error: `ILender` lends from what the type that has it borrows, and `Owner` carries no borrow
+  the methods of `ILender` lend from its source `source`, which outlives the value they are called on
+  --> error_lending_no_source.sg:7:16
+ 7 | struct Owner : ILender {
+   |                ^^^^^^^
+  hint: `Owner<from source>`, with a field that borrows: `read string input`

@@ -235,6 +235,11 @@ server, which `TestServer` does not.
    }
    ```
 
+   *As [the slice that reads a value that borrows](../../decisions/2026-12-09.md#reading-a-value-that-borrows-from-its-input)
+   built it on 9 December 2026,* a type parameter that the result of a function names is not a type that carries a
+   borrow, so `readJsonInPlaceAsync<Login>` cannot be written as it stands here; how it is written is decided with
+   JSON ([its proposal 15](json.md#reading-in-place)).
+
    An endpoint that takes larger bodies raises its limit before it reads
    ([part 5, proposal 15](http-server.md#what-the-application-is-given)); part 7 lets a route say it.
 

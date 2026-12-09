@@ -1,0 +1,623 @@
+// A type that borrows from its input, read without a copy of its text (choices 3214, 3221 to
+// 3224): a decoder of the test that lends from the text it reads, which the values read borrow.
+// The text holds a value a line, as the encoder of `ok_decode.sg` writes it, one level deeper inside
+// what begins and ends.
+
+// A container being read: the depth of its line, how many values each of its items has, and how
+// many of the item being read were read.
+struct Open {
+    nint depth
+    nint values
+    nint done
+}
+
+// Reads the lines of a text and lends what it reads from there: the text after `string`, and the
+// bytes of the text after `raw`. A read of a value of another kind passes over it, and the next
+// item, entry or field passes over what the one before left.
+struct LentLines<from source> : ILendingDecoder {
+    List<read string> lines
+    nint at
+    List<Open> open
+    List<string> errors
+
+    public bool readable(read this) {
+        return true
+    }
+
+    nint depthAt(read this, nint index) {
+        var line = this.lines[index]
+        nint spaces = 0
+        while spaces < line.length() && line[spaces] == ' ' {
+            spaces += 1
+        }
+        return spaces / 2
+    }
+
+    // The next line without its spaces, "" past the end.
+    read string line(read this) from source {
+        if this.at >= this.lines.length() {
+            return ""
+        }
+        return this.lines[this.at].trimStart()
+    }
+
+    // The first word of the next line.
+    read string word(read this) from source {
+        var text = this.line()
+        nint? space = text.indexOf(' ')
+        if space is null {
+            return text
+        }
+        return text[..space]
+    }
+
+    // What the next line says after its first word.
+    read string rest(read this) from source {
+        var text = this.line()
+        nint? space = text.indexOf(' ')
+        if space is null {
+            return ""
+        }
+        return text[space + 1..]
+    }
+
+    // One value of the item being read is read.
+    void counted(ref this) {
+        nint count = this.open.length()
+        if count > 0 {
+            this.open[count - 1].done += 1
+        }
+    }
+
+    // Passes over the next value: its line, and those inside it.
+    void pass(ref this) {
+        if this.at >= this.lines.length() {
+            return
+        }
+        nint depth = this.depthAt(this.at)
+        this.at += 1
+        while this.at < this.lines.length() && this.depthAt(this.at) > depth {
+            this.at += 1
+        }
+        if this.at < this.lines.length() && this.depthAt(this.at) == depth && this.word() == "end" {
+            this.at += 1
+        }
+        this.counted()
+    }
+
+    // What the next line says after its word, lent from the text, when the line is of the kind
+    // looked for; otherwise the value is passed over as `WrongKind`, or `Null`.
+    Result<read string, DecodeError> take(ref this, bool fits) from source {
+        if !fits {
+            DecodeError code = this.fail(this.word() == "null" ? DecodeError.Null : DecodeError.WrongKind)
+            this.pass()
+            return Error(code)
+        }
+        var rest = this.rest()
+        this.at += 1
+        this.counted()
+        return Ok(rest)
+    }
+
+    bool integer(read this) {
+        return match this.word() {
+            "int" or "long" => true
+            _ => false
+        }
+    }
+
+    Result<long, DecodeError> signed(ref this) {
+        bool fits = this.integer()
+        var text = try this.take(fits)
+        return match long.parse(text) {
+            Ok(value) => Ok(value)
+            Error(_) => Error(this.fail(DecodeError.OutOfRange))
+        }
+    }
+
+    Result<T, DecodeError> fits<T>(ref this, T? value) {
+        if value is null {
+            return Error(this.fail(DecodeError.OutOfRange))
+        }
+        return Ok(value)
+    }
+
+    public Result<ValueKind, DecodeError> nextKind(ref this) {
+        return Ok(match this.word() {
+            "null" => ValueKind.Null
+            "bool" => ValueKind.Bool
+            "int" or "long" => ValueKind.Integer
+            "double" => ValueKind.Number
+            "string" => ValueKind.Text
+            "raw" => ValueKind.Bytes
+            "list" => ValueKind.List
+            "struct" => ValueKind.Map
+            _ => ValueKind.Special
+        })
+    }
+
+    public Result<bool, DecodeError> readNull(ref this) {
+        if this.word() == "null" {
+            this.at += 1
+            this.counted()
+            return Ok(true)
+        }
+        return Ok(false)
+    }
+
+    public Result<bool, DecodeError> readBool(ref this) {
+        bool fits = this.word() == "bool"
+        var text = try this.take(fits)
+        return Ok(text == "true")
+    }
+
+    public Result<sbyte, DecodeError> readSbyte(ref this) {
+        long value = try this.signed()
+        return this.fits(value.tryToSbyte())
+    }
+
+    public Result<byte, DecodeError> readByte(ref this) {
+        long value = try this.signed()
+        return this.fits(value.tryToByte())
+    }
+
+    public Result<short, DecodeError> readShort(ref this) {
+        long value = try this.signed()
+        return this.fits(value.tryToShort())
+    }
+
+    public Result<ushort, DecodeError> readUshort(ref this) {
+        long value = try this.signed()
+        return this.fits(value.tryToUshort())
+    }
+
+    public Result<int, DecodeError> readInt(ref this) {
+        long value = try this.signed()
+        return this.fits(value.tryToInt())
+    }
+
+    public Result<uint, DecodeError> readUint(ref this) {
+        long value = try this.signed()
+        return this.fits(value.tryToUint())
+    }
+
+    public Result<long, DecodeError> readLong(ref this) {
+        return this.signed()
+    }
+
+    public Result<ulong, DecodeError> readUlong(ref this) {
+        long value = try this.signed()
+        return this.fits(value.tryToUlong())
+    }
+
+    public Result<float, DecodeError> readFloat(ref this) {
+        double value = try this.readDouble()
+        return Ok((float)value)
+    }
+
+    public Result<double, DecodeError> readDouble(ref this) {
+        bool fits = this.word() == "double"
+        var text = try this.take(fits)
+        return match double.parse(text) {
+            Ok(value) => Ok(value)
+            Error(_) => Error(this.fail(DecodeError.WrongKind))
+        }
+    }
+
+    public Result<char, DecodeError> readChar(ref this) {
+        bool fits = this.word() == "char"
+        var text = try this.take(fits)
+        for c in text.chars() {
+            return Ok(c)
+        }
+        return Error(this.fail(DecodeError.WrongLength))
+    }
+
+    // An owned text: what `readLentString` lends, copied.
+    public Result<string, DecodeError> readString(ref this) {
+        var text = try this.readLentString()
+        return Ok(text.clone())
+    }
+
+    // Owned bytes: what `readLentBytes` lends, copied.
+    public Result<List<byte>, DecodeError> readBytes(ref this) {
+        var bytes = List<byte>()
+        for b in try this.readLentBytes() {
+            bytes.add(b)
+        }
+        return Ok(bytes)
+    }
+
+    public Result<read string, DecodeError> readLentString(ref this) from source {
+        bool fits = this.word() == "string"
+        return this.take(fits)
+    }
+
+    public Result<read byte[], DecodeError> readLentBytes(ref this) from source {
+        bool fits = this.word() == "raw"
+        var text = try this.take(fits)
+        return Ok(text.asBytes())
+    }
+
+    public Result<SpecialValue?, DecodeError> readSpecial(ref this, SpecialKind kind) {
+        return Ok(null)
+    }
+
+    // Begins a container whose line starts with `word`: how many items its line says it has.
+    Result<nint, DecodeError> begin(ref this, read string word, nint values) {
+        if this.word() != word {
+            DecodeError code = this.fail(DecodeError.WrongKind)
+            this.pass()
+            return Error(code)
+        }
+        nint depth = this.depthAt(this.at)
+        this.at += 1
+        this.open.add(Open { depth = depth, values = values, done = values })
+        return Ok(0)
+    }
+
+    // Whether the container being read has one more item: what the item before left is passed over;
+    // its end is read, and is one value of the container around it.
+    Result<bool, DecodeError> next(ref this) {
+        nint top = this.open.length() - 1
+        while this.open[top].done < this.open[top].values {
+            this.pass()
+        }
+        if this.at >= this.lines.length() {
+            return Error(this.fail(DecodeError.InvalidInput))
+        }
+        if this.word() == "end" && this.depthAt(this.at) == this.open[top].depth {
+            this.at += 1
+            _ = this.open.removeLast()
+            this.counted()
+            return Ok(false)
+        }
+        this.open[top].done = 0
+        return Ok(true)
+    }
+
+    public Result<nint, DecodeError> beginList(ref this) {
+        return this.begin(read "list", 1)
+    }
+
+    public Result<bool, DecodeError> nextItem(ref this) {
+        return this.next()
+    }
+
+    public Result<nint, DecodeError> beginMap(ref this) {
+        return this.begin(read "map", 2)
+    }
+
+    public Result<bool, DecodeError> nextEntry(ref this) {
+        return this.next()
+    }
+
+    public Result<void, DecodeError> beginStruct(ref this, read TypeNames names) {
+        _ = try this.begin(read "struct", 1)
+        return Ok()
+    }
+
+    public Result<nint?, DecodeError> nextField(ref this, read TypeNames names) {
+        while try this.next() {
+            if this.word() != "field" {
+                return Error(this.fail(DecodeError.InvalidInput))
+            }
+            nint? index = names.find(this.rest(), NameCase.AsWritten, 0)
+            this.at += 1
+            if index is not null {
+                return Ok(index)
+            }
+            this.pass()
+        }
+        return Ok(null)
+    }
+
+    public Result<nint, DecodeError> readVariant(ref this, read TypeNames names) {
+        bool fits = this.word() == "variant"
+        var text = try this.take(fits)
+        nint? index = names.find(text, NameCase.AsWritten, 0)
+        if index is null {
+            return Error(this.fail(DecodeError.UnknownVariant))
+        }
+        return Ok(index)
+    }
+
+    public Result<nint, DecodeError> beginVariant(ref this, read TypeNames names) {
+        if this.word() != "union" {
+            DecodeError code = this.fail(DecodeError.WrongKind)
+            this.pass()
+            return Error(code)
+        }
+        nint? index = names.find(this.rest(), NameCase.AsWritten, 0)
+        if index is null {
+            DecodeError code = this.fail(DecodeError.UnknownVariant)
+            this.pass()
+            return Error(code)
+        }
+        _ = try this.begin(read "union", 1)
+        return Ok(index)
+    }
+
+    public Result<void, DecodeError> skipValue(ref this) {
+        this.pass()
+        return Ok()
+    }
+
+    public DecodeError fail(ref this, DecodeError code) {
+        this.errors.add($"{code} at line {this.at + 1}".toString())
+        return code
+    }
+
+    public DecodeError missing(ref this, read TypeNames names, nint index) {
+        this.errors.add($"Missing {names.typeName()}.{names.name(index, NameCase.AsWritten)} at line {this.at + 1}".toString())
+        return DecodeError.Missing
+    }
+}
+
+// A decoder over the lines of `text`, which what it reads borrows.
+LentLines linesOf(read string text) from text {
+    var lines = List<read string>()
+    for line in text.split('\n') {
+        lines.add(line)
+    }
+    return LentLines { lines = lines, at = 0, open = List<Open>(), errors = List<string>() }
+}
+
+// A type that borrows inside a type that borrows: read by its own `decode`.
+struct Name<from source> : IDecodable {
+    read string first
+    read string last
+}
+
+// What borrows from the input beside what owns its value (choice 3224): a text and bytes lent, a
+// `?` of a text, a value of a type that borrows and a `?` of one.
+struct Login<from input> : IDecodable {
+    read string user
+    read string? note
+    read byte[] key
+    int age = 18
+    List<int> codes
+    Name name
+    Name? other
+}
+
+// A union whose variants carry what borrows.
+union Token<from source> : IDecodable {
+    Word(read string text)
+    Number(long value)
+    Named(Name name)
+}
+
+// Written by hand, as `IDecodable` asks of a type that borrows (choice 3214): the halves of a text
+// around its `=`, lent from the input.
+struct Setting<from source> : IDecodable {
+    read string key
+    read string value
+
+    public Result<Setting, DecodeError> decode<D>(ref D from) from from.source where D : ILendingDecoder {
+        var text = try from.readLentString()
+        nint? equals = text.indexOf('=')
+        if equals is null {
+            return Error(from.fail(DecodeError.InvalidText))
+        }
+        return Ok(Setting { key = text[..equals], value = text[equals + 1..] })
+    }
+}
+
+// A type that owns what it holds, read from a decoder that lends too: it is a decoder.
+struct Point : IDecodable {
+    int x
+    int y
+}
+
+// A function that only lends its decoder is given one that borrows (choice 3214), and what it reads
+// borrows from where the decoder does.
+Result<Login, DecodeError> loginOf<D>(ref D from) from from.source where D : ILendingDecoder {
+    return Login.decode(ref from)
+}
+
+void showLogin(read Login login) {
+    print($"user {login.user}, note {login.note ?? "none"}, key of {login.key.length()} bytes, age {login.age}")
+    print($"codes {login.codes.length()}, name {login.name.first} {login.name.last}")
+    var other = read login.other
+    if other is null {
+        print("no other")
+    } else {
+        print($"other {other.first} {other.last}")
+    }
+}
+
+void showErrors(read LentLines lines) {
+    for error in read lines.errors {
+        print($"  {error}")
+    }
+}
+
+void main() {
+    var text = """
+        struct
+          field user
+          string alice
+          field note
+          string first visit
+          field key
+          raw k3y
+          field codes
+          list
+            int 7
+            int 9
+          end
+          field name
+          struct
+            field first
+            string Alice
+            field last
+            string Smith
+          end
+          field other
+          null
+        end
+        """
+    var lines = linesOf(read text)
+    match Login.decode(ref lines) {
+        Ok(login) => showLogin(read login)
+        Error(code) => print($"error {code}")
+    }
+
+    // Through a generic function that lends the decoder, with the `?` given and `age` left out.
+    var again = """
+        struct
+          field name
+          struct
+            field first
+            string Bob
+            field last
+            string Stone
+          end
+          field user
+          string bob
+          field key
+          raw ab
+          field codes
+          list
+          end
+          field note
+          null
+          field other
+          struct
+            field first
+            string Carol
+            field last
+            string Reed
+          end
+        end
+        """
+    var second = linesOf(read again)
+    match loginOf(ref second) {
+        Ok(login) => showLogin(read login)
+        Error(code) => print($"error {code}")
+    }
+
+    // The errors of a value are kept, and the reading goes on: a text where a text is lent of
+    // another kind, a member twice, a `null` where none is taken, and members left out.
+    var wrong = """
+        struct
+          field user
+          int 5
+          field note
+          string one
+          field note
+          string two
+          field key
+          null
+        end
+        """
+    var third = linesOf(read wrong)
+    match Login.decode(ref third) {
+        Ok(_) => print("read")
+        Error(code) => print($"error {code}")
+    }
+    showErrors(read third)
+
+    // A union, each of its variants.
+    var tokens = """
+        list
+          union Word
+            field text
+            string hello
+          end
+          union Number
+            field value
+            long 42
+          end
+          union Named
+            field name
+            struct
+              field first
+              string Dan
+              field last
+              string Moss
+            end
+          end
+        end
+        """
+    var fourth = linesOf(read tokens)
+    _ = fourth.beginList()
+    while fourth.nextItem() ?? false {
+        match Token.decode(ref fourth) {
+            Ok(token) => match token {
+                Word(word) => print($"word {word}")
+                Number(value) => print($"number {value}")
+                Named(name) => print($"name {name.first} {name.last}")
+            }
+            Error(code) => print($"error {code}")
+        }
+    }
+
+    // A `decode` written by hand, and a type that owns its values read from the same decoder.
+    var mixed = """
+        list
+          string color=blue
+          struct
+            field x
+            int 3
+            field y
+            int 4
+          end
+          string broken
+        end
+        """
+    var fifth = linesOf(read mixed)
+    _ = fifth.beginList()
+    _ = fifth.nextItem()
+    match Setting.decode(ref fifth) {
+        Ok(setting) => print($"setting {setting.key} is {setting.value}")
+        Error(code) => print($"error {code}")
+    }
+    _ = fifth.nextItem()
+    match Point.decode(ref fifth) {
+        Ok(point) => print($"point {point.x}, {point.y}")
+        Error(code) => print($"error {code}")
+    }
+    _ = fifth.nextItem()
+    match Setting.decode(ref fifth) {
+        Ok(_) => print("setting")
+        Error(code) => print($"error {code}")
+    }
+    showErrors(read fifth)
+
+    // The decoder goes on while what it gave is in use: what it lends borrows the text, not the
+    // decoder.
+    var people = """
+        list
+          struct
+            field first
+            string Eve
+            field last
+            string Hart
+          end
+          struct
+            field first
+            string Finn
+            field last
+            string Lake
+          end
+        end
+        """
+    var sixth = linesOf(read people)
+    var all = List<Name>()
+    _ = sixth.beginList()
+    while sixth.nextItem() ?? false {
+        match Name.decode(ref sixth) {
+            Ok(name) => all.add(name)
+            Error(code) => print($"error {code}")
+        }
+    }
+    for name in read all {
+        print($"{name.first} {name.last}")
+    }
+
+    // What was read is done with, and the texts are free again.
+    text = "changed".clone()
+    print(text)
+}

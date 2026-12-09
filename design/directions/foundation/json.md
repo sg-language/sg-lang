@@ -295,6 +295,11 @@ are for, the memory, as one budget.
     A field that owns its text (`string`) is copied, as anywhere. The bytes are not JSON after it, and stay
     borrowed while the value lives, which ownership checks. A request's body lies in the buffer of its
     connection, which lends it to this reading: set out in [`http-framework.md`](http-framework.md#the-context-of-a-request).
+    *As [the slice that reads a value that borrows](../../decisions/2026-12-09.md#reading-a-value-that-borrows-from-its-input)
+    built it on 9 December 2026,* a type parameter that the result of a function names is not a type that carries a
+    borrow, so `decodeInPlace<Login>` cannot be written as it stands here: the type reads itself from a decoder that
+    lends, `Login.decode(ref reader)` with a reader of JSON over the bytes that names `ILendingDecoder`, or the rule
+    is widened for a result that borrows from a parameter. Which of the two is decided with this part.
 
 ## Limits
 

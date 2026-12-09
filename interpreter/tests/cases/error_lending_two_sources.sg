@@ -1,0 +1,7 @@
+// One source for an interface, as for a type, for now.
+interface IPair<from first, from second> {
+    read string left(ref this) from first
+}
+
+void main() {
+}

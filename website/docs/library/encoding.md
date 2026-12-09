@@ -408,6 +408,44 @@ public Result<Port, DecodeError> decode<D>(ref D from) where D : IDecoder {
 }
 ```
 
+### Reading without a copy
+
+A struct or a union that [carries a borrow](../../words/struct.md) can name `IDecodable` too. Its texts and bytes
+are not copied: they are lent from the input the value is read from, so reading them allocates nothing, and the value
+lives no longer than the input, which the compiler checks as it checks every borrow. Such a type is read from a decoder
+that lends, a type that names [`ILendingDecoder`](#ilendingdecoder), and what it reads borrows from where the decoder
+borrows, not from the decoder: the decoder reads on while the values it gave are in use.
+
+```sg nocheck
+struct Login<from input> : IDecodable {
+    read string user
+    read string? note
+    int age = 18
+}
+
+Result<Login, DecodeError> loginOf<D>(ref D from) from from.source where D : ILendingDecoder {
+    return Login.decode(ref from)
+}
+```
+
+A field that is a `read string` or a `read byte[]` is lent by `readLentString` or `readLentBytes`, a field of a type
+that borrows from the input too is read by its own `decode`, and a `?` of either is `null` or the value. The other
+fields are read as they are in a type that owns what it holds. A field that holds borrows inside it, a
+`List<read string>`, a map or an array of them, and a borrow of another type, `read Point`, is an error at the field:
+the type writes its own `decode` then, or holds values of their own there. A `decode` the type writes is the one the
+compiler would:
+
+```sg nocheck
+public Result<Setting, DecodeError> decode<D>(ref D from) from from.source where D : ILendingDecoder {
+    ...
+}
+```
+
+Such a type is read and not written. The compiler writes `encode` only from fields that own their values, as it
+always has: a borrow is not [`IEncodable`](#writing-a-value-into-a-format), so a type with a `read` field that names
+`IEncodable` is an error at that field. A value read without a copy is for looking at its input where it lies; to
+write one, put what it holds into a type whose fields own their values, or write its `encode` yourself.
+
 ## `IEncoder`
 
 A format names `IEncoder` and writes each of its calls. None gives an error: an error of writing stays in the
@@ -484,6 +522,19 @@ inside.
 | | `Result<void, DecodeError> skipValue(ref this)` | Passes over the next value, whatever it holds |
 | | `DecodeError fail(ref this, DecodeError code)` | Keeps an error a `decode` found itself, at the value being read, and gives the code to give back: `TooManyErrors` once the format's limit of errors is reached |
 | | `DecodeError missing(ref this, read TypeNames names, nint index)` | Keeps the error of the member `index` of `names` that the input left out, and gives the code to give back, as `fail` does |
+
+## `ILendingDecoder`
+
+A decoder that lends from its input: a format that holds its whole input names `ILendingDecoder` and writes, besides
+the calls of `IDecoder`, two that give a text or bytes the input holds without a copy. The type that has it borrows the
+input, from a source named `source` (`struct Reader<from source> : ILendingDecoder`), and what the two calls give
+borrows from there, not from the decoder, so it outlives the call and the decoder reads on. A format that reads a
+stream keeps no input, and lends nothing.
+
+| Interface | Its methods | What they do |
+|---|---|---|
+| `ILendingDecoder<from source> : IDecoder` | `Result<read string, DecodeError> readLentString(ref this) from source` | A text the input holds: what `readString` gives, lent |
+| | `Result<read byte[], DecodeError> readLentBytes(ref this) from source` | Bytes the input holds: what `readBytes` gives, lent |
 
 ## `DecodeError`
 

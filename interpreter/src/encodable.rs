@@ -10,7 +10,7 @@
 //! a static of its module, `Order#names`, a `TypeNames` made the first time it is read (choice
 //! 3192), one for both methods.
 
-use crate::ast::{short_name, static_init, Arm, BinOp, Block, Callee, EnumDecl, Expr, ExprKind, FieldInit, Func, Item, Mode, Param, Pattern, PatternKind, Program, StaticDecl, Stmt, StmtKind, This, TryKind, TypeExpr, TypeParam, UnOp};
+use crate::ast::{short_name, static_init, Arm, BinOp, Block, Callee, EnumDecl, Expr, ExprKind, FieldInit, FromItem, Func, Item, Mode, Param, Pattern, PatternKind, Program, StaticDecl, Stmt, StmtKind, This, TryKind, TypeExpr, TypeParam, UnOp};
 use crate::check::DECODE_ERROR;
 use crate::diag::Span;
 use crate::source::STD_MODULE;
@@ -30,6 +30,10 @@ const FROM: &str = "from";
 /// An interface whose method the compiler writes, and the name of the method.
 const ENCODES: (&str, &str) = ("IEncodable", "encode");
 const DECODES: (&str, &str) = ("IDecodable", "decode");
+
+/// The interface the `decode` of a type that borrows from its input asks of its decoder (choice
+/// 3214), and the name of its source (choice 3222), which the value read borrows from.
+const LENDS: (&str, &str) = ("std.ILendingDecoder", "source");
 
 /// The names of the locals of a `decode` the compiler makes: none a program writes, since each
 /// starts with `(`, so they hide no name of the program (`Checker::not_hiding`).
@@ -81,7 +85,7 @@ pub(crate) fn make(prog: &mut Program) -> Vec<MadeStatic> {
             decl.methods.push(at.method(&decl.generics, param_name("E", &decl.generics, &types), at.struct_body(&written, &fields)));
         }
         if decodes {
-            decl.methods.push(at.decode_method(&decl.name, &decl.generics, param_name("D", &decl.generics, &types)));
+            decl.methods.push(at.decode_method(&decl.name, &decl.generics, param_name("D", &decl.generics, &types), !decl.sources.is_empty()));
         }
         made.push(MadeStatic { name: table, span: decl.name_span });
     }
@@ -105,7 +109,7 @@ pub(crate) fn make(prog: &mut Program) -> Vec<MadeStatic> {
             decl.methods.push(at.method(&decl.generics, param_name("E", &decl.generics, &types), body));
         }
         if decodes {
-            decl.methods.push(at.decode_method(&decl.name, &decl.generics, param_name("D", &decl.generics, &types)));
+            decl.methods.push(at.decode_method(&decl.name, &decl.generics, param_name("D", &decl.generics, &types), !decl.sources.is_empty()));
         }
         made.push(MadeStatic { name: table, span: decl.name_span });
     }
@@ -310,8 +314,16 @@ impl Made {
     /// `public Result<Order, DecodeError> decode<D>(ref D from) where D : IDecoder`, of the type
     /// `name` with the type parameters `generics` (choice 3191). Its body is made when it is
     /// read (`decode_body`).
-    fn decode_method(&self, name: &str, generics: &[TypeParam], param: String) -> Func {
-        let decoder = TypeParam { name: param.clone(), span: self.span, bounds: vec![("std.IDecoder".to_string(), self.span)], clause: Some(self.span), asked: Some(self.span) };
+    /// `public Result<Order, DecodeError> decode<D>(ref D from) where D : IDecoder`; for a type that
+    /// borrows from its input, `lends`, read from a decoder that lends and borrowing what it reads
+    /// from: `decode<D>(ref D from) from from.source where D : ILendingDecoder` (choice 3214).
+    fn decode_method(&self, name: &str, generics: &[TypeParam], param: String, lends: bool) -> Func {
+        let interface = if lends { LENDS.0 } else { "std.IDecoder" };
+        let decoder = TypeParam { name: param.clone(), span: self.span, bounds: vec![(interface.to_string(), self.span)], clause: Some(self.span), asked: Some(self.span) };
+        let from = match lends {
+            true => vec![FromItem { name: FROM.to_string(), source: Some(LENDS.1.to_string()), span: self.span }],
+            false => Vec::new(),
+        };
         let this = self.ty(short_name(name), generics.iter().map(|generic| self.ty(&generic.name, Vec::new(), None)).collect(), None);
         Func {
             public: true,
@@ -324,7 +336,7 @@ impl Made {
             this: None,
             this_ty: None,
             params: vec![Param { ty: self.ty(&param, Vec::new(), Some(Mode::Ref)), name: FROM.to_string(), span: self.span, default: None }],
-            from: Vec::new(),
+            from,
             body: Vec::new(),
             foreign: None,
             variadic: false,
@@ -534,6 +546,20 @@ pub(crate) struct ReadField {
     pub ty: Ty,
     /// What it holds when the input leaves it out: its default, as its literal is given it.
     pub default: Option<Expr>,
+    /// What it borrows from the input, and whether it is a `?` of that; `None` for a field that
+    /// owns its value.
+    pub lent: Option<(Lent, bool)>,
+}
+
+/// What a field of a type that borrows from its input borrows from it (choice 3224).
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Lent {
+    /// A `read string`: a text the input holds, `readLentString`.
+    Text,
+    /// A `read byte[]`: bytes the input holds, `readLentBytes`.
+    Bytes,
+    /// A value of a type that borrows from its input, read by its own `decode`.
+    Value,
 }
 
 /// The type whose `decode` is made: its full name, that of the generic type for a copy of one,
@@ -672,18 +698,21 @@ impl Reader<'_> {
         let at = self.at;
         let mut body = Vec::new();
         for (index, field) in fields.iter().enumerate() {
-            let (held, first) = match &field.ty {
+            let (held, first) = match (field.lent, &field.ty) {
+                // A text or bytes lent from the input is held as a window that may be missing
+                // until the input gives it (choice 3224).
+                (Some((Lent::Text | Lent::Bytes, _)), ty) => ((self.write)(&lent_window(ty)), at.null()),
                 // A `T[N]` holds its items from the start, its default or each at its zero, until
                 // the input gives them in their places (choice 3220).
-                Ty::Array(..) => {
+                (None, Ty::Array(..)) => {
                     let ty = (self.write)(&field.ty);
                     let zeros = at.expr(ExprKind::Array { ty: ty.clone(), args: Vec::new(), items: None });
                     (ty, field.default.clone().unwrap_or(zeros))
                 }
                 // A `T?` is held as it is: `null` until the input names it, and after that too
                 // when it is what the input gives.
-                Ty::Nullable(_) => ((self.write)(&field.ty), at.null()),
-                ty => ((self.write)(&Ty::Nullable(Box::new(ty.clone()))), at.null()),
+                (_, Ty::Nullable(_)) => ((self.write)(&field.ty), at.null()),
+                (_, ty) => ((self.write)(&Ty::Nullable(Box::new(ty.clone()))), at.null()),
             };
             body.push(at.declare(held, &local("field", index), first));
             body.push(at.declare(at.ty("bool", Vec::new(), None), &local("named", index), at.boolean(false)));
@@ -702,6 +731,11 @@ impl Reader<'_> {
         } else {
             let mut arms = Vec::new();
             for (index, field) in fields.iter().enumerate() {
+                if let Some((lent, nullable)) = field.lent {
+                    let read = self.read_lent(index, &field.ty, lent, nullable);
+                    arms.push(at.arm_at(Some(index), read, None));
+                    continue;
+                }
                 let (call, item) = match &field.ty {
                     // A `byte[N]` is read as bytes, as it is written.
                     Ty::Array(item, _) if **item == Ty::Int(IntTy::Byte) => ("decodeBytesField", None),
@@ -725,34 +759,80 @@ impl Reader<'_> {
             let left_out = || at.not(at.var(&local("named", index)));
             // Kept in the decoder with the member left out.
             let missing = || at.when(left_out(), vec![at.keep(at.from("missing", vec![table(&at), at.int(index)]))]);
-            values.push(match (&field.default, &field.ty) {
+            let array = field.lent.is_none() && matches!(field.ty, Ty::Array(..));
+            let nullable = match field.lent {
+                Some((_, nullable)) => nullable,
+                None => matches!(field.ty, Ty::Nullable(_)),
+            };
+            values.push(match (&field.default, array, nullable) {
                 // A `T[N]` holds its value from the start.
-                (None, Ty::Array(..)) => {
+                (None, true, _) => {
                     body.push(missing());
                     held
                 }
-                (Some(_), Ty::Array(..)) => held,
+                (Some(_), true, _) => held,
                 // A `T?` the input gives as `null` stays `null`: the default is for one left out.
-                (Some(default), Ty::Nullable(_)) if !matches!(default.kind, ExprKind::Null) => {
+                (Some(default), _, true) if !matches!(default.kind, ExprKind::Null) => {
                     let given = at.stmt(StmtKind::Assign { target: at.var(&local("field", index)), op: None, value: default.clone(), through: false });
                     body.push(at.when(left_out(), vec![given]));
                     held
                 }
-                (_, Ty::Nullable(_)) => held,
+                (_, _, true) => held,
                 // When no error is kept, every field left out has its value, and the `return` is
                 // never reached.
-                (None, _) => {
+                (None, _, _) => {
                     body.push(missing());
                     let missing = at.expr(ExprKind::Return(Some(Box::new(at.result("Error", at.decode_error("Missing"))))));
                     at.expr(ExprKind::Coalesce { left: Box::new(held), right: Box::new(missing), on_result: false })
                 }
-                (Some(default), _) => at.expr(ExprKind::Coalesce { left: Box::new(held), right: Box::new(default.clone()), on_result: false }),
+                (Some(default), _, _) => at.expr(ExprKind::Coalesce { left: Box::new(held), right: Box::new(default.clone()), on_result: false }),
             });
         }
         if !fields.is_empty() {
             body.push(at.when(at.is_null(KEPT, true), vec![at.give(at.result("Error", at.var(KEPT)))]));
         }
         (body, values)
+    }
+}
+
+impl Reader<'_> {
+    /// A field that borrows from the input (choice 3224), read into its local as `decodeField`
+    /// reads another: one given twice is `Twice`, the error of its value is kept, and a `?` of it
+    /// stays `null` when the input gives `null`. A text and bytes are what the decoder lends, a
+    /// value of a type that borrows is read by its own `decode`.
+    fn read_lent(&mut self, index: usize, ty: &Ty, lent: Lent, nullable: bool) -> Block {
+        let at = self.at;
+        let read = match lent {
+            Lent::Text => at.from("readLentString", Vec::new()),
+            Lent::Bytes => at.from("readLentBytes", Vec::new()),
+            Lent::Value => {
+                let ty = match ty {
+                    Ty::Nullable(inner) => &**inner,
+                    other => other,
+                };
+                let owner = at.expr(ExprKind::Collection { ty: (self.write)(ty), args: Vec::new(), items: None });
+                at.call(owner, DECODES.1, vec![at.lend(true, at.var(FROM))])
+            }
+        };
+        let given = at.stmt(StmtKind::Assign { target: at.var(&local("field", index)), op: None, value: at.var(VALUE), through: false });
+        let arms = vec![at.result_arm("Ok", VALUE, vec![given]), at.result_arm("Error", CODE, vec![at.keep(at.var(CODE))])];
+        let mut body = vec![at.stmt(StmtKind::Expr(at.matching(read, arms)))];
+        if nullable {
+            body = vec![at.when(at.not(at.attempt(at.from("readNull", Vec::new()))), body)];
+        }
+        let lent = |name: &str| at.lend(true, at.var(name));
+        let args = vec![lent(FROM), lent(&local("named", index)), lent(KEPT)];
+        let twice = at.expr(ExprKind::Call { name: "std.encoding.twice".to_string(), name_span: at.span, args, callee: Callee::Typed(vec![self.decoder.clone()]) });
+        vec![at.when(at.not(at.attempt(twice)), body)]
+    }
+}
+
+/// The window of a text or bytes lent from the input that may be missing: `read string?` for a
+/// `read string`.
+fn lent_window(ty: &Ty) -> Ty {
+    match ty {
+        Ty::Read(inner) if !matches!(**inner, Ty::Nullable(_)) => Ty::Read(Box::new(Ty::Nullable(inner.clone()))),
+        other => other.clone(),
     }
 }
 

@@ -182,7 +182,7 @@ pub static STD_MODULES: &[StdModule] = &[
             ("encoding/model.sg", include_str!("std/encoding/model.sg"), MODEL),
             ("encoding/address.sg", include_str!("std/encoding/address.sg"), &[ADDRESS_TEXT]),
         ],
-        types: &["Hex", "Base64", "Percent", "EncodingError", "IEncoder", "NameCase", "TypeNames", "SpecialValue", "IDecoder", "DecodeError", "ValueKind", "SpecialKind"],
+        types: &["Hex", "Base64", "Percent", "EncodingError", "IEncoder", "NameCase", "TypeNames", "SpecialValue", "IDecoder", "ILendingDecoder", "DecodeError", "ValueKind", "SpecialKind"],
     },
     StdModule { name: "commandline", module: "std.commandline", files: &[("commandline/commandline.sg", include_str!("std/commandline/commandline.sg"), COMMAND_LINE)], types: COMMAND_LINE },
     StdModule {
@@ -237,7 +237,7 @@ const JSON: &[&str] = &["Json", "JsonValue", "JsonObject", "JsonOptions", "JsonE
 const REGEX: &[&str] = &["Regex", "RegexError", "RegexErrorKind", "RegexMatch", "RegexCaptures"];
 const HTTP: &[&str] = &["HttpConnection", "HttpRequest", "HttpOptions"];
 const ENCODING: &[&str] = &["Hex", "Base64", "Percent", "EncodingError"];
-const MODEL: &[&str] = &["IEncoder", "NameCase", "TypeNames", "SpecialValue", "IDecoder", "DecodeError", "ValueKind", "SpecialKind"];
+const MODEL: &[&str] = &["IEncoder", "NameCase", "TypeNames", "SpecialValue", "IDecoder", "ILendingDecoder", "DecodeError", "ValueKind", "SpecialKind"];
 /// What brings the file of the model that writes and reads a `SocketAddress`: a name no program
 /// writes, given when a program has both (`add_std`).
 const ADDRESS_TEXT: &str = "#SocketAddress";

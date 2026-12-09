@@ -82,8 +82,9 @@ latency, and low use of memory and of the processor.
 The order follows what each part needs (3070; the translation of messages added, 3081). Every part has its page
 since 8 December 2026. The page of part 2 was gone over when the part started, on 9 December 2026, and is decided
 (choices [3187 to 3202](../../decisions/2026-12-09.md#the-start-of-the-part-of-the-fields)); its first slice, writing,
-is built ([3203 to 3210](../../decisions/2026-12-09.md#the-first-slice-of-the-fields)), and the first half of its
-second, reading ([3212 to 3220](../../decisions/2026-12-09.md#the-second-slice-of-the-fields)). No other part is decided
+is built ([3203 to 3210](../../decisions/2026-12-09.md#the-first-slice-of-the-fields)), and so is its second, reading
+([3212 to 3220](../../decisions/2026-12-09.md#the-second-slice-of-the-fields)), with the reading of a value that
+borrows from its input in a slice of its own ([3221 to 3225](../../decisions/2026-12-09.md#reading-a-value-that-borrows-from-its-input)). No other part is decided
 yet; some of their proposals were decided before their parts start, on 8 December 2026 (choices [3092 to
 3158](../../decisions/2026-12-08.md)) and on 9 December 2026 (choice
 [3186](../../decisions/2026-12-09.md#a-decimal-number-of-the-language)), each marked where it stands on its page.

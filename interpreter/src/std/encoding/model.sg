@@ -138,6 +138,17 @@ public interface IDecoder {
     DecodeError missing(ref this, read TypeNames names, nint index)
 }
 
+// A decoder that lends from its input (choices 3214, 3221): a text or bytes the input holds,
+// given without a copy, for a type that borrows from where it is read (`struct Login<from input>`),
+// which lives no longer than the input. The type that has it borrows the input, from a source named
+// `source` (choice 3222). A format that reads a stream keeps no input, and lends nothing.
+public interface ILendingDecoder<from source> : IDecoder {
+    // A text the input holds: what `readString` gives, lent.
+    Result<read string, DecodeError> readLentString(ref this) from source
+    // Bytes the input holds: what `readBytes` gives, lent.
+    Result<read byte[], DecodeError> readLentBytes(ref this) from source
+}
+
 // Why a value could not be read (choice 3213). A code a new version adds goes to the `_` of a
 // program's `match`.
 public open enum DecodeError : ICopyable, IEquatable, IHashable, IFormattable {

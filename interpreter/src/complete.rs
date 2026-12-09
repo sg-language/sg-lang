@@ -930,8 +930,26 @@ fn head_names_an_interface(before: &str) -> Option<&'static str> {
     if !said.chars().all(|c| is_word(c) || c == ',' || c == ' ' || c == '.') {
         return None;
     }
+    // The name, then the word in front of it; its sources and type parameters, which may hold
+    // spaces (`Cursor<from source>`, `Pair<K, V>`), are left out first.
+    let mut head = head.trim_end();
+    if head.ends_with('>') {
+        let mut depth = 0;
+        let mut open = None;
+        for (at, c) in head.char_indices().rev() {
+            match c {
+                '>' => depth += 1,
+                '<' => depth -= 1,
+                _ => {}
+            }
+            if depth == 0 {
+                open = Some(at);
+                break;
+            }
+        }
+        head = &head[..open?];
+    }
     let mut words = head.split_whitespace().rev();
-    // The name, with its sources and type parameters, then the word in front of it.
     let name = words.next()?;
     let name = name.split('<').next().unwrap_or(name);
     if name.is_empty() || !name.chars().all(is_word) || head.contains('(') && !head.contains("align(") && !head.contains("packed(") {
@@ -1234,6 +1252,20 @@ mod tests {
         let (start, end) = word_around(&text, at);
         let line_end = text[end..].find('\n').map_or(text.len(), |found| end + found);
         closers(&text, start, end, line_end)
+    }
+
+    /// The interfaces are offered after the `:` of a head whose name has sources or type
+    /// parameters with spaces between them.
+    #[test]
+    fn a_head_names_its_interfaces_after_its_colon() {
+        assert_eq!(head_names_an_interface("struct Square : "), Some("struct"));
+        assert_eq!(head_names_an_interface("struct Cursor<from source> : "), Some("struct"));
+        assert_eq!(head_names_an_interface("struct Pair<K, V> : IFormattable, "), Some("struct"));
+        assert_eq!(head_names_an_interface("union Token<from source> : "), Some("union"));
+        assert_eq!(head_names_an_interface("interface ICounted<from source> : "), Some("interface"));
+        assert_eq!(head_names_an_interface("enum Suit : byte, "), Some("enum"));
+        assert_eq!(head_names_an_interface("var x = a ? b : "), None);
+        assert_eq!(head_names_an_interface("struct Pair<K, V>> : "), None);
     }
 
     #[test]

@@ -1,0 +1,5 @@
+error: `source` is not a borrowed parameter of `lend`, and `ILender` names no source
+  --> error_lending_from_no_source.sg:3:37
+ 3 |     read string lend(ref this) from source
+   |                                     ^^^^^^
+  hint: an interface whose methods lend from what the type that has it borrows names its source: `interface ILender<from source>`

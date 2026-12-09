@@ -1,0 +1,22 @@
+user alice, note first visit, key of 3 bytes, age 18
+codes 2, name Alice Smith
+no other
+user bob, note none, key of 2 bytes, age 18
+codes 0, name Bob Stone
+other Carol Reed
+error WrongKind
+  WrongKind at line 3
+  Twice at line 7
+  Null at line 9
+  Missing Login.codes at line 11
+  Missing Login.name at line 11
+word hello
+number 42
+name Dan Moss
+setting color is blue
+point 3, 4
+error InvalidText
+  InvalidText at line 10
+Eve Hart
+Finn Lake
+changed

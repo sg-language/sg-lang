@@ -2183,15 +2183,37 @@ impl<'a> Parser<'a> {
         self.bump();
         let (name, name_span) = self.ident("an interface name")?;
         self.declares(name_span, Named::Interface);
-        if *self.peek() == Tok::Lt {
-            return Err(Diag::error(self.span(), "an interface with type parameters is not in the language yet")
-                .note("what is written once for any type is a function, or a struct, that asks for the interface: `where T : IName`"));
-        }
+        let sources = self.interface_sources()?;
         let over = self.interfaces()?;
         let open = self.open_brace()?;
         let mut methods = Vec::new();
         self.lines(open, |parser| parser.interface_member(&name, &mut methods))?;
-        Ok(InterfaceDecl { public: false, name, name_span, over, methods, under: Vec::new(), table: Vec::new() })
+        Ok(InterfaceDecl { public: false, name, name_span, sources, over, methods, under: Vec::new(), table: Vec::new() })
+    }
+
+    /// `<from source>` after the name of an interface whose methods lend from what the type that
+    /// has it borrows (choices 3214, 3222); an interface has no type parameters.
+    fn interface_sources(&mut self) -> Res<Vec<(String, Span)>> {
+        let mut sources = Vec::new();
+        if *self.peek() != Tok::Lt {
+            return Ok(sources);
+        }
+        let first = self.i;
+        let open = self.bump().span;
+        loop {
+            if !(self.at_word("from") && matches!(self.peek_at(1), Tok::Ident(_))) {
+                return Err(Diag::error(open, "an interface with type parameters is not in the language yet")
+                    .note("what is written once for any type is a function, or a struct, that asks for the interface: `where T : IName`"));
+            }
+            self.bump();
+            sources.push(self.ident("a name for the source")?);
+            if !self.eat(&Tok::Comma) {
+                break;
+            }
+        }
+        self.expect(Tok::Gt, "`>`")?;
+        self.mark(first, Role::Type);
+        Ok(sources)
     }
 
     /// A line of an interface: the signature of a method, which is a method without its body,

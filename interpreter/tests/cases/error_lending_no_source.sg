@@ -1,0 +1,16 @@
+// What the methods of the interface lend comes from what the type borrows, and this one borrows
+// nothing (choice 3222).
+interface ILender<from source> {
+    read string lend(ref this) from source
+}
+
+struct Owner : ILender {
+    string text
+
+    read string lend(ref this) {
+        return read this.text
+    }
+}
+
+void main() {
+}

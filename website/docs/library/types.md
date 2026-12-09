@@ -19,7 +19,7 @@ IEquatable { ... }`):
 | `T clone(read this)` | For an `IClonable` struct: a copy that owns its own memory, each field cloned, unless the struct writes its own `clone` |
 | `bool equals(read this, read T other)` | For an `IEquatable` struct: field by field, what `==` is short for, unless the struct writes its own `equals` |
 | `void encode<E>(read this, ref E to)` | For an `IEncodable` struct: its fields, each by its name, given to the encoder `to`, a type that names `IEncoder`, unless the struct writes its own `encode` |
-| `Result<T, DecodeError> T.decode<D>(ref D from)` | For an `IDecodable` struct: the value read from the decoder `from`, a type that names `IDecoder`, each field by its name and each left out taking its default, unless the struct writes its own `decode` |
+| `Result<T, DecodeError> T.decode<D>(ref D from)` | For an `IDecodable` struct: the value read from the decoder `from`, a type that names `IDecoder`, each field by its name and each left out taking its default, unless the struct writes its own `decode`; for one that carries a borrow, from a decoder that lends, `ILendingDecoder`, its texts and bytes lent from the input without a copy ([reading without a copy](encoding.md#reading-without-a-copy)) |
 | `T T.fromBytes(read byte[] bytes)` | For a struct that every pattern of bits is a value of (numbers, arrays of them, such structs): the value those bytes are, with no `unsafe`; bytes of another length are a panic |
 
 `compare` is not made for a struct: an `IComparable` struct writes its own `int compare(read this, read T
@@ -59,7 +59,7 @@ Pair { first = 1, second = 2 }
 | `T clone(read this)` | For an `IClonable` union: a copy that owns what its variant holds |
 | `bool equals(read this, read T other)` | For an `IEquatable` union or enum: the same variant holding equal values, what `==` is short for |
 | `void encode<E>(read this, ref E to)` | For an `IEncodable` union or enum, and every `flags enum`: the variant, and each value it carries by its name, given to the encoder `to`; a `flags enum` as the list of its flags |
-| `Result<T, DecodeError> T.decode<D>(ref D from)` | For an `IDecodable` union or enum, and every `flags enum`: the variant read by its name from the decoder `from`, with each value it carries; a `flags enum` from the list of its flags |
+| `Result<T, DecodeError> T.decode<D>(ref D from)` | For an `IDecodable` union or enum, and every `flags enum`: the variant read by its name from the decoder `from`, with each value it carries; a `flags enum` from the list of its flags; a union that carries a borrow from a decoder that lends, `ILendingDecoder` |
 | `int compare(read this, read T other)` | For an enum with numbers (`enum Level : int, IComparable`): by the numbers, with nothing to write |
 | `T? T.fromValue(N value)` | For an enum with numbers: the variant that has the number, or `null`. For a `flags enum`: the set whose bits the number is, or `null` when a bit of it is no flag |
 | `bool has(this, T flags)` | For a `flags enum`: whether the set has every flag of `flags` |

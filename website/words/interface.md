@@ -21,10 +21,11 @@ learn: ../docs/learn/book/05-structs-and-enums.md#built-in-interfaces
 | `IDisposable` | your `void dispose(ref this)` runs where the last owner ends |
 | `IClosable` | your `Result<void, E> close(this)` must be called before the value ends |
 | `IEncodable` | a format writes it field by field; your own `public void encode<E>(read this, ref E to) where E : IEncoder` |
-| `IDecodable` | a format reads it back, `Order.decode(ref from)`; your own `public Result<Order, DecodeError> decode<D>(ref D from) where D : IDecoder` |
+| `IDecodable` | a format reads it back, `Order.decode(ref from)`; your own `public Result<Order, DecodeError> decode<D>(ref D from) where D : IDecoder`, and for a type that borrows from its input `... decode<D>(ref D from) from from.source where D : ILendingDecoder` |
 | `unsafe ISendable` | the writer's promise that a struct with raw pointers may go to another task: see `unsafe` |
 | `interface IName { double area(read this) }` | an interface of the program: the signatures of the methods a type has that names it |
 | `interface IName : IOther, IThird` | an interface over others: a type that names it has their methods too |
+| `interface IName<from source>` | an interface whose methods lend from what the type that has it borrows: `read string lend(ref this) from source` |
 | `public interface IName` | one that other modules see |
 | `struct Name : IName`, `union Name : IName`, `enum Name : IName` | a type that has it, and writes each of its methods |
 | `where T : IName` | asks it of a type parameter: see `where` |
@@ -133,6 +134,15 @@ type that names it to be one that goes to another task, and the compiler looks i
 A function, a struct or a method asks for an interface of the program as for one of the language, with
 `where T : IShape`, and calls its methods on a value of `T`. It is compiled once for each type it is used
 with, and each call is a plain call of that type's method.
+
+An interface may name a source, `interface ILender<from source>`, as a type that carries a borrow does. Its
+methods lend from it with `from source`: what they give borrows what the type that has the interface borrows, not
+the value they are called on, so the value goes on while what it gave is in use. A type that names it carries a
+borrow and names its source the same, `struct Cursor<from source> : ILender`, and an interface over it names the
+source too. It is asked of a type parameter and is not the type of a value: outside the type, what its methods give
+borrows from where the type in its place borrows, `from lender.source`, which a value of the interface, whose type
+is not known, could not say. `ILendingDecoder` of [`std.encoding`](../docs/library/encoding.md#ilendingdecoder) is
+one.
 
 With `public` in front, other modules see the interface, and name it after a `use` or with its module in
 front, `shapes.IShape`. `public` is not written on its methods. A method a type writes for a `public`
@@ -755,6 +765,48 @@ hello, Oslo
 `City` names only `INamed`, and is `IFormattable` and `IEquatable` by that: it writes `format`, and `==`
 compares its fields.
 
+### An interface that lends from what the type borrows
+
+```sg
+interface ILender<from source> {
+    read string lend(ref this) from source
+}
+
+struct Cursor<from source> : ILender {
+    read string input
+    nint at
+
+    read string lend(ref this) from source {
+        var start = this.at
+        this.at += 1
+        return this.input[start..this.at]
+    }
+}
+
+read string first<L>(ref L lender) from lender.source where L : ILender {
+    return lender.lend()
+}
+
+void main() {
+    var text = "abc".clone()
+    var cursor = Cursor { input = text[0..3], at = 0 }
+    var a = first(ref cursor)
+    var b = first(ref cursor)
+    print($"{a}{b}")
+    text = "changed".clone()
+    print(text)
+}
+```
+
+```text
+ab
+changed
+```
+
+`lend` gives a part of the text the cursor borrows, so `a` borrows `text` and not `cursor`: the cursor lends again
+while `a` is in use. `first` takes the cursor with `ref` and its result names no `L`, so `L` may be `Cursor`, a type
+that carries a borrow. Once `a` and `b` are done with, `text` may change.
+
 ## What the compiler refuses
 
 ### A method the interface declares is missing
@@ -1292,4 +1344,59 @@ error: `Handle` cannot be both `ICopyable` and `IDisposable`: each copy would be
   --> example.sg:1:17
  1 | struct Handle : ICopyable, IDisposable {
    |                 ^^^^^^^^
+```
+
+### An interface that lends, as the type of a value
+
+```sg error
+interface ILender<from source> {
+    read string lend(ref this) from source
+}
+
+void show(ref ILender lender) {
+}
+
+void main() {
+}
+```
+
+```text
+error: `ILender` lends from the source `source` of the type that has it, so it is asked of a type parameter and is not the type of a value
+  what its methods lend is followed to where the type in its place borrows from: `from d.source` of a `ref D d`
+  --> example.sg:5:11
+ 5 | void show(ref ILender lender) {
+   |           ^^^^^^^^^^^
+  hint: `where D : ILender` after the parameters, and `ref D` where the type is written
+```
+
+### A type that names its source otherwise than the interface
+
+```sg error
+interface ILender<from source> {
+    read string lend(ref this) from source
+}
+
+struct Cursor<from text> : ILender {
+    read string input
+
+    read string lend(ref this) from text {
+        return this.input
+    }
+}
+
+void main() {
+}
+```
+
+```text
+error: the source of `Cursor` is named `source`, as that of `ILender`, and this is `text`
+  the methods of `ILender` lend from `source`: what the type that has it borrows
+  --> example.sg:5:20
+ 5 | struct Cursor<from text> : ILender {
+   |                    ^^^^
+  `ILender` is named here:
+  --> example.sg:5:28
+ 5 | struct Cursor<from text> : ILender {
+   |                            ^^^^^^^
+  hint: `Cursor<from source>`, and `from source` where `from text` is written
 ```

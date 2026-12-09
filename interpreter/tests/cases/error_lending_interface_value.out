@@ -1,0 +1,6 @@
+error: `ILendingDecoder` lends from the source `source` of the type that has it, so it is asked of a type parameter and is not the type of a value
+  what its methods lend is followed to where the type in its place borrows from: `from d.source` of a `ref D d`
+  --> error_lending_interface_value.sg:3:14
+ 3 | void readAll(ref ILendingDecoder from) {
+   |              ^^^^^^^^^^^^^^^^^^^
+  hint: `where D : ILendingDecoder` after the parameters, and `ref D` where the type is written

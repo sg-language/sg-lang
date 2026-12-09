@@ -1,0 +1,28 @@
+// What a method of a lending interface gives borrows the text the cursor borrows: the text does
+// not change while it is in use, through a type parameter too (choice 3214).
+interface ILender<from source> {
+    read string lend(ref this) from source
+}
+
+struct Cursor<from source> : ILender {
+    read string input
+    nint at
+
+    read string lend(ref this) from source {
+        var start = this.at
+        this.at += 1
+        return this.input[start..this.at]
+    }
+}
+
+read string first<L>(ref L lender) from lender.source where L : ILender {
+    return lender.lend()
+}
+
+void main() {
+    var text = "abcdef".clone()
+    var cursor = Cursor { input = text[0..6], at = 0 }
+    var x = first(ref cursor)
+    text = "changed".clone()
+    print(x)
+}

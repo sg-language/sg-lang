@@ -1,0 +1,7 @@
+// A method of an interface that names no source lends from none.
+interface ILender {
+    read string lend(ref this) from source
+}
+
+void main() {
+}

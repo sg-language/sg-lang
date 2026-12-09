@@ -459,6 +459,10 @@ struct Interface {
     /// The first method of its own that names `Self` outside `this`, and where (choice 2918):
     /// such an interface is asked of a type parameter, and is not the type of a value.
     selfish: Option<(String, Span)>,
+    /// The name in `interface ILendingDecoder<from source>` (choices 3214, 3222): its methods
+    /// lend from what the type that has it borrows, and that type names its source so too. Such
+    /// an interface is asked of a type parameter, and is not the type of a value (choice 3223).
+    source: Option<(String, Span)>,
 }
 
 /// The interfaces of the language an interface of the program's own can be over.
@@ -1666,6 +1670,10 @@ struct Generic {
     clause: Option<Span>,
     /// Where its name is declared.
     at: usize,
+    /// Only lent by the function (choice 3214): each of its parameters that holds a value of it
+    /// is `ref T`, one at least, and its result does not name it. The type in its place may then
+    /// carry a borrow, since the function keeps, returns and lets go of no value of it.
+    lent: bool,
 }
 
 /// What `Stdin`, `Stdout` and `Stderr` are, for messages; `None` for any other name.
@@ -1691,6 +1699,7 @@ fn lends(ty: &Ty, names: &Names) -> bool {
         // A formatted text looks at its values until it is written (text.md, text formatting).
         Ty::Read(_) | Ty::Ref(_) | Ty::TextIter(_) | Ty::Reader(true) | Ty::Fmt => true,
         Ty::Struct(name) | Ty::Enum(name) => names.carriers.contains_key(base_name(name)),
+        Ty::Param(_, bounds) => lent_source(bounds, names).is_some(),
         Ty::Ptr(inner) | Ty::Nullable(inner) | Ty::List(inner) | Ty::Set(inner) | Ty::Array(inner, _) => lends(inner, names),
         Ty::Result(a, b) | Ty::Map(a, b) | Ty::Entry(a, b) => lends(a, names) || lends(b, names),
         Ty::Tuple(items, _) => items.iter().any(|item| lends(item, names)),
@@ -1703,8 +1712,17 @@ fn lends(ty: &Ty, names: &Names) -> bool {
 fn carrier<'n>(ty: &Ty, names: &'n Names) -> Option<(&'n str, &'n str)> {
     match peel(ty) {
         Ty::Struct(name) | Ty::Enum(name) => names.carriers.get_key_value(base_name(name)).map(|(name, source)| (name.as_str(), source.as_str())),
+        Ty::Param(_, bounds) => lent_source(bounds, names),
         _ => None,
     }
+}
+
+/// For a type parameter asked for an interface whose methods lend from a source (choice 3214),
+/// the interface and the name of the source: the type in its place carries a borrow from a
+/// source of that name (choice 3222).
+fn lent_source<'n>(bounds: &Bounds, names: &'n Names) -> Option<(&'n str, &'n str)> {
+    let asked = bounds.own().iter().filter_map(|full| names.interfaces.get(full));
+    asked.flat_map(|known| &known.all).find_map(|under| names.interfaces.get_key_value(under).and_then(|(full, known)| known.source.as_ref().map(|(source, _)| (full.as_str(), source.as_str()))))
 }
 
 /// Whether `T {}`, written as the default value of a field or a parameter, builds a value of
@@ -1742,11 +1760,22 @@ fn func_sig(func: &Func, names: &Names, owner: Option<&str>) -> Res<FuncSig> {
     }
     let (owner_generics, asks) = owner_params(func, names, owner)?;
     let seen = owner_generics.iter().chain(&generics).map(|param| (param.name.clone(), param.ty.clone(), param.at)).collect();
-    let mut sig = with_type_params(seen, || func_sig_of(func, names, owner))?;
+    let mut sig = with_type_params(seen, || func_sig_of(func, names, owner, None))?;
     sig.generics = generics;
+    for generic in &mut sig.generics {
+        generic.lent = lent_only(&generic.name, &sig.params, &sig.ret);
+    }
     sig.owner_generics = owner_generics;
     sig.asks = asks;
     Ok(sig)
+}
+
+/// Whether the type parameter `name` of a function is only lent by it (choice 3214): every
+/// parameter that holds a value of it is `ref T`, one at least, and the result does not name it.
+fn lent_only(name: &str, params: &[Ty], ret: &Ty) -> bool {
+    let names_it = |ty: &Ty| ty.with_params(&|param| (param == name).then_some(Ty::Void)) != *ty;
+    let lent = |ty: &Ty| matches!(ty, Ty::Ref(inner) if matches!(&**inner, Ty::Param(param, _) if param == name));
+    params.iter().any(lent) && params.iter().all(|ty| lent(ty) || !names_it(ty)) && !names_it(ret)
 }
 
 /// What a method of a generic struct written with an interface asks of every type of the
@@ -1837,7 +1866,7 @@ fn type_params(written: &[TypeParam], names: &Names, fresh: bool) -> Res<Vec<Gen
                 (None, None) => return Err(not_asked(bound, *at, &param.name, names)?),
             };
         }
-        found.push(Generic { name: param.name.clone(), ty: Ty::Param(param.name.clone(), bounds), clause: param.clause, at: param.span.start });
+        found.push(Generic { name: param.name.clone(), ty: Ty::Param(param.name.clone(), bounds), clause: param.clause, at: param.span.start, lent: false });
     }
     Ok(found)
 }
@@ -1880,7 +1909,9 @@ fn default_holds(held: &Ty) -> std::borrow::Cow<'_, Ty> {
     }
 }
 
-fn func_sig_of(func: &Func, names: &Names, owner: Option<&str>) -> Res<FuncSig> {
+/// `lent_from`: for a method of an interface with a source, its name (choice 3222), which
+/// `from` names as a method of a type names the source of its type.
+fn func_sig_of(func: &Func, names: &Names, owner: Option<&str>, lent_from: Option<&str>) -> Res<FuncSig> {
     let mut params = Vec::new();
     for param in &func.params {
         ASYNC_PARAM.with(|set| set.set(Some(func.is_async)));
@@ -1934,7 +1965,7 @@ fn func_sig_of(func: &Func, names: &Names, owner: Option<&str>) -> Res<FuncSig> 
         _ => None,
     };
     let param_names: Vec<String> = func.params.iter().map(|param| param.name.clone()).collect();
-    let own_source = owner.and_then(|owner| names.carriers.get(base_name(owner)));
+    let own_source = owner.and_then(|owner| names.carriers.get(base_name(owner))).map(String::as_str).or(lent_from);
 
     // What a result can borrow from: a borrowed parameter, or one whose type carries a borrow.
     let receiver = match func.this {
@@ -1983,7 +2014,7 @@ fn func_sig_of(func: &Func, names: &Names, owner: Option<&str>) -> Res<FuncSig> 
                 }
             }
             // `from source` in a method: what `this` holds.
-            None if func.this.is_some() && own_source == Some(name) && !param_names.contains(name) => Source { param: "this".to_string(), held: true },
+            None if func.this.is_some() && own_source == Some(name.as_str()) && !param_names.contains(name) => Source { param: "this".to_string(), held: true },
             None => match borrowed.iter().find(|source| source.param == *name) {
                 Some(source) => source.clone(),
                 None => {
@@ -2012,7 +2043,7 @@ fn func_sig_of(func: &Func, names: &Names, owner: Option<&str>) -> Res<FuncSig> 
     }
     if returns_borrow && func.from.is_empty() {
         let written = |source: &Source| match (source.param.as_str(), own_source) {
-            ("this", Some(own)) if source.held || !ret.is_borrow() => own.clone(),
+            ("this", Some(own)) if source.held || !ret.is_borrow() => own.to_string(),
             _ => source.param.clone(),
         };
         let list = borrowed.iter().map(written).collect::<Vec<_>>().join(", ");
@@ -2202,9 +2233,26 @@ fn unwritten(names: &Names) -> Vec<(Span, String)> {
     found
 }
 
-/// Notes a variable of C, a const or a static of a module: where it is declared, and whether
-/// other modules see it. `twice`: the module already has a function, a variable of C, a const or
-/// a static of this name.
+/// A type that has an interface whose methods lend from a source carries a borrow, from a source
+/// of the same name (choice 3222): what the methods lend comes from there, as `from source` in
+/// a method of its own says. `at`: where the interface is named after the `:` of the type.
+fn lends_as_said(name: &str, name_span: Span, sources: &[(String, Span)], full: &str, at: Span, names: &Names) -> Res<()> {
+    let lending = names.interfaces[full].all.iter().find_map(|under| names.interfaces[under].source.as_ref().map(|(source, _)| (source, under)));
+    let Some((wanted, interface)) = lending else { return Ok(()) };
+    let (short, over) = (short_name(name), short_name(interface));
+    match sources.first() {
+        Some((source, _)) if source == wanted => Ok(()),
+        Some((source, span)) => Err(Diag::error(*span, format!("the source of `{short}` is named `{wanted}`, as that of `{over}`, and this is `{source}`"))
+            .related(at, format!("`{}` is named here", short_name(full)))
+            .note(format!("the methods of `{over}` lend from `{wanted}`: what the type that has it borrows"))
+            .hint(format!("`{short}<from {wanted}>`, and `from {wanted}` where `from {source}` is written"))),
+        None => Err(Diag::error(at, format!("`{}` lends from what the type that has it borrows, and `{short}` carries no borrow", short_name(full)))
+            .note(format!("the methods of `{over}` lend from its source `{wanted}`, which outlives the value they are called on"))
+            .hint(format!("`{short}<from {wanted}>`, with a field that borrows: `read string input`"))
+            .fix(Span::new(name_span.end, name_span.end), format!("<from {wanted}>"))),
+    }
+}
+
 /// A name written where an interface is named that is none: after the `:` of a type
 /// (`of_type`) or of an interface.
 fn no_interface(written: &str, at: Span, names: &Names, of_type: bool) -> Res<Diag> {
@@ -2269,7 +2317,15 @@ fn declare_interfaces(prog: &Program, names: &mut Names) -> Res<()> {
             names.public.insert(decl.name.clone());
         }
         let selfish = decl.methods.iter().find(|method| names_self(&method.ret) || method.params.iter().any(|param| names_self(&param.ty))).map(|method| (method.name.clone(), method.name_span));
-        names.interfaces.insert(decl.name.clone(), Interface { selfish, ..Interface::default() });
+        let source = match decl.sources.as_slice() {
+            [] => None,
+            [source] => Some(source.clone()),
+            [_, (_, second), ..] => {
+                return Err(Diag::error(*second, "an interface with more than one source is not in the language yet")
+                    .note("for now a type that carries borrows has one source for all of them, and so has an interface"));
+            }
+        };
+        names.interfaces.insert(decl.name.clone(), Interface { selfish, source, ..Interface::default() });
     }
     for decl in &prog.interfaces {
         let short = short_name(&decl.name);
@@ -2326,6 +2382,29 @@ fn declare_interfaces(prog: &Program, names: &mut Names) -> Res<()> {
             }
         }
         names.interfaces.get_mut(&decl.name).expect("declared above").all = all;
+    }
+    // An interface over one whose methods lend from a source lends from it too, and names it
+    // the same (choice 3222): a type that has the two has one source.
+    for decl in &prog.interfaces {
+        let known = &names.interfaces[&decl.name];
+        for under in known.all.iter().skip(1) {
+            let Some((wanted, _)) = &names.interfaces[under].source else { continue };
+            let (short, over) = (short_name(&decl.name), short_name(under));
+            match &known.source {
+                Some((source, _)) if source == wanted => {}
+                Some((source, at)) => {
+                    return Err(Diag::error(*at, format!("the source of `{short}` is named `{wanted}`, as that of `{over}`, which it is over, and this is `{source}`"))
+                        .note("a type that has the two carries one borrow, from one source")
+                        .fix(*at, wanted.clone()));
+                }
+                None => {
+                    let end = decl.name_span.end;
+                    return Err(Diag::error(decl.name_span, format!("`{short}` is over `{over}`, whose methods lend from the source `{wanted}`, so it names that source too"))
+                        .note("a type that has it carries a borrow, and lends from where that comes from")
+                        .fix(Span::new(end, end), format!("<from {wanted}>")));
+                }
+            }
+        }
     }
     // Each with the interfaces of the language of every interface under it, in the order the
     // language tells them.
@@ -2428,7 +2507,14 @@ fn interface_methods(prog: &Program, names: &mut Names, src: &str) -> Res<()> {
                     .note("a call through an interface runs the method of the type behind the value, found when the program runs, and a function that may wait is lent only to a call of a function or a method named where the call is written")
                     .hint("a method of the type itself takes one"));
             }
-            let sig = with_type_params(vec![(SELF.to_string(), this.clone(), decl.name_span.start)], || func_sig_of(method, names, None))?;
+            let lent_from = names.interfaces[&decl.name].source.as_ref().map(|(source, _)| source.as_str());
+            // `from source` in an interface that names no source (choice 3222).
+            if let (None, Some(item)) = (lent_from, method.from.iter().find(|item| item.source.is_none() && item.name != "this" && !method.params.iter().any(|param| param.name == item.name))) {
+                let short = short_name(&decl.name);
+                return Err(Diag::error(item.span, format!("`{}` is not a borrowed parameter of `{}`, and `{short}` names no source", item.name, method.name))
+                    .hint(format!("an interface whose methods lend from what the type that has it borrows names its source: `interface {short}<from {}>`", item.name)));
+            }
+            let sig = with_type_params(vec![(SELF.to_string(), this.clone(), decl.name_span.start)], || func_sig_of(method, names, None, lent_from))?;
             let written = prog.extents.get(&method.name_span.start).map_or_else(String::new, |extent| src[extent.start..extent.end].split_whitespace().collect::<Vec<_>>().join(" "));
             own.push(Declared { name: method.name.clone(), name_span: method.name_span, written, sig });
         }
@@ -2755,6 +2841,9 @@ fn own_words(text: &str, word: &str, with: &str) -> String {
     made + rest
 }
 
+/// Notes a variable of C, a const or a static of a module: where it is declared, and whether
+/// other modules see it. `twice`: the module already has a function, a variable of C, a const or
+/// a static of this name.
 fn declare_global(names: &mut Names, name: &str, span: Span, public: bool, twice: bool) -> Res<()> {
     if twice {
         let diag = Diag::error(span, format!("`{}` is declared twice in this module", short_name(name)));
@@ -3050,9 +3139,9 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
     let said = prog
         .structs
         .iter()
-        .map(|decl| (&decl.name, &decl.interfaces))
-        .chain(prog.enums.iter().map(|decl| (&decl.name, &decl.interfaces)));
-    for (name, interfaces) in said {
+        .map(|decl| (&decl.name, decl.name_span, &decl.sources, &decl.interfaces))
+        .chain(prog.enums.iter().map(|decl| (&decl.name, decl.name_span, &decl.sources, &decl.interfaces)));
+    for (name, name_span, sources, interfaces) in said {
         for (position, (interface, span)) in interfaces.iter().enumerate() {
             if interfaces[..position].iter().any(|(earlier, _)| earlier == interface) {
                 return Err(Diag::error(*span, format!("`{interface}` is written twice")));
@@ -3091,6 +3180,7 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
                 _ => match names.own_interface(interface, *span)? {
                     Some(full) => {
                         names.note(*span, || Meant::Global(full.clone()));
+                        lends_as_said(name, name_span, sources, &full, *span, names)?;
                         let said = names.implements.entry(name.clone()).or_default();
                         if said.contains(&full) {
                             return Err(Diag::error(*span, format!("`{}` is written twice", short_name(&full))));
@@ -3953,7 +4043,7 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
         // The `decode` the compiler makes is written each time it is read, from the types the
         // checker found for what it reads (choice 3212).
         if let Some(owner) = owner.filter(|_| func.made && base_name(&func.name) == "decode") {
-            func.body = made_decode(func.name_span, sig, owner, structs, enums, &unions, const_table);
+            func.body = made_decode(func.name_span, sig, owner, structs, enums, &unions, const_table, names);
         }
         let seen = sig.owner_generics.iter().chain(&sig.generics).map(|param| (param.name.clone(), param.ty.clone(), param.at)).collect();
         with_type_params(seen, || body_of(func, sig, owner, const_table))
@@ -6274,6 +6364,14 @@ fn interface_type(ty: &TypeExpr, full: String, names: &Names) -> Res<Ty> {
             .note("behind an interface the type of a value is not known, so two values of it cannot be told to be of one type")
             .hint(format!("`where T : {short}` after the parameters, and `T` where the type is written")));
     }
+    // An interface whose methods lend from a source (choice 3223): what they lend is followed
+    // to the source of the type in its place, which a value of the interface does not name.
+    if let Some((of, source)) = known.all.iter().find_map(|under| names.interfaces[under].source.as_ref().map(|(source, _)| (under, source))) {
+        let through = if *of == full { String::new() } else { format!(", over `{}`,", short_name(of)) };
+        return Err(Diag::error(ty.span, format!("`{short}`{through} lends from the source `{source}` of the type that has it, so it is asked of a type parameter and is not the type of a value"))
+            .note(format!("what its methods lend is followed to where the type in its place borrows from: `from d.{source}` of a `ref D d`"))
+            .hint(format!("`where D : {short}` after the parameters, and `ref D` where the type is written")));
+    }
     let three = format!("lent, `read {short}` or `ref {short}`, or owned on the heap, `{short}*`");
     let why = "an interface says what a value can do, not how large it is, so a value of it is reached where it lies";
     if ty.raw > 0 || ty.atomic.is_some() || ty.vector {
@@ -7013,6 +7111,16 @@ struct Written {
     args_at: Vec<Span>,
 }
 
+/// Why a type that carries a borrow cannot take the place of a type parameter, but of one the
+/// function only lends (choice 3214).
+const CARRIES_A_BORROW: &str = "a type that carries a borrow";
+
+/// Why a type cannot take the place of this type parameter of a function: a type parameter only
+/// lent may be a type that carries a borrow (choice 3214).
+fn no_type_of_call(generic: &Generic, ty: &Ty, names: &Names) -> Option<&'static str> {
+    no_type_argument(ty, names).filter(|why| !(generic.lent && *why == CARRIES_A_BORROW))
+}
+
 /// Why a type cannot take the place of a type parameter (choice 2822): the type there is one a
 /// value has for itself.
 fn no_type_argument(ty: &Ty, names: &Names) -> Option<&'static str> {
@@ -7022,7 +7130,7 @@ fn no_type_argument(ty: &Ty, names: &Names) -> Option<&'static str> {
         Ty::Fmt => Some("a formatted text, which borrows the values it writes"),
         Ty::Formatter | Ty::Entry(..) => Some("a value that is only lent"),
         Ty::Interface(_) => Some("an interface, and a value of one is lent or owned on the heap: it has no size of its own"),
-        _ if lends(ty, names) => Some("a type that carries a borrow"),
+        _ if lends(ty, names) => Some(CARRIES_A_BORROW),
         // A task is waited for, and a program that runs too, by the code that started it.
         _ if keeps_tasks(ty) || task_inside(ty) => Some("a task, which the code that started it waits for"),
         _ if is_process(ty) => Some("a program that runs, which the code that started it waits for"),
@@ -7046,6 +7154,8 @@ fn not_a_type_of_call(at: Span, param: &str, of: &str, ty: &Ty, why: &str) -> Di
         .note("the type in the place of a type parameter is one a value has for itself: the function may keep the value, return it or let go of it");
     match ty {
         Ty::Fmt => diag.hint("make it a `string` first: `.toString()`"),
+        // One the function only lends may (choice 3214).
+        _ if why == CARRIES_A_BORROW => diag.note(format!("a function that only lends a `{param}` takes one that borrows: each of its parameters that holds a `{param}` is `ref {param}`, and its result names no `{param}`")),
         _ => diag,
     }
 }
@@ -8199,6 +8309,18 @@ fn not_a_decoder(at: Span, ty: &Ty) -> Diag {
         .note("a format is a type that names `IDecoder`: it tells each value what the input holds, and the value is made of it")
 }
 
+/// The decoder given to the `decode` of a type that borrows from its input lends from its own
+/// (choice 3214), and this one does not.
+fn not_lending(at: Span, of: &str, ty: &Ty) -> Diag {
+    let short = short_name(base_name(of));
+    let diag = Diag::error(at, format!("`{short}` borrows from its input, so it is read from a decoder that lends, a type that names `ILendingDecoder`, and this is a `{ty}`"))
+        .note("a decoder that lends gives a text or bytes its input holds, without a copy, and the value read borrows them from there");
+    match ty {
+        Ty::Param(param, _) => diag.hint(format!("ask for one: `where {param} : ILendingDecoder`")),
+        _ => diag,
+    }
+}
+
 /// The names the `decode` of a distinct type binds (`decode_made`): no program writes them, so
 /// they hide none of its own.
 const MADE_VALUE: &str = "(value)";
@@ -8285,13 +8407,14 @@ where
     // `decode` of its own, which gives them to `create` (choice 3215).
     if sets.decodable.contains(name) {
         match written.iter().find(|func| func.name == "decode") {
-            Some(func) if func.made => all_decodable(name, fields(), sets.decodable, &Zeros { structs: sets.structs, enums: sets.enums, module: module_of(name) })?,
-            Some(func) => decode_written(&this_ty, func, &methods["decode"])?,
+            Some(func) if func.made => all_decodable(name, fields(), sets.decodable, &Zeros { structs: sets.structs, enums: sets.enums, module: module_of(name) }, sets.names)?,
+            Some(func) => decode_written(&this_ty, func, &methods["decode"], sets.names.carriers.contains_key(base_name(name)))?,
             None if methods.contains_key("create") => {
                 let short = short_name(base_name(name));
+                let asked = decode_asked(short, "D", "from", sets.names.carriers.contains_key(base_name(name)));
                 return Err(Diag::error(name_span, format!("`{short}` is made by its `create`, so it is not read from a format field by field"))
                     .note("a value read field by field would be made without what `create` sees to")
-                    .hint(format!("write `decode` yourself, and give what it reads to `create`: `public Result<{short}, DecodeError> decode<D>(ref D from) where D : IDecoder`")));
+                    .hint(format!("write `decode` yourself, and give what it reads to `create`: `{asked}`")));
             }
             None => {}
         }
@@ -8564,6 +8687,8 @@ fn writes_for_the_compiler(name: &str) -> bool {
             | "decodeArrayField"
             | "decodeBytesField"
             | "keep"
+            // And a field that borrows from the input, in a type that does (choice 3224).
+            | "twice"
     );
     writes || reads || tuple.is_some_and(|count| (2..=TUPLE_ITEMS_ENCODED).contains(&count))
 }
@@ -8658,10 +8783,22 @@ fn filled_in_place(item: &Ty, zeros: &Zeros) -> bool {
 /// Without a `decode` of its own, an `IDecodable` type is read field by field, so each field is
 /// one a format gives (choice 3191); the mistake names the field. `zeros` tells which types have a
 /// zero in the module of the type.
-fn all_decodable<'d>(name: &str, fields: impl Iterator<Item = (&'d FieldDecl, &'d (String, Ty))>, decodable: &Said, zeros: &Zeros) -> Res<()> {
+fn all_decodable<'d>(name: &str, fields: impl Iterator<Item = (&'d FieldDecl, &'d (String, Ty))>, decodable: &Said, zeros: &Zeros, names: &Names) -> Res<()> {
     for (field, (_, ty)) in fields {
-        let Some((inner, key)) = undecodable(ty, decodable, Some(zeros)) else { continue };
         let short = short_name(base_name(name));
+        // What borrows from the input, in a type that borrows from it (choice 3224): a text and
+        // bytes the decoder lends, and a value read by its own `decode`, which is `IDecodable`.
+        if lends(ty, names) {
+            match lent_field(ty, names) {
+                Some((crate::encodable::Lent::Value, _)) => {}
+                Some(_) => continue,
+                None => {
+                    let diag = Diag::error(field.ty.span, format!("`{short}` cannot be read from a format field by field: `{}` is a `{ty}`", field.name));
+                    return Err(not_lent_why(diag, ty));
+                }
+            }
+        }
+        let Some((inner, key)) = undecodable(ty, decodable, Some(zeros)) else { continue };
         let diag = Diag::error(field.ty.span, format!("`{short}` cannot be read from a format field by field: `{}` is a `{ty}`, which is not `IDecodable`", field.name));
         // An array that is the field itself is read in place, when its items have a zero.
         return Err(not_decodable_why(diag, inner, key, true, (inner == ty).then_some(zeros)));
@@ -8709,18 +8846,62 @@ fn as_lists(ty: &Ty) -> Ty {
 /// The full name of the interface a format that is read implements (choice 3212).
 pub(crate) const DECODER: &str = "std.encoding.IDecoder";
 
+/// The full name of the interface a format that lends from its input implements, which a type
+/// that borrows from its input is read with (choices 3214, 3221).
+pub(crate) const LENDING_DECODER: &str = "std.encoding.ILendingDecoder";
+
 /// The full name of the code of a mistake of reading (choice 3213).
 pub(crate) const DECODE_ERROR: &str = "std.encoding.DecodeError";
+
+/// What a field of a type that borrows from its input borrows from it, which the `decode` the
+/// compiler makes reads (choice 3224): a text, bytes, or a value of a type that borrows, each
+/// alone or as a `?`; `None` for a field that owns its value, and for one that borrows in
+/// another way.
+fn lent_field(ty: &Ty, names: &Names) -> Option<(crate::encodable::Lent, bool)> {
+    use crate::encodable::Lent;
+    let window = |inner: &Ty| match inner {
+        Ty::Str => Some(Lent::Text),
+        Ty::Slice(item) if **item == Ty::Int(IntTy::Byte) => Some(Lent::Bytes),
+        _ => None,
+    };
+    let carries = |ty: &Ty| matches!(ty, Ty::Struct(_) | Ty::Enum(_)) && carrier(ty, names).is_some();
+    match ty {
+        Ty::Read(inner) => match &**inner {
+            Ty::Nullable(inner) => window(inner).map(|lent| (lent, true)),
+            inner => window(inner).map(|lent| (lent, false)),
+        },
+        Ty::Nullable(inner) if carries(inner) => Some((Lent::Value, true)),
+        _ if carries(ty) => Some((Lent::Value, false)),
+        _ => None,
+    }
+}
+
+/// Why a field that borrows is not read from a format field by field (choice 3224): no input
+/// lends what it borrows, or it borrows inside a collection, which is read only by hand for now.
+fn not_lent_why(diag: Diag, ty: &Ty) -> Diag {
+    let read = "what is read from the input is lent to a field that is a `read string`, a `read byte[]`, a value of a type that borrows from it, or a `?` of one";
+    match ty {
+        Ty::Read(inner) => diag.note(format!("an input lends the text and the bytes it holds, and no `{inner}`")).note(read).hint("hold a value of its own, or write `decode` yourself"),
+        _ => diag.note(format!("a `{ty}` borrows inside it, which the compiler does not read for now")).note(read).hint("write `decode` yourself, or hold values of their own"),
+    }
+}
 
 /// A `decode` written by hand is the one `IDecodable` asks for (choice 3191): a function of the
 /// type, with one type parameter of its own asked to be an `IDecoder`, the decoder lent to change,
 /// giving the value or why it could not be read.
-fn decode_written(this_ty: &Ty, func: &Func, sig: &FuncSig) -> Res<()> {
+fn decode_written(this_ty: &Ty, func: &Func, sig: &FuncSig, lends: bool) -> Res<()> {
     let gives = Ty::Result(Box::new(this_ty.clone()), Box::new(Ty::Enum(DECODE_ERROR.to_string())));
+    let decoder = if lends { LENDING_DECODER } else { DECODER };
     let fits = match sig.generics.as_slice() {
         [param] => {
-            let asked = matches!(&param.ty, Ty::Param(_, bounds) if bounds.own() == [DECODER] && bounds.names().next().is_none());
-            asked && sig.this.is_none() && sig.ret == gives && sig.params == [Ty::Ref(Box::new(param.ty.clone()))] && !sig.is_async && !sig.yields
+            let asked = matches!(&param.ty, Ty::Param(_, bounds) if bounds.own() == [decoder] && bounds.names().next().is_none());
+            // A type that borrows from its input borrows what it reads from the source of the
+            // decoder (choice 3214).
+            let borrows = match lends {
+                true => sig.sources.iter().map(|source| (source.param.as_str(), source.held)).eq(sig.param_names.iter().map(|name| (name.as_str(), true))),
+                false => sig.sources.is_empty(),
+            };
+            asked && borrows && sig.this.is_none() && sig.ret == gives && sig.params == [Ty::Ref(Box::new(param.ty.clone()))] && !sig.is_async && !sig.yields
         }
         _ => false,
     };
@@ -8728,7 +8909,7 @@ fn decode_written(this_ty: &Ty, func: &Func, sig: &FuncSig) -> Res<()> {
     let short = short_name(&shown);
     let param = func.generics.first().map_or("D", |param| param.name.as_str());
     let given = func.params.first().map_or("from", |given| given.name.as_str());
-    let asked = format!("`public Result<{short}, DecodeError> decode<{param}>(ref {param} {given}) where {param} : IDecoder`");
+    let asked = format!("`{}`", decode_asked(short, param, given, lends));
     match (fits, func.public) {
         (true, true) => Ok(()),
         (true, false) => {
@@ -8738,15 +8919,29 @@ fn decode_written(this_ty: &Ty, func: &Func, sig: &FuncSig) -> Res<()> {
                 .hint(asked)
                 .fix(Span::new(start, start), "public "))
         }
-        (false, _) => Err(Diag::error(func.name_span, "this is not the `decode` that `IDecodable` asks for")
-            .hint(asked)
-            .note("the decoder tells what the input holds, and `decode` makes the value of it")),
+        (false, _) => {
+            let diag = Diag::error(func.name_span, "this is not the `decode` that `IDecodable` asks for").hint(asked);
+            Err(match lends {
+                true => diag.note(format!("`{short}` borrows from its input, so it reads from a decoder that lends from its own, and borrows what it reads from there")),
+                false => diag.note("the decoder tells what the input holds, and `decode` makes the value of it"),
+            })
+        }
+    }
+}
+
+/// The `decode` `IDecodable` asks of a type, written with these names: for one that borrows from
+/// its input, read from a decoder that lends (choice 3214).
+fn decode_asked(short: &str, param: &str, given: &str, lends: bool) -> String {
+    match lends {
+        true => format!("public Result<{short}, DecodeError> decode<{param}>(ref {param} {given}) from {given}.source where {param} : ILendingDecoder"),
+        false => format!("public Result<{short}, DecodeError> decode<{param}>(ref {param} {given}) where {param} : IDecoder"),
     }
 }
 
 /// The body of the `decode` the compiler makes for the type `owner` (choice 3212), from the
 /// types the checker found for what it reads: in a copy of a generic type, those of the copy.
-fn made_decode(span: Span, sig: &FuncSig, owner: &str, structs: &Structs, enums: &Enums, unions: &HashSet<String>, consts: &ConstTable) -> Block {
+#[allow(clippy::too_many_arguments)]
+fn made_decode(span: Span, sig: &FuncSig, owner: &str, structs: &Structs, enums: &Enums, unions: &HashSet<String>, consts: &ConstTable, names: &Names) -> Block {
     use crate::encodable::{ReadField, ReadType, Reads};
     // A generic type as it is written: each type parameter as `decode` sees it, which asks it to
     // be `IDecodable` (choice 2825).
@@ -8766,7 +8961,10 @@ fn made_decode(span: Span, sig: &FuncSig, owner: &str, structs: &Structs, enums:
             Expr { kind, span, ty: Ty::Void, moved: false }
         }
     };
-    let field = |(name, ty): &(String, Ty), given: Option<&FieldDefault>| ReadField { name: name.clone(), ty: seen(ty), default: given.map(default) };
+    let field = |(name, ty): &(String, Ty), given: Option<&FieldDefault>| {
+        let ty = seen(ty);
+        ReadField { name: name.clone(), lent: lent_field(&ty, names), ty, default: given.map(default) }
+    };
     let reads = match (structs.get(owner), enums.get(owner)) {
         (Some(info), _) => Reads::Struct(info.fields.iter().zip(&info.defaults).map(|(written, given)| field(written, given.as_ref())).collect()),
         (None, Some(info)) if unions.contains(base_name(owner)) => Reads::Union(info.variants.iter().map(|(variant, fields)| (variant.clone(), fields.iter().map(|written| field(written, None)).collect())).collect()),
@@ -8822,7 +9020,8 @@ fn not_encodable_why(diag: Diag, inner: &Ty, key: bool, field: bool) -> Diag {
         Ty::Interface(_) => diag
             .note("a value of an interface is written by the `encode` of its own type, which is chosen as the program is compiled, not as it runs")
             .hint("a union names the types it can hold, and is written"),
-        Ty::Read(_) | Ty::Ref(_) => diag.note("a borrow is not written: a field that owns its value is"),
+        // A type that borrows is read without a copy, and not written (choice 3225).
+        Ty::Read(_) | Ty::Ref(_) => yourself(diag.note("a borrow is not written: a field that owns its value is"), "or put what the value holds into a type whose fields own their values: one that borrows is read where it lies, and not written"),
         Ty::Weak(..) => yourself(diag.note("what a `weak` value looks at may be gone, and following it may come back to where it started"), "with the fields that say what the value is"),
         Ty::Atomic(_) | Ty::Locked(_) => yourself(diag.note("an `atomic` or `locked` value is changed by other tasks, and is read at a moment the program chooses"), "and read it there"),
         _ => diag.note("a format is given numbers, text, bytes, collections, `T?`, tuples, and the types that are `IEncodable`"),
@@ -11434,8 +11633,11 @@ impl<'a> Checker<'a> {
                 }
                 // A copy of a method with type parameters of its own, `pick<int>`, borrows as
                 // the method says where it is written.
-                let sig = match callee {
-                    Callee::Method { owner, .. } | Callee::Static { owner, .. } => self.methods_of(owner).get(written_name(name)),
+                let sig = match (callee, peel(&recv.ty)) {
+                    (Callee::Method { owner, .. } | Callee::Static { owner, .. }, _) => self.methods_of(owner).get(written_name(name)),
+                    // A method an interface asked of a type parameter declares (choice 2909),
+                    // which may lend what the type in its place borrows (choice 3214).
+                    (Callee::Plain, Ty::Param(_, bounds)) => self.names.own_method(bounds.own(), name).map(|(_, declared)| &declared.sig),
                     _ => None,
                 };
                 let source_of = |param: &str| sig.and_then(|sig| sig.sources.iter().find(|source| source.param == param));
@@ -11467,7 +11669,9 @@ impl<'a> Checker<'a> {
                 let sigs = self.sigs;
                 let sig = match callee {
                     Callee::Static { owner, name } => self.methods_of(owner).get(written_name(name)),
-                    Callee::Plain => sigs.get(name.as_str()),
+                    // The copy of a generic function borrows as the function says where it is
+                    // written: `from lender.source` (choice 3214).
+                    Callee::Plain => sigs.get(name.as_str()).or_else(|| sigs.get(written_name(name))),
                     _ => None,
                 };
                 let mut loans = Vec::new();
@@ -21127,7 +21331,11 @@ impl<'a> Checker<'a> {
     fn found_refused(&self, short: &str, generics: &[Generic], before: &[bool], given: &[Option<Ty>], at: Span, of_call: bool) -> Res<()> {
         for (place, was) in before.iter().enumerate() {
             let (false, Some(ty)) = (*was, &given[place]) else { continue };
-            if let Some(why) = no_type_argument(ty, self.names) {
+            let refused = match of_call {
+                true => no_type_of_call(&generics[place], ty, self.names),
+                false => no_type_argument(ty, self.names),
+            };
+            if let Some(why) = refused {
                 return Err(match of_call {
                     true => not_a_type_of_call(at, &generics[place].name, short, ty, why),
                     false => not_a_type_argument(at, &generics[place].name, short, ty, why),
@@ -21143,7 +21351,7 @@ impl<'a> Checker<'a> {
     fn types_meet(&self, short: &str, generics: &[Generic], types: &[Ty], at: &dyn Fn(usize) -> Span) -> Res<()> {
         for (place, (generic, ty)) in generics.iter().zip(types).enumerate() {
             let at = at(place);
-            if let Some(why) = no_type_argument(ty, self.names) {
+            if let Some(why) = no_type_of_call(generic, ty, self.names) {
                 return Err(not_a_type_of_call(at, &generic.name, short, ty, why));
             }
             let Ty::Param(_, bounds) = &generic.ty else { unreachable!("a type parameter") };
@@ -21513,7 +21721,12 @@ impl<'a> Checker<'a> {
                     // The decoder given to the `decode` of an `IDecodable` type is told as that
                     // of `encode` is: lent to change, and a type that names `IDecoder`.
                     let given = match self.names.decodable.contains(full) && args.len() == 1 {
-                        true => self.decoder_given(&args[0]).map(|_| ()),
+                        true => self.decoder_given(&args[0]).and_then(|found| match found {
+                            // A type that borrows from its input is read from a decoder that
+                            // lends from its own (choice 3214).
+                            Some((_, decoder)) if self.names.carriers.contains_key(base_name(full)) && !self.is_format(&decoder, LENDING_DECODER) => Err(not_lending(args[0].span, full, &decoder)),
+                            _ => Ok(()),
+                        }),
                         false => Ok(()),
                     };
                     self.names.back_to(notes);

@@ -512,7 +512,12 @@ impl<'a> Builder<'a> {
                 true => String::new(),
                 false => format!(" : {}", decl.over.iter().map(|(over, _)| short_name(over)).collect::<Vec<_>>().join(", ")),
             };
-            let Some(id) = self.symbol(SymbolKind::Interface, &decl.name, name, decl.name_span, None, format!("{words}interface {name}{over}"), None, decl.public) else { continue };
+            // The source its methods lend from (choice 3222): `interface ILendingDecoder<from source>`.
+            let sources = match decl.sources.is_empty() {
+                true => String::new(),
+                false => format!("<{}>", decl.sources.iter().map(|(source, _)| format!("from {source}")).collect::<Vec<_>>().join(", ")),
+            };
+            let Some(id) = self.symbol(SymbolKind::Interface, &decl.name, name, decl.name_span, None, format!("{words}interface {name}{sources}{over}"), None, decl.public) else { continue };
             self.index.globals.insert(decl.name.clone(), id);
             outlined(self, id);
             for method in &decl.methods {
