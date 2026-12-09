@@ -271,16 +271,13 @@ impl Offer<'_> {
                 self.push(Item { label, kind: FIELD, detail, doc: String::new(), sort: format!("0{place:03}") });
             }
         }
-        // A box of a type parameter, `T*`: the methods of the interfaces of the program it is
-        // asked for are called through it, beside what a box has.
-        if let Ty::Ptr(inner) = ty {
-            if let Ty::Param(_, bounds) = &**inner {
-                self.asked_for(bounds);
-            }
-        }
         // A value of a type parameter has by name what its `where` asks for (choices 2820, 2842,
-        // 3190).
-        if let Ty::Param(_, bounds) = ty {
+        // 3190), and so has a box of one, `T*`, through which they are called (choice 3230).
+        let mut behind = ty;
+        while let Ty::Ptr(inner) = behind {
+            behind = inner;
+        }
+        if let Ty::Param(_, bounds) = behind {
             let asked = [("clone", bounds.has("IClonable") || bounds.has("ICopyable")), ("equals", bounds.has("IEquatable")), ("compare", bounds.has("IComparable")), ("encode", bounds.has("IEncodable"))];
             for (name, _) in asked.into_iter().filter(|(_, asked)| *asked) {
                 if let Some((signatures, told)) = crate::lsp::language_member(&format!("type parameter.{name}")) {

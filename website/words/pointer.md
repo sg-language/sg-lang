@@ -27,7 +27,8 @@ address zero, so a link that may be missing costs nothing more.
 
 Through a `T*`, fields and methods are reached with `.`, as on the value itself, and `print` writes the value,
 not an address. `==` and the order compare the values two pointers own, never their addresses. A borrow of a `T*` goes where a borrow of a `T` is wanted, so a function that takes
-`read Point` takes the point behind a `Point*` too.
+`read Point` takes the point behind a `Point*` too, and `count.equals(read other)` compares two `int*` by
+name as `first.equals(read second)` compares two `Point*`.
 
 A `T*` has one owner, as every value does. Giving it to a variable or a function moves the pointer, not the
 value: a large value changes hands for the price of one pointer and is never copied. The value is freed, with

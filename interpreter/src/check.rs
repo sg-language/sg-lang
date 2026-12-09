@@ -2888,6 +2888,8 @@ fn declare(prog: &mut Program, src: &str, tests: bool, record: Option<Recorder>)
     WANTED.with(|found| found.borrow_mut().clear());
     PARAM_CLONES.with(|found| found.borrow_mut().clear());
     PARAM_NAMED.with(|found| found.borrow_mut().clear());
+    PARAM_BOXES.with(|found| found.borrow_mut().clear());
+    PARAM_UNBOXED.with(|found| found.borrow_mut().clear());
     PARAM_DECODES.with(|found| found.borrow_mut().clear());
     COPY.with(|found| *found.borrow_mut() = None);
     COPY_TYPES.with(|found| found.borrow_mut().clear());
@@ -7089,6 +7091,16 @@ thread_local! {
     /// in the generic functions read as they are written, and which of the type parameters of
     /// its function the value is of: their copies read the call there as `named_of_param` says.
     static PARAM_NAMED: std::cell::RefCell<HashMap<usize, usize>> = std::cell::RefCell::new(HashMap::new());
+    /// Where each `equals`, `compare`, `clone` and `encode` is called through the boxes of a value
+    /// of a type parameter (choice 3230), `a.equals(read b)` on a `read T* a`, in the generic
+    /// functions read as they are written, and how many boxes the receiver was looked through.
+    /// Their copies look through as many there, the type in the place of `T` being a box or not.
+    static PARAM_BOXES: std::cell::RefCell<HashMap<usize, usize>> = std::cell::RefCell::new(HashMap::new());
+    /// The arguments of those calls, and of the ones on a value of a type parameter, that a
+    /// generic function read as it is written lent as what a box owns, `read b` of a `T*` given
+    /// as a `read T`, by their place, with how many boxes. Their copies lend them the same way,
+    /// before the type in the place of `T` reads them: a number or a text takes no box.
+    static PARAM_UNBOXED: std::cell::RefCell<HashMap<(usize, usize), usize>> = std::cell::RefCell::new(HashMap::new());
     /// Where each `T.decode(ref from)` of a type parameter is written, in the generic functions
     /// read as they are written, and which of the type parameters of its function `T` is: their
     /// copies read the call there as the `decode` of the type in its place (`decode_made`).
@@ -16434,7 +16446,13 @@ impl<'a> Checker<'a> {
     /// used this way is not moved.
     fn operand(&mut self, expr: &mut Expr, expected: Option<&Ty>) -> Res<Ty> {
         match self.place(expr)? {
-            Some((ty, _)) => Ok(ty),
+            Some((mut ty, _)) => {
+                // A place a copy lends as what its box owns, as `expr` does (choice 3230).
+                if let Some(boxes) = unboxed_in_copy(expr.span) {
+                    look_through_some_boxes(expr, &mut ty, boxes);
+                }
+                Ok(ty)
+            }
             None => self.expr(expr, expected),
         }
     }
@@ -16722,11 +16740,24 @@ impl<'a> Checker<'a> {
         }
         let nothing = || Expr { ty: Ty::Void, moved: false, kind: ExprKind::Null, span: expr.span };
         let lent = std::mem::replace(&mut args[0], nothing());
+        let lent_boxes = PARAM_UNBOXED.with(|found| found.borrow().get(&(lent.span.start, lent.span.end)).copied());
         let other = match lent.kind {
             ExprKind::Borrow { mutable: false, expr: inner } => *inner,
             kind => Expr { kind, ..lent },
         };
         let this = std::mem::replace(&mut **recv, nothing());
+        // Through the boxes of a `T*` (choice 3230), the two values are read as what the boxes
+        // own, as many boxes as the function looked through, before the type of the copy reads
+        // them: a cast to the base takes no box.
+        let this_boxes = PARAM_BOXES.with(|found| found.borrow().get(&name_span.start).copied());
+        PARAM_UNBOXED.with(|found| {
+            let mut found = found.borrow_mut();
+            for (side, boxes) in [(&this, this_boxes), (&other, lent_boxes)] {
+                if let Some(boxes) = boxes {
+                    found.insert((side.span.start, side.span.end), boxes);
+                }
+            }
+        });
         match base {
             Some(base) => {
                 let cast = |value: Expr| Expr { ty: Ty::Void, moved: false, span: value.span, kind: ExprKind::Cast { ty: base.clone(), expr: Box::new(value) } };
@@ -16735,6 +16766,62 @@ impl<'a> Checker<'a> {
             }
             None => expr.kind = ExprKind::Binary(BinOp::Eq, Box::new(this), Box::new(other)),
         }
+    }
+
+    /// The other value of `a.compare(read b)` or `a.equals(read b)` on a number, a `char`, a text
+    /// or a `bool`, lent in its box, an `int* b` (choice 3231): a borrow of what the box owns, as
+    /// a method of a struct is lent it. One box, and one that is lent: a box given whole is no
+    /// value, and the error says to lend it.
+    fn lent_box_opened(&mut self, other: &mut Expr, ty: &mut Ty, target: &Ty) -> Res<()> {
+        if ty.is_borrow() {
+            // A box of a box stays what it is, and the error names it.
+            if matches!(ty.strip_borrow(), Ty::Ptr(inner) if !matches!(**inner, Ty::Ptr(_))) {
+                look_through_some_boxes(other, ty, 1);
+            }
+            return Ok(());
+        }
+        match matches!(&*ty, Ty::Ptr(inner) if **inner == *target) {
+            true => self.coerce(other, ty.clone(), &Ty::Read(Box::new(target.clone()))),
+            false => Ok(()),
+        }
+    }
+
+    /// The receiver of `a.equals(read b)`, `a.compare(read b)`, `a.clone()` or `a.encode(ref to)`
+    /// through the boxes of a value of a type parameter, `read T* a` (choice 3230): a `read` of
+    /// the `T` they own, as these are called on what a `Square*` owns, when the `where` of `T`
+    /// asks for the interface of the language that has the method. A copy looks through as many
+    /// boxes at the same place, the type in the place of `T` being a box itself or not.
+    fn param_unboxed(&self, recv: &mut Expr, mut ty: Ty, name: &str, name_span: Span) -> Ty {
+        if !matches!(name, "equals" | "compare" | "clone" | "encode") {
+            return ty;
+        }
+        if COPY.with(|copy| copy.borrow().is_some()) {
+            if let Some(boxes) = PARAM_BOXES.with(|found| found.borrow().get(&name_span.start).copied()) {
+                look_through_some_boxes(recv, &mut ty, boxes);
+            }
+            return ty;
+        }
+        let mut boxes = 0;
+        let mut behind = ty.strip_borrow();
+        while let Ty::Ptr(inner) = behind {
+            boxes += 1;
+            behind = inner;
+        }
+        let Ty::Param(_, bounds) = behind else { return ty };
+        let language = match name {
+            "equals" => bounds.has("IEquatable"),
+            "compare" => bounds.has("IComparable"),
+            "clone" => bounds.has("IClonable") || bounds.has("ICopyable"),
+            _ => bounds.has("IEncodable"),
+        };
+        // A method of the name an interface of the program declares is that interface's
+        // (choice 2909), called through the box as each of its methods is.
+        if boxes == 0 || !language && self.names.own_method(bounds.own(), name).is_some() {
+            return ty;
+        }
+        look_through_some_boxes(recv, &mut ty, boxes);
+        PARAM_BOXES.with(|found| found.borrow_mut().insert(name_span.start, boxes));
+        ty
     }
 
     /// `Stack<int> { }` and `Stack<int>(...)`, which the parser reads as a collection being
@@ -16874,7 +16961,12 @@ impl<'a> Checker<'a> {
             self.hole_in(&parts);
         }
         let mark = self.borrows.touched.len();
-        let ty = self.expr_untyped(expr, expected)?;
+        let mut ty = self.expr_untyped(expr, expected)?;
+        // What the generic function lent as what a box owns, a copy lends so too (choice 3230).
+        if let Some(boxes) = unboxed_in_copy(expr.span) {
+            expr.ty = ty.clone();
+            look_through_some_boxes(expr, &mut ty, boxes);
+        }
         expr.ty = ty.clone();
         self.names.note_type(expr.span, &ty);
         if let Some(mut window) = self.taken(expr) {
@@ -21734,7 +21826,9 @@ impl<'a> Checker<'a> {
                 return Ok(None);
             }
             Ty::Interface(_) => return Ok(None),
-            Ty::Param(..) if !through => return Ok(None),
+            // So is it through the box of a type parameter not asked to be `IEncodable`: the
+            // error is the one a `T` has, with the `where` to write (choice 3230).
+            Ty::Param(_, bounds) if !through || matches!(stripped, Ty::Ptr(_)) && !bounds.has("IEncodable") => return Ok(None),
             _ => {}
         }
         if let Some((inner, key)) = unencodable(stripped, &self.names.encodable) {
@@ -24924,6 +25018,7 @@ impl<'a> Checker<'a> {
                 None => (self.expr(recv, None)?, !constant, false),
             },
         };
+        let recv_ty = self.param_unboxed(recv, recv_ty, name, name_span);
         // A method of a struct or an array is lent its receiver, and a place in raw memory is
         // not lent.
         if is_place && matches!(recv_ty, Ty::Struct(_) | Ty::Array(..)) {
@@ -25050,6 +25145,11 @@ impl<'a> Checker<'a> {
                 let own = recv_ty.strip_borrow().clone();
                 self.args(name, args, &[Ty::Read(Box::new(own))], span)?;
                 PARAM_NAMED.with(|named| named.borrow_mut().insert(name_span.start, place));
+                // A `T*` lent as the `T` it owns, `a.equals(read b)`: each copy lends it so,
+                // whatever the type in the place of `T` takes (choice 3230).
+                if matches!(args[0].kind, ExprKind::Unbox(_)) {
+                    PARAM_UNBOXED.with(|found| found.borrow_mut().insert((args[0].span.start, args[0].span.end), 1));
+                }
                 return Ok(gives);
             }
         }
@@ -25607,7 +25707,9 @@ impl<'a> Checker<'a> {
             (Ty::Char, "compare" | "equals") => {
                 arity(1)?;
                 self.coerce(recv, recv_ty.clone(), target)?;
-                self.typed(&mut args[0], &Ty::Char)?;
+                let mut other = self.operand(&mut args[0], Some(&Ty::Char))?;
+                self.lent_box_opened(&mut args[0], &mut other, &Ty::Char)?;
+                self.coerce(&mut args[0], other, &Ty::Char)?;
                 Ok(if name == "compare" { Ty::Int(IntTy::Int) } else { Ty::Bool })
             }
             // `n.toLittleEndian()`: the bytes of the number, the lowest first (or the highest
@@ -25678,7 +25780,9 @@ impl<'a> Checker<'a> {
             // What `==` and `<` are short for, on the built-in types too.
             (Ty::Int(ty), "compare" | "equals") => {
                 arity(1)?;
-                let other = self.int_operand(&mut args[0], Some(*ty), "the argument")?;
+                let mut other = self.operand(&mut args[0], Some(&Ty::Int(*ty)))?;
+                self.lent_box_opened(&mut args[0], &mut other, &Ty::Int(*ty))?;
+                let other = self.int_found(&mut args[0], other, "the argument", false)?;
                 self.common_int(recv, recv_ty.clone(), &mut args[0], Ty::Int(other))?;
                 Ok(if name == "compare" { Ty::Int(IntTy::Int) } else { Ty::Bool })
             }
@@ -25686,7 +25790,8 @@ impl<'a> Checker<'a> {
             // `-0.0` equals `0.0`. The operators stay as the hardware has them.
             (Ty::Float(ty), "compare" | "equals") => {
                 arity(1)?;
-                let found = self.operand(&mut args[0], Some(&Ty::Float(*ty)))?;
+                let mut found = self.operand(&mut args[0], Some(&Ty::Float(*ty)))?;
+                self.lent_box_opened(&mut args[0], &mut found, &Ty::Float(*ty))?;
                 if !found.strip_borrow().is_number() {
                     return Err(Diag::error(args[0].span, format!("expected `{target}`, found `{found}`")));
                 }
@@ -25851,13 +25956,17 @@ impl<'a> Checker<'a> {
             }
             (Ty::Str | Ty::Bool, "compare" | "equals") if name == "equals" || *target == Ty::Str => {
                 arity(1)?;
-                let other = self.operand(&mut args[0], None)?;
+                let mut other = self.operand(&mut args[0], None)?;
+                self.lent_box_opened(&mut args[0], &mut other, &target.clone())?;
                 if other.strip_borrow() != target {
                     return Err(Diag::error(args[0].span, format!("expected `{target}`, found `{other}`")));
                 }
-                // A `bool` that is lent is read: the two are compared as values, not as places.
+                // A `bool` that is lent is read, out of its box too: the two are compared as
+                // values, not as places.
                 if *target == Ty::Bool {
-                    self.coerce(recv, recv_ty.clone(), &Ty::Bool)?;
+                    let mut held = recv_ty.clone();
+                    look_through_boxes(recv, &mut held);
+                    self.coerce(recv, held, &Ty::Bool)?;
                     self.coerce(&mut args[0], other, &Ty::Bool)?;
                 }
                 Ok(if name == "compare" { Ty::Int(IntTy::Int) } else { Ty::Bool })
@@ -27265,7 +27374,26 @@ fn by_own_name(expr: &mut Expr, owner: &str, names: &Names) {
 /// A side of an operator that is a `T*` (or a borrow of one) lent as a `read` of the value it
 /// owns, through every box: what `==`, the order and the operators of a set look at.
 fn look_through_boxes(side: &mut Expr, ty: &mut Ty) {
-    while let Ty::Ptr(inner) = ty.strip_borrow() {
+    look_through_some_boxes(side, ty, usize::MAX);
+}
+
+/// How many boxes a copy of a generic function looks through at this place, where the
+/// function lent a `T*` as the `T` it owns (choice 3230); `None` elsewhere, and outside a copy.
+fn unboxed_in_copy(at: Span) -> Option<usize> {
+    PARAM_UNBOXED.with(|found| {
+        let found = found.borrow();
+        if found.is_empty() || COPY.with(|copy| copy.borrow().is_none()) {
+            return None;
+        }
+        found.get(&(at.start, at.end)).copied()
+    })
+}
+
+/// `look_through_boxes` through `boxes` boxes at most: in a copy of a generic function, as
+/// many as the function looked through where it is written (choice 3230).
+fn look_through_some_boxes(side: &mut Expr, ty: &mut Ty, boxes: usize) {
+    for _ in 0..boxes {
+        let Ty::Ptr(inner) = ty.strip_borrow() else { break };
         let inner = (**inner).clone();
         if !ty.is_borrow() {
             wrap(side, |held| ExprKind::Borrow { mutable: false, expr: held });

@@ -1,0 +1,5 @@
+error: expected `read int`, found `int*`
+  --> error_by_name_box_whole.sg:6:21
+ 6 |     print(x.compare(y))
+   |                     ^
+  hint: lend it with `read`: `read y`

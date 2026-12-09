@@ -1,0 +1,5 @@
+error: expected `T*`, found `T`
+  --> error_generic_box_clone_is_the_value.sg:4:12
+ 4 |     return a.clone()
+   |            ^^^^^^^^^
+  hint: a `T*` is made with `new`: `new a.clone()`

@@ -1,0 +1,11 @@
+// `encode` through a box of a value of a type parameter is asked of the `T` the box owns.
+void save<T>(read T* value, ref Lines to) {
+    value.encode(ref to)
+}
+
+struct Lines {
+    List<string> lines
+}
+
+void main() {
+}

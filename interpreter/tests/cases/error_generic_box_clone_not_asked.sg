@@ -1,0 +1,9 @@
+// `clone` through a box of a value of a type parameter gives the `T` the box owns, which is
+// asked to be `IClonable`.
+T twin<T>(read T* a) where T : IEquatable {
+    return a.clone()
+}
+
+void main() {
+    print(twin(read new 1))
+}
