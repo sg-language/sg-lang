@@ -1,0 +1,50 @@
+// An interface whose methods lend from what the type that has it borrows (choices 3214, 3222):
+// what they give comes from the text the cursor looks at, not from the cursor, so the cursor goes
+// on while what it gave is in use. A function that only lends its type parameter with `ref` is
+// given a type that borrows.
+interface ILender<from source> {
+    read string lend(ref this) from source
+}
+
+struct Cursor<from source> : ILender {
+    read string input
+    nint at
+
+    read string lend(ref this) from source {
+        var start = this.at
+        this.at += 1
+        return this.input[start..this.at]
+    }
+}
+
+// Outside the type the source is written as a path, through the type parameter too.
+read string first<L>(ref L lender) from lender.source where L : ILender {
+    return lender.lend()
+}
+
+struct Pair<from input> {
+    read string a
+    read string b
+}
+
+Pair both<L>(ref L lender) from lender.source where L : ILender {
+    var a = lender.lend()
+    var b = lender.lend()
+    return Pair { a = a, b = b }
+}
+
+void main() {
+    var text = "abcdef".clone()
+    var cursor = Cursor { input = text[0..6], at = 0 }
+    var x = first(ref cursor)
+    var pair = both(ref cursor)
+    var y = both<Cursor>(ref cursor)
+    print(x)
+    print(pair.a)
+    print(pair.b)
+    print($"{y.a}{y.b}")
+
+    // When the last of what was lent is done with, the text is free again.
+    text = "changed".clone()
+    print(text)
+}

@@ -1,0 +1,20 @@
+// A function that only lends its type parameter is checked, for a type that carries a borrow, as
+// one written for that type: it does not swap two values that borrow from different places
+// (choice 3214).
+struct Cursor<from source> {
+    read string input
+}
+
+void exchange<L>(ref L a, ref L b) {
+    swap(ref a, ref b)
+}
+
+void main() {
+    var first = "abc".clone()
+    var second = "def".clone()
+    var a = Cursor { input = first[0..3] }
+    var b = Cursor { input = second[0..3] }
+    exchange(ref a, ref b)
+    second = "changed".clone()
+    print(a.input)
+}

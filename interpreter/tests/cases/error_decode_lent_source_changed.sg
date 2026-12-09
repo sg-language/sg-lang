@@ -1,0 +1,50 @@
+// What a type that borrows from its input reads borrows the text the decoder borrows, not the
+// decoder: the text does not change while it is in use (choice 3214).
+struct Login<from input> : IDecodable {
+    read string user
+}
+
+// A decoder that lends its whole input as each text, and reads nothing else.
+struct Whole<from source> : ILendingDecoder {
+    read string input
+
+    public bool readable(read this) { return true }
+    public Result<ValueKind, DecodeError> nextKind(ref this) { return Ok(ValueKind.Text) }
+    public Result<bool, DecodeError> readNull(ref this) { return Ok(false) }
+    public Result<bool, DecodeError> readBool(ref this) { return Error(DecodeError.WrongKind) }
+    public Result<sbyte, DecodeError> readSbyte(ref this) { return Error(DecodeError.WrongKind) }
+    public Result<byte, DecodeError> readByte(ref this) { return Error(DecodeError.WrongKind) }
+    public Result<short, DecodeError> readShort(ref this) { return Error(DecodeError.WrongKind) }
+    public Result<ushort, DecodeError> readUshort(ref this) { return Error(DecodeError.WrongKind) }
+    public Result<int, DecodeError> readInt(ref this) { return Error(DecodeError.WrongKind) }
+    public Result<uint, DecodeError> readUint(ref this) { return Error(DecodeError.WrongKind) }
+    public Result<long, DecodeError> readLong(ref this) { return Error(DecodeError.WrongKind) }
+    public Result<ulong, DecodeError> readUlong(ref this) { return Error(DecodeError.WrongKind) }
+    public Result<float, DecodeError> readFloat(ref this) { return Error(DecodeError.WrongKind) }
+    public Result<double, DecodeError> readDouble(ref this) { return Error(DecodeError.WrongKind) }
+    public Result<char, DecodeError> readChar(ref this) { return Error(DecodeError.WrongKind) }
+    public Result<string, DecodeError> readString(ref this) { return Ok(this.input.clone()) }
+    public Result<List<byte>, DecodeError> readBytes(ref this) { return Error(DecodeError.WrongKind) }
+    public Result<SpecialValue?, DecodeError> readSpecial(ref this, SpecialKind kind) { return Ok(null) }
+    public Result<nint, DecodeError> beginList(ref this) { return Error(DecodeError.WrongKind) }
+    public Result<bool, DecodeError> nextItem(ref this) { return Ok(false) }
+    public Result<nint, DecodeError> beginMap(ref this) { return Error(DecodeError.WrongKind) }
+    public Result<bool, DecodeError> nextEntry(ref this) { return Ok(false) }
+    public Result<void, DecodeError> beginStruct(ref this, read TypeNames names) { return Ok() }
+    public Result<nint?, DecodeError> nextField(ref this, read TypeNames names) { return Ok(null) }
+    public Result<nint, DecodeError> readVariant(ref this, read TypeNames names) { return Error(DecodeError.WrongKind) }
+    public Result<nint, DecodeError> beginVariant(ref this, read TypeNames names) { return Error(DecodeError.WrongKind) }
+    public Result<void, DecodeError> skipValue(ref this) { return Ok() }
+    public DecodeError fail(ref this, DecodeError code) { return code }
+    public DecodeError missing(ref this, read TypeNames names, nint index) { return DecodeError.Missing }
+    public Result<read string, DecodeError> readLentString(ref this) from source { return Ok(this.input) }
+    public Result<read byte[], DecodeError> readLentBytes(ref this) from source { return Ok(this.input.asBytes()) }
+}
+
+void main() {
+    var text = "alice".clone()
+    var from = Whole { input = text[0..5] }
+    var login = Login.decode(ref from)
+    text = "bob".clone()
+    print(login is Ok(_))
+}

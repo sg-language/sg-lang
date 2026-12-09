@@ -1,0 +1,6 @@
+error: `Login` cannot be written into a format field by field: `user` is a `read string`, which is not `IEncodable`
+  a borrow is not written: a field that owns its value is
+  --> error_encode_lent.sg:4:5
+ 4 |     read string user
+   |     ^^^^^^^^^^^
+  hint: write `encode` yourself, or put what the value holds into a type whose fields own their values: one that borrows is read where it lies, and not written

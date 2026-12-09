@@ -1,0 +1,7 @@
+// An interface whose methods lend from a source is asked of a type parameter, and is not the
+// type of a value (choice 3223).
+void readAll(ref ILendingDecoder from) {
+}
+
+void main() {
+}

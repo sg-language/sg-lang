@@ -1,0 +1,12 @@
+// The `decode` of a type that borrows from its input reads from a decoder that lends, and borrows
+// what it reads from what the decoder borrows, not from the decoder (choice 3214).
+struct Login<from input> : IDecodable {
+    read string user
+
+    public Result<Login, DecodeError> decode<D>(ref D from) from from where D : IDecoder {
+        return Error(DecodeError.Missing)
+    }
+}
+
+void main() {
+}

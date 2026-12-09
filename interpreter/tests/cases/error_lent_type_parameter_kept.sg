@@ -1,0 +1,24 @@
+// A type parameter a function holds in a list is not only lent, so its type is one a value has
+// for itself (choice 3214).
+interface ILender<from source> {
+    read string lend(ref this) from source
+}
+
+struct Cursor<from source> : ILender {
+    read string text
+
+    read string lend(ref this) from source {
+        return this.text
+    }
+}
+
+nint count<L>(ref L lender, read List<L> others) where L : ILender {
+    return others.length()
+}
+
+void main() {
+    var text = "word".clone()
+    var cursor = Cursor { text = text[0..4] }
+    var others = List<Cursor>()
+    print(count(ref cursor, read others))
+}

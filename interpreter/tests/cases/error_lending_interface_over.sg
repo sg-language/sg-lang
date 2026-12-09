@@ -1,0 +1,11 @@
+// An interface over one whose methods lend from a source names that source too (choice 3222).
+interface ILender<from source> {
+    read string lend(ref this) from source
+}
+
+interface ICounted : ILender {
+    nint count(read this)
+}
+
+void main() {
+}

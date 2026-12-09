@@ -1,0 +1,8 @@
+error: `exchange` cannot be called with `L` as `Cursor`: `b` borrows from somewhere else than `a` does, and `a` would keep that borrow after the call
+  --> error_lent_type_parameter_swapped.sg:17:5
+ 17 |     exchange(ref a, ref b)
+    |     ^^^^^^^^^^^^^^^^^^^^^^
+  in `exchange`, here:
+  --> error_lent_type_parameter_swapped.sg:9:21
+ 9 |     swap(ref a, ref b)
+   |                     ^

@@ -1,0 +1,5 @@
+error: an interface with more than one source is not in the language yet
+  for now a type that carries borrows has one source for all of them, and so has an interface
+  --> error_lending_two_sources.sg:2:34
+ 2 | interface IPair<from first, from second> {
+   |                                  ^^^^^^

@@ -1,0 +1,8 @@
+// What borrows from the input inside a list is not read by the compiler for now (choice 3224).
+struct Tagged<from input> : IDecodable {
+    read string name
+    List<read string> tags
+}
+
+void main() {
+}

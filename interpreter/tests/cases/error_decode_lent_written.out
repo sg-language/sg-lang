@@ -1,0 +1,6 @@
+error: this is not the `decode` that `IDecodable` asks for
+  `Login` borrows from its input, so it reads from a decoder that lends from its own, and borrows what it reads from there
+  --> error_decode_lent_written.sg:6:39
+ 6 |     public Result<Login, DecodeError> decode<D>(ref D from) from from where D : IDecoder {
+   |                                       ^^^^^^
+  hint: `public Result<Login, DecodeError> decode<D>(ref D from) from from.source where D : ILendingDecoder`

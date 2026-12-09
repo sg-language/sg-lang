@@ -1,0 +1,7 @@
+error: `Marked` cannot be read from a format field by field: `at` is a `read Point`
+  an input lends the text and the bytes it holds, and no `Point`
+  what is read from the input is lent to a field that is a `read string`, a `read byte[]`, a value of a type that borrows from it, or a `?` of one
+  --> error_decode_lent_borrow.sg:9:5
+ 9 |     read Point at
+   |     ^^^^^^^^^^
+  hint: hold a value of its own, or write `decode` yourself

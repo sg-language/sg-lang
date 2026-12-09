@@ -71,7 +71,10 @@ The type in the place of a type parameter is one a value has for itself: a numbe
 a struct, a union, an enum, a distinct type, a tuple, an array, a collection, a `T*`, a `T?`, a `shared T`,
 and a type made of these. A borrow (`read T`, `ref T`, a slice), a type that carries a borrow and a formatted
 text are not, since the function may keep the value, return it or let go of it; nor is a `Task` or a program
-that runs, which the code that started it waits for. A type that the function writes something around must
+that runs, which the code that started it waits for. A function that only lends a type parameter, each of its
+parameters that holds a `T` being a `ref T` and its result naming no `T`, may be given a type that carries a
+borrow, since it can neither keep the value nor give it back: `read string first<L>(ref L lender) from
+lender.source where L : ILender` ([an interface that lends](interface.md#an-interface-that-lends-from-what-the-type-borrows)). A type that the function writes something around must
 take it: `T?` of a type that may be `null` already, a `T?` or a raw pointer, is no type, and neither is
 `shared T` or `T*` of a `shared` or `weak` value, which is on the heap already, or `T*` of a raw pointer; such a
 call is an error at the call.
@@ -574,6 +577,33 @@ error: `T` of `pass` cannot be `read List<int>`: it is a borrow
   --> example.sg:7:21
  7 |     var lent = pass<read List<int>>(read numbers)
    |                     ^^^^^^^^^^^^^^
+```
+
+### A type that carries a borrow, given to a function that keeps it
+
+```sg error
+struct Cursor<from source> {
+    read string input
+}
+
+T pass<T>(T value) {
+    return value
+}
+
+void main() {
+    var text = "abc".clone()
+    var cursor = pass(Cursor { input = text[0..3] })
+    print(cursor.input)
+}
+```
+
+```text
+error: `T` of `pass` cannot be `Cursor`: it is a type that carries a borrow
+  the type in the place of a type parameter is one a value has for itself: the function may keep the value, return it or let go of it
+  a function that only lends a `T` takes one that borrows: each of its parameters that holds a `T` is `ref T`, and its result names no `T`
+  --> example.sg:11:23
+ 11 |     var cursor = pass(Cursor { input = text[0..3] })
+    |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ```
 
 ### A value made by the name of a type parameter

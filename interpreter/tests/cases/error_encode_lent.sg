@@ -1,0 +1,9 @@
+// A type that carries a borrow is read without a copy, and the compiler does not write it: a
+// borrow is not written (choice 3225).
+struct Login<from input> : IEncodable, IDecodable {
+    read string user
+    int age
+}
+
+void main() {
+}

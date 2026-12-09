@@ -1,0 +1,13 @@
+// An input lends the text and the bytes it holds, and no other value (choice 3224).
+struct Point : ICopyable {
+    int x
+    int y
+}
+
+struct Marked<from input> : IDecodable {
+    read string label
+    read Point at
+}
+
+void main() {
+}

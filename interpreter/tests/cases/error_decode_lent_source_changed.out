@@ -1,0 +1,9 @@
+error: `text` cannot be changed here: `login` borrows from it and is used again later
+  --> error_decode_lent_source_changed.sg:48:5
+ 48 |     text = "bob".clone()
+    |     ^^^^
+  `login` borrowed it here:
+  --> error_decode_lent_source_changed.sg:46:32
+ 46 |     var from = Whole { input = text[0..5] }
+    |                                ^^^^^^^^^^
+  hint: finish with `login` before this line: a borrow ends at its last use

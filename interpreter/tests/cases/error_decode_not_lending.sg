@@ -1,0 +1,11 @@
+// A type that borrows from its input is read from a decoder that lends (choice 3214).
+struct Login<from input> : IDecodable {
+    read string user
+}
+
+Result<Login, DecodeError> readLogin<D>(ref D from) from from where D : IDecoder {
+    return Login.decode(ref from)
+}
+
+void main() {
+}

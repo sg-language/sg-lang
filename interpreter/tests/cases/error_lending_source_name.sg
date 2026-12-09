@@ -1,0 +1,16 @@
+// A type that has an interface whose methods lend from a source names its own source as the
+// interface does (choice 3222).
+interface ILender<from source> {
+    read string lend(ref this) from source
+}
+
+struct Cursor<from input> : ILender {
+    read string text
+
+    read string lend(ref this) from input {
+        return this.text
+    }
+}
+
+void main() {
+}
