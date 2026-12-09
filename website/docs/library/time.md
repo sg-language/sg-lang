@@ -64,7 +64,7 @@ true -1
 
 | Signature | What it does |
 |---|---|
-| `Instant Instant.now()` | Reads the monotonic clock; on Linux and macOS it stops while the machine sleeps, as Rust's `Instant` |
+| `Instant Instant.now()` | Reads the monotonic clock; on Linux and macOS it stops while the machine sleeps, as Rust's `Instant`. Delays and sources that cancel themselves count on it |
 | `Duration elapsed(read this)` | The time gone by since this moment |
 | `Duration since(read this, Instant earlier)` | The time from `earlier` to this; negative when `earlier` is later |
 | `Instant plus(read this, Duration span)`, `minus(read this, Duration span)` | A moment a span later, or earlier |

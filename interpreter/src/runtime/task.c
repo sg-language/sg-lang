@@ -1187,13 +1187,19 @@ static sg_delay** sg_heap = NULL;
 static int64_t sg_heap_len = 0;
 static int64_t sg_heap_cap = 0;
 static int64_t sg_clock_order = 0;
-static int64_t sg_now(void) { return sg_clock(CLOCK_MONOTONIC); }
+/* The clock of delays is the clock of `Instant` (`sg_monotonic`): on macOS `CLOCK_UPTIME_RAW`,
+   which stops while the machine sleeps, as Linux's `CLOCK_MONOTONIC` and the interpreter's clock
+   do. Read on macOS's `CLOCK_MONOTONIC`, which goes on, every delay due while the machine slept
+   ended at once when it woke, and a source set to cancel after 5 seconds could cut a task whose
+   delay of 3 had ended (choice 3211). */
+static int64_t sg_now(void) { return sg_monotonic(); }
 /* The time `cancelAfter` counts from (1786): on Linux the monotonic clock of the kernel's last
    tick and the length of a tick, read without the counter of the processor, which costs much in a
    virtual machine (a server that sets its source before each read and each send spent 3% of its
    time there). It is never before `sg_now()`, so a source never cancels early, and at most a tick
-   (1 to 4 ms) late. Elsewhere `sg_now()`. */
-#if defined(__linux__)
+   (1 to 4 ms) late. Elsewhere `sg_now()`, and in the tests whose machine sleeps (`SG_TEST_SLEEPS`),
+   where only the clock of `sg_now()` stands still. */
+#if defined(__linux__) && !defined(SG_TEST_SLEEPS)
 #ifndef CLOCK_MONOTONIC_COARSE
 #define CLOCK_MONOTONIC_COARSE 6
 #endif

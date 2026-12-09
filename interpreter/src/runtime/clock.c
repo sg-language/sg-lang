@@ -1,3 +1,23 @@
+/* Only in the tests (`-DSG_TEST_SLEEPS=ms`): a sleep of the machine, made up. The monotonic clock
+   stands still for `ms` milliseconds from 100 ms after it is first read, as it does on Linux and
+   macOS while the machine sleeps, and goes on that much behind after (`tests/clock/asleep.sg`). */
+#ifdef SG_TEST_SLEEPS
+static int64_t sg_asleep_from = 0;
+static inline int64_t sg_asleep(int64_t t) {
+    int64_t from = __atomic_load_n(&sg_asleep_from, __ATOMIC_ACQUIRE);
+    if (from == 0) {
+        int64_t none = 0;
+        from = t + 100000000;
+        if (!__atomic_compare_exchange_n(&sg_asleep_from, &none, from, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) from = none;
+    }
+    int64_t slept = t < from ? 0 : t - from;
+    int64_t most = (int64_t)(SG_TEST_SLEEPS) * 1000000;
+    return t - (slept < most ? slept : most);
+}
+#define SG_ASLEEP(t) sg_asleep(t)
+#else
+#define SG_ASLEEP(t) (t)
+#endif
 #if defined(_WIN32)
 /* Windows: `QueryPerformanceCounter`, and `GetSystemTimePreciseAsFileTime` in units of 100 ns
    since 1601. */
@@ -22,7 +42,7 @@ static inline int64_t sg_clock(int id) {
     int64_t whole = count.QuadPart / hz, part = count.QuadPart % hz;
     return whole * 1000000000 + part * 1000000000 / hz;
 }
-static inline int64_t sg_monotonic(void) { return sg_clock(CLOCK_MONOTONIC); }
+static inline int64_t sg_monotonic(void) { return SG_ASLEEP(sg_clock(CLOCK_MONOTONIC)); }
 /* `Clock.wallSeconds()`: `GetSystemTimeAsFileTime` keeps the time of the last tick of the
    system's clock, read for nothing. */
 static inline int64_t sg_wall_seconds(void) {
@@ -55,9 +75,9 @@ static inline int64_t sg_clock(clockid_t id) {
    Linux's `CLOCK_MONOTONIC` and Rust's `Instant`, read in nanoseconds without a `timespec`: 0.105 s
    for 10,000,000 reads where `CLOCK_MONOTONIC` took 0.184 (choice 1674). */
 #if defined(__APPLE__)
-static inline int64_t sg_monotonic(void) { return (int64_t)clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
+static inline int64_t sg_monotonic(void) { return SG_ASLEEP((int64_t)clock_gettime_nsec_np(CLOCK_UPTIME_RAW)); }
 #else
-static inline int64_t sg_monotonic(void) { return sg_clock(CLOCK_MONOTONIC); }
+static inline int64_t sg_monotonic(void) { return SG_ASLEEP(sg_clock(CLOCK_MONOTONIC)); }
 #endif
 /* `Clock.wallSeconds()`: on Linux the clock the kernel keeps at its last tick, read without the
    counter of the processor, which costs much in a virtual machine (an HTTP server reads it for
