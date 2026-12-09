@@ -3301,7 +3301,9 @@ fn the_modules_of_std_are_as_the_compiler_says() {
         }
         files.sort();
         for (file, _, brought_by) in inner.files {
-            assert!(!brought_by.is_empty() && brought_by.iter().all(|ty| inner.types.contains(ty)), "{file} is brought by types of its module");
+            // A file read only when a program has two names is brought by a name the compiler
+            // gives it then, which no program writes (`#SocketAddress`, choice 3217).
+            assert!(!brought_by.is_empty() && brought_by.iter().all(|ty| inner.types.contains(ty) || ty.starts_with('#')), "{file} is brought by types of its module");
         }
         let mut held: Vec<String> = inner.files.iter().map(|(file, _, _)| file.to_string()).collect();
         held.sort();

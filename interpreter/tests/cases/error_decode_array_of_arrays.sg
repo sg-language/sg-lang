@@ -1,0 +1,6 @@
+// Each item of an array of arrays is an array, which is read only as a field (choice 3220).
+struct Board : IDecodable {
+    int[2][3] grid
+}
+
+void main() {}

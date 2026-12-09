@@ -24,6 +24,7 @@ learn: ../docs/learn/book/04-functions.md#functions-for-any-type
 | `where T : IComparable` | `<`, `<=`, `>`, `>=`, and `a.compare(read b)`; `sort` and `binarySearch` of a `List<T>` |
 | `where T : IFormattable` | `print` and `$"..."` write it |
 | `where T : IEncodable` | `value.encode(ref to)` writes it into a format, through an encoder |
+| `where T : IDecodable` | `T.decode(ref from)` reads one from a format, through a decoder |
 | `where T : ISendable` | it goes to another task |
 
 ## What it means
@@ -48,10 +49,10 @@ rules. A method with type parameters of its own asks of them, and of those of it
 list after its parameters.
 
 The interfaces are the ones a type names after its colon: `ICopyable`, `IClonable`, `IEquatable`, `IHashable`,
-`IComparable`, `IFormattable` and `IEncodable`, and `ISendable`, which a struct writes as `unsafe ISendable` and every type
-without a borrow, a `shared checked` value, a task or a raw pointer is. `IHashable` holds `IEquatable`, as a key
-is compared once its hash is found. `IDisposable` and `IClosable` are not asked for: a value of any type is let
-go of where it ends.
+`IComparable`, `IFormattable`, `IEncodable` and `IDecodable`, and `ISendable`, which a struct writes as
+`unsafe ISendable` and every type without a borrow, a `shared checked` value, a task or a raw pointer is.
+`IHashable` holds `IEquatable`, as a key is compared once its hash is found. `IDisposable` and `IClosable` are
+not asked for: a value of any type is let go of where it ends.
 
 A `where` asks for an interface of the program too, `where T : IShape`, alone or beside those of the language,
 and with its module in front when it is of another module, `where T : shapes.IShape`. The body then calls the

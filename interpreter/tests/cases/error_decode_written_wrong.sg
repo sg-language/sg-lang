@@ -1,0 +1,10 @@
+// A `decode` written by the type gives a `Result` of the type and a `DecodeError`.
+struct Point : IDecodable {
+    int x
+
+    public Point decode<D>(ref D from) where D : IDecoder {
+        return Point { x = 0 }
+    }
+}
+
+void main() {}

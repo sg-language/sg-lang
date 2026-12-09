@@ -1,0 +1,11 @@
+// The items of an array field are read as their type reads them: one that is not `IDecodable`
+// is not read.
+struct Point : IEncodable {
+    int x
+}
+
+struct Path : IDecodable {
+    Point[2] points
+}
+
+void main() {}

@@ -1,0 +1,18 @@
+// The functions with which the model writes and reads a `SocketAddress`, which the compiler calls where
+// a program writes `address.encode(ref to)` or `SocketAddress.decode(ref from)` (choice 3217). A file of
+// their own, read only for a program that names both a `SocketAddress` and the model, so that neither
+// brings the other.
+
+// Its text, as `format` writes it (`1.2.3.4:53`, `[::1]:53`), into every format.
+void encodeSocketAddress<E>(read SocketAddress value, ref E to) where E : IEncoder {
+    to.writeString(read $"{value}".toString())
+}
+
+// A text `SocketAddress.parse` reads, or `InvalidText`.
+Result<SocketAddress, DecodeError> decodeSocketAddress<D>(ref D from) where D : IDecoder {
+    string text = try from.readString()
+    return match SocketAddress.parse(read text) {
+        Ok(address) => Ok(address)
+        Error(_) => Error(from.fail(DecodeError.InvalidText))
+    }
+}

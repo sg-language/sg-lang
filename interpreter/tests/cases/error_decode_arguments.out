@@ -1,0 +1,4 @@
+error: `decode` takes 1 argument, the decoder, and 2 are given
+  --> error_decode_arguments.sg:3:12
+ 3 |     return int.decode(ref from, 10)
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^

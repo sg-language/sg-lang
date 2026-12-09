@@ -63,6 +63,146 @@ public interface IEncoder {
     void endVariant(ref this)
 }
 
+// A format a value is read from. The `decode` of a type asks it for each part of the value, in the
+// order the value holds them, and is given each by the call that reads it: a struct begins, the
+// member that comes next is named, the field's own `decode` reads its value, and the end of the
+// struct is the answer that no member comes. A format of text reads the names the input writes, and
+// one of bytes, which writes none, gives the fields in their order. The calls are all a format is ever
+// asked for (choice 3212): a kind of value that comes later is a variant of `SpecialKind`.
+//
+// An error is kept in the decoder with the path of the value it is in (`$.lines[3].price`) and its
+// place in the input, which the format gives to the call that started the reading; the call gives its
+// code back. A code whose `stops()` is false lets the reading go on, so the errors of one value are
+// all found at once (choice 3194). A `decode` that gives an error before its value ends leaves the
+// rest to the decoder: the next `nextField`, `nextItem` or `nextEntry` of the value around it passes
+// over what was left, so a decoder keeps the containers it is inside.
+public interface IDecoder {
+    // Whether people read the format (JSON, settings): a type with a text of its own, a `Duration`,
+    // reads its text then, and its number otherwise.
+    bool readable(read this)
+
+    // What the next value is, for a type that reads any value (`JsonValue`).
+    Result<ValueKind, DecodeError> nextKind(ref this)
+    // Whether the next value is `null`, read when it is: a `T?` that holds nothing. A format that marks
+    // a value a `T?` holds reads its mark too.
+    Result<bool, DecodeError> readNull(ref this)
+    Result<bool, DecodeError> readBool(ref this)
+    // Each width of a whole number: one that does not fit its type is `OutOfRange`, never cut.
+    Result<sbyte, DecodeError> readSbyte(ref this)
+    Result<byte, DecodeError> readByte(ref this)
+    Result<short, DecodeError> readShort(ref this)
+    Result<ushort, DecodeError> readUshort(ref this)
+    Result<int, DecodeError> readInt(ref this)
+    Result<uint, DecodeError> readUint(ref this)
+    // A `long`, and a `nint`.
+    Result<long, DecodeError> readLong(ref this)
+    // A `ulong`, and a `nuint`.
+    Result<ulong, DecodeError> readUlong(ref this)
+    Result<float, DecodeError> readFloat(ref this)
+    Result<double, DecodeError> readDouble(ref this)
+    Result<char, DecodeError> readChar(ref this)
+    Result<string, DecodeError> readString(ref this)
+    // A `List<byte>`, and a `byte[N]`.
+    Result<List<byte>, DecodeError> readBytes(ref this)
+    // A value of a kind of its own: the value, or `null` when the format keeps the kind as text, which
+    // the next call, `readString`, gives, and the type reads.
+    Result<SpecialValue?, DecodeError> readSpecial(ref this, SpecialKind kind)
+
+    // A list: how many items the input says it has, never more than the rest of the input can hold,
+    // or 0 when it does not say. Each item comes after `nextItem` gives `true`; `false` reads its end.
+    Result<nint, DecodeError> beginList(ref this)
+    Result<bool, DecodeError> nextItem(ref this)
+    // A map, as a list: each entry its key, then its value.
+    Result<nint, DecodeError> beginMap(ref this)
+    Result<bool, DecodeError> nextEntry(ref this)
+
+    // A struct, whose members come after `nextField`.
+    Result<void, DecodeError> beginStruct(ref this, read TypeNames names)
+    // The member that comes next: its place among `names`, or `null` when the struct ends, read then.
+    // A member the type does not have is passed over here, or kept as `UnknownMember` by a format told
+    // to refuse it.
+    Result<nint?, DecodeError> nextField(ref this, read TypeNames names)
+    // A variant of an enum: its place among `names`.
+    Result<nint, DecodeError> readVariant(ref this, read TypeNames names)
+    // A variant of a union: its place among `names`. What it carries comes as the members of a struct,
+    // after `nextField` with `names.carried(index)`, until it gives `null`.
+    Result<nint, DecodeError> beginVariant(ref this, read TypeNames names)
+    // Passes over the next value, whatever it holds.
+    Result<void, DecodeError> skipValue(ref this)
+
+    // Keeps the error a `decode` found itself, at the value being read (a member twice), and gives the
+    // code to give back: `TooManyErrors` once the format's limit of errors is reached.
+    DecodeError fail(ref this, DecodeError code)
+    // Keeps the error of a member the input left out, the member `index` of `names`, and gives the
+    // code to give back, as `fail` does.
+    DecodeError missing(ref this, read TypeNames names, nint index)
+}
+
+// Why a value could not be read (choice 3213). A code a new version adds goes to the `_` of a
+// program's `match`.
+public open enum DecodeError : ICopyable, IEquatable, IHashable, IFormattable {
+    // A member the input leaves out, of a field that is neither a `T?` nor has a default.
+    Missing
+    // A `null` where the type is not a `T?`.
+    Null
+    // A value of another kind: a text where a number is read.
+    WrongKind
+    // A number that does not fit its type, or a fraction where a whole number is read.
+    OutOfRange
+    // A list of another length than a `T[N]`, a `byte[N]` or a tuple holds.
+    WrongLength
+    // A member, an item of a set or a key of a map given twice (choice 3219).
+    Twice
+    // A member the type does not have, from a format told to refuse one.
+    UnknownMember
+    // A variant the type does not have.
+    UnknownVariant
+    // A text its type does not read: a `Duration`, a moment, an address.
+    InvalidText
+    // An input that is not of its format: a mistake of syntax.
+    InvalidInput
+    // Values inside one another deeper than the format's limit.
+    TooDeep
+    // An input larger than the format's limit.
+    TooLarge
+    // More errors than the format keeps.
+    TooManyErrors
+    // An error of the stream the input comes from.
+    ReadFailed
+
+    // Whether the reading stops at it: a mistake of the input itself or of a limit. Any other is
+    // kept, and the reading goes on.
+    public bool stops(read this) {
+        return match this {
+            InvalidInput or TooDeep or TooLarge or TooManyErrors or ReadFailed => true
+            Missing or Null or WrongKind or OutOfRange or WrongLength or Twice or UnknownMember or UnknownVariant or InvalidText => false
+        }
+    }
+}
+
+// What the next value of the input is: what a format that describes itself (JSON) says, for a type
+// that reads any value.
+public open enum ValueKind : ICopyable, IEquatable, IHashable, IFormattable {
+    Null
+    Bool
+    // A whole number.
+    Integer
+    // A number with a fraction or an exponent.
+    Number
+    Text
+    Bytes
+    List
+    Map
+    // A kind of its own, `SpecialValue`.
+    Special
+}
+
+// A kind of its own a type asks the decoder for: each is a variant of `SpecialValue` of its name.
+public open enum SpecialKind : ICopyable, IEquatable, IHashable, IFormattable {
+    DateTime
+    DateTimeOffset
+}
+
 // The case a format writes the names of a type in, for a whole value. A name given with `as` keeps
 // its own in every case.
 public open enum NameCase : ICopyable, IEquatable, IHashable, IFormattable {
@@ -147,6 +287,24 @@ public struct TypeNames {
     // The names of the fields the variant `index` of a union carries.
     public read TypeNames carried(read this, nint index) {
         return this.variants[index]
+    }
+
+    // The member whose name in `case` is `name`, or `null` when the type has none (choice 3218). The
+    // member `first` is tried before the others, since the members of a value mostly come in the order
+    // they are written: a decoder gives the one after the member it found last. A name is matched
+    // exactly, by its length and then by its bytes, as `==` compares texts.
+    public nint? find(read this, read string name, NameCase case, nint first) {
+        nint count = this.count()
+        nint column = caseIndex(case)
+        if first >= 0 && first < count && this.names[first * Cases + column] == name {
+            return first
+        }
+        for index in 0..count {
+            if index != first && this.names[index * Cases + column] == name {
+                return index
+            }
+        }
+        return null
     }
 }
 
@@ -305,6 +463,437 @@ void encodeTuple8<T1, T2, T3, T4, T5, T6, T7, T8, E>(read (T1, T2, T3, T4, T5, T
     value.6.encode(ref to)
     value.7.encode(ref to)
     to.endList()
+}
+
+// A `Duration` (choice 3217): its text, as `format` writes it (`1.5s`), into a format people read,
+// and its nanoseconds into any other.
+void encodeDuration<E>(read Duration value, ref E to) where E : IEncoder {
+    if to.readable() {
+        to.writeString(read $"{value}".toString())
+    } else {
+        to.writeLong(value.nanoseconds())
+    }
+}
+
+// The `decode` of a value of a type of the language, which the compiler calls where a program
+// writes `List<int>.decode(ref from)` (choice 3212): what a program would write for it by hand,
+// not public, as the functions above. The error of an item, a key or a part that does not stop the
+// reading is kept, and the rest is read, so that the decoder finds every error of the value at once
+// (choice 3194); the value gives the first.
+
+// Keeps the code of the error of a part of a value, the first one, and gives back one that stops
+// the reading.
+Result<void, DecodeError> keep(ref DecodeError? kept, DecodeError code) {
+    if code.stops() {
+        return Error(code)
+    }
+    if kept is null {
+        kept = code
+    }
+    return Ok()
+}
+
+// How many items a collection makes room for at first: what the input says it holds, which may be
+// more than it does, so never more than a few; it grows as they come.
+nint room(nint said) {
+    return said.min(1024)
+}
+
+// A list: its items, in their order.
+Result<List<T>, DecodeError> decodeList<T, D>(ref D from) where T : IDecodable where D : IDecoder {
+    var items = List<T>.withCapacity(room(try from.beginList()))
+    DecodeError? kept = null
+    while try from.nextItem() {
+        match T.decode(ref from) {
+            Ok(item) => items.add(item)
+            Error(code) => try keep(ref kept, code)
+        }
+    }
+    if kept is not null {
+        return Error(kept)
+    }
+    return Ok(items)
+}
+
+// A set: an item given twice is `Twice` (choice 3219).
+Result<HashSet<T>, DecodeError> decodeSet<T, D>(ref D from) where T : IDecodable, IHashable where D : IDecoder {
+    _ = try from.beginList()
+    var items = HashSet<T>()
+    DecodeError? kept = null
+    while try from.nextItem() {
+        match T.decode(ref from) {
+            Ok(item) => {
+                if !items.add(item) {
+                    try keep(ref kept, from.fail(DecodeError.Twice))
+                }
+            }
+            Error(code) => try keep(ref kept, code)
+        }
+    }
+    if kept is not null {
+        return Error(kept)
+    }
+    return Ok(items)
+}
+
+// A map: a key given twice is `Twice` (choice 3219). The value of a key that could not be read is
+// passed over by the next `nextEntry`.
+Result<HashMap<K, V>, DecodeError> decodeMap<K, V, D>(ref D from) where K : IDecodable, IHashable where V : IDecodable where D : IDecoder {
+    _ = try from.beginMap()
+    var entries = HashMap<K, V>()
+    DecodeError? kept = null
+    while try from.nextEntry() {
+        match K.decode(ref from) {
+            Ok(key) => {
+                match V.decode(ref from) {
+                    Ok(value) => {
+                        if entries.contains(read key) {
+                            try keep(ref kept, from.fail(DecodeError.Twice))
+                        } else {
+                            entries.add(key, value)
+                        }
+                    }
+                    Error(code) => try keep(ref kept, code)
+                }
+            }
+            Error(code) => try keep(ref kept, code)
+        }
+    }
+    if kept is not null {
+        return Error(kept)
+    }
+    return Ok(entries)
+}
+
+// A field of a struct, or of what a variant of a union carries, which the `decode` the compiler
+// makes reads into a local of its own, `into`, when the decoder gives the member (choice 3212):
+// one given twice is `Twice`, and its value is passed over. The error of the value is kept.
+Result<void, DecodeError> decodeField<T, D>(ref D from, ref T? into, ref bool named, ref DecodeError? kept) where T : IDecodable where D : IDecoder {
+    if try twice(ref from, ref named, ref kept) {
+        return Ok()
+    }
+    match T.decode(ref from) {
+        Ok(value) => into = value
+        Error(code) => try keep(ref kept, code)
+    }
+    return Ok()
+}
+
+// A field that is a `T?`, as `decodeField` reads another: `null`, or the value it holds.
+Result<void, DecodeError> decodeNullableField<T, D>(ref D from, ref T? into, ref bool named, ref DecodeError? kept) where T : IDecodable where D : IDecoder {
+    if try twice(ref from, ref named, ref kept) {
+        return Ok()
+    }
+    match decodeNullable<T, D>(ref from) {
+        Ok(value) => into = value
+        Error(code) => try keep(ref kept, code)
+    }
+    return Ok()
+}
+
+// A field that is a `T[N]` (choice 3220), read into its local, `into`, which holds its default or
+// every item at its zero: a list of as many items, each read into its place. A list of another
+// length is `WrongLength`.
+Result<void, DecodeError> decodeArrayField<T, D>(ref D from, ref T[] into, ref bool named, ref DecodeError? kept) where T : IDecodable where D : IDecoder {
+    if try twice(ref from, ref named, ref kept) {
+        return Ok()
+    }
+    _ = try from.beginList()
+    nint count = 0
+    while try from.nextItem() {
+        if count == into.length() {
+            return tooLong(ref from, ref kept)
+        }
+        match T.decode(ref from) {
+            Ok(item) => into[count] = item
+            Error(code) => try keep(ref kept, code)
+        }
+        count += 1
+    }
+    if count < into.length() {
+        try keep(ref kept, from.fail(DecodeError.WrongLength))
+    }
+    return Ok()
+}
+
+// A field that is a `byte[N]`, read as bytes (choice 3220): as many as it holds, or `WrongLength`.
+Result<void, DecodeError> decodeBytesField<D>(ref D from, ref byte[] into, ref bool named, ref DecodeError? kept) where D : IDecoder {
+    if try twice(ref from, ref named, ref kept) {
+        return Ok()
+    }
+    match from.readBytes() {
+        Ok(bytes) => {
+            if bytes.length() == into.length() {
+                into.copyFrom(read bytes)
+            } else {
+                try keep(ref kept, from.fail(DecodeError.WrongLength))
+            }
+        }
+        Error(code) => try keep(ref kept, code)
+    }
+    return Ok()
+}
+
+// An item past those a list of one length holds, `nextItem` having given it: `WrongLength`, and
+// the items left are passed over, so that the list is read to its end.
+Result<void, DecodeError> tooLong<D>(ref D from, ref DecodeError? kept) where D : IDecoder {
+    try keep(ref kept, from.fail(DecodeError.WrongLength))
+    try from.skipValue()
+    while try from.nextItem() {
+        try from.skipValue()
+    }
+    return Ok()
+}
+
+// Whether the member was given before: then it is `Twice`, and its value is passed over.
+Result<bool, DecodeError> twice<D>(ref D from, ref bool named, ref DecodeError? kept) where D : IDecoder {
+    if !named {
+        named = true
+        return Ok(false)
+    }
+    try keep(ref kept, from.fail(DecodeError.Twice))
+    try from.skipValue()
+    return Ok(true)
+}
+
+// A `T?`: `null`, or the value it holds.
+Result<T?, DecodeError> decodeNullable<T, D>(ref D from) where T : IDecodable where D : IDecoder {
+    if try from.readNull() {
+        return Ok(null)
+    }
+    T value = try T.decode(ref from)
+    return Ok(value)
+}
+
+// What a `T*` owns.
+Result<T*, DecodeError> decodeOwned<T, D>(ref D from) where T : IDecodable where D : IDecoder {
+    T value = try T.decode(ref from)
+    return Ok(new value)
+}
+
+// What a `shared T` points to, with one owner.
+Result<shared T, DecodeError> decodeShared<T, D>(ref D from) where T : IDecodable where D : IDecoder {
+    T value = try T.decode(ref from)
+    return Ok(new shared value)
+}
+
+// What a `shared checked T` points to, with one owner.
+Result<shared checked T, DecodeError> decodeSharedChecked<T, D>(ref D from) where T : IDecodable where D : IDecoder {
+    T value = try T.decode(ref from)
+    return Ok(new shared checked value)
+}
+
+// A `nint`, read as a `long`: one that does not fit is `OutOfRange`.
+Result<nint, DecodeError> decodeNint<D>(ref D from) where D : IDecoder {
+    long whole = try from.readLong()
+    nint? value = whole.tryToNint()
+    if value is null {
+        return Error(from.fail(DecodeError.OutOfRange))
+    }
+    return Ok(value)
+}
+
+// A `nuint`, read as a `ulong`.
+Result<nuint, DecodeError> decodeNuint<D>(ref D from) where D : IDecoder {
+    ulong whole = try from.readUlong()
+    nuint? value = whole.tryToNuint()
+    if value is null {
+        return Error(from.fail(DecodeError.OutOfRange))
+    }
+    return Ok(value)
+}
+
+// A `CLong`, read as a `long`: on Windows it is 32 bits.
+Result<CLong, DecodeError> decodeCLong<D>(ref D from) where D : IDecoder {
+    long whole = try from.readLong()
+    CLong? value = whole.tryToCLong()
+    if value is null {
+        return Error(from.fail(DecodeError.OutOfRange))
+    }
+    return Ok(value)
+}
+
+// A `CULong`, read as a `ulong`.
+Result<CULong, DecodeError> decodeCULong<D>(ref D from) where D : IDecoder {
+    ulong whole = try from.readUlong()
+    CULong? value = whole.tryToCULong()
+    if value is null {
+        return Error(from.fail(DecodeError.OutOfRange))
+    }
+    return Ok(value)
+}
+
+// A moment in UTC: the value of its kind the format gives (choice 3205), or its text.
+Result<DateTime, DecodeError> decodeDateTime<D>(ref D from) where D : IDecoder {
+    SpecialValue? special = try from.readSpecial(SpecialKind.DateTime)
+    if special is null {
+        string text = try from.readString()
+        return match DateTime.parse(read text) {
+            Ok(moment) => Ok(moment)
+            Error(_) => Error(from.fail(DecodeError.InvalidText))
+        }
+    }
+    return match special {
+        DateTime(moment) => Ok(moment)
+        DateTimeOffset(_) => Error(from.fail(DecodeError.WrongKind))
+    }
+}
+
+// A moment with its offset from UTC, as `decodeDateTime` reads one in UTC.
+Result<DateTimeOffset, DecodeError> decodeDateTimeOffset<D>(ref D from) where D : IDecoder {
+    SpecialValue? special = try from.readSpecial(SpecialKind.DateTimeOffset)
+    if special is null {
+        string text = try from.readString()
+        return match DateTimeOffset.parse(read text) {
+            Ok(moment) => Ok(moment)
+            Error(_) => Error(from.fail(DecodeError.InvalidText))
+        }
+    }
+    return match special {
+        DateTimeOffset(moment) => Ok(moment)
+        DateTime(_) => Error(from.fail(DecodeError.WrongKind))
+    }
+}
+
+// A `Duration`, as `encodeDuration` writes it: a text `Duration.parse` reads, or the nanoseconds.
+Result<Duration, DecodeError> decodeDuration<D>(ref D from) where D : IDecoder {
+    if !from.readable() {
+        long count = try from.readLong()
+        return Ok(Duration.fromNanoseconds(count))
+    }
+    string text = try from.readString()
+    return match Duration.parse(read text) {
+        Ok(span) => Ok(span)
+        Error(_) => Error(from.fail(DecodeError.InvalidText))
+    }
+}
+
+// The next item of a tuple (choice 3208): what reading it gives, its error kept; the end of the
+// list before it is `WrongLength`, kept once. An error that stops the reading is given back.
+// `open`: the list has not ended.
+Result<Result<T, DecodeError>, DecodeError> tupleItem<T, D>(ref D from, ref bool open, ref DecodeError? kept) where T : IDecodable where D : IDecoder {
+    if open {
+        open = try from.nextItem()
+        if !open {
+            try keep(ref kept, from.fail(DecodeError.WrongLength))
+        }
+    }
+    if !open {
+        return Ok(Error(DecodeError.WrongLength))
+    }
+    match T.decode(ref from) {
+        Ok(value) => return Ok(Ok(value))
+        Error(code) => {
+            try keep(ref kept, code)
+            return Ok(Error(code))
+        }
+    }
+}
+
+// The end of a tuple: an item more is `WrongLength` (`tooLong`). Gives the first error of the
+// tuple.
+Result<void, DecodeError> tupleEnd<D>(ref D from, bool open, ref DecodeError? kept) where D : IDecoder {
+    if open {
+        if try from.nextItem() {
+            try tooLong(ref from, ref kept)
+        }
+    }
+    if kept is not null {
+        return Error(kept)
+    }
+    return Ok()
+}
+
+// A tuple: a list of as many items as it holds (choice 3208).
+Result<(T1, T2), DecodeError> decodeTuple2<T1, T2, D>(ref D from) where T1 : IDecodable where T2 : IDecodable where D : IDecoder {
+    _ = try from.beginList()
+    bool open = true
+    DecodeError? kept = null
+    var item1 = try tupleItem<T1, D>(ref from, ref open, ref kept)
+    var item2 = try tupleItem<T2, D>(ref from, ref open, ref kept)
+    try tupleEnd(ref from, open, ref kept)
+    return Ok((try item1, try item2))
+}
+
+Result<(T1, T2, T3), DecodeError> decodeTuple3<T1, T2, T3, D>(ref D from) where T1 : IDecodable where T2 : IDecodable where T3 : IDecodable where D : IDecoder {
+    _ = try from.beginList()
+    bool open = true
+    DecodeError? kept = null
+    var item1 = try tupleItem<T1, D>(ref from, ref open, ref kept)
+    var item2 = try tupleItem<T2, D>(ref from, ref open, ref kept)
+    var item3 = try tupleItem<T3, D>(ref from, ref open, ref kept)
+    try tupleEnd(ref from, open, ref kept)
+    return Ok((try item1, try item2, try item3))
+}
+
+Result<(T1, T2, T3, T4), DecodeError> decodeTuple4<T1, T2, T3, T4, D>(ref D from) where T1 : IDecodable where T2 : IDecodable where T3 : IDecodable where T4 : IDecodable where D : IDecoder {
+    _ = try from.beginList()
+    bool open = true
+    DecodeError? kept = null
+    var item1 = try tupleItem<T1, D>(ref from, ref open, ref kept)
+    var item2 = try tupleItem<T2, D>(ref from, ref open, ref kept)
+    var item3 = try tupleItem<T3, D>(ref from, ref open, ref kept)
+    var item4 = try tupleItem<T4, D>(ref from, ref open, ref kept)
+    try tupleEnd(ref from, open, ref kept)
+    return Ok((try item1, try item2, try item3, try item4))
+}
+
+Result<(T1, T2, T3, T4, T5), DecodeError> decodeTuple5<T1, T2, T3, T4, T5, D>(ref D from) where T1 : IDecodable where T2 : IDecodable where T3 : IDecodable where T4 : IDecodable where T5 : IDecodable where D : IDecoder {
+    _ = try from.beginList()
+    bool open = true
+    DecodeError? kept = null
+    var item1 = try tupleItem<T1, D>(ref from, ref open, ref kept)
+    var item2 = try tupleItem<T2, D>(ref from, ref open, ref kept)
+    var item3 = try tupleItem<T3, D>(ref from, ref open, ref kept)
+    var item4 = try tupleItem<T4, D>(ref from, ref open, ref kept)
+    var item5 = try tupleItem<T5, D>(ref from, ref open, ref kept)
+    try tupleEnd(ref from, open, ref kept)
+    return Ok((try item1, try item2, try item3, try item4, try item5))
+}
+
+Result<(T1, T2, T3, T4, T5, T6), DecodeError> decodeTuple6<T1, T2, T3, T4, T5, T6, D>(ref D from) where T1 : IDecodable where T2 : IDecodable where T3 : IDecodable where T4 : IDecodable where T5 : IDecodable where T6 : IDecodable where D : IDecoder {
+    _ = try from.beginList()
+    bool open = true
+    DecodeError? kept = null
+    var item1 = try tupleItem<T1, D>(ref from, ref open, ref kept)
+    var item2 = try tupleItem<T2, D>(ref from, ref open, ref kept)
+    var item3 = try tupleItem<T3, D>(ref from, ref open, ref kept)
+    var item4 = try tupleItem<T4, D>(ref from, ref open, ref kept)
+    var item5 = try tupleItem<T5, D>(ref from, ref open, ref kept)
+    var item6 = try tupleItem<T6, D>(ref from, ref open, ref kept)
+    try tupleEnd(ref from, open, ref kept)
+    return Ok((try item1, try item2, try item3, try item4, try item5, try item6))
+}
+
+Result<(T1, T2, T3, T4, T5, T6, T7), DecodeError> decodeTuple7<T1, T2, T3, T4, T5, T6, T7, D>(ref D from) where T1 : IDecodable where T2 : IDecodable where T3 : IDecodable where T4 : IDecodable where T5 : IDecodable where T6 : IDecodable where T7 : IDecodable where D : IDecoder {
+    _ = try from.beginList()
+    bool open = true
+    DecodeError? kept = null
+    var item1 = try tupleItem<T1, D>(ref from, ref open, ref kept)
+    var item2 = try tupleItem<T2, D>(ref from, ref open, ref kept)
+    var item3 = try tupleItem<T3, D>(ref from, ref open, ref kept)
+    var item4 = try tupleItem<T4, D>(ref from, ref open, ref kept)
+    var item5 = try tupleItem<T5, D>(ref from, ref open, ref kept)
+    var item6 = try tupleItem<T6, D>(ref from, ref open, ref kept)
+    var item7 = try tupleItem<T7, D>(ref from, ref open, ref kept)
+    try tupleEnd(ref from, open, ref kept)
+    return Ok((try item1, try item2, try item3, try item4, try item5, try item6, try item7))
+}
+
+Result<(T1, T2, T3, T4, T5, T6, T7, T8), DecodeError> decodeTuple8<T1, T2, T3, T4, T5, T6, T7, T8, D>(ref D from) where T1 : IDecodable where T2 : IDecodable where T3 : IDecodable where T4 : IDecodable where T5 : IDecodable where T6 : IDecodable where T7 : IDecodable where T8 : IDecodable where D : IDecoder {
+    _ = try from.beginList()
+    bool open = true
+    DecodeError? kept = null
+    var item1 = try tupleItem<T1, D>(ref from, ref open, ref kept)
+    var item2 = try tupleItem<T2, D>(ref from, ref open, ref kept)
+    var item3 = try tupleItem<T3, D>(ref from, ref open, ref kept)
+    var item4 = try tupleItem<T4, D>(ref from, ref open, ref kept)
+    var item5 = try tupleItem<T5, D>(ref from, ref open, ref kept)
+    var item6 = try tupleItem<T6, D>(ref from, ref open, ref kept)
+    var item7 = try tupleItem<T7, D>(ref from, ref open, ref kept)
+    var item8 = try tupleItem<T8, D>(ref from, ref open, ref kept)
+    try tupleEnd(ref from, open, ref kept)
+    return Ok((try item1, try item2, try item3, try item4, try item5, try item6, try item7, try item8))
 }
 
 // A value of a kind of the model of its own (choice 3205), which a format writes the way it has for

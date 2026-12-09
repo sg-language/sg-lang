@@ -116,6 +116,73 @@ public struct Duration : ICopyable, IEquatable, IHashable, IComparable, IFormatt
             f.write("s")
         }
     }
+
+    // A span as `format` writes it: a whole number, as many digits after the point as its unit
+    // holds, and the unit, `ns`, `µs` (or `us`), `ms` or `s`: `1.5s`, `250ms`, `-2ms`, `0s`, `90s`
+    // (choice 3217). Nothing may come before or after. A text that is not one is `Invalid` at the
+    // byte where it stops being one, and a span longer than a `Duration` holds is `OutOfRange`.
+    public Result<Duration, NumberError> parse(read string text) {
+        nint at = 0
+        long sign = 1
+        if at < text.length() && text[at] == '-' {
+            sign = -1
+            at += 1
+        }
+        nint whole = at
+        while at < text.length() && text[at] >= '0' && text[at] <= '9' {
+            at += 1
+        }
+        if at == whole {
+            return Error(NumberError.Invalid(at))
+        }
+        nint wholeEnd = at
+        nint part = at
+        if at < text.length() && text[at] == '.' {
+            at += 1
+            part = at
+            while at < text.length() && text[at] >= '0' && text[at] <= '9' {
+                at += 1
+            }
+            if at == part {
+                return Error(NumberError.Invalid(at))
+            }
+        }
+        nint partEnd = at
+        // The unit is the rest of the text: a second holds 9 digits after the point, a nanosecond
+        // none.
+        long unit = 1
+        nint width = 0
+        var rest = text[at..]
+        if rest == "µs" || rest == "us" {
+            unit = 1000
+            width = 3
+        } else if rest == "ms" {
+            unit = 1000000
+            width = 6
+        } else if rest == "s" {
+            unit = 1000000000
+            width = 9
+        } else if rest != "ns" {
+            return Error(NumberError.Invalid(at))
+        }
+        if partEnd - part > width {
+            return Error(NumberError.Invalid(part + width))
+        }
+        // Counted toward its sign, so that the most negative span, which has no positive one, is
+        // read too.
+        long count = 0
+        for index in whole..wholeEnd {
+            long tens = count.tryMultiply(10) ?? return Error(NumberError.OutOfRange)
+            count = tens.tryAdd(sign * (long)(text[index] - '0')) ?? return Error(NumberError.OutOfRange)
+        }
+        long ns = count.tryMultiply(unit) ?? return Error(NumberError.OutOfRange)
+        long scale = unit
+        for index in part..partEnd {
+            scale /= 10
+            ns = ns.tryAdd(sign * (long)(text[index] - '0') * scale) ?? return Error(NumberError.OutOfRange)
+        }
+        return Ok(Duration { ns = ns })
+    }
 }
 
 // A moment of the monotonic clock: it never goes back and nothing sets it. Only the distance

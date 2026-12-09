@@ -30,7 +30,7 @@ a stream (`IReader`, `IWriter`). The rest is kept by subject in modules inside i
 | `std.regex` | Regular expressions: `Regex`, `RegexMatch`, `RegexCaptures` |
 | `std.compression` | DEFLATE, zlib, gzip and zip archives: `Gzip`, `Zlib`, `ZipReader`, `ZipWriter` |
 | `std.http` | The server's side of HTTP/1.1: `HttpConnection`, `HttpRequest` |
-| `std.encoding` | Hex, Base64 and percent: `Hex`, `Base64`, `Percent` |
+| `std.encoding` | Hex, Base64 and percent: `Hex`, `Base64`, `Percent`; the model every format implements: `IEncoder`, `IDecoder` |
 | `std.commandline` | The command line: `CommandLine`, `CommandLineArguments` |
 | `std.sql` | The contracts of a database: `Sql`, `IDriver`, `IConnection`, `IRows` |
 
@@ -142,7 +142,8 @@ with neither is called on the type (`Duration.fromSeconds(1)`). A `Result<T, E>`
   HTTP/1.1, each request pulled and answered, read where it lies, and what is malformed or too large refused
   before the program sees it.
 - [Hex, Base64 and percent](./encoding.md): `Hex`, `Base64` and `Percent`, bytes written
-  as text and read back strictly.
+  as text and read back strictly; and the model every format implements, `IEncoder` and `IDecoder`, through
+  which a value is written into a format and read back.
 - [The command line](./commandline.md): `CommandLine` and `CommandLineArguments`, flags, options
   and words read the GNU way.
 - [Normal forms of Unicode](./unicode.md): `Unicode.normalize` and `Unicode.isNormalized`,

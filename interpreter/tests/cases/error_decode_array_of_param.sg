@@ -1,0 +1,6 @@
+// An item of a type parameter has no zero the struct can know of.
+struct Pair<T> : IDecodable {
+    T[2] items
+}
+
+void main() {}

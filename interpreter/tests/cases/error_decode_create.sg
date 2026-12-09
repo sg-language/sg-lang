@@ -1,0 +1,13 @@
+// A struct made by a `create` of its own says it is `IDecodable` and writes no `decode`: the
+// compiler does not write one around its `create` (choice 3215).
+struct Port : IDecodable {
+    int number
+
+    public Port create(int number) {
+        return Port { number = number < 0 ? 0 : number }
+    }
+}
+
+void main() {
+    print(Port(80).number)
+}

@@ -125,6 +125,7 @@ DateTimeOffset	library type	Types of the library	a type of the library, in Time	
 DayOfWeek	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#datetime
 DbError	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#dberror
 DbValue	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#dbvalue
+DecodeError	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#decodeerror
 Decompressor	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression#streams
 Deflate	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression
 Directory	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#directory
@@ -151,6 +152,7 @@ HttpRequest	library type	Types of the library	a type of the library, in HTTP		ht
 IAsyncReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 IAsyncWriter	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 IConnection	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#iconnection
+IDecoder	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#idecoder
 IDriver	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#idriver-and-writing-a-driver
 IEncoder	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#iencoder
 Instant	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#instant
@@ -203,7 +205,8 @@ Signal	library type	Types of the library	a type of the library, in Programs and 
 SignalListener	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#signals
 Signals	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#signals
 SocketAddress	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#socketaddress
-SpecialValue	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#specialvalue
+SpecialKind	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#specialvalue-and-specialkind
+SpecialValue	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#specialvalue-and-specialkind
 Sql	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#a-program
 StreamReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#streamreader
 StreamWriter	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#streamwriter
@@ -221,6 +224,7 @@ Unicode	library type	Types of the library	a type of the library, in Normal forms
 UnicodeCategory	library type	Types of the library	a type of the library, in Text		https://sg-lang.org/library/string#char
 UnixListener	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#unixlistener
 UnixStream	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#unixstream
+ValueKind	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#valuekind
 VariableError	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#environment
 ZipEntry	library type	Types of the library	a type of the library, in Zip archives		https://sg-lang.org/library/zip#reading
 ZipError	library type	Types of the library	a type of the library, in Zip archives		https://sg-lang.org/library/zip#writing

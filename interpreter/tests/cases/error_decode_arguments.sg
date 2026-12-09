@@ -1,0 +1,6 @@
+// `decode` of a type of the language takes the decoder alone.
+Result<int, DecodeError> number<D>(ref D from) where D : IDecoder {
+    return int.decode(ref from, 10)
+}
+
+void main() {}

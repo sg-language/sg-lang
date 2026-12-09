@@ -1,0 +1,7 @@
+error: `Answer` cannot be read from a format field by field: `states` is a `Status[2]`, which is not `IDecodable`
+  the items of a `Status[2]` start at their zero before each is read
+  `Status`, an enum, has no zero value
+  --> error_decode_array_in_variant.sg:3:10
+ 3 |     Some(Status[2] states)
+   |          ^^^^^^^^^
+  hint: a `List<Status>` holds as many items as the input gives

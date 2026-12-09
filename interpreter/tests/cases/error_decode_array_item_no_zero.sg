@@ -1,0 +1,17 @@
+// The items of an array field start at their zero before each is read: a struct with a field of
+// an enum has none.
+enum Status : IDecodable {
+    Active
+    Closed
+}
+
+struct Item : IDecodable {
+    int count
+    Status state
+}
+
+struct Order : IDecodable {
+    Item[2] items
+}
+
+void main() {}

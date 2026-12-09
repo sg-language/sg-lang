@@ -1,0 +1,6 @@
+// An `Instant` is a moment of this machine alone, and is not read from a format (choice 3216).
+struct Run : IDecodable {
+    Instant started
+}
+
+void main() {}

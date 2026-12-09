@@ -1,0 +1,6 @@
+error: this is not the `decode` that `IDecodable` asks for
+  the decoder tells what the input holds, and `decode` makes the value of it
+  --> error_decode_written_wrong.sg:5:18
+ 5 |     public Point decode<D>(ref D from) where D : IDecoder {
+   |                  ^^^^^^
+  hint: `public Result<Point, DecodeError> decode<D>(ref D from) where D : IDecoder`

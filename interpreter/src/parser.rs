@@ -2350,10 +2350,11 @@ impl<'a> Parser<'a> {
         if flags.is_some() {
             if let Some((interface, span)) = interfaces.first() {
                 return Err(Diag::error(*span, format!("a `flags enum` takes no interface, and `{interface}` is written"))
-                    .note("it is `ICopyable`, `IEquatable`, `IHashable`, `IFormattable` and `IEncodable` as the language gives it, and a set has no order"));
+                    .note("it is `ICopyable`, `IEquatable`, `IHashable`, `IFormattable`, `IEncodable` and `IDecodable` as the language gives it, and a set has no order"));
             }
-            // And written as the names of its flags by a program that encodes (choice 3207).
-            interfaces = ["ICopyable", "IEquatable", "IHashable", "IFormattable", "IEncodable"].iter().map(|interface| (interface.to_string(), name_span)).collect();
+            // And written as the names of its flags by a program that encodes (choice 3207), and read
+            // from them (choice 3212).
+            interfaces = ["ICopyable", "IEquatable", "IHashable", "IFormattable", "IEncodable", "IDecodable"].iter().map(|interface| (interface.to_string(), name_span)).collect();
         }
         if union {
             self.where_of_type = Some("union");

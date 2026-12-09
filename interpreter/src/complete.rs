@@ -338,6 +338,16 @@ impl Offer<'_> {
         self.made(id, true);
     }
 
+    /// What is written after a dot behind a type parameter: the functions of the type that its
+    /// `where` asks for, `decode` of an `IDecodable` one (choice 3212).
+    fn of_param(&mut self, id: usize) {
+        for &name in &self.index.symbols[id].made {
+            if let Some((signatures, told)) = crate::lsp::language_member(&format!("type parameter.{name}")) {
+                self.push(Item { label: name.to_string(), kind: METHOD, detail: signatures, doc: told, sort: format!("1{name}") });
+            }
+        }
+    }
+
     /// What is written after the name of a module.
     fn of_module(&mut self, module: &str) {
         let mut found: Vec<usize> = self.index.globals.values().copied().filter(|id| {
@@ -1158,6 +1168,7 @@ fn member(offer: &mut Offer, file: usize, end: usize, text: &str) {
                 let symbol = &index.symbols[*id];
                 match symbol.kind {
                     SymbolKind::Struct | SymbolKind::Enum | SymbolKind::Alias => return offer.of_type(*id),
+                    SymbolKind::TypeParameter => return offer.of_param(*id),
                     SymbolKind::Function => return,
                     _ => {}
                 }

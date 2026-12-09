@@ -1,0 +1,5 @@
+error: `decode` reads from a decoder, a type that names `IDecoder`, and this is an `int`
+  a format is a type that names `IDecoder`: it tells each value what the input holds, and the value is made of it
+  --> error_decode_not_a_decoder.sg:8:24
+ 8 |     match Point.decode(ref from) {
+   |                        ^^^^^^^^

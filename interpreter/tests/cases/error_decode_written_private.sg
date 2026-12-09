@@ -1,0 +1,10 @@
+// A `decode` written by the type is public, as the one the compiler writes is.
+struct Point : IDecodable {
+    int x
+
+    Result<Point, DecodeError> decode<D>(ref D from) where D : IDecoder {
+        return Ok(Point { x = try int.decode(ref from) })
+    }
+}
+
+void main() {}

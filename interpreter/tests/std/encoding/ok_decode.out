@@ -1,0 +1,527 @@
+list of 2
+  int 7
+  string seven
+end list
+list of 8
+  byte 1
+  sbyte -2
+  short -3
+  ushort 4
+  uint 5
+  ulong 6
+  float 0.5
+  char x
+end list
+null
+not null
+int 3
+map of 1
+  string ada
+  int 36
+end map
+list of 1
+  string x
+end list
+int 9
+string held
+list of 2
+  int 1
+  int 2
+end list
+long 12
+ulong 13
+double 0.25
+bytes [1, 2, 255]
+list of 2
+  list of 2
+    not null
+    int 1
+    null
+  end list
+  list of 0
+  end list
+end list
+date-time 2024-02-29T12:30:00Z
+ok (7, "seven")
+ok (1, -2, -3, 4, 5, 6, 0.5, 'x')
+ok -1
+ok 3
+ok {"ada": 36}
+ok {"x"}
+ok 9
+ok held
+ok a shared checked list
+ok 12
+ok 13
+ok 0.25
+ok [1, 2, 255]
+ok 2 2 1 -1 0
+ok 2024-02-29T12:30:00Z
+string text
+int 300
+list of 3
+  int 1
+  string x
+  int 3
+end list
+list of 3
+  string a
+  string a
+  string b
+end list
+map of 3
+  string a
+  int 1
+  bool true
+  int 2
+  string a
+  int 3
+end map
+list of 1
+  int 1
+end list
+list of 3
+  int 1
+  int 2
+  int 3
+end list
+null
+list of 2
+  int 4
+  int 5
+end list
+date-time not a moment
+string after
+int 77
+error WrongKind
+error OutOfRange
+error WrongKind
+error Twice
+error WrongKind
+error WrongLength
+error WrongKind
+error Null
+ok 4 5
+error InvalidText
+ok after
+ok held 77
+WrongKind at line 1
+OutOfRange at line 3
+WrongKind at line 5
+Twice at line 11
+WrongKind at line 16
+Twice at line 20
+WrongLength at line 24
+WrongKind at line 26
+WrongLength at line 27
+Null at line 29
+InvalidText at line 35
+struct Note of 8
+  field text text text Text TEXT
+  string hi
+  field size size size Size SIZE
+  int 3
+  field weight weight weight Weight WEIGHT
+  null
+  field tag tag tag Tag TAG
+  null
+  field color color color Color COLOR
+  variant Color.Green GREEN = 1
+  field access access access Access ACCESS
+  list of 2
+    variant Access.Read READ = 1 unsigned
+    variant Access.Exec EXEC = 4 unsigned
+  end list
+  field shapes shapes shapes Shapes SHAPES
+  list of 3
+    union Shape.circle of 1
+      field radius radius radius Radius RADIUS
+      int 2
+    end union
+    union Shape.rect of 2
+      field width width width Width WIDTH
+      int 3
+      field height height height Height HEIGHT
+      int 4
+    end union
+    union Shape.dot of 0
+    end union
+  end list
+  field spots spots spots Spots SPOTS
+  map of 1
+    string home
+    struct Spot of 2
+      field x x x X X
+      int 1
+      field y y y Y Y
+      int 2
+    end struct
+  end map
+end struct
+struct Labeled of 2
+  field label label label Label LABEL
+  string none
+  field value value value Value VALUE
+  null
+end struct
+struct Labeled of 2
+  field label label label Label LABEL
+  string colors
+  field value value value Value VALUE
+  list of 2
+    variant Color.Red RED = 0
+    variant Color.Green GREEN = 1
+  end list
+end struct
+union Maybe.some of 1
+  field value value value Value VALUE
+  struct Spot of 2
+    field x x x X X
+    int 5
+    field y y y Y Y
+    int 6
+  end struct
+end union
+union Maybe.none of 0
+end union
+union Maybe.some of 1
+  field value value value Value VALUE
+  null
+end union
+list of 3
+  variant Access.Read READ = 1 unsigned
+  variant Access.Write WRITE = 2 unsigned
+  variant Access.Exec EXEC = 4 unsigned
+end list
+list of 0
+end list
+variant Color.Red RED = 0
+ok hi 3 -1 null Green Read | Exec [Circle(2), Rect(3, 4), Dot] {"home": Spot { x = 1, y = 2 }}
+ok none -1
+ok colors [Red, Green]
+ok some Spot { x = 5, y = 6 }
+ok none
+ok some -1
+ok Read | Write | Exec
+ok none
+ok Red
+struct Short of 2
+  field text text text Text TEXT
+  string short
+  field extra extra extra Extra EXTRA
+  int 1
+end struct
+struct Note of 8
+  field text
+  string one
+  field text
+  string two
+  field size
+  null
+  field weight
+  string heavy
+  field color
+  variant Color.Red RED = 0
+  field access
+  list of 0
+  end list
+  field shapes
+  list of 0
+  end list
+  field spots
+  map of 0
+  end map
+end struct
+union Shape.square of 1
+  field side
+  int 2
+end union
+union Shape.rect of 1
+  field width
+  int 5
+end union
+union Shape.rect of 1
+  field height
+  int 5
+end union
+variant Color.Blue BLUE = 2
+list of 2
+  variant Access.Read READ = 1 unsigned
+  variant Access.Read OTHER = 0 unsigned
+end list
+list of 2
+  variant Access.Read READ = 1 unsigned
+  variant Access.All OTHER = 0 unsigned
+end list
+list of 2
+  variant Access.Read READ = 1 unsigned
+  variant Access.Other OTHER = 0 unsigned
+end list
+struct Deep of 3
+  field x x x X X
+  int 1
+  field y y y Y Y
+  int 2
+  field z z z Z Z
+  int 3
+end struct
+date-time 2024-02-29T12:30:00Z
+string not a moment
+int 77
+error Missing
+error Twice
+error UnknownVariant
+error Missing
+error Missing
+error UnknownVariant
+error Twice
+error Twice
+error UnknownVariant
+ok Spot { x = 1, y = 2 }
+ok 2024-02-29T12:30:00Z
+error InvalidText
+ok 77
+Missing Note.color at line 7
+Missing Note.access at line 7
+Missing Note.shapes at line 7
+Missing Note.spots at line 7
+Twice at line 11
+Null at line 13
+WrongKind at line 15
+UnknownVariant at line 28
+Missing Rect.height at line 36
+Missing Rect.width at line 40
+UnknownVariant at line 41
+Twice at line 44
+Twice at line 48
+UnknownVariant at line 52
+UnknownMember at line 59
+InvalidText at line 63
+struct Arrays of 9
+  field numbers numbers numbers Numbers NUMBERS
+  list of 3
+    int 1
+    int 2
+    int 3
+  end list
+  field key key key Key KEY
+  bytes [9, 8, 7, 6]
+  field names names names Names NAMES
+  list of 2
+    string x
+    string y
+  end list
+  field counts counts counts Counts COUNTS
+  list of 2
+    int 1
+    int 2
+  end list
+  field spots spots spots Spots SPOTS
+  list of 2
+    struct Spot of 2
+      field x x x X X
+      int 1
+      field y y y Y Y
+      int 2
+    end struct
+    struct Spot of 2
+      field x x x X X
+      int 3
+      field y y y Y Y
+      int 4
+    end struct
+  end list
+  field maybe maybe maybe Maybe MAYBE
+  list of 2
+    null
+    not null
+    int 5
+  end list
+  field pairs pairs pairs Pairs PAIRS
+  list of 2
+    list of 2
+      int 1
+      string one
+    end list
+    list of 2
+      int 2
+      string two
+    end list
+  end list
+  field access access access Access ACCESS
+  list of 2
+    list of 2
+      variant Access.Read READ = 1 unsigned
+      variant Access.Exec EXEC = 4 unsigned
+    end list
+    list of 0
+    end list
+  end list
+  field lists lists lists Lists LISTS
+  list of 2
+    list of 1
+      int 1
+    end list
+    list of 0
+    end list
+  end list
+end struct
+struct AsLists of 3
+  field numbers numbers numbers Numbers NUMBERS
+  list of 2
+    int 1
+    int 2
+  end list
+  field key key key Key KEY
+  bytes [1, 2, 3]
+  field spots spots spots Spots SPOTS
+  list of 3
+    struct Spot of 2
+      field x x x X X
+      int 5
+      field y y y Y Y
+      int 6
+    end struct
+    struct Spot of 2
+      field x x x X X
+      int 7
+      field y y y Y Y
+      int 8
+    end struct
+    struct Spot of 2
+      field x x x X X
+      int 9
+      field y y y Y Y
+      int 10
+    end struct
+  end list
+end struct
+struct OnlyNumbers of 1
+  field numbers numbers numbers Numbers NUMBERS
+  list of 3
+    int 4
+    int 5
+    int 6
+  end list
+end struct
+union Packet.data of 2
+  field bytes bytes bytes Bytes BYTES
+  bytes [1, 2]
+  field counts counts counts Counts COUNTS
+  list of 2
+    int 3
+    int 4
+  end list
+end union
+union Packet.empty of 0
+end union
+struct Grid of 2
+  field row row row Row ROW
+  list of 2
+    int 7
+    int 8
+  end list
+  field value value value Value VALUE
+  string g
+end struct
+int 77
+ok [1, 2, 3] [9, 8, 7, 6] ["x", "y"] [1, 2] [Spot { x = 1, y = 2 }, Spot { x = 3, y = 4 }] -1 5 (1, one)(2, two) Read | Exec none [1] []
+error WrongLength
+error Missing
+ok data [1, 2] [3, 4]
+ok empty
+ok grid [7, 8] g
+ok 77
+WrongLength at line 76
+WrongLength at line 78
+WrongLength at line 92
+Missing Arrays.names at line 100
+Missing Arrays.maybe at line 100
+Missing Arrays.pairs at line 100
+Missing Arrays.access at line 100
+Missing Arrays.lists at line 100
+Missing Arrays.key at line 108
+Missing Arrays.names at line 108
+Missing Arrays.spots at line 108
+Missing Arrays.maybe at line 108
+Missing Arrays.pairs at line 108
+Missing Arrays.access at line 108
+Missing Arrays.lists at line 108
+struct Timing of 6
+  field wait wait wait Wait WAIT
+  string 1.5s
+  field limit limit limit Limit LIMIT
+  null
+  field steps steps steps Steps STEPS
+  list of 2
+    string 7ns
+    string -90s
+  end list
+  field named named named Named NAMED
+  map of 1
+    string a
+    string 3µs
+  end map
+  field peer peer peer Peer PEER
+  string 127.0.0.1:8080
+  field other other other Other OTHER
+  not null
+  string [::1]:53
+end struct
+struct Wrong of 2
+  field wait wait wait Wait WAIT
+  string 1.5x
+  field peer peer peer Peer PEER
+  string nowhere
+end struct
+string -2ms
+string 127.0.0.1:8080
+string 5s
+ok 1.5s -1s [7ns, -90s] 3µs 127.0.0.1:8080 [::1]:53
+error InvalidText
+ok -2ms
+ok 127.0.0.1:8080
+ok 5s
+InvalidText at line 25
+InvalidText at line 27
+Missing Timing.steps at line 28
+Missing Timing.named at line 28
+struct Timing of 6
+  field wait wait wait Wait WAIT
+  long 1500000000
+  field limit limit limit Limit LIMIT
+  null
+  field steps steps steps Steps STEPS
+  list of 2
+    long 7
+    long -90000000000
+  end list
+  field named named named Named NAMED
+  map of 1
+    string a
+    long 3000
+  end map
+  field peer peer peer Peer PEER
+  string 127.0.0.1:8080
+  field other other other Other OTHER
+  not null
+  string [::1]:53
+end struct
+struct Wrong of 2
+  field wait wait wait Wait WAIT
+  string 1.5x
+  field peer peer peer Peer PEER
+  string nowhere
+end struct
+long -2000000
+string 127.0.0.1:8080
+long 5000000000
+ok 1.5s -1s [7ns, -90s] 3µs 127.0.0.1:8080 [::1]:53
+error WrongKind
+ok -2ms
+ok 127.0.0.1:8080
+ok 5s
+WrongKind at line 24
+InvalidText at line 27
+Missing Timing.steps at line 28
+Missing Timing.named at line 28

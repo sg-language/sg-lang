@@ -1,0 +1,7 @@
+error: `Pair` cannot be read from a format field by field: `items` is a `T[2]`, which is not `IDecodable`
+  the items of a `T[2]` start at their zero before each is read
+  `T`, a type parameter, has no zero value
+  --> error_decode_array_of_param.sg:3:5
+ 3 |     T[2] items
+   |     ^^^^
+  hint: a `List<T>` holds as many items as the input gives

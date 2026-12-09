@@ -1,0 +1,33 @@
+// `Duration.parse` reads the text `format` writes (choice 3217): a number in one unit, ns, µs (or
+// us), ms or s, with no more places after the point than nanoseconds need, and `-` in front of a
+// negative span. A text of another form is `Invalid` at the place it goes wrong, and a span past a
+// `long` of nanoseconds is `OutOfRange`; every span `format` writes is read back to the same
+// nanoseconds.
+void show(read string text) {
+    match Duration.parse(text) {
+        Ok(span) => print($"{text} -> {span} ({span.nanoseconds()})")
+        Error(code) => print($"{text} -> {code}")
+    }
+}
+
+void main() {
+    for text in (List<string> { "1.5s", "250ms", "3µs", "3us", "-2ms", "0s", "-0s", "90s", "7ns", "1.000000001s", "0.5s", "1.50s", "007ms" }) {
+        show(read text)
+    }
+    for text in (List<string> { "", "-", "s", "1", "1.", "1.s", ".5s", "1.5", "1.5m", "1m30s", "1.5ns", "1.2345678901s", "1.0001ms", "1.5 s", " 1s", "1s ", "+1s", "1h", "1µ", "--1s" }) {
+        show(read text)
+    }
+    for text in (List<string> { "9223372036854775807ns", "9223372036854775808ns", "-9223372036854775808ns", "-9223372036854775809ns", "-9223372036.854775808s", "9223372036.854775808s", "9223372036.854775807s", "9223372037s", "99999999999999999999999s" }) {
+        show(read text)
+    }
+    // Every span `format` writes is read back.
+    var spans = List<long> { 0, 1, -1, 999, 1000, 1001, 1500, 999999, 1000000, 1234567, 999999999, 1000000000, 1500000000, 90000000000, -2000000, long.MaxValue, long.MinValue, long.MinValue + 1 }
+    for ns in spans {
+        var span = Duration.fromNanoseconds(ns)
+        var text = $"{span}".toString()
+        match Duration.parse(read text) {
+            Ok(back) => print($"{ns} {text} {back.nanoseconds() == ns}")
+            Error(code) => print($"{ns} {text} {code}")
+        }
+    }
+}

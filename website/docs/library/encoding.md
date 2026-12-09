@@ -10,7 +10,8 @@ Bytes go into text, a URL, a header or a file of settings as hex or as Base64 (R
 the same; a URL carries what its characters cannot as `%` and two hex digits (RFC 3986). All three are
 written in SG in `std.encoding`, inside the module `std`: a program names their types with no `use` line.
 The same module holds the model every format implements, through which a value of a type that names `IEncodable`
-is written ([Writing a value into a format](#writing-a-value-into-a-format)).
+is written ([Writing a value into a format](#writing-a-value-into-a-format)), and one that names `IDecodable` is read
+back ([Reading a value from a format](#reading-a-value-from-a-format)).
 
 Reading is strict. A space, a line break, a character of another alphabet, padding where it cannot be, or bits
 left over beyond the last byte is an error with its place, never skipped: two programs cannot read one text as
@@ -327,13 +328,15 @@ What each type tells the encoder:
 | An enum | `writeVariant` with its table and the place of the variant |
 | A `flags enum` | A list of the flags it holds, each by `writeVariant` |
 | A union | `beginVariant`, then `field` and the value of each field the variant carries, `endVariant` |
-| `DateTime`, `DateTimeOffset` | `writeSpecial`, with a [`SpecialValue`](#specialvalue) |
+| `DateTime`, `DateTimeOffset` | `writeSpecial`, with a [`SpecialValue`](#specialvalue-and-specialkind) |
+| `Duration` | In a format people read (`readable`), `writeString` with its text as `format` writes it, `1.5s`; in another, `writeLong` with its nanoseconds |
+| `SocketAddress` | `writeString` with its text, `127.0.0.1:8080`, in every format |
 
 A field of another type is an error at its type, which names the field: a borrow, a function, a `weak`, `atomic` or
-`locked` value, an interface as a type, a tuple of more than 8 items, a key of a map that is not one of those above,
-and until values are read as well as written, a `Duration`, an `Instant` and a `SocketAddress`. Every `flags enum`
-is `IEncodable` with nothing written. A type that writes something else writes its own `encode`, which is `public`,
-since `std.encoding` calls it for a list of the type:
+`locked` value, an interface as a type, a tuple of more than 8 items, a key of a map that is not one of those above, and
+an `Instant`, a moment of this machine's clock, which no other machine reads: the time between two of them, a
+`Duration`, is written. Every `flags enum` is `IEncodable` with nothing written. A type that writes something else
+writes its own `encode`, which is `public`, since `std.encoding` calls it for a list of the type:
 
 ```sg nocheck
 public void encode<E>(read this, ref E to) where E : IEncoder {
@@ -341,6 +344,67 @@ public void encode<E>(read this, ref E to) where E : IEncoder {
     to.field(read SecretNames, 0)
     this.name.encode(ref to)
     to.endStruct()
+}
+```
+
+## Reading a value from a format
+
+A struct, a union or an enum that names [`IDecodable`](../../words/interface.md) is read back from a format the same
+way: the compiler writes its `decode`, a function of the type that asks a decoder for each part of the value in the
+order the input holds it. A format is a type that names [`IDecoder`](#idecoder) and writes its 29 calls. `decode` is
+called on the type, since there is no value before it is read, and gives the value or the first error:
+
+```sg nocheck
+match Order.decode(ref from) {
+    Ok(order) => print(order.customerName)
+    Error(code) => print($"not an order: {code}")
+}
+```
+
+The fields come by their names, in any order. A field the input leaves out takes its default when it has one, is
+`null` when it is a `T?`, and is `Missing` otherwise; a field given twice is `Twice`, and a member the type does not
+have is passed over, or kept as `UnknownMember` by a format told to refuse it. An error that does not stop the
+reading ([`stops()`](#decodeerror) is `false`) is kept and the rest of the value is read, so one pass finds every
+error of an input: the decoder keeps each with the path of the value it is in, and `decode` gives the first. A type
+of the language is read by its `decode` too, `int.decode(ref from)`, `List<Line>.decode(ref from)`, and so is a
+type parameter whose `where` asks for `IDecodable`, `T.decode(ref from)`.
+
+What each type asks the decoder for:
+
+| Type | What the decoder is asked for |
+|---|---|
+| `bool`, `char` | `readBool`, `readChar` |
+| A whole number, a distinct type of one | The call of its width, `readInt` for an `int`; an `nint` by `readLong`, an `nuint` by `readUlong`, `OutOfRange` when it does not fit |
+| `float`, `double`, a distinct type of one | `readFloat`, `readDouble` |
+| `string` | `readString` |
+| `List<byte>`, `byte[N]` | `readBytes`; bytes of another length than a `byte[N]` holds are `WrongLength` |
+| `List<T>`, `HashSet<T>`, a tuple of 2 to 8 items | `beginList`, and each item after `nextItem`; an item of a set given twice is `Twice`, a tuple of another length `WrongLength` |
+| `T[N]` | A list of exactly `N` items, each read in its place |
+| `HashMap<K, V>` | `beginMap`, and each key and its value after `nextEntry`; a key given twice is `Twice` |
+| `T?` | `readNull`, and the value when it is not `null` |
+| `T*`, `shared T` | The value it will point to |
+| A struct | `beginStruct` with the table of its names, and each member after `nextField`, until it gives `null` |
+| An enum | `readVariant` with its table |
+| A `flags enum` | A list of the flags it holds, each by `readVariant`; a flag given twice, or one inside another given, is `Twice` |
+| A union | `beginVariant`, then the fields the variant carries as a struct's, by `nextField` with `names.carried(index)` |
+| `DateTime`, `DateTimeOffset` | `readSpecial` with a [`SpecialKind`](#specialvalue-and-specialkind), or `readString` when the format holds it as text |
+| `Duration` | In a format people read, its text as `format` writes it, by [`Duration.parse`](time.md); in another, its nanoseconds by `readLong` |
+| `SocketAddress` | Its text, by `SocketAddress.parse`, in every format |
+
+A text that is not of its type is `InvalidText`. An array of a length, `T[N]`, is read only as a field of a struct or
+of a variant, and only when its item has a zero value to start from: a number, a `bool`, a `string`, a `T?`, a
+collection, a `flags enum`, or a struct or a tuple of such. An array of enums, of `char`s or of arrays, or one inside a
+list, is an error at its type that says to hold the items in a `List<T>`, which reads as many as the input gives.
+
+A type made by a `create` of its own is not read field by field, since a value read so would be made without what
+`create` sees to: one that names `IDecodable` writes its own `decode`, which reads the fields and gives them to
+`create`. So does a type that is read as anything else than its fields. A `decode` written by the type is `public`,
+and gives a value of the type or a `DecodeError`:
+
+```sg nocheck
+public Result<Port, DecodeError> decode<D>(ref D from) where D : IDecoder {
+    int number = try int.decode(ref from)
+    return Ok(Port(number))
 }
 ```
 
@@ -369,7 +433,7 @@ encoder, which writes nothing after it and tells it when its work is asked for, 
 | | `void writeChar(ref this, char value)` | A character |
 | | `void writeString(ref this, read string value)` | A text |
 | | `void writeBytes(ref this, read byte[] value)` | Bytes |
-| | `void writeSpecial(ref this, read SpecialValue value)` | A kind of its own ([`SpecialValue`](#specialvalue)) |
+| | `void writeSpecial(ref this, read SpecialValue value)` | A kind of its own ([`SpecialValue`](#specialvalue-and-specialkind)) |
 | | `void beginList(ref this, nint count)` | A list of `count` items, each written before `endList` |
 | | `void endList(ref this)` | |
 | | `void beginMap(ref this, nint count)` | A map of `count` entries, a key and its value one after the other, before `endMap` |
@@ -381,13 +445,95 @@ encoder, which writes nothing after it and tells it when its work is asked for, 
 | | `void beginVariant(ref this, read TypeNames names, nint index)` | The variant `index` of a union; the fields it carries are written as a struct's, by `field` with `names.carried(index)`, before `endVariant` |
 | | `void endVariant(ref this)` | |
 
+## `IDecoder`
+
+A format names `IDecoder` and writes each of its calls, which each give a `Result`. An error is kept in the decoder
+with the path of the value it is in (`$.lines[3].price`) and its place in the input, and the call gives its code
+back. A `decode` that gives an error before its value ends leaves the rest to the decoder: the next `nextField`,
+`nextItem` or `nextEntry` of the value around it passes over what was left, so a decoder keeps the containers it is
+inside.
+
+| Interface | Its methods | What they do |
+|---|---|---|
+| `IDecoder` | `bool readable(read this)` | Whether people read the format: a type with a text of its own reads the text there, and a number in a format of bytes |
+| | `Result<ValueKind, DecodeError> nextKind(ref this)` | What the next value is ([`ValueKind`](#valuekind)), for a type that reads any value |
+| | `Result<bool, DecodeError> readNull(ref this)` | Whether the next value is `null`, read when it is: a `T?` that holds nothing |
+| | `Result<bool, DecodeError> readBool(ref this)` | A truth value |
+| | `Result<sbyte, DecodeError> readSbyte(ref this)` | A whole number of 8 bits, as `readByte` is one without a sign; a number that does not fit is `OutOfRange`, never cut |
+| | `Result<byte, DecodeError> readByte(ref this)` | |
+| | `Result<short, DecodeError> readShort(ref this)` | A whole number of 16 bits, and `readUshort` |
+| | `Result<ushort, DecodeError> readUshort(ref this)` | |
+| | `Result<int, DecodeError> readInt(ref this)` | A whole number of 32 bits, and `readUint` |
+| | `Result<uint, DecodeError> readUint(ref this)` | |
+| | `Result<long, DecodeError> readLong(ref this)` | A whole number of 64 bits, an `nint` too, and `readUlong`, an `nuint` too |
+| | `Result<ulong, DecodeError> readUlong(ref this)` | |
+| | `Result<float, DecodeError> readFloat(ref this)` | A fraction of 32 bits |
+| | `Result<double, DecodeError> readDouble(ref this)` | A fraction of 64 bits |
+| | `Result<char, DecodeError> readChar(ref this)` | A character |
+| | `Result<string, DecodeError> readString(ref this)` | A text |
+| | `Result<List<byte>, DecodeError> readBytes(ref this)` | Bytes |
+| | `Result<SpecialValue?, DecodeError> readSpecial(ref this, SpecialKind kind)` | A kind of its own, or `null` when the format holds it as text, which the next call, `readString`, gives |
+| | `Result<nint, DecodeError> beginList(ref this)` | A list: how many items the input says it has, never more than the rest of the input can hold, or 0 when it does not say |
+| | `Result<bool, DecodeError> nextItem(ref this)` | Whether an item comes next; `false` reads the end of the list |
+| | `Result<nint, DecodeError> beginMap(ref this)` | A map, as a list: each entry its key, then its value |
+| | `Result<bool, DecodeError> nextEntry(ref this)` | Whether an entry comes next; `false` reads the end of the map |
+| | `Result<void, DecodeError> beginStruct(ref this, read TypeNames names)` | A struct, whose members come after `nextField` |
+| | `Result<nint?, DecodeError> nextField(ref this, read TypeNames names)` | The place among `names` of the member that comes next, or `null` when the struct ends, read then; a format of bytes, which writes no names, gives the fields in their order |
+| | `Result<nint, DecodeError> readVariant(ref this, read TypeNames names)` | The place among `names` of the variant of an enum |
+| | `Result<nint, DecodeError> beginVariant(ref this, read TypeNames names)` | The place of the variant of a union; what it carries comes as the members of a struct, after `nextField` with `names.carried(index)` |
+| | `Result<void, DecodeError> skipValue(ref this)` | Passes over the next value, whatever it holds |
+| | `DecodeError fail(ref this, DecodeError code)` | Keeps an error a `decode` found itself, at the value being read, and gives the code to give back: `TooManyErrors` once the format's limit of errors is reached |
+| | `DecodeError missing(ref this, read TypeNames names, nint index)` | Keeps the error of the member `index` of `names` that the input left out, and gives the code to give back, as `fail` does |
+
+## `DecodeError`
+
+Why a value could not be read. The enum is `open`: a code added later goes to the `_` of a program's `match`.
+
+| Variant | When it is given |
+|---|---|
+| `Missing` | A member the input leaves out, of a field that is neither a `T?` nor has a default |
+| `Null` | A `null` where the type is not a `T?` |
+| `WrongKind` | A value of another kind: a text where a number is read |
+| `OutOfRange` | A number that does not fit its type, or a fraction where a whole number is read |
+| `WrongLength` | A list of another length than a `T[N]`, a `byte[N]` or a tuple holds |
+| `Twice` | A member, an item of a set, a key of a map or a flag given twice |
+| `UnknownMember` | A member the type does not have, from a format told to refuse one |
+| `UnknownVariant` | A variant the type does not have |
+| `InvalidText` | A text its type does not read: a `Duration`, a moment, an address |
+| `InvalidInput` | An input that is not of its format: a mistake of syntax |
+| `TooDeep` | Values inside one another deeper than the format's limit |
+| `TooLarge` | An input larger than the format's limit |
+| `TooManyErrors` | More errors than the format keeps |
+| `ReadFailed` | An error of the stream the input comes from |
+
+| Signature | What it does |
+|---|---|
+| `bool stops(read this)` | Whether the reading stops at it: a mistake of the input itself or of a limit, `InvalidInput`, `TooDeep`, `TooLarge`, `TooManyErrors` and `ReadFailed`. At any other code the error is kept, and the reading goes on |
+
+## `ValueKind`
+
+What the next value of the input is, as `nextKind` gives it: what a format that describes itself, as JSON does, says,
+for a type that reads any value. The enum is `open`.
+
+| Variant | What the value is |
+|---|---|
+| `Null` | `null` |
+| `Bool` | A truth value |
+| `Integer` | A whole number |
+| `Number` | A number with a fraction or an exponent |
+| `Text` | A text |
+| `Bytes` | Bytes |
+| `List` | A list |
+| `Map` | A map |
+| `Special` | A kind of its own, a `SpecialValue` |
+
 ## `TypeNames` and `NameCase`
 
-The compiler makes a table of the names of each type that names `IEncodable`, once, as a static: the name of the
-type, and the name of each field or variant in the five cases of `NameCase`, `AsWritten` (`customerName`), `Snake`
-(`customer_name`), `Kebab` (`customer-name`), `Pascal` (`CustomerName`) and `UpperSnake` (`CUSTOMER_NAME`). A
-format picks one case for a whole value; a case asked for as the program runs costs nothing. `NameCase` is `open`:
-a case added later breaks no `match` outside `std`.
+The compiler makes a table of the names of each type that names `IEncodable` or `IDecodable`, once, as a static: the
+name of the type, and the name of each field or variant in the five cases of `NameCase`, `AsWritten` (`customerName`),
+`Snake` (`customer_name`), `Kebab` (`customer-name`), `Pascal` (`CustomerName`) and `UpperSnake` (`CUSTOMER_NAME`). A
+format picks one case for a whole value; a case asked for as the program runs costs nothing. `NameCase` is `open`: a
+case added later breaks no `match` outside `std`.
 
 | Signature | What it does |
 |---|---|
@@ -397,14 +543,17 @@ a case added later breaks no `match` outside `std`.
 | `long number(read this, nint index)` | The number of the variant `index` of an enum: the one written for it, its bit in a flags enum, or its place in an enum without numbers. Of an enum whose numbers are `unsigned`, its 64 bits: `wrappingToUlong()` gives the number |
 | `bool unsigned(read this)` | Whether the numbers of the enum are of an unsigned type: a `ulong` one may pass `long.MaxValue`, and a format writes it as a `ulong` |
 | `read TypeNames carried(read this, nint index)` | The names of the fields the variant `index` of a union carries |
+| `nint? find(read this, read string name, NameCase case, nint first)` | The member whose name in `case` is `name`, or `null` when the type has none. The member `first` is tried before the others, since the members of a value mostly come in the order they are written: a decoder gives the one after the member it found last. A name is matched exactly, as `==` compares texts |
 | `TypeNames TypeNames.of(read string type, read string names)` | The table of a struct, for an `encode` written by hand: `names` holds the name of each field in the five cases, one after another, each followed by a line feed |
 | `TypeNames TypeNames.ofEnum(read string type, read string names, read long[] numbers, bool unsigned)` | The table of an enum, with the number of each variant |
 | `TypeNames TypeNames.ofUnion(read string type, read string names, List<TypeNames> carried)` | The table of a union, with that of the fields each variant carries |
 
-## `SpecialValue`
+## `SpecialValue` and `SpecialKind`
 
 A kind of the model of its own goes to a format by one call, `writeSpecial`, as a value of this `open` union: a
 format writes the variants it knows its own way, and any other as its text, so a kind added later breaks no format.
+A type reads one by `readSpecial` with the `SpecialKind` of its name, an `open` enum of the same names: the format
+gives the value, or `null` when it holds the kind as text, which the type then reads by `readString`.
 
 | Variant | What it holds |
 |---|---|

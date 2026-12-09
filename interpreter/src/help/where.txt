@@ -48,6 +48,9 @@ SYNOPSIS
      where T : IEncodable
             value.encode(ref to) writes it into a format, through an encoder
 
+     where T : IDecodable
+            T.decode(ref from) reads one from a format, through a decoder
+
      where T : ISendable
             it goes to another task
 
@@ -78,9 +81,9 @@ DESCRIPTION
      type, in the one where list after its parameters.
 
      The interfaces are the ones a type names after its colon: ICopyable,
-     IClonable, IEquatable, IHashable, IComparable, IFormattable and
-     IEncodable, and ISendable, which a struct writes as unsafe ISendable and
-     every type without a borrow, a shared checked value, a task or a raw
+     IClonable, IEquatable, IHashable, IComparable, IFormattable, IEncodable
+     and IDecodable, and ISendable, which a struct writes as unsafe ISendable
+     and every type without a borrow, a shared checked value, a task or a raw
      pointer is. IHashable holds IEquatable, as a key is compared once its
      hash is found. IDisposable and IClosable are not asked for: a value of
      any type is let go of where it ends.

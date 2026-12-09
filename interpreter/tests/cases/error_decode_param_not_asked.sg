@@ -1,0 +1,6 @@
+// A type parameter is read only when its `where` asks for `IDecodable`.
+Result<T, DecodeError> take<T, D>(ref D from) where D : IDecoder {
+    return T.decode(ref from)
+}
+
+void main() {}

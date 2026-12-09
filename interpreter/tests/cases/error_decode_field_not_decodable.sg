@@ -1,0 +1,11 @@
+// A field of a struct the compiler reads is of a type that is `IDecodable`.
+struct Point : IEncodable {
+    int x
+}
+
+struct Line : IDecodable {
+    Point from
+    Point to
+}
+
+void main() {}

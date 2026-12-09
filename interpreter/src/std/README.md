@@ -22,7 +22,7 @@ of `std`; all are modules inside `std` since choices 2964 and 2972 to 2976
 | [`regex/`](regex/README.md) | Regular expressions matched in a time that grows with the text and no more | `Regex`, `RegexMatch`, `RegexCaptures`, `RegexError`, `RegexErrorKind` | [Regular expressions](https://sg-lang.org/library/regex) |
 | [`compression/`](compression/README.md) | DEFLATE, zlib and gzip, and zip archives over them | `Deflate`, `Zlib`, `Gzip`, `Compressor`, `Decompressor`, `CompressError`, `ZipReader`, `ZipWriter`, `ZipEntry`, `ZipMethod`, `ZipError` | [Compression](https://sg-lang.org/library/compression), [Zip archives](https://sg-lang.org/library/zip) |
 | [`http/`](http/README.md) | The server's side of HTTP/1.1 | `HttpConnection`, `HttpRequest`, `HttpOptions` | [HTTP](https://sg-lang.org/library/http) |
-| [`encoding/`](encoding/README.md) | Hex, Base64 and percent-encoding, read back strictly; the model every format implements | `Hex`, `Base64`, `Percent`, `EncodingError`, `IEncoder`, `TypeNames`, `NameCase`, `SpecialValue` | [Hex, Base64 and percent](https://sg-lang.org/library/encoding) |
+| [`encoding/`](encoding/README.md) | Hex, Base64 and percent-encoding, read back strictly; the model every format implements | `Hex`, `Base64`, `Percent`, `EncodingError`, `IEncoder`, `IDecoder`, `DecodeError`, `ValueKind`, `TypeNames`, `NameCase`, `SpecialValue`, `SpecialKind` | [Hex, Base64 and percent](https://sg-lang.org/library/encoding) |
 | [`commandline/`](commandline/README.md) | The command line, declared and read the GNU way | `CommandLine`, `CommandLineArguments`, `CommandLineError` | [The command line](https://sg-lang.org/library/commandline) |
 | [`sql/`](sql/README.md) | The contracts of a database: the interfaces a driver implements, and `Sql.open` by an address | `Sql`, `DbValue`, `DbError`, `IDriver`, `IConnection`, `IRows` | [Databases](https://sg-lang.org/library/sql) |
 
@@ -50,11 +50,12 @@ sg-lang.org/json`) is told to take the line away (choice 2967).
 
 ## What a program pays
 
-Each file of a module is read only for a program that names one of the types it brings, as each file at
-the top is: a
-program that names no type of `std.json` is compiled as if the folder were not there, and one that names
-`Path` reads `files/path.sg` and not `files/files.sg`. The compiler holds the text of every file
-(`include_str!` in `LIBRARY`, `interpreter/src/source.rs`), so nothing is fetched and there is no version or
+Each file of a module is read only for a program that names one of the types it brings, as each file at the top
+is: a program that names no type of `std.json` is compiled as if the folder were not there, and one that names
+`Path` reads `files/path.sg` and not `files/files.sg`. A file may need two names: `encoding/address.sg`, which
+writes and reads the text of a `SocketAddress` in a format, is read only by a program that names both a
+`SocketAddress` and the model, so neither brings the other (choice 3217). The compiler holds the text of every
+file (`include_str!` in `LIBRARY`, `interpreter/src/source.rs`), so nothing is fetched and there is no version or
 `sg.lock` line: a module is the version of the compiler that brought it.
 
 ## A module inside `std` is `std`

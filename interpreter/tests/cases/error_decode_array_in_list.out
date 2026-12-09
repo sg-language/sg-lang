@@ -1,0 +1,6 @@
+error: `Table` cannot be read from a format field by field: `rows` is a `List<int[3]>`, which is not `IDecodable`
+  an `int[3]` is read only as a field, of a struct or of a variant of a union
+  --> error_decode_array_in_list.sg:3:5
+ 3 |     List<int[3]> rows
+   |     ^^^^^^^^^^^^
+  hint: a `List<int>` holds as many items as the input gives

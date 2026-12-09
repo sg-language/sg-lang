@@ -1,0 +1,6 @@
+// Nor is it written to one (choice 3216).
+struct Run : IEncodable {
+    Instant started
+}
+
+void main() {}

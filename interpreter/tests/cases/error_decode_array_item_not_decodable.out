@@ -1,0 +1,5 @@
+error: `Path` cannot be read from a format field by field: `points` is a `Point[2]`, which is not `IDecodable`
+  --> error_decode_array_item_not_decodable.sg:8:5
+ 8 |     Point[2] points
+   |     ^^^^^^^^
+  hint: make `Point` `IDecodable` too, or write `decode` yourself

@@ -21,6 +21,7 @@ learn: ../docs/learn/book/05-structs-and-enums.md#built-in-interfaces
 | `IDisposable` | your `void dispose(ref this)` runs where the last owner ends |
 | `IClosable` | your `Result<void, E> close(this)` must be called before the value ends |
 | `IEncodable` | a format writes it field by field; your own `public void encode<E>(read this, ref E to) where E : IEncoder` |
+| `IDecodable` | a format reads it back, `Order.decode(ref from)`; your own `public Result<Order, DecodeError> decode<D>(ref D from) where D : IDecoder` |
 | `unsafe ISendable` | the writer's promise that a struct with raw pointers may go to another task: see `unsafe` |
 | `interface IName { double area(read this) }` | an interface of the program: the signatures of the methods a type has that names it |
 | `interface IName : IOther, IThird` | an interface over others: a type that names it has their methods too |
@@ -75,6 +76,13 @@ encoder what it holds, a struct its fields by name, an enum its variant, a list 
 that its own way ([Writing a value into a format](../docs/library/encoding.md#writing-a-value-into-a-format)). The
 numbers, texts, collections, `T?` and tuples of up to eight items are written by the language, and every
 `flags enum` has it with nothing written; a field of another type is an error that names it.
+`IDecodable` reads a value back from a format: `Order.decode(ref from)`, called on the type since there is no
+value before it is read, asks a decoder for each part of the value, the fields by their names in any order, and
+gives the value or the first error, a `DecodeError` ([Reading a value from a
+format](../docs/library/encoding.md#reading-a-value-from-a-format)). A field the input leaves out takes its
+default, is `null` when it is a `T?`, and is `Missing` otherwise. The types of the language are read as they are
+written, and every `flags enum` has it with nothing written; a type made by a `create` of its own writes its own
+`decode`, which gives what it reads to `create`.
 
 `IDisposable` and `IClosable` are about the end of a value. `dispose` is never called by the program; it runs
 once, where the last owner ends. `close` is called by the program, and a local or a parameter left unclosed
@@ -1121,7 +1129,7 @@ void main() {
 
 ```text
 error: there is no interface named `Printable`
-  the interfaces of the language: `ICopyable`, `IClonable`, `IFormattable`, `IEquatable`, `IHashable`, `IComparable`, `IDisposable`, `IClosable` and `IEncodable`
+  the interfaces of the language: `ICopyable`, `IClonable`, `IFormattable`, `IEquatable`, `IHashable`, `IComparable`, `IDisposable`, `IClosable`, `IEncodable` and `IDecodable`
   --> example.sg:1:17
  1 | struct Square : Printable {
    |                 ^^^^^^^^^

@@ -1,0 +1,6 @@
+// The decoder is lent to `decode` with `ref`: reading moves it on.
+Result<int, DecodeError> number<D>(D from) where D : IDecoder {
+    return int.decode(from)
+}
+
+void main() {}

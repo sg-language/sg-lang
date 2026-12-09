@@ -1,0 +1,9 @@
+// The items of an array field start at their zero before each is read (choice 3220): a struct with
+// a field its module keeps to itself has none outside that module.
+use parts
+
+struct Outside : IDecodable {
+    parts.Point[2] points
+}
+
+void main() {}
