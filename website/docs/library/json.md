@@ -15,18 +15,20 @@ text never get two different values.
 union JsonValue {
     Null
     Bool(bool value)
-    Integer(long value)    // a whole number that fits a long
-    Number(double value)   // every other number
+    Integer(long value)    // a number written as a whole number
+    Number(double value)   // a number with a fraction or an exponent
     String(string value)
     Array(List<JsonValue> items)
     Object(JsonObject members)
 }
 ```
 
-A whole number that fits a `long` is an `Integer`, so an id above 2^53, which a `double` cannot hold exactly,
-comes through as it was written. A number written with a fraction or an exponent (`1.0`, `1e3`, `-0`) is a
-`Number`, and is written back with a `.` or an exponent (`2.0`), so that reading what was written gives the
-same kind.
+A number written as a whole number is an `Integer`, so an id above 2^53, which a `double` cannot hold
+exactly, comes through as it was written; one that no `long` holds (`18446744073709551615`) is an error,
+`NumberOutOfRange`, and never another number without a word. A number written with a fraction or an exponent
+(`1.0`, `1e3`), and `-0`, is a `Number`, the nearest `double`, and is written back with a `.` or an exponent
+(`2.0`), so that reading what was written gives the same kind. A program that needs the digits of a number
+no `long` holds reads the [tokens](#tokens-one-after-another), which keep them.
 
 | Signature | What it does |
 |---|---|
@@ -171,45 +173,67 @@ It prints:
 ## Tokens one after another
 
 `JsonReader` gives the tokens of JSON values written one after another, as jq and JSON Lines have them, for
-a program that builds values of its own. It leaves to the program what `Json.parse` decides: a number comes
-as it is written (`1.50`, `1e400`, twenty digits), and a name given twice comes twice. `next` gives a
-`JsonToken`: `BeginArray`, `EndArray`, `BeginObject`, `EndObject`, `Name(text)`, `String(text)`,
-`Number(text)`, `True`, `False`, `Null`, and `End` when only spaces are left. `print(token)` writes
-`BeginArray`, `Name("id")`, `Number("1.50")`. `depth()` says how many arrays and objects are open,
-`position()` where the next token is looked for.
+a program that builds values of its own. It is given bytes, a text by `text.asBytes()`, and lends each token
+from them: nothing is copied. It leaves to the program what `Json.parse` decides: a number comes as it is
+written (`1.50`, `1e400`, twenty digits), and a name given twice comes twice. `next` gives a `JsonToken`:
+`BeginArray`, `EndArray`, `BeginObject`, `EndObject`, `Name(name)`, `String(text)`, `Number(text)`, `True`,
+`False`, `Null`, and `End` when only spaces are left. `print(token)` writes `BeginArray`, `Name("id")`,
+`Number("1.50")`. `depth()` says how many arrays and objects are open, `position()` where the next token is
+looked for.
 
-The reader keeps where it is and what is open, not the text, so the text may grow between two calls. With
-`more`, a token that reaches the end of the text is `UnexpectedEnd` and the reader is left as it was, to be
+A name and a string come as a `JsonText`: the text between the quotes as it is written, and what it stands
+for when the program asks. A number comes as the text it is written with, which `long.parse` and
+`double.parse` read as they read any text, and `clone` keeps.
+
+| Signature | What it does |
+|---|---|
+| `Result<JsonToken, JsonError> reader.next(read byte[] bytes, bool more = false)` | The next token, lent from `bytes`; with `more`, the bytes may go on |
+| `bool name.equalsText(read string text)` | Whether the name or the string stands for `text`, its escapes read: `"i\u0064"` is `id`. Nothing is allocated |
+| `string name.toString()` | The text it stands for, as a new `string` |
+| `$"{name}"` | The text it stands for, written where the program writes |
+| `name.written` | A `readonly read string`: the text between the quotes as it is written, an escape still its `\` and what follows |
+| `name.escaped` | A `readonly bool`: whether an escape is in it; when none is, `written` is the text itself |
+
+A token borrows from the bytes it was read from, so it is used before they change: a program that keeps a
+name or a string takes its `toString()`, and one that keeps a number its `clone()`. Changing the bytes while
+a token of them is still used is a compile error. A name and a string are checked to be UTF-8 as they are
+lent, so bytes that were never made a text are looked at once; what is not is `InvalidUtf8`.
+
+The reader keeps where it is and what is open, not the bytes, so they may grow between two calls. With
+`more`, a token that reaches the end of the bytes is `UnexpectedEnd` and the reader is left as it was, to be
 called again once more is read; `rebase(n)` tells it the first `n` bytes it went past were let go. What is
 refused is what `Json.parse` refuses, nested to the `maxDepth` of the `JsonOptions` given to `create`.
 
 ```sg
-string show(read JsonToken token) {
-    match token {
-        BeginArray => return "["
-        EndArray => return "]"
-        BeginObject => return "{"
-        EndObject => return "}"
-        Name(name) => return $"name {name}".toString()
-        String(text) => return $"text {text}".toString()
-        Number(written) => return $"number {written}".toString()
-        True => return "true"
-        False => return "false"
-        Null => return "null"
-        End => return "the end"
-    }
-}
-
 void main() {
-    // Two values one after another, a name given twice, and numbers no `double` holds as written.
-    var text = "{\"id\": 1.50, \"id\": 2} [1e400, 12345678901234567890]"
+    // Two values one after another, a name given twice and written two ways, and numbers no
+    // `double` holds as written.
+    var text = "{\"id\": 1.50, \"i\\u0064\": 2} [1e400, 12345678901234567890, \"caf\\u00e9\"]"
     var reader = JsonReader()
+    long ids = 0
+    var kept = List<string>()
     while true {
-        match reader.next(read text) {
+        match reader.next(read text.asBytes()) {
             Ok(token) => {
-                print($"{reader.depth()}: {show(read token)}")
-                if token == JsonToken.End {
-                    break
+                print($"{reader.depth()}: {token}")
+                match token {
+                    // Compared where it is: nothing is allocated, and the escape is read.
+                    Name(name) => {
+                        if name.equalsText("id") {
+                            ids += 1
+                        }
+                    }
+                    // Kept: the text it stands for, as a `string` of the program.
+                    String(value) => kept.add(value.toString())
+                    // Read when asked, by the number type the program wants.
+                    Number(written) => {
+                        match long.parse(written) {
+                            Ok(whole) => print($"   a long: {whole}")
+                            Error(_) => print($"   not a long; as a double: {double.parse(written) ?? 0.0}")
+                        }
+                    }
+                    End => break
+                    _ => {}
                 }
             }
             Error(e) => {
@@ -218,21 +242,22 @@ void main() {
             }
         }
     }
+    print($"{ids} names are id, kept {kept}")
 
-    // A text that grows: with `more`, a token cut at the end is `UnexpectedEnd`, and the reader
-    // waits where it was.
+    // Bytes that grow: with `more`, a token cut at the end is `UnexpectedEnd`, and the reader
+    // waits where it was. A token is used before the bytes it is lent from change.
     var growing = JsonReader()
     var piece = "[tr"
     for _ in 0..2 {
-        match growing.next(read piece, true) {
-            Ok(token) => print(show(read token))
+        match growing.next(read piece.asBytes(), true) {
+            Ok(token) => print(token)
             Error(e) => print(e)
         }
     }
     piece.write("ue]")
     for _ in 0..2 {
-        match growing.next(read piece, true) {
-            Ok(token) => print(show(read token))
+        match growing.next(read piece.asBytes(), true) {
+            Ok(token) => print(token)
             Error(e) => print(e)
         }
     }
@@ -242,29 +267,36 @@ void main() {
 It prints:
 
 ```text
-1: {
-1: name id
-1: number 1.50
-1: name id
-1: number 2
-0: }
-1: [
-1: number 1e400
-1: number 12345678901234567890
-0: ]
-0: the end
-[
+1: BeginObject
+1: Name("id")
+1: Number("1.50")
+   not a long; as a double: 1.5
+1: Name("id")
+1: Number("2")
+   a long: 2
+0: EndObject
+1: BeginArray
+1: Number("1e400")
+   not a long; as a double: Infinity
+1: Number("12345678901234567890")
+   not a long; as a double: 12345678901234567000
+1: String("café")
+0: EndArray
+0: End
+2 names are id, kept ["café"]
+BeginArray
 line 1, column 4: the text ends before the value
-true
-]
+True
+EndArray
 ```
 
 ## When the text is not JSON
 
 `Json.parse` gives a `JsonError`: `e.line` and `e.column`, counted from 1, the column in characters, and
 `e.kind`, a `JsonErrorKind`: `UnexpectedEnd`, `UnexpectedCharacter(found)`, `InvalidNumber`,
-`NumberOutOfRange`, `InvalidEscape`, `LoneSurrogate`, `ControlCharacter`, `DuplicateKey(name)`, `TooDeep(limit)` or
-`TrailingText`. `{e}` writes them on one line.
+`NumberOutOfRange`, `InvalidEscape`, `LoneSurrogate`, `ControlCharacter`, `DuplicateKey(name)`, `TooDeep(limit)`,
+`TrailingText` or, from a `JsonReader` given bytes that are not a text, `InvalidUtf8`. `{e}` writes them on
+one line.
 
 ```sg
 void main() {
@@ -302,8 +334,8 @@ What is refused:
 
 - comments, a comma before `]` or `}`, single quotes, names without quotes, `NaN` and `Infinity`;
 - a byte order mark before the value, and spaces other than the space, tab, `\n` and `\r`;
-- a number with a leading zero (`01`), a lone `.` (`1.`, `.5`), or beyond a `double` (`1e400`); one below
-  what a `double` holds (`1e-400`) is 0;
+- a number with a leading zero (`01`), a lone `.` (`1.`, `.5`), beyond a `double` (`1e400`), or written as a
+  whole number beyond a `long` (`9223372036854775808`); one below what a `double` holds (`1e-400`) is 0;
 - a control character in a string that is not escaped, an escape JSON does not have, and half of a surrogate
   pair (`\ud800` alone);
 - a name twice in one object;
@@ -314,7 +346,7 @@ Writing escapes only what JSON needs: the quote, the backslash and the control c
 as `\u001b`). Other characters stay as they are, in UTF-8. Writing a `Number` that is NaN or infinite is a
 panic, since no JSON reader would take it.
 
-The reader is about 1.15 times as slow as cJSON on a document of 34 MB
+The reader takes about the time of cJSON on a document of 34 MB, 0.96 of it
 ([against C](../benchmarks/against-c.md)). `Json.parse` reads the whole text first, and the
 values take more room than the text (`JsonReader`, above, reads a stream): about 10 to 30 bytes for each byte of it (a
 `JsonValue` takes 32 bytes, and each array and each object with members is a block of its own), so 10 MB of
@@ -327,8 +359,9 @@ out, as `shift_remove` of Rust's `IndexMap` does.
 
 `toJson` writes as many levels as `Json.parse` reads, 128, and a value made in the program that is nested
 deeper is a panic, as NaN is: what is written is read back. `JsonOptions { maxDepth = n }` given to both
-writes and reads deeper. There is no upper bound: where the stack of the thread runs low, both go on with a list of their own, so
-`maxDepth = 3000000` reads and writes three million levels, as the memory of the value allows:
+writes and reads deeper. There is no upper bound: reading keeps the arrays and objects open on a list, and
+writing goes on with a list of its own where the stack of the thread runs low, so `maxDepth = 3000000` reads
+and writes three million levels, as the memory of the value allows:
 
 ```sg
 void main() {

@@ -170,6 +170,7 @@ JsonErrorKind	library type	Types of the library	a type of the library, in JSON		
 JsonObject	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#objects
 JsonOptions	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json
 JsonReader	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#tokens-one-after-another
+JsonText	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#tokens-one-after-another
 JsonToken	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#tokens-one-after-another
 JsonValue	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json
 List	library type	Types of the library	a list of items that grows, kept in one block of memory	list	https://sg-lang.org/reference/list

@@ -233,7 +233,7 @@ pub static STD_MODULES: &[StdModule] = &[
     },
 ];
 
-const JSON: &[&str] = &["Json", "JsonValue", "JsonObject", "JsonOptions", "JsonError", "JsonErrorKind", "JsonReader", "JsonToken"];
+const JSON: &[&str] = &["Json", "JsonValue", "JsonObject", "JsonOptions", "JsonError", "JsonErrorKind", "JsonReader", "JsonToken", "JsonText"];
 const REGEX: &[&str] = &["Regex", "RegexError", "RegexErrorKind", "RegexMatch", "RegexCaptures"];
 const HTTP: &[&str] = &["HttpConnection", "HttpRequest", "HttpOptions"];
 const ENCODING: &[&str] = &["Hex", "Base64", "Percent", "EncodingError"];

@@ -7,10 +7,10 @@ faster. How the numbers are taken, and the rules that keep them fair, are in
 
 ## In short
 
-Of the 61 programs, 36 take the time of C within 5% (the middle of all is 1.00),
-14 are faster and 11 are slower.
+Of the 61 programs, 37 take the time of C within 5% (the middle of all is 1.00),
+14 are faster and 10 are slower.
 
-- **Slower:** `tree` 1.53, `queue` 1.39, `gunzip` 1.31, `signals` 1.27, `tasklist` 1.24, `asynclines` 1.18, `sha256` 1.17, `json` 1.15, `netlines` 1.09, `async` 1.08, `echo` 1.06. Each is in [Slower than C](slower-than-c.md), with what would fix it.
+- **Slower:** `tree` 1.53, `queue` 1.39, `gunzip` 1.31, `signals` 1.27, `tasklist` 1.24, `asynclines` 1.18, `sha256` 1.17, `netlines` 1.09, `async` 1.08, `echo` 1.06. Each is in [Slower than C](slower-than-c.md), with what would fix it.
 - **Faster:** `floats` 0.23, `dates` 0.29, `counts` 0.35 (a hash table that finds eight slots at once, choices 1882 and 1893), `show` 0.47, `table` 0.52, `copy` 0.54, `asynccopy` 0.59, `checksum` 0.69, `bits` 0.79, `lines` 0.79, `rewrite` 0.86, `classes` 0.87, `bitfields` 0.91, `bytes` 0.94. Several of these are C's library (`printf`, `gmtime_r`) against SG's
   own code, not something C cannot do; the notes below say so program by program.
 
@@ -80,7 +80,7 @@ arm64: the best of five runs, `-O2` for all three, the C written by hand with no
 | `library`: a program of C calls a static library built from SG fifty million times through a handle (`ref Stats`), then hashes 256 MB of its own bytes with it through `Memory.view` (the C is the same program linked against the same library written in C) | 0.506 s | 0.507 s | 0.503 s | 1.01 |
 | `checksum`: four gigabytes through `Crc32` of `std`, 64 KB of an array at a time, folded by the processor's carry-less product since choice 1656 (<!-- site: leave out -->1.095 s before, through sixteen tables; <!-- site: end -->the C calls zlib's `crc32`, which on macOS uses the processor's CRC instructions too) | 0.077 s | 0.076 s | 0.111 s | 0.69 |
 | `sha256`: a gigabyte through `Sha256` of `std`, 64 KB of an array at a time, through the processor's SHA instructions since choice 1657 (<!-- site: leave out -->3.138 s before, in plain SG; <!-- site: end -->the C calls OpenSSL 3.5's SHA-256, which uses them too) | 0.413 s | 0.411 s | 0.353 s | 1.17 |
-| `json`: a JSON document of 100,000 records (34 MB) read five times by `Json.parse` of `std`, written in SG, and walked once (the C reads it with cJSON 1.7.19) | 0.773 s | 0.789 s | 0.675 s | 1.15 |
+| `json`: a JSON document of 100,000 records (34 MB) read five times by `Json.parse` of `std`, written in SG, and walked once (the C reads it with cJSON 1.7.19) | 0.636 s | 0.658 s | 0.662 s | 0.96 |
 | `log`: a billion `Log.debug($"...")` calls while the level is `Info`, in a loop that does little else, so no text is built: the static of the level, a load and a compare (the C tests an atomic global the same way; between 1.01 and 1.10 over several runs) | 0.811 s | 0.808 s | 0.805 s | 1.01 |
 | `gzip`: sixteen megabytes of text made of words compressed at level 6 by `Gzip.compress` of `std`, written in SG (the C calls zlib 1.2.12 of macOS; the bytes are the same, so both print the same length and CRC-32) | 0.469 s | 0.471 s | 0.495 s | 0.95 |
 | `gunzip`: the same text compressed at level 1 and opened twenty times by `Gzip.decompress` of `std`, each time with its CRC-32 (the C calls zlib's `inflate`) | 0.477 s | 0.654 s | 0.364 s | 1.31 |

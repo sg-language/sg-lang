@@ -91,7 +91,7 @@ fn needs(expr: &Expr) -> Option<(Span, String)> {
                 Callee::Entropy => "it asks the system for random bytes".to_string(),
                 // The instructions of the processor for CRC-32 and SHA-256 are no call of the system:
                 // built without one, the sums are worked out without them (choice 2971).
-                Callee::System(SystemCall::Crc32Hardware | SystemCall::Sha256Hardware) => return None,
+                Callee::System(SystemCall::Crc32Hardware | SystemCall::Sha256Hardware | SystemCall::NearestDouble) => return None,
                 Callee::System(_) | Callee::SystemAsync(_) => "it calls the system".to_string(),
                 Callee::Memory(MemoryCall::Errno | MemoryCall::SetErrno | MemoryCall::IoErrorOf | MemoryCall::IoErrorOfErrno) => "`errno` belongs to C's library".to_string(),
                 Callee::Memory(MemoryCall::LastError | MemoryCall::SetLastError) => "the last error is the operating system's".to_string(),

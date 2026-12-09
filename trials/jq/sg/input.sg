@@ -116,9 +116,11 @@ Result<Jv?, string> nextValue(ref Reader r) {
     while true {
         if !r.needMore {
             nint pending = r.text.length() - r.json.position()
-            match r.json.next(read r.text, !r.sourceDone) {
-                Ok(token) => {
-                    if token == JsonToken.End {
+            match r.json.next(read r.text.asBytes(), !r.sourceDone) {
+                Ok(lent) => {
+                    // The token lends from the text, which grows: what it holds is taken first.
+                    var token = taken(lent)
+                    if token is End {
                         if r.sourceDone {
                             return Ok(null)
                         }
@@ -166,8 +168,40 @@ Result<Jv?, string> open(ref Reader r, bool isObject) {
     return Ok(null)
 }
 
+// A token of `JsonReader` with what it lent made the program's own: the text of a name and of a
+// string with its escapes read, and the number a number writes.
+union Taken {
+    End
+    BeginArray
+    BeginObject
+    EndArray
+    EndObject
+    Name(string text)
+    String(string text)
+    Number(Jv value)
+    True
+    False
+    Null
+}
+
+Taken taken(JsonToken token) {
+    match token {
+        End => return Taken.End
+        BeginArray => return Taken.BeginArray
+        BeginObject => return Taken.BeginObject
+        EndArray => return Taken.EndArray
+        EndObject => return Taken.EndObject
+        Name(name) => return Taken.Name(name.toString())
+        String(text) => return Taken.String(text.toString())
+        Number(text) => return Taken.Number(numberFromLiteral(read text))
+        True => return Taken.True
+        False => return Taken.False
+        Null => return Taken.Null
+    }
+}
+
 // A token taken into the value being built; the value once it is whole.
-Result<Jv?, string> take(ref Reader r, JsonToken token) {
+Result<Jv?, string> take(ref Reader r, Taken token) {
     Jv value = Jv.Null
     match token {
         End => return Ok(null)
@@ -199,7 +233,7 @@ Result<Jv?, string> take(ref Reader r, JsonToken token) {
             }
             value = Jv.String(new shared text)
         }
-        Number(text) => value = numberFromLiteral(read text)
+        Number(number) => value = number
         True => value = Jv.True
         False => value = Jv.False
         Null => value = Jv.Null

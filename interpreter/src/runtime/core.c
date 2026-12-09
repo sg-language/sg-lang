@@ -2012,9 +2012,15 @@ static int64_t sg_read_whole(const uint8_t* p, int64_t n, int base, __int128 lo,
 /* `double.parse` and `float.parse`, with the same answers. What `print` writes is read back:
    `NaN`, `Infinity`, `-Infinity`. A number of few digits and a small exponent, as most are, is
    its digits times or over a power of ten, both held exactly, so one operation rounds it
-   correctly (Clinger's fast path; Rust takes it too). Any other goes to the C library, which
-   rounds to the nearest number as Rust does, and gives an infinity past the largest; the
-   program sets no locale, so the point is a point. */
+   correctly (Clinger's fast path; Rust takes it too). Any other `double` of up to 19 digits is
+   settled by one multiplication by a power of five held in 128 bits (Eisel and Lemire's way,
+   `sg_nearest_double`, choice 3244), and one of more digits when the 19 kept and one more than
+   them give the same number. What is left, and a `float`, goes to the C library, which rounds
+   to the nearest number as Rust does, and gives an infinity past the largest; the program sets
+   no locale, so the point is a point. */
+#if SG_FRACTIONS
+static bool sg_nearest_double(uint64_t w, int64_t q, double* out);
+#endif
 static int64_t sg_read_fraction(const uint8_t* p, int64_t n, bool single, double* out) {
     static const double tens[] = { 1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11,
                                    1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22 };
@@ -2023,14 +2029,16 @@ static int64_t sg_read_fraction(const uint8_t* p, int64_t n, bool single, double
     if (n - start == 8 && memcmp(p + start, "Infinity", 8) == 0) { *out = start && p[0] == '-' ? -INFINITY : INFINITY; return -1; }
     int64_t at = start, digits = 0, kept = 0, scale = 0;
     uint64_t m = 0;
+    /* A digit past the 19 kept that is not a zero: `m` is then below the number written. */
+    bool cut = false;
     while (at < n && p[at] >= '0' && p[at] <= '9') {
-        if (kept < 19) { m = m * 10 + (uint64_t)(p[at] - '0'); kept += m != 0; } else scale++;
+        if (kept < 19) { m = m * 10 + (uint64_t)(p[at] - '0'); kept += m != 0; } else { scale++; cut |= p[at] != '0'; }
         at++; digits++;
     }
     if (at < n && p[at] == '.') {
         at++;
         while (at < n && p[at] >= '0' && p[at] <= '9') {
-            if (kept < 19) { m = m * 10 + (uint64_t)(p[at] - '0'); kept += m != 0; scale--; }
+            if (kept < 19) { m = m * 10 + (uint64_t)(p[at] - '0'); kept += m != 0; scale--; } else cut |= p[at] != '0';
             at++; digits++;
         }
     }
@@ -2060,6 +2068,17 @@ static int64_t sg_read_fraction(const uint8_t* p, int64_t n, bool single, double
         }
         return -1;
     }
+#if SG_FRACTIONS
+    if (!single) {
+        double v, above;
+        if (sg_nearest_double(m, e, &v) && (!cut || (sg_nearest_double(m + 1, e, &above) && v == above))) {
+            *out = negative ? -v : v;
+            return -1;
+        }
+    }
+#else
+    (void)cut;
+#endif
     char small[64];
     char* text = n < 64 ? small : malloc((size_t)n + 1);
     if (!text) abort();

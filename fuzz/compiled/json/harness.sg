@@ -1,7 +1,12 @@
-// The module `std.json` fuzzed compiled (choice 2679): any text is read by `Json.parse`, with the
-// default depth and with a depth of 4, and by a `JsonReader` to its end or its first error; each
-// ends with a value, the tokens or a `JsonError`, never a panic. A value read is written by `toJson`,
-// on one line and indented, and each reads back as the same value.
+// The module `std.json` fuzzed compiled (choices 2679 and 3240): any bytes are read by a `JsonReader`
+// to their end or its first error, each token asked for what it lends; bytes that are a text are
+// read by `Json.parse` too, with the default depth and with a depth of 4. Each ends with a value, the
+// tokens or a `JsonError`, never a panic. A value read is written by `toJson`, on one line and
+// indented, and each reads back as the same value. The two readers are held to each other: what
+// `Json.parse` reads is one value to the reader, and one value to the reader is read by `Json.parse`
+// but for a name given twice and a number out of range, which the tokens leave to the program;
+// bytes that are not a text are never read to their end; and each number among the tokens is the
+// `long` or the `double` that `long.parse` and `double.parse` make of its text.
 
 extern {
     void sgFuzzInput(raw byte target)
@@ -18,41 +23,142 @@ void readsBack(read JsonValue value, read string written, read string how) {
     }
 }
 
-void readAll(read string text) {
+// A number as the tokens lend it, `written`, read by `Json.parse` as `long.parse` and `double.parse`
+// read its text: `Json.parse` goes over its digits its own way (choice 3244).
+void sameNumber(read string written) {
+    string alone = $"[{written}]".toString()
+    match Json.parse(read alone) {
+        Ok(value) => {
+            var item = value.at(0) ?? panic("an array of one number has an item")
+            var whole = item.asLong()
+            if whole is not null {
+                if whole != (long.parse(written) ?? panic($"{written} is an Integer and no long")) {
+                    panic($"{written} is read as {whole}")
+                }
+            } else {
+                double expected = double.parse(written) ?? panic($"{written} is a Number and no double")
+                double found = item.asDouble() ?? panic($"{written} is read as no number")
+                if found.toBits() != expected.toBits() {
+                    panic($"{written} is read as {found}, and double.parse reads {expected}")
+                }
+            }
+        }
+        Error(e) => {
+            // Refused only when no `long` holds a whole number, or no `double` the others.
+            if e.kind != JsonErrorKind.NumberOutOfRange {
+                panic($"{written} is a number among the tokens, and Json.parse says {e}")
+            }
+            bool past = long.parse(written) is Error(_)
+            match double.parse(written) {
+                Ok(value) => past = past && (value.isInfinite() || !written.contains('.') && !written.contains('e') && !written.contains('E'))
+                Error(_) => panic($"{written} is a number among the tokens and no double")
+            }
+            if !past {
+                panic($"{written} is refused as out of range, and is not")
+            }
+        }
+    }
+}
+
+// What a name or a string lends: its text is the text it is held to, and what is written when no
+// escape is in it.
+void sameText(read JsonText lent) {
+    var text = lent.toString()
+    if !lent.equalsText(read text) {
+        panic($"a text of the tokens is not equal to itself: {lent.written}")
+    }
+    if !lent.escaped && lent.written != text {
+        panic($"a text with no escape is not what is written: {lent.written}")
+    }
+    if $"{lent}".toString() != text {
+        panic($"a text of the tokens is written as another: {lent.written}")
+    }
+}
+
+// The tokens of `bytes` to their end or the first error: how many values they are, one after
+// another, or -1 after an error.
+long tokens(read byte[] bytes) {
+    var reader = JsonReader()
+    long values = 0
+    while true {
+        match reader.next(read bytes) {
+            Ok(token) => {
+                if token == JsonToken.End {
+                    return values
+                }
+                _ = $"{token}".toString()
+                match token {
+                    BeginArray or BeginObject => {}
+                    Name(name) => sameText(read name)
+                    String(text) => {
+                        sameText(read text)
+                        if reader.depth() == 0 {
+                            values += 1
+                        }
+                    }
+                    Number(written) => {
+                        sameNumber(written)
+                        if reader.depth() == 0 {
+                            values += 1
+                        }
+                    }
+                    _ => {
+                        if reader.depth() == 0 {
+                            values += 1
+                        }
+                    }
+                }
+            }
+            Error(e) => {
+                _ = $"{e}".toString()
+                return -1
+            }
+        }
+    }
+}
+
+// Whether the tokens leave to the program what `Json.parse` refuses here.
+bool leftToTheProgram(read JsonError e) {
+    match read e.kind {
+        DuplicateKey(_) => return true
+        NumberOutOfRange => return true
+        _ => return false
+    }
+}
+
+void readAll(read string text, long values) {
     match Json.parse(read text) {
         Ok(value) => {
+            if values != 1 {
+                panic($"Json.parse reads what the tokens do not take as one value ({values})")
+            }
             readsBack(read value, read value.toJson(), "toJson")
             readsBack(read value, read value.toJson(JsonOptions { indent = 2 }), "toJson with an indent")
         }
-        Error(e) => _ = $"{e}".toString()
+        Error(e) => {
+            if values == 1 && !leftToTheProgram(read e) {
+                panic($"the tokens are one value, and Json.parse says {e}")
+            }
+            _ = $"{e}".toString()
+        }
     }
     match Json.parse(read text, JsonOptions { maxDepth = 4 }) {
         Ok(value) => _ = value.toJson(JsonOptions { maxDepth = 4 })
         Error(e) => _ = $"{e}".toString()
-    }
-    var reader = JsonReader()
-    while true {
-        match reader.next(read text) {
-            Ok(token) => {
-                if token == JsonToken.End {
-                    break
-                }
-                _ = $"{token}".toString()
-            }
-            Error(e) => {
-                _ = $"{e}".toString()
-                break
-            }
-        }
     }
 }
 
 export int sgFuzz(nint length) {
     var bytes = List<byte>.repeat(0, length)
     unsafe sgFuzzInput(bytes.pointer())
+    long values = tokens(bytes[..])
     match string.fromUtf8(read bytes) {
-        Ok(text) => readAll(read text)
-        Error(_) => {}
+        Ok(text) => readAll(read text, values)
+        Error(_) => {
+            if values >= 0 {
+                panic("bytes that are not a text were read as tokens to their end")
+            }
+        }
     }
     return 0
 }

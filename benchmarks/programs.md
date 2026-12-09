@@ -155,6 +155,14 @@ What it shows:
 
 <!-- site: leave out -->
 
+- **The first slice of the part of JSON** (9 December 2026, choices
+  [3248 to 3251](../design/decisions/2026-12-09.md#the-first-slice-of-json)): `JsonReader` is given bytes and lends
+  its tokens, where it copied each name, string and number, and goes over a string eight bytes at a time; the trial
+  takes what it keeps of a token before its text grows. The table above is of 24 November. Before and after in
+  turns, ten runs each, the best: records written back 1.075 s and 1.048 s, select and an object 0.916 s and
+  0.885 s, `group_by` 1.301 s and 1.328 s (the same within what two runs differ by), csv 0.956 s and 0.920 s,
+  every number added 2.074 s and 1.947 s, a record a line 0.810 s and 0.780 s, a text of 100 MB 0.286 s and
+  0.188 s.
 - **Slices 170 and 171** (choices 1836, 1824, 1825, 1837): a function whose values may take a page of its
   stack touches it only near the bottom of the stack (a `def` ten million deep in tail position 1.23 s →
   0.91 s), and the three read and write numbers one way: a whole number of up to 15 digits is its

@@ -24031,6 +24031,7 @@ impl<'a> Checker<'a> {
             "charCategory" => (SystemCall::CharCategory, vec![Ty::Char], Ty::Int(IntTy::Int)),
             "nameBytes" => (SystemCall::NameBytes, vec![text(), Ty::Ref(Box::new(Ty::List(Box::new(Ty::Int(IntTy::Byte)))))], Ty::Void),
             "nameText" => (SystemCall::NameText, vec![bytes()], Ty::Str),
+            "nearestDouble" => (SystemCall::NearestDouble, vec![Ty::Int(IntTy::Ulong), Ty::Int(IntTy::Long)], Ty::Float(FloatTy::Double)),
             "crc32Hardware" => (SystemCall::Crc32Hardware, vec![Ty::Int(IntTy::Uint), bytes()], Ty::Int(IntTy::Long)),
             "sha256Hardware" => (
                 SystemCall::Sha256Hardware,
