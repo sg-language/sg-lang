@@ -15305,6 +15305,8 @@ impl<'a> Emitter<'a> {
             ExprKind::Borrow { expr: inner, .. } if inner.is_place() => self.address(inner),
             // A value that has no name, lent: it is kept until the statement ends.
             ExprKind::Borrow { expr: inner, .. } if !inner.ty.is_borrow() => Ok(format!("(&{})", self.look(inner)?)),
+            // What a call lends, lent again (`show(read names.carried(0))`): the same pointer.
+            ExprKind::Borrow { expr: inner, .. } => self.value(inner),
             // A value of an enum, and `Ok(...)` and `Error(...)` of a `Result`.
             ExprKind::Variant { index, args, .. } => {
                 let Some(variants) = self.variants(&expr.ty, expr.span)? else { return Err(not_yet(expr.span, &format!("a value of `{}`", expr.ty))) };

@@ -1,0 +1,122 @@
+// What a call lends, lent again with `read` in the places a value is written: one of two, the text
+// of a line, a loop, an interface, an option, a generic struct, a list of borrows, an async function.
+interface INamed {
+    read string name(read this)
+}
+
+struct Leaf : INamed {
+    string label
+    long weight
+
+    public read string name(read this) {
+        return read this.label
+    }
+}
+
+struct Tree {
+    List<Leaf> leaves
+    Leaf? spare
+
+    public read Leaf leaf(read this, nint index) {
+        return this.leaves[index]
+    }
+
+    public read List<Leaf> all(read this) {
+        return read this.leaves
+    }
+
+    public read Leaf? other(read this) from this {
+        return read this.spare
+    }
+}
+
+struct Pair<T> {
+    T left
+    T right
+
+    public read T pick(read this, bool first) {
+        if first {
+            return read this.left
+        }
+        return read this.right
+    }
+}
+
+long weigh(read Leaf leaf) {
+    return leaf.weight
+}
+
+string named(read INamed thing) {
+    return thing.name().clone()
+}
+
+long weighOr(read Leaf? leaf, long otherwise) {
+    if leaf is null {
+        return otherwise
+    }
+    return leaf.weight
+}
+
+read Leaf heavier(read Leaf a, read Leaf b) from a, b {
+    if a.weight > b.weight {
+        return read a
+    }
+    return read b
+}
+
+async long deeper(read Tree tree) {
+    await Task.delay(1)
+    return weigh(read tree.leaf(0))
+}
+
+async long later(Tree tree) {
+    await Task.delay(1)
+    var near = weigh(read tree.leaf(1))
+    return near * 100 + await deeper(read tree)
+}
+
+void main() {
+    var leaves = List<Leaf>()
+    leaves.add(Leaf { label = "oak", weight = 9 })
+    leaves.add(Leaf { label = "elm", weight = 4 })
+    var tree = Tree { leaves = leaves, spare = Leaf { label = "ash", weight = 2 } }
+    var bare = Tree { leaves = List<Leaf>(), spare = null }
+
+    // One of two, and the two given to a call that lends one of them.
+    var first = true
+    print(weigh(first ? read tree.leaf(0) : read tree.leaf(1)))
+    print(weigh(read heavier(read tree.leaf(0), read tree.leaf(1))))
+
+    // Inside the text of a line, and in a loop.
+    print($"{weigh(read tree.leaf(0))} and {(read tree.leaf(1)).name()}")
+    long total = 0
+    for leaf in read tree.all() {
+        total += weigh(read leaf)
+    }
+    print(total)
+    for index in 0..2 {
+        total += weigh(read tree.leaf(index))
+    }
+    print(total)
+
+    // As an interface, and as an option.
+    print(named(read tree.leaf(1)))
+    print(weighOr(read tree.other(), -1))
+    print(weighOr(read bare.other(), -1))
+
+    // From a generic struct.
+    var pair = Pair<Leaf> { left = Leaf { label = "fir", weight = 6 }, right = Leaf { label = "yew", weight = 7 } }
+    print(weigh(read pair.pick(true)) + weigh(read pair.pick(false)))
+    var numbers = Pair<long> { left = 11, right = 12 }
+    var picked = read numbers.pick(false)
+    print(picked)
+
+    // In a list of borrows.
+    var seen = List<read Leaf>()
+    seen.add(read tree.leaf(1))
+    seen.add(read tree.leaf(0))
+    print($"{seen[0].name()} {seen[1].name()}")
+
+    // In an async function.
+    print(later(tree).wait())
+}
