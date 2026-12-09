@@ -51,7 +51,17 @@ pub fn open_call(text: &str, at: usize) -> Option<(Span, usize)> {
     for (number, token) in tokens.iter().enumerate() {
         match token.tok {
             Tok::LParen | Tok::LBracket | Tok::LBrace => open.push((number, 0)),
+            // `HashMap<string, int>()` as an argument: the commas between the types it holds
+            // are not those of the call. A `<` that touches the name of a type opens them.
+            Tok::Lt if opens_types(&tokens, number) => open.push((number, 0)),
+            Tok::Gt if open.last().is_some_and(|(opened, _)| tokens[*opened].tok == Tok::Lt) => {
+                open.pop();
+            }
             Tok::RParen | Tok::RBracket | Tok::RBrace => {
+                // The types of a type still being written end where what they are in does.
+                while open.last().is_some_and(|(opened, _)| tokens[*opened].tok == Tok::Lt) {
+                    open.pop();
+                }
                 open.pop();
             }
             Tok::Comma => {
@@ -63,8 +73,9 @@ pub fn open_call(text: &str, at: usize) -> Option<(Span, usize)> {
         }
     }
     // A text not closed before the cursor is one being written as an argument: the lexer passes
-    // over the rest of its line, and what is open is what is open before it.
-    let (paren, commas) = *open.last()?;
+    // over the rest of its line, and what is open is what is open before it. Inside the types of
+    // a type, `put(HashMap<string, `, the call is the one the type is written in.
+    let (paren, commas) = *open.iter().rev().find(|(opened, _)| tokens[*opened].tok != Tok::Lt)?;
     let before = paren.checked_sub(1)?;
     // `larger<int>(`: the types of a call of a generic function stand between its name and
     // the `(`, which touch them (choice 2823).
@@ -89,6 +100,13 @@ pub fn open_call(text: &str, at: usize) -> Option<(Span, usize)> {
         Tok::Ident(_) if tokens[paren].tok == Tok::LParen && name.span.end == tokens[paren].span.start => Some((name.span, commas)),
         _ => None,
     }
+}
+
+/// Whether the `<` at `number` among the tokens opens the types a type holds, `List<`: it
+/// touches a name that starts with a capital letter, as the name of a type does (a comparison is
+/// written with spaces around it).
+pub fn opens_types(tokens: &[lexer::Token], number: usize) -> bool {
+    number.checked_sub(1).map(|before| &tokens[before]).is_some_and(|before| before.span.end == tokens[number].span.start && matches!(&before.tok, Tok::Ident(name) if name.starts_with(char::is_uppercase)))
 }
 
 /// Where each parameter is written in `label`, the declaration of `name` in it: what stands
@@ -176,20 +194,20 @@ fn of_language(full: &str) -> Vec<Signature> {
     found
 }
 
-/// The first sign of code after the cursor at `at`: on its line, or, when the line ends there,
-/// on the next line when it is written further in than the line of the call's name at `name`,
-/// as the call goes on there, or is its `)`. `None` when nothing of the call follows.
-fn after_cursor(text: &str, at: usize, name: usize) -> Option<char> {
+/// The code after the cursor at `at`: the rest of its line, or, when the line ends there, the
+/// next line when it is written further in than the line of the call's name at `name`, as the
+/// call goes on there, or is its `)`. `None` when nothing of the call follows.
+fn after_cursor(text: &str, at: usize, name: usize) -> Option<&str> {
     let line_end = text[at..].find('\n').map_or(text.len(), |found| at + found);
-    if let Some(next) = text[at..line_end].trim().chars().next() {
-        return Some(next);
+    let rest = text[at..line_end].trim();
+    if !rest.is_empty() {
+        return Some(rest);
     }
     let line_start = text[..name].rfind('\n').map_or(0, |found| found + 1);
     let line = text[line_start..].lines().next().unwrap_or("");
     let indent = |line: &str| line.len() - line.trim_start().len();
     let below = text[line_end..].lines().find(|line| !line.trim().is_empty())?;
-    let first = below.trim_start().chars().next();
-    (indent(below) > indent(line) || first == Some(')')).then_some(first).flatten()
+    (indent(below) > indent(line) || below.trim_start().starts_with(')')).then_some(below.trim_start())
 }
 
 /// What is shown for the call the cursor at `at` is in, in the file `path` of the program at
@@ -207,8 +225,11 @@ pub fn at_cursor(root: &Path, every: bool, texts: HashMap<PathBuf, String>, path
     let (start, end) = word_around(text, at);
     let (start, end) = if start == at { (at, at) } else { (start, end) };
     let before_argument = format!("{HOLE}, ");
+    // What follows with an operator of its own, `|| last == 0)` on the line below, goes on from
+    // the argument.
     let put = match (start == end, after_cursor(text, at, name.start)) {
-        (false, _) | (true, None | Some(',' | ')' | '/')) => HOLE,
+        (false, _) | (true, None) => HOLE,
+        (true, Some(rest)) if rest.starts_with([',', ')', '/']) || crate::complete::goes_on_from(rest) => HOLE,
         (true, _) => before_argument.as_str(),
     };
     let Holed { index, file, .. } = holed(root, every, texts, path, read, (start, end, put), cache)?;
@@ -266,6 +287,12 @@ mod tests {
         assert_eq!(call_at("print(\"a, (\", |"), Some(("print".to_string(), 1)));
         assert_eq!(call_at("add (1, |"), None);
         assert_eq!(call_at("add(1) // f(|"), None);
+        // The commas between the types a type holds are not those of the call.
+        assert_eq!(call_at("put(HashMap<string, |"), Some(("put".to_string(), 0)));
+        assert_eq!(call_at("put(1, HashMap<string, List<int>>(), |"), Some(("put".to_string(), 2)));
+        assert_eq!(call_at("put(HashMap<string, List<int>>(|"), Some(("HashMap".to_string(), 0)));
+        assert_eq!(call_at("put(Limit < low, |"), Some(("put".to_string(), 1)));
+        assert_eq!(call_at("var seen = HashMap<string, |"), None);
     }
 
     #[test]
