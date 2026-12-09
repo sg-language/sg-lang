@@ -393,17 +393,20 @@ Not taken, each with its reason:
     a decoder that lends text, and a `decode` of a type with a source, whose signature is set in the slice of
     reading, with a decoder of the tests that lends, before any format is written against `IDecodable`; serde added
     the borrow to `Deserialize` in its 1.0, and every `Deserialize` written by hand broke. The JSON part is set out
-    in [`json.md`](json.md) and decided with it. *Set on 9 December 2026, in [the second
-    slice](../../decisions/2026-12-09.md#the-second-slice-of-the-fields) (choice 3214):* the signature comes in a slice
-    of its own, the next: a type parameter lent with `ref` may then be a type that carries a borrow, a decoder that
-    lends from its input names `ILendingDecoder<from source>`, and a type that borrows reads itself with
-    `decode<D>(ref D from) from from.source`. The `decode` of a type that owns what it holds, and `IDecoder`, stay as
-    they are. *Built on 9 December 2026, in [that slice](../../decisions/2026-12-09.md#reading-a-value-that-borrows-from-its-input) (choices 3221 to 3225):*
-    `ILendingDecoder<from source>` is over `IDecoder` with `readLentString` and `readLentBytes`, which lend a text or
-    bytes the input holds; the `decode` the compiler writes lends to a field that is a `read string`, a `read byte[]`,
-    a value of a type that borrows from the input or a `?` of one, and a field that holds borrows inside it is an error
-    that says to write `decode`; a decoder of the tests lends the lines of a text. Such a type is read and not written:
-    a borrow is not `IEncodable`, so a value to write is held in a type whose fields own their values.
+    in [`json.md`](json.md#reading-in-place) and was decided with it: a reader of JSON that lends, from which the
+    type reads itself ([choice 3242](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)). *Set on 9
+    December 2026, in [the second slice](../../decisions/2026-12-09.md#the-second-slice-of-the-fields) (choice
+    3214):* the signature comes in a slice of its own, the next: a type parameter lent with `ref` may then be a type
+    that carries a borrow, a decoder that lends from its input names `ILendingDecoder<from source>`, and a type that
+    borrows reads itself with `decode<D>(ref D from) from from.source`. The `decode` of a type that owns what it
+    holds, and `IDecoder`, stay as they are. *Built on 9 December 2026, in [that
+    slice](../../decisions/2026-12-09.md#reading-a-value-that-borrows-from-its-input) (choices 3221 to 3225):*
+    `ILendingDecoder<from source>` is over `IDecoder` with `readLentString` and `readLentBytes`, which lend a text
+    or bytes the input holds; the `decode` the compiler writes lends to a field that is a `read string`, a
+    `read byte[]`, a value of a type that borrows from the input or a `?` of one, and a field that holds borrows
+    inside it is an error that says to write `decode`; a decoder of the tests lends the lines of a text. Such a type
+    is read and not written: a borrow is not `IEncodable`, so a value to write is held in a type whose fields own
+    their values.
 
 ## Formats
 
@@ -591,7 +594,9 @@ names of the table, in every version.
    (proposal 12), and `ILendingDecoder` on the site.
 3. **The words on a field**, `as` and `skip`, and `skip` in the text the compiler makes for `IFormattable` too.
    *Built on 9 December 2026 ([choices 3226 to 3229](../../decisions/2026-12-09.md#the-words-on-a-field)).*
-4. **Reading without a copy in JSON,** its reading in place, when [`json.md`](json.md) is built.
+4. **Reading without a copy in JSON,** its reading in place, when [`json.md`](json.md#the-slices) is built: a reader
+   of JSON that names `ILendingDecoder`, its last slice ([choice
+   3242](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)).
 5. **A description of a type,** `describe` and `IDescriber`, with the last slice of
    [routing](http-routing.md#the-slices), which writes it into OpenAPI.
 

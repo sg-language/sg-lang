@@ -71,6 +71,22 @@ program needs another name, it comes as a word on the union, as `as "name"` is o
 whose field has that name is still an error found when the program is compiled; an option of the format would
 name the tag of every union in a value at once, and could not be checked then.
 
+*Deferred on 9 December 2026: a value read in place by one call* ([choice
+3242](decisions/2026-12-09.md#the-start-of-the-part-of-json)). A type that borrows from its input is read from a
+reader of JSON that lends, `var reader = Json.inPlace(ref body)` and then `Login.decode(ref reader)`. One call,
+`Json.decodeInPlace<Login>(ref body)`, cannot be written: a type parameter that the result of a function names is
+not a type that carries a borrow ([generics](rules/types.md#generics)). Rust writes it with a lifetime on the trait,
+`Deserialize<'de>`, and a second trait for what owns its value, `DeserializeOwned`, which programs meet in their
+errors. When programs show the need, the rule is widened for a result that borrows from a parameter the signature
+names, and the call comes beside the reader; no program changes.
+
+*Deferred on 9 December 2026: a whole number past a `long` read into a `JsonValue`* ([choice
+3233](decisions/2026-12-09.md#the-start-of-the-part-of-json)). It is an error, `NumberOutOfRange`, and no longer the
+nearest `double`, which changed the number without a word. A program that needs it reads into a type (a `ulong`, a
+`decimal`) or reads tokens. A document read whole into a `JsonValue` that holds such a number is refused; when a
+program needs it read, it comes as an option of `JsonOptions` that asks for the nearest `double`, off unless asked.
+A variant that keeps the digits cannot come: `JsonValue` is not `open`.
+
 *Deferred on 12 November 2026: generics of your own.* They cost nothing at run time, but they are the largest source of
 concepts in the design (type parameters, `where`, your own `interface`, associated types, conditional `ICopyable`), and
 eleven slices of the interpreter ran without them. `Result<T, E>`, `T?`, `List<T>`, `HashMap<K, V>` and `HashSet<T>`

@@ -1,11 +1,16 @@
 # JSON
 
-*Part 4 of [the foundation](README.md). Written on 7 December 2026, before any of it is built. Nothing here is
-decided until the part starts and this page is gone over together (choice
-[3069](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)); the proposals are numbered on this page,
-and get the numbers of choices then. It is built on [`fields.md`](fields.md): the two interfaces, the model,
-the rules of reading, and the words `as "name"` and `skip` (choices 3083 and 3084); its proposals 12 and 13 are
-set out here for JSON. Four of its proposals were decided before the part started (choices
+*Part 4 of [the foundation](README.md). Written on 7 December 2026, before any of it was built, and gone over
+together when the part started, on 9 December 2026 (choice
+[3069](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)): every proposal on it is decided, each marked
+where it stands ([choices 3232 to 3247](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)), and
+[what grows without breaking](#what-grows-without-breaking) was written then. Read against the language of that day,
+three things changed: a whole number past a `long` is an error in a `JsonValue` ([proposal 2](#the-calls)), the
+errors of one value are kept up to `maxErrors` ([proposal 9](#the-options)), and a value is read in place from a
+reader that lends ([proposal 15](#reading-in-place)). It is built on [`fields.md`](fields.md): the two interfaces,
+the model, the rules of reading, and the words `as "name"` and `skip` (choices 3083 and 3084), built in its first
+three slices; its proposals 12 and 13 are set out here for JSON. Four of its proposals were decided before the part
+started (choices
 [3085 to 3088](../../decisions/2026-12-07.md#four-choices-of-json-before-its-part)): `Json.parse` stays and `toJson` goes ([proposal 2](#the-calls)), a union is named by
 `"type"` ([proposal 5](#reading-into-a-type)), and JSON is escaped for HTML by default and a value from a stream
 stops at 1 MiB ([proposal 9](#the-options)).*
@@ -16,6 +21,7 @@ stops at 1 MiB ([proposal 9](#the-options)).*
 [Tokens](#a-reader-and-a-writer-of-tokens) · [Streams](#streams) ·
 [Reading in place](#reading-in-place) · [Limits](#limits) · [Speed](#speed) ·
 [What changes for a program](#what-changes-for-a-program-today) · [Not taken](#not-taken) ·
+[What grows without breaking](#what-grows-without-breaking) ·
 [What the language gains](#what-the-language-gains) · [What it costs](#what-it-costs-and-how-it-is-measured) ·
 [The slices](#the-slices)
 
@@ -75,7 +81,8 @@ are for, the memory, as one budget.
 
 ## The calls
 
-1. **Four calls read a type and write one,** any type that names the interfaces of [`fields.md`](fields.md):
+1. **Four calls read a type and write one,** any type that names the interfaces of [`fields.md`](fields.md).
+   *Decided when the part started ([choice 3232](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)).*
 
    ```sg
    public struct Json {
@@ -105,10 +112,11 @@ are for, the memory, as one budget.
    that have not been made a text, as the body of a request: UTF-8 is checked where it can be wrong, inside
    strings, as they are read, so the bytes are looked at once.
 
-2. **`JsonValue` is a type like any other.** It names both interfaces and writes them by hand
-   ([`fields.md`](fields.md#the-model), proposal 4), so `Json.decode<JsonValue>(read text)` reads any value and
-   `Json.encode(read value)` writes one, and a field of a type may be a `JsonValue`, for a part whose shape is not
-   known.
+2. **`JsonValue` is a type like any other.** *Decided when the part started ([choice
+   3233](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)), with a whole number past a `long` made an
+   error then.* It names both interfaces and writes them by hand ([`fields.md`](fields.md#the-model), proposal 4),
+   so `Json.decode<JsonValue>(read text)` reads any value and `Json.encode(read value)` writes one, and a field of a
+   type may be a `JsonValue`, for a part whose shape is not known.
 
    *Decided before the part started ([choice 3085](../../decisions/2026-12-07.md#four-choices-of-json-before-its-part)):* **`Json.parse(read text)` stays, as the short name
    of `Json.decode<JsonValue>(read text)`,** the same code, the call a program reaches for first when it reads a
@@ -119,23 +127,39 @@ are for, the memory, as one budget.
    given back as an error, it is `Json.encode(read doc, options)`; `$"{doc}"` has no way to give an error, so a
    `NaN`, an infinity or a value nested too deep is a panic there, as today.
 
-   For a `JsonValue` the decoder says
-   the kind of the next value, which a type that takes any value asks first (serde's `deserialize_any`), and
-   tells a whole number written without a fraction or an exponent that fits a `long` from any other number, as
-   `JsonValue` does today.
+   For a `JsonValue` the decoder says the kind of the next value, which a type that takes any value asks first
+   (serde's `deserialize_any`; `nextKind` in [the model as built](fields.md#formats)), and tells a number written
+   without a fraction or an exponent, an `Integer`, from any other, a `Number`, as `JsonValue` does today.
+
+   **A number written as a whole number is a `long`, or an error.** Before this part a whole number past a `long`
+   became the nearest `double` without a word: `18446744073709551615` was read as `18446744073709552000.0`, so a
+   `ulong` that SG wrote as a number ([choice 3210](../../decisions/2026-12-09.md#the-first-slice-of-the-fields))
+   came back from a `JsonValue` as another number. It is `NumberOutOfRange`, as `1e400` already is, and as a number
+   that does not fit its field is in a type (proposal 3). A number with a fraction or an exponent stays the nearest
+   `double`, the range and the precision RFC 8259 tells a writer to expect of a reader. A program that needs the
+   digits reads into a type (a `ulong`, a [`decimal`](decimal.md#read-from-outside)) or reads tokens (proposal 10),
+   which keep them. Go's first version read every number of a value of any shape as a `float64` and added
+   `UseNumber`; serde_json keeps the digits behind a feature of Cargo, which changes the numbers of every package of
+   a program at once; Zig keeps a whole number past 64 bits as its text, in a variant of its value; .NET keeps the
+   bytes of every number. `JsonValue` is not `open`, since JSON has no kind of value to come, so a variant for such
+   a number could not be added once programs match on it; an error can be loosened, by an option that asks for the
+   nearest `double` ([what grows](#what-grows-without-breaking)).
 
 ## Reading into a type
 
-3. **The rules of reading of [`fields.md`](fields.md#reading) (proposal 6), in JSON:** a member left out takes
+3. **The rules of reading of [`fields.md`](fields.md#reading) (proposal 6), in JSON.** *Decided when the part
+   started ([choice 3234](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)).* A member left out takes
    its field's default or is an error; `null` is a value of a `T?` alone; a name twice is an error; a member the
-   type does not have, and one named as a field with `skip`, is passed over, its value still read and checked
-   to the same depth; a name is matched byte for byte once its escapes are read, so `"id"` is `id`, and is a
-   name twice beside it. A field of a whole number takes only a number written without a fraction or an exponent,
-   `3` and not `3.0` or `3e0`, the rule by which `JsonValue` tells an `Integer` from a `Number` (serde, .NET and
-   Go refuse them too; Zig takes them); a field of a fraction takes a whole number as well, and a field of a
+   type does not have, and one named as a field with `skip`, is passed over, its value still read and checked to the
+   same depth; a name is matched byte for byte once its escapes are read, so `"id"` is `id`, and is a name twice
+   beside it. A field of a whole number takes only a number written without a fraction or an exponent, `3` and not
+   `3.0` or `3e0`, the rule by which `JsonValue` tells an `Integer` from a `Number` (serde, .NET and Go refuse them
+   too; Zig takes them); a field of a fraction takes a whole number as well, and a field of a
    [`decimal`](decimal.md#read-from-outside) any number it holds exactly.
 
-4. **What each type is in JSON:**
+4. **What each type is in JSON.** *Decided when the part started ([choice
+   3235](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)), with the rows of [the model as
+   built](fields.md#the-model).*
 
    | Type in SG | In JSON |
    |---|---|
@@ -144,9 +168,10 @@ are for, the memory, as one budget.
    | `float`, `double` | a number, with the fewest digits that read back as the same number |
    | `decimal` | a number, with its digits as it holds them (`12.50`), read exactly and never through a `double` ([`decimal.md`](decimal.md#read-from-outside)) |
    | `char`, `string` | a string; a `char` is one character |
-   | `List<byte>`, `byte[]` | a string in Base64 with its padding (RFC 4648), as .NET and Go write bytes; serde writes a list of numbers |
+   | `List<byte>`, `byte[]`, `byte[N]` | a string in Base64 with its padding (RFC 4648), as .NET and Go write bytes; serde writes a list of numbers. A `byte[N]` is read back only from exactly N bytes |
    | `T?` | `null`, or what `T` is |
-   | `List<T>`, `T[]`, `HashSet<T>`, a tuple | an array; a tuple's is as long as its type |
+   | `T*`, `shared T` | what it owns |
+   | `List<T>`, `T[]`, `T[N]`, `HashSet<T>`, a tuple of 2 to 8 | an array; a tuple's and a `T[N]`'s are as long as their types |
    | `HashMap<K, V>` | an object; a key that is a whole number, an enum or a distinct type is written as a string (`"12"`, `"Open"`) and read back from one, as serde, .NET and Go do |
    | A struct | an object, its members written in the order of its fields and read in any order |
    | An enum | the name of its variant, as a string; a flags enum, an array of the names it holds |
@@ -155,11 +180,14 @@ are for, the memory, as one budget.
    | `Uuid` | a string, its text of RFC 9562 ([`uuid.md`](uuid.md#its-text-and-its-bytes)) |
    | `Duration`, `SocketAddress` | a string, the text each prints (`"1.5s"`, `"127.0.0.1:8080"`), read back by its `parse` ([`fields.md`](fields.md#the-model), proposal 4, as built on 9 December 2026); an `Instant` is in no format, a moment of this machine's clock alone (choice [3216](../../decisions/2026-12-09.md#the-second-slice-of-the-fields)) |
 
-   A distinct type is what its type is. The names written are those of [the table of names](fields.md#reading)
+   A distinct type is what its type is. The rows of `decimal` and `Uuid` come with their types, each a variant of
+   [the kinds of their own](fields.md#kinds-of-their-own) then, in the same version as the type. The names written
+   are those of [the table of names](fields.md#reading)
    (proposal 7), in the case the options ask for (proposal 9), and `as "name"` wins over every case.
 
-5. **A union carries its tag inside:** `{"type":"Circle","radius":3}`, and `{"type":"Empty"}` for a variant
-   that carries nothing.
+5. **A union carries its tag inside:** `{"type":"Circle","radius":3}`, and `{"type":"Empty"}` for a variant that
+   carries nothing. *Decided when the part started ([choice
+   3236](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)).*
 
    ```sg
    union Shape : IEncodable, IDecodable {
@@ -184,32 +212,40 @@ are for, the memory, as one budget.
    field ([what is deferred](../../deferred.md)), since an option of the format would name the tag of every union
    in a value at once and could not be checked when the program is compiled.
 
-6. **An error of reading is a `JsonError`:** for an error of the text (its syntax, a limit), its kind, its line
-   and its column, as today; for the errors of a value ([`fields.md`](fields.md#reading): a member missing, a
-   `null` in a field that is not a `T?`, a value of another kind or out of range, a name twice, a name not known
-   when that is refused), each with its code, its path (`$.lines[2].price`), and its line and column, gathered
-   as `fields.md` proposes. No value from the input is put into an error; a name from it is written with what
-   cannot be seen escaped, as the errors of `std.json` are today.
+6. **An error of reading is a `JsonError`.** *Decided when the part started ([choice
+   3237](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)).* It holds, for an error of the text (its
+   syntax, a limit), its kind, its line and its column, as today; for the errors of a value
+   ([`fields.md`](fields.md#reading): a member missing, a `null` in a field that is not a `T?`, a value of another
+   kind or out of range, a name twice, a name not known when that is refused), each with its code, its path
+   (`$.lines[2].price`), and its line and column, gathered as `fields.md` proposes. No value from the input is put
+   into an error; a name from it is written with what cannot be seen escaped, as the errors of `std.json` are today.
+   *As [the fields built it](fields.md#reading) (choice 3213),* the `decode` of a type gives one code, a
+   `DecodeError`, and the decoder of JSON keeps every error of the value with its path and its place, up to
+   `maxErrors` (proposal 9), and puts them into the `JsonError` the call gives; how a `JsonError` holds them is set
+   by the slice that reads a type.
 
 ## Writing from a type
 
-7. **A value is written as it goes, into a buffer that is used again.** `encode` writes into the writer's buffer
-   and makes the text from it; `encodeTo` passes the buffer to the `IWriter` each time it holds a block, so a
-   value of any size is written with a buffer of one size, and the 95 MB that `copy` holds today go. A name is
-   copied from the type's table with its quotes and its colon, no character of it looked at: no name, written
-   or given by `as`, holds one that needs an escape ([`fields.md`](fields.md#words-on-a-field), proposal 9).
+7. **A value is written as it goes, into a buffer that is used again.** *Decided when the part started ([choice
+   3238](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)).* `encode` writes into the writer's buffer
+   and makes the text from it; `encodeTo` passes the buffer to the `IWriter` each time it holds a block, so a value
+   of any size is written with a buffer of one size, and the 95 MB that `copy` holds today go. A name is copied from
+   the type's table with its quotes and its colon, no character of it looked at: no name, written or given by `as`,
+   holds one that needs an escape ([`fields.md`](fields.md#words-on-a-field), proposal 9).
 
 8. **An error of writing is a value, not a panic:** a `NaN` or an infinity, which JSON cannot write (serde writes
    `null` in its place, which changes the value without a word; .NET and Go refuse it); a value nested deeper than
-   `maxDepth`, which is how a circle through `shared` values ends; and an error of the stream. The encoder keeps
-   the first, writes nothing after it, and the call gives it back ([`fields.md`](fields.md#the-two-interfaces),
-   proposal 2). They are panics today, and a panic stops a server with every connection on it, while a `NaN` can
-   be made from what a client sent.
+   `maxDepth`, which is how a circle through `shared` values ends; and an error of the stream. *Decided when the
+   part started ([choice 3238](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)).* The encoder keeps the
+   first, writes nothing after it, and the call gives it back ([`fields.md`](fields.md#the-two-interfaces), proposal
+   2). They are panics today, and a panic stops a server with every connection on it, while a `NaN` can be made from
+   what a client sent.
 
 ## The options
 
-9. **`JsonOptions` holds the options of both ways,** one struct as today, each default the strict and safe
-   way:
+9. **`JsonOptions` holds the options of both ways,** one struct as today, each default the strict and safe way.
+   *Decided when the part started ([choice 3239](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)), with
+   `maxErrors` added then.*
 
    | Option | Default | What it does |
    |---|---|---|
@@ -220,63 +256,78 @@ are for, the memory, as one budget.
    | `writeNulls` | `true` | When `false`, a member whose value is `null` is left out. A type read back from it gives its `T?` fields a default, `= null` ([`fields.md`](fields.md#reading)) |
    | `sortKeys` | `false` | The keys of a `HashMap` written in the order of their bytes, so that a value gives the same text on every run, for a test, a hash or a cache; Go's first version always sorted, its second sorts when asked. It costs a sort for each map |
    | `escapeHtml` | `true` | `<`, `>`, `&`, U+2028 and U+2029 written as `\u` escapes in every text of JSON, `$"{doc}"` included, so JSON put into a page of HTML never closes a `<script>`; a reader of JSON reads the same value. Go's first version and .NET escape by default; Go's second and serde do not, and leave it to templates of HTML, which SG does not have ([choice 3086](../../decisions/2026-12-07.md#four-choices-of-json-before-its-part)) |
+   | `maxErrors` | 100 | How many errors of one value are kept before the reading stops with `TooManyErrors` ([`fields.md`](fields.md#reading), choice 3194). It is the number a request is given ([choice 3093](../../decisions/2026-12-08.md#checks-of-what-a-request-sent)), so a text and a body are read alike; each error holds its path, so the limit bounds what a wrong input makes a program keep. With `1` the reading stops at the first. At least 1 |
    | `maxMemory` | a multiple of the input | What one reading may allocate (proposal 16) |
    | `maxBytes` | 1 MiB | The most bytes one value read from a stream may take (proposal 12, [choice 3087](../../decisions/2026-12-07.md#four-choices-of-json-before-its-part)) |
 
    The names of the options are a proposal; each is a field of the struct, as today, and a call that leaves the
-   options out reads and writes the strict and safe way: `Json.encode(read page, JsonOptions { indent = 2 })`.
+   options out reads and writes the strict and safe way: `Json.encode(read page, JsonOptions { indent = 2 })`. A
+   default does not change once it is published ([what does not grow](#what-grows-without-breaking)), which is why
+   each is the strict way from the start.
 
 ## A reader and a writer of tokens
 
-10. **`JsonReader` reads bytes and lends its tokens.** It is the reader beneath everything else, given
-    `read byte[]` (a text by `text.asBytes()`), with UTF-8 checked inside strings as it goes. A name, a string
-    and a number are lent as the bytes they are written with, with whether an escape is among them; their text
-    is read only when it is asked for, into a new `string` or the program's own buffer. A program that compares a
-    name with its own looks at the bytes and allocates nothing, as with `Utf8JsonReader`'s `ValueSpan`,
-    `ValueIsEscaped` and `CopyString`. A number is read when asked, as a `long`, a `double` or a `decimal`, from its
-    bytes, with no copy, or kept as it is written, as jq keeps it. A token lends from the text it was given, so the
-    reader still keeps no text, and `more` and `rebase` stay: the text grows between two calls, and a token is used
-    before the next.
+10. **`JsonReader` reads bytes and lends its tokens.** *Decided when the part started ([choice
+    3240](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)).* It is the reader beneath everything else,
+    given `read byte[]` (a text by `text.asBytes()`), with UTF-8 checked inside strings as it goes. A name, a string
+    and a number are lent as the bytes they are written with, with whether an escape is among them; their text is
+    read only when it is asked for, into a new `string` or the program's own buffer. A program that compares a name
+    with its own looks at the bytes and allocates nothing, as with `Utf8JsonReader`'s `ValueSpan`, `ValueIsEscaped`
+    and `CopyString`. A number is read when asked, as a `long`, a `double` or a `decimal`, from its bytes, with no
+    copy, or kept as it is written, as jq keeps it. A token lends from the text it was given, so the reader still
+    keeps no text, and `more` and `rebase` stay: the text grows between two calls, and a token is used before the
+    next.
 
 11. **`JsonWriter` writes tokens:** the beginning and the end of an object and of an array, a name, a string, a
     whole number, a fraction, a decimal, a truth value and `null`, into its buffer, passed on to an `IWriter` when
-    asked (`flushTo`), or to an `IAsyncWriter` with `await` (`flushToAsync`). It checks the structure (a name before
-    each value of an object, a value after each name, nothing after the end), so that what it gives is JSON: a
-    mistake is the program's, and a panic, as adding a member twice is today. It is the `IEncoder` of JSON
+    asked (`flushTo`), or to an `IAsyncWriter` with `await` (`flushToAsync`). *Decided when the part started
+    ([choice 3240](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)).* It checks the structure (a name
+    before each value of an object, a value after each name, nothing after the end), so that what it gives is JSON:
+    a mistake is the program's, and a panic, as adding a member twice is today. It is the `IEncoder` of JSON
     ([`fields.md`](fields.md#formats), proposal 13), so an `encode` written by hand writes through it, and a program
     that writes JSON without a type uses it directly. The check costs a bit for each level open; if it costs more
     than 1% on the records, the `encode` the compiler writes, right by how it is made, is spared it.
 
 ## Streams
 
-12. **A value from a stream is gathered whole, then read.** `Json.decodeFrom<T>(ref IReader reader)` and
-    `await Json.decodeFromAsync<T>(ref IAsyncReader reader, read token)` fill a buffer until the value ends, which
-    a scan finds that keeps its depth and whether it is inside a string from one read to the next, so each byte is
-    scanned once; then the value is read from the buffer, as from a text. Only spaces may follow it. Go's first
-    `Decoder` does the same. Reading from a buffer that holds the whole value is what lets a union look ahead
-    (proposal 5) and a value be read in place (proposal 15), and what lets `decode`, which does not wait, read
-    from a connection that does. The scan holds the limits as the bytes come: deeper than `maxDepth` or longer
-    than `maxBytes` is an error then, so a client that sends bytes for ever is stopped at the limit and not when
-    memory runs out. `maxBytes` is 1 MiB by default, the body of a request in `HttpOptions.maxBodyBytes`; a
-    program that reads a larger file says so, `JsonOptions { maxBytes = 200000000 }` ([choice 3087](../../decisions/2026-12-07.md#four-choices-of-json-before-its-part)). A
-    value read from a text or bytes in memory has no such limit; its size is the caller's.
+12. **A value from a stream is gathered whole, then read.** *Decided when the part started ([choice
+    3241](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)).* `Json.decodeFrom<T>(ref IReader reader)`
+    and `await Json.decodeFromAsync<T>(ref IAsyncReader reader, read token)` fill a buffer until the value ends,
+    which a scan finds that keeps its depth and whether it is inside a string from one read to the next, so each
+    byte is scanned once; then the value is read from the buffer, as from a text. Only spaces may follow it. Go's
+    first `Decoder` does the same. Reading from a buffer that holds the whole value is what lets a union look ahead
+    (proposal 5) and a value be read in place (proposal 15), and what lets `decode`, which does not wait, read from
+    a connection that does. The scan holds the limits as the bytes come: deeper than `maxDepth` or longer than
+    `maxBytes` is an error then, so a client that sends bytes for ever is stopped at the limit and not when memory
+    runs out. `maxBytes` is 1 MiB by default, the body of a request in `HttpOptions.maxBodyBytes`; a program that
+    reads a larger file says so, `JsonOptions { maxBytes = 200000000 }` ([choice
+    3087](../../decisions/2026-12-07.md#four-choices-of-json-before-its-part)). A value read from a text or bytes in
+    memory has no such limit; its size is the caller's. The calls that wait, `decodeFromAsync` here and `nextAsync`
+    in proposal 13, ask `ISendable` of the type beside `IDecodable`, as every async function that gives a `T` back
+    does: what comes back from a task owns all it holds ([what an async call is
+    given](../../rules/concurrency.md#what-an-async-call-is-given)).
 
 13. **Values one after another,** a type at a time: JSON Lines, values parted by spaces as jq reads them, and the
     items of one array at the top, read one at a time as .NET's `DeserializeAsyncEnumerable` reads them, so a file
-    of a million records is read with the memory of one. `JsonValues<T>` keeps the buffer and lets go of what it
-    has read; `next(ref reader)` gives the next value, or `null` at the end, and `nextAsync(ref reader, read
-    token)` awaits it. The stream is given at each call, as the text is to `JsonReader`.
+    of a million records is read with the memory of one. *Decided when the part started ([choice
+    3241](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)).* `JsonValues<T>` keeps the buffer and lets
+    go of what it has read; `next(ref reader)` gives the next value, or `null` at the end, and
+    `nextAsync(ref reader, read token)` awaits it. The stream is given at each call, as the text is to `JsonReader`.
 
-14. **A value to a stream:** `encodeTo` writes as it goes (proposal 7). `await Json.encodeToAsync(ref
-    IAsyncWriter writer, read value, read token)` writes the value into the buffer whole, then awaits its writing:
-    an `encode` does not wait, so it cannot hand its buffer on half way, and an answer of HTTP is written so. A
-    value too large to hold is written in parts, with a `JsonWriter` and `flushToAsync` between the items of an
-    array.
+14. **A value to a stream:** `encodeTo` writes as it goes (proposal 7). *Decided when the part started ([choice
+    3241](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)).*
+    `await Json.encodeToAsync(ref IAsyncWriter writer, read value, read token)` writes the value into the buffer
+    whole, then awaits its writing: an `encode` does not wait, so it cannot hand its buffer on half way, and an
+    answer of HTTP is written so. A value too large to hold is written in parts, with a `JsonWriter` and
+    `flushToAsync` between the items of an array.
 
 ## Reading in place
 
-15. **A type that carries a borrow is read in place** (the JSON side of [`fields.md`](fields.md#reading-without-a-copy),
-    proposal 12). `Json.decodeInPlace<T>(ref byte[] bytes)` reads bytes the program owns and may write over:
+15. **A type that carries a borrow is read in place, from a reader that lends** (the JSON side of
+    [`fields.md`](fields.md#reading-without-a-copy), proposal 12). *Decided when the part started ([choice
+    3242](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)), in the form a type parameter allows today.*
+    `Json.inPlace(ref bytes)` gives a reader over bytes the program owns and may write over, which names
+    [`ILendingDecoder`](fields.md#reading-without-a-copy), and the type reads itself from it:
 
     ```sg
     struct Login<from input> : IDecodable {
@@ -284,47 +335,58 @@ are for, the memory, as one budget.
         read string password
     }
 
-    match Json.decodeInPlace<Login>(ref body) {
+    var reader = Json.inPlace(ref body)
+    match Login.decode(ref reader) {
         Ok(login) => check(read login.user, read login.password)
-        Error(e) => ...
+        Error(_) => return Error(reader.error())
     }
     ```
 
     A string with no escape is lent where it lies; one with escapes is written without them over its own bytes,
     which it never makes longer, and lent from there, as RapidJSON, yyjson and Rust's simd-json read in place.
     A field that owns its text (`string`) is copied, as anywhere. The bytes are not JSON after it, and stay
-    borrowed while the value lives, which ownership checks. A request's body lies in the buffer of its
-    connection, which lends it to this reading: set out in [`http-framework.md`](http-framework.md#the-context-of-a-request).
-    *As [the slice that reads a value that borrows](../../decisions/2026-12-09.md#reading-a-value-that-borrows-from-its-input)
-    built it on 9 December 2026,* a type parameter that the result of a function names is not a type that carries a
-    borrow, so `decodeInPlace<Login>` cannot be written as it stands here: the type reads itself from a decoder that
-    lends, `Login.decode(ref reader)` with a reader of JSON over the bytes that names `ILendingDecoder`, or the rule
-    is widened for a result that borrows from a parameter. Which of the two is decided with this part.
+    borrowed while the value lives, which ownership checks. The reader reads one value: when the value ends it looks
+    at what follows, and anything but spaces is an error of that `decode`, so `Ok` says the bytes held one value and
+    nothing more, with no second call to forget. `decode` gives a code, as every `decode` does, and `reader.error()`
+    the `JsonError`, with every path and place. The names `inPlace` and `error` are a proposal, set by the slice.
+
+    The page first wrote one call, `Json.decodeInPlace<Login>(ref body)`, which cannot be written: a type parameter
+    that the result of a function names is not a type that carries a borrow ([the slice that reads a value that
+    borrows](../../decisions/2026-12-09.md#reading-a-value-that-borrows-from-its-input), choice 3214). The rule
+    could be widened for a result that borrows from a parameter, a change to what ownership checks, for one line of
+    a program. It is not widened now; the call can come later beside the reader and break nothing ([what is
+    deferred](../../deferred.md)). An async function gives no borrow back either ([what an async call is
+    given](../../rules/concurrency.md#what-an-async-call-is-given)), so the body of a request is read in place in
+    two steps whichever way JSON reads it: the body is awaited, then read where it lies, which
+    [`http-framework.md`](http-framework.md#the-context-of-a-request) sets out when its part starts.
 
 ## Limits
 
-16. **The memory one reading takes is bounded.** The size of the input does not bound it: `[{},{},...]` read
-    into a `List<Big>` whose `Big` has fifty fields with defaults makes some 400 bytes from every 3, and a body of
-    30 MB would take 4 GB; into a `JsonValue`, `0,` makes 32 bytes from 2. Every list, map and string the decoder
-    fills draws from a budget, and past it the reading stops with `TooLarge`. By default the budget is a multiple
-    of the input, which the slice sets from what real documents need (canada, citm_catalog, twitter, the records
-    of the trials) with room over; `maxMemory` sets another. It costs a subtraction and a comparison for each
-    allocation, not for each value. Jackson limits the tokens since 2.15 (a number of 1,000 characters, a string
-    of 20 million, 1,000 levels); SG limits what they are for, with one number.
+16. **The memory one reading takes is bounded.** *Decided when the part started ([choice
+    3243](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)).* The size of the input does not bound it:
+    `[{},{},...]` read into a `List<Big>` whose `Big` has fifty fields with defaults makes some 400 bytes from every
+    3, and a body of 30 MB would take 4 GB; into a `JsonValue`, `0,` makes 32 bytes from 2. Every list, map and
+    string the decoder fills draws from a budget, and past it the reading stops with `TooLarge`. By default the
+    budget is a multiple of the input, which the slice sets from what real documents need (canada, citm_catalog,
+    twitter, the records of the trials) with room over; `maxMemory` sets another. It costs a subtraction and a
+    comparison for each allocation, not for each value. Jackson limits the tokens since 2.15 (a number of 1,000
+    characters, a string of 20 million, 1,000 levels); SG limits what they are for, with one number.
 
-17. **The time of a reading follows the length of its input, whatever the input holds,** each a test that CI
-    runs: a number of a million digits, a string of a million escapes, a name of a megabyte, a hundred thousand
-    members not known, a union whose tag comes last in a large object (a union inside unions looks ahead at most
-    once for each level, so never more than `maxDepth` times the input). The names of a type are found by the
-    table made when it is compiled, with no hash; the keys of a `HashMap` by its SipHash with a secret key
+17. **The time of a reading follows the length of its input, whatever the input holds,** each a test that CI runs: a
+    number of a million digits, a string of a million escapes, a name of a megabyte, a hundred thousand members not
+    known, a union whose tag comes last in a large object (a union inside unions looks ahead at most once for each
+    level, so never more than `maxDepth` times the input). *Decided when the part started ([choice
+    3243](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)).* The names of a type are found by the table
+    made when it is compiled, with no hash; the keys of a `HashMap` by its SipHash with a secret key
     ([`HashMap`](../../rules/collections.md#hashmap-and-hashset-in-compiled-code)), so keys chosen by a client
-    cannot all collide. Depth stays as it is (128, the stack looked at so a value however deep is an error and
-    never a crash).
+    cannot all collide. Depth stays as it is (128, the stack looked at so a value however deep is an error and never
+    a crash).
 
-18. **Every way in is fuzzed.** The `json` target of `fuzz/` reads into a type that holds every kind of field,
-    a union and a map, reads in place, gathers values from a stream given a byte at a time, and writes back what
-    it read; what `Json.decode<JsonValue>` reads is held to what `Json.parse` reads today, and the cases of
-    JSONTestSuite stay.
+18. **Every way in is fuzzed.** *Decided when the part started ([choice
+    3243](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)).* The `json` target of `fuzz/` reads into a
+    type that holds every kind of field, a union and a map, reads in place, gathers values from a stream given a
+    byte at a time, and writes back what it read; what `Json.decode<JsonValue>` reads is held to what `Json.parse`
+    read before this part, but for a whole number past a `long` (proposal 2), and the cases of JSONTestSuite stay.
 
 ## Speed
 
@@ -334,34 +396,44 @@ today; simdjson and yyjson are the ceiling, as C is. What decides the speed is n
 the type, one pass, no text copied that need not be, and names found by the table
 ([`fields.md`](fields.md#reading), proposal 7). Beyond that:
 
-19. **Numbers.** A whole number is read eight digits at a time, the eight bytes taken as one word, checked to be
-    digits and made a number with three multiplications (simdjson's way). A fraction is read by Clinger's fast
-    path, then by Eisel and Lemire's (one multiplication by a power of five held in 128 bits, which Go's
-    `strconv` and Rust's standard library use), and only what neither settles goes to `strtod`, rarely. A whole
-    number is written two digits at a time; a fraction by Dragonbox, as now.
+19. **Numbers.** *Decided when the part started ([choice
+    3244](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)).* A whole number is read eight digits at a
+    time, the eight bytes taken as one word, checked to be digits and made a number with three multiplications
+    (simdjson's way). A fraction is read by Clinger's fast path, then by Eisel and Lemire's (one multiplication by a
+    power of five held in 128 bits, which Go's `strconv` and Rust's standard library use), and only what neither
+    settles goes to `strtod`, rarely. A whole number is written two digits at a time; a fraction by Dragonbox, as
+    now.
 
-20. **Strings eight bytes at a time.** The quote, the backslash and a control character are found in a word of
-    64 bits (and a byte past ASCII, where UTF-8 is checked), and the runs between them copied whole, in reading
-    and in writing. Vectors of 16 bytes, through [the door of `vector`](../../rules/c-and-the-machine.md#vectors-of-c-as-built)
-    as the check of UTF-8 does ([choices 2421 to 2426](../../rules/input-output.md#files-and-input-in-compiled-code)),
-    only if measurement shows eight are not enough.
+20. **Strings eight bytes at a time.** *Decided when the part started ([choice
+    3244](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)).* The quote, the backslash and a control
+    character are found in a word of 64 bits (and a byte past ASCII, where UTF-8 is checked), and the runs between
+    them copied whole, in reading and in writing. Vectors of 16 bytes, through [the door of
+    `vector`](../../rules/c-and-the-machine.md#vectors-of-c-as-built) as the check of UTF-8 does ([choices 2421 to
+    2426](../../rules/input-output.md#files-and-input-in-compiled-code)), only if measurement shows eight are not
+    enough.
 
-21. **The error is small on its way up.** `decode` gives a `Result<T, DecodeError>` whose error is a code, one
-    word; the path and the place are kept in the decoder and put into the `JsonError` once, at the end. A
-    `Result` of a `long` and a code comes back in registers; today each value comes up in a `Result` whose error
-    holds a `JsonError`, one of the costs that put `Json.parse` at 1.15 times cJSON.
+21. **The error is small on its way up.** *Decided when the part started ([choice
+    3244](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)), and built so by the fields (choice 3213).*
+    `decode` gives a `Result<T, DecodeError>` whose error is a code, one word; the path and the place are kept in
+    the decoder and put into the `JsonError` once, at the end. A `Result` of a `long` and a code comes back in
+    registers; today each value comes up in a `Result` whose error holds a `JsonError`, one of the costs that put
+    `Json.parse` at 1.15 times cJSON.
 
 ## What changes for a program today
 
 - `Json.parse(read text)` stays (choice 3085). `value.toJson()` goes: `print(value)` and `$"{value}"` write
   its text, as today, and `Json.encode(read value, options)` writes it indented or gives an error back
   (proposals 2 and 8). `<`, `>` and `&` are written escaped, unless `escapeHtml` is turned off (choice 3086).
+- A whole number past a `long` is an error of `Json.parse`, `NumberOutOfRange`, where it was the nearest `double`
+  (proposal 2).
 - A token of `JsonReader` lends its bytes, and its text and number are read when asked (proposal 10); the jq
   trial changes with it, and is measured before and after.
 - The page of JSON on the site loses the walk written by hand and gains the four calls, the table of types,
   unions, the options, the tokens and streams.
 
 ## Not taken
+
+*Decided when the part started ([choice 3245](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)).*
 
 - **Comments, a comma before a closing bracket, `NaN` written as a word, quotes of one mark** (JSON5): reading
   stays as RFC 8259 writes it, so that two readers never read one text two ways. A file of settings that wants
@@ -381,6 +453,44 @@ the type, one pass, no text copied that need not be, and names found by the tabl
   the ceiling.
 - **An encoding that waits half way** (.NET's converters, which stop and go on when the buffer of a stream is
   full): every `encode` would be async, or a machine of states. A large value is written in parts (proposal 14).
+
+## What grows without breaking
+
+*Written when the part started ([choice 3152](../../decisions/2026-12-08.md#growing-without-breaking)) and decided
+with the rest ([choice 3246](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)).*
+
+- **A call of `Json`,** a function beside the others: a value read in place by one call, should the rule of type
+  parameters be widened (proposal 15).
+- **An option,** a field of `JsonOptions`, with its default written where zero is not the right value ([choice
+  3147](../../decisions/2026-12-08.md#growing-without-breaking)): a whole number past a `long` read as the nearest
+  `double` (proposal 2), or the comments of a file of settings ([`http-framework.md`](http-framework.md#settings)).
+  A call that leaves it out reads and writes as before.
+- **A kind of error:** `JsonErrorKind` and `DecodeError` are `open`, so a kind a new version adds goes to the `_` of
+  a program's `match`.
+- **A kind of its own** ([`fields.md`](fields.md#kinds-of-their-own)): `decimal` and `Uuid` get their rows in the
+  table of proposal 4 with their types, in the same version, and so does a kind that comes later, a day without its
+  time.
+- **Another name for the tag of one union,** a word on the union ([what is deferred](../../deferred.md)).
+- **A case of names:** `NameCase` is `open`, and a case added is one more column in each table of names.
+- **A type the table of proposal 4 does not take,** a field or a key of which is an error at its type today
+  ([`fields.md`](fields.md#what-grows-without-breaking)).
+
+What does not grow:
+
+- **What each type is in JSON,** the table of proposal 4: a text one version wrote is read by every later one, so
+  the table is right when its slice is built or it is wrong for good. Go's first version wrote a `[N]byte` as a list
+  of numbers and a slice that is `nil` as `null`, and could change them only in its second, behind options that
+  keep the old way.
+- **The default of an option.** A default that changed would change what a program reads and writes without a word,
+  so each is the strict and safe way from its first version, and what is looser is asked for. Go's first version
+  matched a name in any case, kept the last of a name given twice and replaced bytes that are not UTF-8, and its
+  second could turn them off only as a new package; .NET 10 gave strictness a preset, since its defaults could not
+  move.
+- **The kinds of a `JsonValue` and of a `JsonToken`,** which are the kinds of value and of token JSON has: neither
+  is `open`, and a program's `match` names them all.
+- **A switch for the whole program.** An option is a value given to a call. serde_json's `arbitrary_precision` and
+  `preserve_order` are features of Cargo: one package that turns one on changes the numbers, or the order of
+  members, of every other package in the program.
 
 ## What the language gains
 
@@ -404,8 +514,13 @@ the language has (methods with type parameters, `ref IReader`, async).
 
 ## The slices
 
+*Decided when the part started ([choice 3247](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)).* The
+part started before [part 3](async-function-values.md), which nothing needs before [routing](http-routing.md): JSON
+is what the first three slices of the fields were built for.
+
 1. **The reader of bytes,** tokens lent, UTF-8 checked inside strings, numbers eight digits at a time and by
-   Eisel and Lemire; `Json.parse` read through it, its result unchanged. Measured on the cases of today.
+   Eisel and Lemire; `Json.parse` read through it, its result unchanged but for a whole number past a `long`, an
+   error from this slice on (proposal 2). Measured on the cases of today.
 2. **The writer,** as it goes, its structure checked; a `JsonValue` written through it, and an error of writing a
    value.
 3. **A type read and written,** once [`fields.md`](fields.md#the-slices) has its first two slices: the encoder
@@ -413,7 +528,8 @@ the language has (methods with type parameters, `ref IReader`, async).
    `JsonValue` through the interfaces, `Json.parse` read through `decode`, and `toJson` gone.
 4. **Streams:** a value gathered from a stream, in both ways of waiting; values one after another; a value
    written to a stream.
-5. **Reading in place,** with the fourth slice of `fields.md`.
+5. **Reading in place,** with the fourth slice of `fields.md`: the reader that lends, which writes a text without
+   its escapes over the bytes it reads (proposal 15).
 
 Each slice is tested interpreted and compiled, under the sanitizers, with the inputs of proposals 16 and 17,
 and fuzzed; then the HTTP server and its framework, the fifth and sixth parts, read their bodies through it.
