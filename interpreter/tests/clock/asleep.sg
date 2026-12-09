@@ -1,0 +1,36 @@
+// The machine sleeps while tasks wait (`compiled_delays_stop_while_the_machine_sleeps` in
+// tests/golden.rs). Built with `-DSG_TEST_SLEEPS=500`, the monotonic clock stands still for 500 ms
+// from 100 ms after it is first read, as it does on Linux and macOS while the machine sleeps. A
+// delay, a source made with `after` and one given `cancelAfter` count on that clock, as `Instant`
+// does: each ends no sooner than its time on the clock, and they end in the order of their times,
+// the last before a source set to cancel later still.
+//
+// Compiled only: the sleep is made up in the C of the runtime.
+
+async void delay(int ms, Instant start) {
+    await Task.delay(ms)
+    print($"a delay of {ms} ms: {start.elapsed().milliseconds() >= ms}")
+}
+
+async void cancelled(CancellationToken token, string what, int ms, Instant start) {
+    if await Task.delay(60000, read token) is Error(_) {
+        print($"{what} of {ms} ms: {start.elapsed().milliseconds() >= ms}")
+    }
+}
+
+async void main() {
+    var start = Instant.now()
+    var soon = CancellationSource.after(300)
+    var again = CancellationSource()
+    again.cancelAfter(900)
+    var limit = CancellationSource.after(1600)
+    var group = TaskGroup()
+    group.add(cancelled(soon.token(), "a source made with after", 300, start))
+    group.add(delay(600, start))
+    group.add(cancelled(again.token(), "a source given cancelAfter", 900, start))
+    group.add(delay(1200, start))
+    match await group.whenAll(read limit.token()) {
+        Ok => print("all ended before the source of 1600 ms cancelled")
+        Error(_) => print("the source of 1600 ms cut them")
+    }
+}

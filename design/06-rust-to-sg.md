@@ -462,7 +462,7 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 | `static mut`, `thread_local!` | none | not in SG | No global that is assigned freely and none for each thread: what tasks share is in the arguments of `Task.run` or in a `static` that is read only, atomic or locked |
 | `async fn`, `.await` | `async int f()`, `await t`, `await f(x)` | built | C#'s behaviour: a call starts the task at once; a call alone on a line is an error. Compiled as Rust compiles it ("Async, the direction") |
 | `tokio::spawn(f(x))` | `var t = f(x)` (no `await`) | built | What it is given follows the thread rule; `await f(read x)` can borrow, as an awaited future does |
-| `tokio::time::sleep(d).await` | `await Task.delay(ms)` | built | On Windows the clock sleeps on a timer of high resolution, so a delay of 1 ms waits about 1 ms, not a tick of 16 ms |
+| `tokio::time::sleep(d).await` | `await Task.delay(ms)` | built | On Windows the clock sleeps on a timer of high resolution, so a delay of 1 ms waits about 1 ms, not a tick of 16 ms; on Linux and macOS the time the machine sleeps is not counted, as tokio's |
 | `block_on(f())` | `f().wait()` in code that is not async | built | `wait` in an async function is an error |
 | `spawn_blocking(work)` | `await Task.run(work, x)` | built | A call that holds the thread in an async function is an error, followed through the calls |
 | `Box::pin(f(n - 1)).await` | `var t = f(n - 1)`, then `await t` | built | An async function that awaits itself is an error |

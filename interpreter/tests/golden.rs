@@ -1538,6 +1538,53 @@ fn compiled_source_let_go_as_it_fires() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// Delays and sources that cancel themselves across a sleep of the machine (`tests/clock/asleep.sg`),
+/// made up by `-DSG_TEST_SLEEPS=500`: the monotonic clock stands still for half a second, as it
+/// does on Linux and macOS while the machine sleeps. Each delay counts on the clock of `Instant`,
+/// so `Instant` sees its whole time go by, and the four end in the order of their times before a
+/// source set to cancel later. With macOS's `CLOCK_MONOTONIC` for delays, which goes on while the
+/// machine sleeps, every line said `false`, and on a Mac that slept every delay due meanwhile ended
+/// at once when it woke (choice 3211). Compiled only: the sleep is made up in the C of the runtime.
+#[test]
+fn compiled_delays_stop_while_the_machine_sleeps() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    if let Err(error) = sg::cc::compiler() {
+        panic!("{error}: the back end cannot be tested");
+    }
+    let work = root.join("target").join("compiled-asleep");
+    std::fs::create_dir_all(&work).unwrap();
+    let source = std::fs::read_to_string(root.join("tests/clock/asleep.sg")).unwrap();
+    let c_file = work.join("asleep.c");
+    std::fs::write(&c_file, sg::emit_c(&source, "asleep.sg", true).unwrap()).unwrap();
+    let expected = "a source made with after of 300 ms: true\na delay of 600 ms: true\na source given cancelAfter of 900 ms: true\na delay of 1200 ms: true\nall ended before the source of 1600 ms cancelled\n";
+    let sanitizers = std::env::var_os("SG_NO_SANITIZERS").is_none();
+    // (the label, the flags of the sanitizer)
+    let mut builds: Vec<(&str, Vec<String>)> = vec![("plain", Vec::new())];
+    if sanitizers {
+        builds.push(("address", sanitizer_flags(&work)));
+        if !cfg!(windows) {
+            builds.push(("thread", vec!["-fsanitize=thread".to_string()]));
+        }
+    }
+    let failures: Vec<String> = in_parallel(&builds, |(label, flags)| {
+        let binary = program_at(&work, &format!("asleep-{label}"));
+        let mut cc = c_command();
+        cc.args(["-std=c11", "-O1", "-g", "-DSG_TEST_SLEEPS=500"]);
+        let built = cc.args(flags).arg("-o").arg(&binary).args(c_input(&c_file)).args(system_libs(&work)).output().unwrap();
+        assert!(built.status.success(), "the C compiler rejected asleep.sg ({label}):\n{}", String::from_utf8_lossy(&built.stderr));
+        let run = output_within(&mut std::process::Command::new(&binary), &format!("asleep-{label}"));
+        let actual = format!("{}{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr), exit_line(run.status.code()));
+        (actual != expected).then(|| format!("--- asleep ({label})\n{actual}"))
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    if sanitizers && cfg!(windows) {
+        eprintln!("thread sanitizer: not on Windows; the delays across a sleep ran under the others");
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// `makeUnique` beside tasks that look at the value and own it (`ok_shared_make_unique_tasks`),
 /// with the moment in which it counts the owners held open (`SG_ALONE_WAIT` turns of the other
 /// threads): one that looked could become an owner in it and let its look go, and an owner make a
