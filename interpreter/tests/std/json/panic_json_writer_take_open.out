@@ -1,0 +1,5 @@
+[{
+panic: JsonWriter.take: the value has not ended: 2 of its arrays and objects are open
+  --> json/panic_json_writer_take_open.sg:8:11
+ 8 |     print(w.take() ?? "-")
+   |           ^^^^^^^^

@@ -1,0 +1,5 @@
+{"items":[
+panic: JsonWriter.endObject: an array is open, which `endArray` ends
+  --> json/panic_json_writer_end_other.sg:9:5
+ 9 |     w.endObject()
+   |     ^^^^^^^^^^^^^

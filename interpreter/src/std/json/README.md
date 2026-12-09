@@ -1,8 +1,8 @@
 # json
 
-The module `std.json`, inside the language's own module (see [`std`](../README.md)). JSON (RFC 8259) read strictly into a `JsonValue`, looked into without a panic, built and changed by hand, and written back on one line or indented; `JsonReader` gives the tokens of a text one after another, lent from the bytes it is given, for a text too large to hold as values; it is the reader beneath `Json.parse` too.
+The module `std.json`, inside the language's own module (see [`std`](../README.md)). JSON (RFC 8259) read strictly into a `JsonValue`, looked into without a panic, built and changed by hand, and written back on one line or indented, as a text (`Json.encode`) or into a stream in blocks (`Json.encodeTo`); `JsonReader` gives the tokens of a text one after another, lent from the bytes it is given, for a text too large to hold as values, and is the reader beneath `Json.parse` too; `JsonWriter` writes the tokens of a value one by one, held to the structure of JSON.
 
-Types: `Json`, `JsonValue`, `JsonObject`, `JsonOptions`, `JsonError`, `JsonErrorKind`, `JsonReader`, `JsonToken`, `JsonText`. Every method, with programs that run: [JSON](https://sg-lang.org/library/json) on the site.
+Types: `Json`, `JsonValue`, `JsonObject`, `JsonOptions`, `JsonError`, `JsonErrorKind`, `JsonReader`, `JsonToken`, `JsonText`, `JsonWriter`. Every method, with programs that run: [JSON](https://sg-lang.org/library/json) on the site.
 
 ## Naming its types
 
@@ -18,7 +18,7 @@ The types are seen from every file of a program, with no `require` line and no `
   `.out` files again.
 - `interpreter/tests/std/json/json-suite`: the 318 parsing cases of JSONTestSuite (`a_json_suite` in `interpreter/tests/cli.rs`).
 
-Beneath all reading is `JsonReader` (choices 3240, 3248 to 3251): it is given bytes and lends each token from them, and `Json.parse` steps it and puts what it finds into values, the arrays and objects open waiting on a list. Arrays and objects are written by a recursion that goes on with a list of its own where the stack runs low (`System.stackLow()`, looked at every 16 levels; choices 1820, 1832, 2970). So a text as deep as `maxDepth` allows needs no deep stack either way; `ok_json_small_stack` is run compiled on a stack of 1 MB on Linux by `cli.rs`.
+Beneath all reading is `JsonReader` (choices 3240, 3248 to 3251): it is given bytes and lends each token from them, and `Json.parse` steps it and puts what it finds into values, the arrays and objects open waiting on a list. All writing goes into the text of a `JsonWriter` (choices 3240, 3252 to 3256): the program's own tokens through its calls, which look at the structure, and a `JsonValue` by a walk that writes with the writer's escapes, lines, limit and error and without that look, which cost 4% on records. Arrays and objects are written by a recursion that goes on with a list of its own where the stack runs low (`System.stackLow()`, looked at every 16 levels; choices 1820, 1832, 2970); `Json.encodeTo` walks with the lists from the start and passes the text on each 64 KB. A name or a string is written three ways by its length (`jsonWriteText`: a byte at a time below eight bytes, two words up to sixteen, eight bytes at a time past them). So a text as deep as `maxDepth` allows needs no deep stack either way; `ok_json_small_stack` is run compiled on a stack of 1 MB on Linux by `cli.rs`.
 
 ## How it was decided and built
 

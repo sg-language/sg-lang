@@ -1,0 +1,9 @@
+// The text is taken once the value has ended (choice 3252).
+
+void main() {
+    var w = JsonWriter.create()
+    w.beginArray()
+    w.beginObject()
+    print(w.text())
+    print(w.take() ?? "-")
+}

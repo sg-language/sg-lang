@@ -1,0 +1,9 @@
+// An object does not end after a name that has no value (choice 3240).
+
+void main() {
+    var w = JsonWriter.create()
+    w.beginObject()
+    w.name("id")
+    print(w.text())
+    w.endObject()
+}

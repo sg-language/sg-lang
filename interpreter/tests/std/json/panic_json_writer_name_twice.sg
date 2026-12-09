@@ -1,0 +1,9 @@
+// A name is followed by its value, not by another name (choice 3240).
+
+void main() {
+    var w = JsonWriter.create()
+    w.beginObject()
+    w.name("id")
+    print(w.text())
+    w.name("the \"next\"")
+}

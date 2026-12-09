@@ -1,0 +1,9 @@
+// A writer writes one value: nothing comes after its end (choice 3240).
+
+void main() {
+    var w = JsonWriter.create()
+    w.beginArray()
+    w.endArray()
+    print(w.text())
+    w.writeNull()
+}

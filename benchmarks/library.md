@@ -50,16 +50,16 @@ since their work takes microseconds (1553, 1801).
 the numbers; `copy` reads it and writes it back on one line; `lines` reads a document on each line and walks
 each. 100 MB of each kind from `trials/inputs/json.sg`, seed 1: records (numbers whole and not, texts with
 escapes and letters past ASCII, nested objects and arrays), one record a line, and polygons of coordinates
-of seventeen digits, as `canada.json`. Apple M3 Max, 9 December 2026:
+of seventeen digits, as `canada.json`. Apple M3 Max, 10 December 2026:
 
 | Case | SG | SG, checked | Rust | Zig | Zig, safe |
 |---|---|---|---|---|---|
-| Records, read and summed | 0.486 s, 799 MB | 0.497 s, 799 MB | 0.682 s, 1286 MB | 0.545 s, 1074 MB | 0.691 s, 1191 MB |
-| Records, read and written back | 0.633 s, 894 MB | 0.640 s, 894 MB | 0.765 s, 1286 MB | 0.728 s, 1074 MB | 0.896 s, 1191 MB |
-| A document a line, each read and summed | 0.417 s, 2.5 MB | 0.423 s, 2.3 MB | 0.540 s, 2.9 MB | 0.470 s, 2.2 MB | 0.589 s, 2.3 MB |
-| Coordinates, read and summed | 0.283 s, 518 MB | 0.290 s, 518 MB | 0.396 s, 1117 MB | 0.451 s, 942 MB | 0.593 s, 1066 MB |
-| Size, stripped | 132 KB | 132 KB | 484 KB | 425 KB | 522 KB |
-| Lines | 130 | 130 | 111 | 110 | 110 |
+| Records, read and summed | 0.493 s, 799 MB | 0.511 s, 799 MB | 0.682 s, 1286 MB | 0.545 s, 1074 MB | 0.700 s, 1191 MB |
+| Records, read and written back | 0.623 s, 799 MB | 0.638 s, 799 MB | 0.759 s, 1286 MB | 0.717 s, 1074 MB | 0.877 s, 1191 MB |
+| A document a line, each read and summed | 0.397 s, 2.4 MB | 0.418 s, 2.4 MB | 0.540 s, 2.9 MB | 0.463 s, 2.2 MB | 0.589 s, 2.3 MB |
+| Coordinates, read and summed | 0.283 s, 518 MB | 0.288 s, 518 MB | 0.406 s, 1117 MB | 0.448 s, 942 MB | 0.580 s, 1066 MB |
+| Size, stripped | 132 KB | 132 KB | 485 KB | 426 KB | 522 KB |
+| Lines | 136 | 136 | 111 | 110 | 110 |
 
 <!-- site: leave out -->
 
@@ -81,6 +81,16 @@ does not reach. The times above are of that. Before and after in turns, ten runs
 0.480 s, written back 0.675 s and 0.673 s, a document a line 0.403 s and 0.406 s, coordinates 0.347 s and
 0.285 s. The program is 16 KB larger, a page, of which the table of powers of five is 10 KB.
 
+Since the second slice (10 December 2026, choices
+[3252 to 3256](../design/decisions/2026-12-10.md#the-second-slice-of-json)) `copy` writes with `Json.encodeTo`,
+which passes the text on to the standard output each 64 KB, where it made the text of the whole value with
+`toJson` and printed it; a name and a string are written eight bytes at a time past their first eight, and a whole
+number two digits at a time. The times above are of that. Before and after in turns, ten runs each, the value read
+once and written ten times, the reading taken away: records of 100 MB written in 0.165 s and 0.155 s, coordinates
+in 0.2330 s and 0.2333 s; records of 2 MB in 3.12 ms and 2.87 ms; a record of 61 bytes in 90.8 ns and 91.6 ns, an
+order of 408 bytes in 631 ns and 620 ns. Read and written back, records take 0.626 s and 0.613 s with `toJson`
+and 0.615 s with `Json.encodeTo`, which holds 799 MB where `toJson` holds 896.
+
 <!-- site: end -->
 
 Rust is `serde_json` 1.0.154 into a `Value`, with `preserve_order` and `float_roundtrip` (1638); without
@@ -89,8 +99,8 @@ them the coordinates take 0.386 s and come out other numbers. Zig is `std.json` 
 fraction in the inputs is written without an exponent and is not whole, since the three write `1e-7`,
 `1e+16` and `2.0` each its own way. A struct mapped by `#[derive(Deserialize)]` reads faster in Rust, but
 does other work: SG has no mapping (1411). <!-- site: leave out -->Before 1639 and 1640, SG took 0.590 s and 1,347 MB, 0.802 s and 1,443 MB, 0.438 s, and 0.467 s and 1,335 MB: the coordinates were the case it lost, at 1.13 times Rust.<!-- site: end -->
-`copy` holds 95 MB more than `sum`: `toJson` makes the whole text before it is written, where Rust and Zig
-write as they go.
+`copy` writes as it goes in the three, SG with `Json.encodeTo`, and holds what `sum` holds; with `toJson`, which
+makes the whole text before it is written, it held 95 MB more.
 
 ## compression
 

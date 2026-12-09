@@ -506,6 +506,41 @@ __attribute__((unused)) static int sg_main_on_stack(sg_main_fn f, int argc, char
 #endif
 #endif
 
+/* The digits of a whole number are written two at a time, one division by a hundred for each two
+   (choice 3244): the hundred pairs, `00` to `99`. They are here, before what is written to the
+   output, since a text is given its digits without an operating system too. */
+static const char sg_digit_pairs[] =
+    "0001020304050607080910111213141516171819"
+    "2021222324252627282930313233343536373839"
+    "4041424344454647484950515253545556575859"
+    "6061626364656667686970717273747576777879"
+    "8081828384858687888990919293949596979899";
+/* The digits of `left` written back from `end`; where the first of them is. */
+static inline uint8_t* sg_digits_back(uint8_t* end, unsigned long long left) {
+    while (left >= 100) {
+        unsigned long long rest = left / 100;
+        end -= 2;
+        memcpy(end, sg_digit_pairs + 2 * (left - rest * 100), 2);
+        left = rest;
+    }
+    if (left >= 10) { end -= 2; memcpy(end, sg_digit_pairs + 2 * left, 2); }
+    else *--end = (uint8_t)('0' + left);
+    return end;
+}
+/* How many digits a number has: four are settled by comparing, and one division takes four away,
+   so a number of up to four digits, as most are, asks for none. No instruction that counts bits is
+   asked of the machine, which a program with no library of the compiler beneath it may lack. */
+static inline int sg_digit_count(unsigned long long v) {
+    int count = 1;
+    for (;;) {
+        if (v < 10) return count;
+        if (v < 100) return count + 1;
+        if (v < 1000) return count + 2;
+        if (v < 10000) return count + 3;
+        v /= 10000u;
+        count += 4;
+    }
+}
 /* The output, as `print` and `Stdout` write it (choice 1545): a block of 64 KB of the program's
    own, given to C's `stdout` when it is full, when the program ends (`atexit`, set when the
    first bytes come), and before anything else writes where the output goes: `printError` and
@@ -697,14 +732,12 @@ static inline void sg_out_str(const char* text) { sg_out_put(text, (int64_t)strl
 /* A number in at least `least` digits (1 to 20), zeros before it, the sign before them: what
    `%.*lld` writes, `{n:D4}` (choice 1673). */
 static void sg_out_digits(unsigned long long left, bool negative, int least) {
-    int count = 1;
-    for (unsigned long long rest = left; rest >= 10; rest /= 10) count++;
-    if (count < least) count = least;
-    char digits[24];
-    char* at = digits + sizeof digits;
-    for (int i = 0; i < count; i++) { *--at = (char)('0' + left % 10); left /= 10; }
+    uint8_t digits[24];
+    uint8_t* end = digits + sizeof digits;
+    uint8_t* at = sg_digits_back(end, left);
+    while (end - at < least) *--at = '0';
     if (negative) *--at = '-';
-    sg_out_put(at, digits + sizeof digits - at);
+    sg_out_put((const char*)at, end - at);
 }
 static inline void sg_out_int(long long value, int least) {
     sg_out_digits(value < 0 ? 0ULL - (unsigned long long)value : (unsigned long long)value, value < 0, least);
@@ -3448,15 +3481,16 @@ static int sg_fixed(char* out, size_t room, double v, int digits, bool single) {
     return snprintf(out, room, "%.*f", digits, v);
 }
 /* As `sg_out_digits`, written in place at the end of the text: the digits counted first, then
-   each written once, the zeros before them by the same loop (no `memcpy` or `memset` of a few
-   bytes; choice 1673). */
+   written back from where they end, the zeros before them after (no `memset` of a few bytes;
+   choice 1673). */
 static void sg_put_digits(sg_string* out, unsigned long long left, bool negative, int least) {
-    int count = 1;
-    for (unsigned long long rest = left; rest >= 10; rest /= 10) count++;
+    int count = sg_digit_count(left);
     if (count < least) count = least;
     sg_room(out, count + negative);
-    uint8_t* at = out->ptr + out->len + negative + count;
-    for (int i = 0; i < count; i++) { *--at = (uint8_t)('0' + left % 10); left /= 10; }
+    uint8_t* end = out->ptr + out->len + negative + count;
+    uint8_t* first = end - count;
+    uint8_t* at = sg_digits_back(end, left);
+    while (at > first) *--at = '0';
     if (negative) *--at = '-';
     out->len += count + negative;
 }

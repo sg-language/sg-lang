@@ -1,0 +1,100 @@
+103
+true
+{"id":7,"customer":"Ada","lines":[{"price":12.5,"count":3},{},[]],"paid":true,"late":false,"note":null}
+{
+"id": 7,
+"customer": "Ada",
+"lines": [
+{
+"price": 12.5,
+"count": 3
+},
+{},
+[]
+],
+"paid": true,
+"late": false,
+"note": null
+}
+true
+true
+{
+  "id": 7,
+  "customer": "Ada",
+  "lines": [
+    {
+      "price": 12.5,
+      "count": 3
+    },
+    {},
+    []
+  ],
+  "paid": true,
+  "late": false,
+  "note": null
+}
+true
+true
+{
+   "id": 7,
+   "customer": "Ada",
+   "lines": [
+      {
+         "price": 12.5,
+         "count": 3
+      },
+      {},
+      []
+   ],
+   "paid": true,
+   "late": false,
+   "note": null
+}
+true
+true
+"alone"
+[]
+null
+"\u003c/script\u003e \u0026 more"
+in a text: "\u003c/script\u003e \u0026 more"
+"\u003c/script\u003e \u0026 more"
+"</script> & more"
+"</script> & more"
+[0,-1,9223372036854775807,-9223372036854775808,18446744073709551615,0.0,-0.0,2.0,0.1,1e+21,1e-7,5e-324,1.7976931348623157e+308,123456789012345680.0]
+wwwwwddddddddd
+{"a\"b\\c\n\u003cd\u003e\u0026\u2028":"quote \" slash \\ line \n return \r tab \t back \b feed \f nul \u0000 unit \u001f del ","html":"\u003cscript\u003ealert(1 \u0026\u0026 2)\u003c/script\u003e \u2028 \u2029 € “é” ‧ ‪"}
+["<script>alert(1 && 2)</script> (2028) (2029) € “é”"]
+5460
+1843
+true
+true
+nested deeper than 2
+nested deeper than 2, line 0, column 0
+true
+[1.5
+true
+a number that is NaN or an infinity, which JSON cannot write
+[1.5
+true
+a number that is NaN or an infinity, which JSON cannot write
+[1.5
+true
+a number that is NaN or an infinity, which JSON cannot write
+423923 bytes in 7 calls, the largest under 70000: true
+true
+true
+603932 bytes in 10 calls, the largest under 70000: true
+true
+true
+cannot write: no space left (true), after 1 call
+a number that is NaN or an infinity, which JSON cannot write, after 2 calls
+"alone"
+1001 calls, 10891 bytes, never more than 11 held
+true
+1000
+no space left
+[
+ 0,
+ 1,
+ 2
+]

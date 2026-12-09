@@ -1,0 +1,9 @@
+// A name is written only in an object (choice 3240).
+
+void main() {
+    var w = JsonWriter.create()
+    w.beginArray()
+    w.writeLong(1)
+    print(w.text())
+    w.name("id")
+}

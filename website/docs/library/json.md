@@ -1,12 +1,12 @@
 ---
 title: JSON
-description: Json, JsonValue and JsonObject, JSON read strictly into values, looked into, built, changed and written back.
+description: Json, JsonValue and JsonObject, JSON read strictly into values, looked into, built, changed and written back, whole, to a stream, or token by token.
 sidebar_position: 16
 ---
 
 # JSON
 
-`Json.parse` reads a JSON text (RFC 8259) into a `JsonValue`, and `toJson` writes one back. It is written in
+`Json.parse` reads a JSON text (RFC 8259) into a `JsonValue`, and `Json.encode` writes one back. It is written in
 SG in `std.json`, inside the module `std`: a program names its types with no `use` line. Reading is strict: what the RFC does not allow is an error with its line and column,
 and so is a name given twice in one object, which the RFC leaves to the reader. Two programs that read one
 text never get two different values.
@@ -33,8 +33,8 @@ no `long` holds reads the [tokens](#tokens-one-after-another), which keep them.
 | Signature | What it does |
 |---|---|
 | `Result<JsonValue, JsonError> Json.parse(read string text, JsonOptions options = JsonOptions {})` | The value the text holds, spaces allowed around it, nested to 128 levels unless `options` says more |
-| `string v.toJson(JsonOptions options = JsonOptions {})` | The value on one line, with no spaces, `$"{v}"` writes the same; on lines with `JsonOptions { indent = 2 }` |
-| `JsonOptions { maxDepth = 128, indent = null }` | How deep arrays and objects may be nested, in writing and in reading, and the spaces of each level (`null`: one line). A `maxDepth` below 1 or a negative `indent` is a panic |
+| `string v.toJson(JsonOptions options = JsonOptions {})` | The text of the value, as `Json.encode` gives it ([Writing](#writing)), and a panic where that gives an error; `print(v)` and `$"{v}"` write the same, with the default options |
+| `JsonOptions { maxDepth = 128, indent = null, escapeHtml = true }` | How deep arrays and objects may be nested, in writing and in reading; the spaces of each level (`null`: one line); and whether `<`, `>`, `&`, U+2028 and U+2029 are written as `\u` escapes. A `maxDepth` below 1 or a negative `indent` is a panic |
 | `read JsonValue? v.get(read string name)` | The member of an object, `null` when there is none or `v` is not an object |
 | `read JsonValue? v.at(nint index)` | The item of an array, `null` when there is none or `v` is not an array |
 | `read string? v.asString()` | The text of a string, `null` for anything else |
@@ -62,7 +62,7 @@ void main() {
             print(doc.get("score")?.asDouble() ?? 0.0)
             print(doc.get("user")?.get("email") is null)
             print(doc.get("score")?.asLong() is null)
-            print(doc.toJson(JsonOptions { indent = 2 }))
+            print(Json.encode(read doc, JsonOptions { indent = 2 }) ?? "not written")
         }
         Error(e) => print(e)
     }
@@ -290,13 +290,193 @@ True
 EndArray
 ```
 
+## Writing
+
+`Json.encode` gives the text of a value, and `Json.encodeTo` passes the same text on to an `IWriter`, a file,
+a connection or the standard output, in blocks of 64 KB: a value of any size is written with a buffer of one
+size. `print(doc)` and `$"{doc}"` write the text too.
+
+| Signature | What it does |
+|---|---|
+| `Result<string, JsonError> Json.encode(read JsonValue value, JsonOptions options = JsonOptions {})` | The text of the value: on one line with no spaces, or on lines with `JsonOptions { indent = 2 }`, each level that many spaces further in |
+| `Result<void, JsonError> Json.encodeTo(ref IWriter writer, read JsonValue value, JsonOptions options = JsonOptions {})` | The same text passed on to the stream each time 64 KB of it are written, so no text of the whole value is made |
+
+```sg
+void main() {
+    var doc = Json.parse("{\"name\": \"Ada\", \"page\": \"</script>\", \"tags\": [1, 2.0]}") ?? JsonValue.Null
+    print(doc)
+    match Json.encode(read doc, JsonOptions { indent = 2, escapeHtml = false }) {
+        Ok(text) => print(text)
+        Error(e) => print(e)
+    }
+    if Json.encodeTo(ref Stdout, read doc) is Error(e) {
+        print(e)
+    }
+    print("")
+    double zero = 0.0
+    var bad = JsonValue.Array(List<JsonValue> { JsonValue.Number(1.0 / zero) })
+    match Json.encode(read bad) {
+        Ok(text) => print(text)
+        Error(e) => print(e)
+    }
+}
+```
+
+It prints:
+
+```text
+{"name":"Ada","page":"\u003c/script\u003e","tags":[1,2.0]}
+{
+  "name": "Ada",
+  "page": "</script>",
+  "tags": [
+    1,
+    2.0
+  ]
+}
+{"name":"Ada","page":"\u003c/script\u003e","tags":[1,2.0]}
+a number that is NaN or an infinity, which JSON cannot write
+```
+
+What is escaped is what JSON needs: the quote, the backslash and the control characters (`\n`, `\t`, others
+as `\u001b`). `<`, `>`, `&`, U+2028 and U+2029 are written as `\u` escapes as well (`\u003c`), so JSON put
+into a page of HTML never closes a `<script>`; a reader of JSON reads the same text, and
+`JsonOptions { escapeHtml = false }` writes them as they are. Every other character stays as it is, in UTF-8.
+
+What JSON cannot write is an error of the call, not a panic, since it may come from what a program was sent:
+`NotFinite` for a `Number` that is NaN or an infinity, which no reader of JSON would take, `TooDeep(limit)`
+for arrays and objects nested deeper than `maxDepth`, and `Write(cause)` when the stream of `encodeTo` fails,
+with its `IoError`. After an error `encodeTo` has passed on the part of the text written before it. The
+stream is not flushed: that is its owner's to do.
+
+## Tokens written one by one
+
+`JsonWriter` writes the tokens of one value, for a program that has no `JsonValue` to write: rows as they
+come from a database, a value too large to hold. It writes into a text of its own, taken at the end with
+`take`, or passed on to a stream with `flushTo` as often as the program asks, at any place of the value.
+
+| Signature | What it does |
+|---|---|
+| `JsonWriter JsonWriter.create(JsonOptions options = JsonOptions {})` | A writer of one value, with the `maxDepth`, the `indent` and the `escapeHtml` of the options |
+| `void w.beginObject()` | `{`: the members follow, each a `name` and its value |
+| `void w.endObject()` | `}` |
+| `void w.beginArray()` | `[`: the values follow |
+| `void w.endArray()` | `]` |
+| `void w.name(read string name)` | The name of a member, before its value |
+| `void w.writeString(read string value)` | A text, in quotes and escaped |
+| `void w.writeLong(long value)` | A whole number |
+| `void w.writeUlong(ulong value)` | A whole number without a sign |
+| `void w.writeDouble(double value)` | A number with a fraction, in the fewest digits that read back as the same `double`, always with a `.` or an exponent (`2.0`) |
+| `void w.writeBool(bool value)` | `true` or `false` |
+| `void w.writeNull()` | `null` |
+| `Result<string, JsonError> w.take()` | The text of the value, once it has ended; the writer ends. The error, if one stopped the writing |
+| `read string w.text()` | What is written and not passed on, lent |
+| `Result<void, IoError> w.flushTo(ref IWriter writer)` | Passes what is written on to the stream, and holds none of it after |
+| `async Result<void, IoError> w.flushToAsync(ref IAsyncWriter writer, read CancellationToken token = CancellationToken.None)` | The same, awaited |
+| `JsonError? w.error()` | The error that stopped the writing, `null` when none did |
+
+```sg
+Result<void, JsonError> order() {
+    var w = JsonWriter.create(JsonOptions { indent = 2 })
+    w.beginObject()
+    w.name("id")
+    w.writeLong(7)
+    w.name("customer")
+    w.writeString("Ada <ada@example.org>")
+    w.name("lines")
+    w.beginArray()
+    for price in (List<double> { 12.5, 3.0 }) {
+        w.beginObject()
+        w.name("price")
+        w.writeDouble(price)
+        w.endObject()
+    }
+    w.endArray()
+    w.name("note")
+    w.writeNull()
+    w.endObject()
+    print(try w.take())
+
+    // What JSON cannot write is kept as an error, and nothing is written after it.
+    double zero = 0.0
+    var bad = JsonWriter.create()
+    bad.beginArray()
+    bad.writeDouble(zero / zero)
+    bad.endArray()
+    match bad.take() {
+        Ok(text) => print(text)
+        Error(e) => print(e)
+    }
+    return Ok()
+}
+
+// A million rows with the memory of one: the text is passed on after each.
+Result<void, IoError> rows(ref IWriter stream) {
+    var w = JsonWriter.create()
+    w.beginArray()
+    for i in 0..1000000 {
+        w.beginObject()
+        w.name("row")
+        w.writeLong((long)i)
+        w.endObject()
+        try w.flushTo(ref stream)
+    }
+    w.endArray()
+    return w.flushTo(ref stream)
+}
+
+void main() {
+    if order() is Error(e) {
+        print(e)
+    }
+    var stream = MemoryWriter.create()
+    if rows(ref stream) is Error(cause) {
+        print(cause)
+    }
+    print(stream.take().length())
+}
+```
+
+It prints:
+
+```text
+{
+  "id": 7,
+  "customer": "Ada \u003cada@example.org\u003e",
+  "lines": [
+    {
+      "price": 12.5
+    },
+    {
+      "price": 3.0
+    }
+  ],
+  "note": null
+}
+a number that is NaN or an infinity, which JSON cannot write
+14888891
+```
+
+The writer holds the program to the structure of JSON, so that what it gives is JSON. A value of an object
+with no `name` before it, a name with no value, a name in an array, an end that closes nothing or the other
+kind, anything after the value has ended, and `take` before it has: each is a mistake of the program, and a
+panic that says which. A name written twice in one object is not looked for, and a reader as strict as
+`Json.parse` refuses it. What JSON cannot write, `NotFinite` and `TooDeep`, is not a panic: the writer keeps
+the first, writes nothing after it, and gives it to `take` and to `error`. A program that passes the text on
+with `flushTo` asks `error()` at the end, since the stream then holds only the part written before it.
+
+A writer writes one value. A `ulong` past 2^53 is written with all its digits, which a reader that keeps
+every number in a `double`, as JavaScript does, does not hold exactly.
+
 ## When the text is not JSON
 
 `Json.parse` gives a `JsonError`: `e.line` and `e.column`, counted from 1, the column in characters, and
 `e.kind`, a `JsonErrorKind`: `UnexpectedEnd`, `UnexpectedCharacter(found)`, `InvalidNumber`,
 `NumberOutOfRange`, `InvalidEscape`, `LoneSurrogate`, `ControlCharacter`, `DuplicateKey(name)`, `TooDeep(limit)`,
 `TrailingText` or, from a `JsonReader` given bytes that are not a text, `InvalidUtf8`. `{e}` writes them on
-one line.
+one line. The `JsonError` of a call that [writes](#writing) has one of `TooDeep(limit)`, `NotFinite` and
+`Write(cause)`, and no place in a text: the `line` and the `column` of such a `JsonError` are 0, and `{e}`
+writes its kind alone. `JsonErrorKind` is `open`: a `match` on it has a `_`.
 
 ```sg
 void main() {
@@ -342,10 +522,6 @@ What is refused:
 - arrays and objects nested deeper than 128 (or the `maxDepth` of `JsonOptions`), so that a text cannot
   make a value deeper than the program expects.
 
-Writing escapes only what JSON needs: the quote, the backslash and the control characters (`\n`, `\t`, others
-as `\u001b`). Other characters stay as they are, in UTF-8. Writing a `Number` that is NaN or infinite is a
-panic, since no JSON reader would take it.
-
 The reader takes about the time of cJSON on a document of 34 MB, 0.96 of it
 ([against C](../benchmarks/against-c.md)). `Json.parse` reads the whole text first, and the
 values take more room than the text (`JsonReader`, above, reads a stream): about 10 to 30 bytes for each byte of it (a
@@ -357,9 +533,9 @@ A key in an error is shown with the characters a reader does not see escaped (`d
 `remove` keeps the order of the others, so it takes a time that grows with the members after the one taken
 out, as `shift_remove` of Rust's `IndexMap` does.
 
-`toJson` writes as many levels as `Json.parse` reads, 128, and a value made in the program that is nested
-deeper is a panic, as NaN is: what is written is read back. `JsonOptions { maxDepth = n }` given to both
-writes and reads deeper. There is no upper bound: reading keeps the arrays and objects open on a list, and
+`Json.encode` writes as many levels as `Json.parse` reads, 128, and a value made in the program that is
+nested deeper is `TooDeep`, as NaN is `NotFinite`: what is written is read back. `JsonOptions { maxDepth = n }`
+given to both writes and reads deeper. There is no upper bound: reading keeps the arrays and objects open on a list, and
 writing goes on with a list of its own where the stack of the thread runs low, so `maxDepth = 3000000` reads
 and writes three million levels, as the memory of the value allows:
 
@@ -378,11 +554,16 @@ void main() {
         Error(e) => print(e)
     }
     var value = Json.parse(read text, options) ?? JsonValue.Null
-    print(value.toJson(options).length())
+    print((Json.encode(read value, options) ?? "").length())
+    match Json.encode(read value) {
+        Ok(written) => print(written.length())
+        Error(e) => print(e)
+    }
 }
 ```
 
 ```text
 line 1, column 129: nested deeper than 128
 600
+nested deeper than 128
 ```

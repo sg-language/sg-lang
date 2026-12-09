@@ -1,0 +1,10 @@
+// An array is not ended as an object, nor an object as an array (choice 3240).
+
+void main() {
+    var w = JsonWriter.create()
+    w.beginObject()
+    w.name("items")
+    w.beginArray()
+    print(w.text())
+    w.endObject()
+}

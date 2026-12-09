@@ -1,0 +1,10 @@
+// A value of an object written with no name before it is the program's mistake (choice 3240).
+
+void main() {
+    var w = JsonWriter.create()
+    w.beginObject()
+    w.name("id")
+    w.writeLong(1)
+    print(w.text())
+    w.writeLong(2)
+}
