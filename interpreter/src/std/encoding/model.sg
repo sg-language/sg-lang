@@ -63,6 +63,146 @@ public interface IEncoder {
     void endVariant(ref this)
 }
 
+// A format a value is read from. The `decode` of a type asks it for each part of the value, in the
+// order the value holds them, and is given each by the call that reads it: a struct begins, the
+// member that comes next is named, the field's own `decode` reads its value, and the end of the
+// struct is the answer that no member comes. A format of text reads the names the input writes, and
+// one of bytes, which writes none, gives the fields in their order. The calls are all a format is ever
+// asked for (choice 3212): a kind of value that comes later is a variant of `SpecialKind`.
+//
+// An error is kept in the decoder with the path of the value it is in (`$.lines[3].price`) and its
+// place in the input, which the format gives to the call that started the reading; the call gives its
+// code back. A code whose `stops()` is false lets the reading go on, so the errors of one value are
+// all found at once (choice 3194). A `decode` that gives an error before its value ends leaves the
+// rest to the decoder: the next `nextField`, `nextItem` or `nextEntry` of the value around it passes
+// over what was left, so a decoder keeps the containers it is inside.
+public interface IDecoder {
+    // Whether people read the format (JSON, settings): a type with a text of its own, a `Duration`,
+    // reads its text then, and its number otherwise.
+    bool readable(read this)
+
+    // What the next value is, for a type that reads any value (`JsonValue`).
+    Result<ValueKind, DecodeError> nextKind(ref this)
+    // Whether the next value is `null`, read when it is: a `T?` that holds nothing. A format that marks
+    // a value a `T?` holds reads its mark too.
+    Result<bool, DecodeError> readNull(ref this)
+    Result<bool, DecodeError> readBool(ref this)
+    // Each width of a whole number: one that does not fit its type is `OutOfRange`, never cut.
+    Result<sbyte, DecodeError> readSbyte(ref this)
+    Result<byte, DecodeError> readByte(ref this)
+    Result<short, DecodeError> readShort(ref this)
+    Result<ushort, DecodeError> readUshort(ref this)
+    Result<int, DecodeError> readInt(ref this)
+    Result<uint, DecodeError> readUint(ref this)
+    // A `long`, and a `nint`.
+    Result<long, DecodeError> readLong(ref this)
+    // A `ulong`, and a `nuint`.
+    Result<ulong, DecodeError> readUlong(ref this)
+    Result<float, DecodeError> readFloat(ref this)
+    Result<double, DecodeError> readDouble(ref this)
+    Result<char, DecodeError> readChar(ref this)
+    Result<string, DecodeError> readString(ref this)
+    // A `List<byte>`, and a `byte[N]`.
+    Result<List<byte>, DecodeError> readBytes(ref this)
+    // A value of a kind of its own: the value, or `null` when the format keeps the kind as text, which
+    // the next call, `readString`, gives, and the type reads.
+    Result<SpecialValue?, DecodeError> readSpecial(ref this, SpecialKind kind)
+
+    // A list: how many items the input says it has, never more than the rest of the input can hold,
+    // or 0 when it does not say. Each item comes after `nextItem` gives `true`; `false` reads its end.
+    Result<nint, DecodeError> beginList(ref this)
+    Result<bool, DecodeError> nextItem(ref this)
+    // A map, as a list: each entry its key, then its value.
+    Result<nint, DecodeError> beginMap(ref this)
+    Result<bool, DecodeError> nextEntry(ref this)
+
+    // A struct, whose members come after `nextField`.
+    Result<void, DecodeError> beginStruct(ref this, read TypeNames names)
+    // The member that comes next: its place among `names`, or `null` when the struct ends, read then.
+    // A member the type does not have is passed over here, or kept as `UnknownMember` by a format told
+    // to refuse it.
+    Result<nint?, DecodeError> nextField(ref this, read TypeNames names)
+    // A variant of an enum: its place among `names`.
+    Result<nint, DecodeError> readVariant(ref this, read TypeNames names)
+    // A variant of a union: its place among `names`. What it carries comes as the members of a struct,
+    // after `nextField` with `names.carried(index)`, until it gives `null`.
+    Result<nint, DecodeError> beginVariant(ref this, read TypeNames names)
+    // Passes over the next value, whatever it holds.
+    Result<void, DecodeError> skipValue(ref this)
+
+    // Keeps the error a `decode` found itself, at the value being read (a member twice), and gives the
+    // code to give back: `TooManyErrors` once the format's limit of errors is reached.
+    DecodeError fail(ref this, DecodeError code)
+    // Keeps the error of a member the input left out, the member `index` of `names`, and gives the
+    // code to give back, as `fail` does.
+    DecodeError missing(ref this, read TypeNames names, nint index)
+}
+
+// Why a value could not be read (choice 3213). A code a new version adds goes to the `_` of a
+// program's `match`.
+public open enum DecodeError : ICopyable, IEquatable, IHashable, IFormattable {
+    // A member the input leaves out, of a field that is neither a `T?` nor has a default.
+    Missing
+    // A `null` where the type is not a `T?`.
+    Null
+    // A value of another kind: a text where a number is read.
+    WrongKind
+    // A number that does not fit its type, or a fraction where a whole number is read.
+    OutOfRange
+    // A list of another length than a `T[N]`, a `byte[N]` or a tuple holds.
+    WrongLength
+    // A member, an item of a set or a key of a map given twice (choice 3219).
+    Twice
+    // A member the type does not have, from a format told to refuse one.
+    UnknownMember
+    // A variant the type does not have.
+    UnknownVariant
+    // A text its type does not read: a `Duration`, a moment, an address.
+    InvalidText
+    // An input that is not of its format: a mistake of syntax.
+    InvalidInput
+    // Values inside one another deeper than the format's limit.
+    TooDeep
+    // An input larger than the format's limit.
+    TooLarge
+    // More errors than the format keeps.
+    TooManyErrors
+    // An error of the stream the input comes from.
+    ReadFailed
+
+    // Whether the reading stops at it: a mistake of the input itself or of a limit. Any other is
+    // kept, and the reading goes on.
+    public bool stops(read this) {
+        return match this {
+            InvalidInput or TooDeep or TooLarge or TooManyErrors or ReadFailed => true
+            Missing or Null or WrongKind or OutOfRange or WrongLength or Twice or UnknownMember or UnknownVariant or InvalidText => false
+        }
+    }
+}
+
+// What the next value of the input is: what a format that describes itself (JSON) says, for a type
+// that reads any value.
+public open enum ValueKind : ICopyable, IEquatable, IHashable, IFormattable {
+    Null
+    Bool
+    // A whole number.
+    Integer
+    // A number with a fraction or an exponent.
+    Number
+    Text
+    Bytes
+    List
+    Map
+    // A kind of its own, `SpecialValue`.
+    Special
+}
+
+// A kind of its own a type asks the decoder for: each is a variant of `SpecialValue` of its name.
+public open enum SpecialKind : ICopyable, IEquatable, IHashable, IFormattable {
+    DateTime
+    DateTimeOffset
+}
+
 // The case a format writes the names of a type in, for a whole value. A name given with `as` keeps
 // its own in every case.
 public open enum NameCase : ICopyable, IEquatable, IHashable, IFormattable {
@@ -147,6 +287,24 @@ public struct TypeNames {
     // The names of the fields the variant `index` of a union carries.
     public read TypeNames carried(read this, nint index) {
         return this.variants[index]
+    }
+
+    // The member whose name in `case` is `name`, or `null` when the type has none (choice 3218). The
+    // member `first` is tried before the others, since the members of a value mostly come in the order
+    // they are written: a decoder gives the one after the member it found last. A name is matched
+    // exactly, by its length and then by its bytes, as `==` compares texts.
+    public nint? find(read this, read string name, NameCase case, nint first) {
+        nint count = this.count()
+        nint column = caseIndex(case)
+        if first >= 0 && first < count && this.names[first * Cases + column] == name {
+            return first
+        }
+        for index in 0..count {
+            if index != first && this.names[index * Cases + column] == name {
+                return index
+            }
+        }
+        return null
     }
 }
 

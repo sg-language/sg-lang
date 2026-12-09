@@ -178,7 +178,7 @@ pub static STD_MODULES: &[StdModule] = &[
         name: "encoding",
         module: "std.encoding",
         files: &[("encoding/encoding.sg", include_str!("std/encoding/encoding.sg"), ENCODING), ("encoding/model.sg", include_str!("std/encoding/model.sg"), MODEL)],
-        types: &["Hex", "Base64", "Percent", "EncodingError", "IEncoder", "NameCase", "TypeNames", "SpecialValue"],
+        types: &["Hex", "Base64", "Percent", "EncodingError", "IEncoder", "NameCase", "TypeNames", "SpecialValue", "IDecoder", "DecodeError", "ValueKind", "SpecialKind"],
     },
     StdModule { name: "commandline", module: "std.commandline", files: &[("commandline/commandline.sg", include_str!("std/commandline/commandline.sg"), COMMAND_LINE)], types: COMMAND_LINE },
     StdModule {
@@ -233,7 +233,7 @@ const JSON: &[&str] = &["Json", "JsonValue", "JsonObject", "JsonOptions", "JsonE
 const REGEX: &[&str] = &["Regex", "RegexError", "RegexErrorKind", "RegexMatch", "RegexCaptures"];
 const HTTP: &[&str] = &["HttpConnection", "HttpRequest", "HttpOptions"];
 const ENCODING: &[&str] = &["Hex", "Base64", "Percent", "EncodingError"];
-const MODEL: &[&str] = &["IEncoder", "NameCase", "TypeNames", "SpecialValue"];
+const MODEL: &[&str] = &["IEncoder", "NameCase", "TypeNames", "SpecialValue", "IDecoder", "DecodeError", "ValueKind", "SpecialKind"];
 const COMMAND_LINE: &[&str] = &["CommandLine", "CommandLineArguments", "CommandLineError"];
 const SQL: &[&str] = &["Sql", "DbValue", "DbError", "IDriver", "IConnection", "IRows"];
 
