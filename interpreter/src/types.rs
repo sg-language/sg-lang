@@ -346,11 +346,11 @@ impl std::ops::Deref for Labels {
 /// the interfaces of the language, each a bit, and the interfaces of the program's own, by their
 /// full names (choice 2909). `IHashable` holds `IEquatable`, as every key is compared.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
-pub struct Bounds(u8, Labels);
+pub struct Bounds(u16, Labels);
 
 impl Bounds {
     /// The interfaces of the language a `where` names, in the order they are told.
-    pub const NAMES: [&'static str; 8] = ["ICopyable", "IClonable", "IEquatable", "IHashable", "IComparable", "IFormattable", "IEncodable", "ISendable"];
+    pub const NAMES: [&'static str; 9] = ["ICopyable", "IClonable", "IEquatable", "IHashable", "IComparable", "IFormattable", "IEncodable", "IDecodable", "ISendable"];
 
     /// With the interface of the language of this name; `None` when a `where` does not take the
     /// name.

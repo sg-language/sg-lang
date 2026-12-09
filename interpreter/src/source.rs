@@ -502,9 +502,9 @@ impl Sources {
             if STD_CHAR_CALLS.iter().any(|name| named.contains(*name)) {
                 named.insert("UnicodeCategory".to_string());
             }
-            // A type that names `IEncodable` is written through the model of `std.encoding`
-            // (choice 3190).
-            if named.contains("IEncodable") {
+            // A type that names `IEncodable` or `IDecodable` is written or read through the model of
+            // `std.encoding` (choices 3190, 3212).
+            if named.contains("IEncodable") || named.contains("IDecodable") {
                 named.insert("IEncoder".to_string());
             }
             for (at, inner) in STD_MODULES.iter().enumerate() {

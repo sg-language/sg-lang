@@ -1121,7 +1121,7 @@ void main() {
 
 ```text
 error: there is no interface named `Printable`
-  the interfaces of the language: `ICopyable`, `IClonable`, `IFormattable`, `IEquatable`, `IHashable`, `IComparable`, `IDisposable`, `IClosable` and `IEncodable`
+  the interfaces of the language: `ICopyable`, `IClonable`, `IFormattable`, `IEquatable`, `IHashable`, `IComparable`, `IDisposable`, `IClosable`, `IEncodable` and `IDecodable`
   --> example.sg:1:17
  1 | struct Square : Printable {
    |                 ^^^^^^^^^

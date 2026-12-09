@@ -25,7 +25,7 @@ const TEXT_ITERATORS: &[&str] = &["Chars", "Split", "SplitWhitespace", "Lines"];
 
 const INTERFACES_NOT_YET: &[&str] = &["Iterator"];
 
-pub(crate) const INTERFACES: &[&str] = &["ICopyable", "IClonable", "IFormattable", "IEquatable", "IHashable", "IComparable", "IDisposable", "IClosable", "IEncodable"];
+pub(crate) const INTERFACES: &[&str] = &["ICopyable", "IClonable", "IFormattable", "IEquatable", "IHashable", "IComparable", "IDisposable", "IClosable", "IEncodable", "IDecodable"];
 
 pub const BUILTINS: &[&str] = &["print", "printError", "assert", "panic", "notImplemented", "exit", "same", "swap", "Ok", "Error", "embed"];
 
@@ -308,9 +308,13 @@ pub(crate) struct AllSaid {
     comparable: HashSet<String>,
     /// The types written with `IEncodable`, and every `flags enum` (choice 3207).
     encodable: HashSet<String>,
+    /// The types written with `IDecodable`, and every `flags enum` (choice 3212).
+    decodable: HashSet<String>,
     /// The enums whose variants carry nothing, which may be the key of a map that is written
     /// (choice 3189).
     plain_enums: HashSet<String>,
+    /// The `flags enum`s, whose zero is the set with no flag in it (choice 3164).
+    flags_enums: HashSet<String>,
 }
 
 /// The types that have one interface: those written with it after `:`. A generic struct
@@ -320,13 +324,13 @@ pub(crate) struct AllSaid {
 pub(crate) struct Said {
     all: Rc<AllSaid>,
     interface: &'static str,
-    /// Which of the seven it is, in the order `names` reads them.
+    /// Which of the eight it is, in the order `names` reads them.
     which: u8,
 }
 
 impl Said {
     fn of(all: &Rc<AllSaid>, interface: &'static str) -> Said {
-        let which = ["ICopyable", "IClonable", "IFormattable", "IEquatable", "IHashable", "IComparable", "IEncodable"].iter().position(|known| *known == interface).unwrap_or(5) as u8;
+        let which = ["ICopyable", "IClonable", "IFormattable", "IEquatable", "IHashable", "IComparable", "IEncodable", "IDecodable"].iter().position(|known| *known == interface).unwrap_or(5) as u8;
         Said { all: all.clone(), interface, which }
     }
 
@@ -339,6 +343,7 @@ impl Said {
             3 => &self.all.equatable,
             4 => &self.all.keys,
             6 => &self.all.encodable,
+            7 => &self.all.decodable,
             _ => &self.all.comparable,
         }
     }
@@ -374,6 +379,7 @@ impl Said {
             "IEquatable" => has(ty, self, true),
             "IHashable" => has(ty, self, false) && !matches!(ty, Ty::Ptr(_) | Ty::Nullable(_) | Ty::Shared(..) | Ty::Weak(..)),
             "IEncodable" => can_encode(ty, self),
+            "IDecodable" => can_decode(ty, self, false),
             _ => match ty {
                 Ty::Int(_) | Ty::Float(_) | Ty::Distinct(..) | Ty::Char | Ty::Str => true,
                 Ty::Struct(name) | Ty::Enum(name) => self.contains(name),
@@ -458,7 +464,7 @@ struct Interface {
 }
 
 /// The interfaces of the language an interface of the program's own can be over.
-const OVER_LANGUAGE: &[&str] = &["ICopyable", "IClonable", "IFormattable", "IEquatable", "IHashable", "IComparable", "IDisposable", "IClosable", "ISendable", "IEncodable"];
+const OVER_LANGUAGE: &[&str] = &["ICopyable", "IClonable", "IFormattable", "IEquatable", "IHashable", "IComparable", "IDisposable", "IClosable", "ISendable", "IEncodable", "IDecodable"];
 
 /// Whether `Self` is written in a type: `read Self other`, `List<Self>`.
 fn names_self(ty: &TypeExpr) -> bool {
@@ -511,6 +517,9 @@ struct Names {
     /// Types written with `: IEncodable`, and every `flags enum`: `encode` writes them into a
     /// format, field by field unless they write their own (choices 3187, 3207).
     encodable: Said,
+    /// Types written with `: IDecodable`, and every `flags enum`: `decode` reads them from a
+    /// format, field by field unless they write their own (choices 3191, 3212).
+    decodable: Said,
     /// Types that carry a borrow, each with the name of its source: `struct Token<from source>`.
     carriers: HashMap<String, String>,
     /// The files of the program: a name is looked up from the file it is written in.
@@ -1745,7 +1754,7 @@ fn func_sig(func: &Func, names: &Names, owner: Option<&str>) -> Res<FuncSig> {
 /// What a method of a generic struct written with an interface asks of every type of the
 /// struct without a `where`, by the name of the method (choice 2825): `compare` of a struct
 /// written `: IComparable` compares values of its type parameters.
-const WRITTEN_FOR: [(&str, &str); 6] = [("compare", "IComparable"), ("equals", "IEquatable"), ("hash", "IHashable"), ("format", "IFormattable"), ("clone", "IClonable"), ("encode", "IEncodable")];
+const WRITTEN_FOR: [(&str, &str); 7] = [("compare", "IComparable"), ("equals", "IEquatable"), ("hash", "IHashable"), ("format", "IFormattable"), ("clone", "IClonable"), ("encode", "IEncodable"), ("decode", "IDecodable")];
 
 /// The type parameters of the generic struct a method is written in, each as the type it is in
 /// that method, and what the method asks of them beyond what the struct asks (choice 2818).
@@ -2210,7 +2219,7 @@ fn no_interface(written: &str, at: Span, names: &Names, of_type: bool) -> Res<Di
     Ok(match nearest_interface(short_name(written), INTERFACES.iter().copied().chain(own)) {
         Some(close) => diag.meant(close),
         None => diag
-            .note("the interfaces of the language: `ICopyable`, `IClonable`, `IFormattable`, `IEquatable`, `IHashable`, `IComparable`, `IDisposable`, `IClosable` and `IEncodable`")
+            .note("the interfaces of the language: `ICopyable`, `IClonable`, `IFormattable`, `IEquatable`, `IHashable`, `IComparable`, `IDisposable`, `IClosable`, `IEncodable` and `IDecodable`")
             .hint(format!("one of your own is declared at the top level of a file: `interface {} {{ ... }}`", with_interface_i(short_name(written)))),
     })
 }
@@ -3038,6 +3047,7 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
     let mut keys: HashSet<String> = HashSet::new();
     let mut clonable: HashSet<String> = HashSet::new();
     let mut encodable: HashSet<String> = HashSet::new();
+    let mut decodable: HashSet<String> = HashSet::new();
     let said = prog
         .structs
         .iter()
@@ -3056,6 +3066,7 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
                 "IClonable" => clonable.insert(name.clone()),
                 "IComparable" => comparable.insert(name.clone()),
                 "IEncodable" => encodable.insert(name.clone()),
+                "IDecodable" => decodable.insert(name.clone()),
                 "IDisposable" | "IClosable" if prog.enums.iter().any(|decl| decl.name == *name) => {
                     let method = if interface == "IClosable" { "close" } else { "dispose" };
                     let word = prog.enums.iter().find(|decl| decl.name == *name).map_or("enum", |decl| decl.word());
@@ -3075,7 +3086,7 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
                 }
                 _ if INTERFACES_NOT_YET.contains(&interface.as_str()) => {
                     return Err(Diag::error(*span, format!("`{interface}` is not in the language yet"))
-                        .note("the interfaces of the language: `ICopyable`, `IClonable`, `IFormattable`, `IEquatable`, `IHashable`, `IComparable`, `IDisposable`, `IClosable` and `IEncodable`"));
+                        .note("the interfaces of the language: `ICopyable`, `IClonable`, `IFormattable`, `IEquatable`, `IHashable`, `IComparable`, `IDisposable`, `IClosable`, `IEncodable` and `IDecodable`"));
                 }
                 // An interface of the program's own (choice 2907).
                 _ => match names.own_interface(interface, *span)? {
@@ -3098,12 +3109,14 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
     // it (choice 2825).
     // A flags enum is written as a list of its flags (choice 3207), which is no key of a map.
     let plain_enums = prog.enums.iter().filter(|decl| decl.word() == "enum" && decl.flags.is_none()).map(|decl| decl.name.clone()).collect();
-    let all = Rc::new(AllSaid { copyable, clonable, formattable, equatable, keys, comparable, encodable, plain_enums });
+    let flags_enums = prog.enums.iter().filter(|decl| decl.flags.is_some()).map(|decl| decl.name.clone()).collect();
+    let all = Rc::new(AllSaid { copyable, clonable, formattable, equatable, keys, comparable, encodable, decodable, plain_enums, flags_enums });
     let said = |interface: &'static str| Said::of(&all, interface);
     let (copyable, formattable, equatable, comparable) = (said("ICopyable"), said("IFormattable"), said("IEquatable"), said("IComparable"));
     names.keys = said("IHashable");
     names.clonable = said("IClonable");
     names.encodable = said("IEncodable");
+    names.decodable = said("IDecodable");
     let heads = prog.structs.iter().map(|decl| (&decl.name, &decl.generics, &decl.interfaces)).chain(prog.enums.iter().map(|decl| (&decl.name, &decl.generics, &decl.interfaces)));
     for (name, written, interfaces) in heads.filter(|(_, written, _)| !written.is_empty()) {
         let generics = type_params(written, names, true)?;
@@ -3295,7 +3308,7 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
     }
 
     // What a type promises after `:` must hold for everything it carries.
-    let sets = Promised { names, src, copyable: &copyable, formattable: &formattable, equatable: &equatable, keys: &names.keys, comparable: &comparable, clonable: &names.clonable, encodable: &names.encodable };
+    let sets = Promised { names, src, copyable: &copyable, formattable: &formattable, equatable: &equatable, keys: &names.keys, comparable: &comparable, clonable: &names.clonable, encodable: &names.encodable, decodable: &names.decodable };
     for decl in &prog.structs {
         let info = &structs[&decl.name];
         // A generic struct has an interface for the types that have it (choice 2825): what it
@@ -3692,7 +3705,7 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
     }
     // The consts the parser made for the numbers of variants.
     let numbers: HashSet<String> = prog.enums.iter().flat_map(|decl| &decl.variants).filter_map(|variant| variant.number.clone()).collect();
-    let sets = Promised { names, src, copyable: &copyable, formattable: &formattable, equatable: &equatable, keys: &names.keys, comparable: &comparable, clonable: &names.clonable, encodable: &names.encodable };
+    let sets = Promised { names, src, copyable: &copyable, formattable: &formattable, equatable: &equatable, keys: &names.keys, comparable: &comparable, clonable: &names.clonable, encodable: &names.encodable, decodable: &names.decodable };
     for decl in &mut prog.consts {
         let ty = const_table.types[&decl.name].clone();
         let first = Scope { consts: decl.visible.clone(), ..Scope::default() };
@@ -3792,7 +3805,7 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
 /// statics, a program without an operating system) waits until every body is whole.
 fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag> {
     let Decls { names, copyable, formattable, equatable, comparable, structs, enums, sigs, consts: const_table } = decls;
-    let sets = Promised { names, src, copyable, formattable, equatable, keys: &names.keys, comparable, clonable: &names.clonable, encodable: &names.encodable };
+    let sets = Promised { names, src, copyable, formattable, equatable, keys: &names.keys, comparable, clonable: &names.clonable, encodable: &names.encodable, decodable: &names.decodable };
     // What gives the value of a static of a block sees the consts and statics of the blocks
     // around it.
     let sees: HashMap<String, Scope> = prog.statics.iter().map(|decl| (decl.init.clone(), Scope { consts: decl.consts.clone(), statics: decl.statics.clone(), ..Scope::default() })).collect();
@@ -8013,6 +8026,7 @@ struct Promised<'s> {
     keys: &'s Said,
     comparable: &'s Said,
     encodable: &'s Said,
+    decodable: &'s Said,
 }
 
 /// Where the `)` that closes the parameters of a function is, and the place right after it.
@@ -8121,6 +8135,21 @@ where
         match written.iter().find(|func| func.name == "encode") {
             Some(func) if func.made => all_encodable(name, fields(), sets.encodable)?,
             Some(func) => encode_written(func, &methods["encode"])?,
+            None => {}
+        }
+    }
+    // So of `decode` (choice 3191); a type made by its own `create` reads its values with a
+    // `decode` of its own, which gives them to `create` (choice 3215).
+    if sets.decodable.contains(name) {
+        match written.iter().find(|func| func.name == "decode") {
+            Some(func) if func.made => all_decodable(name, fields(), sets.decodable)?,
+            Some(func) => decode_written(&this_ty, func, &methods["decode"])?,
+            None if methods.contains_key("create") => {
+                let short = short_name(base_name(name));
+                return Err(Diag::error(name_span, format!("`{short}` is made by its `create`, so it is not read from a format field by field"))
+                    .note("a value read field by field would be made without what `create` sees to")
+                    .hint(format!("write `decode` yourself, and give what it reads to `create`: `public Result<{short}, DecodeError> decode<D>(ref D from) where D : IDecoder`")));
+            }
             None => {}
         }
     }
@@ -8397,13 +8426,120 @@ fn unencodable<'t>(ty: &'t Ty, encodable: &Said) -> Option<(&'t Ty, bool)> {
 }
 
 /// Whether a map with keys of this type is written as a map (choice 3189): its key is text, a
-/// whole number, an enum or a distinct type, each of which a format can write as a key.
-fn map_key(key: &Ty, encodable: &Said) -> bool {
+/// whole number, an enum or a distinct type, each of which a format can write as a key. Read as
+/// one too (choice 3212): `said` tells which.
+fn map_key(key: &Ty, said: &Said) -> bool {
     match key {
         Ty::Str | Ty::Char | Ty::Int(_) | Ty::Distinct(..) => true,
-        Ty::Enum(name) => encodable.all.plain_enums.contains(name),
-        Ty::Param(_, bounds) => bounds.has("IEncodable"),
+        Ty::Enum(name) => said.all.plain_enums.contains(name),
+        Ty::Param(_, bounds) => bounds.has(said.interface),
         _ => false,
+    }
+}
+
+/// Whether a value of this type can be read from a format (choices 3191, 3212). `field`: the
+/// value is a field of a struct or what a variant of a union carries, the one place a `T[N]` is
+/// read (choice 3220).
+fn can_decode(ty: &Ty, decodable: &Said, field: bool) -> bool {
+    undecodable(ty, decodable, field).is_none()
+}
+
+/// What stands in the way of reading a value of `ty` from a format, as `unencodable` tells it
+/// of writing: the model reads what it writes, but a slice, which only looks at items, and an
+/// array anywhere but in a field, of items with a zero to fill it first (choice 3220).
+fn undecodable<'t>(ty: &'t Ty, decodable: &Said, field: bool) -> Option<(&'t Ty, bool)> {
+    match ty {
+        Ty::Int(_) | Ty::Float(_) | Ty::Distinct(..) | Ty::Bool | Ty::Char | Ty::Str => None,
+        Ty::Struct(name) | Ty::Enum(name) if decodable.contains(name) || SPECIAL_KINDS.contains(&name.as_str()) => None,
+        Ty::Param(_, bounds) if bounds.has("IDecodable") => None,
+        Ty::Ptr(inner) | Ty::Shared(inner, _) | Ty::Nullable(inner) => undecodable(inner, decodable, false),
+        Ty::List(item) | Ty::Set(item) => undecodable(item, decodable, false),
+        Ty::Array(item, _) if field && filled_in_place(item, decodable) => undecodable(item, decodable, false),
+        Ty::Map(key, _) if !map_key(key, decodable) => Some((key, true)),
+        Ty::Map(key, value) => undecodable(key, decodable, false).or_else(|| undecodable(value, decodable, false)),
+        Ty::Tuple(items, _) if items.len() <= TUPLE_ITEMS_ENCODED => items.iter().find_map(|item| undecodable(item, decodable, false)),
+        _ => Some((ty, false)),
+    }
+}
+
+/// Whether the items of a `T[N]` field are of a type with a zero, which the array holds before
+/// each is read (choice 3220): not a `char`, a distinct type, an enum or a union, none of which
+/// has one, nor an array. A struct is read when it is built field by field.
+fn filled_in_place(item: &Ty, decodable: &Said) -> bool {
+    match item {
+        Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Str | Ty::Nullable(_) | Ty::List(_) | Ty::Map(..) | Ty::Set(_) | Ty::Struct(_) => true,
+        Ty::Enum(name) => decodable.all.flags_enums.contains(name),
+        _ => false,
+    }
+}
+
+/// Without a `decode` of its own, an `IDecodable` type is read field by field, so each field is
+/// one a format gives (choice 3191); the mistake names the field.
+fn all_decodable<'d>(name: &str, fields: impl Iterator<Item = (&'d FieldDecl, &'d (String, Ty))>, decodable: &Said) -> Res<()> {
+    for (field, (_, ty)) in fields {
+        let Some((inner, key)) = undecodable(ty, decodable, true) else { continue };
+        let short = short_name(base_name(name));
+        let diag = Diag::error(field.ty.span, format!("`{short}` cannot be read from a format field by field: `{}` is a `{ty}`, which is not `IDecodable`", field.name));
+        return Err(not_decodable_why(diag, inner, key, true));
+    }
+    Ok(())
+}
+
+/// Why a value is not read from a format, as `not_encodable_why` tells it of writing.
+fn not_decodable_why(diag: Diag, inner: &Ty, key: bool, field: bool) -> Diag {
+    match inner {
+        Ty::Array(item, _) if !field => diag.note(format!("a `{inner}` is read only as a field, of a struct or of a variant of a union")).hint(format!("a `List<{item}>` holds as many items as the input gives")),
+        Ty::Array(item, _) => diag.note(format!("the items of a `{inner}` start at their zero before each is read, and a `{item}` has none")).hint(format!("a `List<{item}>` holds as many items as the input gives")),
+        Ty::Slice(item) => diag.note("a slice looks at items that are somewhere else, and a value read owns what it holds").hint(format!("a `List<{item}>` owns its items")),
+        Ty::Struct(inner) | Ty::Enum(inner) if !key => {
+            let short = short_name(base_name(inner));
+            if inner == "std.Instant" {
+                return diag.note("an `Instant` is a moment of this machine's clock, which no other machine reads").hint("write the time between two of them, a `Duration`");
+            }
+            match field {
+                true => diag.hint(format!("make `{short}` `IDecodable` too, or write `decode` yourself")),
+                false => diag.hint(format!("make `{short}` `IDecodable`: name it after its `:`")),
+            }
+        }
+        _ => not_encodable_why(diag, inner, key, false),
+    }
+}
+
+/// The full name of the interface a format that is read implements (choice 3212).
+pub(crate) const DECODER: &str = "std.encoding.IDecoder";
+
+/// The full name of the code of a mistake of reading (choice 3213).
+pub(crate) const DECODE_ERROR: &str = "std.encoding.DecodeError";
+
+/// A `decode` written by hand is the one `IDecodable` asks for (choice 3191): a function of the
+/// type, with one type parameter of its own asked to be an `IDecoder`, the decoder lent to change,
+/// giving the value or why it could not be read.
+fn decode_written(this_ty: &Ty, func: &Func, sig: &FuncSig) -> Res<()> {
+    let gives = Ty::Result(Box::new(this_ty.clone()), Box::new(Ty::Enum(DECODE_ERROR.to_string())));
+    let fits = match sig.generics.as_slice() {
+        [param] => {
+            let asked = matches!(&param.ty, Ty::Param(_, bounds) if bounds.own() == [DECODER] && bounds.names().next().is_none());
+            asked && sig.this.is_none() && sig.ret == gives && sig.params == [Ty::Ref(Box::new(param.ty.clone()))] && !sig.is_async && !sig.yields
+        }
+        _ => false,
+    };
+    let shown = this_ty.to_string();
+    let short = short_name(&shown);
+    let param = func.generics.first().map_or("D", |param| param.name.as_str());
+    let given = func.params.first().map_or("from", |given| given.name.as_str());
+    let asked = format!("`public Result<{short}, DecodeError> decode<{param}>(ref {param} {given}) where {param} : IDecoder`");
+    match (fits, func.public) {
+        (true, true) => Ok(()),
+        (true, false) => {
+            let start = func.ret.span.start;
+            Err(Diag::error(func.name_span, "`decode` is written for `IDecodable`, which is `public`, so it is `public` too")
+                .note("a function of any module that asks for `IDecodable` calls it")
+                .hint(asked)
+                .fix(Span::new(start, start), "public "))
+        }
+        (false, _) => Err(Diag::error(func.name_span, "this is not the `decode` that `IDecodable` asks for")
+            .hint(asked)
+            .note("the decoder tells what the input holds, and `decode` makes the value of it")),
     }
 }
 
@@ -20970,6 +21106,7 @@ impl<'a> Checker<'a> {
             },
             "IFormattable" => self.printable(ty, at).is_ok(),
             "IEncodable" => can_encode(ty, &self.names.encodable),
+            "IDecodable" => can_decode(ty, &self.names.decodable, false),
             "ISendable" => stays(ty, self.structs, self.enums, self.names, &mut Vec::new()).is_none(),
             _ => false,
         }
