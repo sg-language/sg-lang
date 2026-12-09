@@ -1,0 +1,5 @@
+error: `ByFlags` cannot be written into a format field by field: `counts` is a `HashMap<Access, int>`, which is not `IEncodable`
+  a format writes the key of a map as text, and a flags enum is written as a list of its flags, a union as a variant with what it carries
+  --> error_encode_flags_key.sg:9:5
+ 9 |     HashMap<Access, int> counts
+   |     ^^^^^^^^^^^^^^^^^^^^

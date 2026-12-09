@@ -1,0 +1,10 @@
+// An `encode` written by hand is the one `IEncodable` asks for (choice 3188).
+struct Custom : IEncodable {
+    int x
+
+    public void encode(read this) {
+    }
+}
+
+void main() {
+}

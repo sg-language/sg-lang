@@ -502,6 +502,11 @@ impl Sources {
             if STD_CHAR_CALLS.iter().any(|name| named.contains(*name)) {
                 named.insert("UnicodeCategory".to_string());
             }
+            // A type that names `IEncodable` is written through the model of `std.encoding`
+            // (choice 3190).
+            if named.contains("IEncodable") {
+                named.insert("IEncoder".to_string());
+            }
             for (at, inner) in STD_MODULES.iter().enumerate() {
                 for (part, (file, text, types)) in inner.files.iter().enumerate() {
                     if !taken[at][part] && types.iter().any(|name| named.contains(*name)) {

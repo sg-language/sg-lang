@@ -1264,7 +1264,7 @@ impl<'a> Parser<'a> {
         let statics: Vec<(String, String)> = self.visible_statics.iter().flatten().cloned().collect();
         let span = init.span;
         let body = vec![Stmt { kind: StmtKind::Return(Some(init)), span }];
-        let func = Func { public: false, is_async: false, yields: false, export: false, ret: ty.clone(), name: static_init(&name), name_span, this: None, this_ty: None, params: Vec::new(), from: Vec::new(), body, foreign: None, variadic: false, generics: Vec::new(), owner_generics: Vec::new(), made_of: None };
+        let func = Func { public: false, is_async: false, yields: false, export: false, ret: ty.clone(), name: static_init(&name), name_span, this: None, this_ty: None, params: Vec::new(), from: Vec::new(), body, foreign: None, variadic: false, generics: Vec::new(), owner_generics: Vec::new(), made_of: None, made: false };
         let decl = StaticDecl { public: false, init: func.name.clone(), name, name_span, locked, ty, local: None, consts, statics, value: None };
         Ok((decl, func))
     }
@@ -1820,7 +1820,7 @@ impl<'a> Parser<'a> {
                 return Err(Diag::error(self.span(), "a C function has no body: it is declared here, and C has it")
                     .hint("a function of your own is written outside the `extern` block"));
             }
-            let func = Func { public, is_async: false, yields: false, export: false, ret, name, name_span, this: None, this_ty: None, params, from: Vec::new(), body: Vec::new(), foreign: Some(foreign.clone()), variadic, generics: Vec::new(), owner_generics: Vec::new(), made_of: None };
+            let func = Func { public, is_async: false, yields: false, export: false, ret, name, name_span, this: None, this_ty: None, params, from: Vec::new(), body: Vec::new(), foreign: Some(foreign.clone()), variadic, generics: Vec::new(), owner_generics: Vec::new(), made_of: None, made: false };
             self.extent(name_span, member_start);
             program.funcs.push(func);
             if *self.peek() != Tok::RBrace {
@@ -2350,9 +2350,10 @@ impl<'a> Parser<'a> {
         if flags.is_some() {
             if let Some((interface, span)) = interfaces.first() {
                 return Err(Diag::error(*span, format!("a `flags enum` takes no interface, and `{interface}` is written"))
-                    .note("it is `ICopyable`, `IEquatable`, `IHashable` and `IFormattable` as the language gives it, and a set has no order"));
+                    .note("it is `ICopyable`, `IEquatable`, `IHashable`, `IFormattable` and `IEncodable` as the language gives it, and a set has no order"));
             }
-            interfaces = ["ICopyable", "IEquatable", "IHashable", "IFormattable"].iter().map(|interface| (interface.to_string(), name_span)).collect();
+            // And written as the names of its flags by a program that encodes (choice 3207).
+            interfaces = ["ICopyable", "IEquatable", "IHashable", "IFormattable", "IEncodable"].iter().map(|interface| (interface.to_string(), name_span)).collect();
         }
         if union {
             self.where_of_type = Some("union");
@@ -2679,7 +2680,7 @@ impl<'a> Parser<'a> {
             true => Vec::new(),
             false => self.block()?,
         };
-        Ok(Func { public: false, is_async: false, yields: false, export: false, ret, name, name_span, this, this_ty, params, from, body, foreign: None, variadic: false, generics, owner_generics, made_of: None })
+        Ok(Func { public: false, is_async: false, yields: false, export: false, ret, name, name_span, this, this_ty, params, from, body, foreign: None, variadic: false, generics, owner_generics, made_of: None, made: false })
     }
 
     /// `<T, U>` after the name of a function: the types each call chooses (choices 2812-2815).

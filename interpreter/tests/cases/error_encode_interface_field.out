@@ -1,0 +1,6 @@
+error: `Drawing` cannot be written into a format field by field: `shape` is an `IShape*`, which is not `IEncodable`
+  a value of an interface is written by the `encode` of its own type, which is chosen as the program is compiled, not as it runs
+  --> error_encode_interface_field.sg:8:5
+ 8 |     IShape* shape
+   |     ^^^^^^^
+  hint: a union names the types it can hold, and is written

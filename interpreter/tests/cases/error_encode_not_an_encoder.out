@@ -1,0 +1,5 @@
+error: `encode` writes into an encoder, a type that names `IEncoder`, and this is a `string`
+  a format is a type that names `IEncoder`: each value tells it what it holds, and it writes that in its format
+  --> error_encode_not_an_encoder.sg:9:18
+ 9 |     order.encode(ref text)
+   |                  ^^^^^^^^

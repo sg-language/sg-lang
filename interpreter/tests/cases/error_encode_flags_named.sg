@@ -1,0 +1,7 @@
+// A `flags enum` is `IEncodable` as the language gives it (choice 3207), and names no interface.
+flags enum Access : uint, IEncodable {
+    Read
+}
+
+void main() {
+}

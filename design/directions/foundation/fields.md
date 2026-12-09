@@ -157,13 +157,21 @@ compiler, not text in a tag or the arguments of an attribute.
    these types" is a union, whose variants the model knows. So the input never names a type, as Jackson's default
    typing and .NET's `BinaryFormatter` let it, which were holes for years; .NET 9 took the second out.
 
+   *As built on 9 December 2026, in [the first slice](../../decisions/2026-12-09.md#the-first-slice-of-the-fields):*
+   every `flags enum` is `IEncodable` without naming it, as it is `IFormattable`, and is no key of a map, since it is
+   written as a list (choice 3207); a tuple of 2 to 8 items is written as a list, and a longer one is not `IEncodable`
+   (3208); a `shared checked T` is written as what it points to, as a `shared T` is; and the numbers of an enum of an
+   unsigned type go to a format as their 64 bits, which the table says are unsigned, so that a `ulong` number past
+   `long.MaxValue` is written as it is (3210).
+
 4. **The types of `std` that have a text of their own write and read it by hand:** `Duration`, `Instant`,
    `SocketAddress`, `DbValue`, and `JsonValue`, which holds any value, and goes through the model, so it is written
    to every format. *Decided when the part started ([choice
    3189](../../decisions/2026-12-09.md#the-start-of-the-part-of-the-fields)).* A format says whether people read it
    (`readable`, serde's `is_human_readable`): a `Duration` is text in JSON and a number in a format of bytes.
    `DateTime`, `DateTimeOffset` and `Uuid` are kinds of the model of their own, as `decimal` is ([proposal
-   15](#kinds-of-their-own)).
+   15](#kinds-of-their-own)). *As built on 9 December 2026 (choice 3209):* `Duration`, `Instant` and `SocketAddress`
+   write their text in the slice of reading, where each is read back too; until then a field of one is an error.
 
 ## Writing
 
@@ -173,19 +181,23 @@ compiler, not text in a tag or the arguments of an attribute.
    reading; the compiler makes it as a tree, checked as any body:
 
    ```sg
-   void encode<E>(read this, ref E to) where E : IEncoder {
+   public void encode<E>(read this, ref E to) where E : IEncoder {
        to.beginStruct(read Order#names)
-       to.field(0)
-       id.encode(ref to)
-       to.field(1)
-       customer.encode(ref to)
+       to.field(read Order#names, 0)
+       this.id.encode(ref to)
+       to.field(read Order#names, 1)
+       this.customer.encode(ref to)
        // ... one pair for each field
        to.endStruct()
    }
    ```
 
-   `Order#names` is a const the compiler makes, as it makes `port#812` for the default value of a parameter
-   ([proposal 7](#reading)). Nothing is allocated: what is written goes into the encoder's buffer.
+   `Order#names` is a table the compiler makes, as it makes `port#812` for the default value of a parameter
+   ([proposal 7](#reading)). Nothing is allocated: what is written goes into the encoder's buffer. *As built on 9
+   December 2026, in [the first slice](../../decisions/2026-12-09.md#the-first-slice-of-the-fields):* `field` is given
+   the table at each call, so a format keeps none between `beginStruct` and `endStruct` (choice 3204); the table is a
+   static given its value the first time it is read, not a const, which holds no text; and the `encode` of a value of
+   a type of the language is the call it stands for, `this.id.encode(ref to)` read as `to.writeLong(this.id)`.
 
 ## Reading
 
@@ -495,7 +507,8 @@ names of the table, in every version.
 
 ## The slices
 
-1. **Writing.** The error of `std.encoding` renamed `EncodingError` (choice 3200); the model and the two interfaces
+1. **Writing.** *Built on 9 December 2026 ([choices 3203 to
+   3210](../../decisions/2026-12-09.md#the-first-slice-of-the-fields)).* The error of `std.encoding` renamed `EncodingError` (choice 3200); the model and the two interfaces
    in `std`; the `open` union of the kinds of proposal 15, with the variants of the types that are built by then,
    `DateTime` and `DateTimeOffset`; `encode` made for every kind of type, `encode` written by hand, and an encoder
    of the tests that writes what it is told, line by line. The page of types on the site gains `IEncodable`.

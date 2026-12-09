@@ -10,6 +10,7 @@ pub mod check;
 pub mod static_reads;
 pub mod diag;
 pub mod emit_c;
+pub(crate) mod encodable;
 pub(crate) mod erase;
 pub(crate) mod generic;
 pub(crate) mod tuples;

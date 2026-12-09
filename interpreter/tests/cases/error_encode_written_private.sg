@@ -1,0 +1,11 @@
+// The `encode` written by hand is `public`: a list of the type is written by the library.
+struct Secret : IEncodable {
+    string name
+
+    void encode<E>(read this, ref E to) where E : IEncoder {
+        to.writeString(read this.name)
+    }
+}
+
+void main() {
+}

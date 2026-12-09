@@ -1,0 +1,6 @@
+error: `encode` is written for `IEncodable`, which is `public`, so it is `public` too
+  a function of any module that asks for `IEncodable` calls it
+  --> error_encode_written_private.sg:5:10
+ 5 |     void encode<E>(read this, ref E to) where E : IEncoder {
+   |          ^^^^^^
+  hint: `public void encode<E>(read this, ref E to) where E : IEncoder`

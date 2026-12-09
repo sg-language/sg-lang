@@ -1,0 +1,5 @@
+error: a `List<Plain>` cannot be written into a format: it is not `IEncodable`
+  --> error_encode_list_of_plain.sg:98:5
+ 98 |     plain.encode(ref to)
+    |     ^^^^^
+  hint: make `Plain` `IEncodable`: name it after its `:`

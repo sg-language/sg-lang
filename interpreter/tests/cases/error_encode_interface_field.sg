@@ -1,0 +1,12 @@
+// A value of an interface is written by the `encode` of its own type, chosen as the program is
+// compiled: a union names the types it can hold.
+interface IShape : IEncodable {
+    int area(read this)
+}
+
+struct Drawing : IEncodable {
+    IShape* shape
+}
+
+void main() {
+}

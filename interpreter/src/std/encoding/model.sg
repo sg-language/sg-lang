@@ -79,7 +79,7 @@ public open enum NameCase : ICopyable, IEquatable, IHashable, IFormattable {
 }
 
 // How many cases `NameCase` has: the names of a member, one for each, follow one another.
-const nint cases = 5
+const nint Cases = 5
 
 // The names of a type, which the compiler makes once for each type that names `IEncodable`: the name
 // of the type, and the names of its members (the fields of a struct, the variants of an enum or a
@@ -90,27 +90,30 @@ public struct TypeNames {
     List<string> names
     // The number of each variant of an enum: the one written, its bit in a flags enum, or its place.
     List<long> numbers
+    // Whether the numbers are of an unsigned type, each kept as its 64 bits (choice 3210).
+    bool unsignedNumbers
     // The fields each variant of a union carries.
     List<TypeNames> variants
 
     // The names of a struct: `names` holds the name of each field in each case, one after another,
     // each followed by a line feed.
     public TypeNames of(read string type, read string names) {
-        return TypeNames { written = type.clone(), names = lines(names), numbers = List<long>(), variants = List<TypeNames>() }
+        return TypeNames { written = type.clone(), names = lines(names), numbers = List<long>(), unsignedNumbers = false, variants = List<TypeNames>() }
     }
 
-    // The names of an enum, with the number of each variant.
-    public TypeNames ofEnum(read string type, read string names, read long[] numbers) {
+    // The names of an enum, with the number of each variant. `unsigned`: the enum's numbers are of an
+    // unsigned type, and each is given as its 64 bits, `((ulong)Big.Huge).wrappingToLong()`.
+    public TypeNames ofEnum(read string type, read string names, read long[] numbers, bool unsigned) {
         var kept = List<long>()
         for number in numbers {
             kept.add(number)
         }
-        return TypeNames { written = type.clone(), names = lines(names), numbers = kept, variants = List<TypeNames>() }
+        return TypeNames { written = type.clone(), names = lines(names), numbers = kept, unsignedNumbers = unsigned, variants = List<TypeNames>() }
     }
 
     // The names of a union, with the names of the fields each variant carries.
     public TypeNames ofUnion(read string type, read string names, List<TypeNames> carried) {
-        return TypeNames { written = type.clone(), names = lines(names), numbers = List<long>(), variants = carried }
+        return TypeNames { written = type.clone(), names = lines(names), numbers = List<long>(), unsignedNumbers = false, variants = carried }
     }
 
     // The name of the type, as it is written: `Order`; of a variant of a union, the variant's.
@@ -120,18 +123,25 @@ public struct TypeNames {
 
     // How many members the type has.
     public nint count(read this) {
-        return this.names.length() / cases
+        return this.names.length() / Cases
     }
 
     // The name of the member `index` in `case`.
     public read string name(read this, nint index, NameCase case) {
-        return this.names[index * cases + caseIndex(case)]
+        return this.names[index * Cases + caseIndex(case)]
     }
 
     // The number of the variant `index` of an enum: the one written for it, its bit in a flags enum,
-    // or its place in an enum without numbers.
+    // or its place in an enum without numbers. Of an enum whose numbers are `unsigned`, its 64 bits:
+    // `number(index).wrappingToUlong()` gives it.
     public long number(read this, nint index) {
         return this.numbers[index]
+    }
+
+    // Whether the numbers of the enum are of an unsigned type (choice 3210): a `ulong` one may pass
+    // `long.MaxValue`, and a format writes it with `writeUlong`.
+    public bool unsigned(read this) {
+        return this.unsignedNumbers
     }
 
     // The names of the fields the variant `index` of a union carries.
@@ -162,6 +172,139 @@ List<string> lines(read string text) {
         }
     }
     return found
+}
+
+// The `encode` of a value of a type of the language, which the compiler calls where a program
+// writes `value.encode(ref to)` (choice 3190): what a program would write for it by hand. A module
+// inside `std` is not named by a program (choice 2965), so none calls them by their names, and
+// they are not public: the compiler calls them by their full names from any module.
+
+// A list, an array or a slice: its items, in their order.
+void encodeItems<T, E>(read T[] items, ref E to) where T : IEncodable where E : IEncoder {
+    to.beginList(items.length())
+    for item in items {
+        item.encode(ref to)
+    }
+    to.endList()
+}
+
+// A set: its items, in the order it gives them.
+void encodeSet<T, E>(read HashSet<T> items, ref E to) where T : IEncodable, IHashable where E : IEncoder {
+    to.beginList(items.length())
+    for item in items {
+        item.encode(ref to)
+    }
+    to.endList()
+}
+
+// A map: each key and its value, in the order it gives them.
+void encodeMap<K, V, E>(read HashMap<K, V> entries, ref E to) where K : IEncodable, IHashable where V : IEncodable where E : IEncoder {
+    to.beginMap(entries.length())
+    for entry in read entries {
+        entry.key.encode(ref to)
+        entry.value.encode(ref to)
+    }
+    to.endMap()
+}
+
+// A `T?`: `null`, or the value it holds after `writeNotNull`.
+void encodeNullable<T, E>(read T? value, ref E to) where T : IEncodable where E : IEncoder {
+    if value is not null {
+        to.writeNotNull()
+        value.encode(ref to)
+    } else {
+        to.writeNull()
+    }
+}
+
+// What a `T*` owns: the value, lent.
+void encodeOwned<T, E>(read T* value, ref E to) where T : IEncodable where E : IEncoder {
+    encodeLent<T, E>(read value, ref to)
+}
+
+// What a `shared T` points to.
+void encodeShared<T, E>(read shared T value, ref E to) where T : IEncodable where E : IEncoder {
+    encodeLent<T, E>(read value, ref to)
+}
+
+// What a `shared checked T` points to, borrowed while it is written.
+void encodeSharedChecked<T, E>(read shared checked T value, ref E to) where T : IEncodable where E : IEncoder {
+    encodeLent<T, E>(read value, ref to)
+}
+
+void encodeLent<T, E>(read T value, ref E to) where T : IEncodable where E : IEncoder {
+    value.encode(ref to)
+}
+
+// A tuple: its items, as a list (choice 3208).
+void encodeTuple2<T1, T2, E>(read (T1, T2) value, ref E to) where T1 : IEncodable where T2 : IEncodable where E : IEncoder {
+    to.beginList(2)
+    value.0.encode(ref to)
+    value.1.encode(ref to)
+    to.endList()
+}
+
+void encodeTuple3<T1, T2, T3, E>(read (T1, T2, T3) value, ref E to) where T1 : IEncodable where T2 : IEncodable where T3 : IEncodable where E : IEncoder {
+    to.beginList(3)
+    value.0.encode(ref to)
+    value.1.encode(ref to)
+    value.2.encode(ref to)
+    to.endList()
+}
+
+void encodeTuple4<T1, T2, T3, T4, E>(read (T1, T2, T3, T4) value, ref E to) where T1 : IEncodable where T2 : IEncodable where T3 : IEncodable where T4 : IEncodable where E : IEncoder {
+    to.beginList(4)
+    value.0.encode(ref to)
+    value.1.encode(ref to)
+    value.2.encode(ref to)
+    value.3.encode(ref to)
+    to.endList()
+}
+
+void encodeTuple5<T1, T2, T3, T4, T5, E>(read (T1, T2, T3, T4, T5) value, ref E to) where T1 : IEncodable where T2 : IEncodable where T3 : IEncodable where T4 : IEncodable where T5 : IEncodable where E : IEncoder {
+    to.beginList(5)
+    value.0.encode(ref to)
+    value.1.encode(ref to)
+    value.2.encode(ref to)
+    value.3.encode(ref to)
+    value.4.encode(ref to)
+    to.endList()
+}
+
+void encodeTuple6<T1, T2, T3, T4, T5, T6, E>(read (T1, T2, T3, T4, T5, T6) value, ref E to) where T1 : IEncodable where T2 : IEncodable where T3 : IEncodable where T4 : IEncodable where T5 : IEncodable where T6 : IEncodable where E : IEncoder {
+    to.beginList(6)
+    value.0.encode(ref to)
+    value.1.encode(ref to)
+    value.2.encode(ref to)
+    value.3.encode(ref to)
+    value.4.encode(ref to)
+    value.5.encode(ref to)
+    to.endList()
+}
+
+void encodeTuple7<T1, T2, T3, T4, T5, T6, T7, E>(read (T1, T2, T3, T4, T5, T6, T7) value, ref E to) where T1 : IEncodable where T2 : IEncodable where T3 : IEncodable where T4 : IEncodable where T5 : IEncodable where T6 : IEncodable where T7 : IEncodable where E : IEncoder {
+    to.beginList(7)
+    value.0.encode(ref to)
+    value.1.encode(ref to)
+    value.2.encode(ref to)
+    value.3.encode(ref to)
+    value.4.encode(ref to)
+    value.5.encode(ref to)
+    value.6.encode(ref to)
+    to.endList()
+}
+
+void encodeTuple8<T1, T2, T3, T4, T5, T6, T7, T8, E>(read (T1, T2, T3, T4, T5, T6, T7, T8) value, ref E to) where T1 : IEncodable where T2 : IEncodable where T3 : IEncodable where T4 : IEncodable where T5 : IEncodable where T6 : IEncodable where T7 : IEncodable where T8 : IEncodable where E : IEncoder {
+    to.beginList(8)
+    value.0.encode(ref to)
+    value.1.encode(ref to)
+    value.2.encode(ref to)
+    value.3.encode(ref to)
+    value.4.encode(ref to)
+    value.5.encode(ref to)
+    value.6.encode(ref to)
+    value.7.encode(ref to)
+    to.endList()
 }
 
 // A value of a kind of the model of its own (choice 3205), which a format writes the way it has for

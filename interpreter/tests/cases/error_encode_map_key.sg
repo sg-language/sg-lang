@@ -1,0 +1,11 @@
+// A format writes the key of a map as text: a struct is not a key it writes.
+struct Key : IEquatable, IHashable, IEncodable {
+    int x
+}
+
+struct Index : IEncodable {
+    HashMap<Key, int> byKey
+}
+
+void main() {
+}

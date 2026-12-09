@@ -1,0 +1,5 @@
+error: `encode` writes into the encoder it is lent to change
+  --> error_encode_not_lent.sg:5:14
+ 5 |     x.encode(y)
+   |              ^
+  hint: `ref y`

@@ -20,19 +20,20 @@ use crate::types::Ty;
 
 /// The members the language makes for a struct or an enum of a program (choice 2543): a type of
 /// the program named as one of the language's (`struct List`) is not one for the others.
-pub const MADE: &[&str] = &["clone", "equals", "compare", "fromValue", "fromBytes", "has", "isEmpty", "none"];
+pub const MADE: &[&str] = &["clone", "equals", "compare", "fromValue", "fromBytes", "has", "isEmpty", "none", "encode"];
 
 /// What the language makes for a struct (`numbered` is `None`) or an enum, that it does not write
-/// itself (choice 2543): `clone` of an `IClonable` one, `equals` of an `IEquatable` one, `fromBytes`
-/// of a struct of numbers, and of an enum with numbers `fromValue`, and `compare` when it is
-/// `IComparable`; of a `flags enum` (`flags`) `has`, `isEmpty` and `none` too.
+/// itself (choice 2543): `clone` of an `IClonable` one, `equals` of an `IEquatable` one, `encode`
+/// of an `IEncodable` one (choice 3190), `fromBytes` of a struct of numbers, and of an enum with
+/// numbers `fromValue`, and `compare` when it is `IComparable`; of a `flags enum` (`flags`) `has`,
+/// `isEmpty` and `none` too.
 /// A method the checker made in the program's place, the `compare` of an enum with numbers, is
 /// at the name of its type (`at`), and is not one the program writes.
 fn made(interfaces: &[(String, Span)], methods: &[crate::ast::Func], at: Span, of_numbers: bool, numbered: Option<bool>, flags: bool) -> Vec<&'static str> {
     let says = |word: &str| interfaces.iter().any(|(name, _)| name == word);
     let numbered = numbered.unwrap_or(false);
     let mut made = Vec::new();
-    for (name, given) in [("clone", says("IClonable")), ("equals", says("IEquatable")), ("compare", numbered && says("IComparable")), ("fromValue", numbered), ("fromBytes", of_numbers), ("has", flags), ("isEmpty", flags), ("none", flags)] {
+    for (name, given) in [("clone", says("IClonable")), ("equals", says("IEquatable")), ("encode", says("IEncodable")), ("compare", numbered && says("IComparable")), ("fromValue", numbered), ("fromBytes", of_numbers), ("has", flags), ("isEmpty", flags), ("none", flags)] {
         if given && !methods.iter().any(|method| method.name == name && method.name_span != at) {
             made.push(name);
         }
@@ -554,7 +555,9 @@ impl<'a> Builder<'a> {
                 }
             }
         }
-        for decl in &prog.statics {
+        // The table of names the compiler makes for a type (choice 3192), `Order#names`, is no
+        // name a program writes: it stands at the name of its type, which keeps that place.
+        for decl in prog.statics.iter().filter(|decl| !decl.name.ends_with(crate::encodable::NAMES)) {
             let name = written(&decl.name);
             let (shown, ty) = valued(self, "static", &decl.name, name);
             if let Some(id) = self.symbol(SymbolKind::Static, &decl.name, name, decl.name_span, None, shown, ty, decl.public) {

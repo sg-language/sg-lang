@@ -1,0 +1,10 @@
+// `encode` writes into an encoder, a type that names `IEncoder`.
+struct Order : IEncodable {
+    int x
+}
+
+void main() {
+    var order = Order { x = 1 }
+    var text = "a"
+    order.encode(ref text)
+}

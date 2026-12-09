@@ -1,0 +1,5 @@
+error: `Index` cannot be written into a format field by field: `byKey` is a `HashMap<Key, int>`, which is not `IEncodable`
+  a format writes the key of a map as text, and `Key` is not a text, a whole number, an enum or a distinct type
+  --> error_encode_map_key.sg:7:5
+ 7 |     HashMap<Key, int> byKey
+   |     ^^^^^^^^^^^^^^^^^
