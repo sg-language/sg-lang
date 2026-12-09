@@ -8582,8 +8582,9 @@ pub(crate) const MODEL_WRITES: [&str; 2] = ["std.Duration", "std.net.SocketAddre
 const INSTANT: &str = "std.Instant";
 
 /// Whether the struct `name` is a type of `std` that the model writes and reads itself: a kind of
-/// its own, or one of `MODEL_WRITES`.
-fn of_the_model(name: &str) -> bool {
+/// its own, or one of `MODEL_WRITES`. Its `encode` and `decode` are what they stand for, as those
+/// of a type of the language, and no member the language server shows.
+pub fn of_the_model(name: &str) -> bool {
     SPECIAL_KINDS.contains(&name) || MODEL_WRITES.contains(&name)
 }
 
@@ -15601,6 +15602,15 @@ impl<'a> Checker<'a> {
                 Ok(Some((ty, writable)))
             }
             ExprKind::Field { recv, name, name_span, index } => {
+                // `T.` being written, where `T` is a type parameter and no variable: noted as
+                // where a type is written, so the editor offers after it what its `where` gives
+                // (`decode`, choice 3212).
+                if let (true, ExprKind::Var(param)) = (name == HOLE, &recv.kind) {
+                    let at = self.generics.iter().find(|generic| generic.name == *param).map(|generic| generic.at);
+                    if let Some(at) = at.filter(|_| self.find(param).is_none()) {
+                        self.names.note(recv.span, || Meant::Local(at));
+                    }
+                }
                 let (mut ty, mut writable) = match self.place_unchecked(recv)? {
                     Some(base) => base,
                     None => (self.expr(recv, None)?, true),
@@ -21466,8 +21476,11 @@ impl<'a> Checker<'a> {
             return Ok(None);
         }
         // A call being written, with the place the language server asks about in its argument,
-        // is read as it is written (choice 2527).
+        // is read as it is written (choice 2527), its argument first: the `decode` of an alias or
+        // a distinct type of a type of the language (`Pair.decode(ref from)`) is refused before
+        // its arguments are read.
         if self.names.hole().is_some_and(|hole| args.iter().any(|arg| arg.span.start <= hole && hole <= arg.span.end)) {
+            self.hole_in(args);
             return Ok(None);
         }
         // The type in front of the dot, and whether it took the place of a type parameter. What
@@ -24277,6 +24290,13 @@ impl<'a> Checker<'a> {
         // with the type parameter, and each copy reads it there as that type's (`decode_made`).
         if let ExprKind::Var(param) = &recv.kind {
             let place = self.generics.iter().position(|generic| generic.name == *param);
+            // The type parameter in front of the dot is followed as where a type is written, by
+            // where it is declared: the editor shows it, renames it with the rest, and offers
+            // after it what its `where` gives, whatever name follows the dot.
+            if let (Some(place), None) = (place, self.find(param)) {
+                let at = self.generics[place].at;
+                self.names.note(recv.span, || Meant::Local(at));
+            }
             if let (Some(place), "decode", None) = (place, name, self.find(param)) {
                 let Some(ty @ Ty::Param(..)) = type_param(param) else {
                     return Err(Diag::error(name_span, format!("type `{param}` has no function `{name}`")));

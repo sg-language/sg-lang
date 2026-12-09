@@ -215,6 +215,7 @@ from a type. `IoError` and `Id` are names like any other.
 | `IHashable` | The type can be a key of a `HashMap` and an item of a `HashSet` | The type is `IEquatable` too, and every field is `IHashable` |
 | `IComparable` | `<`, `<=`, `>`, `>=`, `sort` and `binarySearch` | Your own `int compare(read this, read T other)`: negative if this comes first, 0 if equal |
 | `IEncodable` | A format writes it field by field ([Writing a value into a format](../../library/encoding.md#writing-a-value-into-a-format)) | Every field is `IEncodable`, or your own `public void encode<E>(read this, ref E to) where E : IEncoder` |
+| `IDecodable` | A format reads it back, `Order.decode(ref from)` ([Reading a value from a format](../../library/encoding.md#reading-a-value-from-a-format)) | Every field is `IDecodable`, or your own `public Result<Order, DecodeError> decode<D>(ref D from) where D : IDecoder`, which a type made by a `create` of its own writes |
 
 A text owns memory on the heap, so copying one means allocating, which SG never does behind your back. A struct
 with a `string` field cannot be `ICopyable`, and the compiler says why:

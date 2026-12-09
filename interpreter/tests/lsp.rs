@@ -1335,9 +1335,10 @@ fn shows_and_completes_a_flags_enum() {
     assert_eq!(shown("fromValue", 0), "T? T.fromValue(N value)");
     // The cursor is the first `|` of a text, so what is asked about stands above the enum.
     let with = |line: &str| format!("void probe(Access access) {{\n    {line}\n}}\n\n{TEXT}");
-    // A `flags enum` is `IEncodable` without naming it (choice 3207).
+    // A `flags enum` is `IEncodable` and `IDecodable` without naming them (choices 3207, 3212):
+    // `encode` is offered after a value, `decode` after the name of the type.
     assert_eq!(client.offered_names(&uri, &with("var a = access.|")), ["encode", "equals", "has", "isEmpty", "replace"]);
-    assert_eq!(client.offered_names(&uri, &with("var b = Access.|")), ["All", "Read", "Write", "fromValue", "none"]);
+    assert_eq!(client.offered_names(&uri, &with("var b = Access.|")), ["All", "Read", "Write", "decode", "fromValue", "none"]);
     let parameters = |shown: Option<(Vec<Shown>, u64, u64)>| shown.map(|(signatures, _, _)| signatures);
     assert_eq!(parameters(signatures_at(&mut client, &uri, &with("var c = access.has(|"))), Some(vec![("bool has(this, T flags)".to_string(), vec!["T flags".to_string()])]));
     assert_eq!(parameters(signatures_at(&mut client, &uri, &with("var d = Access.fromValue(|"))), Some(vec![("T? T.fromValue(N value)".to_string(), vec!["N value".to_string()])]));
@@ -1591,7 +1592,7 @@ fn follows_the_type_parameters_of_a_generic_function() {
     assert!(offered.contains(&"TItem".to_string()) && !offered.contains(&"T".to_string()), "{offered:?}");
     let offered = client.offered_names(&uri, &text.replacen("    print(larger(1, 2))", "    T| x = 1", 1));
     assert!(!offered.contains(&"T".to_string()) && !offered.contains(&"TItem".to_string()), "{offered:?}");
-    let interfaces = ["ICopyable", "IClonable", "IEquatable", "IHashable", "IComparable", "IFormattable", "IEncodable", "ISendable"];
+    let interfaces = ["ICopyable", "IClonable", "IEquatable", "IHashable", "IComparable", "IFormattable", "IEncodable", "IDecodable", "ISendable"];
     assert_eq!(client.offered_names(&uri, &text.replacen("where T : IComparable {", "where T : C| {", 1)), interfaces);
     assert_eq!(client.offered_names(&uri, &text.replacen("where T : IComparable {", "where T : IComparable, | {", 1)), interfaces);
     // A call with its types written shows the function it calls, as one without them does.
@@ -1849,6 +1850,39 @@ fn offers_what_a_where_gives_by_name() {
     assert_eq!(by_name(&offered), [true, false, false], "{offered:?}");
     let offered = client.offered_names(&uri, &text.replacen("    return 1", "    return a.|", 1));
     assert_eq!(by_name(&offered), [false, false, false], "{offered:?}");
+    assert_eq!(client.finish(), 0);
+}
+
+/// The `decode` the compiler writes (choice 3212) is offered after the name of a type that names
+/// `IDecodable` and of a type parameter whose `where` asks for it, and nowhere else, and is shown
+/// with its row of the library.
+#[test]
+fn offers_the_decode_the_compiler_writes() {
+    let dir = folder("offers_the_decode");
+    let text = "struct Order : IDecodable {\n    int id\n}\n\nstruct Plain {\n    int id\n}\n\nResult<T, DecodeError> take<T, D>(ref D from) where T : IDecodable where D : IDecoder {\n    _ = Order.decode(ref from)\n    return T.decode(ref from)\n}\n\nint pass<T>(read T a) {\n    return 1\n}\n\nvoid main() {\n    print(pass(read 1))\n}\n";
+    std::fs::write(dir.join("main.sg"), text).unwrap();
+    let uri = sg::lsp::path_to_uri(&dir.join("main.sg"));
+    let mut client = Client::start();
+    client.open(&uri, text);
+    assert!(client.diagnostics(&uri).is_empty());
+    let found = client.asked_at("textDocument/hover", &uri, place(text, "decode(ref from)", 0, 0));
+    let shown = found.get("contents").get("value").as_str().expect("`Order.decode` is shown").to_string();
+    assert!(shown.starts_with("```sg\nResult<T, DecodeError> T.decode<D>(ref D from)\n```\n\nFor an IDecodable struct"), "{shown}");
+    for (from, to, offered) in [
+        ("    _ = Order.decode(ref from)", "    _ = Order.|", true),
+        ("    _ = Order.decode(ref from)", "    _ = Plain.|", false),
+        ("    _ = Order.decode(ref from)", "    _ = T.|", true),
+        ("    return T.decode(ref from)", "    return T.|", true),
+        ("    return 1", "    return T.|", false),
+    ] {
+        let names = client.offered_names(&uri, &text.replacen(from, to, 1));
+        assert_eq!(names.contains(&"decode".to_string()), offered, "{to}: {names:?}");
+    }
+    // A type parameter renamed is renamed where its `decode` is called too.
+    client.change(&uri, text);
+    let edit = client.rename(&uri, text, "T", 1, "Item").unwrap();
+    let texts = make_edit(&edit);
+    assert!(texts.len() == 1 && texts[0].1.contains("Result<Item, DecodeError> take<Item, D>") && texts[0].1.contains("    return Item.decode(ref from)\n"), "{texts:?}");
     assert_eq!(client.finish(), 0);
 }
 

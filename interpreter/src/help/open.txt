@@ -39,10 +39,11 @@ DESCRIPTION
 
      These types of std are open, since a later version may add to them:
      IoError, NumberError, DateError, DbError, DbValue, EncodingError,
-     FileKind, FileChange, Signal, ProcessError, VariableError,
-     CommandLineError, CompressError, ZipError, ZipMethod, JsonErrorKind and
-     RegexErrorKind. Those whose variants are settled are not: JsonValue has
-     what JSON has, and DayOfWeek has seven days.
+     DecodeError, ValueKind, SpecialKind, SpecialValue, NameCase, FileKind,
+     FileChange, Signal, ProcessError, VariableError, CommandLineError,
+     CompressError, ZipError, ZipMethod, JsonErrorKind and RegexErrorKind.
+     Those whose variants are settled are not: JsonValue has what JSON has,
+     and DayOfWeek has seven days.
 
      open stands after public and before union or enum. It is not written on a
      flags enum, which match does not take apart, nor on a struct or a union

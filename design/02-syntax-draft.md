@@ -418,11 +418,11 @@ No task and no channel stand between the function and the loop. The row ["An ite
 > larger<long>(1, 2)      // or written, all of them
 > ```
 >
-> A `where` asks for an interface of the language (`ICopyable`, `IClonable`, `IEquatable`, `IHashable`,
-> `IComparable`, `IFormattable`, `IEncodable`, `ISendable`), one `where` for each type parameter, after the parameters and the
-> `from`. The body is checked once against it, and a copy is made for each list of types the function is
-> called with. The rows ["Generics"](rules/types.md#generics) and ["Form of `where`"](rules/types.md#form-of-where)
-> have the rules.
+> A `where` asks for an interface of the language (`ICopyable`, `IClonable`, `IEquatable`, `IHashable`, `IComparable`,
+> `IFormattable`, `IEncodable`, `IDecodable`, `ISendable`), one `where` for each type parameter, after the parameters
+> and the `from`. The body is checked once against it, and a copy is made for each list of types the function is called
+> with. The rows ["Generics"](rules/types.md#generics) and ["Form of `where`"](rules/types.md#form-of-where) have the
+> rules.
 >
 > **5 December 2026 (choices 2904 to 2913).** An interface of your own is in the language, in its first step:
 >

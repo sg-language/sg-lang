@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use sg::diag::Span;
 use sg::index::{Index, Target};
 use sg::lexer::{lex, Part, Tok, Token};
+use sg::types::Ty;
 
 /// The names written in a stretch of a text, each with the two tokens before it; the names
 /// inside the braces of a `$"..."` too.
@@ -56,6 +57,12 @@ fn is_of_the_language(name: &str, pages: &HashSet<&str>) -> bool {
     // `_` takes any value; `System` is the door of the language's own module to the system;
     // `Formatter` and `ISendable` are written only in the head of `format` and after `unsafe`.
     pages.contains(name) || sg::check::is_language_name(name) || ["_", "System", "Entropy", "Formatter", "ISendable", "from", "not", "this", "std", "select", "ended", "cancelled"].contains(&name)
+}
+
+/// Whether `name` after a value of `ty` is the `encode` or the `decode` of a type of `std` that the
+/// model writes and reads itself (`DateTime`, `Duration`, choices 3205, 3216, 3217).
+fn made_by_the_model(ty: &Ty, name: &str) -> bool {
+    matches!(ty.strip_borrow(), Ty::Struct(full) if sg::check::of_the_model(full)) && (name == "encode" || name == "decode")
 }
 
 #[test]
@@ -112,10 +119,11 @@ fn every_name_is_known_or_of_a_kind_the_index_does_not_hold() {
                 let span = Span::new(span.start - file.start, span.end - file.start);
                 let kind = if refs.binary_search_by_key(&(span.start, span.end), |each| (each.span.start, each.span.end)).is_ok() {
                     "known"
-                } else if matches!(before[1], Some(Tok::Dot)) && !index.files[at].types.iter().any(|(of, ty)| of.end + 1 == span.start && index.owner_symbol(ty).is_some()) {
+                } else if matches!(before[1], Some(Tok::Dot)) && !index.files[at].types.iter().any(|(of, ty)| of.end + 1 == span.start && index.owner_symbol(ty).is_some() && !made_by_the_model(ty, &name)) {
                     // `text.length()`, `File.open(path)`: what a type of the language has is not
                     // declared in any file. What stands before the dot is not of a type of the
-                    // program.
+                    // program, or is a type of `std` whose `encode` the model writes, which is
+                    // read as what it stands for as that of a number is (`moment.encode(ref to)`).
                     "a member of a type of the language"
                 } else if is_of_the_language(&name, &pages) {
                     "a word or a name of the language"

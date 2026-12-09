@@ -11,12 +11,15 @@ which took the place of the attributes decided before them the same day. A third
 describes a type without a value, was decided on 8 December 2026 ([proposal 14](#a-description-of-a-type), choices
 [3102 and 3103](../../decisions/2026-12-08.md#a-description-of-a-type-for-openapi)). The same day, with what the log
 writes, the text the compiler makes for `IFormattable` was decided to leave a field with `skip` out ([proposal
-10](#words-on-a-field), choice
-[3144](../../decisions/2026-12-08.md#what-the-log-writes-of-a-value-and-of-a-request)). Then a member the input
-leaves out was decided to be missing only when its field is a `T?` or has a default written, beside the zero values
-a literal gains ([proposal 6](#reading), choices [3154 and 3155](../../decisions/2026-12-08.md#zero-values)). A
-decimal, a uuid and a moment came into the model as kinds of their own with the pages of [`Uuid`](uuid.md) and
-[`decimal`](decimal.md), on 9 December 2026 ([proposal 15](#kinds-of-their-own)).*
+10](#words-on-a-field), choice [3144](../../decisions/2026-12-08.md#what-the-log-writes-of-a-value-and-of-a-request)).
+Then a member the input leaves out was decided to be missing only when its field is a `T?` or has a default written,
+beside the zero values a literal gains ([proposal 6](#reading), choices [3154 and
+3155](../../decisions/2026-12-08.md#zero-values)). A decimal, a uuid and a moment came into the model as kinds of their
+own with the pages of [`Uuid`](uuid.md) and [`decimal`](decimal.md), on 9 December 2026 ([proposal
+15](#kinds-of-their-own)). Its first slice, writing, was built the same day ([choices 3203 to
+3210](../../decisions/2026-12-09.md#the-first-slice-of-the-fields)), and the first half of its second, reading ([3212 to
+3220](../../decisions/2026-12-09.md#the-second-slice-of-the-fields)); where either changed a proposal, the proposal says
+so, as built.*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The two interfaces](#the-two-interfaces) · [The model](#the-model) ·
@@ -129,6 +132,12 @@ compiler, not text in a tag or the arguments of an attribute.
    `std.encoding`, which had the name first, is `EncodingError`, after its module, as `JsonError` and `ZipError` are
    ([choice 3200](../../decisions/2026-12-09.md#the-start-of-the-part-of-the-fields)).
 
+   *As built on 9 December 2026, in [the second slice](../../decisions/2026-12-09.md#the-second-slice-of-the-fields):* a
+   `decode` written by hand is `public Result<Port, DecodeError> decode<D>(ref D from) where D : IDecoder`, called on
+   the type, `Port.decode(ref from)`, and a type of the language is read the same way, `int.decode(ref from)`.
+   `DecodeError` is one `open` enum of codes, and the error of a value, with its path, is kept by the decoder, which
+   gives the list of every error with its own (choices 3212 and 3213).
+
 ## The model
 
 3. **What a format sees** is one of a few kinds of value. *Decided when the part started ([choice
@@ -172,6 +181,13 @@ compiler, not text in a tag or the arguments of an attribute.
    `DateTime`, `DateTimeOffset` and `Uuid` are kinds of the model of their own, as `decimal` is ([proposal
    15](#kinds-of-their-own)). *As built on 9 December 2026 (choice 3209):* `Duration`, `Instant` and `SocketAddress`
    write their text in the slice of reading, where each is read back too; until then a field of one is an error.
+   *As built in [the second slice](../../decisions/2026-12-09.md#the-second-slice-of-the-fields) (choices 3216 and
+   3217):* an `Instant` is not in the model, since it is a moment of this machine's clock, which no other machine reads:
+   a field of one is an error at its type, which says to write the time between two of them, a `Duration`. A `Duration`
+   is the text `format` writes in a format people read (`1.5s`, `-2ms`), read back by a new `Duration.parse`, and its
+   nanoseconds, a `long`, in another; a `SocketAddress` is its text in every format. Both are written and read by
+   functions of the model, not by methods of their own, so a program that names a `Duration` does not check the model
+   too.
 
 ## Writing
 
@@ -225,6 +241,14 @@ compiler, not text in a tag or the arguments of an attribute.
    - **A number that does not fit its field is an error,** never wrapped or cut, and a fraction is an error in a
      field of whole numbers.
 
+   *As built on 9 December 2026, in [the second slice](../../decisions/2026-12-09.md#the-second-slice-of-the-fields):*
+   each rule is a code of `DecodeError`: a member left out is `Missing`, a `null` outside a `T?` is `Null`, a member
+   twice `Twice`, a value of another kind `WrongKind` and a number that does not fit `OutOfRange` (choice 3213). An item
+   given twice to a `HashSet`, a key given twice to a `HashMap` and a flag given twice are `Twice` too, where serde and
+   .NET keep one of them without a word (3219). An array of a length, `T[N]`, is read only as a field and only when its
+   item has a zero value, and a list of another length is `WrongLength` (3220). The body of `decode` is built where it
+   is checked, from the types of the fields as they are known there, so each copy of a generic type has its own.
+
 7. **The names of a type are a table made while compiling,** one for each type that names one of the two interfaces:
    each name as it is written (camelCase), and in the cases formats ask for, snake_case, kebab-case, PascalCase and
    UPPER_CASE with underscores, made once, so a case asked for at run time costs nothing. *Decided when the part
@@ -233,6 +257,10 @@ compiler, not text in a tag or the arguments of an attribute.
    lookup is code made for the type, called straight from its `decode`: by the length of the name, then by its
    bytes, trying first the field after the one found last, since members mostly come in the order they were written
    (the order System.Text.Json tries first too).
+   *As built on 9 December 2026 (choice [3218](../../decisions/2026-12-09.md#the-second-slice-of-the-fields)):* the
+   lookup is no code made for each type but `TypeNames.find(name, case, first)`, a function of `std` that every format
+   calls, by the length of the name and then by its bytes, with the member `first` tried before the others. The table is
+   the one `encode` gives the encoder.
 
 8. **A type that writes its own `create` gets no `decode` made for it;** it writes its own, which may read a plain
    struct and give it to `create`. *Decided when the part started ([choice
@@ -240,7 +268,9 @@ compiler, not text in a tag or the arguments of an attribute.
    it is given ([constructor](../../rules/types.md#constructor)), and a `decode` made from the fields would let
    input from outside past those checks, which is what a field that is not `public` already prevents for a literal
    in another module. Java's serialization made objects without their constructors, and its records are read through
-   theirs.
+   theirs. *Built on 9 December 2026 in the second slice, not with the words on a field (choice
+   [3215](../../decisions/2026-12-09.md#the-second-slice-of-the-fields)):* a type made by a `create` of its own that
+   names `IDecodable` writes its `decode`, and the compiler says so at the name of the type.
 
 **The errors of reading** (choices 3079 to 3081, decided with the attributes and kept when they were let go):
 - **An error is a value, not only a text** (3079): its code (a member missing, a `null` in a field that is not a
@@ -259,7 +289,11 @@ compiler, not text in a tag or the arguments of an attribute.
   of the range of its type, a member twice) is kept, the reading goes on, and all are given together, up to the
   limit the format is given, 100 for a request ([choice
   3093](../../decisions/2026-12-08.md#checks-of-what-a-request-sent)), so an answer lists every member that is wrong
-  at once, as ASP.NET Core's validation does.
+  at once, as ASP.NET Core's validation does. *As built on 9 December 2026 (choice
+  [3213](../../decisions/2026-12-09.md#the-second-slice-of-the-fields)):* the codes that stop are `InvalidInput`,
+  `TooDeep`, `TooLarge`, `TooManyErrors` and `ReadFailed`, as `stops()` says; the `decode` the compiler writes keeps the
+  first code that does not stop, reads the rest of its value and gives that code, and the list of every error, with its
+  path and its place, is the format's, given with its own error.
 
 ## Words on a field
 
@@ -328,6 +362,11 @@ Not taken, each with its reason:
       column for JSON, a column for a row). A name from the input is written with what cannot be seen escaped,
       as the errors of `std.json` are today, and no value from the input is put into an error.
 
+    *As built on 9 December 2026, in [the second slice](../../decisions/2026-12-09.md#the-second-slice-of-the-fields)
+    (choices 3212 and 3213):* the model holds the limits as calls and codes of the decoder: `beginList` and `beginMap`
+    give the count the input says, never more than the rest of it can hold, and `TooDeep`, `TooLarge` and
+    `TooManyErrors` stop the reading. A format keeps them; the first that reads input from outside is JSON's.
+
 ## Reading without a copy
 
 12. **A struct that carries a borrow can be read without copying its text.** *Decided when the part started ([choice
@@ -340,7 +379,12 @@ Not taken, each with its reason:
     a decoder that lends text, and a `decode` of a type with a source, whose signature is set in the slice of
     reading, with a decoder of the tests that lends, before any format is written against `IDecodable`; serde added
     the borrow to `Deserialize` in its 1.0, and every `Deserialize` written by hand broke. The JSON part is set out
-    in [`json.md`](json.md) and decided with it.
+    in [`json.md`](json.md) and decided with it. *Set on 9 December 2026, in [the second
+    slice](../../decisions/2026-12-09.md#the-second-slice-of-the-fields) (choice 3214):* the signature comes in a slice
+    of its own, the next: a type parameter lent with `ref` may then be a type that carries a borrow, a decoder that
+    lends from its input names `ILendingDecoder<from source>`, and a type that borrows reads itself with
+    `decode<D>(ref D from) from from.source`. The `decode` of a type that owns what it holds, and `IDecoder`, stay as
+    they are.
 
 ## Formats
 
@@ -354,7 +398,11 @@ Not taken, each with its reason:
     (proposal 14), since an interface of `std` gains no method after ([choice
     3151](../../decisions/2026-12-08.md#growing-without-breaking)): every call the members the compiler writes make
     is in them from their first version, and a call that may carry more takes a struct, which gains fields. The
-    exact list is set by the first slice, with the writer and the reader of JSON written against it.
+    exact list is set by the first slice, with the writer and the reader of JSON written against it. *As built on 9
+    December 2026:* `IEncoder` has 28 calls ([the first
+    slice](../../decisions/2026-12-09.md#the-first-slice-of-the-fields)) and `IDecoder` 29 ([choice
+    3212](../../decisions/2026-12-09.md#the-second-slice-of-the-fields)), each but `readable`, `fail` and `missing`
+    giving a `Result` with a `DecodeError`; the writer and the reader of JSON are written against them in its part.
 
 ## A description of a type
 
@@ -508,15 +556,18 @@ names of the table, in every version.
 ## The slices
 
 1. **Writing.** *Built on 9 December 2026 ([choices 3203 to
-   3210](../../decisions/2026-12-09.md#the-first-slice-of-the-fields)).* The error of `std.encoding` renamed `EncodingError` (choice 3200); the model and the two interfaces
-   in `std`; the `open` union of the kinds of proposal 15, with the variants of the types that are built by then,
-   `DateTime` and `DateTimeOffset`; `encode` made for every kind of type, `encode` written by hand, and an encoder
-   of the tests that writes what it is told, line by line. The page of types on the site gains `IEncodable`.
-2. **Reading.** `decode`, the table of names and its lookup, the rules of proposal 6, the limits of proposal 11, the
-   errors, gathered, and the signature of a `decode` that lends, tried with a decoder of the tests that lends
-   (proposal 12); `IDecodable` on the site.
-3. **The words on a field**, `as` and `skip`, `skip` in the text the compiler makes for `IFormattable` too, and the
-   rule of `create`.
+   3210](../../decisions/2026-12-09.md#the-first-slice-of-the-fields)).* The error of `std.encoding` renamed
+   `EncodingError` (choice 3200); the model and the two interfaces in `std`; the `open` union of the kinds of proposal
+   15, with the variants of the types that are built by then, `DateTime` and `DateTimeOffset`; `encode` made for every
+   kind of type, `encode` written by hand, and an encoder of the tests that writes what it is told, line by line. The
+   page of types on the site gains `IEncodable`.
+2. **Reading.** *Built in its first half on 9 December 2026 ([choices 3212 to
+   3220](../../decisions/2026-12-09.md#the-second-slice-of-the-fields)).* `decode`, the table of names and its lookup,
+   the rules of proposal 6, the limits of proposal 11 as codes of the decoder, the errors, gathered, and the rule of
+   `create`, which was to come with the words on a field (choice 3215); `Duration` and `SocketAddress` written and read
+   as their text; `IDecodable` on the site. **Its second half is a slice of its own,** the next (choice 3214): the
+   signature of a `decode` that lends, tried with a decoder of the tests that lends (proposal 12).
+3. **The words on a field**, `as` and `skip`, and `skip` in the text the compiler makes for `IFormattable` too.
 4. **Reading without a copy in JSON,** its reading in place, when [`json.md`](json.md) is built.
 5. **A description of a type,** `describe` and `IDescriber`, with the last slice of
    [routing](http-routing.md#the-slices), which writes it into OpenAPI.

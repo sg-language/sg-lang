@@ -153,7 +153,7 @@ are for, the memory, as one budget.
    | A union | an object whose first member names the variant, then what the variant carries (proposal 5) |
    | `DateTime`, `DateTimeOffset` | a string in RFC 3339, a moment of the model ([`fields.md`, proposal 15](fields.md#kinds-of-their-own)) |
    | `Uuid` | a string, its text of RFC 9562 ([`uuid.md`](uuid.md#its-text-and-its-bytes)) |
-   | `Duration`, `Instant` | the text each writes and reads by hand ([`fields.md`](fields.md#the-model), proposal 4) |
+   | `Duration`, `SocketAddress` | a string, the text each prints (`"1.5s"`, `"127.0.0.1:8080"`), read back by its `parse` ([`fields.md`](fields.md#the-model), proposal 4, as built on 9 December 2026); an `Instant` is in no format, a moment of this machine's clock alone (choice [3216](../../decisions/2026-12-09.md#the-second-slice-of-the-fields)) |
 
    A distinct type is what its type is. The names written are those of [the table of names](fields.md#reading)
    (proposal 7), in the case the options ask for (proposal 9), and `as "name"` wins over every case.

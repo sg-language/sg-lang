@@ -32,9 +32,10 @@ shown each place a new variant has to be handled. Every module of a package is i
 of `std`. The modules of a program are one package too, so `open` on a type of a program changes nothing.
 
 These types of `std` are open, since a later version may add to them: `IoError`, `NumberError`, `DateError`,
-`DbError`, `DbValue`, `EncodingError`, `FileKind`, `FileChange`, `Signal`, `ProcessError`, `VariableError`,
-`CommandLineError`, `CompressError`, `ZipError`, `ZipMethod`, `JsonErrorKind` and `RegexErrorKind`. Those whose
-variants are settled are not: `JsonValue` has what JSON has, and `DayOfWeek` has seven days.
+`DbError`, `DbValue`, `EncodingError`, `DecodeError`, `ValueKind`, `SpecialKind`, `SpecialValue`, `NameCase`,
+`FileKind`, `FileChange`, `Signal`, `ProcessError`, `VariableError`, `CommandLineError`, `CompressError`,
+`ZipError`, `ZipMethod`, `JsonErrorKind` and `RegexErrorKind`. Those whose variants are settled are not:
+`JsonValue` has what JSON has, and `DayOfWeek` has seven days.
 
 `open` stands after `public` and before `union` or `enum`. It is not written on a `flags enum`, which `match`
 does not take apart, nor on a struct or a union of fields. It changes nothing when the program runs: an open type

@@ -28,9 +28,12 @@ overflow panics in a debug build and in a test, and wraps in a release build.
 | `Duration plus(read this, Duration other)`, `minus(read this, Duration other)` | The sum, the difference |
 | `Duration times(read this, long factor)` | The span `factor` times |
 | `int compare(read this, read Duration other)` | Negative, 0 or positive |
+| `Result<Duration, NumberError> Duration.parse(read string text)` | The span of a text as `print` writes it: a whole number, as many digits after the point as its unit holds, and the unit, `ns`, `µs` (or `us`), `ms` or `s`; `Invalid` at the byte where the text stops being one, `OutOfRange` for a span longer than a `Duration` holds |
 
-`print` writes it in the unit its size calls for, with the fewest digits after the point: `1.5s`, `250ms`,
-`3µs`, `-2ms`, `0s`. Seconds stay seconds: `90s`.
+`print` writes it in the unit its size calls for, with the fewest digits after the point: `1.5s`, `250ms`, `3µs`,
+`-2ms`, `0s`. Seconds stay seconds: `90s`. `Duration.parse` reads that text back, so a span written into a format
+people read comes back as it was ([Reading a value from a format](encoding.md#reading-a-value-from-a-format)); a
+text of several units, `1m30s`, is not one.
 
 ```sg
 void main() {
@@ -44,6 +47,11 @@ void main() {
     print(total)
     print(total.minus(Duration.fromSeconds(4)))
     print($"{step < total} {step.compare(read total)}")
+    print(Duration.parse("-1.25s") ?? Duration.fromSeconds(0))
+    match Duration.parse("1m30s") {
+        Ok(span) => print(span)
+        Error(e) => print($"not a span: {e}")
+    }
 }
 ```
 
@@ -58,6 +66,8 @@ It prints:
 3.5s
 -500ms
 true -1
+-1.25s
+not a span: Invalid(1)
 ```
 
 ## `Instant`
@@ -69,7 +79,8 @@ true -1
 | `Duration since(read this, Instant earlier)` | The time from `earlier` to this; negative when `earlier` is later |
 | `Instant plus(read this, Duration span)`, `minus(read this, Duration span)` | A moment a span later, or earlier |
 
-Only the time between two instants means something, so an `Instant` is not printed:
+Only the time between two instants means something, so an `Instant` is not printed, and is not written into a
+format or read from one:
 
 ```sg error
 void main() {

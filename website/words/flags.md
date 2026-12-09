@@ -61,10 +61,11 @@ bit of `n` is no flag. 0 is the set with no flag. The bits that are no flag are 
 every flag: `Access.fromValue(n & (uint)~Access.none()) ?? Access.none()`. `(Access)n` is an error whose hint is `fromValue`, since not
 every number is a set.
 
-The language gives a `flags enum` what a set needs: it is `ICopyable`, `IEquatable`, `IHashable`,
-`IFormattable` and `IEncodable` with nothing written, so a set is the key of a `HashMap` and an item of a `HashSet`,
-and a format writes it as the list of its flags; it takes no interface after its integer type. It may have methods of its own after its flags, as any enum; `has`,
-`isEmpty`, `none` and `fromValue` are the language's and are not written again.
+The language gives a `flags enum` what a set needs: it is `ICopyable`, `IEquatable`, `IHashable`, `IFormattable`,
+`IEncodable` and `IDecodable` with nothing written, so a set is the key of a `HashMap` and an item of a
+`HashSet`, and a format writes it as the list of its flags and reads it back from one, where a flag given twice
+is an error; it takes no interface after its integer type. It may have methods of its own after its flags, as any
+enum; `has`, `isEmpty`, `none` and `fromValue` are the language's and are not written again.
 
 A set is no one variant, so `match` and `is` do not take it apart: a flag is asked for with `has`.
 
