@@ -1896,6 +1896,13 @@ fn offers_the_decode_the_compiler_writes() {
     let found = client.asked_at("textDocument/hover", &uri, place(text, "decode(ref from)", 0, 0));
     let shown = found.get("contents").get("value").as_str().expect("`Order.decode` is shown").to_string();
     assert!(shown.starts_with("```sg\nResult<T, DecodeError> T.decode<D>(ref D from)\n```\n\nFor an IDecodable struct"), "{shown}");
+    // That of a type parameter is shown with the row of every type parameter, and its
+    // parameter where the call is being written.
+    let found = client.asked_at("textDocument/hover", &uri, place(text, "decode(ref from)", 1, 0));
+    let shown = found.get("contents").get("value").as_str().expect("`T.decode` is shown").to_string();
+    assert!(shown.starts_with("```sg\nResult<T, DecodeError> T.decode<D>(ref D from)\n```\n\nWith IDecodable"), "{shown}");
+    let found = client.asked_at("textDocument/signatureHelp", &uri, place(text, "decode(ref from)", 1, "decode(".len()));
+    assert_eq!(found.get("signatures").as_array().first().and_then(|shown| shown.get("label").as_str()), Some("Result<T, DecodeError> T.decode<D>(ref D from)"), "{found:?}");
     for (from, to, offered) in [
         ("    _ = Order.decode(ref from)", "    _ = Order.|", true),
         ("    _ = Order.decode(ref from)", "    _ = Plain.|", false),

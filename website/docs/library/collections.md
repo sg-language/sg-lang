@@ -455,7 +455,7 @@ one declared with it: a window taken from that window is not told apart from the
 |---|---|
 | `s[i]`, `for x in s`, `length`, `get` | As on a list; a slice lends its items |
 | `indexOf`, `contains`, `binarySearch`, `lowerBound`, `upperBound`, `binarySearchBy`, `lowerBoundBy`, `upperBoundBy`, `findIndex` | As on a list, the places counted from the start of the slice |
-| `any`, `all`, `count`, `find`, `filter` | As on a list |
+| `any`, `all`, `count`, `find`, `filter`, `map` | As on a list; `filter` and `map` give a `List` |
 | `sort`, `sortBy`, `sortByKey`, `reverse`, `copyFrom`, `s[i] = v` | Only through a `ref T[]`; `xs[2..5].sort()` sorts those items where they are, `buf[0..n].copyFrom(buf[k..k + n])` copies inside one list |
 
 ```sg

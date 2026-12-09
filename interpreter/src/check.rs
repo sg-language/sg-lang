@@ -18667,6 +18667,11 @@ impl<'a> Checker<'a> {
         // `Entropy.fill` there is the compiler's, not the program's `Entropy`.
         let program_type = |name: &str| self.names.module(recv.span) == STD_MODULE && self.names.spans.get(name).is_some_and(|at| self.names.module(*at) != STD_MODULE);
         match &recv.kind {
+            // A type parameter in front of the dot: the function its `where` gives the type
+            // itself, `T.decode(ref from)`, is a row of every type parameter (choice 3212).
+            ExprKind::Var(param) if self.find(param).is_none() && self.generics.iter().any(|generic| generic.name == *param) => {
+                crate::help::member("type parameter", name).iter().any(|row| row.is_static).then(|| "type parameter".to_string())
+            }
             ExprKind::Var(name) if self.find(name).is_none() && !program_type(name) => Some(match Ty::from_name(name) {
                 Some(ty) if ty.is_number() => "number".to_string(),
                 _ => name.clone(),
