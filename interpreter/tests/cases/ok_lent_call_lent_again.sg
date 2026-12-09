@@ -1,0 +1,121 @@
+// What a call lends is lent again with `read` where it is passed on: the borrow the call gave is
+// the one that goes on, to a function, a name, a `return`, a receiver.
+union Shape {
+    Circle(long radius)
+    Box(long width, long height)
+}
+
+struct Names {
+    string written
+    List<Names> variants
+    List<long> numbers
+    HashMap<string, long> ages
+    Shape shape
+    (long, string) pair
+    long[3] row
+
+    public read Names carried(read this, nint index) {
+        return this.variants[index]
+    }
+
+    // The borrow of a call, lent again as what the method returns.
+    public read Names first(read this) {
+        return read this.carried(0)
+    }
+
+    public read string typeName(read this) {
+        return read this.written
+    }
+
+    public read List<long> all(read this) {
+        return read this.numbers
+    }
+
+    public read HashMap<string, long> known(read this) {
+        return read this.ages
+    }
+
+    public read Shape form(read this) {
+        return read this.shape
+    }
+
+    public read (long, string) both(read this) {
+        return read this.pair
+    }
+
+    public read long[] cells(read this) {
+        return read this.row
+    }
+}
+
+void show(read Names names, nint index) {
+    print($"{names.typeName()} {index}")
+}
+
+long sum(read List<long> items) {
+    long total = 0
+    for item in items {
+        total += item
+    }
+    return total
+}
+
+long area(read Shape shape) {
+    return match shape {
+        Circle(radius) => radius * radius * 3
+        Box(width, height) => width * height
+    }
+}
+
+read Names pick(read Names names) {
+    return read names
+}
+
+read T head<T>(read List<T> items) {
+    return items[0]
+}
+
+Names leaf(string written) {
+    return Names {
+        written = written, variants = List<Names>(), numbers = List<long>(), ages = HashMap<string, long>(),
+        shape = Shape.Circle(1), pair = (0, "none"), row = long[3] { 0, 0, 0 }
+    }
+}
+
+void main() {
+    var deep = leaf("deep")
+    var inner = leaf("inner")
+    inner.variants.add(deep)
+    inner.numbers.add(4)
+    inner.numbers.add(5)
+    inner.ages.add("ada", 36)
+    inner.shape = Shape.Box(3, 4)
+    inner.pair = (7, "seven")
+    inner.row = long[3] { 1, 2, 3 }
+    var outer = leaf("outer")
+    outer.variants.add(inner)
+
+    // To a function, from a method and from a function, once and in a chain.
+    show(read outer.carried(0), 0)
+    show(read pick(read outer), 1)
+    show(read outer.carried(0).carried(0), 2)
+    show(read pick(read outer.carried(0)), 3)
+    show(read outer.first(), 4)
+    show(read head<Names>(read outer.variants), 5)
+
+    // To a name.
+    var held = read outer.carried(0)
+    show(read held, 6)
+
+    // As the receiver of a call.
+    print((read outer.carried(0)).typeName())
+
+    // The collections, a union, a tuple and an array.
+    print(sum(read outer.carried(0).all()))
+    print((read outer.carried(0).known()).length())
+    print(area(read outer.carried(0).form()))
+    var both = read outer.carried(0).both()
+    print($"{both.0} {both.1}")
+    var cells = read outer.carried(0).cells()
+    print(cells[0] + cells[1] + cells[2])
+}
