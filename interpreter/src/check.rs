@@ -313,8 +313,6 @@ pub(crate) struct AllSaid {
     /// The enums whose variants carry nothing, which may be the key of a map that is written
     /// (choice 3189).
     plain_enums: HashSet<String>,
-    /// The `flags enum`s, whose zero is the set with no flag in it (choice 3164).
-    flags_enums: HashSet<String>,
 }
 
 /// The types that have one interface: those written with it after `:`. A generic struct
@@ -379,7 +377,7 @@ impl Said {
             "IEquatable" => has(ty, self, true),
             "IHashable" => has(ty, self, false) && !matches!(ty, Ty::Ptr(_) | Ty::Nullable(_) | Ty::Shared(..) | Ty::Weak(..)),
             "IEncodable" => can_encode(ty, self),
-            "IDecodable" => can_decode(ty, self, false),
+            "IDecodable" => can_decode(ty, self),
             _ => match ty {
                 Ty::Int(_) | Ty::Float(_) | Ty::Distinct(..) | Ty::Char | Ty::Str => true,
                 Ty::Struct(name) | Ty::Enum(name) => self.contains(name),
@@ -3110,8 +3108,7 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
     // it (choice 2825).
     // A flags enum is written as a list of its flags (choice 3207), which is no key of a map.
     let plain_enums = prog.enums.iter().filter(|decl| decl.word() == "enum" && decl.flags.is_none()).map(|decl| decl.name.clone()).collect();
-    let flags_enums = prog.enums.iter().filter(|decl| decl.flags.is_some()).map(|decl| decl.name.clone()).collect();
-    let all = Rc::new(AllSaid { copyable, clonable, formattable, equatable, keys, comparable, encodable, decodable, plain_enums, flags_enums });
+    let all = Rc::new(AllSaid { copyable, clonable, formattable, equatable, keys, comparable, encodable, decodable, plain_enums });
     let said = |interface: &'static str| Said::of(&all, interface);
     let (copyable, formattable, equatable, comparable) = (said("ICopyable"), said("IFormattable"), said("IEquatable"), said("IComparable"));
     names.keys = said("IHashable");
@@ -3309,7 +3306,7 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
     }
 
     // What a type promises after `:` must hold for everything it carries.
-    let sets = Promised { names, src, copyable: &copyable, formattable: &formattable, equatable: &equatable, keys: &names.keys, comparable: &comparable, clonable: &names.clonable, encodable: &names.encodable, decodable: &names.decodable };
+    let sets = Promised { names, src, structs: &structs, enums: &enums, copyable: &copyable, formattable: &formattable, equatable: &equatable, keys: &names.keys, comparable: &comparable, clonable: &names.clonable, encodable: &names.encodable, decodable: &names.decodable };
     for decl in &prog.structs {
         let info = &structs[&decl.name];
         // A generic struct has an interface for the types that have it (choice 2825): what it
@@ -3706,7 +3703,7 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
     }
     // The consts the parser made for the numbers of variants.
     let numbers: HashSet<String> = prog.enums.iter().flat_map(|decl| &decl.variants).filter_map(|variant| variant.number.clone()).collect();
-    let sets = Promised { names, src, copyable: &copyable, formattable: &formattable, equatable: &equatable, keys: &names.keys, comparable: &comparable, clonable: &names.clonable, encodable: &names.encodable, decodable: &names.decodable };
+    let sets = Promised { names, src, structs: &structs, enums: &enums, copyable: &copyable, formattable: &formattable, equatable: &equatable, keys: &names.keys, comparable: &comparable, clonable: &names.clonable, encodable: &names.encodable, decodable: &names.decodable };
     for decl in &mut prog.consts {
         let ty = const_table.types[&decl.name].clone();
         let first = Scope { consts: decl.visible.clone(), ..Scope::default() };
@@ -3806,7 +3803,7 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
 /// statics, a program without an operating system) waits until every body is whole.
 fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag> {
     let Decls { names, copyable, formattable, equatable, comparable, structs, enums, sigs, consts: const_table } = decls;
-    let sets = Promised { names, src, copyable, formattable, equatable, keys: &names.keys, comparable, clonable: &names.clonable, encodable: &names.encodable, decodable: &names.decodable };
+    let sets = Promised { names, src, structs, enums, copyable, formattable, equatable, keys: &names.keys, comparable, clonable: &names.clonable, encodable: &names.encodable, decodable: &names.decodable };
     // What gives the value of a static of a block sees the consts and statics of the blocks
     // around it.
     let sees: HashMap<String, Scope> = prog.statics.iter().map(|decl| (decl.init.clone(), Scope { consts: decl.consts.clone(), statics: decl.statics.clone(), ..Scope::default() })).collect();
@@ -6484,6 +6481,103 @@ impl NoZero {
 /// Which values are zero values, for a message that says a type has none.
 const ZERO_VALUES: &str = "the zero values are 0, `false`, `null`, `\"\"`, an empty collection and the set of no flag, and the structs, tuples and arrays made of them";
 
+/// What tells whether a type has a zero value in the code of a module: the checker's, and that of
+/// the declarations, which ask it of the items of a `T[N]` field read from a format before any
+/// body is read (choice 3220).
+struct Zeros<'z> {
+    structs: &'z Structs,
+    enums: &'z Enums,
+    module: &'z str,
+}
+
+impl Zeros<'_> {
+    /// Whether a value of `ty` has a zero (choices 3154 and 3164 to 3171): what a field that a
+    /// literal leaves out takes when it has no default, and every item of `T[N]` written alone.
+    /// `None` when it has one; otherwise the type that has none, the field's own or one inside
+    /// it. A struct has one where it may be built field by field and each field without a
+    /// default has one: `S {}`.
+    fn no_zero(&self, ty: &Ty, seen: &mut Vec<String>) -> Option<NoZero> {
+        let none = |what: Option<String>| Some(NoZero { ty: ty.clone(), what, through: Vec::new() });
+        let named = |what: &str| none(Some(what.to_string()));
+        match ty {
+            Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Str | Ty::Nullable(_) | Ty::Raw(_) | Ty::CFunc(..) | Ty::List(_) | Ty::Map(..) | Ty::Set(_) | Ty::Vector(..) => None,
+            // What it holds starts at its zero (3166); every item of an array does (3167), and
+            // every item of a tuple.
+            Ty::Atomic(inner) | Ty::Array(inner, _) => self.no_zero(inner, seen),
+            Ty::Tuple(items, _) => items.iter().find_map(|item| self.no_zero(item, seen)),
+            // The set with no flag in it (3164).
+            Ty::Enum(name) if self.enums.get(name.as_str()).is_some_and(|info| info.flags.is_some() && info.numbers.is_some()) => None,
+            // No variant is one nobody chose.
+            Ty::Enum(name) => match self.enums.get(name.as_str()).is_some_and(|info| info.variants.iter().any(|(_, fields)| !fields.is_empty())) {
+                true => named("a union"),
+                false => named("an enum"),
+            },
+            Ty::Result(..) => named("a union"),
+            Ty::Struct(name) => {
+                let info = self.structs.get(name.as_str())?;
+                if info.opaque {
+                    return named("a type of C whose insides SG does not see");
+                }
+                if info.shape.union {
+                    return named("a union");
+                }
+                // A struct of another module is built field by field where every field is
+                // `public` (`built_here`); `DateTime`, `Duration` and `Instant` are made by their
+                // functions, so that a field forgotten never holds a date nobody chose (3154).
+                if !sees_inside(self.module, name) {
+                    match (std_made(name, info), info.open.iter().position(|open| !open)) {
+                        (true, _) => return named("made by its functions"),
+                        (false, Some(position)) => return named(&format!("whose field `{}` is not public here", info.fields[position].0)),
+                        (false, None) => {}
+                    }
+                }
+                if seen.contains(name) {
+                    return named("a struct that holds itself");
+                }
+                seen.push(name.clone());
+                let inside = info.fields.iter().zip(&info.defaults).filter(|(_, default)| default.is_none()).find_map(|((field, field_ty), _)| {
+                    self.no_zero(field_ty, seen).map(|mut why| {
+                        why.through.insert(0, (ty.clone(), field.clone()));
+                        why
+                    })
+                });
+                seen.pop();
+                inside
+            }
+            // An id that nobody chose (3168); a character nobody chose (3165).
+            Ty::Distinct(..) => named("a distinct type"),
+            Ty::Param(..) => named("a type parameter"),
+            Ty::Interface(_) | Ty::Func(..) | Ty::Ptr(_) | Ty::Shared(..) | Ty::Weak(..) | Ty::Locked(_) | Ty::Task(_) | Ty::Group | Ty::Channel(_) | Ty::Sender(_) | Ty::Source | Ty::Token => none(None),
+            Ty::Listener(_) | Ty::Socket(_) | Ty::Reader(_) | Ty::Writer | Ty::CString | Ty::Char | Ty::Read(_) | Ty::Ref(_) | Ty::Slice(_) | Ty::TextIter(_) => none(None),
+            Ty::Fmt | Ty::Void | Ty::Never | Ty::Null | Ty::Entry(..) | Ty::Formatter => none(None),
+        }
+    }
+}
+
+/// Whether code of `module` sees what the type `owner` keeps to its module: in that module, and in
+/// all of `std` what any of its modules keeps (`std.files` builds a `DateTime` field by field,
+/// `std.os` asks `Path` how long a root is): the modules of `std` are one code, set apart only for
+/// their names (choice 2972). A program sees none of it.
+fn sees_inside(module: &str, owner: &str) -> bool {
+    let of = module_of(owner);
+    of == module || (crate::source::names_std(of) && crate::source::names_std(module))
+}
+
+/// Whether `name` is a type of `std` that a program never builds field by field, made by its
+/// functions (`built_here`).
+fn std_made(name: &str, info: &StructInfo) -> bool {
+    // A struct of options (`JsonOptions`) has every field public and none `readonly`: the program
+    // writes what it wants. The others of `std` are made by their functions.
+    let options = !info.open.is_empty() && info.open.iter().all(|open| *open) && !info.readonly.iter().any(|readonly| *readonly);
+    // So are those of the modules that were files at the top of `std` (`FileInfo`, `DirectoryRoot`;
+    // choices 2972 to 2976), as they were there, and those of the other modules inside it that the
+    // table of makers names; the others, which were packages, are told which field is not public,
+    // as before.
+    let module = module_of(name);
+    let told = module == STD_MODULE || STD_FROM_THE_TOP.contains(&module) || (crate::source::names_std(module) && std_makers(short_name(name)) != STD_MADE_ON_THE_TYPE);
+    told && !options && !is_error_type(name)
+}
+
 /// Whether the zero value of the type has a struct in it, whose zero is the literal of its
 /// defaults and not all zero bytes.
 fn holds_struct(ty: &Ty) -> bool {
@@ -8038,6 +8132,9 @@ fn type_methods<'t>(
 struct Promised<'s> {
     names: &'s Names,
     src: &'s str,
+    /// The structs and the enums, which tell which types have a zero (`Zeros`).
+    structs: &'s Structs,
+    enums: &'s Enums,
     clonable: &'s Said,
     copyable: &'s Said,
     formattable: &'s Said,
@@ -8188,7 +8285,7 @@ where
     // `decode` of its own, which gives them to `create` (choice 3215).
     if sets.decodable.contains(name) {
         match written.iter().find(|func| func.name == "decode") {
-            Some(func) if func.made => all_decodable(name, fields(), sets.decodable)?,
+            Some(func) if func.made => all_decodable(name, fields(), sets.decodable, &Zeros { structs: sets.structs, enums: sets.enums, module: module_of(name) })?,
             Some(func) => decode_written(&this_ty, func, &methods["decode"])?,
             None if methods.contains_key("create") => {
                 let short = short_name(base_name(name));
@@ -8462,6 +8559,8 @@ fn writes_for_the_compiler(name: &str) -> bool {
             | "decodeDateTimeOffset"
             | "decodeField"
             | "decodeNullableField"
+            | "decodeArrayField"
+            | "decodeBytesField"
             | "keep"
     );
     writes || reads || tuple.is_some_and(|count| (2..=TUPLE_ITEMS_ENCODED).contains(&count))
@@ -8505,61 +8604,72 @@ fn map_key(key: &Ty, said: &Said) -> bool {
     }
 }
 
-/// Whether a value of this type can be read from a format (choices 3191, 3212). `field`: the
-/// value is a field of a struct or what a variant of a union carries, the one place a `T[N]` is
-/// read (choice 3220).
-fn can_decode(ty: &Ty, decodable: &Said, field: bool) -> bool {
-    undecodable(ty, decodable, field).is_none()
+/// Whether a value of this type can be read from a format (choices 3191, 3212), anywhere but as a
+/// field, the one place a `T[N]` is read (choice 3220).
+fn can_decode(ty: &Ty, decodable: &Said) -> bool {
+    undecodable(ty, decodable, None).is_none()
 }
 
 /// What stands in the way of reading a value of `ty` from a format, as `unencodable` tells it
 /// of writing: the model reads what it writes, but a slice, which only looks at items, and an
-/// array anywhere but in a field, of items with a zero to fill it first (choice 3220).
-fn undecodable<'t>(ty: &'t Ty, decodable: &Said, field: bool) -> Option<(&'t Ty, bool)> {
+/// array anywhere but in a field, of items with a zero to fill it first (choice 3220). `field`:
+/// the value is a field of a struct or what a variant of a union carries, with what tells which
+/// items have a zero there.
+fn undecodable<'t>(ty: &'t Ty, decodable: &Said, field: Option<&Zeros>) -> Option<(&'t Ty, bool)> {
     match ty {
         Ty::Int(_) | Ty::Float(_) | Ty::Distinct(..) | Ty::Bool | Ty::Char | Ty::Str => None,
         Ty::Struct(name) | Ty::Enum(name) if decodable.contains(name) || SPECIAL_KINDS.contains(&name.as_str()) => None,
         Ty::Param(_, bounds) if bounds.has("IDecodable") => None,
-        Ty::Ptr(inner) | Ty::Shared(inner, _) | Ty::Nullable(inner) => undecodable(inner, decodable, false),
-        Ty::List(item) | Ty::Set(item) => undecodable(item, decodable, false),
-        Ty::Array(item, _) if field && filled_in_place(item, decodable) => undecodable(item, decodable, false),
+        Ty::Ptr(inner) | Ty::Shared(inner, _) | Ty::Nullable(inner) => undecodable(inner, decodable, None),
+        Ty::List(item) | Ty::Set(item) => undecodable(item, decodable, None),
+        Ty::Array(item, _) if field.is_some_and(|zeros| filled_in_place(item, zeros)) => undecodable(item, decodable, None),
         Ty::Map(key, _) if !map_key(key, decodable) => Some((key, true)),
-        Ty::Map(key, value) => undecodable(key, decodable, false).or_else(|| undecodable(value, decodable, false)),
-        Ty::Tuple(items, _) if items.len() <= TUPLE_ITEMS_ENCODED => items.iter().find_map(|item| undecodable(item, decodable, false)),
+        Ty::Map(key, value) => undecodable(key, decodable, None).or_else(|| undecodable(value, decodable, None)),
+        Ty::Tuple(items, _) if items.len() <= TUPLE_ITEMS_ENCODED => items.iter().find_map(|item| undecodable(item, decodable, None)),
         _ => Some((ty, false)),
     }
 }
 
-/// Whether the items of a `T[N]` field are of a type with a zero, which the array holds before
-/// each is read (choice 3220): not a `char`, a distinct type, an enum or a union, none of which
-/// has one, nor an array. A struct is read when it is built field by field.
-fn filled_in_place(item: &Ty, decodable: &Said) -> bool {
-    match item {
-        Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Str | Ty::Nullable(_) | Ty::List(_) | Ty::Map(..) | Ty::Set(_) | Ty::Struct(_) => true,
-        Ty::Enum(name) => decodable.all.flags_enums.contains(name),
-        _ => false,
-    }
+/// Whether the items of a `T[N]` field have a zero, which the array holds before each is read
+/// (choice 3220): not a `char`, a distinct type, an enum, a union, nor a struct that holds one,
+/// none of which has a zero; nor an array, which is read only as a field.
+fn filled_in_place(item: &Ty, zeros: &Zeros) -> bool {
+    !matches!(item, Ty::Array(..)) && zeros.no_zero(item, &mut Vec::new()).is_none()
 }
 
 /// Without a `decode` of its own, an `IDecodable` type is read field by field, so each field is
-/// one a format gives (choice 3191); the mistake names the field.
-fn all_decodable<'d>(name: &str, fields: impl Iterator<Item = (&'d FieldDecl, &'d (String, Ty))>, decodable: &Said) -> Res<()> {
+/// one a format gives (choice 3191); the mistake names the field. `zeros` tells which types have a
+/// zero in the module of the type.
+fn all_decodable<'d>(name: &str, fields: impl Iterator<Item = (&'d FieldDecl, &'d (String, Ty))>, decodable: &Said, zeros: &Zeros) -> Res<()> {
     for (field, (_, ty)) in fields {
-        let Some((inner, key)) = undecodable(ty, decodable, true) else { continue };
+        let Some((inner, key)) = undecodable(ty, decodable, Some(zeros)) else { continue };
         let short = short_name(base_name(name));
         let diag = Diag::error(field.ty.span, format!("`{short}` cannot be read from a format field by field: `{}` is a `{ty}`, which is not `IDecodable`", field.name));
-        return Err(not_decodable_why(diag, inner, key, true));
+        // An array that is the field itself is read in place, when its items have a zero.
+        return Err(not_decodable_why(diag, inner, key, true, (inner == ty).then_some(zeros)));
     }
     Ok(())
 }
 
-/// Why a value is not read from a format, as `not_encodable_why` tells it of writing.
-fn not_decodable_why(diag: Diag, inner: &Ty, key: bool, field: bool) -> Diag {
-    match inner {
-        Ty::Array(item, _) if !field => diag.note(format!("a `{inner}` is read only as a field, of a struct or of a variant of a union")).hint(format!("a `List<{item}>` holds as many items as the input gives")),
-        Ty::Array(item, _) => diag.note(format!("the items of a `{inner}` start at their zero before each is read, and a `{item}` has none")).hint(format!("a `List<{item}>` holds as many items as the input gives")),
-        Ty::Slice(item) => diag.note("a slice looks at items that are somewhere else, and a value read owns what it holds").hint(format!("a `List<{item}>` owns its items")),
-        Ty::Struct(inner) | Ty::Enum(inner) if !key => {
+/// Why a value is not read from a format, as `not_encodable_why` tells it of writing. `field`: the
+/// value is a field; `zeros`, where the array that stands in the way is the field itself, what tells
+/// which items have a zero.
+fn not_decodable_why(diag: Diag, inner: &Ty, key: bool, field: bool, zeros: Option<&Zeros>) -> Diag {
+    // An array is read as a list of as many items, which a format gives as they come.
+    let lists = || format!("a `{}` holds as many items as the input gives", as_lists(inner));
+    match (inner, zeros) {
+        (Ty::Array(..), None) => diag.note(format!("a `{inner}` is read only as a field, of a struct or of a variant of a union")).hint(lists()),
+        (Ty::Array(item, _), Some(_)) if matches!(**item, Ty::Array(..)) => diag.note(format!("each item of a `{inner}` is an array, which is read only as a field")).hint(lists()),
+        (Ty::Array(item, _), Some(zeros)) => {
+            let diag = diag.note(format!("the items of a `{inner}` start at their zero before each is read"));
+            let diag = match zeros.no_zero(item, &mut Vec::new()) {
+                Some(why) => diag.note(why.said()),
+                None => diag,
+            };
+            diag.hint(lists())
+        }
+        (Ty::Slice(item), _) => diag.note("a slice looks at items that are somewhere else, and a value read owns what it holds").hint(format!("a `List<{item}>` owns its items")),
+        (Ty::Struct(inner) | Ty::Enum(inner), _) if !key => {
             let short = short_name(base_name(inner));
             if inner == "std.Instant" {
                 return diag.note("an `Instant` is a moment of this machine's clock, which no other machine reads").hint("write the time between two of them, a `Duration`");
@@ -8570,6 +8680,14 @@ fn not_decodable_why(diag: Diag, inner: &Ty, key: bool, field: bool) -> Diag {
             }
         }
         _ => not_encodable_why(diag, inner, key, false),
+    }
+}
+
+/// An array as the lists that hold as many items: `List<List<int>>` for an `int[2][3]`.
+fn as_lists(ty: &Ty) -> Ty {
+    match ty {
+        Ty::Array(item, _) => Ty::List(Box::new(as_lists(item))),
+        other => other.clone(),
     }
 }
 
@@ -10348,15 +10466,10 @@ impl<'a> Checker<'a> {
 
     // ---- modules ----
 
-    /// Whether the code being checked is in the module of this type: there it sees every
-    /// field and function, elsewhere only the `public` ones.
-    /// Whether the code being checked sees what the type `owner` keeps to its module: in that
-    /// module, and in all of `std` what any of its modules keeps (`std.files` builds a `DateTime`
-    /// field by field, `std.os` asks `Path` how long a root is): the modules of `std` are one code,
-    /// set apart only for their names (choice 2972). A program sees none of it.
+    /// Whether the code being checked sees what the type `owner` keeps to its module
+    /// (`sees_inside`): there it sees every field and function, elsewhere only the `public` ones.
     fn inside(&self, owner: &str) -> bool {
-        let module = module_of(owner);
-        module == self.module || (crate::source::names_std(module) && crate::source::names_std(self.module))
+        sees_inside(self.module, owner)
     }
 
     /// Whether a `match` here ends with `_` on the union or enum `owner` (choice 3153): it is
@@ -10758,7 +10871,7 @@ impl<'a> Checker<'a> {
             return Ok(());
         }
         let short = short_name(name);
-        if self.std_made(name, info) {
+        if std_made(name, info) {
             return Err(Diag::error(span, format!("a `{short}` is made by its functions, not field by field")).hint(std_makers(short)));
         }
         if let Some(position) = info.open.iter().position(|open| !open) {
@@ -10777,79 +10890,14 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// Whether a value of `ty` has a zero (choices 3154 and 3164 to 3171): what a field that a
-    /// literal at `at` leaves out takes when it has no default, and every item of `T[N]` written
-    /// alone. `None` when it has one; otherwise the type that has none, the field's own or one
-    /// inside it. A struct has one where it may be built field by field and each field without
-    /// a default has one: `S {}`.
-    fn no_zero(&self, ty: &Ty, at: Span, seen: &mut Vec<String>) -> Option<NoZero> {
-        let none = |what: Option<String>| Some(NoZero { ty: ty.clone(), what, through: Vec::new() });
-        let named = |what: &str| none(Some(what.to_string()));
-        match ty {
-            Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Str | Ty::Nullable(_) | Ty::Raw(_) | Ty::CFunc(..) | Ty::List(_) | Ty::Map(..) | Ty::Set(_) | Ty::Vector(..) => None,
-            // What it holds starts at its zero (3166); every item of an array does (3167), and
-            // every item of a tuple.
-            Ty::Atomic(inner) | Ty::Array(inner, _) => self.no_zero(inner, at, seen),
-            Ty::Tuple(items, _) => items.iter().find_map(|item| self.no_zero(item, at, seen)),
-            // The set with no flag in it (3164).
-            Ty::Enum(_) if self.flags_of(ty).is_some() => None,
-            // No variant is one nobody chose.
-            Ty::Enum(name) => match self.enums.get(name.as_str()).is_some_and(|info| info.variants.iter().any(|(_, fields)| !fields.is_empty())) {
-                true => named("a union"),
-                false => named("an enum"),
-            },
-            Ty::Result(..) => named("a union"),
-            Ty::Struct(name) => {
-                let info = self.structs.get(name.as_str())?;
-                if info.opaque {
-                    return named("a type of C whose insides SG does not see");
-                }
-                if info.shape.union {
-                    return named("a union");
-                }
-                // `DateTime`, `Duration` and `Instant` are made by their functions, so that a field
-                // forgotten never holds a date nobody chose (3154).
-                if self.built_here(name, info, at, "built field by field").is_err() {
-                    return match (self.std_made(name, info), info.open.iter().position(|open| !open)) {
-                        (false, Some(position)) => named(&format!("whose field `{}` is not public here", info.fields[position].0)),
-                        _ => named("made by its functions"),
-                    };
-                }
-                if seen.contains(name) {
-                    return named("a struct that holds itself");
-                }
-                seen.push(name.clone());
-                let inside = info.fields.iter().zip(&info.defaults).filter(|(_, default)| default.is_none()).find_map(|((field, field_ty), _)| {
-                    self.no_zero(field_ty, at, seen).map(|mut why| {
-                        why.through.insert(0, (ty.clone(), field.clone()));
-                        why
-                    })
-                });
-                seen.pop();
-                inside
-            }
-            // An id that nobody chose (3168); a character nobody chose (3165).
-            Ty::Distinct(..) => named("a distinct type"),
-            Ty::Param(..) => named("a type parameter"),
-            Ty::Interface(_) | Ty::Func(..) | Ty::Ptr(_) | Ty::Shared(..) | Ty::Weak(..) | Ty::Locked(_) | Ty::Task(_) | Ty::Group | Ty::Channel(_) | Ty::Sender(_) | Ty::Source | Ty::Token => none(None),
-            Ty::Listener(_) | Ty::Socket(_) | Ty::Reader(_) | Ty::Writer | Ty::CString | Ty::Char | Ty::Read(_) | Ty::Ref(_) | Ty::Slice(_) | Ty::TextIter(_) => none(None),
-            Ty::Fmt | Ty::Void | Ty::Never | Ty::Null | Ty::Entry(..) | Ty::Formatter => none(None),
-        }
+    /// Whether a value of `ty` has a zero in this code (`Zeros::no_zero`).
+    fn no_zero(&self, ty: &Ty) -> Option<NoZero> {
+        self.zeros().no_zero(ty, &mut Vec::new())
     }
 
-    /// Whether `name` is a type of `std` that a program never builds field by field, made by
-    /// its functions (`built_here`).
-    fn std_made(&self, name: &str, info: &StructInfo) -> bool {
-        // A struct of options (`JsonOptions`) has every field public and none `readonly`: the
-        // program writes what it wants. The others of `std` are made by their functions.
-        let options = !info.open.is_empty() && info.open.iter().all(|open| *open) && !info.readonly.iter().any(|readonly| *readonly);
-        // So are those of the modules that were files at the top of `std` (`FileInfo`,
-        // `DirectoryRoot`; choices 2972 to 2976), as they were there, and those of the other modules
-        // inside it that the table of makers names; the others, which were packages, are told which
-        // field is not public, as before.
-        let module = module_of(name);
-        let told = module == STD_MODULE || STD_FROM_THE_TOP.contains(&module) || (crate::source::names_std(module) && std_makers(short_name(name)) != STD_MADE_ON_THE_TYPE);
-        told && !options && !is_error_type(name)
+    /// What tells which types have a zero value in the module of this code.
+    fn zeros(&self) -> Zeros<'_> {
+        Zeros { structs: self.structs, enums: self.enums, module: self.module }
     }
 
     /// The zero value of `ty`, which `no_zero` found it has, where a literal at `span` leaves a
@@ -17228,7 +17276,7 @@ impl<'a> Checker<'a> {
                     (None, []) => {
                         let bottom = innermost(item);
                         if !matches!(bottom, Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Nullable(_)) {
-                            if let Some(why) = self.no_zero(bottom, span, &mut Vec::new()) {
+                            if let Some(why) = self.no_zero(bottom) {
                                 let diag = Diag::error(span, format!("`{bottom}` has no zero value, so `{built}` alone cannot fill the array"));
                                 let diag = diag.note(why.inside().unwrap_or_else(|| ZERO_VALUES.to_string()));
                                 return Err(diag.hint(one_by_one));
@@ -17681,7 +17729,7 @@ impl<'a> Checker<'a> {
                         continue;
                     }
                     let value = match &info.defaults[position] {
-                        None => match self.no_zero(field_ty, span, &mut Vec::new()) {
+                        None => match self.no_zero(field_ty) {
                             Some(why) => {
                                 missing.push((field, why));
                                 continue;
@@ -21222,7 +21270,7 @@ impl<'a> Checker<'a> {
             },
             "IFormattable" => self.printable(ty, at).is_ok(),
             "IEncodable" => can_encode(ty, &self.names.encodable),
-            "IDecodable" => can_decode(ty, &self.names.decodable, false),
+            "IDecodable" => can_decode(ty, &self.names.decodable),
             "ISendable" => stays(ty, self.structs, self.enums, self.names, &mut Vec::new()).is_none(),
             _ => false,
         }
@@ -21448,9 +21496,9 @@ impl<'a> Checker<'a> {
         if args.len() != 1 {
             return Err(Diag::error(expr.span, format!("`decode` takes 1 argument, the decoder, and {} are given", args.len())));
         }
-        if let Some((inner, key)) = undecodable(&ty, &self.names.decodable, false) {
+        if let Some((inner, key)) = undecodable(&ty, &self.names.decodable, None) {
             let diag = Diag::error(recv.span, format!("a `{ty}` cannot be read from a format: it is not `IDecodable`"));
-            return Err(not_decodable_why(diag, inner, key, false));
+            return Err(not_decodable_why(diag, inner, key, false, None));
         }
         let Some((from, decoder)) = self.decoder_given(&args[0])? else {
             self.names.back_to(notes);

@@ -581,6 +581,60 @@ Result<void, DecodeError> decodeNullableField<T, D>(ref D from, ref T? into, ref
     return Ok()
 }
 
+// A field that is a `T[N]` (choice 3220), read into its local, `into`, which holds its default or
+// every item at its zero: a list of as many items, each read into its place. A list of another
+// length is `WrongLength`.
+Result<void, DecodeError> decodeArrayField<T, D>(ref D from, ref T[] into, ref bool named, ref DecodeError? kept) where T : IDecodable where D : IDecoder {
+    if try twice(ref from, ref named, ref kept) {
+        return Ok()
+    }
+    _ = try from.beginList()
+    nint count = 0
+    while try from.nextItem() {
+        if count == into.length() {
+            return tooLong(ref from, ref kept)
+        }
+        match T.decode(ref from) {
+            Ok(item) => into[count] = item
+            Error(code) => try keep(ref kept, code)
+        }
+        count += 1
+    }
+    if count < into.length() {
+        try keep(ref kept, from.fail(DecodeError.WrongLength))
+    }
+    return Ok()
+}
+
+// A field that is a `byte[N]`, read as bytes (choice 3220): as many as it holds, or `WrongLength`.
+Result<void, DecodeError> decodeBytesField<D>(ref D from, ref byte[] into, ref bool named, ref DecodeError? kept) where D : IDecoder {
+    if try twice(ref from, ref named, ref kept) {
+        return Ok()
+    }
+    match from.readBytes() {
+        Ok(bytes) => {
+            if bytes.length() == into.length() {
+                into.copyFrom(read bytes)
+            } else {
+                try keep(ref kept, from.fail(DecodeError.WrongLength))
+            }
+        }
+        Error(code) => try keep(ref kept, code)
+    }
+    return Ok()
+}
+
+// An item past those a list of one length holds, `nextItem` having given it: `WrongLength`, and
+// the items left are passed over, so that the list is read to its end.
+Result<void, DecodeError> tooLong<D>(ref D from, ref DecodeError? kept) where D : IDecoder {
+    try keep(ref kept, from.fail(DecodeError.WrongLength))
+    try from.skipValue()
+    while try from.nextItem() {
+        try from.skipValue()
+    }
+    return Ok()
+}
+
 // Whether the member was given before: then it is `Twice`, and its value is passed over.
 Result<bool, DecodeError> twice<D>(ref D from, ref bool named, ref DecodeError? kept) where D : IDecoder {
     if !named {
@@ -713,16 +767,12 @@ Result<Result<T, DecodeError>, DecodeError> tupleItem<T, D>(ref D from, ref bool
     }
 }
 
-// The end of a tuple: an item more is `WrongLength`, and the items left are passed over, so that
-// the list is read to its end. Gives the first error of the tuple.
+// The end of a tuple: an item more is `WrongLength` (`tooLong`). Gives the first error of the
+// tuple.
 Result<void, DecodeError> tupleEnd<D>(ref D from, bool open, ref DecodeError? kept) where D : IDecoder {
     if open {
         if try from.nextItem() {
-            try keep(ref kept, from.fail(DecodeError.WrongLength))
-            try from.skipValue()
-            while try from.nextItem() {
-                try from.skipValue()
-            }
+            try tooLong(ref from, ref kept)
         }
     }
     if kept is not null {

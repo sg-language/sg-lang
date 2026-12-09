@@ -15,6 +15,7 @@ use crate::check::DECODE_ERROR;
 use crate::diag::Span;
 use crate::source::STD_MODULE;
 use crate::types::{IntTy, Ty};
+use std::collections::HashSet;
 
 /// How the name of the static that holds the names of a type ends: no name a program writes
 /// has `#`.
@@ -59,6 +60,10 @@ pub(crate) fn make(prog: &mut Program) -> Vec<MadeStatic> {
     let mut made = Vec::new();
     let mut statics = Vec::new();
     let mut inits = Vec::new();
+    // The names of the types of the program, which the type parameter of what is made does not
+    // take (choice 2815): a program may have a type `E`.
+    let names = prog.structs.iter().map(|decl| &decl.name).chain(prog.enums.iter().map(|decl| &decl.name));
+    let types: HashSet<String> = names.chain(prog.aliases.iter().map(|decl| &decl.name)).chain(prog.interfaces.iter().map(|decl| &decl.name)).map(|name| short_name(name).to_string()).collect();
     for decl in prog.structs.iter_mut() {
         let (encodes, decodes) = (asks(&decl.interfaces, &decl.methods, ENCODES), asks(&decl.interfaces, &decl.methods, DECODES));
         if !encodes && !decodes {
@@ -73,10 +78,10 @@ pub(crate) fn make(prog: &mut Program) -> Vec<MadeStatic> {
         statics.push(stat);
         inits.push(init);
         if encodes {
-            decl.methods.push(at.method(&decl.generics, at.struct_body(&written, &fields)));
+            decl.methods.push(at.method(&decl.generics, param_name("E", &decl.generics, &types), at.struct_body(&written, &fields)));
         }
         if decodes {
-            decl.methods.push(at.decode_method(&decl.name, &decl.generics));
+            decl.methods.push(at.decode_method(&decl.name, &decl.generics, param_name("D", &decl.generics, &types)));
         }
         made.push(MadeStatic { name: table, span: decl.name_span });
     }
@@ -97,16 +102,27 @@ pub(crate) fn make(prog: &mut Program) -> Vec<MadeStatic> {
                 (false, "union") => vec![at.union_body(decl, &written)],
                 (false, _) => vec![at.enum_body(decl, &written)],
             };
-            decl.methods.push(at.method(&decl.generics, body));
+            decl.methods.push(at.method(&decl.generics, param_name("E", &decl.generics, &types), body));
         }
         if decodes {
-            decl.methods.push(at.decode_method(&decl.name, &decl.generics));
+            decl.methods.push(at.decode_method(&decl.name, &decl.generics, param_name("D", &decl.generics, &types)));
         }
         made.push(MadeStatic { name: table, span: decl.name_span });
     }
     prog.statics.extend(statics);
     prog.funcs.extend(inits);
     made
+}
+
+/// The name of the type parameter of a method the compiler writes for a type with the type
+/// parameters `generics`: `first`, or as many of it as make a name that is neither theirs, which
+/// its methods see, nor that of a type of the program.
+fn param_name(first: &str, generics: &[TypeParam], types: &HashSet<String>) -> String {
+    let mut name = first.to_string();
+    while generics.iter().any(|generic| generic.name == name) || types.contains(&name) {
+        name.push_str(first);
+    }
+    name
 }
 
 /// Whether the compiler writes the method of an interface for a type: the type names the
@@ -266,13 +282,8 @@ impl Made {
     }
 
     /// `public void encode<E>(read this, ref E to) where E : IEncoder { body }`, in a type with
-    /// the type parameters `generics`.
-    fn method(&self, generics: &[TypeParam], body: Block) -> Func {
-        // A type parameter of the type is seen in its methods, so the encoder's has another name.
-        let mut param = "E".to_string();
-        while generics.iter().any(|generic| generic.name == param) {
-            param.push('E');
-        }
+    /// the type parameters `generics`; `param` is the name of its own (`param_name`).
+    fn method(&self, generics: &[TypeParam], param: String, body: Block) -> Func {
         let encoder = TypeParam { name: param.clone(), span: self.span, bounds: vec![("std.IEncoder".to_string(), self.span)], clause: Some(self.span), asked: Some(self.span) };
         Func {
             public: true,
@@ -299,12 +310,7 @@ impl Made {
     /// `public Result<Order, DecodeError> decode<D>(ref D from) where D : IDecoder`, of the type
     /// `name` with the type parameters `generics` (choice 3191). Its body is made when it is
     /// read (`decode_body`).
-    fn decode_method(&self, name: &str, generics: &[TypeParam]) -> Func {
-        // A type parameter of the type is seen in its functions, so the decoder's has another name.
-        let mut param = "D".to_string();
-        while generics.iter().any(|generic| generic.name == param) {
-            param.push('D');
-        }
+    fn decode_method(&self, name: &str, generics: &[TypeParam], param: String) -> Func {
         let decoder = TypeParam { name: param.clone(), span: self.span, bounds: vec![("std.IDecoder".to_string(), self.span)], clause: Some(self.span), asked: Some(self.span) };
         let this = self.ty(short_name(name), generics.iter().map(|generic| self.ty(&generic.name, Vec::new(), None)).collect(), None);
         Func {
@@ -545,11 +551,13 @@ pub(crate) struct ReadType<'r> {
 /// A struct is read member by member until the decoder gives `null`, each field into a local of
 /// its own, which `std.encoding` fills (`decodeField`): a member named twice is `Twice`, and the
 /// error of a field that does not stop the reading is kept, the first one, and the rest is read,
-/// so that the decoder finds every error of the value at once (choice 3194). A field the input
-/// leaves out is `null` when it is a `T?`, takes its default when it has one, and is `Missing`
-/// otherwise. What a variant of a union carries is read so; an enum is read as the place of its
-/// variant among its names, and a `flags enum` as the list of its flags, a flag the set has
-/// already, alone or in a variant of several, `Twice`.
+/// so that the decoder finds every error of the value at once (choice 3194). A `T[N]` holds its
+/// items from the start, its default or each at its zero, and the list the input gives is read
+/// into their places (`decodeArrayField`, choice 3220). A field the input leaves out is `null`
+/// when it is a `T?`, takes its default when it has one, and is `Missing` otherwise. What a
+/// variant of a union carries is read so; an enum is read as the place of its variant among its
+/// names, and a `flags enum` as the list of its flags, a flag the set has already, alone or in a
+/// variant of several, `Twice`.
 pub(crate) fn decode_body(of: &ReadType, reads: &Reads, decoder: &Ty, span: Span, write: &mut dyn FnMut(&Ty) -> TypeExpr) -> Block {
     let decoder = write(decoder);
     let mut reader = Reader { at: Made { span }, table: format!("{}{NAMES}", short_name(of.name)), decoder, write };
@@ -664,13 +672,20 @@ impl Reader<'_> {
         let at = self.at;
         let mut body = Vec::new();
         for (index, field) in fields.iter().enumerate() {
-            // A `T?` is held as it is: `null` until the input names it, and after that too when
-            // it is what the input gives.
-            let held = match &field.ty {
-                Ty::Nullable(_) => field.ty.clone(),
-                ty => Ty::Nullable(Box::new(ty.clone())),
+            let (held, first) = match &field.ty {
+                // A `T[N]` holds its items from the start, its default or each at its zero, until
+                // the input gives them in their places (choice 3220).
+                Ty::Array(..) => {
+                    let ty = (self.write)(&field.ty);
+                    let zeros = at.expr(ExprKind::Array { ty: ty.clone(), args: Vec::new(), items: None });
+                    (ty, field.default.clone().unwrap_or(zeros))
+                }
+                // A `T?` is held as it is: `null` until the input names it, and after that too
+                // when it is what the input gives.
+                Ty::Nullable(_) => ((self.write)(&field.ty), at.null()),
+                ty => ((self.write)(&Ty::Nullable(Box::new(ty.clone()))), at.null()),
             };
-            body.push(at.declare((self.write)(&held), &local("field", index), at.null()));
+            body.push(at.declare(held, &local("field", index), first));
             body.push(at.declare(at.ty("bool", Vec::new(), None), &local("named", index), at.boolean(false)));
         }
         if !fields.is_empty() {
@@ -687,11 +702,15 @@ impl Reader<'_> {
         } else {
             let mut arms = Vec::new();
             for (index, field) in fields.iter().enumerate() {
-                let (call, ty) = match &field.ty {
-                    Ty::Nullable(inner) => ("decodeNullableField", &**inner),
-                    ty => ("decodeField", ty),
+                let (call, item) = match &field.ty {
+                    // A `byte[N]` is read as bytes, as it is written.
+                    Ty::Array(item, _) if **item == Ty::Int(IntTy::Byte) => ("decodeBytesField", None),
+                    Ty::Array(item, _) => ("decodeArrayField", Some(&**item)),
+                    Ty::Nullable(inner) => ("decodeNullableField", Some(&**inner)),
+                    ty => ("decodeField", Some(ty)),
                 };
-                let types = vec![(self.write)(ty), self.decoder.clone()];
+                let mut types: Vec<TypeExpr> = item.into_iter().map(|ty| (self.write)(ty)).collect();
+                types.push(self.decoder.clone());
                 let args = vec![at.lend(true, at.var(FROM)), at.lend(true, at.var(&local("field", index))), at.lend(true, at.var(&local("named", index))), at.lend(true, at.var(KEPT))];
                 let read = at.expr(ExprKind::Call { name: format!("std.encoding.{call}"), name_span: at.span, args, callee: Callee::Typed(types) });
                 arms.push(at.arm_at(Some(index), vec![at.stmt(StmtKind::Expr(at.attempt(read)))], None));
@@ -704,23 +723,30 @@ impl Reader<'_> {
         for (index, field) in fields.iter().enumerate() {
             let held = at.var(&local("field", index));
             let left_out = || at.not(at.var(&local("named", index)));
-            let nullable = matches!(field.ty, Ty::Nullable(_));
-            values.push(match (&field.default, nullable) {
-                // Kept in the decoder with the member left out; when no error is kept, every such
-                // field holds its value, and the `return` is never reached.
-                (None, false) => {
-                    body.push(at.when(left_out(), vec![at.keep(at.from("missing", vec![table(&at), at.int(index)]))]));
-                    let missing = at.expr(ExprKind::Return(Some(Box::new(at.result("Error", at.decode_error("Missing"))))));
-                    at.expr(ExprKind::Coalesce { left: Box::new(held), right: Box::new(missing), on_result: false })
+            // Kept in the decoder with the member left out.
+            let missing = || at.when(left_out(), vec![at.keep(at.from("missing", vec![table(&at), at.int(index)]))]);
+            values.push(match (&field.default, &field.ty) {
+                // A `T[N]` holds its value from the start.
+                (None, Ty::Array(..)) => {
+                    body.push(missing());
+                    held
                 }
-                (Some(default), false) => at.expr(ExprKind::Coalesce { left: Box::new(held), right: Box::new(default.clone()), on_result: false }),
+                (Some(_), Ty::Array(..)) => held,
                 // A `T?` the input gives as `null` stays `null`: the default is for one left out.
-                (Some(default), true) if !matches!(default.kind, ExprKind::Null) => {
+                (Some(default), Ty::Nullable(_)) if !matches!(default.kind, ExprKind::Null) => {
                     let given = at.stmt(StmtKind::Assign { target: at.var(&local("field", index)), op: None, value: default.clone(), through: false });
                     body.push(at.when(left_out(), vec![given]));
                     held
                 }
-                (_, true) => held,
+                (_, Ty::Nullable(_)) => held,
+                // When no error is kept, every field left out has its value, and the `return` is
+                // never reached.
+                (None, _) => {
+                    body.push(missing());
+                    let missing = at.expr(ExprKind::Return(Some(Box::new(at.result("Error", at.decode_error("Missing"))))));
+                    at.expr(ExprKind::Coalesce { left: Box::new(held), right: Box::new(missing), on_result: false })
+                }
+                (Some(default), _) => at.expr(ExprKind::Coalesce { left: Box::new(held), right: Box::new(default.clone()), on_result: false }),
             });
         }
         if !fields.is_empty() {
