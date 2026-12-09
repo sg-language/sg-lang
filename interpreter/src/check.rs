@@ -3949,8 +3949,15 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
         }
         Ok(checker.seen)
     };
+    // The unions, whose `decode` the compiler makes reads a variant with what it carries.
+    let unions: HashSet<String> = prog.enums.iter().chain(&prog.generic_enums).filter(|decl| decl.word() == "union").map(|decl| decl.name.clone()).collect();
     // The body of a generic function sees its type parameters as types.
     let body = |func: &mut Func, sig: &FuncSig, owner: Option<&str>, const_table: &ConstTable| -> Res<crate::unread::Seen> {
+        // The `decode` the compiler makes is written each time it is read, from the types the
+        // checker found for what it reads (choice 3212).
+        if let Some(owner) = owner.filter(|_| func.made && base_name(&func.name) == "decode") {
+            func.body = made_decode(func.name_span, sig, owner, structs, enums, &unions, const_table);
+        }
         let seen = sig.owner_generics.iter().chain(&sig.generics).map(|param| (param.name.clone(), param.ty.clone(), param.at)).collect();
         with_type_params(seen, || body_of(func, sig, owner, const_table))
     };
@@ -4199,6 +4206,13 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
             let Some(methods) = structs.get(&owner).map(|info| &info.methods).or_else(|| enums.get(&owner).map(|info| &info.methods)) else { continue };
             // A method that asks of the types what they lack is no method of this copy (2818).
             let Some(sig) = methods.get(&method).filter(|sig| sig.asks.iter().all(|ask| ask.bounds.names().all(|interface| where_gives(&ask.ty, interface, sets.copyable, structs, enums, names)) && ask.bounds.own().iter().all(|wanted| names.has_own(&ask.ty, wanted)))) else { continue };
+            // One with type parameters of its own is copied for the types of each call (choice
+            // 2813), by its name with them, `encode<Lines>`: called by its name alone, it was
+            // read where those are type parameters still, in a generic function as it is written
+            // (`this.boxed.encode(ref to)` in the `encode` of a struct), and no copy runs that.
+            if !sig.generics.is_empty() {
+                continue;
+            }
             let Some(mut copy) = crate::generic::copy_method(&known.template, generics, written_methods, &method, &known.args, first) else { continue };
             let kept = Kept::now();
             COPY.with(|now| *now.borrow_mut() = Some((format!("{owner}.{method}"), 0)));
@@ -8430,9 +8444,25 @@ pub(crate) const TUPLE_ITEMS_ENCODED: usize = 8;
 fn writes_for_the_compiler(name: &str) -> bool {
     let tuple = name.strip_prefix("encodeTuple").or_else(|| name.strip_prefix("decodeTuple")).and_then(|count| count.parse::<usize>().ok());
     let writes = matches!(name, "encodeItems" | "encodeSet" | "encodeMap" | "encodeNullable" | "encodeOwned" | "encodeShared" | "encodeSharedChecked");
+    // And the `decode` it makes for a struct or a union reads each field with these (choice 3212).
     let reads = matches!(
         name,
-        "decodeList" | "decodeSet" | "decodeMap" | "decodeNullable" | "decodeOwned" | "decodeShared" | "decodeSharedChecked" | "decodeNint" | "decodeNuint" | "decodeCLong" | "decodeCULong" | "decodeDateTime" | "decodeDateTimeOffset"
+        "decodeList"
+            | "decodeSet"
+            | "decodeMap"
+            | "decodeNullable"
+            | "decodeOwned"
+            | "decodeShared"
+            | "decodeSharedChecked"
+            | "decodeNint"
+            | "decodeNuint"
+            | "decodeCLong"
+            | "decodeCULong"
+            | "decodeDateTime"
+            | "decodeDateTimeOffset"
+            | "decodeField"
+            | "decodeNullableField"
+            | "keep"
     );
     writes || reads || tuple.is_some_and(|count| (2..=TUPLE_ITEMS_ENCODED).contains(&count))
 }
@@ -8579,6 +8609,45 @@ fn decode_written(this_ty: &Ty, func: &Func, sig: &FuncSig) -> Res<()> {
             .hint(asked)
             .note("the decoder tells what the input holds, and `decode` makes the value of it")),
     }
+}
+
+/// The body of the `decode` the compiler makes for the type `owner` (choice 3212), from the
+/// types the checker found for what it reads: in a copy of a generic type, those of the copy.
+fn made_decode(span: Span, sig: &FuncSig, owner: &str, structs: &Structs, enums: &Enums, unions: &HashSet<String>, consts: &ConstTable) -> Block {
+    use crate::encodable::{ReadField, ReadType, Reads};
+    // A generic type as it is written: each type parameter as `decode` sees it, which asks it to
+    // be `IDecodable` (choice 2825).
+    let seen = |ty: &Ty| ty.with_params(&|param| sig.owner_generics.iter().find(|generic| generic.name == param).map(|generic| generic.ty.clone()));
+    let types: Vec<Ty> = match instance_of(owner) {
+        Some(known) => known.args,
+        None => sig.owner_generics.iter().map(|generic| generic.ty.clone()).collect(),
+    };
+    // A default is read where the field is left out, as a literal that leaves it out is given it.
+    let default = |default: &FieldDefault| match default {
+        FieldDefault::Expr(written) => Expr { span, ..written.clone() },
+        FieldDefault::Const(full) => {
+            let kind = match consts.values.get(full) {
+                Some((_, ConstVal::Str(text))) => ExprKind::Str(text.clone()),
+                _ => ExprKind::Const(full.clone()),
+            };
+            Expr { kind, span, ty: Ty::Void, moved: false }
+        }
+    };
+    let field = |(name, ty): &(String, Ty), given: Option<&FieldDefault>| ReadField { name: name.clone(), ty: seen(ty), default: given.map(default) };
+    let reads = match (structs.get(owner), enums.get(owner)) {
+        (Some(info), _) => Reads::Struct(info.fields.iter().zip(&info.defaults).map(|(written, given)| field(written, given.as_ref())).collect()),
+        (None, Some(info)) if unions.contains(base_name(owner)) => Reads::Union(info.variants.iter().map(|(variant, fields)| (variant.clone(), fields.iter().map(|written| field(written, None)).collect())).collect()),
+        (None, Some(info)) => {
+            let variants = info.variants.iter().map(|(variant, _)| variant.clone()).collect();
+            match info.flags.is_some() {
+                true => Reads::Flags(variants),
+                false => Reads::Enum(variants),
+            }
+        }
+        (None, None) => return Vec::new(),
+    };
+    let decoder = sig.params.first().map_or(&Ty::Void, Ty::strip_borrow);
+    crate::encodable::decode_body(&ReadType { name: base_name(owner), types: &types }, &reads, decoder, span, &mut |ty: &Ty| written_type(ty, span))
 }
 
 /// Without an `encode` of its own, an `IEncodable` type is written field by field, so each field

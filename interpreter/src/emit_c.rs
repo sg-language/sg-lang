@@ -4790,10 +4790,12 @@ impl<'a> Emitter<'a> {
         // A type parameter in a copy of a generic function: the type in its place.
         let placed = type_arg(&ty.name).and_then(|place| self.type_args.get(place));
         // A generic struct or union written with its types: the copy of it the checker made
-        // for them.
+        // for them. Of the type of that name: in what the compiler writes (a `decode`), every
+        // type stands where the name of its type is written, `Result<Holder<T>, ...>` where
+        // `Holder<T>` does.
         let made = match ty.args.is_empty() {
             true => None,
-            false => self.instances.get(&(ty.span.start, ty.span.end, crate::ast::first_type_arg(ty))),
+            false => self.instances.get(&(ty.span.start, ty.span.end, crate::ast::first_type_arg(ty))).filter(|made| short_name(crate::types::base_name(made)) == short_name(&ty.name)),
         };
         let mut found = match (Ty::from_name(&ty.name).filter(|_| !own), ty.args.as_slice()) {
             (_, _) if placed.is_some() => placed.expect("tested").clone(),

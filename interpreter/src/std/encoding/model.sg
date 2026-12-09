@@ -555,6 +555,43 @@ Result<HashMap<K, V>, DecodeError> decodeMap<K, V, D>(ref D from) where K : IDec
     return Ok(entries)
 }
 
+// A field of a struct, or of what a variant of a union carries, which the `decode` the compiler
+// makes reads into a local of its own, `into`, when the decoder gives the member (choice 3212):
+// one given twice is `Twice`, and its value is passed over. The error of the value is kept.
+Result<void, DecodeError> decodeField<T, D>(ref D from, ref T? into, ref bool named, ref DecodeError? kept) where T : IDecodable where D : IDecoder {
+    if try twice(ref from, ref named, ref kept) {
+        return Ok()
+    }
+    match T.decode(ref from) {
+        Ok(value) => into = value
+        Error(code) => try keep(ref kept, code)
+    }
+    return Ok()
+}
+
+// A field that is a `T?`, as `decodeField` reads another: `null`, or the value it holds.
+Result<void, DecodeError> decodeNullableField<T, D>(ref D from, ref T? into, ref bool named, ref DecodeError? kept) where T : IDecodable where D : IDecoder {
+    if try twice(ref from, ref named, ref kept) {
+        return Ok()
+    }
+    match decodeNullable<T, D>(ref from) {
+        Ok(value) => into = value
+        Error(code) => try keep(ref kept, code)
+    }
+    return Ok()
+}
+
+// Whether the member was given before: then it is `Twice`, and its value is passed over.
+Result<bool, DecodeError> twice<D>(ref D from, ref bool named, ref DecodeError? kept) where D : IDecoder {
+    if !named {
+        named = true
+        return Ok(false)
+    }
+    try keep(ref kept, from.fail(DecodeError.Twice))
+    try from.skipValue()
+    return Ok(true)
+}
+
 // A `T?`: `null`, or the value it holds.
 Result<T?, DecodeError> decodeNullable<T, D>(ref D from) where T : IDecodable where D : IDecoder {
     if try from.readNull() {
