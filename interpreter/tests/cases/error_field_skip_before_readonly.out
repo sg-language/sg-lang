@@ -1,0 +1,5 @@
+error: `readonly` is written before `skip`
+  a field is written `public readonly skip align(16) Type name as "name" : 4 = value`, each but the type and the name when it is needed
+  --> error_field_skip_before_readonly.sg:4:10
+ 4 |     skip readonly string hash = ""
+   |          ^^^^^^^^

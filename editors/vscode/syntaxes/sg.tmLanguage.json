@@ -207,6 +207,11 @@
           "match": "\\b(?:public|readonly|read|ref|shared|weak|checked|locked|atomic|vector|raw|share|new)\\b"
         },
         {
+          "comment": "`skip` is a word only in front of the type and the name of a field: `skip string hash`, `skip List<int> seen`; elsewhere it is a name (`nint skip = 0`)",
+          "name": "storage.modifier.sg",
+          "match": "\\bskip(?=[ \\t]+[A-Za-z_(][^=\\n]*[ \\t][A-Za-z_]\\w*[ \\t]*(?:$|=|as[ \\t]|//))"
+        },
+        {
           "name": "constant.language.sg",
           "match": "\\b(?:true|false|null)\\b"
         },

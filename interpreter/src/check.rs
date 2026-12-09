@@ -68,6 +68,9 @@ struct StructInfo {
     readonly: Vec<bool>,
     /// For each field: what a literal that leaves it out gives it (`int port = 80`).
     defaults: Vec<Option<FieldDefault>>,
+    /// For each field: whether it is `skip`, which the `decode` the compiler writes does not read
+    /// (choice 3083).
+    skipped: Vec<bool>,
     /// Functions written in the struct body, with or without `this`.
     methods: HashMap<String, FuncSig>,
     /// Written with `: IDisposable`: its `dispose` runs when its last owner ends.
@@ -238,6 +241,7 @@ impl Instanced for StructInfo {
             open: self.open.clone(),
             readonly: self.readonly.clone(),
             defaults,
+            skipped: self.skipped.clone(),
             methods,
             disposable: self.disposable,
             closable: self.closable,
@@ -1438,7 +1442,7 @@ fn text_error() -> StructDecl {
     let nowhere = Span::new(0, 0);
     let interfaces = ["ICopyable", "IFormattable", "IEquatable"].iter().map(|name| (name.to_string(), nowhere)).collect();
     let ty = TypeExpr { mode: None, holder: None, checked: false, locked: false, atomic: None, raw: 0, vector: false, is_async: false, name: "nint".to_string(), args: Vec::new(), suffixes: Vec::new(), span: nowhere };
-    let position = FieldDecl { public: true, readonly: true, ty, name: "position".to_string(), span: nowhere, bits: None, align: None, default: None };
+    let position = FieldDecl { public: true, readonly: true, ty, name: "position".to_string(), span: nowhere, bits: None, align: None, default: None, words: FieldWords::default() };
     StructDecl { public: true, name: TEXT_ERROR.to_string(), name_span: nowhere, sources: Vec::new(), generics: Vec::new(), made_of: None, interfaces, fields: vec![position], methods: Vec::new(), generic_methods: Vec::new(), opaque: false, layout: LayoutDecl::default() }
 }
 
@@ -1452,7 +1456,7 @@ fn number_error() -> EnumDecl {
     let nowhere = Span::new(0, 0);
     let interfaces = ["ICopyable", "IFormattable", "IEquatable"].iter().map(|name| (name.to_string(), nowhere)).collect();
     let ty = TypeExpr { mode: None, holder: None, checked: false, locked: false, atomic: None, raw: 0, vector: false, is_async: false, name: "nint".to_string(), args: Vec::new(), suffixes: Vec::new(), span: nowhere };
-    let position = FieldDecl { public: true, readonly: true, ty, name: "position".to_string(), span: nowhere, bits: None, align: None, default: None };
+    let position = FieldDecl { public: true, readonly: true, ty, name: "position".to_string(), span: nowhere, bits: None, align: None, default: None, words: FieldWords::default() };
     let variants = vec![
         VariantDecl { name: "Invalid".to_string(), span: nowhere, fields: vec![position], number: None },
         VariantDecl { name: "OutOfRange".to_string(), span: nowhere, fields: Vec::new(), number: None },
@@ -1540,7 +1544,7 @@ fn io_error() -> EnumDecl {
     let interfaces = ["IFormattable", "IEquatable"].iter().map(|name| (name.to_string(), nowhere)).collect();
     let field = |ty: &str, name: &str| {
         let ty = TypeExpr { mode: None, holder: None, checked: false, locked: false, atomic: None, raw: 0, vector: false, is_async: false, name: ty.to_string(), args: Vec::new(), suffixes: Vec::new(), span: nowhere };
-        FieldDecl { public: true, readonly: true, ty, name: name.to_string(), span: nowhere, bits: None, align: None, default: None }
+        FieldDecl { public: true, readonly: true, ty, name: name.to_string(), span: nowhere, bits: None, align: None, default: None, words: FieldWords::default() }
     };
     let variant = |name: &str, fields: Vec<FieldDecl>| VariantDecl { name: name.to_string(), span: nowhere, fields, number: None };
     let variants = vec![
@@ -3261,6 +3265,7 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
         let open = decl.fields.iter().map(|field| field.public).collect();
         let readonly = decl.fields.iter().map(|field| field.readonly).collect();
         let defaults = decl.fields.iter().map(|field| field.default.clone()).collect();
+        let skipped = decl.fields.iter().map(|field| field.words.skip.is_some()).collect();
         let said = |interface: &str| decl.interfaces.iter().any(|(name, _)| name == interface);
         let (disposable, closable, opaque) = (said("IDisposable"), said("IClosable"), decl.opaque);
         let shape = crate::raw::Plain {
@@ -3273,7 +3278,7 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
             align: decl.layout.align.map_or(0, |(align, _)| align as usize),
             kept: crate::raw::Kept::default(),
         };
-        structs.insert(decl.name.clone(), StructInfo { fields, open, readonly, defaults, methods, disposable, closable, opaque, shape, generics, asked: Asked::default() });
+        structs.insert(decl.name.clone(), StructInfo { fields, open, readonly, defaults, skipped, methods, disposable, closable, opaque, shape, generics, asked: Asked::default() });
     }
 
     // An enum with numbers that is `IComparable` and writes no `compare` is put in the order of
@@ -3455,6 +3460,7 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
         promises(&decl.name, decl.name_span, Ty::Enum(decl.name.clone()), &decl.methods, &info.methods, fields, &sets)?;
     }
 
+    names_apart(prog)?;
     disposal_rules(prog, &structs, &copyable, names)?;
     async_method_rules(prog)?;
     default_method_rules(prog)?;
@@ -8343,6 +8349,111 @@ fn written_type_named(name: &str, span: Span) -> TypeExpr {
     TypeExpr { mode: None, holder: None, checked: false, locked: false, atomic: None, raw: 0, vector: false, is_async: false, name: name.to_string(), args: Vec::new(), suffixes: Vec::new(), span }
 }
 
+/// Which members the compiler writes from the fields of a type, each of which reads the words on
+/// a field.
+#[derive(Clone, Copy)]
+struct Reading {
+    encodes: bool,
+    decodes: bool,
+    /// The text of `IFormattable`.
+    formats: bool,
+}
+
+/// A word on a field that nothing reads is an error (choice 3195): `as "name"` where the compiler
+/// writes neither `encode` nor `decode`, and `skip` where it writes neither of them nor the text
+/// of `IFormattable`, as when the type names none of their interfaces or writes the members
+/// itself. A field with `skip` is given its default where it is read, written or the zero value
+/// of its type, so its type has one when no default is written (choice 3083).
+fn words_read<'d>(name: &str, fields: impl Iterator<Item = (&'d FieldDecl, &'d (String, Ty))>, reading: Reading, sets: &Promised) -> Res<()> {
+    let short = short_name(base_name(name));
+    // Why nothing reads a word, which the members it is read by tell: `IEncodable` and
+    // `IDecodable` for `as`, and `IFormattable` too for `skip`.
+    let unread = |asked: &[(&str, &str, &Said)]| -> String {
+        let named: Vec<&(&str, &str, &Said)> = asked.iter().filter(|(_, _, said)| said.contains(name)).collect();
+        let listed = |words: Vec<String>| match words.as_slice() {
+            [one] => one.clone(),
+            [first, second] => format!("{first} and {second}"),
+            [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+            [] => String::new(),
+        };
+        match named.is_empty() {
+            true if asked.len() == 2 => format!("`{short}` is neither `{}` nor `{}`", asked[0].0, asked[1].0),
+            true => format!("`{short}` is none of {}", listed(asked.iter().map(|(interface, _, _)| format!("`{interface}`")).collect())),
+            false => format!("`{short}` writes its own {}", listed(named.iter().map(|(_, member, _)| format!("`{member}`")).collect())),
+        }
+    };
+    for (field, (_, ty)) in fields {
+        if let (Some((outside, span)), false) = (&field.words.outside, reading.encodes || reading.decodes) {
+            let why = unread(&[("IEncodable", "encode", sets.encodable), ("IDecodable", "decode", sets.decodable)]);
+            return Err(Diag::error(*span, format!("nothing reads the name `{outside}` of `{}`: {why}", field.name))
+                .note("the name outside is read by the `encode` and the `decode` the compiler writes; one written by hand writes the names it chooses"));
+        }
+        let Some(skip) = field.words.skip else { continue };
+        if !reading.encodes && !reading.decodes && !reading.formats {
+            let why = unread(&[("IEncodable", "encode", sets.encodable), ("IDecodable", "decode", sets.decodable), ("IFormattable", "format", sets.formattable)]);
+            return Err(Diag::error(skip, format!("nothing reads the `skip` of `{}`: {why}", field.name))
+                .note("`skip` leaves a field out of the `encode` and the `decode` the compiler writes, and of the text it makes for `IFormattable`"));
+        }
+        if field.default.is_some() {
+            continue;
+        }
+        let zeros = Zeros { structs: sets.structs, enums: sets.enums, module: module_of(name) };
+        if let Some(why) = zeros.no_zero(ty, &mut Vec::new()) {
+            let written = &sets.src[field.ty.span.start..field.ty.span.end];
+            // No value of a type parameter can be written as a default; a `T?` starts at `null`.
+            let hint = match ty {
+                Ty::Param(..) => format!("a `{written}` has no value to write for it; a `{written}?` starts at `null`: `skip {written}? {}`", field.name),
+                _ => format!("give it one: `skip {written} {} = ...`", field.name),
+            };
+            return Err(Diag::error(skip, format!("`{}` is `skip`, so it takes its default where a value is read, and it has none", field.name)).note(why.said()).hint(hint));
+        }
+    }
+    Ok(())
+}
+
+/// The names in each table of names the compiler makes are told apart in every case a format may
+/// write (choice 3228): the fields of a struct, each by its name outside where it has one, the
+/// variants of an enum or a union, and the fields each variant carries. Otherwise a format that
+/// writes that case writes two members of one name, and reads both into the first.
+fn names_apart(prog: &Program) -> Res<()> {
+    let tabled = |methods: &[Func]| methods.iter().any(|func| func.made && (func.name == "encode" || func.name == "decode"));
+    for decl in prog.structs.iter().filter(|decl| tabled(&decl.methods)) {
+        let kept = decl.fields.iter().filter(|field| field.words.skip.is_none());
+        apart(kept.map(|field| (field.name.as_str(), field.words.outside.as_ref().map(|(name, span)| (name.as_str(), *span)), field.span)).collect())?;
+    }
+    for decl in prog.enums.iter().filter(|decl| tabled(&decl.methods)) {
+        apart(decl.variants.iter().map(|variant| (variant.name.as_str(), None, variant.span)).collect())?;
+        for variant in &decl.variants {
+            apart(variant.fields.iter().map(|field| (field.name.as_str(), None, field.span)).collect())?;
+        }
+    }
+    Ok(())
+}
+
+/// A member of a table of names: its name, its name outside and where that is written, and
+/// where the member is.
+type TableMember<'a> = (&'a str, Option<(&'a str, Span)>, Span);
+
+/// The members of one table told apart in every case; the error is at the second of two that a
+/// case does not tell apart.
+fn apart(members: Vec<TableMember>) -> Res<()> {
+    const CASES: [&str; 5] = ["as written", "snake_case", "kebab-case", "PascalCase", "UPPER_SNAKE_CASE"];
+    let names: Vec<[String; 5]> = members.iter().map(|(name, outside, _)| crate::encodable::member_cases(name, outside.map(|(outside, _)| outside))).collect();
+    for (second, (name, outside, span)) in members.iter().enumerate() {
+        for (first, (other, ..)) in members.iter().enumerate().take(second) {
+            let Some(case) = (0..CASES.len()).find(|&case| names[first][case] == names[second][case]) else { continue };
+            let clash = &names[second][case];
+            let said = match case {
+                0 => format!("`{name}` and `{other}` both have the name `{clash}` outside"),
+                _ => format!("`{name}` and `{other}` are both `{clash}` in {}", CASES[case]),
+            };
+            let at = outside.map_or(*span, |(_, span)| span);
+            return Err(Diag::error(at, said).note("a format that writes that case would write two members of one name, and read both into the first"));
+        }
+    }
+    Ok(())
+}
+
 /// An `encode` written by hand is the one `IEncodable` asks for (choice 3188): one type parameter
 /// of its own, asked to be an `IEncoder`, and the encoder lent to change.
 fn encode_written(func: &Func, sig: &FuncSig) -> Res<()> {
@@ -8391,14 +8502,21 @@ where
     if sets.copyable.contains(name) {
         all_copyable(name, fields(), sets.copyable)?;
     }
-    if sets.formattable.contains(name) && !methods.contains_key("format") {
-        all_formattable(name, fields(), sets.formattable)?;
+    // What reads the words on a field (choices 3083, 3195): the `encode` and the `decode` the
+    // compiler writes, and the text it makes for `IFormattable`, none of which reads a field with
+    // `skip`.
+    let made = |method: &str| written.iter().any(|func| func.name == method && func.made);
+    let text_made = sets.formattable.contains(name) && !methods.contains_key("format");
+    words_read(name, fields(), Reading { encodes: made("encode"), decodes: made("decode"), formats: text_made }, sets)?;
+    let kept = || fields().filter(|(field, _)| field.words.skip.is_none());
+    if text_made {
+        all_formattable(name, kept(), sets.formattable)?;
     }
     // The `encode` the compiler made writes each field (choice 3187); one written by hand is
     // the one the interface asks for.
     if sets.encodable.contains(name) {
         match written.iter().find(|func| func.name == "encode") {
-            Some(func) if func.made => all_encodable(name, fields(), sets.encodable)?,
+            Some(func) if func.made => all_encodable(name, kept(), sets.encodable)?,
             Some(func) => encode_written(func, &methods["encode"])?,
             None => {}
         }
@@ -8407,7 +8525,7 @@ where
     // `decode` of its own, which gives them to `create` (choice 3215).
     if sets.decodable.contains(name) {
         match written.iter().find(|func| func.name == "decode") {
-            Some(func) if func.made => all_decodable(name, fields(), sets.decodable, &Zeros { structs: sets.structs, enums: sets.enums, module: module_of(name) }, sets.names)?,
+            Some(func) if func.made => all_decodable(name, kept(), sets.decodable, &Zeros { structs: sets.structs, enums: sets.enums, module: module_of(name) }, sets.names)?,
             Some(func) => decode_written(&this_ty, func, &methods["decode"], sets.names.carriers.contains_key(base_name(name)))?,
             None if methods.contains_key("create") => {
                 let short = short_name(base_name(name));
@@ -8966,7 +9084,9 @@ fn made_decode(span: Span, sig: &FuncSig, owner: &str, structs: &Structs, enums:
         ReadField { name: name.clone(), lent: lent_field(&ty, names), ty, default: given.map(default) }
     };
     let reads = match (structs.get(owner), enums.get(owner)) {
-        (Some(info), _) => Reads::Struct(info.fields.iter().zip(&info.defaults).map(|(written, given)| field(written, given.as_ref())).collect()),
+        // A field with `skip` is not read: the literal the body ends with gives it its default
+        // (choice 3083).
+        (Some(info), _) => Reads::Struct(info.fields.iter().zip(&info.defaults).zip(&info.skipped).filter(|(_, skipped)| !**skipped).map(|((written, given), _)| field(written, given.as_ref())).collect()),
         (None, Some(info)) if unions.contains(base_name(owner)) => Reads::Union(info.variants.iter().map(|(variant, fields)| (variant.clone(), fields.iter().map(|written| field(written, None)).collect())).collect()),
         (None, Some(info)) => {
             let variants = info.variants.iter().map(|(variant, _)| variant.clone()).collect();
@@ -10823,7 +10943,10 @@ impl<'a> Checker<'a> {
         let (ExprKind::Var(written) | ExprKind::Call { name: written, .. } | ExprKind::StructLit { name: written, .. }) = &expr.kind else {
             return Ok(());
         };
-        if written == "this" || BUILTINS.contains(&written.as_str()) || self.find(written).is_some() {
+        // A variable hides a function or a const of its name, but not a type: `Item { ... }` names
+        // a struct even where a local is named `Item`.
+        let literal = matches!(expr.kind, ExprKind::StructLit { .. });
+        if written == "this" || BUILTINS.contains(&written.as_str()) || (!literal && self.find(written).is_some()) {
             return Ok(());
         }
         let is_var = matches!(expr.kind, ExprKind::Var(_));

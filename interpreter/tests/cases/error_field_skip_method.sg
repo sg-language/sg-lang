@@ -1,0 +1,11 @@
+// `skip` is written on a field (choice 3083).
+struct User : IEncodable {
+    string name
+
+    public skip string shown(read this) {
+        return this.name.clone()
+    }
+}
+
+void main() {
+}

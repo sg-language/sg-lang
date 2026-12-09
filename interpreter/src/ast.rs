@@ -734,6 +734,22 @@ pub struct FieldDecl {
     pub align: Option<(u64, Span)>,
     /// `int port = 80`: what a struct literal that leaves the field out gives it.
     pub default: Option<FieldDefault>,
+    /// `skip` and `as "name"`, what the members the compiler writes read of the field.
+    pub words: FieldWords,
+}
+
+/// The words a field of a struct says to the members the compiler writes from its fields (choices
+/// 3083, 3226 to 3229): `public skip string passwordHash = ""`, `string accessToken as
+/// "access_token"`.
+#[derive(Clone, Default)]
+pub struct FieldWords {
+    /// `skip`, where it is written: the field is written into no format and read from none, so it
+    /// takes its default, and the text the compiler makes for `IFormattable` leaves it out (choice
+    /// 3144).
+    pub skip: Option<Span>,
+    /// `as "access_token"`: the name of the field outside, the same in every case of a format, and
+    /// where the text is written.
+    pub outside: Option<(String, Span)>,
 }
 
 /// The default value of a field or of a parameter.

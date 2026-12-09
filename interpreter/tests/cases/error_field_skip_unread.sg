@@ -1,0 +1,8 @@
+// A word on a field that nothing reads is an error (choice 3195).
+struct User {
+    string name
+    skip string hash = ""
+}
+
+void main() {
+}

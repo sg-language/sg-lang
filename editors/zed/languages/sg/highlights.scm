@@ -102,6 +102,7 @@
   "ref"
   "share"
   "shared"
+  "skip"
   "static"
   "struct"
   "test"

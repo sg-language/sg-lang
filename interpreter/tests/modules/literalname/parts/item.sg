@@ -1,0 +1,3 @@
+public struct item : IFormattable {
+    public int count
+}

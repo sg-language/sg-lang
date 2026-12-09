@@ -1,0 +1,12 @@
+// A word on a field that nothing reads is an error (choice 3195): an `encode` written by hand writes
+// the names it chooses.
+struct Token : IEncodable {
+    string accessToken as "access_token"
+
+    public void encode<E>(read this, ref E to) where E : IEncoder {
+        this.accessToken.encode(ref to)
+    }
+}
+
+void main() {
+}

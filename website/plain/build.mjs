@@ -850,7 +850,7 @@ const REFERENCE_GROUPS = [
   ['Variables and values', ['const', 'false', 'interpolation', 'lambda', 'null', 'operators', 'static', 'this', 'true', 'var']],
   ['Control flow', ['break', 'conditional', 'continue', 'else', 'for', 'if', 'in', 'is', 'match', 'not', 'or', 'range', 'return', 'when', 'while', 'yield']],
   ['Built-in types', ['array', 'bool', 'byte', 'char', 'double', 'float', 'func', 'index-from-end', 'int', 'list', 'long', 'nint', 'nuint', 'sbyte', 'short', 'slice', 'string', 'tuple', 'uint', 'ulong', 'ushort', 'void']],
-  ['Your own types', ['alias', 'distinct', 'enum', 'flags', 'interface', 'open', 'readonly', 'struct', 'type-parameter', 'union', 'where', 'with']],
+  ['Your own types', ['alias', 'distinct', 'enum', 'flags', 'interface', 'open', 'readonly', 'skip', 'struct', 'type-parameter', 'union', 'where', 'with']],
   ['Ownership and borrowing', ['as', 'checked', 'new', 'read', 'ref', 'same', 'share', 'shared', 'swap', 'weak']],
   ['Errors and null', ['not-implemented', 'null-coalescing', 'null-conditional', 'nullable', 'panic', 'try']],
   ['Input and output', ['exit', 'print', 'print-error', 'stderr', 'stdin', 'stdout']],

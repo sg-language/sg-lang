@@ -1,0 +1,8 @@
+// The words are written on a field of a struct alone (choice 3229).
+union Shape : IEncodable {
+    Circle(double radius as "r")
+    Dot
+}
+
+void main() {
+}

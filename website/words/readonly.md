@@ -2,7 +2,7 @@
 name: readonly
 kind: keyword
 summary: Marks a field that is given when the value is built and never changed afterwards, nor anything behind it.
-see: struct, public, with, ref, this, const
+see: struct, public, with, ref, this, const, skip
 learn: ../docs/learn/book/09-modules.md#readonly
 ---
 

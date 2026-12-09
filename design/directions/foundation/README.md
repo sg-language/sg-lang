@@ -84,7 +84,8 @@ since 8 December 2026. The page of part 2 was gone over when the part started, o
 (choices [3187 to 3202](../../decisions/2026-12-09.md#the-start-of-the-part-of-the-fields)); its first slice, writing,
 is built ([3203 to 3210](../../decisions/2026-12-09.md#the-first-slice-of-the-fields)), and so is its second, reading
 ([3212 to 3220](../../decisions/2026-12-09.md#the-second-slice-of-the-fields)), with the reading of a value that
-borrows from its input in a slice of its own ([3221 to 3225](../../decisions/2026-12-09.md#reading-a-value-that-borrows-from-its-input)). No other part is decided
+borrows from its input in a slice of its own ([3221 to 3225](../../decisions/2026-12-09.md#reading-a-value-that-borrows-from-its-input)),
+and its third, the words on a field ([3226 to 3229](../../decisions/2026-12-09.md#the-words-on-a-field)). No other part is decided
 yet; some of their proposals were decided before their parts start, on 8 December 2026 (choices [3092 to
 3158](../../decisions/2026-12-08.md)) and on 9 December 2026 (choice
 [3186](../../decisions/2026-12-09.md#a-decimal-number-of-the-language)), each marked where it stands on its page.
@@ -117,7 +118,7 @@ once, with a page and choices of its own (3068):
 
 | What | Asked by | What it is |
 |---|---|---|
-| Code made from the fields of a struct | [`fields.md`](fields.md#what-the-language-gains), for [JSON](json.md), settings, rows | Two interfaces whose bodies the compiler writes, a table of names, two words on a field; `skip` leaves a field out of the text of `IFormattable` too (3144). Decided when its part started (3187 to 3202); writing built (3203 to 3210), and reading in its first half (3212 to 3220) |
+| Code made from the fields of a struct | [`fields.md`](fields.md#what-the-language-gains), for [JSON](json.md), settings, rows | Two interfaces whose bodies the compiler writes, a table of names, two words on a field; `skip` leaves a field out of the text of `IFormattable` too (3144). Decided when its part started (3187 to 3202); writing built (3203 to 3210), reading (3212 to 3220) and reading without a copy (3221 to 3225), and the two words on a field, `as "name"` and `skip` (3226 to 3229) |
 | An async function kept as a value | [`async-function-values.md`](async-function-values.md#what-the-language-gains), for [routing](http-routing.md) | `async Func<...>` by value, awaited on the stack of the task |
 | A template | [`localization.md`](localization.md#what-the-language-gains) (`Message`), [`sql.md`](sql.md#what-the-language-gains) (`SqlText`), [`http-client.md`](http-client.md#addresses) (`Url`), [`observability.md`](observability.md#the-log) (`LogText`), [`benchmarks.md`](benchmarks.md#the-cases) (`HtmlText`) | A `$"..."` given to a type that names `IFromTemplate` becomes calls of that type, its template and its values apart, each value with its type, the text it was written by and its format: a message translated, a command whose values cannot become SQL, an address whose values cannot change its shape, a line whose values become fields, a page whose values are escaped for their place. One feature with [a page of its own](template.md), written before the first slice that takes it, which programs can name too (3137); `Message` (3107), `SqlText` (3110, 3111), `Url` (3126) and `HtmlText` (3143) are decided |
 | A record of a type | [`http-framework.md`](http-framework.md#what-the-language-gains), for the items of a request | Its size, its alignment and how a value of it ends; not reflection. Items kept by their type are decided (3094) |

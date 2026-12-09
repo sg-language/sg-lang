@@ -1,0 +1,7 @@
+// A name outside has no `"`, which JSON escapes (choice 3227).
+struct Token : IEncodable {
+    string accessToken as "access\"token"
+}
+
+void main() {
+}

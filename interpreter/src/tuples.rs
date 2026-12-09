@@ -40,6 +40,7 @@ pub(crate) fn lower(prog: &mut Program) {
                 bits: None,
                 align: None,
                 default: None,
+                words: FieldWords::default(),
             })
             .collect();
         prog.structs.push(StructDecl { public: true, name: name.clone(), name_span: nowhere, sources: Vec::new(), generics: Vec::new(), made_of: None, interfaces: Vec::new(), fields, methods: Vec::new(), generic_methods: Vec::new(), opaque: false, layout: LayoutDecl::default() });

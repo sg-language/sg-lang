@@ -1,0 +1,5 @@
+error: `HTTP` and `Http` are both `http` in snake_case
+  a format that writes that case would write two members of one name, and read both into the first
+  --> error_enum_names_clash.sg:4:5
+ 4 |     HTTP
+   |     ^^^^

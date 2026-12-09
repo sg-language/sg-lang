@@ -17,8 +17,10 @@ beside the zero values a literal gains ([proposal 6](#reading), choices [3154 an
 3155](../../decisions/2026-12-08.md#zero-values)). A decimal, a uuid and a moment came into the model as kinds of their
 own with the pages of [`Uuid`](uuid.md) and [`decimal`](decimal.md), on 9 December 2026 ([proposal
 15](#kinds-of-their-own)). Its first slice, writing, was built the same day ([choices 3203 to
-3210](../../decisions/2026-12-09.md#the-first-slice-of-the-fields)), and the first half of its second, reading ([3212 to
-3220](../../decisions/2026-12-09.md#the-second-slice-of-the-fields)); where either changed a proposal, the proposal says
+3210](../../decisions/2026-12-09.md#the-first-slice-of-the-fields)), the first half of its second, reading ([3212 to
+3220](../../decisions/2026-12-09.md#the-second-slice-of-the-fields)), its second half, reading without a copy ([3221 to
+3225](../../decisions/2026-12-09.md#reading-a-value-that-borrows-from-its-input)), and its third, the words on a field
+([3226 to 3229](../../decisions/2026-12-09.md#the-words-on-a-field)); where one changed a proposal, the proposal says
 so, as built.*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
@@ -329,6 +331,18 @@ them the same day (3074 to 3078 and 3082); a check on a field waits (3084).*
     is an error, `as "name"` on a type that names neither `IEncodable` nor `IDecodable`, and `skip` on one that
     names none of `IEncodable`, `IDecodable` and `IFormattable`.
 
+    *As built on 9 December 2026, in [the third slice](../../decisions/2026-12-09.md#the-words-on-a-field):* a field is
+    written `public readonly skip align(16) Type name as "name" : 4 = value`, and a word out of that order is an error
+    that writes it whole (choice 3226); `skip` is a word only there, and a name anywhere else. A name outside is made of
+    ASCII letters, digits, `_`, `-`, `.`, `$` and `@` (3227), so `@type` and `$ref` are names outside. "Not another
+    field's" holds in every case a format may write: the names of each table the compiler makes, the fields of a
+    struct, the variants of an enum or a union and what each variant carries, are told apart in each case, with a name
+    outside or without, so `id` beside `ID`, both `id` in snake_case, is an error (3228). The words are written on a
+    field of a struct alone, not on a variant or what it carries (3229). A word that nothing reads is an error where
+    the type writes the member that would read it, too: `as` on a type that writes its own `encode` and `decode`, and
+    `skip` on one that writes its own `format` and names neither of the others. A field with `skip` need not be of a
+    type a format takes, and a struct whose fields are all `skip` is written as text by its name alone.
+
 Not taken, each with its reason:
 - **Attributes in brackets**, `[Name("user_name")]`, `[Ignore]`, `[NotNull("message")]` and `[Range(min: 13,
   max: 120)]`, decided first (3074 to 3078, 3082) and let go the same day (3083). JSON alone read them, so a check
@@ -576,6 +590,7 @@ names of the table, in every version.
    3221 to 3225](../../decisions/2026-12-09.md#reading-a-value-that-borrows-from-its-input))*: the signature of a `decode` that lends, tried with a decoder of the tests that lends
    (proposal 12), and `ILendingDecoder` on the site.
 3. **The words on a field**, `as` and `skip`, and `skip` in the text the compiler makes for `IFormattable` too.
+   *Built on 9 December 2026 ([choices 3226 to 3229](../../decisions/2026-12-09.md#the-words-on-a-field)).*
 4. **Reading without a copy in JSON,** its reading in place, when [`json.md`](json.md) is built.
 5. **A description of a type,** `describe` and `IDescriber`, with the last slice of
    [routing](http-routing.md#the-slices), which writes it into OpenAPI.

@@ -1,0 +1,5 @@
+error: `user_id` and `userId` are both `user_id` in snake_case
+  a format that writes that case would write two members of one name, and read both into the first
+  --> error_union_field_names_clash.sg:3:30
+ 3 |     Joined(long userId, long user_id)
+   |                              ^^^^^^^

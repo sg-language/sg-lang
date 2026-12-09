@@ -432,6 +432,6 @@ WHAT THE COMPILER REFUSES
 
 SEE ALSO
      sg help struct, sg help public, sg help with, sg help ref, sg help this,
-     sg help const
+     sg help const, sg help skip
 
      https://sg-lang.org/reference/readonly.html

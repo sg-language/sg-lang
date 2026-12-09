@@ -1,8 +1,8 @@
 ---
 name: as
 kind: keyword
-summary: Names a value lent for a block: a shared value opened, a locked value taken, an item a select receives.
-see: read, ref, lock, locked, checked, shared
+summary: Names a value lent for a block: a shared value opened, a locked value taken, an item a select receives; and gives a field its name in a format.
+see: read, ref, lock, locked, checked, shared, skip
 learn: ../docs/learn/book/07-ownership.md#changed-through-any-owner-shared-checked-t
 ---
 
@@ -17,6 +17,7 @@ learn: ../docs/learn/book/07-ownership.md#changed-through-any-owner-shared-check
 | `lock x as name when condition { ... }` | waits, with the lock let go, until the condition holds |
 | `await lock x as name when condition { ... }` | the same in an `async` function |
 | `ch.receive() as name => ...` | in a `select`, the arm that receives names its item; `as _` drops it |
+| `T field as "name"` | in a struct written into a format or read from one, the name of the field there |
 
 ## What it means
 
@@ -37,6 +38,14 @@ channel: no other `lock`, no `wait` and no channel inside it, so these cannot de
 write in it holds the lock while it waits.
 
 In a `select`, `receive() as name` names the item an arm receives; the item is owned by the arm.
+
+After the name of a field of a struct, `as "access_token"` gives the field its name outside: the name the `encode`
+and the `decode` the compiler writes give a format, the same in every case the format writes, snake_case or any
+other ([Words on a field](../docs/library/encoding.md#words-on-a-field)). It is made of ASCII letters, digits, `_`,
+`-`, `.`, `$` and `@`, which no format escapes, and it comes right after the name, before the bits and the default of
+the field. The names of a struct are told apart in every case, with a name outside or without one. A struct that
+names neither `IEncodable` nor `IDecodable`, or writes both members itself, reads no name outside, and one written
+there is an error. A variant takes none: it is written by its name in the case the format asks for.
 
 There is no cast with `as`: a cast is written `(byte)total`. And `use` gives a module no second name.
 
@@ -208,6 +217,21 @@ alert 1
 
 `alert` is the text the arm received. `as _` takes an order and drops it, since only the count is wanted.
 
+### The name of a field in a format
+
+```sg nocheck
+struct Token : IEncodable, IDecodable {
+    string accessToken as "access_token"
+    long expiresIn as "expires_in" = 3600
+    string? scope
+}
+```
+
+A format that writes the names as they are written gives `access_token`, `expires_in` and `scope`; one that writes
+snake_case gives the same; one that writes PascalCase gives `access_token`, `expires_in` and `Scope`. A struct written
+into a format of the program, with a name outside, is on the page of
+[`std.encoding`](../docs/library/encoding.md#writing-a-value-into-a-format).
+
 ## What stops the program
 
 ### A change while the block reads
@@ -362,4 +386,62 @@ error: the item an arm of a `select` receives is given a name
  9 |         numbers.receive() => print("got one")
    |         ^^^^^^^^^^^^^^^^^
   hint: `numbers.receive() as item => ...`, or `numbers.receive() as _ => ...` to drop it
+```
+
+### A name outside that a format would escape
+
+```sg error
+struct Token : IEncodable {
+    string accessToken as "access token"
+}
+
+void main() {
+}
+```
+
+```text
+error: the name of a field outside has a space, which a format may have to escape
+  a name outside is made of ASCII letters, digits, `_`, `-`, `.`, `$` and `@`, which no format escapes
+  --> example.sg:2:27
+ 2 |     string accessToken as "access token"
+   |                           ^^^^^^^^^^^^^^
+```
+
+### Two fields of one name
+
+```sg error
+struct Token : IDecodable {
+    string accessToken
+    string token as "access_token"
+}
+
+void main() {
+}
+```
+
+```text
+error: `token` and `accessToken` are both `access_token` in snake_case
+  a format that writes that case would write two members of one name, and read both into the first
+  --> example.sg:3:21
+ 3 |     string token as "access_token"
+   |                     ^^^^^^^^^^^^^^
+```
+
+### A name that nothing reads
+
+```sg error
+struct Token : IFormattable {
+    string accessToken as "access_token"
+}
+
+void main() {
+}
+```
+
+```text
+error: nothing reads the name `access_token` of `accessToken`: `Token` is neither `IEncodable` nor `IDecodable`
+  the name outside is read by the `encode` and the `decode` the compiler writes; one written by hand writes the names it chooses
+  --> example.sg:2:27
+ 2 |     string accessToken as "access_token"
+   |                           ^^^^^^^^^^^^^^
 ```

@@ -1,0 +1,8 @@
+// `as "name"` stands right after the name of the field, before its bits (choice 3226).
+struct Header : IEncodable {
+    uint version : 4 as "v"
+    uint rest : 28
+}
+
+void main() {
+}

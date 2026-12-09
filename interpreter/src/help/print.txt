@@ -80,6 +80,9 @@ EXAMPLES
          (7, "seven")
          Box { label = "tools", size = Large }
 
+     A struct is written as it is built, its fields by their names, unless it
+     writes its own format; a field with skip is left out.
+
    Several values on one line
          void main() {
              var name = "Ada"

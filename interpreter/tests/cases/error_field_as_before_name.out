@@ -1,0 +1,5 @@
+error: `as "name"` is written after the name of the field
+  a field is written `public readonly skip align(16) Type name as "name" : 4 = value`, each but the type and the name when it is needed
+  --> error_field_as_before_name.sg:3:12
+ 3 |     string as "access_token" accessToken
+   |            ^^

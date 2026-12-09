@@ -1,0 +1,33 @@
+// `skip` and `as` are words only where they stand on a field (choices 3083, 3226): elsewhere each is a
+// name, and a type may even be named `skip`.
+struct skip : IEncodable, IFormattable {
+    long as = 2
+    int skip
+}
+
+struct Holder : IEncodable, IFormattable {
+    skip held
+    // `skip`, then a field whose type is `skip`.
+    skip skip spare
+    public skip string hidden = "h"
+
+    // A method that gives a `skip`, and one named `skip`.
+    skip made(read this) {
+        return skip { skip = this.held.skip + 1 }
+    }
+
+    int skip(read this, int count) {
+        return count - 1
+    }
+}
+
+void main() {
+    int skip = 3
+    var as = skip + 1
+    print(as)
+    var holder = Holder { held = skip { skip = 5 }, spare = skip { as = 7, skip = 8 } }
+    print(holder)
+    print(holder.made())
+    print(holder.skip(as))
+    print(holder.spare.as)
+}

@@ -1,0 +1,7 @@
+// A name outside is not empty (choice 3227).
+struct Token : IEncodable {
+    string accessToken as ""
+}
+
+void main() {
+}

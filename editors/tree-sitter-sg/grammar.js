@@ -117,6 +117,9 @@ module.exports = grammar({
     // `if ready {` (a value, then the block) parts from `Point { x = 1 }` (a type, then its
     // fields).
     [$._type_identifier, $._identifier],
+    // `skip string hash` is a field left out of the formats (choice 3226), and `skip held` a
+    // field whose type is named `skip`: what follows says.
+    [$.field_declaration, $._type_identifier],
     // `(a, b)` in a call is a tuple, or the parameters of a lambda when `=>` follows.
     [$._type_identifier, $._identifier, $.lambda_parameters],
 
@@ -314,10 +317,13 @@ module.exports = grammar({
 
     // `interface IShape : INamed { double area(read this) }`: the signatures of the methods a
     // type has that names the interface after its `:`, and the interfaces it is over.
+    // `interface ILendingDecoder<from source> : IDecoder`: an interface may lend from a source
+    // (choice 3221).
     interface_declaration: $ => seq(
       optional('public'),
       'interface',
       field('name', $._type_identifier),
+      optional(field('sources', $.source_parameters)),
       optional(field('interfaces', $.interface_list)),
       field('body', $.signature_list),
     ),
@@ -334,13 +340,16 @@ module.exports = grammar({
       '}',
     ),
 
-    // `public readonly align(16) float[4] lanes`, `uint version : 4`, `int port = 80`.
+    // `public readonly skip align(16) float[4] lanes`, `string accessToken as "access_token"`,
+    // `uint version : 4`, `int port = 80`, in that order (choice 3226).
     field_declaration: $ => seq(
       optional('public'),
       optional('readonly'),
+      optional('skip'),
       optional($.align_modifier),
       field('type', $._type),
       field('name', $._field_name),
+      optional(seq('as', field('outside', $.string_literal))),
       optional(seq(':', field('bits', $.integer_literal))),
       optional(seq('=', field('default', $._expression))),
     ),
@@ -531,7 +540,8 @@ module.exports = grammar({
 
     primitive_type: _ => token(choice(...PRIMITIVE_TYPES)),
 
-    _type_identifier: $ => alias($.identifier, $.type_identifier),
+    // `skip` is a word in front of a field (choice 3226), and a type may have that name.
+    _type_identifier: $ => choice(alias($.identifier, $.type_identifier), alias('skip', $.type_identifier)),
 
     // `billing.Line`: a type with its module written in front.
     scoped_type_identifier: $ => seq(
@@ -662,7 +672,7 @@ module.exports = grammar({
     // that start one there and are names all the same are spelled out.
     _label: $ => choice(
       alias($.identifier, $.label),
-      alias(choice('select', 'vector', 'std', 'ended', 'cancelled'), $.label),
+      alias(choice('select', 'vector', 'std', 'ended', 'cancelled', 'skip'), $.label),
       alias($.primitive_type, $.label),
       alias($.this, $.label),
     ),
@@ -753,7 +763,7 @@ module.exports = grammar({
     // of a `select`, and all are names when nothing of the kind follows.
     _identifier: $ => choice(
       $.identifier,
-      alias(choice('select', 'vector', 'std', 'ended', 'cancelled'), $.identifier),
+      alias(choice('select', 'vector', 'std', 'ended', 'cancelled', 'skip'), $.identifier),
     ),
 
     // A name that is declared: a variable, a parameter, a function. `with` and `as` are words
@@ -762,13 +772,13 @@ module.exports = grammar({
     // declaration (`long as = 1`), both readings are spelled out.
     _name: $ => choice(
       $.identifier,
-      alias(choice('with', 'as'), $.identifier),
+      alias(choice('with', 'as', 'skip'), $.identifier),
     ),
 
     // The name of a field where it is declared.
     _field_name: $ => choice(
       alias($.identifier, $.field_identifier),
-      alias(choice('with', 'as'), $.field_identifier),
+      alias(choice('with', 'as', 'skip'), $.field_identifier),
     ),
 
     _field_identifier: $ => alias($.identifier, $.field_identifier),

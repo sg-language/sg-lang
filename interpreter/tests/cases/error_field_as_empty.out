@@ -1,0 +1,4 @@
+error: the name of a field outside is not empty
+  --> error_field_as_empty.sg:3:27
+ 3 |     string accessToken as ""
+   |                           ^^

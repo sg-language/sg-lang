@@ -1,6 +1,7 @@
 // The `decode` the compiler writes (choice 3212), for the types of the language and for those of the
 // program: structs, unions, enums, `flags enum`s, arrays of a length as fields (choice 3220), and
-// `Duration` and `SocketAddress` as their text (choices 3216, 3217). Each is read back from what an
+// `Duration` and `SocketAddress` as their text (choices 3216, 3217), and the words on a field, `as
+// "name"` and `skip` (choices 3083, 3226 to 3229). Each is read back from what an
 // encoder of the test writes, a line for each call, one level deeper inside what begins and ends. A
 // value of another kind, a number out of range, a member given twice, a field left out and a list of
 // another length are errors the reading keeps, and goes on after them; each value gives its first.
@@ -178,6 +179,9 @@ struct LineReader : IDecoder {
     // Members a type does not have are kept as `UnknownMember`, not passed over.
     bool refuseUnknown
     bool human
+    // The case the names of members are read in, and its place on a line of `Lines`, after `field`.
+    NameCase case = NameCase.AsWritten
+    nint column
 
     public bool readable(read this) {
         return this.human
@@ -491,10 +495,14 @@ struct LineReader : IDecoder {
             if this.word() != "field" {
                 return Error(this.fail(DecodeError.InvalidInput))
             }
-            string rest = this.rest()
+            var rest = this.rest()
+            for _ in 0..this.column {
+                nint? space = rest.indexOf(' ')
+                rest = rest[(space ?? rest.length() - 1) + 1..].clone()
+            }
             nint? space = rest.indexOf(' ')
             var name = rest[..space ?? rest.length()]
-            nint? index = names.find(name, NameCase.AsWritten, 0)
+            nint? index = names.find(name, this.case, 0)
             this.at += 1
             if index is not null {
                 return Ok(index)
@@ -1159,6 +1167,84 @@ void timing() {
     }
 }
 
+// The words on a field (choices 3083, 3226 to 3229): `as "name"` gives the name outside, the same in
+// every case; `skip` leaves a field out of what is written and read, which gives it its default, and
+// out of the text the compiler makes for `IFormattable` (choice 3144).
+struct Token : IEncodable, IDecodable, IFormattable {
+    string accessToken as "access_token"
+    long expiresIn as "expires_in" = 3600
+    public readonly skip string secret = "hidden"
+    skip int reads
+    string? scope
+    int context as "@odata.max-age$2" = 5
+}
+
+// Its text alone reads `skip`: a struct whose fields are all left out is written by its name.
+struct Password : IFormattable {
+    skip string hash
+}
+
+// A generic struct, and a field `skip` whose type is no format's.
+struct Cache<T> : IEncodable, IDecodable, IFormattable {
+    T value
+    skip List<T> seen
+    skip atomic long uses
+    nint hits as "hit-count"
+}
+
+void words() {
+    var to = Lines { lines = List<string>(), depth = 0 }
+    var token = Token { accessToken = "abc".clone(), expiresIn = 60, secret = "s3cret".clone(), reads = 7, scope = "read".clone(), context = 9 }
+    print(token)
+    print($"{token}")
+    print(Password { hash = "x1".clone() })
+    var cache = Cache<int> { value = 4, seen = List<int> { 1, 2 }, hits = 2 }
+    print(cache)
+    token.encode(ref to)
+    cache.encode(ref to)
+    // A `Token` as another program writes it: a member `secret` and one `reads` are passed over, as
+    // members it does not have, and `expires_in` is left out, so it takes its default.
+    to.put(read "struct Token of 4")
+    to.depth += 1
+    fieldOf(ref to, read "access_token")
+    "def".encode(ref to)
+    fieldOf(ref to, read "secret")
+    "given".encode(ref to)
+    fieldOf(ref to, read "reads")
+    3.encode(ref to)
+    fieldOf(ref to, read "scope")
+    to.writeNull()
+    to.depth -= 1
+    to.put(read "end struct")
+    show(read to)
+    // Read in each case: a name outside is the same in all of them. What another program wrote has
+    // its names as written alone.
+    for column in (List<nint> { 0, 1, 4 }) {
+        var from = readerOf(read to)
+        from.case = AllCases[column]
+        from.column = column
+        print($"in {from.case}")
+        showToken(Token.decode(ref from))
+        match Cache<int>.decode(ref from) {
+            Ok(back) => print($"ok {back} {back.seen.length()} {back.uses.load()}")
+            Error(code) => print($"error {code}")
+        }
+        if column == 0 {
+            showToken(Token.decode(ref from))
+        }
+        for error in read from.errors {
+            print(error)
+        }
+    }
+}
+
+void showToken(Result<Token, DecodeError> found) {
+    match found {
+        Ok(token) => print($"ok {token} {token.secret} {token.reads}")
+        Error(code) => print($"error {code}")
+    }
+}
+
 void main() {
     roundTrip()
     errors()
@@ -1166,4 +1252,5 @@ void main() {
     madeErrors()
     arrays()
     timing()
+    words()
 }

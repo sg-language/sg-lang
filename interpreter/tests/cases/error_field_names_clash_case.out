@@ -1,0 +1,5 @@
+error: `ID` and `id` are both `id` in snake_case
+  a format that writes that case would write two members of one name, and read both into the first
+  --> error_field_names_clash_case.sg:4:10
+ 4 |     long ID
+   |          ^^

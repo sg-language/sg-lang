@@ -80,6 +80,9 @@ true
 Box { label = "tools", size = Large }
 ```
 
+A struct is written as it is built, its fields by their names, unless it writes its own `format`; a field with
+[`skip`](skip.md) is left out.
+
 ### Several values on one line
 
 ```sg

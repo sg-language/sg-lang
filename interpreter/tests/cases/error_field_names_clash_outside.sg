@@ -1,0 +1,9 @@
+// The names of a type are told apart in every case a format may write (choice 3228): a name outside
+// too.
+struct Token : IDecodable {
+    string accessToken
+    string token as "access_token"
+}
+
+void main() {
+}

@@ -1,0 +1,7 @@
+// The words of a field go in their order (choice 3226): `skip` before `align`.
+struct Lanes : IFormattable {
+    align(16) skip float[4] lanes
+}
+
+void main() {
+}

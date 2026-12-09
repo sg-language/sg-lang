@@ -1,0 +1,8 @@
+// A field with `skip` of a type parameter has no zero value and no default to write: a `T?` has one.
+struct Box<T> : IEncodable {
+    T value
+    skip T last
+}
+
+void main() {
+}

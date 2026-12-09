@@ -10,7 +10,7 @@
 //! a static of its module, `Order#names`, a `TypeNames` made the first time it is read (choice
 //! 3192), one for both methods.
 
-use crate::ast::{short_name, static_init, Arm, BinOp, Block, Callee, EnumDecl, Expr, ExprKind, FieldInit, FromItem, Func, Item, Mode, Param, Pattern, PatternKind, Program, StaticDecl, Stmt, StmtKind, This, TryKind, TypeExpr, TypeParam, UnOp};
+use crate::ast::{short_name, static_init, Arm, BinOp, Block, Callee, EnumDecl, Expr, ExprKind, FieldDecl, FieldInit, FromItem, Func, Item, Mode, Param, Pattern, PatternKind, Program, StaticDecl, Stmt, StmtKind, This, TryKind, TypeExpr, TypeParam, UnOp};
 use crate::check::DECODE_ERROR;
 use crate::diag::Span;
 use crate::source::STD_MODULE;
@@ -76,8 +76,11 @@ pub(crate) fn make(prog: &mut Program) -> Vec<MadeStatic> {
         let at = Made { span: decl.name_span };
         let table = format!("{}{NAMES}", decl.name);
         let written = format!("{}{NAMES}", short_name(&decl.name));
-        let fields: Vec<&str> = decl.fields.iter().map(|field| field.name.as_str()).collect();
-        let value = at.call(at.type_names(), "of", vec![at.text(short_name(&decl.name)), at.text(&names_text(&fields))]);
+        // A field with `skip` is no member of the type outside (choice 3083).
+        let kept: Vec<&FieldDecl> = decl.fields.iter().filter(|field| field.words.skip.is_none()).collect();
+        let fields: Vec<&str> = kept.iter().map(|field| field.name.as_str()).collect();
+        let members: Vec<(&str, Option<&str>)> = kept.iter().map(|field| (field.name.as_str(), field.words.outside.as_ref().map(|(name, _)| name.as_str()))).collect();
+        let value = at.call(at.type_names(), "of", vec![at.text(short_name(&decl.name)), at.text(&names_text(&members))]);
         let (stat, init) = at.table(&table, value);
         statics.push(stat);
         inits.push(init);
@@ -138,16 +141,26 @@ fn asks(interfaces: &[(String, Span)], methods: &[Func], (interface, method): (&
 }
 
 /// The names of the members of a type as `TypeNames` takes them: each in every case of
-/// `NameCase`, in its order, each followed by a line feed.
-fn names_text(members: &[&str]) -> String {
+/// `NameCase`, in its order, each followed by a line feed. A member with a name outside (`as
+/// "access_token"`) has it in every case (choice 3083).
+fn names_text(members: &[(&str, Option<&str>)]) -> String {
     let mut text = String::new();
-    for member in members {
-        for case in cases(member) {
+    for (member, outside) in members {
+        for case in member_cases(member, *outside) {
             text.push_str(&case);
             text.push('\n');
         }
     }
     text
+}
+
+/// The names of a member in each case of `NameCase`: its name outside in every one when it has
+/// one, which no case changes.
+pub(crate) fn member_cases(name: &str, outside: Option<&str>) -> [String; 5] {
+    match outside {
+        Some(outside) => std::array::from_fn(|_| outside.to_string()),
+        None => cases(name),
+    }
 }
 
 /// A name in each case of `NameCase`, in its order: as written, `snake_case`, `kebab-case`,
@@ -412,14 +425,14 @@ impl Made {
     /// variant, or `TypeNames.ofUnion` with the table of the fields each variant carries.
     fn enum_names(&self, decl: &EnumDecl) -> Expr {
         let short = short_name(&decl.name);
-        let variants: Vec<&str> = decl.variants.iter().map(|variant| variant.name.as_str()).collect();
+        let variants: Vec<(&str, Option<&str>)> = decl.variants.iter().map(|variant| (variant.name.as_str(), None)).collect();
         let text = self.text(&names_text(&variants));
         if decl.word() == "union" {
             let carried = decl
                 .variants
                 .iter()
                 .map(|variant| {
-                    let fields: Vec<&str> = variant.fields.iter().map(|field| field.name.as_str()).collect();
+                    let fields: Vec<(&str, Option<&str>)> = variant.fields.iter().map(|field| (field.name.as_str(), None)).collect();
                     let value = self.call(self.type_names(), "of", vec![self.text(&variant.name), self.text(&names_text(&fields))]);
                     Item { values: vec![value], braced: false, span: self.span }
                 })

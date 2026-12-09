@@ -1,0 +1,13 @@
+// A field with `skip` takes its default where a value is read, so it has one (choice 3083).
+union Shape : IFormattable {
+    Circle(double radius)
+    Dot
+}
+
+struct Drawing : IEncodable {
+    string name
+    skip Shape last
+}
+
+void main() {
+}

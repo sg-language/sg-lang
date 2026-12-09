@@ -1,0 +1,8 @@
+// The words of a field go in their order (choice 3226): `public` before `skip`.
+struct User : IEncodable {
+    string name
+    skip public string hash = ""
+}
+
+void main() {
+}

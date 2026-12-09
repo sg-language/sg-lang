@@ -1,0 +1,5 @@
+error: nothing reads the name `access_token` of `accessToken`: `Token` is neither `IEncodable` nor `IDecodable`
+  the name outside is read by the `encode` and the `decode` the compiler writes; one written by hand writes the names it chooses
+  --> error_field_as_unread.sg:3:27
+ 3 |     string accessToken as "access_token"
+   |                           ^^^^^^^^^^^^^^

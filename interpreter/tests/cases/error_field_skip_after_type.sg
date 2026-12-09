@@ -1,0 +1,8 @@
+// `skip` stands in front of the type of the field (choice 3226).
+struct User : IEncodable {
+    string name
+    string skip hash
+}
+
+void main() {
+}

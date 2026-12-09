@@ -83,7 +83,9 @@ gives the value or the first error, a `DecodeError` ([Reading a value from a
 format](../docs/library/encoding.md#reading-a-value-from-a-format)). A field the input leaves out takes its
 default, is `null` when it is a `T?`, and is `Missing` otherwise. The types of the language are read as they are
 written, and every `flags enum` has it with nothing written; a type made by a `create` of its own writes its own
-`decode`, which gives what it reads to `create`.
+`decode`, which gives what it reads to `create`. Two words on a field change what both write: `as "name"` after the
+name gives the field its name outside, and [`skip`](skip.md) in front of it leaves it out of writing, reading and the
+text `IFormattable` makes ([Words on a field](../docs/library/encoding.md#words-on-a-field)).
 
 `IDisposable` and `IClosable` are about the end of a value. `dispose` is never called by the program; it runs
 once, where the last owner ends. `close` is called by the program, and a local or a parameter left unclosed

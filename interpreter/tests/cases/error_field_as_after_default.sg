@@ -1,0 +1,7 @@
+// `as "name"` stands right after the name of the field, before its default (choice 3226).
+struct Token : IEncodable {
+    long expiresIn = 3600 as "expires_in"
+}
+
+void main() {
+}

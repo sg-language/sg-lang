@@ -1,7 +1,7 @@
 # Made by website/plain/build.mjs for `sg help`; change website/words/ and build the site.
 alias	keyword	Keywords	gives a type a second name: the same type, which builds what it builds	alias	https://sg-lang.org/reference/alias
 align	keyword	Keywords	align(N) struct keeps every value of the type at a multiple of N bytes, wherever it is kept; align(N) on a field puts that field at one	align	https://sg-lang.org/reference/align
-as	keyword	Keywords	names a value lent for a block: a shared value opened, a locked value taken, an item a select receives	as	https://sg-lang.org/reference/as
+as	keyword	Keywords	names a value lent for a block: a shared value opened, a locked value taken, an item a select receives; and gives a field its name in a format	as	https://sg-lang.org/reference/as
 assert	keyword	Keywords	stops the program, or fails the test, when a condition is false	assert	https://sg-lang.org/reference/assert
 async	keyword	Keywords	makes a function a light task, which may await and never holds its thread	async	https://sg-lang.org/reference/async
 atomic	keyword	Keywords	a number or a bool that tasks change without a lock, one step at a time	atomic	https://sg-lang.org/reference/atomic
@@ -45,6 +45,7 @@ same	keyword	Keywords	same(a, b): whether two shared values point to one object,
 Self	keyword	Keywords	in a signature of an interface, the type that has the interface: bool same(read this, read Self other)		https://sg-lang.org/reference/#n-Self
 share	keyword	Keywords	makes one more owner of a shared value, or an owner from a weak look	share	https://sg-lang.org/reference/share
 shared	keyword	Keywords	shared T: a value on the heap with several owners, only read	shared	https://sg-lang.org/reference/shared
+skip	keyword	Keywords	leaves a field out of what the compiler writes from the fields: no format writes or reads it, and its text leaves it out	skip	https://sg-lang.org/reference/skip
 static	keyword	Keywords	a value made once, the first time the program uses it	static	https://sg-lang.org/reference/static
 struct	keyword	Keywords	declares a type made of named fields, with the methods that work on them	struct	https://sg-lang.org/reference/struct
 swap	keyword	Keywords	swap(ref a, ref b): exchanges the values of two places of one type, of any type, with nothing copied	swap	https://sg-lang.org/reference/swap

@@ -1,0 +1,5 @@
+error: nothing reads the `skip` of `hash`: `User` writes its own `format`
+  `skip` leaves a field out of the `encode` and the `decode` the compiler writes, and of the text it makes for `IFormattable`
+  --> error_field_skip_format_by_hand.sg:5:5
+ 5 |     skip string hash = ""
+   |     ^^^^

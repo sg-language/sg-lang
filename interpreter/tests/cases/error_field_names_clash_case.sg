@@ -1,0 +1,8 @@
+// The names of a type are told apart in every case a format may write (choice 3228).
+struct Row : IEncodable {
+    long id
+    long ID
+}
+
+void main() {
+}

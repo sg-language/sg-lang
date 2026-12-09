@@ -525,3 +525,44 @@ WrongKind at line 24
 InvalidText at line 27
 Missing Timing.steps at line 28
 Missing Timing.named at line 28
+Token { accessToken = "abc", expiresIn = 60, scope = "read", context = 9 }
+Token { accessToken = "abc", expiresIn = 60, scope = "read", context = 9 }
+Password
+Cache { value = 4, hits = 2 }
+struct Token of 4
+  field access_token access_token access_token access_token access_token
+  string abc
+  field expires_in expires_in expires_in expires_in expires_in
+  long 60
+  field scope scope scope Scope SCOPE
+  not null
+  string read
+  field @odata.max-age$2 @odata.max-age$2 @odata.max-age$2 @odata.max-age$2 @odata.max-age$2
+  int 9
+end struct
+struct Cache of 2
+  field value value value Value VALUE
+  int 4
+  field hit-count hit-count hit-count hit-count hit-count
+  long 2
+end struct
+struct Token of 4
+  field access_token
+  string def
+  field secret
+  string given
+  field reads
+  int 3
+  field scope
+  null
+end struct
+in AsWritten
+ok Token { accessToken = "abc", expiresIn = 60, scope = "read", context = 9 } hidden 0
+ok Cache { value = 4, hits = 2 } 0 0
+ok Token { accessToken = "def", expiresIn = 3600, scope = null, context = 5 } hidden 0
+in Snake
+ok Token { accessToken = "abc", expiresIn = 60, scope = "read", context = 9 } hidden 0
+ok Cache { value = 4, hits = 2 } 0 0
+in UpperSnake
+ok Token { accessToken = "abc", expiresIn = 60, scope = "read", context = 9 } hidden 0
+ok Cache { value = 4, hits = 2 } 0 0

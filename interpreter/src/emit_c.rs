@@ -5738,14 +5738,17 @@ impl<'a> Emitter<'a> {
             }
             Ty::Struct(owner) => {
                 let decl: &'a StructDecl = self.structs[owner.as_str()];
-                // A struct without fields is written by its name alone, as in Rust.
-                if decl.fields.is_empty() {
+                // A field with `skip` is left out (choice 3144).
+                let shown: Vec<&FieldDecl> = decl.fields.iter().filter(|field| field.words.skip.is_none()).collect();
+                // A struct without fields is written by its name alone, as in Rust, and so is one
+                // whose fields are all left out.
+                if shown.is_empty() {
                     body.push_str(&put_text(short_name(crate::types::base_name(owner))));
                     body.push_str(" (void)v;");
                 } else {
                     // One made of a generic struct is written by the name of that struct (2829).
                     body.push_str(&put_text(&format!("{} {{ ", short_name(crate::types::base_name(owner)))));
-                    for (position, field) in decl.fields.iter().enumerate() {
+                    for (position, field) in shown.into_iter().enumerate() {
                         let field_ty = self.written(&field.ty)?;
                         let text = format!("{}{} = ", if position == 0 { "" } else { ", " }, field.name);
                         // A bit field has no address, and a field of a `packed` struct may lie
