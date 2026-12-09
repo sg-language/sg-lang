@@ -1,0 +1,7 @@
+// A function is not a value a format is given.
+struct Hooks : IEncodable {
+    Func<int, int> hook
+}
+
+void main() {
+}

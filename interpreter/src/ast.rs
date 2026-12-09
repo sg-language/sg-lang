@@ -797,6 +797,11 @@ pub struct Func {
     /// the types in the place of its parameters. Its own name is `larger<int>`, and each type
     /// parameter written in it is `#g` and its place in `Program::type_args`.
     pub made_of: Option<(String, Vec<Ty>)>,
+    /// Made by the compiler, not written: the `encode` of a type that names `IEncodable` and
+    /// writes none, and the function that gives the value of its table of names (choice 3190).
+    /// Its body is checked as any other; what it would tell the language server is let go of,
+    /// and the outline does not show it.
+    pub made: bool,
 }
 
 /// `T` in `T larger<T>(T a, T b) where T : IComparable`: a type the caller chooses.

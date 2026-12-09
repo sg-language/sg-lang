@@ -1,0 +1,13 @@
+// A flags enum is written as a list of its flags (choice 3207), so it is not the key of a map a
+// format writes.
+flags enum Access : uint {
+    Read
+    Write
+}
+
+struct ByFlags : IEncodable {
+    HashMap<Access, int> counts
+}
+
+void main() {
+}

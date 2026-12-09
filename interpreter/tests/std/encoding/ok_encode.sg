@@ -1,0 +1,361 @@
+// The `encode` the compiler writes for each kind of type (choices 3187 to 3190, 3203 to 3208), told to
+// an encoder of the test that writes what it is told, a line for each call, one level deeper inside
+// what begins and ends.
+
+struct Lines : IEncoder {
+    List<string> lines
+    nint depth
+
+    public bool readable(read this) {
+        return true
+    }
+
+    void put(ref this, read string text) {
+        var line = ""
+        for _ in 0..this.depth {
+            line.write("  ")
+        }
+        line.write(text)
+        this.lines.add(line)
+    }
+
+    public void writeNull(ref this) {
+        this.put(read "null")
+    }
+
+    public void writeNotNull(ref this) {
+        this.put(read "not null")
+    }
+
+    public void writeBool(ref this, bool value) {
+        this.put(read $"bool {value}".toString())
+    }
+
+    public void writeSbyte(ref this, sbyte value) {
+        this.put(read $"sbyte {value}".toString())
+    }
+
+    public void writeByte(ref this, byte value) {
+        this.put(read $"byte {value}".toString())
+    }
+
+    public void writeShort(ref this, short value) {
+        this.put(read $"short {value}".toString())
+    }
+
+    public void writeUshort(ref this, ushort value) {
+        this.put(read $"ushort {value}".toString())
+    }
+
+    public void writeInt(ref this, int value) {
+        this.put(read $"int {value}".toString())
+    }
+
+    public void writeUint(ref this, uint value) {
+        this.put(read $"uint {value}".toString())
+    }
+
+    public void writeLong(ref this, long value) {
+        this.put(read $"long {value}".toString())
+    }
+
+    public void writeUlong(ref this, ulong value) {
+        this.put(read $"ulong {value}".toString())
+    }
+
+    public void writeFloat(ref this, float value) {
+        this.put(read $"float {value}".toString())
+    }
+
+    public void writeDouble(ref this, double value) {
+        this.put(read $"double {value}".toString())
+    }
+
+    public void writeChar(ref this, char value) {
+        this.put(read $"char {value}".toString())
+    }
+
+    public void writeString(ref this, read string value) {
+        this.put(read $"string {value}".toString())
+    }
+
+    public void writeBytes(ref this, read byte[] value) {
+        this.put(read $"bytes {value}".toString())
+    }
+
+    public void writeSpecial(ref this, read SpecialValue value) {
+        match value {
+            DateTime(at) => this.put(read $"date-time {at}".toString())
+            DateTimeOffset(at) => this.put(read $"date-time-offset {at}".toString())
+            _ => this.put(read "special")
+        }
+    }
+
+    public void beginList(ref this, nint count) {
+        this.put(read $"list of {count}".toString())
+        this.depth += 1
+    }
+
+    public void endList(ref this) {
+        this.depth -= 1
+        this.put(read "end list")
+    }
+
+    public void beginMap(ref this, nint count) {
+        this.put(read $"map of {count}".toString())
+        this.depth += 1
+    }
+
+    public void endMap(ref this) {
+        this.depth -= 1
+        this.put(read "end map")
+    }
+
+    public void beginStruct(ref this, read TypeNames names) {
+        this.put(read $"struct {names.typeName()} of {names.count()}".toString())
+        this.depth += 1
+    }
+
+    public void field(ref this, read TypeNames names, nint index) {
+        var cases = "field"
+        for case in AllCases {
+            cases.write(" ")
+            cases.write(names.name(index, case))
+        }
+        this.put(read cases)
+    }
+
+    public void endStruct(ref this) {
+        this.depth -= 1
+        this.put(read "end struct")
+    }
+
+    public void writeVariant(ref this, read TypeNames names, nint index) {
+        var number = $"{names.number(index)}".toString()
+        if names.unsigned() {
+            number = $"{names.number(index).wrappingToUlong()} unsigned".toString()
+        }
+        this.put(read $"variant {names.typeName()}.{names.name(index, NameCase.AsWritten)} {names.name(index, NameCase.UpperSnake)} = {number}".toString())
+    }
+
+    public void beginVariant(ref this, read TypeNames names, nint index) {
+        this.put(read $"union {names.typeName()}.{names.name(index, NameCase.Kebab)} of {names.carried(index).count()}".toString())
+        this.depth += 1
+    }
+
+    public void endVariant(ref this) {
+        this.depth -= 1
+        this.put(read "end union")
+    }
+}
+
+// The cases a format writes names in, each in its order.
+const NameCase[5] AllCases = { NameCase.AsWritten, NameCase.Snake, NameCase.Kebab, NameCase.Pascal, NameCase.UpperSnake }
+
+distinct UserId = long
+
+// Every number, a `char`, a `bool` and a distinct type, each by the call of its width.
+struct Numbers : IEncodable {
+    sbyte tiny
+    byte octet
+    short small
+    ushort smallUnsigned
+    int whole
+    uint wholeUnsigned
+    long large
+    ulong largeUnsigned
+    nint index
+    nuint count
+    float half
+    double quarter
+    char letter
+    bool done
+    UserId owner
+}
+
+enum Status : IEquatable, IHashable, IEncodable {
+    Open
+    PaidLate
+}
+
+// The collections, a `T?` and the tuples.
+struct Holder : IEncodable {
+    List<byte> bytes
+    byte[3] fixedBytes
+    List<int> numbers
+    int[2] pair
+    HashSet<string> tags
+    HashMap<string, int> counts
+    HashMap<Status, bool> byStatus
+    string? note
+    int? missing
+    List<int?> holes
+    (int, string) tuple
+    (int quotient, int remainder) named
+    (byte, short, int, long, bool, char, string, double) eight
+}
+
+enum Block : byte, IEncodable {
+    Image = 0x2C
+    End
+}
+
+flags enum Access : uint {
+    Read
+    Write
+    Exec
+    All = Read | Write | Exec
+}
+
+// Numbers past `long.MaxValue`, kept as their 64 bits and said to be unsigned (choice 3210).
+enum Big : ulong, IEncodable {
+    Small = 1
+    Huge = 0xFFFFFFFFFFFFFFFF
+}
+
+enum Signed : sbyte, IEncodable {
+    Below = -2
+    Above = 2
+}
+
+flags enum Wide : ulong {
+    Low
+    High = 0x8000000000000000
+}
+
+union Shape : IEncodable {
+    Circle(int radius)
+    Rect(int width, int height)
+    Empty
+}
+
+struct Pair<T> : IEncodable {
+    T first
+    T second
+}
+
+union Maybe<T> : IEncodable {
+    Some(T value)
+    Nothing
+}
+
+// An interface of the program over `IEncodable`: a type that names it is `IEncodable`.
+interface IMessage : IEncodable {
+    string kind(read this)
+}
+
+struct Ping : IMessage {
+    int sequence
+
+    public string kind(read this) {
+        return "ping"
+    }
+}
+
+// What a `T*` and a `shared T` own.
+struct Node : IEncodable {
+    int value
+    Node*? next
+}
+
+struct Kept : IEncodable {
+    shared string name
+    shared checked int count
+    int* one
+    List<int>* numbers
+    shared Shape? shape
+}
+
+// The kinds of their own, as `SpecialValue`.
+struct Moment : IEncodable {
+    DateTime at
+    DateTimeOffset local
+}
+
+// An `encode` written by hand: what it tells the encoder is what is written.
+struct Secret : IEncodable {
+    string name
+    string password
+
+    public void encode<E>(read this, ref E to) where E : IEncoder {
+        to.beginStruct(read SecretNames)
+        to.field(read SecretNames, 0)
+        this.name.encode(ref to)
+        to.endStruct()
+    }
+}
+
+static TypeNames SecretNames = TypeNames.of("Secret", "name\nname\nname\nName\nNAME\n")
+
+// A generic function writes any value whose type is `IEncodable`.
+void writeAll<T>(read T value, ref Lines to) where T : IEncodable {
+    value.encode(ref to)
+}
+
+void main() {
+    var to = Lines { lines = List<string>(), depth = 0 }
+    var numbers = Numbers {
+        tiny = -1,
+        octet = 2,
+        small = -3,
+        smallUnsigned = 4,
+        whole = -5,
+        wholeUnsigned = 6,
+        large = -7,
+        largeUnsigned = 18446744073709551615,
+        index = -9,
+        count = 10,
+        half = 1.5,
+        quarter = 2.25,
+        letter = 'x',
+        done = true,
+        owner = (UserId)42
+    }
+    numbers.encode(ref to)
+    var counts = HashMap<string, int>()
+    counts.add("one", 1)
+    var byStatus = HashMap<Status, bool>()
+    byStatus.add(Status.PaidLate, true)
+    var holder = Holder {
+        bytes = List<byte> { 1, 2 },
+        fixedBytes = byte[3] { 7, 8, 9 },
+        numbers = List<int> { 10, 20 },
+        pair = int[2] { 3, 4 },
+        tags = HashSet<string> { "a" },
+        counts = counts,
+        byStatus = byStatus,
+        note = "hi",
+        missing = null,
+        holes = List<int?> { 1, null },
+        tuple = (1, "one"),
+        named = (7, 2),
+        eight = (1, 2, 3, 4, false, 'z', "eight", 0.5)
+    }
+    holder.encode(ref to)
+    Block.End.encode(ref to)
+    (Access.Read | Access.Exec).encode(ref to)
+    Access.All.encode(ref to)
+    Access.none().encode(ref to)
+    Big.Huge.encode(ref to)
+    Signed.Below.encode(ref to)
+    (Wide.Low | Wide.High).encode(ref to)
+    Shape.Rect(3, 4).encode(ref to)
+    Shape.Empty.encode(ref to)
+    Pair<string> { first = "x", second = "y" }.encode(ref to)
+    Maybe<int>.Some(5).encode(ref to)
+    Maybe<Pair<int>>.Nothing.encode(ref to)
+    Ping { sequence = 9 }.encode(ref to)
+    Node { value = 1, next = new Node { value = 2, next = null } }.encode(ref to)
+    Kept { name = new shared "shared", count = new shared checked 3, one = new 1, numbers = new List<int> { 4, 5 }, shape = new shared Shape.Circle(6) }.encode(ref to)
+    var day = DateTime.fromUnixSeconds(86400)
+    var local = day.withOffset(Duration.fromSeconds(3 * 60 * 60)) ?? panic("an offset of three hours")
+    Moment { at = day, local = local }.encode(ref to)
+    Secret { name = "ada", password = "hidden" }.encode(ref to)
+    writeAll(read 5, ref to)
+    writeAll(read "text", ref to)
+    writeAll(read List<Shape> { Shape.Circle(1) }, ref to)
+    writeAll(read Status.Open, ref to)
+    for line in to.lines {
+        print(line)
+    }
+}

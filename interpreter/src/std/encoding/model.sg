@@ -1,0 +1,324 @@
+// The model every format implements: what the `encode` of a value tells a format, the compiler's,
+// made from the fields of a type that names `IEncodable`, or one written by hand. A format is a type
+// of its own module that names `IEncoder` (the writer of JSON, the parameters of a command), and every
+// type that names `IEncodable` goes to it with nothing more written.
+
+// A format a value is written into. The `encode` of a value makes one call for each part of it, in
+// the order the value holds them: a struct begins, the field that comes is named, its value writes
+// itself, the struct ends. A mistake of writing (a value deeper than the format takes, an error of
+// the stream under it) stays in the encoder, which writes nothing after it and gives it to the call
+// that started the writing, as an error stays in a `Formatter`: no call gives one back. The calls are
+// all a format is ever asked for (choice 3203): one that may carry more takes a struct, and a kind of
+// value that comes later is a variant of `SpecialValue`.
+public interface IEncoder {
+    // Whether people read what the format writes (JSON, settings): a type with a text of its own, a
+    // `Duration`, writes its text then, and its number otherwise.
+    bool readable(read this)
+
+    // A `T?` that holds nothing.
+    void writeNull(ref this)
+    // A `T?` that holds a value, which comes next: a format that does not describe itself marks it
+    // there, and one that does writes nothing for it.
+    void writeNotNull(ref this)
+    void writeBool(ref this, bool value)
+    void writeSbyte(ref this, sbyte value)
+    void writeByte(ref this, byte value)
+    void writeShort(ref this, short value)
+    void writeUshort(ref this, ushort value)
+    void writeInt(ref this, int value)
+    void writeUint(ref this, uint value)
+    // A `long`, and a `nint`.
+    void writeLong(ref this, long value)
+    // A `ulong`, and a `nuint`.
+    void writeUlong(ref this, ulong value)
+    void writeFloat(ref this, float value)
+    void writeDouble(ref this, double value)
+    void writeChar(ref this, char value)
+    void writeString(ref this, read string value)
+    // A `List<byte>`, a `byte[]` or a `byte[N]`.
+    void writeBytes(ref this, read byte[] value)
+    // A value of a kind of its own: a format writes the kinds it knows its own way, and one it does
+    // not know, in the `_` of its `match`, as its text.
+    void writeSpecial(ref this, read SpecialValue value)
+
+    // A list of `count` values: a `List`, an array, a `HashSet`, a tuple, the variants a flags enum
+    // holds.
+    void beginList(ref this, nint count)
+    void endList(ref this)
+    // A map of `count` entries, each its key and then its value: a `HashMap`.
+    void beginMap(ref this, nint count)
+    void endMap(ref this)
+
+    // A struct, whose fields come in the order they are written, each after a call of `field`.
+    void beginStruct(ref this, read TypeNames names)
+    // The field that comes next: the member `index` of `names` (choice 3204).
+    void field(ref this, read TypeNames names, nint index)
+    void endStruct(ref this)
+
+    // A variant of an enum: the member `index` of `names`.
+    void writeVariant(ref this, read TypeNames names, nint index)
+    // A variant of a union, the member `index` of `names`. What it carries comes as the fields of a
+    // struct, each after a call of `field` with `names.carried(index)`.
+    void beginVariant(ref this, read TypeNames names, nint index)
+    void endVariant(ref this)
+}
+
+// The case a format writes the names of a type in, for a whole value. A name given with `as` keeps
+// its own in every case.
+public open enum NameCase : ICopyable, IEquatable, IHashable, IFormattable {
+    // As the type writes it: a field `accessToken`, a variant `PaidLate`.
+    AsWritten
+    // `access_token`, `paid_late`.
+    Snake
+    // `access-token`, `paid-late`.
+    Kebab
+    // `AccessToken`, `PaidLate`.
+    Pascal
+    // `ACCESS_TOKEN`, `PAID_LATE`.
+    UpperSnake
+}
+
+// How many cases `NameCase` has: the names of a member, one for each, follow one another.
+const nint Cases = 5
+
+// The names of a type, which the compiler makes once for each type that names `IEncodable`: the name
+// of the type, and the names of its members (the fields of a struct, the variants of an enum or a
+// union) in each case of `NameCase`, ready to be written.
+public struct TypeNames {
+    string written
+    // The names of each member in every case, a member after another.
+    List<string> names
+    // The number of each variant of an enum: the one written, its bit in a flags enum, or its place.
+    List<long> numbers
+    // Whether the numbers are of an unsigned type, each kept as its 64 bits (choice 3210).
+    bool unsignedNumbers
+    // The fields each variant of a union carries.
+    List<TypeNames> variants
+
+    // The names of a struct: `names` holds the name of each field in each case, one after another,
+    // each followed by a line feed.
+    public TypeNames of(read string type, read string names) {
+        return TypeNames { written = type.clone(), names = lines(names), numbers = List<long>(), unsignedNumbers = false, variants = List<TypeNames>() }
+    }
+
+    // The names of an enum, with the number of each variant. `unsigned`: the enum's numbers are of an
+    // unsigned type, and each is given as its 64 bits, `((ulong)Big.Huge).wrappingToLong()`.
+    public TypeNames ofEnum(read string type, read string names, read long[] numbers, bool unsigned) {
+        var kept = List<long>()
+        for number in numbers {
+            kept.add(number)
+        }
+        return TypeNames { written = type.clone(), names = lines(names), numbers = kept, unsignedNumbers = unsigned, variants = List<TypeNames>() }
+    }
+
+    // The names of a union, with the names of the fields each variant carries.
+    public TypeNames ofUnion(read string type, read string names, List<TypeNames> carried) {
+        return TypeNames { written = type.clone(), names = lines(names), numbers = List<long>(), unsignedNumbers = false, variants = carried }
+    }
+
+    // The name of the type, as it is written: `Order`; of a variant of a union, the variant's.
+    public read string typeName(read this) {
+        return read this.written
+    }
+
+    // How many members the type has.
+    public nint count(read this) {
+        return this.names.length() / Cases
+    }
+
+    // The name of the member `index` in `case`.
+    public read string name(read this, nint index, NameCase case) {
+        return this.names[index * Cases + caseIndex(case)]
+    }
+
+    // The number of the variant `index` of an enum: the one written for it, its bit in a flags enum,
+    // or its place in an enum without numbers. Of an enum whose numbers are `unsigned`, its 64 bits:
+    // `number(index).wrappingToUlong()` gives it.
+    public long number(read this, nint index) {
+        return this.numbers[index]
+    }
+
+    // Whether the numbers of the enum are of an unsigned type (choice 3210): a `ulong` one may pass
+    // `long.MaxValue`, and a format writes it with `writeUlong`.
+    public bool unsigned(read this) {
+        return this.unsignedNumbers
+    }
+
+    // The names of the fields the variant `index` of a union carries.
+    public read TypeNames carried(read this, nint index) {
+        return this.variants[index]
+    }
+}
+
+// The place of a case among the names of a member.
+nint caseIndex(NameCase case) {
+    return match case {
+        AsWritten => 0
+        Snake => 1
+        Kebab => 2
+        Pascal => 3
+        UpperSnake => 4
+    }
+}
+
+// The lines of `text`, each ended by a line feed.
+List<string> lines(read string text) {
+    var found = List<string>()
+    nint start = 0
+    for i in 0..text.length() {
+        if text[i] == '\n' {
+            found.add(text[start..i].clone())
+            start = i + 1
+        }
+    }
+    return found
+}
+
+// The `encode` of a value of a type of the language, which the compiler calls where a program
+// writes `value.encode(ref to)` (choice 3190): what a program would write for it by hand. A module
+// inside `std` is not named by a program (choice 2965), so none calls them by their names, and
+// they are not public: the compiler calls them by their full names from any module.
+
+// A list, an array or a slice: its items, in their order.
+void encodeItems<T, E>(read T[] items, ref E to) where T : IEncodable where E : IEncoder {
+    to.beginList(items.length())
+    for item in items {
+        item.encode(ref to)
+    }
+    to.endList()
+}
+
+// A set: its items, in the order it gives them.
+void encodeSet<T, E>(read HashSet<T> items, ref E to) where T : IEncodable, IHashable where E : IEncoder {
+    to.beginList(items.length())
+    for item in items {
+        item.encode(ref to)
+    }
+    to.endList()
+}
+
+// A map: each key and its value, in the order it gives them.
+void encodeMap<K, V, E>(read HashMap<K, V> entries, ref E to) where K : IEncodable, IHashable where V : IEncodable where E : IEncoder {
+    to.beginMap(entries.length())
+    for entry in read entries {
+        entry.key.encode(ref to)
+        entry.value.encode(ref to)
+    }
+    to.endMap()
+}
+
+// A `T?`: `null`, or the value it holds after `writeNotNull`.
+void encodeNullable<T, E>(read T? value, ref E to) where T : IEncodable where E : IEncoder {
+    if value is not null {
+        to.writeNotNull()
+        value.encode(ref to)
+    } else {
+        to.writeNull()
+    }
+}
+
+// What a `T*` owns: the value, lent.
+void encodeOwned<T, E>(read T* value, ref E to) where T : IEncodable where E : IEncoder {
+    encodeLent<T, E>(read value, ref to)
+}
+
+// What a `shared T` points to.
+void encodeShared<T, E>(read shared T value, ref E to) where T : IEncodable where E : IEncoder {
+    encodeLent<T, E>(read value, ref to)
+}
+
+// What a `shared checked T` points to, borrowed while it is written.
+void encodeSharedChecked<T, E>(read shared checked T value, ref E to) where T : IEncodable where E : IEncoder {
+    encodeLent<T, E>(read value, ref to)
+}
+
+void encodeLent<T, E>(read T value, ref E to) where T : IEncodable where E : IEncoder {
+    value.encode(ref to)
+}
+
+// A tuple: its items, as a list (choice 3208).
+void encodeTuple2<T1, T2, E>(read (T1, T2) value, ref E to) where T1 : IEncodable where T2 : IEncodable where E : IEncoder {
+    to.beginList(2)
+    value.0.encode(ref to)
+    value.1.encode(ref to)
+    to.endList()
+}
+
+void encodeTuple3<T1, T2, T3, E>(read (T1, T2, T3) value, ref E to) where T1 : IEncodable where T2 : IEncodable where T3 : IEncodable where E : IEncoder {
+    to.beginList(3)
+    value.0.encode(ref to)
+    value.1.encode(ref to)
+    value.2.encode(ref to)
+    to.endList()
+}
+
+void encodeTuple4<T1, T2, T3, T4, E>(read (T1, T2, T3, T4) value, ref E to) where T1 : IEncodable where T2 : IEncodable where T3 : IEncodable where T4 : IEncodable where E : IEncoder {
+    to.beginList(4)
+    value.0.encode(ref to)
+    value.1.encode(ref to)
+    value.2.encode(ref to)
+    value.3.encode(ref to)
+    to.endList()
+}
+
+void encodeTuple5<T1, T2, T3, T4, T5, E>(read (T1, T2, T3, T4, T5) value, ref E to) where T1 : IEncodable where T2 : IEncodable where T3 : IEncodable where T4 : IEncodable where T5 : IEncodable where E : IEncoder {
+    to.beginList(5)
+    value.0.encode(ref to)
+    value.1.encode(ref to)
+    value.2.encode(ref to)
+    value.3.encode(ref to)
+    value.4.encode(ref to)
+    to.endList()
+}
+
+void encodeTuple6<T1, T2, T3, T4, T5, T6, E>(read (T1, T2, T3, T4, T5, T6) value, ref E to) where T1 : IEncodable where T2 : IEncodable where T3 : IEncodable where T4 : IEncodable where T5 : IEncodable where T6 : IEncodable where E : IEncoder {
+    to.beginList(6)
+    value.0.encode(ref to)
+    value.1.encode(ref to)
+    value.2.encode(ref to)
+    value.3.encode(ref to)
+    value.4.encode(ref to)
+    value.5.encode(ref to)
+    to.endList()
+}
+
+void encodeTuple7<T1, T2, T3, T4, T5, T6, T7, E>(read (T1, T2, T3, T4, T5, T6, T7) value, ref E to) where T1 : IEncodable where T2 : IEncodable where T3 : IEncodable where T4 : IEncodable where T5 : IEncodable where T6 : IEncodable where T7 : IEncodable where E : IEncoder {
+    to.beginList(7)
+    value.0.encode(ref to)
+    value.1.encode(ref to)
+    value.2.encode(ref to)
+    value.3.encode(ref to)
+    value.4.encode(ref to)
+    value.5.encode(ref to)
+    value.6.encode(ref to)
+    to.endList()
+}
+
+void encodeTuple8<T1, T2, T3, T4, T5, T6, T7, T8, E>(read (T1, T2, T3, T4, T5, T6, T7, T8) value, ref E to) where T1 : IEncodable where T2 : IEncodable where T3 : IEncodable where T4 : IEncodable where T5 : IEncodable where T6 : IEncodable where T7 : IEncodable where T8 : IEncodable where E : IEncoder {
+    to.beginList(8)
+    value.0.encode(ref to)
+    value.1.encode(ref to)
+    value.2.encode(ref to)
+    value.3.encode(ref to)
+    value.4.encode(ref to)
+    value.5.encode(ref to)
+    value.6.encode(ref to)
+    value.7.encode(ref to)
+    to.endList()
+}
+
+// A value of a kind of the model of its own (choice 3205), which a format writes the way it has for
+// it: JSON a moment in RFC 3339, PostgreSQL its `timestamptz`. A kind that comes later is a new
+// variant, which a format that does not know it writes as its text.
+public open union SpecialValue : ICopyable, IEquatable, IFormattable {
+    DateTime(DateTime value)
+    DateTimeOffset(DateTimeOffset value)
+
+    // The text of the value: what a format writes for a kind it does not know.
+    public void format(read this, ref Formatter f) {
+        match this {
+            DateTime(value) => f.write(value)
+            DateTimeOffset(value) => f.write(value)
+        }
+    }
+}

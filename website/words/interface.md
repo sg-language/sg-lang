@@ -1,7 +1,7 @@
 ---
 name: interface
 kind: keyword
-summary: What a type can do: eight of the language, named after the colon of a type, and those a program declares itself, which are types of values too.
+summary: What a type can do: nine of the language, named after the colon of a type, and those a program declares itself, which are types of values too.
 see: struct, union, enum, where, f<T>, this, notImplemented, unsafe, HashSet
 learn: ../docs/learn/book/05-structs-and-enums.md#built-in-interfaces
 ---
@@ -20,6 +20,7 @@ learn: ../docs/learn/book/05-structs-and-enums.md#built-in-interfaces
 | `IComparable` | `<`, `>`, `sort`, `binarySearch`; always your own `int compare(read this, read T other)`; another order is a function given to `sortBy` |
 | `IDisposable` | your `void dispose(ref this)` runs where the last owner ends |
 | `IClosable` | your `Result<void, E> close(this)` must be called before the value ends |
+| `IEncodable` | a format writes it field by field; your own `public void encode<E>(read this, ref E to) where E : IEncoder` |
 | `unsafe ISendable` | the writer's promise that a struct with raw pointers may go to another task: see `unsafe` |
 | `interface IName { double area(read this) }` | an interface of the program: the signatures of the methods a type has that names it |
 | `interface IName : IOther, IThird` | an interface over others: a type that names it has their methods too |
@@ -41,7 +42,7 @@ An interface says what a type can do. A type takes interfaces by naming them aft
 for a copy, a comparison or a hash it did not want. A struct that is not `IFormattable` cannot be printed, one
 that is not `IEquatable` cannot be compared with `==`, and the error says which interface to add.
 
-The language has eight interfaces, and a program declares its own with `interface`
+The language has nine interfaces, and a program declares its own with `interface`
 ([below](#an-interface-of-the-program)). Its library has interfaces written the same way, the contracts of
 a stream of bytes, `IReader`, `IWriter`, `IAsyncReader` and `IAsyncWriter`
 ([Files and folders](../docs/library/files.md#the-contracts-of-a-stream)). An interface of the language is not the type of a value: a function
@@ -61,7 +62,7 @@ declared in an `extern` block keeps the name C gave it.
 For most interfaces the compiler writes the method from the fields, and each field must be of a type that
 has the interface too: an `IFormattable` struct is written the way it is built, two `IEquatable` values are equal
 when their fields are, and `.clone()` clones field by field. A type may write the method itself instead,
-`format`, `equals` or `clone`, with the form the table shows. `IComparable` is always written, since an order
+`format`, `equals`, `clone` or `encode`, with the form the table shows. `IComparable` is always written, since an order
 made from the order of the fields is rarely the one that is meant; an enum with numbers that writes none is
 ordered by its numbers. An `IHashable` type takes its `equals` and its hash from its fields for now. The `equals`
 the compiler writes is called by name too: `a.equals(read b)` is `a == b`. The hash it writes serves `HashMap`
@@ -69,6 +70,12 @@ and `HashSet` only and is not called by name, since the number it gives is no pa
 
 `ICopyable` has no method: it asks that every field is a number, a `bool`, a `char` or another `ICopyable` type.
 A `string` or a `List` owns memory on the heap, and copying it means allocating, which is written `.clone()`.
+`IEncodable` writes a value into a format, JSON or one of a program's own, field by field: the value tells an
+encoder what it holds, a struct its fields by name, an enum its variant, a list its items, and the encoder writes
+that its own way ([Writing a value into a format](../docs/library/encoding.md#writing-a-value-into-a-format)). The
+numbers, texts, collections, `T?` and tuples of up to eight items are written by the language, and every
+`flags enum` has it with nothing written; a field of another type is an error that names it.
+
 `IDisposable` and `IClosable` are about the end of a value. `dispose` is never called by the program; it runs
 once, where the last owner ends. `close` is called by the program, and a local or a parameter left unclosed
 is a compile error, so the error that closing gives is never lost. Both are for structs for now.
@@ -1114,14 +1121,14 @@ void main() {
 
 ```text
 error: there is no interface named `Printable`
-  the interfaces of the language: `ICopyable`, `IClonable`, `IFormattable`, `IEquatable`, `IHashable`, `IComparable`, `IDisposable` and `IClosable`
+  the interfaces of the language: `ICopyable`, `IClonable`, `IFormattable`, `IEquatable`, `IHashable`, `IComparable`, `IDisposable`, `IClosable` and `IEncodable`
   --> example.sg:1:17
  1 | struct Square : Printable {
    |                 ^^^^^^^^^
   hint: one of your own is declared at the top level of a file: `interface IPrintable { ... }`
 ```
 
-A name close to one of the eight or to an interface of the program, such as `Formatable`, gets that one as
+A name close to one of the nine or to an interface of the program, such as `Formatable`, gets that one as
 the hint, and so does a name written without its `I`: `Formattable` gets `IFormattable`.
 
 ### A type named as an interface

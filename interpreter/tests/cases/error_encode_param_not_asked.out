@@ -1,0 +1,5 @@
+error: a `T` has no `encode`: it is not asked to be `IEncodable`
+  --> error_encode_param_not_asked.sg:3:11
+ 3 |     value.encode(ref to)
+   |           ^^^^^^
+  hint: ask for it after the parameters of the function: `where T : IEncodable`

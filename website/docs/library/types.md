@@ -18,6 +18,7 @@ IEquatable { ... }`):
 |---|---|
 | `T clone(read this)` | For an `IClonable` struct: a copy that owns its own memory, each field cloned, unless the struct writes its own `clone` |
 | `bool equals(read this, read T other)` | For an `IEquatable` struct: field by field, what `==` is short for, unless the struct writes its own `equals` |
+| `void encode<E>(read this, ref E to)` | For an `IEncodable` struct: its fields, each by its name, given to the encoder `to`, a type that names `IEncoder`, unless the struct writes its own `encode` |
 | `T T.fromBytes(read byte[] bytes)` | For a struct that every pattern of bits is a value of (numbers, arrays of them, such structs): the value those bytes are, with no `unsafe`; bytes of another length are a panic |
 
 `compare` is not made for a struct: an `IComparable` struct writes its own `int compare(read this, read T
@@ -56,6 +57,7 @@ Pair { first = 1, second = 2 }
 |---|---|
 | `T clone(read this)` | For an `IClonable` union: a copy that owns what its variant holds |
 | `bool equals(read this, read T other)` | For an `IEquatable` union or enum: the same variant holding equal values, what `==` is short for |
+| `void encode<E>(read this, ref E to)` | For an `IEncodable` union or enum, and every `flags enum`: the variant, and each value it carries by its name, given to the encoder `to`; a `flags enum` as the list of its flags |
 | `int compare(read this, read T other)` | For an enum with numbers (`enum Level : int, IComparable`): by the numbers, with nothing to write |
 | `T? T.fromValue(N value)` | For an enum with numbers: the variant that has the number, or `null`. For a `flags enum`: the set whose bits the number is, or `null` when a bit of it is no flag |
 | `bool has(this, T flags)` | For a `flags enum`: whether the set has every flag of `flags` |
@@ -116,6 +118,7 @@ the methods that interface declares as well: the reference page of `interface` h
 | `T clone(read this)` | With `IClonable` or `ICopyable`: a copy of the whole value, made as the copy of a field of its type is |
 | `bool equals(read this, read T other)` | With `IEquatable`: what `==` is short for |
 | `int compare(read this, read T other)` | With `IComparable`: what `<` is short for, negative when this one comes first, 0 when they are equal |
+| `void encode<E>(read this, ref E to)` | With `IEncodable`: the value given to the encoder `to`, as its type writes itself |
 
 ## `bool`
 

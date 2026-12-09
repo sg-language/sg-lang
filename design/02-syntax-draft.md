@@ -419,7 +419,7 @@ No task and no channel stand between the function and the loop. The row ["An ite
 > ```
 >
 > A `where` asks for an interface of the language (`ICopyable`, `IClonable`, `IEquatable`, `IHashable`,
-> `IComparable`, `IFormattable`, `ISendable`), one `where` for each type parameter, after the parameters and the
+> `IComparable`, `IFormattable`, `IEncodable`, `ISendable`), one `where` for each type parameter, after the parameters and the
 > `from`. The body is checked once against it, and a copy is made for each list of types the function is
 > called with. The rows ["Generics"](rules/types.md#generics) and ["Form of `where`"](rules/types.md#form-of-where)
 > have the rules.

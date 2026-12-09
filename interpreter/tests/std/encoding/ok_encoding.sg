@@ -27,7 +27,7 @@ void base64Url(read string text) {
 }
 
 // What a read into a list gave, as a word.
-string outcome(Result<void, DecodeError> result) {
+string outcome(Result<void, EncodingError> result) {
     match result {
         Ok => return "read"
         Error(cause) => return $"{cause}".toString()

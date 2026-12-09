@@ -45,6 +45,9 @@ SYNOPSIS
      where T : IFormattable
             print and $"..." write it
 
+     where T : IEncodable
+            value.encode(ref to) writes it into a format, through an encoder
+
      where T : ISendable
             it goes to another task
 
@@ -75,12 +78,12 @@ DESCRIPTION
      type, in the one where list after its parameters.
 
      The interfaces are the ones a type names after its colon: ICopyable,
-     IClonable, IEquatable, IHashable, IComparable and IFormattable, and
-     ISendable, which a struct writes as unsafe ISendable and every type
-     without a borrow, a shared checked value, a task or a raw pointer is.
-     IHashable holds IEquatable, as a key is compared once its hash is found.
-     IDisposable and IClosable are not asked for: a value of any type is let
-     go of where it ends.
+     IClonable, IEquatable, IHashable, IComparable, IFormattable and
+     IEncodable, and ISendable, which a struct writes as unsafe ISendable and
+     every type without a borrow, a shared checked value, a task or a raw
+     pointer is. IHashable holds IEquatable, as a key is compared once its
+     hash is found. IDisposable and IClosable are not asked for: a value of
+     any type is let go of where it ends.
 
      A where asks for an interface of the program too, where T : IShape, alone
      or beside those of the language, and with its module in front when it is

@@ -22,7 +22,7 @@ of `std`; all are modules inside `std` since choices 2964 and 2972 to 2976
 | [`regex/`](regex/README.md) | Regular expressions matched in a time that grows with the text and no more | `Regex`, `RegexMatch`, `RegexCaptures`, `RegexError`, `RegexErrorKind` | [Regular expressions](https://sg-lang.org/library/regex) |
 | [`compression/`](compression/README.md) | DEFLATE, zlib and gzip, and zip archives over them | `Deflate`, `Zlib`, `Gzip`, `Compressor`, `Decompressor`, `CompressError`, `ZipReader`, `ZipWriter`, `ZipEntry`, `ZipMethod`, `ZipError` | [Compression](https://sg-lang.org/library/compression), [Zip archives](https://sg-lang.org/library/zip) |
 | [`http/`](http/README.md) | The server's side of HTTP/1.1 | `HttpConnection`, `HttpRequest`, `HttpOptions` | [HTTP](https://sg-lang.org/library/http) |
-| [`encoding/`](encoding/README.md) | Hex, Base64 and percent-encoding, read back strictly | `Hex`, `Base64`, `Percent`, `DecodeError` | [Hex, Base64 and percent](https://sg-lang.org/library/encoding) |
+| [`encoding/`](encoding/README.md) | Hex, Base64 and percent-encoding, read back strictly; the model every format implements | `Hex`, `Base64`, `Percent`, `EncodingError`, `IEncoder`, `TypeNames`, `NameCase`, `SpecialValue` | [Hex, Base64 and percent](https://sg-lang.org/library/encoding) |
 | [`commandline/`](commandline/README.md) | The command line, declared and read the GNU way | `CommandLine`, `CommandLineArguments`, `CommandLineError` | [The command line](https://sg-lang.org/library/commandline) |
 | [`sql/`](sql/README.md) | The contracts of a database: the interfaces a driver implements, and `Sql.open` by an address | `Sql`, `DbValue`, `DbError`, `IDriver`, `IConnection`, `IRows` | [Databases](https://sg-lang.org/library/sql) |
 

@@ -23,6 +23,7 @@ learn: ../docs/learn/book/04-functions.md#functions-for-any-type
 | `where T : IHashable` | a key of a `HashMap`, an item of a `HashSet`; it is `IEquatable` too |
 | `where T : IComparable` | `<`, `<=`, `>`, `>=`, and `a.compare(read b)`; `sort` and `binarySearch` of a `List<T>` |
 | `where T : IFormattable` | `print` and `$"..."` write it |
+| `where T : IEncodable` | `value.encode(ref to)` writes it into a format, through an encoder |
 | `where T : ISendable` | it goes to another task |
 
 ## What it means
@@ -47,7 +48,7 @@ rules. A method with type parameters of its own asks of them, and of those of it
 list after its parameters.
 
 The interfaces are the ones a type names after its colon: `ICopyable`, `IClonable`, `IEquatable`, `IHashable`,
-`IComparable` and `IFormattable`, and `ISendable`, which a struct writes as `unsafe ISendable` and every type
+`IComparable`, `IFormattable` and `IEncodable`, and `ISendable`, which a struct writes as `unsafe ISendable` and every type
 without a borrow, a `shared checked` value, a task or a raw pointer is. `IHashable` holds `IEquatable`, as a key
 is compared once its hash is found. `IDisposable` and `IClosable` are not asked for: a value of any type is let
 go of where it ends.

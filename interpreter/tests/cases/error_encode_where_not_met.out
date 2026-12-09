@@ -1,0 +1,9 @@
+error: `save` asks for an `IEncodable` type as `T`, and `Plain` is not `IEncodable`
+  --> error_encode_where_not_met.sg:10:10
+ 10 |     save(read Plain { x = 1 })
+    |          ^^^^^^^^^^^^^^^^^^^^
+  asked for here:
+  --> error_encode_where_not_met.sg:6:28
+ 6 | void save<T>(read T value) where T : IEncodable {
+   |                            ^^^^^^^^^^^^^^^^^^^^
+  hint: add it to the definition: `Plain : IEncodable`

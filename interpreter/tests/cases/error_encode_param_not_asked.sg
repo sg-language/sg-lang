@@ -1,0 +1,11 @@
+// A value of a type parameter has an `encode` when the parameter is asked to be `IEncodable`.
+void save<T>(read T value, ref Lines to) {
+    value.encode(ref to)
+}
+
+struct Lines {
+    List<string> lines
+}
+
+void main() {
+}

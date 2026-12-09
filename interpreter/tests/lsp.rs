@@ -1335,7 +1335,8 @@ fn shows_and_completes_a_flags_enum() {
     assert_eq!(shown("fromValue", 0), "T? T.fromValue(N value)");
     // The cursor is the first `|` of a text, so what is asked about stands above the enum.
     let with = |line: &str| format!("void probe(Access access) {{\n    {line}\n}}\n\n{TEXT}");
-    assert_eq!(client.offered_names(&uri, &with("var a = access.|")), ["equals", "has", "isEmpty", "replace"]);
+    // A `flags enum` is `IEncodable` without naming it (choice 3207).
+    assert_eq!(client.offered_names(&uri, &with("var a = access.|")), ["encode", "equals", "has", "isEmpty", "replace"]);
     assert_eq!(client.offered_names(&uri, &with("var b = Access.|")), ["All", "Read", "Write", "fromValue", "none"]);
     let parameters = |shown: Option<(Vec<Shown>, u64, u64)>| shown.map(|(signatures, _, _)| signatures);
     assert_eq!(parameters(signatures_at(&mut client, &uri, &with("var c = access.has(|"))), Some(vec![("bool has(this, T flags)".to_string(), vec!["T flags".to_string()])]));
@@ -1590,7 +1591,7 @@ fn follows_the_type_parameters_of_a_generic_function() {
     assert!(offered.contains(&"TItem".to_string()) && !offered.contains(&"T".to_string()), "{offered:?}");
     let offered = client.offered_names(&uri, &text.replacen("    print(larger(1, 2))", "    T| x = 1", 1));
     assert!(!offered.contains(&"T".to_string()) && !offered.contains(&"TItem".to_string()), "{offered:?}");
-    let interfaces = ["ICopyable", "IClonable", "IEquatable", "IHashable", "IComparable", "IFormattable", "ISendable"];
+    let interfaces = ["ICopyable", "IClonable", "IEquatable", "IHashable", "IComparable", "IFormattable", "IEncodable", "ISendable"];
     assert_eq!(client.offered_names(&uri, &text.replacen("where T : IComparable {", "where T : C| {", 1)), interfaces);
     assert_eq!(client.offered_names(&uri, &text.replacen("where T : IComparable {", "where T : IComparable, | {", 1)), interfaces);
     // A call with its types written shows the function it calls, as one without them does.

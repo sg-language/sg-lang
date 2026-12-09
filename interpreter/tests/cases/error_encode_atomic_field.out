@@ -1,0 +1,6 @@
+error: `Counter` cannot be written into a format field by field: `hits` is an `atomic int`, which is not `IEncodable`
+  an `atomic` or `locked` value is changed by other tasks, and is read at a moment the program chooses
+  --> error_encode_atomic_field.sg:3:5
+ 3 |     atomic int hits
+   |     ^^^^^^^^^^
+  hint: write `encode` yourself, and read it there

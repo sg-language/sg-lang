@@ -93,13 +93,13 @@ Result<void, IoError> decode(read string path, read string out) {
         }
         bytes.clear()
         match string.fromUtf8(buffer[..count]) {
-            Error(_) => notBase64(read path, DecodeError.InvalidCharacter(offset))
+            Error(_) => notBase64(read path, EncodingError.InvalidCharacter(offset))
             Ok(text) => match Base64.decodeInto(ref bytes, read text) {
                 Ok => {
                     try target.writeBytes(read bytes)
                     written += bytes.length()
                 }
-                Error(InvalidCharacter(at)) => notBase64(read path, DecodeError.InvalidCharacter(offset + at))
+                Error(InvalidCharacter(at)) => notBase64(read path, EncodingError.InvalidCharacter(offset + at))
                 Error(cause) => notBase64(read path, cause)
             }
         }
@@ -110,7 +110,7 @@ Result<void, IoError> decode(read string path, read string out) {
     return Ok()
 }
 
-void notBase64(read string path, DecodeError cause) {
+void notBase64(read string path, EncodingError cause) {
     printError($"encoding: {path}: not Base64: {cause}")
     exit(1)
 }

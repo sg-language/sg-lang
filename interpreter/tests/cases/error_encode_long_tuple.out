@@ -1,0 +1,6 @@
+error: `Wide` cannot be written into a format field by field: `nine` is a `(int, int, int, int, int, int, int, int, int)`, which is not `IEncodable`
+  a tuple of up to 8 items is written, as a list, and this one has 9
+  --> error_encode_long_tuple.sg:3:5
+ 3 |     (int, int, int, int, int, int, int, int, int) nine
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  hint: a struct names what it holds

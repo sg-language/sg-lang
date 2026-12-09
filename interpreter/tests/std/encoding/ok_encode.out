@@ -1,0 +1,186 @@
+struct Numbers of 15
+  field tiny tiny tiny Tiny TINY
+  sbyte -1
+  field octet octet octet Octet OCTET
+  byte 2
+  field small small small Small SMALL
+  short -3
+  field smallUnsigned small_unsigned small-unsigned SmallUnsigned SMALL_UNSIGNED
+  ushort 4
+  field whole whole whole Whole WHOLE
+  int -5
+  field wholeUnsigned whole_unsigned whole-unsigned WholeUnsigned WHOLE_UNSIGNED
+  uint 6
+  field large large large Large LARGE
+  long -7
+  field largeUnsigned large_unsigned large-unsigned LargeUnsigned LARGE_UNSIGNED
+  ulong 18446744073709551615
+  field index index index Index INDEX
+  long -9
+  field count count count Count COUNT
+  ulong 10
+  field half half half Half HALF
+  float 1.5
+  field quarter quarter quarter Quarter QUARTER
+  double 2.25
+  field letter letter letter Letter LETTER
+  char x
+  field done done done Done DONE
+  bool true
+  field owner owner owner Owner OWNER
+  long 42
+end struct
+struct Holder of 13
+  field bytes bytes bytes Bytes BYTES
+  bytes [1, 2]
+  field fixedBytes fixed_bytes fixed-bytes FixedBytes FIXED_BYTES
+  bytes [7, 8, 9]
+  field numbers numbers numbers Numbers NUMBERS
+  list of 2
+    int 10
+    int 20
+  end list
+  field pair pair pair Pair PAIR
+  list of 2
+    int 3
+    int 4
+  end list
+  field tags tags tags Tags TAGS
+  list of 1
+    string a
+  end list
+  field counts counts counts Counts COUNTS
+  map of 1
+    string one
+    int 1
+  end map
+  field byStatus by_status by-status ByStatus BY_STATUS
+  map of 1
+    variant Status.PaidLate PAID_LATE = 1
+    bool true
+  end map
+  field note note note Note NOTE
+  not null
+  string hi
+  field missing missing missing Missing MISSING
+  null
+  field holes holes holes Holes HOLES
+  list of 2
+    not null
+    int 1
+    null
+  end list
+  field tuple tuple tuple Tuple TUPLE
+  list of 2
+    int 1
+    string one
+  end list
+  field named named named Named NAMED
+  list of 2
+    int 7
+    int 2
+  end list
+  field eight eight eight Eight EIGHT
+  list of 8
+    byte 1
+    short 2
+    int 3
+    long 4
+    bool false
+    char z
+    string eight
+    double 0.5
+  end list
+end struct
+variant Block.End END = 45 unsigned
+list of 2
+  variant Access.Read READ = 1 unsigned
+  variant Access.Exec EXEC = 4 unsigned
+end list
+list of 3
+  variant Access.Read READ = 1 unsigned
+  variant Access.Write WRITE = 2 unsigned
+  variant Access.Exec EXEC = 4 unsigned
+end list
+list of 0
+end list
+variant Big.Huge HUGE = 18446744073709551615 unsigned
+variant Signed.Below BELOW = -2
+list of 2
+  variant Wide.Low LOW = 1 unsigned
+  variant Wide.High HIGH = 9223372036854775808 unsigned
+end list
+union Shape.rect of 2
+  field width width width Width WIDTH
+  int 3
+  field height height height Height HEIGHT
+  int 4
+end union
+union Shape.empty of 0
+end union
+struct Pair of 2
+  field first first first First FIRST
+  string x
+  field second second second Second SECOND
+  string y
+end struct
+union Maybe.some of 1
+  field value value value Value VALUE
+  int 5
+end union
+union Maybe.nothing of 0
+end union
+struct Ping of 1
+  field sequence sequence sequence Sequence SEQUENCE
+  int 9
+end struct
+struct Node of 2
+  field value value value Value VALUE
+  int 1
+  field next next next Next NEXT
+  not null
+  struct Node of 2
+    field value value value Value VALUE
+    int 2
+    field next next next Next NEXT
+    null
+  end struct
+end struct
+struct Kept of 5
+  field name name name Name NAME
+  string shared
+  field count count count Count COUNT
+  int 3
+  field one one one One ONE
+  int 1
+  field numbers numbers numbers Numbers NUMBERS
+  list of 2
+    int 4
+    int 5
+  end list
+  field shape shape shape Shape SHAPE
+  not null
+  union Shape.circle of 1
+    field radius radius radius Radius RADIUS
+    int 6
+  end union
+end struct
+struct Moment of 2
+  field at at at At AT
+  date-time 1970-01-02T00:00:00Z
+  field local local local Local LOCAL
+  date-time-offset 1970-01-02T03:00:00+03:00
+end struct
+struct Secret of 1
+  field name name name Name NAME
+  string ada
+end struct
+int 5
+string text
+list of 1
+  union Shape.circle of 1
+    field radius radius radius Radius RADIUS
+    int 1
+  end union
+end list
+variant Status.Open OPEN = 0

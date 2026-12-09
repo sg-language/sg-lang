@@ -1,0 +1,7 @@
+// What a `weak` value looks at may be gone: the struct writes its own `encode`.
+struct Order : IEncodable {
+    weak Order? parent
+}
+
+void main() {
+}

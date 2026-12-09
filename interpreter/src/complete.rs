@@ -252,9 +252,10 @@ impl Offer<'_> {
                 self.push(Item { label, kind: FIELD, detail, doc: String::new(), sort: format!("0{place:03}") });
             }
         }
-        // A value of a type parameter has by name what its `where` asks for (choices 2820, 2842).
+        // A value of a type parameter has by name what its `where` asks for (choices 2820, 2842,
+        // 3190).
         if let Ty::Param(_, bounds) = ty {
-            let asked = [("clone", bounds.has("IClonable") || bounds.has("ICopyable")), ("equals", bounds.has("IEquatable")), ("compare", bounds.has("IComparable"))];
+            let asked = [("clone", bounds.has("IClonable") || bounds.has("ICopyable")), ("equals", bounds.has("IEquatable")), ("compare", bounds.has("IComparable")), ("encode", bounds.has("IEncodable"))];
             for (name, _) in asked.into_iter().filter(|(_, asked)| *asked) {
                 if let Some((signatures, told)) = crate::lsp::language_member(&format!("type parameter.{name}")) {
                     self.push(Item { label: name.to_string(), kind: METHOD, detail: signatures, doc: told, sort: format!("1{name}") });

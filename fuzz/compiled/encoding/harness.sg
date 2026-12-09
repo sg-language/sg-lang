@@ -1,6 +1,6 @@
 // The module `std.encoding` fuzzed compiled (choice 2679): the input, as bytes, is written in hex, Base64
 // (both alphabets) and percent, and each reads back as the same bytes; as a text, it is read by each
-// decoder, which ends with the bytes or a `DecodeError`, never a panic; what is read is written again
+// decoder, which ends with the bytes or a `EncodingError`, never a panic; what is read is written again
 // and reads back as the same bytes; and a text that cannot be read leaves the list of `decodeInto` as
 // it was.
 
@@ -8,7 +8,7 @@ extern {
     void sgFuzzInput(raw byte target)
 }
 
-void readsBack(read List<byte> data, read Result<List<byte>, DecodeError> back, read string how) {
+void readsBack(read List<byte> data, read Result<List<byte>, EncodingError> back, read string how) {
     match back {
         Ok(bytes) => {
             if bytes != data {

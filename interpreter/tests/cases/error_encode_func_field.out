@@ -1,0 +1,5 @@
+error: `Hooks` cannot be written into a format field by field: `hook` is a `Func<int, int>`, which is not `IEncodable`
+  a format is given numbers, text, bytes, collections, `T?`, tuples, and the types that are `IEncodable`
+  --> error_encode_func_field.sg:3:5
+ 3 |     Func<int, int> hook
+   |     ^^^^^^^^^^^^^^

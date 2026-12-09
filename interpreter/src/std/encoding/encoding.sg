@@ -86,7 +86,7 @@ const byte[256] Base64UrlValues = {
 }
 
 // Why a text could not be read back into bytes.
-public open union DecodeError : ICopyable, IEquatable, IHashable, IFormattable {
+public open union EncodingError : ICopyable, IEquatable, IHashable, IFormattable {
     // A byte that is not of the alphabet, or padding where it cannot be: its place, counted in bytes
     // from the start of the text.
     InvalidCharacter(long position)
@@ -124,7 +124,7 @@ public struct Hex {
     }
 
     // The bytes of a hex text, upper or lower case: two digits for each byte, nothing else.
-    public Result<List<byte>, DecodeError> decode(read string text) {
+    public Result<List<byte>, EncodingError> decode(read string text) {
         var bytes = List<byte>.withCapacity(text.length() / 2)
         try Hex.decodeInto(ref bytes, text)
         return Ok(bytes)
@@ -132,10 +132,10 @@ public struct Hex {
 
     // The same bytes added at the end of `target`, with no list made for them. A text that is not
     // hex leaves `target` as it was.
-    public Result<void, DecodeError> decodeInto(ref List<byte> target, read string text) {
+    public Result<void, EncodingError> decodeInto(ref List<byte> target, read string text) {
         var digits = text.asBytes()
         if digits.length() % 2 != 0 {
-            return Error(DecodeError.InvalidLength)
+            return Error(EncodingError.InvalidLength)
         }
         nint start = target.length()
         var block = byte[64]
@@ -147,9 +147,9 @@ public struct Hex {
             if (high | low) > 15 {
                 undo(ref target, start)
                 if high > 15 {
-                    return Error(DecodeError.InvalidCharacter((long)i))
+                    return Error(EncodingError.InvalidCharacter((long)i))
                 }
-                return Error(DecodeError.InvalidCharacter((long)(i + 1)))
+                return Error(EncodingError.InvalidCharacter((long)(i + 1)))
             }
             if n == 64 {
                 target.addAll(block[..])
@@ -197,14 +197,14 @@ public struct Base64 {
     }
 
     // The bytes of a text in the standard alphabet, padded.
-    public Result<List<byte>, DecodeError> decode(read string text) {
+    public Result<List<byte>, EncodingError> decode(read string text) {
         var bytes = List<byte>.withCapacity(text.length() / 4 * 3 + 2)
         try base64DecodeInto(ref bytes, text, read Base64Values, true)
         return Ok(bytes)
     }
 
     // The bytes of a text in the URL alphabet, unpadded.
-    public Result<List<byte>, DecodeError> decodeUrl(read string text) {
+    public Result<List<byte>, EncodingError> decodeUrl(read string text) {
         var bytes = List<byte>.withCapacity(text.length() / 4 * 3 + 2)
         try base64DecodeInto(ref bytes, text, read Base64UrlValues, false)
         return Ok(bytes)
@@ -212,12 +212,12 @@ public struct Base64 {
 
     // The bytes of `decode` added at the end of `target`, with no list made for them. A text that
     // is not Base64 leaves `target` as it was.
-    public Result<void, DecodeError> decodeInto(ref List<byte> target, read string text) {
+    public Result<void, EncodingError> decodeInto(ref List<byte> target, read string text) {
         return base64DecodeInto(ref target, text, read Base64Values, true)
     }
 
     // The bytes of `decodeUrl` added at the end of `target`, the same way.
-    public Result<void, DecodeError> decodeUrlInto(ref List<byte> target, read string text) {
+    public Result<void, EncodingError> decodeUrlInto(ref List<byte> target, read string text) {
         return base64DecodeInto(ref target, text, read Base64UrlValues, false)
     }
 }
@@ -283,14 +283,14 @@ void base64EncodeInto(ref string text, read byte[] data, read byte[64] digits, b
 
 // The bytes of a text in the alphabet whose values are `values`, padded when `padded`, added at the
 // end of `bytes`; on an error `bytes` is left as it was.
-Result<void, DecodeError> base64DecodeInto(ref List<byte> bytes, read string text, read byte[256] values, bool padded) {
+Result<void, EncodingError> base64DecodeInto(ref List<byte> bytes, read string text, read byte[256] values, bool padded) {
     var digits = text.asBytes()
     nint length = digits.length()
     // Padding, in the standard alphabet only: one or two `=` at the end of the last group.
     nint padding = 0
     if padded {
         if length % 4 != 0 {
-            return Error(DecodeError.InvalidLength)
+            return Error(EncodingError.InvalidLength)
         }
         if length >= 1 && digits[length - 1] == '=' {
             padding = 1
@@ -299,7 +299,7 @@ Result<void, DecodeError> base64DecodeInto(ref List<byte> bytes, read string tex
             }
         }
     } else if length % 4 == 1 {
-        return Error(DecodeError.InvalidLength)
+        return Error(EncodingError.InvalidLength)
     }
     nint count = length - padding
     nint start = bytes.length()
@@ -351,7 +351,7 @@ Result<void, DecodeError> base64DecodeInto(ref List<byte> bytes, read string tex
                 wrong += 1
             }
             undo(ref bytes, start)
-            return Error(DecodeError.InvalidCharacter((long)wrong))
+            return Error(EncodingError.InvalidCharacter((long)wrong))
         }
         if n == 60 {
             bytes.addAll(block[..])
@@ -371,7 +371,7 @@ Result<void, DecodeError> base64DecodeInto(ref List<byte> bytes, read string tex
         byte value = values[digits[k]]
         if value > 63 {
             undo(ref bytes, start)
-            return Error(DecodeError.InvalidCharacter((long)k))
+            return Error(EncodingError.InvalidCharacter((long)k))
         }
         group = group << 6 | (uint)value
         held += 1
@@ -381,13 +381,13 @@ Result<void, DecodeError> base64DecodeInto(ref List<byte> bytes, read string tex
     if held == 2 {
         if group & 15 != 0 {
             undo(ref bytes, start)
-            return Error(DecodeError.InvalidCharacter((long)(count - 1)))
+            return Error(EncodingError.InvalidCharacter((long)(count - 1)))
         }
         bytes.add((byte)(group >> 4))
     } else if held == 3 {
         if group & 3 != 0 {
             undo(ref bytes, start)
-            return Error(DecodeError.InvalidCharacter((long)(count - 1)))
+            return Error(EncodingError.InvalidCharacter((long)(count - 1)))
         }
         bytes.add((byte)(group >> 10))
         bytes.add((byte)(group >> 2 & 255))
@@ -438,7 +438,7 @@ public struct Percent {
     // byte they write and every other byte as it is; `+` stays `+`, as in a path. The bytes need
     // not be UTF-8. A `%` without two hex digits after it is `InvalidCharacter` at the first that
     // is not one, or at the `%` when the text ends before them.
-    public Result<List<byte>, DecodeError> decode(read string text) {
+    public Result<List<byte>, EncodingError> decode(read string text) {
         var bytes = List<byte>.withCapacity(text.length())
         try Percent.decodeInto(ref bytes, text)
         return Ok(bytes)
@@ -446,7 +446,7 @@ public struct Percent {
 
     // The same bytes added at the end of `target`, with no list made for them. A text that cannot
     // be read leaves `target` as it was.
-    public Result<void, DecodeError> decodeInto(ref List<byte> target, read string text) {
+    public Result<void, EncodingError> decodeInto(ref List<byte> target, read string text) {
         var digits = text.asBytes()
         nint start = target.length()
         nint from = 0
@@ -460,19 +460,19 @@ public struct Percent {
             if i + 2 >= digits.length() {
                 undo(ref target, start)
                 if i + 1 < digits.length() && HexValues[digits[i + 1]] > 15 {
-                    return Error(DecodeError.InvalidCharacter((long)(i + 1)))
+                    return Error(EncodingError.InvalidCharacter((long)(i + 1)))
                 }
-                return Error(DecodeError.InvalidCharacter((long)i))
+                return Error(EncodingError.InvalidCharacter((long)i))
             }
             byte high = HexValues[digits[i + 1]]
             byte low = HexValues[digits[i + 2]]
             if high > 15 {
                 undo(ref target, start)
-                return Error(DecodeError.InvalidCharacter((long)(i + 1)))
+                return Error(EncodingError.InvalidCharacter((long)(i + 1)))
             }
             if low > 15 {
                 undo(ref target, start)
-                return Error(DecodeError.InvalidCharacter((long)(i + 2)))
+                return Error(EncodingError.InvalidCharacter((long)(i + 2)))
             }
             target.add(high << 4 | low)
             i += 3

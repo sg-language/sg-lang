@@ -1,0 +1,5 @@
+// So does the `encode` of a value of a type of the language.
+void main() {
+    var text = "a"
+    5.encode(ref text)
+}

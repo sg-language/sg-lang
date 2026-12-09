@@ -1,0 +1,7 @@
+// A tuple of up to 8 items is written, as a list (choice 3208).
+struct Wide : IEncodable {
+    (int, int, int, int, int, int, int, int, int) nine
+}
+
+void main() {
+}

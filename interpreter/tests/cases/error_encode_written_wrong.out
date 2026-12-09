@@ -1,0 +1,6 @@
+error: this is not the `encode` that `IEncodable` asks for
+  each value tells the encoder what it holds, and the encoder writes it in its format
+  --> error_encode_written_wrong.sg:5:17
+ 5 |     public void encode(read this) {
+   |                 ^^^^^^
+  hint: `public void encode<E>(read this, ref E to) where E : IEncoder`

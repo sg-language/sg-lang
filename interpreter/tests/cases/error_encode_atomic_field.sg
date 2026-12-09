@@ -1,0 +1,7 @@
+// An `atomic` value is read at a moment the program chooses.
+struct Counter : IEncodable {
+    atomic int hits
+}
+
+void main() {
+}

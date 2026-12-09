@@ -1,0 +1,12 @@
+// A field whose type is not `IEncodable` is named, with its type (choice 3189).
+struct Plain {
+    int x
+}
+
+struct Order : IEncodable {
+    long id
+    Plain plain
+}
+
+void main() {
+}

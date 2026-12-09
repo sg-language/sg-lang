@@ -61,9 +61,9 @@ bit of `n` is no flag. 0 is the set with no flag. The bits that are no flag are 
 every flag: `Access.fromValue(n & (uint)~Access.none()) ?? Access.none()`. `(Access)n` is an error whose hint is `fromValue`, since not
 every number is a set.
 
-The language gives a `flags enum` what a set needs: it is `ICopyable`, `IEquatable`, `IHashable` and
-`IFormattable` with nothing written, so a set is the key of a `HashMap` and an item of a `HashSet`, and it takes
-no interface after its integer type. It may have methods of its own after its flags, as any enum; `has`,
+The language gives a `flags enum` what a set needs: it is `ICopyable`, `IEquatable`, `IHashable`,
+`IFormattable` and `IEncodable` with nothing written, so a set is the key of a `HashMap` and an item of a `HashSet`,
+and a format writes it as the list of its flags; it takes no interface after its integer type. It may have methods of its own after its flags, as any enum; `has`,
 `isEmpty`, `none` and `fromValue` are the language's and are not written again.
 
 A set is no one variant, so `match` and `is` do not take it apart: a flag is asked for with `has`.
@@ -531,13 +531,14 @@ void main() {
 
 ```text
 error: a `flags enum` takes no interface, and `IComparable` is written
-  it is `ICopyable`, `IEquatable`, `IHashable` and `IFormattable` as the language gives it, and a set has no order
+  it is `ICopyable`, `IEquatable`, `IHashable`, `IFormattable` and `IEncodable` as the language gives it, and a set has no order
   --> example.sg:1:27
  1 | flags enum Access : uint, IComparable {
    |                           ^^^^^^^^^^
 ```
 
-Nothing is written after the integer type: a set is copied, compared with `==`, hashed and written already.
+Nothing is written after the integer type: a set is copied, compared with `==`, hashed, printed and written into a
+format already.
 
 ### A bit that no flag above is
 

@@ -1,0 +1,6 @@
+// The encoder is lent to change.
+void main() {
+    int x = 5
+    var y = 6
+    x.encode(y)
+}

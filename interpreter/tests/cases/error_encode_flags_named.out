@@ -1,0 +1,5 @@
+error: a `flags enum` takes no interface, and `IEncodable` is written
+  it is `ICopyable`, `IEquatable`, `IHashable`, `IFormattable` and `IEncodable` as the language gives it, and a set has no order
+  --> error_encode_flags_named.sg:2:27
+ 2 | flags enum Access : uint, IEncodable {
+   |                           ^^^^^^^^^^

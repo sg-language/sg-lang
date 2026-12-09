@@ -731,13 +731,13 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 
 | Rust | SG | Status | Note |
 |---|---|---|---|
-| `hex::encode(bytes)`, `hex::decode(text)` | `Hex.encode(read bytes)`, `Hex.decode(text)` | built | In `std.encoding`, which comes with the compiler, where Rust's are crates<!-- site: leave out --> (choices 2287, 2964)<!-- site: end -->; decoding gives `Result<List<byte>, DecodeError>` |
+| `hex::encode(bytes)`, `hex::decode(text)` | `Hex.encode(read bytes)`, `Hex.decode(text)` | built | In `std.encoding`, which comes with the compiler, where Rust's are crates<!-- site: leave out --> (choices 2287, 2964)<!-- site: end -->; decoding gives `Result<List<byte>, EncodingError>` |
 | `write!(s, "{:02x}", b)` in a loop | `Hex.encodeInto(ref s, read bytes)` | built | Appends to the text, no new one made |
 | `STANDARD.encode_string(bytes, &mut s)`, `URL_SAFE_NO_PAD.encode_string(...)` | `Base64.encodeInto(ref s, read bytes)`, `Base64.encodeUrlInto(ref s, read bytes)` | built | Appends to the text |
 | `STANDARD.decode_vec(text, &mut v)`, `hex::decode_to_slice(text, &mut buf)` | `Base64.decodeInto(ref v, text)`, `Base64.decodeUrlInto(ref v, text)`, `Hex.decodeInto(ref v, text)` | built | Adds to a `List<byte>`; an error leaves it as it was |
 | `base64::engine::general_purpose::STANDARD.encode(bytes)`, `.decode(text)` | `Base64.encode(read bytes)`, `Base64.decode(text)` | built | Strict as the crate is: no white space, padding where it belongs, no bits left over |
 | `URL_SAFE_NO_PAD.encode(bytes)`, `.decode(text)` | `Base64.encodeUrl(read bytes)`, `Base64.decodeUrl(text)` | built | `-` and `_`, no padding |
-| `base64::DecodeError::InvalidByte(i, b)`, `InvalidLength` | `DecodeError.InvalidCharacter(position)`, `InvalidLength` | built | The place of the byte, not the byte |
+| `base64::EncodingError::InvalidByte(i, b)`, `InvalidLength` | `EncodingError.InvalidCharacter(position)`, `InvalidLength` | built | The place of the byte, not the byte |
 | `percent_encoding::utf8_percent_encode(s, NON_ALPHANUMERIC)` | `Percent.encode(s.asBytes())` | built | Everything but RFC 3986's unreserved, upper-case digits |
 | `percent_encoding::percent_decode_str(s).collect::<Vec<u8>>()` | `Percent.decode(s)` | built | Strict where the crate is lenient: a `%` without two hex digits is an error with its place, not kept as it is |
 
@@ -790,7 +790,10 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 | `serde_json::to_string(&v)` | `v.toJson()`, `$"{v}"` | built | |
 | `serde_json::to_string_pretty(&v)` | `v.toJson(JsonOptions { indent = 2 })` | built | serde_json writes any depth; `toJson` writes 128 levels, as many as `Json.parse` reads, and `JsonOptions { maxDepth = n }` more |
 | `json!({"a": 1})` | `var o = JsonObject()`, `o.add("a", JsonValue.Integer(1))` | built | No macros |
-| `#[derive(Serialize, Deserialize)]` | `toJson` and `fromJson` written by hand | | No reflection or macros |
+| `#[derive(Serialize)]` | `struct Order : IEncodable`, its `encode` written by the compiler | built | Into any format that implements `IEncoder` of `std.encoding` (3187, 3203); JSON writes through it when its part is built, `toJson` written by hand until then. No reflection or macros: the compiler writes the calls from the fields, a field that cannot be written is an error that names it, and a `flags enum` has it with nothing written |
+| `#[derive(Deserialize)]` | `fromJson` written by hand | | `IDecodable` comes with the second slice of the fields |
+| `impl Serialize for T` by hand; `serialize_struct`, `serialize_field` | `public void encode<E>(read this, ref E to) where E : IEncoder`; `to.beginStruct(read names)`, `to.field(read names, 0)`, `this.name.encode(ref to)` | built | The names of the fields are a table of the type, `TypeNames`, given at each call; `count.encode(ref to)` of a number is `to.writeInt(count)` |
+| `impl Serializer for MyFormat` | `struct MyFormat : IEncoder`, its 28 calls | built | No call gives an error: one stays in the encoder, which writes nothing after it; `serialize_u64` of a `#[repr(u64)]` enum is `writeVariant`, with the number's 64 bits and `names.unsigned()` (3210) |
 | `serde_json::Deserializer::from_str(...).into_iter::<Value>()`, a stream of values | `JsonReader.create(options)`, `reader.next(read text, true)` | built | The tokens of values one after another, as text grows: `UnexpectedEnd` with `more` leaves the reader as it was, and `rebase(n)` lets the program drop what it read (1814) |
 | `serde_json`'s `Deserializer` tokens with `RawValue` numbers, `arbitrary_precision` | `JsonToken.Number(text)` | built | A number as it is written; the program decides what it is. A name given twice is the program's to decide too ; `print(token)` writes `Name("id")`, as `{:?}` would (1826) |
 

@@ -1,0 +1,6 @@
+error: `Order` cannot be written into a format field by field: `parent` is a `weak Order?`, which is not `IEncodable`
+  what a `weak` value looks at may be gone, and following it may come back to where it started
+  --> error_encode_weak_field.sg:3:5
+ 3 |     weak Order? parent
+   |     ^^^^^^^^^^^
+  hint: write `encode` yourself, with the fields that say what the value is

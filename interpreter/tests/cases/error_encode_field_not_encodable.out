@@ -1,0 +1,5 @@
+error: `Order` cannot be written into a format field by field: `plain` is a `Plain`, which is not `IEncodable`
+  --> error_encode_field_not_encodable.sg:8:5
+ 8 |     Plain plain
+   |     ^^^^^
+  hint: make `Plain` `IEncodable` too, or write `encode` yourself

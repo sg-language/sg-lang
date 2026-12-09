@@ -1,0 +1,11 @@
+// A type that does not name `IEncodable` does not meet a `where` that asks for it.
+struct Plain {
+    int x
+}
+
+void save<T>(read T value) where T : IEncodable {
+}
+
+void main() {
+    save(read Plain { x = 1 })
+}

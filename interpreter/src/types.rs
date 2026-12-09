@@ -350,7 +350,7 @@ pub struct Bounds(u8, Labels);
 
 impl Bounds {
     /// The interfaces of the language a `where` names, in the order they are told.
-    pub const NAMES: [&'static str; 7] = ["ICopyable", "IClonable", "IEquatable", "IHashable", "IComparable", "IFormattable", "ISendable"];
+    pub const NAMES: [&'static str; 8] = ["ICopyable", "IClonable", "IEquatable", "IHashable", "IComparable", "IFormattable", "IEncodable", "ISendable"];
 
     /// With the interface of the language of this name; `None` when a `where` does not take the
     /// name.

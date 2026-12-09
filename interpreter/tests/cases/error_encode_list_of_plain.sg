@@ -1,0 +1,99 @@
+// A list is written when its items are `IEncodable`.
+struct Plain {
+    int x
+}
+
+struct Lines : IEncoder {
+    List<string> lines
+
+    public bool readable(read this) {
+        return true
+    }
+
+    public void writeNull(ref this) {
+    }
+
+    public void writeNotNull(ref this) {
+    }
+
+    public void writeBool(ref this, bool value) {
+    }
+
+    public void writeSbyte(ref this, sbyte value) {
+    }
+
+    public void writeByte(ref this, byte value) {
+    }
+
+    public void writeShort(ref this, short value) {
+    }
+
+    public void writeUshort(ref this, ushort value) {
+    }
+
+    public void writeInt(ref this, int value) {
+    }
+
+    public void writeUint(ref this, uint value) {
+    }
+
+    public void writeLong(ref this, long value) {
+    }
+
+    public void writeUlong(ref this, ulong value) {
+    }
+
+    public void writeFloat(ref this, float value) {
+    }
+
+    public void writeDouble(ref this, double value) {
+    }
+
+    public void writeChar(ref this, char value) {
+    }
+
+    public void writeString(ref this, read string value) {
+    }
+
+    public void writeBytes(ref this, read byte[] value) {
+    }
+
+    public void writeSpecial(ref this, read SpecialValue value) {
+    }
+
+    public void beginList(ref this, nint count) {
+    }
+
+    public void endList(ref this) {
+    }
+
+    public void beginMap(ref this, nint count) {
+    }
+
+    public void endMap(ref this) {
+    }
+
+    public void beginStruct(ref this, read TypeNames names) {
+    }
+
+    public void field(ref this, read TypeNames names, nint index) {
+    }
+
+    public void endStruct(ref this) {
+    }
+
+    public void writeVariant(ref this, read TypeNames names, nint index) {
+    }
+
+    public void beginVariant(ref this, read TypeNames names, nint index) {
+    }
+
+    public void endVariant(ref this) {
+    }
+}
+
+void main() {
+    var to = Lines { lines = List<string>() }
+    var plain = List<Plain> { Plain { x = 1 } }
+    plain.encode(ref to)
+}

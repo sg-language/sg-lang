@@ -1,5 +1,5 @@
 NAME
-     interface - what a type can do: eight of the language, named after the
+     interface - what a type can do: nine of the language, named after the
      colon of a type, and those a program declares itself, which are types of
      values too
 
@@ -39,6 +39,10 @@ SYNOPSIS
      IClosable
             your Result<void, E> close(this) must be called before the value
             ends
+
+     IEncodable
+            a format writes it field by field; your own public void
+            encode<E>(read this, ref E to) where E : IEncoder
 
      unsafe ISendable
             the writer's promise that a struct with raw pointers may go to
@@ -93,7 +97,7 @@ DESCRIPTION
      cannot be printed, one that is not IEquatable cannot be compared with ==,
      and the error says which interface to add.
 
-     The language has eight interfaces, and a program declares its own with
+     The language has nine interfaces, and a program declares its own with
      interface (below). Its library has interfaces written the same way, the
      contracts of a stream of bytes, IReader, IWriter, IAsyncReader and
      IAsyncWriter (Files and folders). An interface of the language is not the
@@ -118,18 +122,26 @@ DESCRIPTION
      each field must be of a type that has the interface too: an IFormattable
      struct is written the way it is built, two IEquatable values are equal
      when their fields are, and .clone() clones field by field. A type may
-     write the method itself instead, format, equals or clone, with the form
-     the table shows. IComparable is always written, since an order made from
-     the order of the fields is rarely the one that is meant; an enum with
-     numbers that writes none is ordered by its numbers. An IHashable type
-     takes its equals and its hash from its fields for now. The equals the
-     compiler writes is called by name too: a.equals(read b) is a == b. The
-     hash it writes serves HashMap and HashSet only and is not called by name,
-     since the number it gives is no part of the language.
+     write the method itself instead, format, equals, clone or encode, with
+     the form the table shows. IComparable is always written, since an order
+     made from the order of the fields is rarely the one that is meant; an
+     enum with numbers that writes none is ordered by its numbers. An
+     IHashable type takes its equals and its hash from its fields for now. The
+     equals the compiler writes is called by name too: a.equals(read b) is a
+     == b. The hash it writes serves HashMap and HashSet only and is not
+     called by name, since the number it gives is no part of the language.
 
      ICopyable has no method: it asks that every field is a number, a bool, a
      char or another ICopyable type. A string or a List owns memory on the
      heap, and copying it means allocating, which is written .clone().
+     IEncodable writes a value into a format, JSON or one of a program's own,
+     field by field: the value tells an encoder what it holds, a struct its
+     fields by name, an enum its variant, a list its items, and the encoder
+     writes that its own way (Writing a value into a format). The numbers,
+     texts, collections, T? and tuples of up to eight items are written by the
+     language, and every flags enum has it with nothing written; a field of
+     another type is an error that names it.
+
      IDisposable and IClosable are about the end of a value. dispose is never
      called by the program; it runs once, where the last owner ends. close is
      called by the program, and a local or a parameter left unclosed is a
@@ -1103,13 +1115,13 @@ WHAT THE COMPILER REFUSES
          }
 
          error: there is no interface named `Printable`
-           the interfaces of the language: `ICopyable`, `IClonable`, `IFormattable`, `IEquatable`, `IHashable`, `IComparable`, `IDisposable` and `IClosable`
+           the interfaces of the language: `ICopyable`, `IClonable`, `IFormattable`, `IEquatable`, `IHashable`, `IComparable`, `IDisposable`, `IClosable` and `IEncodable`
            --> example.sg:1:17
           1 | struct Square : Printable {
             |                 ^^^^^^^^^
            hint: one of your own is declared at the top level of a file: `interface IPrintable { ... }`
 
-     A name close to one of the eight or to an interface of the program, such
+     A name close to one of the nine or to an interface of the program, such
      as Formatable, gets that one as the hint, and so does a name written
      without its I: Formattable gets IFormattable.
 
