@@ -465,6 +465,327 @@ void encodeTuple8<T1, T2, T3, T4, T5, T6, T7, T8, E>(read (T1, T2, T3, T4, T5, T
     to.endList()
 }
 
+// The `decode` of a value of a type of the language, which the compiler calls where a program
+// writes `List<int>.decode(ref from)` (choice 3212): what a program would write for it by hand,
+// not public, as the functions above. The error of an item, a key or a part that does not stop the
+// reading is kept, and the rest is read, so that the decoder finds every error of the value at once
+// (choice 3194); the value gives the first.
+
+// Keeps the code of the error of a part of a value, the first one, and gives back one that stops
+// the reading.
+Result<void, DecodeError> keep(ref DecodeError? kept, DecodeError code) {
+    if code.stops() {
+        return Error(code)
+    }
+    if kept is null {
+        kept = code
+    }
+    return Ok()
+}
+
+// How many items a collection makes room for at first: what the input says it holds, which may be
+// more than it does, so never more than a few; it grows as they come.
+nint room(nint said) {
+    return said.min(1024)
+}
+
+// A list: its items, in their order.
+Result<List<T>, DecodeError> decodeList<T, D>(ref D from) where T : IDecodable where D : IDecoder {
+    var items = List<T>.withCapacity(room(try from.beginList()))
+    DecodeError? kept = null
+    while try from.nextItem() {
+        match T.decode(ref from) {
+            Ok(item) => items.add(item)
+            Error(code) => try keep(ref kept, code)
+        }
+    }
+    if kept is not null {
+        return Error(kept)
+    }
+    return Ok(items)
+}
+
+// A set: an item given twice is `Twice` (choice 3219).
+Result<HashSet<T>, DecodeError> decodeSet<T, D>(ref D from) where T : IDecodable, IHashable where D : IDecoder {
+    _ = try from.beginList()
+    var items = HashSet<T>()
+    DecodeError? kept = null
+    while try from.nextItem() {
+        match T.decode(ref from) {
+            Ok(item) => {
+                if !items.add(item) {
+                    try keep(ref kept, from.fail(DecodeError.Twice))
+                }
+            }
+            Error(code) => try keep(ref kept, code)
+        }
+    }
+    if kept is not null {
+        return Error(kept)
+    }
+    return Ok(items)
+}
+
+// A map: a key given twice is `Twice` (choice 3219). The value of a key that could not be read is
+// passed over by the next `nextEntry`.
+Result<HashMap<K, V>, DecodeError> decodeMap<K, V, D>(ref D from) where K : IDecodable, IHashable where V : IDecodable where D : IDecoder {
+    _ = try from.beginMap()
+    var entries = HashMap<K, V>()
+    DecodeError? kept = null
+    while try from.nextEntry() {
+        match K.decode(ref from) {
+            Ok(key) => {
+                match V.decode(ref from) {
+                    Ok(value) => {
+                        if entries.contains(read key) {
+                            try keep(ref kept, from.fail(DecodeError.Twice))
+                        } else {
+                            entries.add(key, value)
+                        }
+                    }
+                    Error(code) => try keep(ref kept, code)
+                }
+            }
+            Error(code) => try keep(ref kept, code)
+        }
+    }
+    if kept is not null {
+        return Error(kept)
+    }
+    return Ok(entries)
+}
+
+// A `T?`: `null`, or the value it holds.
+Result<T?, DecodeError> decodeNullable<T, D>(ref D from) where T : IDecodable where D : IDecoder {
+    if try from.readNull() {
+        return Ok(null)
+    }
+    T value = try T.decode(ref from)
+    return Ok(value)
+}
+
+// What a `T*` owns.
+Result<T*, DecodeError> decodeOwned<T, D>(ref D from) where T : IDecodable where D : IDecoder {
+    T value = try T.decode(ref from)
+    return Ok(new value)
+}
+
+// What a `shared T` points to, with one owner.
+Result<shared T, DecodeError> decodeShared<T, D>(ref D from) where T : IDecodable where D : IDecoder {
+    T value = try T.decode(ref from)
+    return Ok(new shared value)
+}
+
+// What a `shared checked T` points to, with one owner.
+Result<shared checked T, DecodeError> decodeSharedChecked<T, D>(ref D from) where T : IDecodable where D : IDecoder {
+    T value = try T.decode(ref from)
+    return Ok(new shared checked value)
+}
+
+// A `nint`, read as a `long`: one that does not fit is `OutOfRange`.
+Result<nint, DecodeError> decodeNint<D>(ref D from) where D : IDecoder {
+    long whole = try from.readLong()
+    nint? value = whole.tryToNint()
+    if value is null {
+        return Error(from.fail(DecodeError.OutOfRange))
+    }
+    return Ok(value)
+}
+
+// A `nuint`, read as a `ulong`.
+Result<nuint, DecodeError> decodeNuint<D>(ref D from) where D : IDecoder {
+    ulong whole = try from.readUlong()
+    nuint? value = whole.tryToNuint()
+    if value is null {
+        return Error(from.fail(DecodeError.OutOfRange))
+    }
+    return Ok(value)
+}
+
+// A `CLong`, read as a `long`: on Windows it is 32 bits.
+Result<CLong, DecodeError> decodeCLong<D>(ref D from) where D : IDecoder {
+    long whole = try from.readLong()
+    CLong? value = whole.tryToCLong()
+    if value is null {
+        return Error(from.fail(DecodeError.OutOfRange))
+    }
+    return Ok(value)
+}
+
+// A `CULong`, read as a `ulong`.
+Result<CULong, DecodeError> decodeCULong<D>(ref D from) where D : IDecoder {
+    ulong whole = try from.readUlong()
+    CULong? value = whole.tryToCULong()
+    if value is null {
+        return Error(from.fail(DecodeError.OutOfRange))
+    }
+    return Ok(value)
+}
+
+// A moment in UTC: the value of its kind the format gives (choice 3205), or its text.
+Result<DateTime, DecodeError> decodeDateTime<D>(ref D from) where D : IDecoder {
+    SpecialValue? special = try from.readSpecial(SpecialKind.DateTime)
+    if special is null {
+        string text = try from.readString()
+        return match DateTime.parse(read text) {
+            Ok(moment) => Ok(moment)
+            Error(_) => Error(from.fail(DecodeError.InvalidText))
+        }
+    }
+    return match special {
+        DateTime(moment) => Ok(moment)
+        DateTimeOffset(_) => Error(from.fail(DecodeError.WrongKind))
+    }
+}
+
+// A moment with its offset from UTC, as `decodeDateTime` reads one in UTC.
+Result<DateTimeOffset, DecodeError> decodeDateTimeOffset<D>(ref D from) where D : IDecoder {
+    SpecialValue? special = try from.readSpecial(SpecialKind.DateTimeOffset)
+    if special is null {
+        string text = try from.readString()
+        return match DateTimeOffset.parse(read text) {
+            Ok(moment) => Ok(moment)
+            Error(_) => Error(from.fail(DecodeError.InvalidText))
+        }
+    }
+    return match special {
+        DateTimeOffset(moment) => Ok(moment)
+        DateTime(_) => Error(from.fail(DecodeError.WrongKind))
+    }
+}
+
+// The next item of a tuple (choice 3208): what reading it gives, its error kept; the end of the
+// list before it is `WrongLength`, kept once. An error that stops the reading is given back.
+// `open`: the list has not ended.
+Result<Result<T, DecodeError>, DecodeError> tupleItem<T, D>(ref D from, ref bool open, ref DecodeError? kept) where T : IDecodable where D : IDecoder {
+    if open {
+        open = try from.nextItem()
+        if !open {
+            try keep(ref kept, from.fail(DecodeError.WrongLength))
+        }
+    }
+    if !open {
+        return Ok(Error(DecodeError.WrongLength))
+    }
+    match T.decode(ref from) {
+        Ok(value) => return Ok(Ok(value))
+        Error(code) => {
+            try keep(ref kept, code)
+            return Ok(Error(code))
+        }
+    }
+}
+
+// The end of a tuple: an item more is `WrongLength`, and the items left are passed over, so that
+// the list is read to its end. Gives the first error of the tuple.
+Result<void, DecodeError> tupleEnd<D>(ref D from, bool open, ref DecodeError? kept) where D : IDecoder {
+    if open {
+        if try from.nextItem() {
+            try keep(ref kept, from.fail(DecodeError.WrongLength))
+            try from.skipValue()
+            while try from.nextItem() {
+                try from.skipValue()
+            }
+        }
+    }
+    if kept is not null {
+        return Error(kept)
+    }
+    return Ok()
+}
+
+// A tuple: a list of as many items as it holds (choice 3208).
+Result<(T1, T2), DecodeError> decodeTuple2<T1, T2, D>(ref D from) where T1 : IDecodable where T2 : IDecodable where D : IDecoder {
+    _ = try from.beginList()
+    bool open = true
+    DecodeError? kept = null
+    var item1 = try tupleItem<T1, D>(ref from, ref open, ref kept)
+    var item2 = try tupleItem<T2, D>(ref from, ref open, ref kept)
+    try tupleEnd(ref from, open, ref kept)
+    return Ok((try item1, try item2))
+}
+
+Result<(T1, T2, T3), DecodeError> decodeTuple3<T1, T2, T3, D>(ref D from) where T1 : IDecodable where T2 : IDecodable where T3 : IDecodable where D : IDecoder {
+    _ = try from.beginList()
+    bool open = true
+    DecodeError? kept = null
+    var item1 = try tupleItem<T1, D>(ref from, ref open, ref kept)
+    var item2 = try tupleItem<T2, D>(ref from, ref open, ref kept)
+    var item3 = try tupleItem<T3, D>(ref from, ref open, ref kept)
+    try tupleEnd(ref from, open, ref kept)
+    return Ok((try item1, try item2, try item3))
+}
+
+Result<(T1, T2, T3, T4), DecodeError> decodeTuple4<T1, T2, T3, T4, D>(ref D from) where T1 : IDecodable where T2 : IDecodable where T3 : IDecodable where T4 : IDecodable where D : IDecoder {
+    _ = try from.beginList()
+    bool open = true
+    DecodeError? kept = null
+    var item1 = try tupleItem<T1, D>(ref from, ref open, ref kept)
+    var item2 = try tupleItem<T2, D>(ref from, ref open, ref kept)
+    var item3 = try tupleItem<T3, D>(ref from, ref open, ref kept)
+    var item4 = try tupleItem<T4, D>(ref from, ref open, ref kept)
+    try tupleEnd(ref from, open, ref kept)
+    return Ok((try item1, try item2, try item3, try item4))
+}
+
+Result<(T1, T2, T3, T4, T5), DecodeError> decodeTuple5<T1, T2, T3, T4, T5, D>(ref D from) where T1 : IDecodable where T2 : IDecodable where T3 : IDecodable where T4 : IDecodable where T5 : IDecodable where D : IDecoder {
+    _ = try from.beginList()
+    bool open = true
+    DecodeError? kept = null
+    var item1 = try tupleItem<T1, D>(ref from, ref open, ref kept)
+    var item2 = try tupleItem<T2, D>(ref from, ref open, ref kept)
+    var item3 = try tupleItem<T3, D>(ref from, ref open, ref kept)
+    var item4 = try tupleItem<T4, D>(ref from, ref open, ref kept)
+    var item5 = try tupleItem<T5, D>(ref from, ref open, ref kept)
+    try tupleEnd(ref from, open, ref kept)
+    return Ok((try item1, try item2, try item3, try item4, try item5))
+}
+
+Result<(T1, T2, T3, T4, T5, T6), DecodeError> decodeTuple6<T1, T2, T3, T4, T5, T6, D>(ref D from) where T1 : IDecodable where T2 : IDecodable where T3 : IDecodable where T4 : IDecodable where T5 : IDecodable where T6 : IDecodable where D : IDecoder {
+    _ = try from.beginList()
+    bool open = true
+    DecodeError? kept = null
+    var item1 = try tupleItem<T1, D>(ref from, ref open, ref kept)
+    var item2 = try tupleItem<T2, D>(ref from, ref open, ref kept)
+    var item3 = try tupleItem<T3, D>(ref from, ref open, ref kept)
+    var item4 = try tupleItem<T4, D>(ref from, ref open, ref kept)
+    var item5 = try tupleItem<T5, D>(ref from, ref open, ref kept)
+    var item6 = try tupleItem<T6, D>(ref from, ref open, ref kept)
+    try tupleEnd(ref from, open, ref kept)
+    return Ok((try item1, try item2, try item3, try item4, try item5, try item6))
+}
+
+Result<(T1, T2, T3, T4, T5, T6, T7), DecodeError> decodeTuple7<T1, T2, T3, T4, T5, T6, T7, D>(ref D from) where T1 : IDecodable where T2 : IDecodable where T3 : IDecodable where T4 : IDecodable where T5 : IDecodable where T6 : IDecodable where T7 : IDecodable where D : IDecoder {
+    _ = try from.beginList()
+    bool open = true
+    DecodeError? kept = null
+    var item1 = try tupleItem<T1, D>(ref from, ref open, ref kept)
+    var item2 = try tupleItem<T2, D>(ref from, ref open, ref kept)
+    var item3 = try tupleItem<T3, D>(ref from, ref open, ref kept)
+    var item4 = try tupleItem<T4, D>(ref from, ref open, ref kept)
+    var item5 = try tupleItem<T5, D>(ref from, ref open, ref kept)
+    var item6 = try tupleItem<T6, D>(ref from, ref open, ref kept)
+    var item7 = try tupleItem<T7, D>(ref from, ref open, ref kept)
+    try tupleEnd(ref from, open, ref kept)
+    return Ok((try item1, try item2, try item3, try item4, try item5, try item6, try item7))
+}
+
+Result<(T1, T2, T3, T4, T5, T6, T7, T8), DecodeError> decodeTuple8<T1, T2, T3, T4, T5, T6, T7, T8, D>(ref D from) where T1 : IDecodable where T2 : IDecodable where T3 : IDecodable where T4 : IDecodable where T5 : IDecodable where T6 : IDecodable where T7 : IDecodable where T8 : IDecodable where D : IDecoder {
+    _ = try from.beginList()
+    bool open = true
+    DecodeError? kept = null
+    var item1 = try tupleItem<T1, D>(ref from, ref open, ref kept)
+    var item2 = try tupleItem<T2, D>(ref from, ref open, ref kept)
+    var item3 = try tupleItem<T3, D>(ref from, ref open, ref kept)
+    var item4 = try tupleItem<T4, D>(ref from, ref open, ref kept)
+    var item5 = try tupleItem<T5, D>(ref from, ref open, ref kept)
+    var item6 = try tupleItem<T6, D>(ref from, ref open, ref kept)
+    var item7 = try tupleItem<T7, D>(ref from, ref open, ref kept)
+    var item8 = try tupleItem<T8, D>(ref from, ref open, ref kept)
+    try tupleEnd(ref from, open, ref kept)
+    return Ok((try item1, try item2, try item3, try item4, try item5, try item6, try item7, try item8))
+}
+
 // A value of a kind of the model of its own (choice 3205), which a format writes the way it has for
 // it: JSON a moment in RFC 3339, PostgreSQL its `timestamptz`. A kind that comes later is a new
 // variant, which a format that does not know it writes as its text.

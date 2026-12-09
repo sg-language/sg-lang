@@ -2797,6 +2797,7 @@ fn declare(prog: &mut Program, src: &str, tests: bool, record: Option<Recorder>)
     WANTED.with(|found| found.borrow_mut().clear());
     PARAM_CLONES.with(|found| found.borrow_mut().clear());
     PARAM_NAMED.with(|found| found.borrow_mut().clear());
+    PARAM_DECODES.with(|found| found.borrow_mut().clear());
     COPY.with(|found| *found.borrow_mut() = None);
     COPY_TYPES.with(|found| found.borrow_mut().clear());
     crate::erase::clear();
@@ -6876,6 +6877,10 @@ thread_local! {
     /// in the generic functions read as they are written, and which of the type parameters of
     /// its function the value is of: their copies read the call there as `named_of_param` says.
     static PARAM_NAMED: std::cell::RefCell<HashMap<usize, usize>> = std::cell::RefCell::new(HashMap::new());
+    /// Where each `T.decode(ref from)` of a type parameter is written, in the generic functions
+    /// read as they are written, and which of the type parameters of its function `T` is: their
+    /// copies read the call there as the `decode` of the type in its place (`decode_made`).
+    static PARAM_DECODES: std::cell::RefCell<HashMap<usize, usize>> = std::cell::RefCell::new(HashMap::new());
     /// The copy whose body is being read, when it is one: its name, and how many copies deep
     /// it is from a call written outside every generic function.
     static COPY: std::cell::RefCell<Option<(String, usize)>> = const { std::cell::RefCell::new(None) };
@@ -8078,6 +8083,33 @@ fn not_an_encoder(at: Span, ty: &Ty) -> Diag {
         .note("a format is a type that names `IEncoder`: each value tells it what it holds, and it writes that in its format")
 }
 
+fn not_a_decoder(at: Span, ty: &Ty) -> Diag {
+    Diag::error(at, format!("`decode` reads from a decoder, a type that names `IDecoder`, and this is a `{ty}`"))
+        .note("a format is a type that names `IDecoder`: it tells each value what the input holds, and the value is made of it")
+}
+
+/// The names the `decode` of a distinct type binds (`decode_made`): no program writes them, so
+/// they hide none of its own.
+const MADE_VALUE: &str = "(value)";
+const MADE_CODE: &str = "(code)";
+
+/// A type the checker found, written where the compiler writes a call with it (`decode_made`):
+/// its place among the types the copies of generic functions stand for, as a copy writes the
+/// type in the place of a type parameter (`#g3`).
+fn written_type(ty: &Ty, span: Span) -> TypeExpr {
+    let place = TYPE_ARGS.with(|types| {
+        let mut types = types.borrow_mut();
+        types.push(ty.clone());
+        types.len() - 1
+    });
+    written_type_named(&format!("{}{place}", crate::ast::TYPE_ARG), span)
+}
+
+/// A type written as a name alone.
+fn written_type_named(name: &str, span: Span) -> TypeExpr {
+    TypeExpr { mode: None, holder: None, checked: false, locked: false, atomic: None, raw: 0, vector: false, is_async: false, name: name.to_string(), args: Vec::new(), suffixes: Vec::new(), span }
+}
+
 /// An `encode` written by hand is the one `IEncodable` asks for (choice 3188): one type parameter
 /// of its own, asked to be an `IEncoder`, and the encoder lent to change.
 fn encode_written(func: &Func, sig: &FuncSig) -> Res<()> {
@@ -8390,13 +8422,19 @@ fn unformattable<'t>(ty: &'t Ty, formattable: &Said) -> Option<&'t str> {
 /// function for each count of items up to it.
 pub(crate) const TUPLE_ITEMS_ENCODED: usize = 8;
 
-/// Whether `name` is a function with which `std.encoding` writes a value of a type of the
-/// language, which the compiler calls by its full name where a program writes
-/// `value.encode(ref to)` (choice 3190). Such a function is not public: a program has no name for
-/// it (choice 2965), and a module inside `std` gives its public types and nothing else.
+/// Whether `name` is a function with which `std.encoding` writes or reads a value of a type of
+/// the language, which the compiler calls by its full name where a program writes
+/// `value.encode(ref to)` (choice 3190) or `List<int>.decode(ref from)` (choice 3212). Such a
+/// function is not public: a program has no name for it (choice 2965), and a module inside `std`
+/// gives its public types and nothing else.
 fn writes_for_the_compiler(name: &str) -> bool {
-    let tuple = name.strip_prefix("encodeTuple").and_then(|count| count.parse::<usize>().ok());
-    matches!(name, "encodeItems" | "encodeSet" | "encodeMap" | "encodeNullable" | "encodeOwned" | "encodeShared" | "encodeSharedChecked") || tuple.is_some_and(|count| (2..=TUPLE_ITEMS_ENCODED).contains(&count))
+    let tuple = name.strip_prefix("encodeTuple").or_else(|| name.strip_prefix("decodeTuple")).and_then(|count| count.parse::<usize>().ok());
+    let writes = matches!(name, "encodeItems" | "encodeSet" | "encodeMap" | "encodeNullable" | "encodeOwned" | "encodeShared" | "encodeSharedChecked");
+    let reads = matches!(
+        name,
+        "decodeList" | "decodeSet" | "decodeMap" | "decodeNullable" | "decodeOwned" | "decodeShared" | "decodeSharedChecked" | "decodeNint" | "decodeNuint" | "decodeCLong" | "decodeCULong" | "decodeDateTime" | "decodeDateTimeOffset"
+    );
+    writes || reads || tuple.is_some_and(|count| (2..=TUPLE_ITEMS_ENCODED).contains(&count))
 }
 
 /// The types of `std` that are kinds of the model of their own (choices 3199, 3205): a format is
@@ -16572,6 +16610,15 @@ impl<'a> Checker<'a> {
             self.names.forget_since(mark, name_span);
             return found;
         }
+        // `long.decode(ref from)` of a type of the language (choice 3212), as `encode`: what it
+        // stands for is read in its place, as giving the value of the type or why it could not.
+        if let Some((made, name_span, gives)) = self.decode_made(expr)? {
+            let mark = self.names.mark();
+            *expr = made;
+            let found = self.expr_untyped(expr, Some(&gives));
+            self.names.forget_since(mark, name_span);
+            return found;
+        }
         // A number written in the program takes a distinct type where one is expected (choice
         // 2707): `UserId id = 5`, `id + 1`, `-1`. It is read as a number of the base, which says
         // whether it fits.
@@ -21268,16 +21315,189 @@ impl<'a> Checker<'a> {
         Ok((**to).clone())
     }
 
+    /// `long.decode(ref from)` of a type of the language (choice 3212), as `encode_made` finds
+    /// `value.encode(ref to)`: the call of the decoder it stands for, `from.readLong()`, or of the
+    /// function of `std.encoding` that reads a collection, a `T?`, a tuple or what a `T*` owns, to
+    /// be read in its place, with where `decode` is written and what the call gives, `Result<long,
+    /// DecodeError>`. The type is written in front of the dot: by its name (`long`, a distinct
+    /// type), with its types (`List<int>`), as the type of a field in what the compiler makes, or
+    /// as a type parameter, which a copy of its generic function reads as the type in its place.
+    /// `None` for any other call, which is read as it is: the `decode` of a struct or an enum,
+    /// made or written, that of a type parameter where its function is read as it is written, and
+    /// a function of a type (`Base64.decode`).
+    fn decode_made(&mut self, expr: &Expr) -> Res<Option<(Expr, Span, Ty)>> {
+        let ExprKind::Method { recv, name, name_span, args, .. } = &expr.kind else { return Ok(None) };
+        if name != "decode" {
+            return Ok(None);
+        }
+        // A call being written, with the place the language server asks about in its argument,
+        // is read as it is written (choice 2527).
+        if self.names.hole().is_some_and(|hole| args.iter().any(|arg| arg.span.start <= hole && hole <= arg.span.end)) {
+            return Ok(None);
+        }
+        // The type in front of the dot, and whether it took the place of a type parameter. What
+        // reading it notes for the language server is let go when the call is read as written.
+        let notes = self.names.mark_all();
+        let (ty, of_param) = match &recv.kind {
+            ExprKind::Collection { ty, args: none, items: None } if none.is_empty() && recv.span.end == ty.span.end => (resolve_type(ty, self.names, false)?, false),
+            ExprKind::Var(written) if written != "this" && self.find(written).is_none() => {
+                let place = PARAM_DECODES.with(|decodes| decodes.borrow().get(&name_span.start).copied());
+                match place.and_then(|place| COPY_TYPES.with(|types| types.borrow().get(place).cloned())) {
+                    Some(ty) => (ty, true),
+                    None => match resolve_type(&written_type_named(written, recv.span), self.names, false) {
+                        Ok(ty) => (ty, false),
+                        Err(_) => {
+                            self.names.back_to(notes);
+                            return Ok(None);
+                        }
+                    },
+                }
+            }
+            _ => return Ok(None),
+        };
+        let gives = Ty::Result(Box::new(ty.clone()), Box::new(Ty::Enum(DECODE_ERROR.to_string())));
+        let at = |kind: ExprKind| Expr { kind, span: expr.span, ty: Ty::Void, moved: false };
+        match &ty {
+            // The `decode` of a struct or an enum is a function of its type, made or written; in
+            // the place of a type parameter, called on the type.
+            Ty::Struct(full) | Ty::Enum(full) if !SPECIAL_KINDS.contains(&full.as_str()) => {
+                if !of_param {
+                    self.names.back_to(notes);
+                    return Ok(None);
+                }
+                let owner = at(ExprKind::Collection { ty: written_type(&ty, recv.span), args: Vec::new(), items: None });
+                let owner = Expr { span: recv.span, ..owner };
+                let made = at(ExprKind::Method { recv: Box::new(owner), name: name.clone(), name_span: *name_span, args: args.clone(), callee: Callee::Plain });
+                return Ok(Some((made, *name_span, gives)));
+            }
+            Ty::Param(..) => {
+                self.names.back_to(notes);
+                return Ok(None);
+            }
+            _ => {}
+        }
+        if args.len() != 1 {
+            return Err(Diag::error(expr.span, format!("`decode` takes 1 argument, the decoder, and {} are given", args.len())));
+        }
+        if let Some((inner, key)) = undecodable(&ty, &self.names.decodable, false) {
+            let diag = Diag::error(recv.span, format!("a `{ty}` cannot be read from a format: it is not `IDecodable`"));
+            return Err(not_decodable_why(diag, inner, key, false));
+        }
+        let Some((from, decoder)) = self.decoder_given(&args[0])? else {
+            self.names.back_to(notes);
+            return Ok(None);
+        };
+        // `from.readLong()`: a call of the decoder.
+        let read = |call: &str| at(ExprKind::Method { recv: Box::new(from.clone()), name: call.to_string(), name_span: *name_span, args: Vec::new(), callee: Callee::Plain });
+        // `std.encoding.decodeList<int, D>(ref from)`: a function of the model, given the types it
+        // reads and that of the decoder.
+        let model = |call: &str, types: &[&Ty]| {
+            let types = types.iter().copied().chain([&decoder]).map(|ty| written_type(ty, recv.span)).collect();
+            at(ExprKind::Call { name: format!("std.encoding.{call}"), name_span: *name_span, args: vec![args[0].clone()], callee: Callee::Typed(types) })
+        };
+        let plain = |ty: &Ty| match ty {
+            Ty::Bool => Some(read("readBool")),
+            Ty::Char => Some(read("readChar")),
+            Ty::Str => Some(read("readString")),
+            Ty::Int(int) => Some(match int {
+                IntTy::Sbyte => read("readSbyte"),
+                IntTy::Byte => read("readByte"),
+                IntTy::Short => read("readShort"),
+                IntTy::Ushort => read("readUshort"),
+                IntTy::Int => read("readInt"),
+                IntTy::Uint => read("readUint"),
+                IntTy::Long => read("readLong"),
+                IntTy::Ulong => read("readUlong"),
+                // Read as a `long` or a `ulong`: one that does not fit is `OutOfRange`.
+                IntTy::Nint => model("decodeNint", &[]),
+                IntTy::Nuint => model("decodeNuint", &[]),
+                IntTy::CLong => model("decodeCLong", &[]),
+                IntTy::CULong => model("decodeCULong", &[]),
+            }),
+            Ty::Float(FloatTy::Float) => Some(read("readFloat")),
+            Ty::Float(FloatTy::Double) => Some(read("readDouble")),
+            _ => None,
+        };
+        let made = match &ty {
+            // The number of the base, made the distinct type as its writer would cast it:
+            // `match from.readLong() { Ok(value) => Ok((UserId)value)  Error(code) => Error(code) }`.
+            // The names are ones no program writes, which hide none of its own.
+            Ty::Distinct(..) => {
+                let Some(base) = plain(&ty.based()) else { return Ok(None) };
+                let var = |name: &str| at(ExprKind::Var(name.to_string()));
+                let made_of = |variant: &str, value: Expr| at(ExprKind::Call { name: variant.to_string(), name_span: *name_span, args: vec![value], callee: Callee::Plain });
+                let arm = |variant: &str, bound: &str, value: Expr| {
+                    let bind = Pattern { kind: PatternKind::Bind(bound.to_string()), span: expr.span };
+                    let pattern = Pattern { kind: PatternKind::Variant { name: variant.to_string(), args: Some(vec![bind]), index: 0 }, span: expr.span };
+                    Arm { pattern, guard: None, body: Vec::new(), value: Some(value), span: expr.span }
+                };
+                let cast = at(ExprKind::Cast { ty: ty.clone(), expr: Box::new(var(MADE_VALUE)) });
+                let arms = vec![arm("Ok", MADE_VALUE, made_of("Ok", cast)), arm("Error", MADE_CODE, made_of("Error", var(MADE_CODE)))];
+                at(ExprKind::Match { subject: Box::new(base), arms, borrowed: false })
+            }
+            Ty::List(item) if **item == Ty::Int(IntTy::Byte) => read("readBytes"),
+            Ty::List(item) => model("decodeList", &[item]),
+            Ty::Set(item) => model("decodeSet", &[item]),
+            Ty::Map(key, value) => model("decodeMap", &[key, value]),
+            Ty::Nullable(inner) => model("decodeNullable", &[inner]),
+            Ty::Ptr(inner) => model("decodeOwned", &[inner]),
+            Ty::Shared(inner, false) => model("decodeShared", &[inner]),
+            Ty::Shared(inner, true) => model("decodeSharedChecked", &[inner]),
+            Ty::Tuple(items, _) => model(&format!("decodeTuple{}", items.len()), &items.iter().collect::<Vec<_>>()),
+            // A kind of the model of its own (choice 3205), or its text.
+            Ty::Struct(full) if SPECIAL_KINDS.contains(&full.as_str()) => model(&format!("decode{}", short_name(full)), &[]),
+            ty => match plain(ty) {
+                Some(made) => made,
+                None => return Ok(None),
+            },
+        };
+        Ok(Some((made, *name_span, gives)))
+    }
+
+    /// The decoder given to a `decode` that is not yet read: lent to change, and of a type that
+    /// names `IDecoder`. Gives the place lent and its type; `None` when it is no value.
+    fn decoder_given(&mut self, arg: &Expr) -> Res<Option<(Expr, Ty)>> {
+        let ExprKind::Borrow { mutable: true, expr: from } = &arg.kind else {
+            let text = &self.src[arg.span.start..arg.span.end];
+            return Err(Diag::error(arg.span, "`decode` reads from the decoder it is lent to change").hint(format!("`ref {text}`")));
+        };
+        let Some(ty) = self.found_of_copy(from)? else { return Ok(None) };
+        let ty = ty.strip_borrow().clone();
+        if !self.is_decoder(&ty) {
+            return Err(not_a_decoder(arg.span, &ty));
+        }
+        Ok(Some(((**from).clone(), ty)))
+    }
+
+    /// The decoder given to the `decode` of a type parameter: lent to change, and of a type that
+    /// names `IDecoder`.
+    fn decoder_arg(&mut self, arg: &mut Expr) -> Res<()> {
+        if !matches!(arg.kind, ExprKind::Borrow { mutable: true, .. }) {
+            let text = &self.src[arg.span.start..arg.span.end];
+            return Err(Diag::error(arg.span, "`decode` reads from the decoder it is lent to change").hint(format!("`ref {text}`")));
+        }
+        let ty = self.expr(arg, None)?;
+        match self.is_decoder(ty.strip_borrow()) {
+            true => Ok(()),
+            false => Err(not_a_decoder(arg.span, ty.strip_borrow())),
+        }
+    }
+
     /// The type of an expression, found by reading a copy of it, with the checker and what it
     /// noted put back as they were (choice 3036): a place is looked at, not read, so a field of a
     /// borrow moves nothing. `None` when it is no value.
     fn type_of_copy(&mut self, expr: &Expr) -> Option<Ty> {
+        self.found_of_copy(expr).ok().flatten()
+    }
+
+    /// `type_of_copy`, with what stops the expression being read.
+    fn found_of_copy(&mut self, expr: &Expr) -> Res<Option<Ty>> {
         let mut copy = expr.clone();
         let notes = self.names.mark_all();
         let saved = self.save();
         let found = match copy.is_place() {
-            true => self.place_unchecked(&mut copy).ok().flatten().map(|(ty, _)| ty),
-            false => self.expr(&mut copy, None).ok(),
+            true => self.place_unchecked(&mut copy).map(|found| found.map(|(ty, _)| ty)),
+            false => self.expr(&mut copy, None).map(Some),
         };
         self.restore(saved);
         // The expression is read again where it is, and tells the language server there.
@@ -21300,7 +21520,18 @@ impl<'a> Checker<'a> {
 
     /// Whether values of this type are encoders: it names `IEncoder`, or an interface over it.
     fn is_encoder(&self, ty: &Ty) -> bool {
-        let reaches = |full: &String| full == ENCODER || self.names.interfaces.get(full).is_some_and(|interface| interface.all.iter().any(|over| over == ENCODER));
+        self.is_format(ty, ENCODER)
+    }
+
+    /// Whether values of this type are decoders: it names `IDecoder`, or an interface over it.
+    fn is_decoder(&self, ty: &Ty) -> bool {
+        self.is_format(ty, DECODER)
+    }
+
+    /// Whether values of this type are of a format: they name `format`, the full name of
+    /// `IEncoder` or `IDecoder`, or an interface over it.
+    fn is_format(&self, ty: &Ty, format: &str) -> bool {
+        let reaches = |full: &String| full == format || self.names.interfaces.get(full).is_some_and(|interface| interface.all.iter().any(|over| over == format));
         match ty {
             Ty::Param(_, bounds) => bounds.own().iter().any(reaches),
             Ty::Struct(name) | Ty::Enum(name) => self.names.implements.get(base_name(name)).is_some_and(|said| said.iter().any(reaches)),
@@ -23869,10 +24100,10 @@ impl<'a> Checker<'a> {
             if none.is_empty() && recv.span.end == ty.span.end {
                 let built = resolve_type(ty, self.names, false)?;
                 // `Stack<int>.create()`: a function of a generic struct written with its types.
+                // The type of a field or in the place of a type parameter, which the compiler
+                // writes so for the `decode` of a struct (`decode_made`), is any struct or enum.
                 if let Ty::Struct(owner) | Ty::Enum(owner) = &built {
-                    if instance_of(owner).is_some() {
-                        return self.static_call(owner, name, name_span, args, callee, span, awaited);
-                    }
+                    return self.static_call(owner, name, name_span, args, callee, span, awaited);
                 }
                 let Ty::List(item) = &built else {
                     return Err(Diag::error(name_span, format!("`{built}` has no function `{name}`")));
@@ -23896,6 +24127,27 @@ impl<'a> Checker<'a> {
                 recv.ty = built.clone();
                 *callee = Callee::ListRepeat;
                 return Ok(built);
+            }
+        }
+        // `T.decode(ref from)` of a type parameter asked to be `IDecodable` (choice 3212): a
+        // function of the type in its place. Where a generic function wrote the call is kept
+        // with the type parameter, and each copy reads it there as that type's (`decode_made`).
+        if let ExprKind::Var(param) = &recv.kind {
+            let place = self.generics.iter().position(|generic| generic.name == *param);
+            if let (Some(place), "decode", None) = (place, name, self.find(param)) {
+                let Some(ty @ Ty::Param(..)) = type_param(param) else {
+                    return Err(Diag::error(name_span, format!("type `{param}` has no function `{name}`")));
+                };
+                if !matches!(&ty, Ty::Param(_, bounds) if bounds.has("IDecodable")) {
+                    let diag = Diag::error(name_span, format!("a `{param}` has no `decode`: it is not asked to be `IDecodable`"));
+                    return Err(self.ask_for(diag, param, "IDecodable"));
+                }
+                let [arg] = args.as_mut_slice() else {
+                    return Err(Diag::error(span, format!("`decode` takes 1 argument, the decoder, and {} are given", args.len())));
+                };
+                self.decoder_arg(arg)?;
+                PARAM_DECODES.with(|decodes| decodes.borrow_mut().insert(name_span.start, place));
+                return Ok(Ty::Result(Box::new(ty), Box::new(Ty::Enum(DECODE_ERROR.to_string()))));
             }
         }
         // A type name in front of the dot: `Stack.create()`. `std.File.readText(path)`: the
