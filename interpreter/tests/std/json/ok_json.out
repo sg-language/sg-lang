@@ -73,7 +73,12 @@ address = {"city":"London","zip":""}
 empty = []
 nothing = {}
 exp is a Number: 1000
-[0,-1,9223372036854775807,-9223372036854775808,9223372036854776000.0,1.5,-0.0025,100.0,0.0,5e-324]
+[0,-1,9223372036854775807,-9223372036854775808,1.5,-0.0025,100.0,0.0,5e-324]
+error: line 1, column 1: number out of range
+error: line 1, column 1: number out of range
+error: line 1, column 5: number out of range
+error: line 1, column 1: number out of range
+[9223372036854776000.0,9223372036854776000.0,-9223372036854776000.0,10000000000000000000.0,-0.0]
 [1.0,100.0,1e+21,1e+300,0.30000000000000004]
 [false,null] true
 {"b":2,"c":"line\nbreak and \u001b[31m","d":0.5}

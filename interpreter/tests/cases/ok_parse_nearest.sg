@@ -1,0 +1,129 @@
+// `double.parse` gives the nearest `double`, a tie to the even one, whatever reads it: Rust in
+// the interpreter, and in compiled code Clinger's fast path, then Eisel and Lemire's way (choice
+// 3244), then the C library. The numbers that sit on an edge are printed by their bits; then
+// many made from a seed are read and their bits summed, so that the two ways must agree on each.
+
+void show(read string text) {
+    match double.parse(text) {
+        Ok(value) => print($"{text} -> {value.toBits():x}")
+        Error(e) => print($"{text} -> {e}")
+    }
+}
+
+ulong step(ref ulong state) {
+    state ^= state << 13
+    state ^= state >> 7
+    state ^= state << 17
+    return state
+}
+
+void main() {
+    // Zero, the smallest numbers and half of the smallest, which rounds to zero or up.
+    show("0")
+    show("-0")
+    show("0e999")
+    show("-0e-999")
+    show("4.9e-324")
+    show("5e-324")
+    show("3e-324")
+    show("2e-324")
+    show("2.4703282292062327e-324")
+    show("2.4703282292062328e-324")
+    show("1e-323")
+    show("1e-400")
+    show("123e-99999")
+    // Around the smallest normal number.
+    show("2.2250738585072009e-308")
+    show("2.2250738585072011e-308")
+    show("2.2250738585072012e-308")
+    show("2.2250738585072014e-308")
+    // Around the largest, and past it.
+    show("1.7976931348623157e308")
+    show("1.7976931348623158e308")
+    show("1.797693134862315807e308")
+    show("1.7976931348623159e308")
+    show("1.8e308")
+    show("1e309")
+    show("123e99999")
+    // Half way between two numbers goes to the even one: 2^53 + 1, and the same shifted.
+    show("9007199254740991")
+    show("9007199254740992")
+    show("9007199254740993")
+    show("9007199254740995")
+    show("18014398509481986")
+    show("4503599627370496.5")
+    show("4503599627370497.5")
+    show("1125899906842624.125")
+    show("1125899906842624.375")
+    show("9007199254740993000000000000000000000e-21")
+    show("9007199254740993000000000000000000001e-21")
+    show("9007199254740992999999999999999999999e-21")
+    // Past what a `long` and a `ulong` hold, and powers of ten at the edge of the fast path.
+    show("9223372036854775808")
+    show("18446744073709551615")
+    show("18446744073709551616")
+    show("1e22")
+    show("1e23")
+    show("8.5e22")
+    show("1e-22")
+    show("1e-23")
+    show("0.1")
+    show("0.3")
+    // More digits than are kept, a tie among them and one digit to either side.
+    show("1.00000000000000011102230246251565404236316680908203125")
+    show("1.00000000000000011102230246251565404236316680908203124")
+    show("1.00000000000000011102230246251565404236316680908203126")
+    show("1.00000000000000033306690738754696212708950042724609375")
+    show("0.500000000000000166533453693773481063544750213623046875")
+    // Digits, a point and an exponent made from a seed; a seventh of them longer than 19 digits.
+    ulong state = 0x9E3779B97F4A7C15
+    ulong sum = 0
+    long parsed = 0
+    long infinite = 0
+    for round in 0..60000 {
+        nint limit = 19
+        if round % 7 == 0 {
+            limit = 40
+        }
+        nint count = 1 + (nint)(step(ref state) % (ulong)limit)
+        nint point = (nint)(step(ref state) % (ulong)(count + 1))
+        string text = ""
+        if step(ref state) & 1 == 1 {
+            text.write('-')
+        }
+        for i in 0..count {
+            if i == point && i > 0 {
+                text.write('.')
+            }
+            text.write((char)('0' + (int)(step(ref state) % 10)))
+        }
+        if step(ref state) % 4 != 0 {
+            text.write($"e{(long)(step(ref state) % 700) - 360}")
+        }
+        match double.parse(read text) {
+            Ok(value) => {
+                parsed += 1
+                if value.isInfinite() {
+                    infinite += 1
+                }
+                sum = sum.wrappingMultiply(31).wrappingAdd(value.toBits())
+            }
+            Error(e) => print($"{text} -> {e}")
+        }
+    }
+    // Any number by its bits, written with 17 digits and read back as itself.
+    long back = 0
+    for _ in 0..60000 {
+        double value = double.fromBits(step(ref state))
+        if value.isNaN() || value.isInfinite() {
+            continue
+        }
+        string written = $"{value}".toString()
+        if (double.parse(read written) ?? 0.0).toBits() == value.toBits() {
+            back += 1
+        } else {
+            print($"{value} is not read back")
+        }
+    }
+    print($"{parsed} read, {infinite} past the largest, sum {sum:x}; {back} read back")
+}

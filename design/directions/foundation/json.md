@@ -13,7 +13,8 @@ three slices; its proposals 12 and 13 are set out here for JSON. Four of its pro
 started (choices
 [3085 to 3088](../../decisions/2026-12-07.md#four-choices-of-json-before-its-part)): `Json.parse` stays and `toJson` goes ([proposal 2](#the-calls)), a union is named by
 `"type"` ([proposal 5](#reading-into-a-type)), and JSON is escaped for HTML by default and a value from a stream
-stops at 1 MiB ([proposal 9](#the-options)).*
+stops at 1 MiB ([proposal 9](#the-options)). Its first slice, the reader of bytes, was built the day the part
+started ([choices 3248 to 3251](../../decisions/2026-12-09.md#the-first-slice-of-json)).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The calls](#the-calls) · [Reading into a type](#reading-into-a-type) ·
@@ -40,26 +41,29 @@ every rival.
 
 - `std.json` reads a text into a `JsonValue` (`Json.parse`) and writes one back (`toJson`), strictly as RFC 8259
   writes it: a name given twice in one object is an error, nesting stops at 128 unless `JsonOptions.maxDepth`
-  says another depth, and a value however deep is read and written without running out of stack. A whole number
-  that fits a `long` is an `Integer`, every other number a `Number` ([JSON](../../../website/docs/library/json.md)).
-- `JsonReader` gives the tokens of values written one after another, over a text that may grow between two
-  calls (`more`, `rebase`); the jq trial is built on it (choice 1814). Each token owns its text: a name or a
-  string is a new `string`, a number the text it was written with.
+  says another depth, and a value however deep is read and written without running out of stack. A number
+  written as a whole number is an `Integer`, a `long` or an error since the first slice, and one with a fraction
+  or an exponent a `Number` ([JSON](../../../website/docs/library/json.md)).
+- `JsonReader` gives the tokens of values written one after another, over bytes that may grow between two
+  calls (`more`, `rebase`); the jq trial is built on it (choice 1814). Since the first slice a token lends from
+  the bytes and owns nothing; before it, a name or a string was a new `string`, and a number a copy of its text.
 - Nothing reads into a struct or writes one: a program writes its `toJson` and `fromJson` by hand, some sixty
   lines each way for twenty fields.
-- Reading takes a `string`, which was checked to be UTF-8 when it was made, so the bytes of a body are looked
-  at once to become a text and again to become a value.
+- `Json.parse` takes a `string`, which was checked to be UTF-8 when it was made, so the bytes of a body are
+  looked at once to become a text and again to become a value; the reader of tokens takes bytes since the first
+  slice.
 - `toJson` makes the whole text before it is written: writing 100 MB of records back to a file holds 95 MB more
   than reading them ([library](../../../benchmarks/library.md#json)). A `NaN` or an infinity is a panic when it
   is written.
-- A number with a fraction is read by Clinger's fast path and, past it, by the C library's `strtod` after a copy
-  of its text; it is written by Dragonbox, with the fewest digits that read back as the same number.
+- A number with a fraction was read by Clinger's fast path and, past it, by the C library's `strtod` after a
+  copy of its text; since the first slice Eisel and Lemire's way comes between the two. It is written by
+  Dragonbox, with the fewest digits that read back as the same number.
 - Measured on 24 November 2026 (Apple M3 Max, 100 MB of each): SG reads records into a `JsonValue` in 0.495 s,
   serde_json into its `Value` in 0.678 s and Zig's `std.json` in 0.548 s, and is ahead of both in the four cases
-  of `std/json`, holding less memory ([library](../../../benchmarks/library.md#json)). Against C it reads at
-  1.15 times cJSON, since every string, list and object is a block of its own and each value comes up through a
-  `Result` ([Slower than C](../../../benchmarks/slower-than-c.md)). No case reads into a type, where serde_json
-  is at its fastest.
+  of `std/json`, holding less memory ([library](../../../benchmarks/library.md#json)). Against C it read at
+  1.15 times cJSON then, every string, list and object being a block of its own and each value coming up through
+  a `Result`; measured again on 9 December 2026, after the first slice, it takes 0.96 of cJSON's time
+  ([against C](../../../benchmarks/against-c.md)). No case reads into a type, where serde_json is at its fastest.
 
 ## How others do it
 
@@ -278,6 +282,17 @@ are for, the memory, as one budget.
     keeps no text, and `more` and `rebase` stay: the text grows between two calls, and a token is used before the
     next.
 
+    *Built in the first slice ([choices 3248 to 3250](../../decisions/2026-12-09.md#the-first-slice-of-json)).*
+    `reader.next(read bytes, more)` gives a `JsonToken` that borrows from `bytes`. A name and a string are a
+    `JsonText`: `written`, the text between the quotes as it is written, and `escaped`, whether a `\` is in it.
+    It is a `read string` and not bytes, since the reader checks a name and a string to be UTF-8 as it lends them
+    and bytes would lose that; `name.equalsText("id")` holds it to a text with the escapes read and allocates
+    nothing, `name.toString()` gives the text as a new `string`, and `$"{name}"` writes it where the program
+    writes. A number is `Number(read string text)`, the text it is written with, which `long.parse` and
+    `double.parse` read as they read any text, and `decimal.parse` once it is built. A token is used before the
+    bytes it was lent from change, which the compiler holds a program to. With `more`, an escape the end of the
+    bytes cuts is `UnexpectedEnd` too, where it was an `InvalidEscape` before the slice.
+
 11. **`JsonWriter` writes tokens:** the beginning and the end of an object and of an array, a name, a string, a
     whole number, a fraction, a decimal, a truth value and `null`, into its buffer, passed on to an `IWriter` when
     asked (`flushTo`), or to an `IAsyncWriter` with `await` (`flushToAsync`). *Decided when the part started
@@ -404,6 +419,14 @@ the type, one pass, no text copied that need not be, and names found by the tabl
     settles goes to `strtod`, rarely. A whole number is written two digits at a time; a fraction by Dragonbox, as
     now.
 
+    *Its reading built in the first slice ([choice 3251](../../decisions/2026-12-09.md#the-first-slice-of-json)).*
+    The digits of a number are read as the reader goes over it, and `Json.parse` makes its `double` of them with
+    no second look at the text: Clinger's fast path written in SG, then Eisel and Lemire's by
+    `System.nearestDouble`, a call of `std` alone, and the text read by `double.parse` only when its digits are
+    more than 64 bits hold or the way does not settle it. `double.parse` takes the same way after its own fast
+    path, for every program: the table of five to the -342 up to the 308, 10 KB, is in a program that reads a
+    `double`. Its writing is the second slice's.
+
 20. **Strings eight bytes at a time.** *Decided when the part started ([choice
     3244](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)).* The quote, the backslash and a control
     character are found in a word of 64 bits (and a byte past ASCII, where UTF-8 is checked), and the runs between
@@ -411,6 +434,11 @@ the type, one pass, no text copied that need not be, and names found by the tabl
     `vector`](../../rules/c-and-the-machine.md#vectors-of-c-as-built) as the check of UTF-8 does ([choices 2421 to
     2426](../../rules/input-output.md#files-and-input-in-compiled-code)), only if measurement shows eight are not
     enough.
+
+    *Its reading built in the first slice.* The end of a name or a string, a `\` and a control character are
+    looked for in words of 64 bits; whether its bytes are UTF-8 is checked once, by `string.fromUtf8` when the
+    text of a token is made of them, and not at all in `Json.parse`, whose text is UTF-8 already. Its writing is
+    the second slice's.
 
 21. **The error is small on its way up.** *Decided when the part started ([choice
     3244](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)), and built so by the fields (choice 3213).*
@@ -426,8 +454,11 @@ the type, one pass, no text copied that need not be, and names found by the tabl
   (proposals 2 and 8). `<`, `>` and `&` are written escaped, unless `escapeHtml` is turned off (choice 3086).
 - A whole number past a `long` is an error of `Json.parse`, `NumberOutOfRange`, where it was the nearest `double`
   (proposal 2).
-- A token of `JsonReader` lends its bytes, and its text and number are read when asked (proposal 10); the jq
-  trial changes with it, and is measured before and after.
+- A token of `JsonReader` lends its bytes, and its text and number are read when asked (proposal 10): since
+  the first slice `reader.next(read text.asBytes())` in place of `reader.next(read text)`, a `Name(name)` and a
+  `String(text)` whose text is `name.toString()`, and a `Number(text)` that is lent. A program that changes the
+  text while it still uses a token of it no longer compiles: it takes what it keeps first. The jq trial changed
+  with it, and is measured before and after.
 - The page of JSON on the site loses the walk written by hand and gains the four calls, the table of types,
   unions, the options, the tokens and streams.
 
@@ -474,6 +505,8 @@ with the rest ([choice 3246](../../decisions/2026-12-09.md#the-start-of-the-part
 - **A case of names:** `NameCase` is `open`, and a case added is one more column in each table of names.
 - **A type the table of proposal 4 does not take,** a field or a key of which is an error at its type today
   ([`fields.md`](fields.md#what-grows-without-breaking)).
+- **A method of `JsonText`,** beside `equalsText` and `toString`: its text held to another in any case, or
+  written into bytes of the program. What it holds does not change: `written` and `escaped` are read by programs.
 
 What does not grow:
 
@@ -520,7 +553,15 @@ is what the first three slices of the fields were built for.
 
 1. **The reader of bytes,** tokens lent, UTF-8 checked inside strings, numbers eight digits at a time and by
    Eisel and Lemire; `Json.parse` read through it, its result unchanged but for a whole number past a `long`, an
-   error from this slice on (proposal 2). Measured on the cases of today.
+   error from this slice on (proposal 2). Measured on the cases of today. *Built on 9 December 2026 ([choices 3248
+   to 3251](../../decisions/2026-12-09.md#the-first-slice-of-json)).* A name and a string are lent as a `JsonText`
+   and a number as the text it is written with (proposal 10). Read through the tokens as first written,
+   `Json.parse` was 6% to 11% slower than its own parser; with a step that moves the reader itself and is put where
+   it is called, and the digits of a number read as it is gone over, it reads records as fast as before (0.484 s
+   and 0.480 s for 100 MB), a document a line within 1% (0.403 s and 0.406 s), and coordinates of 17 digits 18%
+   faster (0.347 s and 0.285 s); the jq trial, which reads the tokens, is 2% to 6% faster and reads a text of 100
+   MB in two thirds of the time. A program that reads JSON is 16 KB larger, a page, of which the table of Eisel and
+   Lemire's way is 10 KB.
 2. **The writer,** as it goes, its structure checked; a `JsonValue` written through it, and an error of writing a
    value.
 3. **A type read and written,** once [`fields.md`](fields.md#the-slices) has its first two slices: the encoder

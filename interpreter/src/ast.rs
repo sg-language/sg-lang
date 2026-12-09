@@ -1447,6 +1447,12 @@ pub enum SystemCall {
     /// `System.nameText(bytes)`: bytes of a name of the system as a text, a byte that is not
     /// part of UTF-8 made such a character (choice 1950).
     NameText,
+    /// `System.nearestDouble(digits, exponent)`: the `double` nearest to `digits` times ten to
+    /// the `exponent`, a tie to the even one, by Eisel and Lemire's way in compiled code (choice
+    /// 3244, `sg_nearest_double`) and by Rust's own reading when interpreted; `NaN` when the way
+    /// does not settle it, and the text of the number is then read as any is. For `std.json`,
+    /// which has the digits of a number once it has gone over them.
+    NearestDouble,
     /// `System.crc32Hardware(state, read bytes)`: the register of a CRC-32 after the bytes, worked
     /// out by the processor's own instructions (choice 1656), or -1 where there are none to use
     /// (and always when interpreted): `std` then works it out itself.

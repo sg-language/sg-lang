@@ -1,5 +1,7 @@
-// `JsonReader` (choice 1814): the tokens of JSON values one after another, a number as it is
-// written, a name given twice, and a text fed a few bytes at a time with `more`.
+// `JsonReader` (choices 1814 and 3240): the tokens of JSON values one after another, lent from
+// the bytes the reader is given (3248, 3249), a number as it is written, a name given twice, a
+// text fed a few bytes at a time with `more`, bytes that are not UTF-8, and strings and numbers
+// of every length around the eight bytes read at a time (3244).
 
 string show(read JsonToken t) {
     match t {
@@ -21,7 +23,7 @@ void all(read string text) {
     var r = JsonReader()
     string out = ""
     while true {
-        match r.next(read text) {
+        match r.next(read text.asBytes()) {
             Ok(t) => {
                 out.write($"{show(read t)} ")
                 if t == JsonToken.End {
@@ -45,18 +47,19 @@ void pieces(read string whole, nint step) {
     string out = ""
     while true {
         bool more = fed < whole.length()
-        match r.next(read text, more) {
+        match r.next(read text.asBytes(), more) {
             Ok(t) => {
-                if t == JsonToken.End {
-                    if !more {
-                        break
-                    }
-                    nint to = (fed + step).min(whole.length())
-                    text.write(whole[fed..to])
-                    fed = to
+                // A token is used before the text it is lent from grows.
+                if t != JsonToken.End {
+                    out.write($"{show(read t)} ")
                     continue
                 }
-                out.write($"{show(read t)} ")
+                if !more {
+                    break
+                }
+                nint to = (fed + step).min(whole.length())
+                text.write(whole[fed..to])
+                fed = to
             }
             Error(e) => {
                 if e.kind == JsonErrorKind.UnexpectedEnd && more {
@@ -73,6 +76,368 @@ void pieces(read string whole, nint step) {
     print($"pieces {step}: {out}")
 }
 
+// A name and a string as they are lent: what is written, whether an escape is in it, and what it
+// stands for, read only when asked.
+void lent(read string text) {
+    var r = JsonReader()
+    var kept = List<string>()
+    long sum = 0
+    double fractions = 0.0
+    while true {
+        match r.next(read text.asBytes()) {
+            Ok(t) => {
+                match t {
+                    Name(name) => print($"name written [{name.written}] escaped {name.escaped} is id: {name.equalsText("id")} text [{name}]")
+                    String(value) => {
+                        print($"string written [{value.written}] escaped {value.escaped} text [{value}] é\\: {value.equalsText("é\\")}")
+                        kept.add(value.toString())
+                    }
+                    Number(number) => {
+                        match long.parse(number) {
+                            Ok(whole) => sum += whole
+                            Error(_) => fractions += double.parse(number) ?? 0.0
+                        }
+                    }
+                    End => break
+                    _ => {}
+                }
+            }
+            Error(e) => {
+                print($"ERR({e})")
+                break
+            }
+        }
+    }
+    print($"kept {kept}, sum {sum}, fractions {fractions}")
+}
+
+// Two texts that stand for the same are equal, however each is written.
+void equal(read string a, read string b) {
+    var first = JsonReader()
+    var second = JsonReader()
+    match first.next(read a.asBytes()) {
+        Ok(x) => {
+            match second.next(read b.asBytes()) {
+                Ok(y) => print($"{a} == {b}: {x == y}")
+                Error(e) => print($"ERR({e})")
+            }
+        }
+        Error(e) => print($"ERR({e})")
+    }
+}
+
+// The tokens of bytes that may not be UTF-8.
+void bytes(read string label, read byte[] data) {
+    var r = JsonReader()
+    string out = ""
+    while true {
+        match r.next(read data) {
+            Ok(t) => {
+                out.write($"{show(read t)} ")
+                if t == JsonToken.End {
+                    break
+                }
+            }
+            Error(e) => {
+                out.write($"ERR({e}) at byte {r.position()}")
+                break
+            }
+        }
+    }
+    print($"{label}: {out}")
+}
+
+// A string of `length` letters with `special` at `at` (nothing when `at` is -1), read alone and
+// after `before` spaces, so that the special byte falls on every place of the eight read at once.
+void around(nint length, nint at, read string special) {
+    string body = ""
+    for i in 0..length {
+        if i == at {
+            body.write(special)
+        } else {
+            body.write((char)('a' + (int)(i % 26)))
+        }
+    }
+    for before in 0..9 {
+        string text = ""
+        for _ in 0..before {
+            text.write(' ')
+        }
+        text.write($"\"{body}\" 7")
+        var r = JsonReader()
+        match r.next(read text.asBytes()) {
+            Ok(t) => {
+                match read t {
+                    String(value) => {
+                        if value.written != body {
+                            print($"WRONG: {length} {at} {before}: [{value.written}]")
+                        }
+                    }
+                    _ => print($"WRONG: {length} {at} {before}: {t}")
+                }
+            }
+            Error(e) => {
+                if at < 0 || special == "é" || special == "\\n" {
+                    print($"WRONG: {length} {at} {before}: {e}")
+                } else if e.column != before + 2 + at {
+                    print($"WRONG: {length} {at} {before}: column {e.column}")
+                }
+            }
+        }
+    }
+}
+
+// Arrays and objects nested past the 64 a reader keeps in one word, an object each third level:
+// after each one ends, another item or member follows in the one around it, so the reader must
+// know what that one is. The tokens are counted, and `Json.parse` reads the same text and writes
+// it back as it was.
+void nested(nint levels) {
+    string text = ""
+    for i in 0..levels {
+        if i % 3 == 0 {
+            text.write("{\"k\":")
+        } else {
+            text.write('[')
+        }
+    }
+    text.write('1')
+    for i in 0..levels {
+        nint level = levels - 1 - i
+        if level % 3 == 0 {
+            text.write(",\"z\":2}")
+        } else {
+            text.write(",2]")
+        }
+    }
+    var r = JsonReader(JsonOptions { maxDepth = (int)levels })
+    long begun = 0
+    long ended = 0
+    long names = 0
+    long numbers = 0
+    nint deepest = 0
+    while true {
+        match r.next(read text.asBytes()) {
+            Ok(t) => {
+                deepest = deepest.max(r.depth())
+                match t {
+                    BeginArray or BeginObject => begun += 1
+                    EndArray or EndObject => ended += 1
+                    Name(_) => names += 1
+                    Number(_) => numbers += 1
+                    End => break
+                    _ => {}
+                }
+            }
+            Error(e) => {
+                print($"ERR({e})")
+                break
+            }
+        }
+    }
+    bool same = false
+    match Json.parse(read text, JsonOptions { maxDepth = (int)levels }) {
+        Ok(value) => same = value.toJson(JsonOptions { maxDepth = (int)levels }) == text
+        Error(e) => print($"ERR({e})")
+    }
+    print($"nested {levels}: {begun} begun, {ended} ended, {names} names, {numbers} numbers, deepest {deepest}, written back the same: {same}")
+    // One level more than the options allow is refused at its `[` or `{`.
+    var shallow = JsonReader(JsonOptions { maxDepth = (int)levels - 1 })
+    long taken = 0
+    while true {
+        match shallow.next(read text.asBytes()) {
+            Ok(_) => taken += 1
+            Error(e) => {
+                print($"nested {levels}, one level fewer allowed: {e.kind} after {taken} tokens")
+                break
+            }
+        }
+    }
+}
+
+ulong roll(ref ulong state) {
+    state ^= state << 13
+    state ^= state >> 7
+    state ^= state << 17
+    return state
+}
+
+// Numbers as JSON writes them, made from a seed: `Json.parse` gives each the `double` that
+// `double.parse` gives its text, though it reads the digits its own way (choice 3244), and a
+// whole number the `long` of `long.parse`, or `NumberOutOfRange`.
+void numbers() {
+    ulong state = 0x2545F4914F6CDD1D
+    long wrong = 0
+    long wholes = 0
+    long fractions = 0
+    long refused = 0
+    for round in 0..40000 {
+        string text = ""
+        if roll(ref state) % 3 == 0 {
+            text.write('-')
+        }
+        nint limit = 18
+        if round % 5 == 0 {
+            limit = 30
+        }
+        nint count = 1 + (nint)(roll(ref state) % (ulong)limit)
+        if roll(ref state) % 4 == 0 {
+            text.write('0')
+        } else {
+            text.write((char)('1' + (int)(roll(ref state) % 9)))
+            for _ in 1..count {
+                text.write((char)('0' + (int)(roll(ref state) % 10)))
+            }
+        }
+        bool whole = true
+        if roll(ref state) % 3 != 0 {
+            whole = false
+            text.write('.')
+            // Zeros first, as a small number has them, then digits.
+            nint zeros = (nint)(roll(ref state) % 6)
+            if roll(ref state) % 4 != 0 {
+                zeros = 0
+            }
+            for _ in 0..zeros {
+                text.write('0')
+            }
+            nint after = 1 + (nint)(roll(ref state) % (ulong)limit)
+            for _ in 0..after {
+                text.write((char)('0' + (int)(roll(ref state) % 10)))
+            }
+        }
+        if roll(ref state) % 3 == 0 {
+            whole = false
+            if roll(ref state) & 1 == 1 {
+                text.write('e')
+            } else {
+                text.write('E')
+            }
+            ulong sign = roll(ref state) % 3
+            if sign == 0 {
+                text.write('-')
+            } else if sign == 1 {
+                text.write('+')
+            }
+            ulong size = 25
+            if round % 7 == 0 {
+                size = 400
+            }
+            text.write($"{roll(ref state) % size}")
+        }
+        string padded = $"[{text}]".toString()
+        match Json.parse(read padded) {
+            Ok(value) => {
+                var item = value.at(0) ?? panic("an array of one")
+                if whole && text != "-0" {
+                    wholes += 1
+                    if item.asLong() != (long.parse(read text) ?? 0) || long.parse(read text) is Error(_) {
+                        wrong += 1
+                        print($"WRONG: {text} is {item}")
+                    }
+                } else {
+                    fractions += 1
+                    double expected = double.parse(read text) ?? double.NaN
+                    double found = item.asDouble() ?? double.NaN
+                    if item.asLong() is not null || found.toBits() != expected.toBits() {
+                        wrong += 1
+                        print($"WRONG: {text} is {item}, not {expected}")
+                    }
+                }
+            }
+            Error(e) => {
+                refused += 1
+                bool past = false
+                if whole {
+                    past = long.parse(read text) is Error(_)
+                } else {
+                    past = (double.parse(read text) ?? 0.0).isInfinite()
+                }
+                if !past || e.kind != JsonErrorKind.NumberOutOfRange {
+                    wrong += 1
+                    print($"WRONG: {text}: {e}")
+                }
+            }
+        }
+    }
+    print($"numbers: {wholes} whole, {fractions} with a fraction or an exponent, {refused} out of range, {wrong} wrong")
+}
+
+// A whole number of each count of digits, and the same after a point, read back as written.
+void digits() {
+    string run = ""
+    long wrong = 0
+    for count in 1..41 {
+        run.write((char)('1' + (int)(count % 9)))
+        for form in 0..4 {
+            string text = ""
+            if form == 1 || form == 3 {
+                text.write('-')
+            }
+            if form >= 2 {
+                text.write("0.")
+            }
+            text.write(run)
+            if form >= 2 {
+                text.write("e-3")
+            }
+            string padded = $"[{text}]".toString()
+            var r = JsonReader()
+            _ = r.next(read padded.asBytes())
+            match r.next(read padded.asBytes()) {
+                Ok(t) => {
+                    match read t {
+                        Number(number) => {
+                            if number != text {
+                                wrong += 1
+                                print($"WRONG: {text} lent as {number}")
+                            }
+                        }
+                        _ => {
+                            wrong += 1
+                            print($"WRONG: {text} is {t}")
+                        }
+                    }
+                }
+                Error(e) => {
+                    wrong += 1
+                    print($"WRONG: {text}: {e}")
+                }
+            }
+            // `Json.parse` gives the same number as `long.parse` and `double.parse` of the text.
+            match Json.parse(read padded) {
+                Ok(value) => {
+                    var item = value.at(0) ?? panic("an array of one")
+                    if form < 2 {
+                        match long.parse(read text) {
+                            Ok(whole) => {
+                                if item.asLong() != whole {
+                                    wrong += 1
+                                    print($"WRONG: {text} parsed as {item}")
+                                }
+                            }
+                            Error(_) => {
+                                wrong += 1
+                                print($"WRONG: {text} is read, past a long")
+                            }
+                        }
+                    } else if item.asDouble() != (double.parse(read text) ?? -1.0) {
+                        wrong += 1
+                        print($"WRONG: {text} parsed as {item}")
+                    }
+                }
+                Error(e) => {
+                    bool past = form < 2 && long.parse(read text) is Error(_)
+                    if !past || e.kind != JsonErrorKind.NumberOutOfRange {
+                        wrong += 1
+                        print($"WRONG: {text}: {e}")
+                    }
+                }
+            }
+        }
+    }
+    print($"digits: {wrong} wrong")
+}
+
 void main() {
     all("{}{}[]1 2\"a\"\"b\"")
     all("{\"a\":[1,2.50,{\"b\":\"x\"}],\"a\":-0, \"c\":1e400}")
@@ -87,9 +452,72 @@ void main() {
     var r = JsonReader(JsonOptions { maxDepth = 2 })
     string deep = "[[[1]]]"
     for _ in 0..4 {
-        match r.next(read deep) {
+        match r.next(read deep.asBytes()) {
             Ok(t) => print(show(read t))
             Error(e) => print($"ERR({e})")
         }
     }
+    lent("{\"id\": 12, \"\\u0069d\": 2.5, \"i\\u0064x\": [\"plain\", \"\\u00e9\\\\\", \"a\\tb\\ud83d\\ude00\", 30]}")
+    equal("\"id\"", "\"\\u0069d\"")
+    equal("\"\\u0069\\u0064\"", "\"i\\u0064\"")
+    equal("\"id\"", "\"iD\"")
+    equal("\"\\n\"", "\"\\u000a\"")
+    equal("12", "12")
+    equal("12", "12.0")
+    // An escape the end of the text cuts may go on with it: a byte at a time, each is read whole.
+    pieces("[\"a\\u00e9b\", \"\\ud83d\\ude00\", \"\\n\"]", 1)
+    pieces("[\"a\\u00e9b\", \"\\ud83d\\ude00\", \"\\n\"]", 5)
+    // Without more to come, an escape cut is an error as before.
+    all("\"\\u00")
+    all("\"\\ud83d\\ude")
+    all("\"\\ud83d")
+    // Bytes that are not UTF-8: in a string, in a name, and where a character is looked for.
+    var data = List<byte>()
+    data.addAll("[\"ab".asBytes())
+    data.add(0xFF)
+    data.addAll("\"]".asBytes())
+    bytes("0xFF in a string", data[..])
+    data.clear()
+    data.addAll("{\"".asBytes())
+    data.add(0xC3)
+    data.addAll("\": 1}".asBytes())
+    bytes("half a character in a name", data[..])
+    data.clear()
+    data.addAll("[1, ".asBytes())
+    data.add(0xF0)
+    bytes("the start of a character at the end", data[..])
+    data.clear()
+    data.addAll("[".asBytes())
+    data.add(0xED)
+    data.add(0xA0)
+    data.add(0x80)
+    data.addAll("]".asBytes())
+    bytes("a surrogate as bytes", data[..])
+    data.clear()
+    data.addAll("[\"".asBytes())
+    data.add(0xC0)
+    data.add(0xAF)
+    data.addAll("\"]".asBytes())
+    bytes("a slash written long", data[..])
+    bytes("letters past ASCII", read "[\"şé€😀\", ş]".asBytes())
+    // Every length around eight, with a quote's end, an escape, a control character and a letter
+    // past ASCII at every place.
+    for length in 0..26 {
+        around(length, -1, "")
+        for at in 0..length {
+            around(length, at, "\\n")
+            around(length, at, "é")
+            around(length, at, "\u{1}")
+            around(length, at, "\\q")
+        }
+    }
+    print("around: done")
+    digits()
+    numbers()
+    nested(5)
+    nested(63)
+    nested(64)
+    nested(65)
+    nested(66)
+    nested(130)
 }

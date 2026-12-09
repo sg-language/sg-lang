@@ -37,7 +37,7 @@ void main() {
         {
           "name": "Ada",
           "id": 9007199254740993,
-          "huge": 123456789012345678901234567890,
+          "huge": 123456789012345678901234567890.0,
           "ratio": 0.1,
           "two": 2.0,
           "exp": 1e3,
@@ -90,7 +90,14 @@ void main() {
 
     // Numbers: a whole number fitting a `long` is an `Integer`; a `Number` keeps its kind when
     // written and read back.
-    show("[0, -1, 9223372036854775807, -9223372036854775808, 9223372036854775808, 1.5, -2.5e-3, 1E2, 1e-400, 5e-324]")
+    show("[0, -1, 9223372036854775807, -9223372036854775808, 1.5, -2.5e-3, 1E2, 1e-400, 5e-324]")
+    // A number written as a whole number is a `long`, or an error (choice 3233); with a fraction
+    // or an exponent it is the nearest `double`.
+    show("9223372036854775808")
+    show("-9223372036854775809")
+    show("[1, 18446744073709551615]")
+    show("123456789012345678901234567890")
+    show("[9223372036854775808.0, 9223372036854775808e0, -9223372036854775809.0, 1e19, -0]")
     show("[1.0, 100.0, 1e21, 1e300, 0.30000000000000004]")
 
     // Building a value and changing it.

@@ -24,8 +24,8 @@ wins ([the rules](method.md#fairness)).
 ## At a glance: against C
 
 The time of SG divided by the time of the same program in C, both built by the same C compiler with `-O2`;
-1.00 is the same speed. Of 61 programs, 37 are within 5% of C, 13 are faster and
-11 are slower ([all of them](against-c.md)).
+1.00 is the same speed. Of 61 programs, 37 are within 5% of C, 14 are faster and
+10 are slower ([all of them](against-c.md)).
 
 | Program | SG / C |
 |---|---|
@@ -64,10 +64,10 @@ memory each held, the size of each program, and the builds with checks are on th
 | hashsum | 16 files of 64 MB | 0.049 s | 0.048 s (Zig) | 1.02 |
 | hashsum | A file of 1 GB | 0.527 s | 0.463 s (Zig) | 1.14 |
 | hashsum | 2,000 files of 1 KB to 16 MB | 0.322 s | 0.288 s (Zig) | 1.12 |
-| json | Records, read and summed | 0.495 s | 0.548 s (Zig) | 0.90 |
-| json | Records, read and written back | 0.645 s | 0.716 s (Zig) | 0.90 |
-| json | A document a line, each read and summed | 0.412 s | 0.471 s (Zig) | 0.87 |
-| json | Coordinates, read and summed | 0.363 s | 0.413 s (Rust) | 0.88 |
+| json | Records, read and summed | 0.486 s | 0.545 s (Zig) | 0.89 |
+| json | Records, read and written back | 0.633 s | 0.728 s (Zig) | 0.87 |
+| json | A document a line, each read and summed | 0.417 s | 0.470 s (Zig) | 0.89 |
+| json | Coordinates, read and summed | 0.283 s | 0.396 s (Rust) | 0.71 |
 | compression | 100 MB of a log, compressed | 1.616 s | 0.949 s (Rust, `zlib-rs`) | 1.70 |
 | compression | 100 MB of a log, opened | 0.084 s | 0.086 s (Rust, `zlib-rs`) | 0.98 |
 | compression | 99,640 records, each compressed and opened | 1.562 s | 1.551 s (Rust) | 1.01 |

@@ -10303,6 +10303,12 @@ impl<'a, 'e> Interp<'a, 'e> {
             let Value::Char(c) = values[0] else { unreachable!("the checker makes it a `char`") };
             return Ok(Value::Int(IntTy::Int, i128::from(crate::unicode::category(c))));
         }
+        // The nearest `double` to digits times a power of ten, as Rust reads it written out.
+        if call == SystemCall::NearestDouble {
+            let (Value::Int(_, digits), Value::Int(_, exponent)) = (&values[0], &values[1]) else { unreachable!("the checker makes them whole numbers") };
+            let nearest = format!("{digits}e{exponent}").parse::<f64>().unwrap_or(f64::NAN);
+            return Ok(Value::Float(FloatTy::Double, nearest));
+        }
         // The processor's instructions are the compiled program's: interpreted, `std` works the
         // checksums out itself.
         if call == SystemCall::Crc32Hardware {
@@ -10656,6 +10662,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             | SystemCall::NameText
             | SystemCall::Crc32Hardware
             | SystemCall::Sha256Hardware
+            | SystemCall::NearestDouble
             | SystemCall::ErrorAt => unreachable!("done above"),
             SystemCall::Variable => {
                 let name = text(0);
@@ -13324,10 +13331,11 @@ mod stack_low_tests {
     use std::sync::atomic::Ordering::Relaxed;
 
     /// `ok_json_small_stack` on a stack of 16 MB in a debug build and 3 MB in a release build,
-    /// where `Json.parse` and `toJson` go on with a list of their own 300 to 400 and 450 to 700
-    /// levels down (choices 1832, 1833, 2970): the output is the one the recursion gives on the
-    /// stack of 1 GB, byte for byte, and each of the 18 texts read or written past that depth was
-    /// taken over by the list, most of them twice (an array or an object empty beside it).
+    /// where `toJson` goes on with a list of its own 450 to 700 levels down (choices 1832, 1833,
+    /// 2970): the output is the one the recursion gives on the stack of 1 GB, byte for byte, and
+    /// each of the 6 texts written past that depth was taken over by the list. `Json.parse` keeps
+    /// what is open on a list from the first level, read through the steps of `JsonReader`
+    /// (choice 3251), so reading asks nothing of the stack and never looks at how much is left.
     #[test]
     fn json_goes_on_with_a_list_where_the_stack_runs_low() {
         let before = STACK_LOW_SEEN.load(Relaxed);
@@ -13337,7 +13345,7 @@ mod stack_low_tests {
         let seen = STACK_LOW_SEEN.load(Relaxed) - before;
         assert!(ran.is_ok(), "{:?}", ran.err());
         assert_eq!(String::from_utf8(out).unwrap(), include_str!("../tests/std/json/ok_json_small_stack.out"));
-        assert!(seen >= 18, "the stack was low {seen} times");
+        assert!(seen >= 6, "the stack was low {seen} times");
     }
 }
 

@@ -1,18 +1,18 @@
 // Reads every file of JSONTestSuite's `test_parsing` with `Json.parse` (choice 1442) and prints
 // the files whose result is not the expected one, then a count. `y_`: must be read; `n_`: must be
-// refused; `i_`: the RFC leaves it to the reader, and SG's rules (1437, 1441) decide below. Two `y_`
-// files have a name twice in one object, which SG refuses.
+// refused; `i_`: the RFC leaves it to the reader, and SG's rules (1437, 1441, 3233) decide below.
+// Two `y_` files have a name twice in one object, which SG refuses. Each file is read once more
+// as bytes by a `JsonReader` (choice 3240), which must take what `Json.parse` takes and refuse
+// what it refuses, a file that is not UTF-8 too, but for what the tokens leave to the program: a
+// name given twice and a number no `long` or `double` holds.
 
-// The `i_` files SG reads: a whole number beyond a `long` is a `Number`, and an exponent below
-// what a `double` holds rounds to 0. Every other `i_` file is refused: an exponent beyond a
-// `double`, half of a surrogate pair, text that is not UTF-8, a byte order mark, nesting past 128.
+// The `i_` files SG reads: an exponent below what a `double` holds rounds to 0. Every other `i_`
+// file is refused: a whole number beyond a `long` (choice 3233), an exponent beyond a `double`,
+// half of a surrogate pair, text that is not UTF-8, a byte order mark, nesting past 128.
 bool readable(read string name) {
     var accepted = List<string> {
         "i_number_double_huge_neg_exp.json",
-        "i_number_real_underflow.json",
-        "i_number_too_big_neg_int.json",
-        "i_number_too_big_pos_int.json",
-        "i_number_very_big_negative_int.json"
+        "i_number_real_underflow.json"
     }
     // The RFC says the names of an object SHOULD be unique and leaves a name given twice to the
     // reader; SG refuses it (1411), so that two programs cannot read one text as two values.
@@ -28,6 +28,37 @@ bool readable(read string name) {
     return accepted.contains(name)
 }
 
+// Whether `bytes` are one value of JSON and nothing after it, by the tokens of a `JsonReader`.
+bool oneValue(read byte[] bytes) {
+    var r = JsonReader()
+    long values = 0
+    while true {
+        match r.next(read bytes) {
+            Ok(t) => {
+                if t == JsonToken.End {
+                    return values == 1
+                }
+                if r.depth() == 0 {
+                    values += 1
+                    if values > 1 {
+                        return false
+                    }
+                }
+            }
+            Error(_) => return false
+        }
+    }
+}
+
+// What the tokens leave to the program, which `Json.parse` refuses.
+bool leftToTheProgram(read JsonError e) {
+    match read e.kind {
+        DuplicateKey(_) => return true
+        NumberOutOfRange => return true
+        _ => return false
+    }
+}
+
 void main(List<string> args) {
     var folder = args[0].clone()
     var entries = Directory.list(read folder) ?? panic("cannot list the folder")
@@ -41,15 +72,31 @@ void main(List<string> args) {
         var path = Path.join(read folder, read entry.name)
         var bytes = File.readBytes(read path) ?? panic($"cannot read {entry.name}")
         bool parsed = false
+        bool tokens = false
         string why = ""
         match string.fromUtf8(read bytes) {
             Ok(text) => {
                 match Json.parse(text) {
-                    Ok(_) => parsed = true
-                    Error(e) => why = $"{e}".toString()
+                    Ok(_) => {
+                        parsed = true
+                        tokens = true
+                    }
+                    Error(e) => {
+                        tokens = leftToTheProgram(read e)
+                        why = $"{e}".toString()
+                    }
                 }
             }
             Error(_) => why = "not UTF-8"
+        }
+        if oneValue(read bytes) != tokens {
+            wrong += 1
+            if tokens {
+                print($"{entry.name}: its tokens are refused, and should be read")
+            } else {
+                print($"{entry.name}: its tokens are read, and should be refused")
+            }
+            continue
         }
         if parsed != readable(read entry.name) {
             wrong += 1

@@ -168,12 +168,6 @@ without one has not been looked at since 27 November 2026.
   text, checked to be UTF-8, where Zig's `takeDelimiter` lends the bytes of its buffer. Candidates: the
   question of the processor asked once for a program; the last block made in C beside the rounds.
 
-- **JSON read one allocation at a time** (`json`, 1.15 times cJSON on macOS, choice 1444): every string,
-  list and object of a `JsonValue` is a block of its own from `malloc`, and each value is moved through a
-  `Result` on its way up, where cJSON allocates one node for each value and links them. Candidate: the
-  strings of a document kept in one block, or the lists made at their size once the closing bracket is
-  found (simdjson's way of counting first); a `Result` that is filled where the value goes.
-
 - **A moment in the time zone** (`std/time`, 3.8 times `chrono` on a million moments, 0.203 s against 0.054,
   as Zig's program that also calls `localtime_r`, 0.189; choice 1675): each `toLocal()` asks the C library,
   which takes a lock and looks at `TZ` again on every call. `chrono` reads the TZif file of the zone once and

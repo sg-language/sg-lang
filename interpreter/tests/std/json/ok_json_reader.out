@@ -12,3 +12,44 @@ pieces 1: { name:key [ num:12345 num:678.9e10 true null str:text with "escapes" 
 [
 ERR(line 1, column 3: nested deeper than 2)
 ERR(line 1, column 3: nested deeper than 2)
+name written [id] escaped false is id: true text [id]
+name written [\u0069d] escaped true is id: true text [id]
+name written [i\u0064x] escaped true is id: false text [idx]
+string written [plain] escaped false text [plain] é\: false
+string written [\u00e9\\] escaped true text [é\] é\: true
+string written [a\tb\ud83d\ude00] escaped true text [a	b😀] é\: false
+kept ["plain", "é\\", "a\tb😀"], sum 42, fractions 2.5
+"id" == "\u0069d": true
+"\u0069\u0064" == "i\u0064": true
+"id" == "iD": false
+"\n" == "\u000a": true
+12 == 12: true
+12 == 12.0: false
+pieces 1: [ str:aéb str:😀 str:
+ ] 
+pieces 5: [ str:aéb str:😀 str:
+ ] 
+["\u00] => ERR(line 1, column 2: invalid escape)
+["\ud83d\ude] => ERR(line 1, column 8: invalid escape)
+["\ud83d] => ERR(line 1, column 2: half of a surrogate pair without the other)
+0xFF in a string: [ ERR(line 1, column 5: bytes that are not UTF-8) at byte 1
+half a character in a name: { ERR(line 1, column 3: bytes that are not UTF-8) at byte 1
+the start of a character at the end: [ num:1 ERR(line 1, column 5: bytes that are not UTF-8) at byte 2
+a surrogate as bytes: [ ERR(line 1, column 2: bytes that are not UTF-8) at byte 1
+a slash written long: [ ERR(line 1, column 3: bytes that are not UTF-8) at byte 1
+letters past ASCII: [ str:şé€😀 ERR(line 1, column 10: unexpected character 'ş') at byte 14
+around: done
+digits: 0 wrong
+numbers: 7679 whole, 31564 with a fraction or an exponent, 757 out of range, 0 wrong
+nested 5: 5 begun, 5 ended, 4 names, 6 numbers, deepest 5, written back the same: true
+nested 5, one level fewer allowed: nested deeper than 4 after 6 tokens
+nested 63: 63 begun, 63 ended, 42 names, 64 numbers, deepest 63, written back the same: true
+nested 63, one level fewer allowed: nested deeper than 62 after 83 tokens
+nested 64: 64 begun, 64 ended, 44 names, 65 numbers, deepest 64, written back the same: true
+nested 64, one level fewer allowed: nested deeper than 63 after 84 tokens
+nested 65: 65 begun, 65 ended, 44 names, 66 numbers, deepest 65, written back the same: true
+nested 65, one level fewer allowed: nested deeper than 64 after 86 tokens
+nested 66: 66 begun, 66 ended, 44 names, 67 numbers, deepest 66, written back the same: true
+nested 66, one level fewer allowed: nested deeper than 65 after 87 tokens
+nested 130: 130 begun, 130 ended, 88 names, 131 numbers, deepest 130, written back the same: true
+nested 130, one level fewer allowed: nested deeper than 129 after 172 tokens

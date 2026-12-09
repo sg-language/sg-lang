@@ -50,15 +50,15 @@ since their work takes microseconds (1553, 1801).
 the numbers; `copy` reads it and writes it back on one line; `lines` reads a document on each line and walks
 each. 100 MB of each kind from `trials/inputs/json.sg`, seed 1: records (numbers whole and not, texts with
 escapes and letters past ASCII, nested objects and arrays), one record a line, and polygons of coordinates
-of seventeen digits, as `canada.json`. Apple M3 Max, 24 November 2026:
+of seventeen digits, as `canada.json`. Apple M3 Max, 9 December 2026:
 
 | Case | SG | SG, checked | Rust | Zig | Zig, safe |
 |---|---|---|---|---|---|
-| Records, read and summed | 0.495 s, 786 MB | 0.521 s, 786 MB | 0.678 s, 1286 MB | 0.548 s, 1074 MB | 0.701 s, 1191 MB |
-| Records, read and written back | 0.645 s, 881 MB | 0.662 s, 881 MB | 0.760 s, 1286 MB | 0.716 s, 1074 MB | 0.884 s, 1191 MB |
-| A document a line, each read and summed | 0.412 s, 2.4 MB | 0.445 s, 2.4 MB | 0.545 s, 2.9 MB | 0.471 s, 2.1 MB | 0.589 s, 2.3 MB |
-| Coordinates, read and summed | 0.363 s, 518 MB | 0.360 s, 518 MB | 0.413 s, 1117 MB | 0.455 s, 942 MB | 0.585 s, 1066 MB |
-| Size, stripped | 116 KB | 116 KB | 485 KB | 426 KB | 522 KB |
+| Records, read and summed | 0.486 s, 799 MB | 0.497 s, 799 MB | 0.682 s, 1286 MB | 0.545 s, 1074 MB | 0.691 s, 1191 MB |
+| Records, read and written back | 0.633 s, 894 MB | 0.640 s, 894 MB | 0.765 s, 1286 MB | 0.728 s, 1074 MB | 0.896 s, 1191 MB |
+| A document a line, each read and summed | 0.417 s, 2.5 MB | 0.423 s, 2.3 MB | 0.540 s, 2.9 MB | 0.470 s, 2.2 MB | 0.589 s, 2.3 MB |
+| Coordinates, read and summed | 0.283 s, 518 MB | 0.290 s, 518 MB | 0.396 s, 1117 MB | 0.451 s, 942 MB | 0.593 s, 1066 MB |
+| Size, stripped | 132 KB | 132 KB | 484 KB | 425 KB | 522 KB |
 | Lines | 130 | 130 | 111 | 110 | 110 |
 
 <!-- site: leave out -->
@@ -72,6 +72,14 @@ and +0.2% in the four cases, and the list of 167 +1.4%, +1.4%, +4.8% and +3.4%. 
 which never calls `get` or `add`, the recursion alone is 1.4% to 2.6% faster than 168: Clang puts
 `JsonObject.find` and `append` into it while it is their only caller. The deep path makes the program 16 KB
 larger.
+
+Since the first slice of the part of JSON (9 December 2026, choices
+[3248 to 3251](../design/decisions/2026-12-09.md#the-first-slice-of-json)) `Json.parse` reads through the steps of
+`JsonReader` and keeps what is open on a list from the first level; a string is gone over eight bytes at a time,
+and a `double` is made of the digits read as its number is gone over, by Eisel and Lemire's way where Clinger's
+does not reach. The times above are of that. Before and after in turns, ten runs each: records 0.484 s and
+0.480 s, written back 0.675 s and 0.673 s, a document a line 0.403 s and 0.406 s, coordinates 0.347 s and
+0.285 s. The program is 16 KB larger, a page, of which the table of powers of five is 10 KB.
 
 <!-- site: end -->
 

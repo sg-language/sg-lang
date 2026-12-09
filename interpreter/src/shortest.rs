@@ -116,12 +116,23 @@ impl Big {
 /// up: `ceil(10^k * 2^(width - 1 - floor(k * log2(10))))`. Gives the bits from the lowest, in
 /// a `u128` (at most 128).
 fn power_of_ten(k: i32, width: u32) -> u128 {
+    let (mut value, exact) = power_of_ten_cut(k, width);
+    if !exact {
+        value += 1;
+    }
+    assert!(value >> (width - 1) == 1 && (width == 128 || value >> width == 0), "ten to the {k} has {width} bits");
+    value
+}
+
+/// The same cut off below `width` bits, `floor` in place of `ceil`, and whether nothing was cut.
+/// Five to the `k` scaled so has the same bits, ten to the `k` being it times two to the `k`.
+fn power_of_ten_cut(k: i32, width: u32) -> (u128, bool) {
     let mut ten = Big::one();
     for _ in 0..k.unsigned_abs() {
         ten.times(10);
     }
     let shift = width as i32 - 1 - floor_log2_pow10(k);
-    let (mut value, exact) = if k >= 0 {
+    let (value, exact) = if k >= 0 {
         assert_eq!(ten.bits() as i32 - 1, floor_log2_pow10(k), "the formula of log2(10) holds for {k}");
         if shift >= 0 {
             let mut value = 0u128;
@@ -151,11 +162,7 @@ fn power_of_ten(k: i32, width: u32) -> u128 {
         }
         (value, rest.is_zero())
     };
-    if !exact {
-        value += 1;
-    }
-    assert!(value >> (width - 1) == 1 && (width == 128 || value >> width == 0), "ten to the {k} has {width} bits");
-    value
+    (value, exact)
 }
 
 /// The C tables of both formats, made once: `sg_tens128` for a `double` (high and low halves)
@@ -199,6 +206,27 @@ mod tests {
         assert_eq!(power_of_ten(1, 64), 0xa000_0000_0000_0000);
         // 10^-1 = 0.1, as 0xcccc...cd: rounded up.
         assert_eq!(power_of_ten(-1, 64), 0xcccc_cccc_cccc_cccd);
+    }
+
+    /// The table of Eisel and Lemire's way in `runtime/nearest.c` (choice 3244), made again here:
+    /// five to the `q` from -342 to 308 with its top bit set, cut off below 128 bits, and one
+    /// above that from -27 to -1, as the table of the paper is. A wrong bit in it would be a
+    /// number read wrong once in a great while.
+    #[test]
+    fn powers_of_five_of_nearest() {
+        let rows: Vec<u128> = include_str!("runtime/nearest.c")
+            .lines()
+            .filter_map(|line| {
+                let (high, low) = line.strip_prefix("{0x")?.strip_suffix("ULL},")?.split_once("ULL,0x")?;
+                Some((u128::from(u64::from_str_radix(high, 16).ok()?) << 64) | u128::from(u64::from_str_radix(low, 16).ok()?))
+            })
+            .collect();
+        assert_eq!(rows.len(), 651, "one row for each power from -342 to 308");
+        for (row, q) in rows.iter().zip(-342..=308) {
+            let (cut, exact) = power_of_ten_cut(q, 128);
+            assert_eq!(exact, (0..=55).contains(&q), "five to the {q} fits 128 bits or does not");
+            assert_eq!(*row, if (-27..0).contains(&q) { cut + 1 } else { cut }, "five to the {q}");
+        }
     }
 
     #[test]

@@ -2,9 +2,11 @@
 // module `std.json` (choices 2266 and 2964). Reading is strict, as the RFC writes it: no comments, no trailing
 // commas, no NaN, no byte order mark, a key twice in one object is an error, a `\u` surrogate must
 // have its other half, and nesting stops at 128, in writing too, unless `JsonOptions` says another
-// depth (choices 1600, 1617-1619, 1623). A whole number that fits a `long` is an `Integer`,
-// so that an id above 2^53 survives; every other number is a `Number`. Nothing maps a struct of the
-// program on its own: the program writes its `toJson` and `fromJson` by hand.
+// depth (choices 1600, 1617-1619, 1623). A number written as a whole number is an `Integer`, so that
+// an id above 2^53 survives, and an error when no `long` holds it (choice 3233); one with a fraction
+// or an exponent is a `Number`. Nothing maps a struct of the program on its own: the program writes
+// its `toJson` and `fromJson` by hand. Beneath all reading is `JsonReader`, which is given bytes and
+// lends its tokens (choices 3240, 3248 to 3251): `Json.parse` puts what its steps find into values.
 
 const char[16] JsonHexDigits = { '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f' }
 
@@ -20,9 +22,10 @@ const nint JsonIndexAfter = 16
 public union JsonValue : IEquatable, IFormattable {
     Null
     Bool(bool value)
-    // A number written without a fraction or an exponent that fits a `long`.
+    // A number written without a fraction or an exponent: a `long`, and an error of reading
+    // when no `long` holds it (choice 3233).
     Integer(long value)
-    // Every other number: `1.5`, `1e3`, `1.0`, `-0`, and whole numbers beyond a `long`.
+    // A number with a fraction or an exponent, the nearest `double`: `1.5`, `1e3`, `1.0`; and `-0`.
     Number(double value)
     String(string value)
     Array(List<JsonValue> items)
@@ -399,6 +402,9 @@ public open union JsonErrorKind : IEquatable, IFormattable {
     TooDeep(int limit)
     // Something other than spaces after the value.
     TrailingText
+    // Bytes that are not UTF-8, in a name or a string or where a character is looked for; only
+    // from bytes: a `string` holds none.
+    InvalidUtf8
 
     public void format(read this, ref Formatter f) {
         match this {
@@ -420,6 +426,7 @@ public open union JsonErrorKind : IEquatable, IFormattable {
             DuplicateKey(name) => f.write($"duplicate key {jsonQuoted(name)}")
             TooDeep(limit) => f.write($"nested deeper than {limit}")
             TrailingText => f.write("text after the value")
+            InvalidUtf8 => f.write("bytes that are not UTF-8")
         }
     }
 }
@@ -438,7 +445,7 @@ public struct JsonError : IEquatable, IFormattable {
 
 // How JSON is written and read, when not on one line and to 128 levels:
 // `v.toJson(JsonOptions { indent = 2 })`, `Json.parse(text, JsonOptions { maxDepth = 512 })`.
-// Where the stack runs low arrays and objects are kept on lists, not on the stack.
+// Arrays and objects open are kept on a list in reading, and in writing where the stack runs low.
 public struct JsonOptions : ICopyable {
     // How deep arrays and objects may be nested: as many are written and read, one more is a panic
     // in writing and a `TooDeep` in reading. At least 1.
@@ -459,21 +466,14 @@ public struct JsonOptions : ICopyable {
 
 public struct Json {
     // The value a JSON text holds, spaces allowed around it, nested to the `maxDepth` of
-    // `options`, 128 unless said; their `indent` is not looked at.
+    // `options`, 128 unless said; their `indent` is not looked at. It is read through a
+    // `JsonReader`, token by token.
     public Result<JsonValue, JsonError> parse(read string text, JsonOptions options = JsonOptions {}) {
         options.check()
         var bytes = text.asBytes()
-        nint position = 0
-        var parsed = jsonValue(text, bytes, ref position, 0, options.maxDepth)
-        match parsed {
-            Ok(value) => {
-                jsonSkipSpaces(bytes, ref position)
-                if position < bytes.length() {
-                    return Error(jsonErrorAt(text, position, JsonErrorKind.TrailingText))
-                }
-                return Ok(value)
-            }
-            Error(fault) => return Error(jsonErrorAt(text, fault.position, fault.kind))
+        match jsonRead(text, bytes, options.maxDepth) {
+            Ok(value) => return Ok(value)
+            Error(fault) => return Error(jsonErrorAt(bytes, fault.position, fault.kind))
         }
     }
 }
@@ -490,8 +490,7 @@ struct JsonFault {
     JsonErrorKind kind
 }
 
-JsonError jsonErrorAt(read string text, nint position, JsonErrorKind kind) {
-    var bytes = text.asBytes()
+JsonError jsonErrorAt(read byte[] bytes, nint position, JsonErrorKind kind) {
     long line = 1
     nint lineStart = 0
     for i in 0..position {
@@ -535,12 +534,34 @@ char jsonCharAt(read byte[] bytes, nint position) {
     return (char)code
 }
 
+// What is wrong with the byte at `position`, where JSON has none of its kind: the character that
+// starts there, or `InvalidUtf8` when the bytes there are not one.
+JsonErrorKind jsonStray(read byte[] bytes, nint position) {
+    int first = bytes[position]
+    if first < 0x80 {
+        return JsonErrorKind.UnexpectedCharacter((char)first)
+    }
+    nint count = 2
+    if first >= 0xF0 {
+        count = 4
+    } else if first >= 0xE0 {
+        count = 3
+    }
+    if position + count > bytes.length() {
+        return JsonErrorKind.InvalidUtf8
+    }
+    match string.fromUtf8(bytes[position..position + count]) {
+        Ok(_) => return JsonErrorKind.UnexpectedCharacter(jsonCharAt(bytes, position))
+        Error(_) => return JsonErrorKind.InvalidUtf8
+    }
+}
+
 // An unexpected character at `position`, or the end of the text there.
 JsonFault jsonUnexpected(read byte[] bytes, nint position) {
     if position >= bytes.length() {
         return jsonFault(position, JsonErrorKind.UnexpectedEnd)
     }
-    return jsonFault(position, JsonErrorKind.UnexpectedCharacter(jsonCharAt(bytes, position)))
+    return jsonFault(position, jsonStray(bytes, position))
 }
 
 void jsonSkipSpaces(read byte[] bytes, ref nint position) {
@@ -553,327 +574,189 @@ void jsonSkipSpaces(read byte[] bytes, ref nint position) {
     }
 }
 
-// An array or an object open around the one being read; when it is an object, where the name of
-// the member being read is.
+// An array or an object open around the one being read, and, when it is an object, the name of
+// the member being read in it and where that name is.
 struct JsonOpen {
     JsonValue container
+    string name
     nint nameAt
 }
 
-// The value at `position`, inside `depth` arrays and objects. What is in an array or an object is
-// read by calling this again, the fastest way to read it; where the stack runs low, which is looked
-// at every 16 levels, the rest of the value is read by `jsonValueDeep` with a list of its own, so
-// that a text however deep is read up to `limit` (choices 1820, 1832, 2970).
-Result<JsonValue, JsonFault> jsonValue(read string text, read byte[] bytes, ref nint position, int depth, int limit) {
-    jsonSkipSpaces(bytes, ref position)
-    if position >= bytes.length() {
-        return Error(jsonFault(position, JsonErrorKind.UnexpectedEnd))
-    }
-    byte c = bytes[position]
-    if c != '[' && c != '{' {
-        return jsonScalar(text, bytes, ref position)
-    }
-    if depth >= limit {
-        return Error(jsonFault(position, JsonErrorKind.TooDeep(limit)))
-    }
-    if (depth & 15) == 15 && System.stackLow() {
-        return jsonValueDeep(text, bytes, ref position, depth, limit)
-    }
-    if c == '{' {
-        return jsonObject(text, bytes, ref position, depth + 1, limit)
-    }
-    return jsonArray(text, bytes, ref position, depth + 1, limit)
-}
-
-Result<JsonValue, JsonFault> jsonArray(read string text, read byte[] bytes, ref nint position, int depth, int limit) {
-    position += 1
-    var items = List<JsonValue>()
-    jsonSkipSpaces(bytes, ref position)
-    if position < bytes.length() && bytes[position] == ']' {
-        position += 1
-        return Ok(JsonValue.Array(items))
-    }
-    while true {
-        var item = try jsonValue(text, bytes, ref position, depth, limit)
-        items.add(item)
-        jsonSkipSpaces(bytes, ref position)
-        if position < bytes.length() {
-            byte c = bytes[position]
-            if c == ',' {
-                position += 1
-                continue
-            }
-            if c == ']' {
-                position += 1
-                return Ok(JsonValue.Array(items))
-            }
-        }
-        return Error(jsonUnexpected(bytes, position))
-    }
-}
-
-Result<JsonValue, JsonFault> jsonObject(read string text, read byte[] bytes, ref nint position, int depth, int limit) {
-    position += 1
-    var members = JsonObject()
-    jsonSkipSpaces(bytes, ref position)
-    if position < bytes.length() && bytes[position] == '}' {
-        position += 1
-        return Ok(JsonValue.Object(members))
-    }
-    while true {
-        jsonSkipSpaces(bytes, ref position)
-        if position >= bytes.length() || bytes[position] != '"' {
-            return Error(jsonUnexpected(bytes, position))
-        }
-        nint keyPosition = position
-        var name = try jsonString(text, bytes, ref position)
-        jsonSkipSpaces(bytes, ref position)
-        if position >= bytes.length() || bytes[position] != ':' {
-            return Error(jsonUnexpected(bytes, position))
-        }
-        position += 1
-        var value = try jsonValue(text, bytes, ref position, depth, limit)
-        if members.find(read name) is not null {
-            return Error(jsonFault(keyPosition, JsonErrorKind.DuplicateKey(name)))
-        }
-        members.append(name, value)
-        jsonSkipSpaces(bytes, ref position)
-        if position < bytes.length() {
-            byte c = bytes[position]
-            if c == ',' {
-                position += 1
-                continue
-            }
-            if c == '}' {
-                position += 1
-                return Ok(JsonValue.Object(members))
-            }
-        }
-        return Error(jsonUnexpected(bytes, position))
-    }
-}
-
-// The array or the object whose `[` or `{` is at `position`, inside `depth` others, read where the
-// stack runs low, up to `limit` arrays and objects open with it and those around it. The arrays and objects open are kept on a list,
-// not in a recursion, so that a text however deep is read (choice 1820). The items of one are read
-// in a loop of its own, as a recursion reads them, until an array or an object that is not empty
-// starts in it; that one goes on the list, with the name of its member if it is one, and is given
-// to its own when it ends.
-Result<JsonValue, JsonFault> jsonValueDeep(read string text, read byte[] bytes, ref nint position, int depth, int limit) {
-    byte c = bytes[position]
-    position += 1
-    jsonSkipSpaces(bytes, ref position)
-    if position < bytes.length() && bytes[position] == jsonCloser(c) {
-        position += 1
-        return Ok(jsonOpened(c))
-    }
-    var current = jsonOpened(c)
-    // The arrays and objects open around `current`, the innermost last, and the names of the
-    // members being read in those that are objects.
+// The value of `text`, whose bytes are `bytes`, read through a `JsonReader` (choice 3240), token
+// by token: what a step finds is put into the array or the object open, and those open around it
+// wait on a list, not in a recursion, so that a text however deep is read up to `limit` (choice
+// 1820). The reader is stepped from one place, so that the C compiler puts the step there and
+// keeps where the reader is in registers. A name given twice is found when its value has been
+// read, as an error inside that value comes first.
+Result<JsonValue, JsonFault> jsonRead(read string text, read byte[] bytes, int limit) {
+    var reader = JsonReader { kinds = 0, levels = 0, deep = List<byte>(), expect = JsonReadTop, at = 0, limit = limit, single = true }
+    var s = JsonScan { from = 0, to = 0, escaped = false, whole = false, exact = false, wrong = false, digits = 0, value = 0, scale = 0, faultAt = 0, fault = JsonErrorKind.UnexpectedEnd }
     var outer = List<JsonOpen>()
-    var names = List<string>()
+    // The array or the object being filled, once one is open; at the end, the value of the text.
+    var current = JsonValue.Null
+    string name = ""
+    nint nameAt = 0
     while true {
-        // The items of `current` are read up to its end, or up to an array or an object in it
-        // that is not empty, whose `[` or `{` is `opening`.
-        byte opening = 0
-        nint nameAt = -1
-        match ref current {
-            Array(items) => {
-                while true {
-                    jsonSkipSpaces(bytes, ref position)
-                    if position >= bytes.length() {
-                        return Error(jsonFault(position, JsonErrorKind.UnexpectedEnd))
-                    }
-                    byte first = bytes[position]
-                    if first == '[' || first == '{' {
-                        if depth + outer.length() + 1 >= limit {
-                            return Error(jsonFault(position, JsonErrorKind.TooDeep(limit)))
-                        }
-                        position += 1
-                        jsonSkipSpaces(bytes, ref position)
-                        if position >= bytes.length() || bytes[position] != jsonCloser(first) {
-                            opening = first
-                            break
-                        }
-                        position += 1
-                        items.add(jsonOpened(first))
-                    } else {
-                        var item = try jsonValue(text, bytes, ref position, depth, limit)
-                        items.add(item)
-                    }
-                    jsonSkipSpaces(bytes, ref position)
-                    if position < bytes.length() {
-                        byte after = bytes[position]
-                        if after == ',' {
-                            position += 1
-                            continue
-                        }
-                        if after == ']' {
-                            position += 1
-                            break
-                        }
-                    }
-                    return Error(jsonUnexpected(bytes, position))
-                }
-            }
-            Object(members) => {
-                while true {
-                    jsonSkipSpaces(bytes, ref position)
-                    if position >= bytes.length() || bytes[position] != '"' {
-                        return Error(jsonUnexpected(bytes, position))
-                    }
-                    nint keyPosition = position
-                    var key = try jsonString(text, bytes, ref position)
-                    jsonSkipSpaces(bytes, ref position)
-                    if position >= bytes.length() || bytes[position] != ':' {
-                        return Error(jsonUnexpected(bytes, position))
-                    }
-                    position += 1
-                    jsonSkipSpaces(bytes, ref position)
-                    if position >= bytes.length() {
-                        return Error(jsonFault(position, JsonErrorKind.UnexpectedEnd))
-                    }
-                    byte first = bytes[position]
-                    bool empty = false
-                    if first == '[' || first == '{' {
-                        if depth + outer.length() + 1 >= limit {
-                            return Error(jsonFault(position, JsonErrorKind.TooDeep(limit)))
-                        }
-                        position += 1
-                        jsonSkipSpaces(bytes, ref position)
-                        if position >= bytes.length() || bytes[position] != jsonCloser(first) {
-                            names.add(key)
-                            nameAt = keyPosition
-                            opening = first
-                            break
-                        }
-                        position += 1
-                        empty = true
-                    }
-                    var value = try jsonItem(text, bytes, ref position, first, empty, limit)
-                    var twice = jsonMember(ref members, key, value)
-                    if twice is not null {
-                        return Error(jsonFault(keyPosition, JsonErrorKind.DuplicateKey(twice)))
-                    }
-                    jsonSkipSpaces(bytes, ref position)
-                    if position < bytes.length() {
-                        byte after = bytes[position]
-                        if after == ',' {
-                            position += 1
-                            continue
-                        }
-                        if after == '}' {
-                            position += 1
-                            break
-                        }
-                    }
-                    return Error(jsonUnexpected(bytes, position))
-                }
-            }
-            _ => {}
-        }
-        if opening != 0 {
-            outer.add(JsonOpen { container = current, nameAt = nameAt })
-            current = jsonOpened(opening)
+        var found = reader.step<JsonValues>(bytes, false, ref s)
+        if found == JsonFound.Name {
+            name = jsonTextOf(text, read s)
+            nameAt = s.from - 1
             continue
         }
-        // `current` is whole: it goes into the one around it, and what follows it there is read.
-        // A `]` or a `}` makes that one whole in turn.
-        while true {
+        if found == JsonFound.BeginArray || found == JsonFound.BeginObject {
+            if reader.depth() > 1 {
+                outer.add(JsonOpen { container = current, name = name, nameAt = nameAt })
+                name = ""
+            }
+            current = jsonOpened(found)
+            continue
+        }
+        if found == JsonFound.EndArray || found == JsonFound.EndObject {
+            // `current` is whole: it goes into the one around it, or is the value of the text.
             var around = outer.removeLast()
             if around is null {
-                return Ok(current)
+                break
             }
-            var container = around.container
-            byte end = ']'
-            match ref container {
-                Array(items) => items.add(current)
+            var whole = current
+            current = around.container
+            match ref current {
+                Array(items) => items.add(whole)
                 Object(members) => {
-                    var twice = jsonMember(ref members, names.removeLast() ?? "", current)
-                    if twice is not null {
-                        return Error(jsonFault(around.nameAt, JsonErrorKind.DuplicateKey(twice)))
+                    if members.find(read around.name) is not null {
+                        return Error(jsonFault(around.nameAt, JsonErrorKind.DuplicateKey(around.name)))
                     }
-                    end = '}'
+                    members.append(around.name, whole)
                 }
                 _ => {}
             }
-            current = container
-            jsonSkipSpaces(bytes, ref position)
-            if position < bytes.length() {
-                byte after = bytes[position]
-                if after == ',' {
-                    position += 1
-                    break
+            continue
+        }
+        if found == JsonFound.Fault {
+            return Error(jsonFault(s.faultAt, s.fault))
+        }
+        if found == JsonFound.End {
+            return Error(jsonFault(reader.position(), JsonErrorKind.UnexpectedEnd))
+        }
+        var value = jsonScalarOf(found, text, bytes, ref s)
+        if s.wrong {
+            return Error(jsonFault(s.faultAt, s.fault))
+        }
+        if reader.depth() == 0 {
+            // A value alone.
+            current = value
+            break
+        }
+        match ref current {
+            Array(items) => items.add(value)
+            Object(members) => {
+                if members.find(read name) is not null {
+                    return Error(jsonFault(nameAt, JsonErrorKind.DuplicateKey(name)))
                 }
-                if after == end {
-                    position += 1
-                    continue
-                }
+                members.append(name, value)
+                name = ""
             }
-            return Error(jsonUnexpected(bytes, position))
+            _ => {}
         }
     }
-}
-
-// The item that starts with `first`: an empty array or object when `empty`, whose bytes are read,
-// else a value that is not an array or an object, read by `jsonValue`, so that the deep path
-// repeats none of what the recursion reads (choice 1832).
-Result<JsonValue, JsonFault> jsonItem(read string text, read byte[] bytes, ref nint position, byte first, bool empty, int limit) {
-    if empty {
-        return Ok(jsonOpened(first))
+    nint position = reader.position()
+    jsonSkipSpaces(bytes, ref position)
+    if position < bytes.length() {
+        return Error(jsonFault(position, JsonErrorKind.TrailingText))
     }
-    return jsonValue(text, bytes, ref position, 0, limit)
+    return Ok(current)
 }
 
-// Puts a member of an object read on the deep path into it; its name back when the object has a
-// member of that name already.
-string? jsonMember(ref JsonObject members, string key, JsonValue value) {
-    if members.find(read key) is not null {
-        return key
-    }
-    members.append(key, value)
-    return null
-}
-
-// The byte that ends what `opening` starts: `]` for `[`, `}` for `{`.
-byte jsonCloser(byte opening) {
-    if opening == '[' {
-        return ']'
-    }
-    return '}'
-}
-
-// An empty array for `[`, an empty object for `{`.
-JsonValue jsonOpened(byte c) {
-    if c == '[' {
+// An empty array for `BeginArray`, an empty object for `BeginObject`.
+JsonValue jsonOpened(JsonFound found) {
+    if found == JsonFound.BeginArray {
         return JsonValue.Array(List<JsonValue>())
     }
     return JsonValue.Object(JsonObject())
 }
 
-// A value that is not an array or an object, starting at `position`, where a byte is.
-Result<JsonValue, JsonFault> jsonScalar(read string text, read byte[] bytes, ref nint position) {
-    byte c = bytes[position]
-    if c == '"' {
-        var value = try jsonString(text, bytes, ref position)
-        return Ok(JsonValue.String(value))
+// The value of what a step found in `text` when it is not an array or an object: a string, a
+// number, `true`, `false` or `null`. A number no `long` or `double` holds is a fault in `s`,
+// marked `wrong`.
+JsonValue jsonScalarOf(JsonFound found, read string text, read byte[] bytes, ref JsonScan s) {
+    match found {
+        String => return JsonValue.String(jsonTextOf(text, read s))
+        Number => return jsonNumberOf(text, bytes, ref s)
+        True => return JsonValue.Bool(true)
+        False => return JsonValue.Bool(false)
+        _ => return JsonValue.Null
     }
-    if c == '-' || (c >= '0' && c <= '9') {
-        return jsonNumber(text, bytes, ref position)
+}
+
+// The text of the name or the string `s` found in `text`, its escapes read.
+string jsonTextOf(read string text, read JsonScan s) {
+    if !s.escaped {
+        return text[s.from..s.to].clone()
     }
-    if c == 't' {
-        try jsonWord(bytes, ref position, "true")
-        return Ok(JsonValue.Bool(true))
+    var value = string.withCapacity(s.to - s.from)
+    jsonUnescapeTo(ref value, text[s.from..s.to])
+    return value
+}
+
+// Ten to the 0 up to the 22, each a `double` that holds it exactly.
+const double[23] JsonTens = { 1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22 }
+
+// The value of the number `s` found in `text`: an `Integer` when it is written as a whole number,
+// which is then a `long` or an error (choice 3233), and the nearest `double` when it has a
+// fraction or an exponent. `-0` is a `Number`, so that its sign is kept. The digits were read as
+// the number was gone over, so a `double` is made of them with no second look at the text
+// (choice 3244): few digits and a small exponent are one multiplication or division, both held
+// exactly (Clinger's fast path); others go to Eisel and Lemire's way; and what that leaves, or a
+// number of more digits than were kept, is read from its text.
+JsonValue jsonNumberOf(read string text, read byte[] bytes, ref JsonScan s) {
+    bool negative = bytes[s.from] == '-'
+    if s.whole && !(negative && s.value == 0) {
+        // Up to 19 digits are held as they were read; past them the number is past a `long`.
+        if s.digits <= 19 {
+            if s.value <= 9223372036854775807 {
+                long value = (long)s.value
+                if negative {
+                    value = -value
+                }
+                return JsonValue.Integer(value)
+            }
+            if negative && s.value == 9223372036854775808 {
+                return JsonValue.Integer(long.MinValue)
+            }
+        }
+        s.wrong = true
+        s.faultAt = s.from
+        s.fault = JsonErrorKind.NumberOutOfRange
+        return JsonValue.Null
     }
-    if c == 'f' {
-        try jsonWord(bytes, ref position, "false")
-        return Ok(JsonValue.Bool(false))
+    double value = double.NaN
+    if s.exact {
+        if s.value <= 9007199254740992 && s.scale >= -22 && s.scale <= 22 {
+            value = (double)s.value
+            if s.scale < 0 {
+                value = value / JsonTens[(nint)(-s.scale)]
+            } else {
+                value = value * JsonTens[(nint)s.scale]
+            }
+        } else {
+            value = System.nearestDouble(s.value, s.scale)
+        }
+        if negative {
+            value = -value
+        }
     }
-    if c == 'n' {
-        try jsonWord(bytes, ref position, "null")
-        return Ok(JsonValue.Null)
+    if value.isNaN() {
+        value = double.parse(text[s.from..s.to]) ?? double.NaN
     }
-    return Error(jsonUnexpected(bytes, position))
+    if value.isNaN() || value.isInfinite() {
+        s.wrong = true
+        s.faultAt = s.from
+        s.fault = JsonErrorKind.NumberOutOfRange
+        if value.isNaN() {
+            s.fault = JsonErrorKind.InvalidNumber
+        }
+        return JsonValue.Null
+    }
+    return JsonValue.Number(value)
 }
 
 // `true`, `false` or `null`, byte for byte.
@@ -912,168 +795,286 @@ int jsonHexValue(read byte[] bytes, nint position) {
     return value
 }
 
-// A string from its opening quote to past its closing one, its escapes read. The runs between
-// escapes are copied as they are: the text is UTF-8 already.
-Result<string, JsonFault> jsonString(read string text, read byte[] bytes, ref nint position) {
-    position += 1
-    nint run = position
-    // A string with no escape, as most are, is copied once, when its end is found.
-    bool escaped = false
-    var value = string.withCapacity(0)
+// Eight bytes, each with its lowest bit or its highest set.
+const ulong JsonLowBits = 0x0101010101010101
+const ulong JsonHighBits = 0x8080808080808080
+
+// Past a string from its opening quote at `position` to after its closing one: where its bytes
+// are goes into `s`, with whether a `\` is among them, and each escape is checked to be one of
+// JSON's. The bytes are looked at eight at a time up to a quote, a `\` or a control character
+// (choice 3244); whether they are UTF-8 is for who makes a text of them. With `more`, an escape
+// the end of the text cuts is `UnexpectedEnd`, since the rest of it may come. `false` with the
+// fault in `s`.
+bool jsonScanString(read byte[] bytes, ref nint position, bool more, ref JsonScan s) {
+    nint length = bytes.length()
+    nint at = position + 1
+    s.from = at
+    s.escaped = false
     while true {
-        if position >= bytes.length() {
-            return Error(jsonFault(position, JsonErrorKind.UnexpectedEnd))
-        }
-        byte c = bytes[position]
-        if c == '"' {
-            if !escaped {
-                position += 1
-                return Ok(text[run..position - 1].clone())
+        while at + 8 <= length {
+            ulong word = ulong.fromLittleEndian(bytes[at..at + 8])
+            ulong quote = word ^ 0x2222222222222222
+            ulong slash = word ^ 0x5C5C5C5C5C5C5C5C
+            // The highest bit of each byte that is a quote, a `\` or below a space; the lowest
+            // such bit is always right, and those above it may be set for a byte that is none.
+            ulong found = ((quote.wrappingSubtract(JsonLowBits) & ~quote) | (slash.wrappingSubtract(JsonLowBits) & ~slash) | (word.wrappingSubtract(0x2020202020202020) & ~word)) & JsonHighBits
+            if found != 0 {
+                at += found.trailingZeros() >> 3
+                break
             }
-            value.write(text[run..position])
-            position += 1
-            return Ok(value)
+            at += 8
+        }
+        if at >= length {
+            return s.fail(at, JsonErrorKind.UnexpectedEnd)
+        }
+        byte c = bytes[at]
+        if c == '"' {
+            s.to = at
+            position = at + 1
+            return true
         }
         if c < 32 {
-            return Error(jsonFault(position, JsonErrorKind.ControlCharacter))
+            return s.fail(at, JsonErrorKind.ControlCharacter)
         }
         if c != '\\' {
-            position += 1
+            at += 1
             continue
         }
-        escaped = true
-        value.write(text[run..position])
-        nint escape = position
-        position += 1
-        if position >= bytes.length() {
-            return Error(jsonFault(position, JsonErrorKind.UnexpectedEnd))
+        s.escaped = true
+        nint escape = at
+        at += 1
+        if at >= length {
+            return s.fail(at, JsonErrorKind.UnexpectedEnd)
         }
-        byte e = bytes[position]
-        position += 1
-        if e == '"' {
-            value.write('"')
-        } else if e == '\\' {
-            value.write('\\')
-        } else if e == '/' {
-            value.write('/')
-        } else if e == 'b' {
-            value.write('\u{8}')
-        } else if e == 'f' {
-            value.write('\u{c}')
-        } else if e == 'n' {
-            value.write('\n')
-        } else if e == 'r' {
-            value.write('\r')
-        } else if e == 't' {
-            value.write('\t')
-        } else if e == 'u' {
-            int code = jsonHexValue(bytes, position)
-            if code < 0 {
-                return Error(jsonFault(escape, JsonErrorKind.InvalidEscape))
+        byte e = bytes[at]
+        at += 1
+        if e == 'u' {
+            if more && at + 4 > length {
+                return s.fail(length, JsonErrorKind.UnexpectedEnd)
             }
-            position += 4
+            int code = jsonHexValue(bytes, at)
+            if code < 0 {
+                return s.fail(escape, JsonErrorKind.InvalidEscape)
+            }
+            at += 4
             if code >= 0xDC00 && code <= 0xDFFF {
-                return Error(jsonFault(escape, JsonErrorKind.LoneSurrogate))
+                return s.fail(escape, JsonErrorKind.LoneSurrogate)
             }
             if code >= 0xD800 && code <= 0xDBFF {
                 // The low half must follow at once, as a `\u` escape of its own.
-                if position + 2 > bytes.length() || bytes[position] != '\\' || bytes[position + 1] != 'u' {
-                    return Error(jsonFault(escape, JsonErrorKind.LoneSurrogate))
+                if more && at + 6 > length {
+                    return s.fail(length, JsonErrorKind.UnexpectedEnd)
                 }
-                int low = jsonHexValue(bytes, position + 2)
+                if at + 2 > length || bytes[at] != '\\' || bytes[at + 1] != 'u' {
+                    return s.fail(escape, JsonErrorKind.LoneSurrogate)
+                }
+                int low = jsonHexValue(bytes, at + 2)
                 if low < 0 {
-                    return Error(jsonFault(position, JsonErrorKind.InvalidEscape))
+                    return s.fail(at, JsonErrorKind.InvalidEscape)
                 }
                 if low < 0xDC00 || low > 0xDFFF {
-                    return Error(jsonFault(escape, JsonErrorKind.LoneSurrogate))
+                    return s.fail(escape, JsonErrorKind.LoneSurrogate)
                 }
-                position += 6
-                code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
+                at += 6
             }
-            value.write((char)code)
-        } else {
-            return Error(jsonFault(escape, JsonErrorKind.InvalidEscape))
+        } else if e != '"' && e != '\\' && e != '/' && e != 'b' && e != 'f' && e != 'n' && e != 'r' && e != 't' {
+            return s.fail(escape, JsonErrorKind.InvalidEscape)
         }
-        run = position
     }
+}
+
+// The character the escape at `at` of `bytes` stands for, a `\` and what follows it, and `at`
+// moved past it; -1 for one that is not an escape of JSON, which a `JsonReader` lends none of.
+int jsonEscapeAt(read byte[] bytes, ref nint at) {
+    if at + 2 > bytes.length() {
+        return -1
+    }
+    byte e = bytes[at + 1]
+    at += 2
+    if e == '"' || e == '\\' || e == '/' {
+        return e
+    }
+    if e == 'b' {
+        return 8
+    }
+    if e == 'f' {
+        return 12
+    }
+    if e == 'n' {
+        return 10
+    }
+    if e == 'r' {
+        return 13
+    }
+    if e == 't' {
+        return 9
+    }
+    if e != 'u' {
+        return -1
+    }
+    int code = jsonHexValue(bytes, at)
+    if code < 0 || (code >= 0xDC00 && code <= 0xDFFF) {
+        return -1
+    }
+    at += 4
+    if code < 0xD800 || code > 0xDBFF {
+        return code
+    }
+    if at + 2 > bytes.length() || bytes[at] != '\\' || bytes[at + 1] != 'u' {
+        return -1
+    }
+    int low = jsonHexValue(bytes, at + 2)
+    if low < 0xDC00 || low > 0xDFFF {
+        return -1
+    }
+    at += 6
+    return 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
+}
+
+// A `JsonText` built by hand, whose escapes no reader has checked.
+void jsonBadText() {
+    panic("a JsonText marked as escaped holds a `\\` that starts no escape of JSON: a JsonReader lends none such")
+}
+
+// Adds to `target` what `written` stands for: the bytes between the quotes of a name or a string,
+// its escapes read. The runs between escapes are copied as they are.
+void jsonUnescapeTo(ref string target, read string written) {
+    var bytes = written.asBytes()
+    nint length = bytes.length()
+    nint run = 0
+    nint at = 0
+    while at < length {
+        if bytes[at] != '\\' {
+            at += 1
+            continue
+        }
+        target.write(written[run..at])
+        int code = jsonEscapeAt(bytes, ref at)
+        if code < 0 {
+            jsonBadText()
+        }
+        target.write((char)code)
+        run = at
+    }
+    target.write(written[run..length])
 }
 
 bool jsonIsDigit(read byte[] bytes, nint position) {
     return position < bytes.length() && bytes[position] >= '0' && bytes[position] <= '9'
 }
 
-// A number: `-`, then `0` or digits that do not start with `0`, a fraction, an exponent.
-Result<JsonValue, JsonFault> jsonNumber(read string text, read byte[] bytes, ref nint position) {
-    nint start = position
-    bool negative = bytes[position] == '-'
-    if negative {
-        position += 1
+// Whether the eight bytes of `word` are all digits (simdjson's test).
+bool jsonEightDigits(ulong word) {
+    return ((word & 0xF0F0F0F0F0F0F0F0) | ((word.wrappingAdd(0x0606060606060606) & 0xF0F0F0F0F0F0F0F0) >> 4)) == 0x3333333333333333
+}
+
+// The number eight digits write, the first in the lowest byte of `word`: pairs of digits, then
+// pairs of those, then the two halves, with three multiplications (simdjson's way, choice 3244).
+ulong jsonEightValue(ulong word) {
+    ulong pairs = (word & 0x0F0F0F0F0F0F0F0F).wrappingMultiply(2561) >> 8
+    ulong fours = (pairs & 0x00FF00FF00FF00FF).wrappingMultiply(6553601) >> 16
+    return (fours & 0x0000FFFF0000FFFF).wrappingMultiply(42949672960001) >> 32
+}
+
+// Past a number as RFC 8259 writes it, from its first byte at `position`: where its bytes are
+// goes into `s`, with whether it is written as a whole number and how many digits it has before
+// a fraction. Its digits are read as they are gone over, eight at a time while eight are there
+// (choice 3244): `s.value` times ten to `s.scale` is the number without its sign, exactly so
+// when `s.exact`; otherwise it has more digits than 64 bits hold. Of a whole number `s.value` is
+// right up to 19 digits. `false` with the fault in `s` for one that is not a number.
+bool jsonScanNumber(read byte[] bytes, ref nint position, ref JsonScan s) {
+    nint length = bytes.length()
+    nint at = position
+    s.from = at
+    if bytes[at] == '-' {
+        at += 1
     }
-    if !jsonIsDigit(bytes, position) {
-        return Error(jsonBadNumber(bytes, position))
+    if !jsonIsDigit(bytes, at) {
+        return s.failed(jsonBadNumber(bytes, at))
     }
-    nint digitsStart = position
-    if bytes[position] == '0' {
-        position += 1
-        if jsonIsDigit(bytes, position) {
-            return Error(jsonFault(position, JsonErrorKind.InvalidNumber))
+    nint first = at
+    ulong value = 0
+    if bytes[at] == '0' {
+        at += 1
+        if jsonIsDigit(bytes, at) {
+            return s.fail(at, JsonErrorKind.InvalidNumber)
         }
     } else {
-        while jsonIsDigit(bytes, position) {
-            position += 1
-        }
-    }
-    nint digitsEnd = position
-    bool whole = true
-    if position < bytes.length() && bytes[position] == '.' {
-        whole = false
-        position += 1
-        if !jsonIsDigit(bytes, position) {
-            return Error(jsonBadNumber(bytes, position))
-        }
-        while jsonIsDigit(bytes, position) {
-            position += 1
-        }
-    }
-    if position < bytes.length() && (bytes[position] == 'e' || bytes[position] == 'E') {
-        whole = false
-        position += 1
-        if position < bytes.length() && (bytes[position] == '+' || bytes[position] == '-') {
-            position += 1
-        }
-        if !jsonIsDigit(bytes, position) {
-            return Error(jsonBadNumber(bytes, position))
-        }
-        while jsonIsDigit(bytes, position) {
-            position += 1
-        }
-    }
-    // Up to 18 digits always fit a `long`; `-0` is a `Number`, so that its sign is kept.
-    if whole && digitsEnd - digitsStart <= 18 && !(negative && bytes[digitsStart] == '0') {
-        long value = 0
-        for i in digitsStart..digitsEnd {
-            value = value * 10 + (bytes[i] - '0')
-        }
-        if negative {
-            value = -value
-        }
-        return Ok(JsonValue.Integer(value))
-    }
-    if whole && !(negative && bytes[digitsStart] == '0') {
-        match long.parse(text[start..position]) {
-            Ok(value) => return Ok(JsonValue.Integer(value))
-            Error(_) => {}
-        }
-    }
-    match double.parse(text[start..position]) {
-        Ok(value) => {
-            if value.isInfinite() {
-                return Error(jsonFault(start, JsonErrorKind.NumberOutOfRange))
+        while at + 8 <= length {
+            ulong word = ulong.fromLittleEndian(bytes[at..at + 8])
+            if !jsonEightDigits(word) {
+                break
             }
-            return Ok(JsonValue.Number(value))
+            value = value.wrappingMultiply(100000000).wrappingAdd(jsonEightValue(word))
+            at += 8
         }
-        Error(_) => return Error(jsonFault(start, JsonErrorKind.InvalidNumber))
+        while at < length && bytes[at] >= '0' && bytes[at] <= '9' {
+            value = value.wrappingMultiply(10).wrappingAdd((ulong)(bytes[at] - '0'))
+            at += 1
+        }
     }
+    nint digits = at - first
+    s.digits = digits
+    s.whole = true
+    // The digits kept are below ten to the 19, so 64 bits hold them.
+    bool exact = digits <= 19
+    long scale = 0
+    if at < length && bytes[at] == '.' {
+        s.whole = false
+        at += 1
+        if !jsonIsDigit(bytes, at) {
+            return s.failed(jsonBadNumber(bytes, at))
+        }
+        while at + 8 <= length && value < 100000000000 {
+            ulong word = ulong.fromLittleEndian(bytes[at..at + 8])
+            if !jsonEightDigits(word) {
+                break
+            }
+            value = value * 100000000 + jsonEightValue(word)
+            scale -= 8
+            at += 8
+        }
+        while at < length && bytes[at] >= '0' && bytes[at] <= '9' {
+            if value < 1000000000000000000 {
+                value = value * 10 + (ulong)(bytes[at] - '0')
+                scale -= 1
+            } else if bytes[at] != '0' {
+                exact = false
+            }
+            at += 1
+        }
+    }
+    if at < length && (bytes[at] == 'e' || bytes[at] == 'E') {
+        s.whole = false
+        at += 1
+        bool below = false
+        if at < length && (bytes[at] == '+' || bytes[at] == '-') {
+            below = bytes[at] == '-'
+            at += 1
+        }
+        if !jsonIsDigit(bytes, at) {
+            return s.failed(jsonBadNumber(bytes, at))
+        }
+        long exponent = 0
+        while at < length && bytes[at] >= '0' && bytes[at] <= '9' {
+            // Past any exponent a `double` has, more digits change nothing.
+            if exponent < 100000 {
+                exponent = exponent * 10 + (long)(bytes[at] - '0')
+            }
+            at += 1
+        }
+        if below {
+            scale -= exponent
+        } else {
+            scale += exponent
+        }
+    }
+    s.value = value
+    s.scale = scale
+    s.exact = exact
+    s.to = at
+    position = at
+    return true
 }
 
 // A number that stops where a digit must come: the end of the text, or an invalid number.
@@ -1358,23 +1359,141 @@ bool writeJsonOpens(ref string target, read JsonValue value, int level, int limi
     return false
 }
 
-// A token of a text of JSON, as `JsonReader.next` gives them.
-public union JsonToken : IEquatable, IFormattable {
+// A name or a string of a text of JSON as a `JsonReader` lends it (choice 3248): the text between
+// its quotes as it is written, not copied, and whether a `\` is in it. What it stands for is read
+// when asked: `equalsText` holds it to a text of the program and allocates nothing, `toString`
+// gives it as a new `string`, and `$"{name}"` writes it where the program writes. Two are equal
+// when they stand for the same text, however each is written.
+public struct JsonText<from source> : IEquatable, IFormattable {
+    // The text between the quotes, as it is written: an escape is still its `\` and what follows.
+    public readonly read string written
+    // Whether an escape is in it; when none is, `written` is the text itself.
+    public readonly bool escaped
+
+    // Whether this stands for `text`, its escapes read: `"id"` is `id`.
+    public bool equalsText(read this, read string text) {
+        if !this.escaped {
+            return this.written == text
+        }
+        var bytes = this.written.asBytes()
+        var other = text.asBytes()
+        nint length = bytes.length()
+        nint at = 0
+        nint to = 0
+        while at < length {
+            if bytes[at] != '\\' {
+                if to >= other.length() || other[to] != bytes[at] {
+                    return false
+                }
+                at += 1
+                to += 1
+                continue
+            }
+            int code = jsonEscapeAt(bytes, ref at)
+            if code < 0 {
+                jsonBadText()
+            }
+            char c = (char)code
+            nint count = c.utf8Length()
+            if to + count > other.length() || jsonCharAt(other, to) != c {
+                return false
+            }
+            to += count
+        }
+        return to == other.length()
+    }
+
+    // The text this stands for, its escapes read, as a new `string`.
+    public string toString(read this) {
+        if !this.escaped {
+            return this.written.clone()
+        }
+        var text = string.withCapacity(this.written.length())
+        jsonUnescapeTo(ref text, this.written)
+        return text
+    }
+
+    public bool equals(read this, read JsonText other) {
+        if !this.escaped {
+            return other.equalsText(this.written)
+        }
+        if !other.escaped {
+            return this.equalsText(other.written)
+        }
+        return this.toString() == other.toString()
+    }
+
+    public void format(read this, ref Formatter f) {
+        if !this.escaped {
+            f.write(this.written)
+            return
+        }
+        var bytes = this.written.asBytes()
+        nint length = bytes.length()
+        nint run = 0
+        nint at = 0
+        while at < length {
+            if bytes[at] != '\\' {
+                at += 1
+                continue
+            }
+            f.write(this.written[run..at])
+            int code = jsonEscapeAt(bytes, ref at)
+            if code < 0 {
+                jsonBadText()
+            }
+            f.write((char)code)
+            run = at
+        }
+        f.write(this.written[run..length])
+    }
+}
+
+// A token of a text of JSON, as `JsonReader.next` lends it: a name, a string and a number are the
+// bytes of the text the reader was given, not copied, so a token is used before that text is
+// changed (choices 3240, 3248 and 3249).
+public union JsonToken<from source> : IEquatable, IFormattable {
     BeginArray
     EndArray
     BeginObject
     EndObject
     // The name of a member, before its value; the `:` after it is read with it.
-    Name(string text)
-    String(string text)
+    Name(JsonText name)
+    String(JsonText text)
     // A number as it is written: `-0`, `1.50`, `1e400`, a whole number of any length. What it
-    // stands for, and whether a `double` holds it, is the program's to decide.
-    Number(string text)
+    // stands for, and whether a `double` holds it, is the program's to decide: `long.parse`,
+    // `double.parse` and `decimal.parse` read it, and `clone` keeps it.
+    Number(read string text)
     True
     False
     Null
     // Only spaces are left in the text.
     End
+
+    // A token is written as its variant, the text of a name, a string or a number in quotes,
+    // escaped as a text is (choice 1826).
+    public void format(read this, ref Formatter f) {
+        match this {
+            BeginArray => f.write("BeginArray")
+            EndArray => f.write("EndArray")
+            BeginObject => f.write("BeginObject")
+            EndObject => f.write("EndObject")
+            Name(name) => f.write($"{JsonTokenText.Name(name.toString())}")
+            String(text) => f.write($"{JsonTokenText.String(text.toString())}")
+            Number(text) => f.write($"{JsonTokenText.Number(text.clone())}")
+            True => f.write("True")
+            False => f.write("False")
+            Null => f.write("Null")
+            End => f.write("End")
+        }
+    }
+}
+
+// How a token that holds a text is written: as a variant that holds a `string` is.
+union JsonTokenText : IFormattable {
+    Name(string text)
+    String(string text)
+    Number(string text)
 }
 
 // What a `JsonReader` reads next.
@@ -1387,22 +1506,92 @@ const int JsonReadObjectNext = 5
 const int JsonReadObjectName = 6
 const int JsonReadObjectValue = 7
 
+// Who steps a `JsonReader`: `Json.parse`, which makes values, or `next`, which lends tokens. Each
+// names itself to `step`, and has a copy of it.
+struct JsonValues {
+}
+
+struct JsonTokens {
+}
+
+// What a `JsonReader` found from where it is: a token, or a fault.
+enum JsonFound : ICopyable, IEquatable {
+    Fault
+    BeginArray
+    EndArray
+    BeginObject
+    EndObject
+    Name
+    String
+    Number
+    True
+    False
+    Null
+    End
+}
+
+// What a step of a `JsonReader` read: where the bytes of a name, a string (between its quotes)
+// or a number are. Of a string, whether a `\` is in it; of a number, whether it is written as a
+// whole number, how many digits it has before a fraction, and its digits as a number times ten
+// to `scale`, exactly so when `exact`. Of a fault, where and what.
+struct JsonScan {
+    nint from
+    nint to
+    bool escaped
+    bool whole
+    bool exact
+    // A number the reader went past that no `long` or `double` holds: the fault says so.
+    bool wrong
+    nint digits
+    ulong value
+    long scale
+    nint faultAt
+    JsonErrorKind fault
+
+    bool fail(ref this, nint position, JsonErrorKind kind) {
+        this.faultAt = position
+        this.fault = kind
+        return false
+    }
+
+    bool failed(ref this, JsonFault fault) {
+        this.faultAt = fault.position
+        this.fault = fault.kind
+        return false
+    }
+
+    // The fault of a step, which found nothing.
+    JsonFound stopped(ref this, nint position, JsonErrorKind kind) {
+        this.faultAt = position
+        this.fault = kind
+        return JsonFound.Fault
+    }
+}
+
 // A reader of the tokens of JSON values written one after another, as jq and JSON Lines have them
-// (choice 1814), for a program that builds values of its own: the text of each number as it is
-// written, a name given twice, and a number beyond a `double` are the program's to decide. It
-// keeps where it is and the arrays and objects open, not the text, so the text may grow between
-// two calls: with `more`, a token that reaches the end of the text is `UnexpectedEnd` and the
-// reader is left as it was, to be called again once the text holds more. The text is read as RFC
-// 8259 writes it, nested to the `maxDepth` of the options (128 unless said).
+// (choice 1814), and the reader beneath everything else that reads JSON (choice 3240). It is
+// given bytes, a text by `text.asBytes()`, and lends each token from them: nothing is copied, a
+// name and a string are checked to be UTF-8 as they are lent, the text of each number is as it is
+// written, and a name given twice and a number beyond a `double` are the program's to decide. It
+// keeps where it is and the arrays and objects open, not the bytes, so they may grow between two
+// calls: with `more`, a token that reaches the end of the bytes is `UnexpectedEnd` and the reader
+// is left as it was, to be called again once they hold more. The text is read as RFC 8259 writes
+// it, nested to the `maxDepth` of the options (128 unless said).
 public struct JsonReader {
-    List<byte> open
+    // Whether each of the arrays and objects open is an array, the innermost in the lowest bit,
+    // for the 64 outermost; those opened inside them are on `deep`, a `[` or a `{` each.
+    ulong kinds
+    nint levels
+    List<byte> deep
     int expect
     nint at
     int limit
+    // One value is read, and what follows it is not looked at (`Json.parse`).
+    bool single
 
     public JsonReader create(JsonOptions options = JsonOptions {}) {
         options.check()
-        return JsonReader { open = List<byte>(), expect = JsonReadTop, at = 0, limit = options.maxDepth }
+        return JsonReader { kinds = 0, levels = 0, deep = List<byte>(), expect = JsonReadTop, at = 0, limit = options.maxDepth, single = false }
     }
 
     // The byte of the text the next token is looked for from.
@@ -1412,10 +1601,10 @@ public struct JsonReader {
 
     // How many arrays and objects are open.
     public nint depth(read this) {
-        return this.open.length()
+        return this.levels
     }
 
-    // The text the next call is given lacks the first `removed` bytes of the last one, which the
+    // The bytes the next call is given lack the first `removed` of the last ones, which the
     // reader has gone past: what was read is let go.
     public void rebase(ref this, nint removed) {
         if removed > this.at {
@@ -1424,193 +1613,218 @@ public struct JsonReader {
         this.at -= removed
     }
 
-    // The next token of `text`, from where the last one ended; `End` when only spaces are left.
-    // With `more`, the text may go on: a token that reaches its end is `UnexpectedEnd` and nothing
-    // is changed. An error is placed in `text`, and the reader stays where it was.
-    public Result<JsonToken, JsonError> next(ref this, read string text, bool more = false) {
-        var bytes = text.asBytes()
+    // The next token of `bytes`, from where the last one ended, lent from them; `End` when only
+    // spaces are left. With `more`, the bytes may go on: a token that reaches their end is
+    // `UnexpectedEnd` and nothing is changed. An error is placed in `bytes`, and the reader stays
+    // where it was.
+    public Result<JsonToken, JsonError> next(ref this, read byte[] bytes, bool more = false) from bytes {
+        var s = JsonScan { from = 0, to = 0, escaped = false, whole = false, exact = false, wrong = false, digits = 0, value = 0, scale = 0, faultAt = 0, fault = JsonErrorKind.UnexpectedEnd }
+        nint was = this.at
+        int expected = this.expect
+        match this.step<JsonTokens>(bytes, more, ref s) {
+            Fault => return Error(jsonErrorAt(bytes, s.faultAt, s.fault))
+            BeginArray => return Ok(JsonToken.BeginArray)
+            EndArray => return Ok(JsonToken.EndArray)
+            BeginObject => return Ok(JsonToken.BeginObject)
+            EndObject => return Ok(JsonToken.EndObject)
+            Name => {
+                match string.fromUtf8(bytes[s.from..s.to]) {
+                    Ok(written) => return Ok(JsonToken.Name(JsonText { written = written, escaped = s.escaped }))
+                    Error(e) => {
+                        // A name or a string that is not UTF-8 was not read: the step is undone.
+                        this.at = was
+                        this.expect = expected
+                        return Error(jsonErrorAt(bytes, s.from + e.position, JsonErrorKind.InvalidUtf8))
+                    }
+                }
+            }
+            String => {
+                match string.fromUtf8(bytes[s.from..s.to]) {
+                    Ok(written) => return Ok(JsonToken.String(JsonText { written = written, escaped = s.escaped }))
+                    Error(e) => {
+                        this.at = was
+                        this.expect = expected
+                        return Error(jsonErrorAt(bytes, s.from + e.position, JsonErrorKind.InvalidUtf8))
+                    }
+                }
+            }
+            Number => return Ok(JsonToken.Number(string.fromUtf8(bytes[s.from..s.to]) ?? ""))
+            True => return Ok(JsonToken.True)
+            False => return Ok(JsonToken.False)
+            Null => return Ok(JsonToken.Null)
+            End => return Ok(JsonToken.End)
+        }
+    }
+
+    // One step: the token from where the reader is, the reader moved past it, and what it is
+    // made of in `s`. With a fault the reader is left as it was. A text made of the bytes of a
+    // name or a string is still to be checked to be UTF-8. `Caller` names who steps, `JsonValues`
+    // or `JsonTokens`: the compiler makes a copy of the step for each, so each is called from one
+    // place and the C compiler puts it there, keeping where the reader is in registers; with one
+    // copy for both, a program that used both would read values some 5% slower.
+    JsonFound step<Caller>(ref this, read byte[] bytes, bool more, ref JsonScan s) {
         nint position = this.at
+        nint length = bytes.length()
         int expect = this.expect
-        jsonSkipSpaces(bytes, ref position)
+        if position < length && bytes[position] <= ' ' {
+            jsonSkipSpaces(bytes, ref position)
+        }
         // After a value: its `,`, or the end of its array or object.
         if expect == JsonReadArrayNext || expect == JsonReadObjectNext {
-            if position >= bytes.length() {
-                return Error(jsonErrorAt(text, position, JsonErrorKind.UnexpectedEnd))
+            if position >= length {
+                return s.stopped(position, JsonErrorKind.UnexpectedEnd)
             }
             byte c = bytes[position]
             bool array = expect == JsonReadArrayNext
             if c == ',' {
                 position += 1
-                jsonSkipSpaces(bytes, ref position)
+                if position < length && bytes[position] <= ' ' {
+                    jsonSkipSpaces(bytes, ref position)
+                }
                 if array {
                     expect = JsonReadArrayValue
                 } else {
                     expect = JsonReadObjectName
                 }
             } else if (array && c == ']') || (!array && c == '}') {
-                _ = this.open.removeLast()
-                this.at = position + 1
-                this.afterValue()
-                if array {
-                    return Ok(JsonToken.EndArray)
-                }
-                return Ok(JsonToken.EndObject)
+                return this.ended(position, array)
             } else {
-                return Error(jsonErrorAt(text, position, JsonErrorKind.UnexpectedCharacter(jsonCharAt(bytes, position))))
+                return s.stopped(position, jsonStray(bytes, position))
             }
         }
-        if position >= bytes.length() {
+        if position >= length {
             if expect == JsonReadTop {
                 this.at = position
-                return Ok(JsonToken.End)
+                return JsonFound.End
             }
-            return Error(jsonErrorAt(text, position, JsonErrorKind.UnexpectedEnd))
+            return s.stopped(position, JsonErrorKind.UnexpectedEnd)
         }
         byte c = bytes[position]
-        if expect == JsonReadArrayFirst && c == ']' {
-            _ = this.open.removeLast()
-            this.at = position + 1
-            this.afterValue()
-            return Ok(JsonToken.EndArray)
+        bool named = expect == JsonReadObjectFirst || expect == JsonReadObjectName
+        // A value: what comes after it is said by what it is in.
+        int then = JsonReadArrayNext
+        if expect == JsonReadObjectValue {
+            then = JsonReadObjectNext
+        } else if expect == JsonReadTop {
+            then = JsonReadTop
         }
-        if expect == JsonReadObjectFirst && c == '}' {
-            _ = this.open.removeLast()
-            this.at = position + 1
-            this.afterValue()
-            return Ok(JsonToken.EndObject)
-        }
-        if expect == JsonReadObjectFirst || expect == JsonReadObjectName {
-            if c != '"' {
-                return Error(jsonErrorAt(text, position, JsonErrorKind.UnexpectedCharacter(jsonCharAt(bytes, position))))
+        if c == '"' {
+            // A name or a string: gone over in one place.
+            if !jsonScanString(bytes, ref position, more, ref s) {
+                return JsonFound.Fault
             }
-            match jsonString(text, bytes, ref position) {
-                Ok(name) => {
-                    jsonSkipSpaces(bytes, ref position)
-                    if position >= bytes.length() {
-                        return Error(jsonErrorAt(text, position, JsonErrorKind.UnexpectedEnd))
-                    }
-                    if bytes[position] != ':' {
-                        return Error(jsonErrorAt(text, position, JsonErrorKind.UnexpectedCharacter(jsonCharAt(bytes, position))))
-                    }
-                    this.at = position + 1
-                    this.expect = JsonReadObjectValue
-                    return Ok(JsonToken.Name(name))
-                }
-                Error(fault) => return Error(jsonErrorAt(text, fault.position, fault.kind))
+            if !named {
+                this.at = position
+                this.expect = then
+                return JsonFound.String
             }
+            if position < length && bytes[position] <= ' ' {
+                jsonSkipSpaces(bytes, ref position)
+            }
+            if position >= length {
+                return s.stopped(position, JsonErrorKind.UnexpectedEnd)
+            }
+            if bytes[position] != ':' {
+                return s.stopped(position, jsonStray(bytes, position))
+            }
+            this.at = position + 1
+            this.expect = JsonReadObjectValue
+            return JsonFound.Name
         }
-        // A value.
+        if named {
+            if c == '}' && expect == JsonReadObjectFirst {
+                return this.ended(position, false)
+            }
+            return s.stopped(position, jsonStray(bytes, position))
+        }
+        if c == ']' && expect == JsonReadArrayFirst {
+            return this.ended(position, true)
+        }
         if c == '[' || c == '{' {
-            if this.open.length() >= (nint)this.limit {
-                return Error(jsonErrorAt(text, position, JsonErrorKind.TooDeep(this.limit)))
+            if this.levels >= (nint)this.limit {
+                return s.stopped(position, JsonErrorKind.TooDeep(this.limit))
             }
-            this.open.add(c)
+            if this.levels >= 64 {
+                this.deep.add(c)
+            } else if c == '[' {
+                this.kinds = this.kinds << 1 | 1
+            } else {
+                this.kinds = this.kinds << 1
+            }
+            this.levels += 1
             this.at = position + 1
             if c == '[' {
                 this.expect = JsonReadArrayFirst
-                return Ok(JsonToken.BeginArray)
+                return JsonFound.BeginArray
             }
             this.expect = JsonReadObjectFirst
-            return Ok(JsonToken.BeginObject)
+            return JsonFound.BeginObject
         }
-        if c == '"' {
-            match jsonString(text, bytes, ref position) {
-                Ok(value) => {
-                    this.at = position
-                    this.afterValue()
-                    return Ok(JsonToken.String(value))
-                }
-                Error(fault) => return Error(jsonErrorAt(text, fault.position, fault.kind))
-            }
-        }
-        nint start = position
-        JsonToken token = JsonToken.Null
+        var found = JsonFound.Null
         if c == '-' || (c >= '0' && c <= '9') {
-            match jsonScanNumber(bytes, ref position) {
-                Ok => {}
-                Error(fault) => return Error(jsonErrorAt(text, fault.position, fault.kind))
+            if !jsonScanNumber(bytes, ref position, ref s) {
+                return JsonFound.Fault
             }
-            token = JsonToken.Number(text[start..position].clone())
+            found = JsonFound.Number
         } else {
             string word = "null"
             if c == 't' {
                 word = "true"
-                token = JsonToken.True
+                found = JsonFound.True
             } else if c == 'f' {
                 word = "false"
-                token = JsonToken.False
+                found = JsonFound.False
             } else if c != 'n' {
-                return Error(jsonErrorAt(text, position, JsonErrorKind.UnexpectedCharacter(jsonCharAt(bytes, position))))
+                return s.stopped(position, jsonStray(bytes, position))
             }
             match jsonWord(bytes, ref position, read word) {
                 Ok => {}
-                Error(fault) => return Error(jsonErrorAt(text, fault.position, fault.kind))
+                Error(fault) => {
+                    _ = s.failed(fault)
+                    return JsonFound.Fault
+                }
             }
         }
         // A number or a word that reaches the end of a text that goes on may go on with it.
-        if more && position >= bytes.length() {
-            return Error(jsonErrorAt(text, position, JsonErrorKind.UnexpectedEnd))
+        if more && position >= length {
+            return s.stopped(position, JsonErrorKind.UnexpectedEnd)
         }
         // At the top, a value follows a space or starts another: `12` is one number, `1,2` and
         // `truefalse` are errors.
-        if expect == JsonReadTop && position < bytes.length() && !jsonEndsWord(bytes[position]) {
-            return Error(jsonErrorAt(text, position, JsonErrorKind.UnexpectedCharacter(jsonCharAt(bytes, position))))
+        if expect == JsonReadTop && !this.single && position < length && !jsonEndsWord(bytes[position]) {
+            return s.stopped(position, jsonStray(bytes, position))
         }
         this.at = position
-        this.afterValue()
-        return Ok(token)
+        this.expect = then
+        return found
     }
 
-    void afterValue(ref this) {
-        var last = this.open.get(this.open.length() - 1)
-        if last is null {
-            this.expect = JsonReadTop
-        } else if last == '[' {
-            this.expect = JsonReadArrayNext
+    // Past the `]` or the `}` at `position`, which ends the array or the object open: what
+    // comes next is said by the one around it.
+    JsonFound ended(ref this, nint position, bool array) {
+        if this.levels > 64 {
+            _ = this.deep.removeLast()
         } else {
-            this.expect = JsonReadObjectNext
+            this.kinds = this.kinds >> 1
         }
+        this.levels -= 1
+        this.at = position + 1
+        if this.levels == 0 {
+            this.expect = JsonReadTop
+        } else {
+            bool around = this.kinds & 1 == 1
+            if this.levels > 64 {
+                around = (this.deep.get(this.deep.length() - 1) ?? '{') == '['
+            }
+            if around {
+                this.expect = JsonReadArrayNext
+            } else {
+                this.expect = JsonReadObjectNext
+            }
+        }
+        if array {
+            return JsonFound.EndArray
+        }
+        return JsonFound.EndObject
     }
-}
-
-// Past a number as RFC 8259 writes it, from its first byte; the fault of one that is not.
-Result<void, JsonFault> jsonScanNumber(read byte[] bytes, ref nint position) {
-    if bytes[position] == '-' {
-        position += 1
-    }
-    if !jsonIsDigit(bytes, position) {
-        return Error(jsonBadNumber(bytes, position))
-    }
-    if bytes[position] == '0' {
-        position += 1
-        if jsonIsDigit(bytes, position) {
-            return Error(jsonFault(position, JsonErrorKind.InvalidNumber))
-        }
-    } else {
-        while jsonIsDigit(bytes, position) {
-            position += 1
-        }
-    }
-    if position < bytes.length() && bytes[position] == '.' {
-        position += 1
-        if !jsonIsDigit(bytes, position) {
-            return Error(jsonBadNumber(bytes, position))
-        }
-        while jsonIsDigit(bytes, position) {
-            position += 1
-        }
-    }
-    if position < bytes.length() && (bytes[position] == 'e' || bytes[position] == 'E') {
-        position += 1
-        if position < bytes.length() && (bytes[position] == '+' || bytes[position] == '-') {
-            position += 1
-        }
-        if !jsonIsDigit(bytes, position) {
-            return Error(jsonBadNumber(bytes, position))
-        }
-        while jsonIsDigit(bytes, position) {
-            position += 1
-        }
-    }
-    return Ok()
 }

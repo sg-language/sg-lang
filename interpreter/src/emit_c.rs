@@ -364,6 +364,11 @@ const CLOCK_RUNTIME: &str = concat!("\n", include_str!("runtime/clock.c"));
 /// the same bytes either way, which the tests hold the two to.
 const HARDWARE_HASH_RUNTIME: &str = concat!("\n", include_str!("runtime/hardware_hash.c"));
 
+/// The nearest `double` to a decimal number by Eisel and Lemire's way (choice 3244), with its
+/// table of the powers of five in 128 bits: what `double.parse` asks before the C library, in a
+/// program that reads a `double` (`SG_FRACTIONS`).
+const NEAREST_RUNTIME: &str = concat!("\n", include_str!("runtime/nearest.c"));
+
 /// What a program that calls C needs: the name a C function has for the linker, written as
 /// a label of its declaration so that it clashes with no header the runtime includes (see
 /// `foreign_func`), and `CString`, the bytes of a text and a zero byte, from `malloc`.
@@ -1168,6 +1173,9 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         .iter()
         .any(|text| FLOAT_WRITERS.iter().any(|name| text.contains(name)));
     let _ = writeln!(out, "#define SG_FLOATS {}", u8::from(floats));
+    // The table of powers of five is only in a program that reads a `double`.
+    let fractions = emitter.made.contains("fractions") && !prog.freestanding;
+    let _ = writeln!(out, "#define SG_FRACTIONS {}", u8::from(fractions));
     if checked {
         out.push_str(PANIC_STOP);
     }
@@ -1200,6 +1208,9 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     if floats {
         out.push_str(crate::shortest::tables());
         out.push_str(crate::shortest::DRAGONBOX);
+    }
+    if fractions {
+        out.push_str(NEAREST_RUNTIME);
     }
     if emitter.made.contains("tasks") {
         out.push_str(TASK_RUNTIME);
@@ -12690,6 +12701,19 @@ impl<'a> Emitter<'a> {
                  return (sg_string){ t, a0.len, a0.len + 1 };"
                     .to_string(),
             ),
+            // The table of powers of five is in a program that reads a `double`; one built
+            // without an operating system reads none, and is told the way does not settle it.
+            SystemCall::NearestDouble if self.written_stmts.is_some() => {
+                ("sg_system_nearest_double", vec![Ty::Int(IntTy::Ulong), Ty::Int(IntTy::Long)], "(void)a0; (void)a1; return NAN;".to_string())
+            }
+            SystemCall::NearestDouble => {
+                self.made.insert("fractions".to_string());
+                (
+                    "sg_system_nearest_double",
+                    vec![Ty::Int(IntTy::Ulong), Ty::Int(IntTy::Long)],
+                    "double v; return sg_nearest_double(a0, a1, &v) ? v : NAN;".to_string(),
+                )
+            }
             // A program built without an operating system has no system to ask which instructions
             // the processor has (on ARM): `std` works the sums out itself there (choice 2971).
             SystemCall::Crc32Hardware if self.written_stmts.is_some() => ("sg_system_crc32_hardware", vec![Ty::Int(IntTy::Uint), read_bytes()], "(void)a0; (void)a1; return -1;".to_string()),
@@ -16968,10 +16992,16 @@ impl<'a> Emitter<'a> {
                                 int_literal(ty.max(), if ty.signed() { IntTy::Long } else { IntTy::Ulong }),
                             ),
                         ),
-                        Ty::Float(ty) => (
-                            format!("sg_parse_{}", float_ctype(*ty)),
-                            format!("double v = 0; int64_t at = sg_read_fraction(text.ptr, text.len, {}, &v);", *ty == FloatTy::Float),
-                        ),
+                        Ty::Float(ty) => {
+                            // A `double` asks Eisel and Lemire's way, which brings its table.
+                            if *ty == FloatTy::Double {
+                                self.made.insert("fractions".to_string());
+                            }
+                            (
+                                format!("sg_parse_{}", float_ctype(*ty)),
+                                format!("double v = 0; int64_t at = sg_read_fraction(text.ptr, text.len, {}, &v);", *ty == FloatTy::Float),
+                            )
+                        }
                         _ => return Err(not_yet(expr.span, "`parse`")),
                     };
                     let given = Ty::Read(Box::new(Ty::Str));

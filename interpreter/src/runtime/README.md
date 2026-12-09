@@ -27,6 +27,7 @@ carries it, byte for byte, comments too. So a note about a whole file goes into 
 | `processors.c` | `PROCESSORS_RUNTIME` | `Task.processorCount()` | a program that asks it |
 | `hardware_hash.c` | `HARDWARE_HASH_RUNTIME` | CRC-32 and SHA-256 by the processor's own instructions | a program that computes them |
 | `dragonbox.c` | `DRAGONBOX` (`shortest.rs`) | The fewest digits of a `float` or a `double`, after the tables `shortest.rs` writes | a program that writes a fractional number |
+| `nearest.c` | `NEAREST_RUNTIME` | The nearest `double` to digits times a power of ten by Eisel and Lemire's way (`sg_nearest_double`, choice 3244), with its table of the powers of five in 128 bits: what `double.parse` asks after Clinger's fast path and before the C library (`SG_FRACTIONS`), and what `System.nearestDouble` gives `std.json` | a program that reads a `double`: `double.parse` or `Json.parse` |
 | `task.c` | `TASK_RUNTIME` | Threads of tasks, the pool and the clock of async tasks, cancellation, the boundary where a panic under a `TaskGroup` stops (`sg_bounded_run`, `sg_bounded_poll`, the tasks a panicked one left), and the stack a task keeps for the frames of the async methods it awaits through an interface (`sg_ichunk`, `sg_islot`) | a program with tasks, async functions or `locked` values |
 | `chan.c` | `CHAN_RUNTIME` | `Channel<T>` and `Sender<T>` | a program with channels |
 | `select.c` | `SELECT_RUNTIME` | `select` over channels | a program with `select` |
