@@ -14991,6 +14991,13 @@ impl<'a> Emitter<'a> {
             // A borrow of a `T*` or a `shared T` used as a borrow of the `T`: one step along the
             // pointer. A text lent as `read string` is a view of it, not the `string` itself.
             ExprKind::Unbox(inner) if is_text_view(&expr.ty) => self.view(inner),
+            // A box of a `T?` holds the value and its flag, and a `read T?` is lent as a `T?` in
+            // its place is: a pointer to the value, `NULL` when there is none.
+            ExprKind::Unbox(inner) if lent_option(&expr.ty).is_some() => {
+                let option = lent_option(&expr.ty).expect("just tested");
+                let address = format!("(*{})", self.value(inner)?);
+                self.lend(&address, option, expr.span)
+            }
             ExprKind::Unbox(inner) => Ok(format!("(*{})", self.value(inner)?)),
             // The value and its first owner; a debug build notes where it was made, for the
             // leak report.

@@ -1,0 +1,121 @@
+// A `T?` a box owns, lent as a `read T?` and as a `ref T?`: a borrow of a `T*` stands in for a
+// borrow of the `T` it owns, a `T?` as any other. The function that takes it sees the value or
+// `null`, the same interpreted and compiled: a number, a text, a struct, an enum and a list,
+// from a box with a name, a field, an item of a list and a box that is itself lent.
+
+struct Person {
+    long id
+    string name
+}
+
+enum Level : IEquatable {
+    Low
+    High
+}
+
+struct Holder {
+    int?* count
+    string?* label
+}
+
+void number(read int? value) {
+    print((value ?? -1, value is null))
+}
+
+void fraction(read double? value) {
+    print(value ?? -1.5)
+}
+
+void text(read string? value) {
+    print(value ?? "none")
+}
+
+void person(read Person? value) {
+    print(value?.name ?? "none")
+    print(value?.id ?? -1)
+}
+
+void level(read Level? value) {
+    print(value is null ? "none" : value == Level.High ? "high" : "low")
+}
+
+void items(read List<int>? value) {
+    print(value?.length() ?? -1)
+}
+
+// A box that is lent is given on as what it owns.
+void forwarded(read int?* box, ref string?* other) {
+    number(box)
+    text(other)
+}
+
+void fill(ref int? value, int with) {
+    value = with
+}
+
+void empty(ref string? value) {
+    value = null
+}
+
+void main() {
+    int? zero = 0
+    int? nothing = null
+    var a = new zero
+    var b = new nothing
+    number(read a)
+    number(read b)
+    number(ref a)
+
+    double? half = 0.5
+    double? none = null
+    fraction(read new half)
+    fraction(read new none)
+
+    string? long = "a text long enough to sit on the heap, not in the value"
+    string? short = ""
+    string? missing = null
+    var c = new long
+    var d = new short
+    var e = new missing
+    text(read c)
+    text(read d)
+    text(read e)
+
+    Person? ada = Person { id = 7, name = "Ada, with a name long enough to sit on the heap" }
+    Person? nobody = null
+    var f = new ada
+    var g = new nobody
+    person(read f)
+    person(read g)
+
+    Level? high = Level.High
+    Level? low = Level.Low
+    Level? unset = null
+    level(read new high)
+    level(read new low)
+    level(read new unset)
+
+    List<int>? three = List<int> { 1, 2, 3 }
+    List<int>? noList = null
+    items(read new three)
+    items(read new noList)
+
+    // A field and an item of a list.
+    string? unnamed = null
+    var holder = Holder { count = new zero, label = new unnamed }
+    number(read holder.count)
+    text(read holder.label)
+    var boxes = List<int?*>()
+    boxes.add(new nothing)
+    boxes.add(new zero)
+    number(read boxes[0])
+    number(read boxes[1])
+
+    // A box that is itself lent, and one changed through a `ref` of what it owns.
+    forwarded(read a, ref c)
+    fill(ref b, 9)
+    number(read b)
+    empty(ref c)
+    text(read c)
+    forwarded(read b, ref e)
+}
