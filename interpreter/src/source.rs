@@ -177,7 +177,11 @@ pub static STD_MODULES: &[StdModule] = &[
     StdModule {
         name: "encoding",
         module: "std.encoding",
-        files: &[("encoding/encoding.sg", include_str!("std/encoding/encoding.sg"), ENCODING), ("encoding/model.sg", include_str!("std/encoding/model.sg"), MODEL)],
+        files: &[
+            ("encoding/encoding.sg", include_str!("std/encoding/encoding.sg"), ENCODING),
+            ("encoding/model.sg", include_str!("std/encoding/model.sg"), MODEL),
+            ("encoding/address.sg", include_str!("std/encoding/address.sg"), &[ADDRESS_TEXT]),
+        ],
         types: &["Hex", "Base64", "Percent", "EncodingError", "IEncoder", "NameCase", "TypeNames", "SpecialValue", "IDecoder", "DecodeError", "ValueKind", "SpecialKind"],
     },
     StdModule { name: "commandline", module: "std.commandline", files: &[("commandline/commandline.sg", include_str!("std/commandline/commandline.sg"), COMMAND_LINE)], types: COMMAND_LINE },
@@ -234,6 +238,9 @@ const REGEX: &[&str] = &["Regex", "RegexError", "RegexErrorKind", "RegexMatch", 
 const HTTP: &[&str] = &["HttpConnection", "HttpRequest", "HttpOptions"];
 const ENCODING: &[&str] = &["Hex", "Base64", "Percent", "EncodingError"];
 const MODEL: &[&str] = &["IEncoder", "NameCase", "TypeNames", "SpecialValue", "IDecoder", "DecodeError", "ValueKind", "SpecialKind"];
+/// What brings the file of the model that writes and reads a `SocketAddress`: a name no program
+/// writes, given when a program has both (`add_std`).
+const ADDRESS_TEXT: &str = "#SocketAddress";
 const COMMAND_LINE: &[&str] = &["CommandLine", "CommandLineArguments", "CommandLineError"];
 const SQL: &[&str] = &["Sql", "DbValue", "DbError", "IDriver", "IConnection", "IRows"];
 
@@ -506,6 +513,11 @@ impl Sources {
             // `std.encoding` (choices 3190, 3212).
             if named.contains("IEncodable") || named.contains("IDecodable") {
                 named.insert("IEncoder".to_string());
+            }
+            // The text of a `SocketAddress` is written and read by functions of the model that are a
+            // file of their own, read only when the program has both (choice 3217).
+            if named.contains("SocketAddress") && named.contains("IEncoder") {
+                named.insert(ADDRESS_TEXT.to_string());
             }
             for (at, inner) in STD_MODULES.iter().enumerate() {
                 for (part, (file, text, types)) in inner.files.iter().enumerate() {

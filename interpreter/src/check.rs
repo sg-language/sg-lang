@@ -8540,7 +8540,7 @@ pub(crate) const TUPLE_ITEMS_ENCODED: usize = 8;
 /// gives its public types and nothing else.
 fn writes_for_the_compiler(name: &str) -> bool {
     let tuple = name.strip_prefix("encodeTuple").or_else(|| name.strip_prefix("decodeTuple")).and_then(|count| count.parse::<usize>().ok());
-    let writes = matches!(name, "encodeItems" | "encodeSet" | "encodeMap" | "encodeNullable" | "encodeOwned" | "encodeShared" | "encodeSharedChecked");
+    let writes = matches!(name, "encodeItems" | "encodeSet" | "encodeMap" | "encodeNullable" | "encodeOwned" | "encodeShared" | "encodeSharedChecked" | "encodeDuration" | "encodeSocketAddress");
     // And the `decode` it makes for a struct or a union reads each field with these (choice 3212).
     let reads = matches!(
         name,
@@ -8557,6 +8557,8 @@ fn writes_for_the_compiler(name: &str) -> bool {
             | "decodeCULong"
             | "decodeDateTime"
             | "decodeDateTimeOffset"
+            | "decodeDuration"
+            | "decodeSocketAddress"
             | "decodeField"
             | "decodeNullableField"
             | "decodeArrayField"
@@ -8570,6 +8572,21 @@ fn writes_for_the_compiler(name: &str) -> bool {
 /// given a value of one as a variant of `SpecialValue`, of the same name.
 pub(crate) const SPECIAL_KINDS: [&str; 2] = ["std.DateTime", "std.DateTimeOffset"];
 
+/// The types of `std` the model writes and reads with functions of its own (choices 3216, 3217): a
+/// `Duration`, as its text into a format people read and as its nanoseconds into any other, and a
+/// `SocketAddress`, as its text. Not with an `encode` and a `decode` of their own, so that a program
+/// that uses them and no format does not read the model.
+pub(crate) const MODEL_WRITES: [&str; 2] = ["std.Duration", "std.net.SocketAddress"];
+
+/// The moment of a clock of this machine, which the model neither writes nor reads (choice 3216).
+const INSTANT: &str = "std.Instant";
+
+/// Whether the struct `name` is a type of `std` that the model writes and reads itself: a kind of
+/// its own, or one of `MODEL_WRITES`.
+fn of_the_model(name: &str) -> bool {
+    SPECIAL_KINDS.contains(&name) || MODEL_WRITES.contains(&name)
+}
+
 /// Whether a value of this type can be written into a format (choice 3189).
 fn can_encode(ty: &Ty, encodable: &Said) -> bool {
     unencodable(ty, encodable).is_none()
@@ -8581,7 +8598,7 @@ fn can_encode(ty: &Ty, encodable: &Said) -> bool {
 fn unencodable<'t>(ty: &'t Ty, encodable: &Said) -> Option<(&'t Ty, bool)> {
     match ty {
         Ty::Int(_) | Ty::Float(_) | Ty::Distinct(..) | Ty::Bool | Ty::Char | Ty::Str => None,
-        Ty::Struct(name) | Ty::Enum(name) if encodable.contains(name) || SPECIAL_KINDS.contains(&name.as_str()) => None,
+        Ty::Struct(name) | Ty::Enum(name) if encodable.contains(name) || of_the_model(name) => None,
         Ty::Param(_, bounds) if bounds.has("IEncodable") => None,
         Ty::Ptr(inner) | Ty::Shared(inner, _) | Ty::Nullable(inner) => unencodable(inner, encodable),
         Ty::List(item) | Ty::Set(item) | Ty::Array(item, _) | Ty::Slice(item) => unencodable(item, encodable),
@@ -8618,7 +8635,7 @@ fn can_decode(ty: &Ty, decodable: &Said) -> bool {
 fn undecodable<'t>(ty: &'t Ty, decodable: &Said, field: Option<&Zeros>) -> Option<(&'t Ty, bool)> {
     match ty {
         Ty::Int(_) | Ty::Float(_) | Ty::Distinct(..) | Ty::Bool | Ty::Char | Ty::Str => None,
-        Ty::Struct(name) | Ty::Enum(name) if decodable.contains(name) || SPECIAL_KINDS.contains(&name.as_str()) => None,
+        Ty::Struct(name) | Ty::Enum(name) if decodable.contains(name) || of_the_model(name) => None,
         Ty::Param(_, bounds) if bounds.has("IDecodable") => None,
         Ty::Ptr(inner) | Ty::Shared(inner, _) | Ty::Nullable(inner) => undecodable(inner, decodable, None),
         Ty::List(item) | Ty::Set(item) => undecodable(item, decodable, None),
@@ -8669,11 +8686,8 @@ fn not_decodable_why(diag: Diag, inner: &Ty, key: bool, field: bool, zeros: Opti
             diag.hint(lists())
         }
         (Ty::Slice(item), _) => diag.note("a slice looks at items that are somewhere else, and a value read owns what it holds").hint(format!("a `List<{item}>` owns its items")),
-        (Ty::Struct(inner) | Ty::Enum(inner), _) if !key => {
+        (Ty::Struct(inner) | Ty::Enum(inner), _) if !key && inner != INSTANT => {
             let short = short_name(base_name(inner));
-            if inner == "std.Instant" {
-                return diag.note("an `Instant` is a moment of this machine's clock, which no other machine reads").hint("write the time between two of them, a `Duration`");
-            }
             match field {
                 true => diag.hint(format!("make `{short}` `IDecodable` too, or write `decode` yourself")),
                 false => diag.hint(format!("make `{short}` `IDecodable`: name it after its `:`")),
@@ -8795,6 +8809,8 @@ fn not_encodable_why(diag: Diag, inner: &Ty, key: bool, field: bool) -> Diag {
         Ty::Tuple(items, _) if items.len() > TUPLE_ITEMS_ENCODED => {
             diag.note(format!("a tuple of up to {TUPLE_ITEMS_ENCODED} items is written, as a list, and this one has {}", items.len())).hint("a struct names what it holds")
         }
+        // Not in the model, written or read (choice 3216).
+        Ty::Struct(inner) if inner == INSTANT => diag.note("an `Instant` is a moment of this machine's clock, which no other machine reads").hint("write the time between two of them, a `Duration`"),
         Ty::Struct(inner) | Ty::Enum(inner) => {
             let short = short_name(base_name(inner));
             match field {
@@ -21346,7 +21362,7 @@ impl<'a> Checker<'a> {
             ty => (ty, false),
         };
         match behind {
-            Ty::Struct(full) | Ty::Enum(full) if !SPECIAL_KINDS.contains(&full.as_str()) => {
+            Ty::Struct(full) | Ty::Enum(full) if !of_the_model(full) => {
                 if self.names.encodable.written(full) {
                     self.encoder_given(&args[0])?;
                 }
@@ -21406,6 +21422,8 @@ impl<'a> Checker<'a> {
                 let variant = at(ExprKind::Method { recv: Box::new(special), name: short_name(full).to_string(), name_span: *name_span, args: vec![value()], callee: Callee::Plain });
                 ("writeSpecial".into(), Some(lent(variant)))
             }
+            // A type of `std` the model writes with a function of its own (choices 3216, 3217).
+            Ty::Struct(full) if MODEL_WRITES.contains(&full.as_str()) => (format!("encode{}", short_name(full)), None),
             _ => return Ok(None),
         };
         // The encoder is one, or the calls of it would be told as missing.
@@ -21477,7 +21495,7 @@ impl<'a> Checker<'a> {
         match &ty {
             // The `decode` of a struct or an enum is a function of its type, made or written; in
             // the place of a type parameter, called on the type.
-            Ty::Struct(full) | Ty::Enum(full) if !SPECIAL_KINDS.contains(&full.as_str()) => {
+            Ty::Struct(full) | Ty::Enum(full) if !of_the_model(full) => {
                 if !of_param {
                     self.names.back_to(notes);
                     return Ok(None);
@@ -21561,8 +21579,9 @@ impl<'a> Checker<'a> {
             Ty::Shared(inner, false) => model("decodeShared", &[inner]),
             Ty::Shared(inner, true) => model("decodeSharedChecked", &[inner]),
             Ty::Tuple(items, _) => model(&format!("decodeTuple{}", items.len()), &items.iter().collect::<Vec<_>>()),
-            // A kind of the model of its own (choice 3205), or its text.
-            Ty::Struct(full) if SPECIAL_KINDS.contains(&full.as_str()) => model(&format!("decode{}", short_name(full)), &[]),
+            // A kind of the model of its own (choice 3205), or its text; a `Duration` and a
+            // `SocketAddress`, by a function of the model (choices 3216, 3217).
+            Ty::Struct(full) if of_the_model(full) => model(&format!("decode{}", short_name(full)), &[]),
             ty => match plain(ty) {
                 Some(made) => made,
                 None => return Ok(None),

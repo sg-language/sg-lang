@@ -465,6 +465,16 @@ void encodeTuple8<T1, T2, T3, T4, T5, T6, T7, T8, E>(read (T1, T2, T3, T4, T5, T
     to.endList()
 }
 
+// A `Duration` (choice 3217): its text, as `format` writes it (`1.5s`), into a format people read,
+// and its nanoseconds into any other.
+void encodeDuration<E>(read Duration value, ref E to) where E : IEncoder {
+    if to.readable() {
+        to.writeString(read $"{value}".toString())
+    } else {
+        to.writeLong(value.nanoseconds())
+    }
+}
+
 // The `decode` of a value of a type of the language, which the compiler calls where a program
 // writes `List<int>.decode(ref from)` (choice 3212): what a program would write for it by hand,
 // not public, as the functions above. The error of an item, a key or a part that does not stop the
@@ -742,6 +752,19 @@ Result<DateTimeOffset, DecodeError> decodeDateTimeOffset<D>(ref D from) where D 
     return match special {
         DateTimeOffset(moment) => Ok(moment)
         DateTime(_) => Error(from.fail(DecodeError.WrongKind))
+    }
+}
+
+// A `Duration`, as `encodeDuration` writes it: a text `Duration.parse` reads, or the nanoseconds.
+Result<Duration, DecodeError> decodeDuration<D>(ref D from) where D : IDecoder {
+    if !from.readable() {
+        long count = try from.readLong()
+        return Ok(Duration.fromNanoseconds(count))
+    }
+    string text = try from.readString()
+    return match Duration.parse(read text) {
+        Ok(span) => Ok(span)
+        Error(_) => Error(from.fail(DecodeError.InvalidText))
     }
 }
 
