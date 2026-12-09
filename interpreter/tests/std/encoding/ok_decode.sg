@@ -1,0 +1,782 @@
+// The `decode` the compiler writes for the types of the language (choice 3212), read back from what an
+// encoder of the test writes, a line for each call, one level deeper inside what begins and ends. The
+// value of another kind, a number out of range, a member given twice and a list of another length
+// are errors the reading keeps, and goes on after them; each value gives its first.
+
+struct Lines : IEncoder {
+    List<string> lines
+    nint depth
+
+    public bool readable(read this) {
+        return true
+    }
+
+    void put(ref this, read string text) {
+        var line = ""
+        for _ in 0..this.depth {
+            line.write("  ")
+        }
+        line.write(text)
+        this.lines.add(line)
+    }
+
+    public void writeNull(ref this) {
+        this.put(read "null")
+    }
+
+    public void writeNotNull(ref this) {
+        this.put(read "not null")
+    }
+
+    public void writeBool(ref this, bool value) {
+        this.put(read $"bool {value}".toString())
+    }
+
+    public void writeSbyte(ref this, sbyte value) {
+        this.put(read $"sbyte {value}".toString())
+    }
+
+    public void writeByte(ref this, byte value) {
+        this.put(read $"byte {value}".toString())
+    }
+
+    public void writeShort(ref this, short value) {
+        this.put(read $"short {value}".toString())
+    }
+
+    public void writeUshort(ref this, ushort value) {
+        this.put(read $"ushort {value}".toString())
+    }
+
+    public void writeInt(ref this, int value) {
+        this.put(read $"int {value}".toString())
+    }
+
+    public void writeUint(ref this, uint value) {
+        this.put(read $"uint {value}".toString())
+    }
+
+    public void writeLong(ref this, long value) {
+        this.put(read $"long {value}".toString())
+    }
+
+    public void writeUlong(ref this, ulong value) {
+        this.put(read $"ulong {value}".toString())
+    }
+
+    public void writeFloat(ref this, float value) {
+        this.put(read $"float {value}".toString())
+    }
+
+    public void writeDouble(ref this, double value) {
+        this.put(read $"double {value}".toString())
+    }
+
+    public void writeChar(ref this, char value) {
+        this.put(read $"char {value}".toString())
+    }
+
+    public void writeString(ref this, read string value) {
+        this.put(read $"string {value}".toString())
+    }
+
+    public void writeBytes(ref this, read byte[] value) {
+        this.put(read $"bytes {value}".toString())
+    }
+
+    public void writeSpecial(ref this, read SpecialValue value) {
+        match value {
+            DateTime(at) => this.put(read $"date-time {at}".toString())
+            DateTimeOffset(at) => this.put(read $"date-time-offset {at}".toString())
+            _ => this.put(read "special")
+        }
+    }
+
+    public void beginList(ref this, nint count) {
+        this.put(read $"list of {count}".toString())
+        this.depth += 1
+    }
+
+    public void endList(ref this) {
+        this.depth -= 1
+        this.put(read "end list")
+    }
+
+    public void beginMap(ref this, nint count) {
+        this.put(read $"map of {count}".toString())
+        this.depth += 1
+    }
+
+    public void endMap(ref this) {
+        this.depth -= 1
+        this.put(read "end map")
+    }
+
+    public void beginStruct(ref this, read TypeNames names) {
+        this.put(read $"struct {names.typeName()} of {names.count()}".toString())
+        this.depth += 1
+    }
+
+    public void field(ref this, read TypeNames names, nint index) {
+        var cases = "field"
+        for case in AllCases {
+            cases.write(" ")
+            cases.write(names.name(index, case))
+        }
+        this.put(read cases)
+    }
+
+    public void endStruct(ref this) {
+        this.depth -= 1
+        this.put(read "end struct")
+    }
+
+    public void writeVariant(ref this, read TypeNames names, nint index) {
+        var number = $"{names.number(index)}".toString()
+        if names.unsigned() {
+            number = $"{names.number(index).wrappingToUlong()} unsigned".toString()
+        }
+        this.put(read $"variant {names.typeName()}.{names.name(index, NameCase.AsWritten)} {names.name(index, NameCase.UpperSnake)} = {number}".toString())
+    }
+
+    public void beginVariant(ref this, read TypeNames names, nint index) {
+        this.put(read $"union {names.typeName()}.{names.name(index, NameCase.Kebab)} of {names.carried(index).count()}".toString())
+        this.depth += 1
+    }
+
+    public void endVariant(ref this) {
+        this.depth -= 1
+        this.put(read "end union")
+    }
+}
+
+// The cases a format writes names in, each in its order.
+const NameCase[5] AllCases = { NameCase.AsWritten, NameCase.Snake, NameCase.Kebab, NameCase.Pascal, NameCase.UpperSnake }
+
+// A container being read: the depth of its line, how many values each of its items has (two for an
+// entry of a map: its key and its value), and how many of the item being read were read.
+struct Open {
+    nint depth
+    nint values
+    nint done
+}
+
+// Reads back what `Lines` writes: a value a line, inside what begins and ends by two spaces more.
+// A read of a value of another kind passes over it, and the next item, entry or field passes over
+// what the one before left.
+struct LineReader : IDecoder {
+    List<string> lines
+    nint at
+    List<Open> open
+    List<string> errors
+    // Kinds of their own given as text, which `readString` reads.
+    bool specialAsText
+    // Members a type does not have are kept as `UnknownMember`, not passed over.
+    bool refuseUnknown
+
+    public bool readable(read this) {
+        return true
+    }
+
+    nint depthAt(read this, nint index) {
+        var line = read this.lines[index]
+        nint spaces = 0
+        while spaces < line.length() && line[spaces] == ' ' {
+            spaces += 1
+        }
+        return spaces / 2
+    }
+
+    // The next line without its spaces, "" past the end.
+    string line(read this) {
+        if this.at >= this.lines.length() {
+            return ""
+        }
+        return this.lines[this.at].trimStart().clone()
+    }
+
+    // The first word of the next line.
+    string word(read this) {
+        string text = this.line()
+        nint? space = text.indexOf(' ')
+        if space is null {
+            return text
+        }
+        return text[..space].clone()
+    }
+
+    // What the next line says after its first word.
+    string rest(read this) {
+        string text = this.line()
+        nint? space = text.indexOf(' ')
+        if space is null {
+            return ""
+        }
+        return text[space + 1..].clone()
+    }
+
+    // One value of the item being read is read.
+    void counted(ref this) {
+        nint count = this.open.length()
+        if count > 0 {
+            this.open[count - 1].done += 1
+        }
+    }
+
+    // Passes over the next value: its line, and those inside it.
+    void pass(ref this) {
+        if this.at >= this.lines.length() {
+            return
+        }
+        nint depth = this.depthAt(this.at)
+        this.at += 1
+        while this.at < this.lines.length() && this.depthAt(this.at) > depth {
+            this.at += 1
+        }
+        if this.at < this.lines.length() && this.depthAt(this.at) == depth && this.word() == "end" {
+            this.at += 1
+        }
+        this.counted()
+    }
+
+    // What the next line says after its word, when the line is of the kind looked for; otherwise
+    // the value is passed over as `WrongKind`.
+    Result<string, DecodeError> take(ref this, bool fits) {
+        if !fits {
+            DecodeError code = this.fail(this.word() == "null" ? DecodeError.Null : DecodeError.WrongKind)
+            this.pass()
+            return Error(code)
+        }
+        string rest = this.rest()
+        this.at += 1
+        this.counted()
+        return Ok(rest)
+    }
+
+    bool integer(read this) {
+        return match this.word() {
+            "sbyte" or "byte" or "short" or "ushort" or "int" or "uint" or "long" or "ulong" => true
+            _ => false
+        }
+    }
+
+    Result<long, DecodeError> signed(ref this) {
+        bool fits = this.integer()
+        string text = try this.take(fits)
+        return match long.parse(read text) {
+            Ok(value) => Ok(value)
+            Error(_) => Error(this.fail(DecodeError.OutOfRange))
+        }
+    }
+
+    Result<T, DecodeError> fits<T>(ref this, T? value) {
+        if value is null {
+            return Error(this.fail(DecodeError.OutOfRange))
+        }
+        return Ok(value)
+    }
+
+    public Result<ValueKind, DecodeError> nextKind(ref this) {
+        return Ok(match this.word() {
+            "null" => ValueKind.Null
+            "bool" => ValueKind.Bool
+            "sbyte" or "byte" or "short" or "ushort" or "int" or "uint" or "long" or "ulong" => ValueKind.Integer
+            "float" or "double" => ValueKind.Number
+            "string" or "char" => ValueKind.Text
+            "bytes" => ValueKind.Bytes
+            "list" => ValueKind.List
+            "map" or "struct" => ValueKind.Map
+            _ => ValueKind.Special
+        })
+    }
+
+    public Result<bool, DecodeError> readNull(ref this) {
+        string word = this.word()
+        if word == "null" {
+            this.at += 1
+            this.counted()
+            return Ok(true)
+        }
+        if word == "not" {
+            this.at += 1
+        }
+        return Ok(false)
+    }
+
+    public Result<bool, DecodeError> readBool(ref this) {
+        bool fits = this.word() == "bool"
+        string text = try this.take(fits)
+        return Ok(text == "true")
+    }
+
+    public Result<sbyte, DecodeError> readSbyte(ref this) {
+        long value = try this.signed()
+        return this.fits(value.tryToSbyte())
+    }
+
+    public Result<byte, DecodeError> readByte(ref this) {
+        long value = try this.signed()
+        return this.fits(value.tryToByte())
+    }
+
+    public Result<short, DecodeError> readShort(ref this) {
+        long value = try this.signed()
+        return this.fits(value.tryToShort())
+    }
+
+    public Result<ushort, DecodeError> readUshort(ref this) {
+        long value = try this.signed()
+        return this.fits(value.tryToUshort())
+    }
+
+    public Result<int, DecodeError> readInt(ref this) {
+        long value = try this.signed()
+        return this.fits(value.tryToInt())
+    }
+
+    public Result<uint, DecodeError> readUint(ref this) {
+        long value = try this.signed()
+        return this.fits(value.tryToUint())
+    }
+
+    public Result<long, DecodeError> readLong(ref this) {
+        return this.signed()
+    }
+
+    public Result<ulong, DecodeError> readUlong(ref this) {
+        bool fits = this.integer()
+        string text = try this.take(fits)
+        return match ulong.parse(read text) {
+            Ok(value) => Ok(value)
+            Error(_) => Error(this.fail(DecodeError.OutOfRange))
+        }
+    }
+
+    public Result<float, DecodeError> readFloat(ref this) {
+        double value = try this.readDouble()
+        return Ok((float)value)
+    }
+
+    public Result<double, DecodeError> readDouble(ref this) {
+        string word = this.word()
+        string text = try this.take(word == "float" || word == "double")
+        return match double.parse(read text) {
+            Ok(value) => Ok(value)
+            Error(_) => Error(this.fail(DecodeError.WrongKind))
+        }
+    }
+
+    public Result<char, DecodeError> readChar(ref this) {
+        bool fits = this.word() == "char"
+        string text = try this.take(fits)
+        for c in text.chars() {
+            return Ok(c)
+        }
+        return Error(this.fail(DecodeError.WrongLength))
+    }
+
+    public Result<string, DecodeError> readString(ref this) {
+        string word = this.word()
+        return this.take(word == "string" || word == "date-time" || word == "date-time-offset")
+    }
+
+    public Result<List<byte>, DecodeError> readBytes(ref this) {
+        bool fits = this.word() == "bytes"
+        string text = try this.take(fits)
+        var bytes = List<byte>()
+        var inside = text[1..text.length() - 1]
+        if inside.length() == 0 {
+            return Ok(bytes)
+        }
+        for part in inside.split(", ") {
+            match byte.parse(part) {
+                Ok(value) => bytes.add(value)
+                Error(_) => return Error(this.fail(DecodeError.OutOfRange))
+            }
+        }
+        return Ok(bytes)
+    }
+
+    public Result<SpecialValue?, DecodeError> readSpecial(ref this, SpecialKind kind) {
+        string word = this.word()
+        if this.specialAsText {
+            return Ok(null)
+        }
+        if kind == SpecialKind.DateTime && word == "date-time" {
+            string text = try this.take(true)
+            return match DateTime.parse(read text) {
+                Ok(at) => Ok(SpecialValue.DateTime(at))
+                Error(_) => Error(this.fail(DecodeError.InvalidText))
+            }
+        }
+        if kind == SpecialKind.DateTimeOffset && word == "date-time-offset" {
+            string text = try this.take(true)
+            return match DateTimeOffset.parse(read text) {
+                Ok(at) => Ok(SpecialValue.DateTimeOffset(at))
+                Error(_) => Error(this.fail(DecodeError.InvalidText))
+            }
+        }
+        return Ok(null)
+    }
+
+    // Begins a container whose line starts with `word`: how many items its line says it has.
+    Result<nint, DecodeError> begin(ref this, read string word, nint values) {
+        if this.word() != word {
+            DecodeError code = this.fail(DecodeError.WrongKind)
+            this.pass()
+            return Error(code)
+        }
+        string rest = this.rest()
+        nint depth = this.depthAt(this.at)
+        this.at += 1
+        this.open.add(Open { depth = depth, values = values, done = values })
+        nint? of = rest.indexOf("of ")
+        if of is null {
+            return Ok(0)
+        }
+        return match nint.parse(rest[of + 3..]) {
+            Ok(count) => Ok(count)
+            Error(_) => Ok(0)
+        }
+    }
+
+    // Whether the container being read has one more item: what the item before left is passed over;
+    // its end is read, and is one value of the container around it.
+    Result<bool, DecodeError> next(ref this) {
+        nint top = this.open.length() - 1
+        while this.open[top].done < this.open[top].values {
+            this.pass()
+        }
+        if this.at >= this.lines.length() {
+            return Error(this.fail(DecodeError.InvalidInput))
+        }
+        if this.word() == "end" && this.depthAt(this.at) == this.open[top].depth {
+            this.at += 1
+            _ = this.open.removeLast()
+            this.counted()
+            return Ok(false)
+        }
+        this.open[top].done = 0
+        return Ok(true)
+    }
+
+    public Result<nint, DecodeError> beginList(ref this) {
+        return this.begin(read "list", 1)
+    }
+
+    public Result<bool, DecodeError> nextItem(ref this) {
+        return this.next()
+    }
+
+    public Result<nint, DecodeError> beginMap(ref this) {
+        return this.begin(read "map", 2)
+    }
+
+    public Result<bool, DecodeError> nextEntry(ref this) {
+        return this.next()
+    }
+
+    public Result<void, DecodeError> beginStruct(ref this, read TypeNames names) {
+        _ = try this.begin(read "struct", 1)
+        return Ok()
+    }
+
+    public Result<nint?, DecodeError> nextField(ref this, read TypeNames names) {
+        while try this.next() {
+            if this.word() != "field" {
+                return Error(this.fail(DecodeError.InvalidInput))
+            }
+            string rest = this.rest()
+            nint? space = rest.indexOf(' ')
+            var name = rest[..space ?? rest.length()]
+            nint? index = names.find(name, NameCase.AsWritten, 0)
+            this.at += 1
+            if index is not null {
+                return Ok(index)
+            }
+            if this.refuseUnknown {
+                _ = this.fail(DecodeError.UnknownMember)
+            }
+            this.pass()
+        }
+        return Ok(null)
+    }
+
+    public Result<nint, DecodeError> readVariant(ref this, read TypeNames names) {
+        bool fits = this.word() == "variant"
+        string text = try this.take(fits)
+        nint? dot = text.indexOf('.')
+        nint? space = text.indexOf(' ')
+        if dot is null || space is null {
+            return Error(this.fail(DecodeError.InvalidInput))
+        }
+        nint? index = names.find(text[dot + 1..space], NameCase.AsWritten, 0)
+        if index is null {
+            return Error(this.fail(DecodeError.UnknownVariant))
+        }
+        return Ok(index)
+    }
+
+    public Result<nint, DecodeError> beginVariant(ref this, read TypeNames names) {
+        if this.word() != "union" {
+            DecodeError code = this.fail(DecodeError.WrongKind)
+            this.pass()
+            return Error(code)
+        }
+        string text = this.rest()
+        nint? dot = text.indexOf('.')
+        nint? space = text.indexOf(' ')
+        if dot is null || space is null {
+            return Error(this.fail(DecodeError.InvalidInput))
+        }
+        nint? index = names.find(text[dot + 1..space], NameCase.Kebab, 0)
+        if index is null {
+            DecodeError code = this.fail(DecodeError.UnknownVariant)
+            this.pass()
+            return Error(code)
+        }
+        _ = try this.begin(read "union", 1)
+        return Ok(index)
+    }
+
+    public Result<void, DecodeError> skipValue(ref this) {
+        this.pass()
+        return Ok()
+    }
+
+    public DecodeError fail(ref this, DecodeError code) {
+        this.errors.add($"{code} at line {this.at + 1}".toString())
+        return code
+    }
+
+    public DecodeError missing(ref this, read TypeNames names, nint index) {
+        this.errors.add($"Missing {names.typeName()}.{names.name(index, NameCase.AsWritten)} at line {this.at + 1}".toString())
+        return DecodeError.Missing
+    }
+}
+
+LineReader readerOf(read Lines written) {
+    var lines = List<string>()
+    for line in read written.lines {
+        lines.add(line.clone())
+    }
+    return LineReader { lines = lines, at = 0, open = List<Open>(), errors = List<string>(), specialAsText = false, refuseUnknown = false }
+}
+
+distinct UserId = long
+distinct Ratio = double
+
+alias Pair = (int, string)
+alias Eight = (byte, sbyte, short, ushort, uint, ulong, float, char)
+alias MaybeInt = int?
+alias Ages = HashMap<string, int>
+alias Tags = HashSet<string>
+alias Box = int*
+alias Held = shared string
+alias Watched = shared checked List<int>
+
+void show(read Lines lines) {
+    for line in read lines.lines {
+        print(line)
+    }
+}
+
+void got<T>(Result<T, DecodeError> found) where T : IFormattable {
+    match found {
+        Ok(value) => {
+            print($"ok {value}")
+        }
+        Error(code) => {
+            print($"error {code}")
+        }
+    }
+}
+
+Result<T, DecodeError> one<T, D>(ref D from) where T : IDecodable where D : IDecoder {
+    return T.decode(ref from)
+}
+
+struct Point {
+    int x
+    int y
+
+    // Written by hand: two numbers in a list.
+    public Result<Point, DecodeError> decode<D>(ref D from) where D : IDecoder {
+        _ = try from.beginList()
+        _ = try from.nextItem()
+        int x = try int.decode(ref from)
+        _ = try from.nextItem()
+        int y = try int.decode(ref from)
+        _ = try from.nextItem()
+        return Ok(Point { x = x, y = y })
+    }
+}
+
+struct Holder<T> where T : IDecodable {
+    T held
+
+    public Result<Holder<T>, DecodeError> take<D>(ref D from) where D : IDecoder {
+        T value = try T.decode(ref from)
+        return Ok(Holder<T> { held = value })
+    }
+}
+
+// Each type of the language, read back as it was written.
+void roundTrip() {
+    var to = Lines { lines = List<string>(), depth = 0 }
+    Pair pair = (7, "seven")
+    pair.encode(ref to)
+    Eight eight = (1, -2, -3, 4, 5, 6, 0.5, 'x')
+    eight.encode(ref to)
+    MaybeInt none = null
+    none.encode(ref to)
+    MaybeInt some = 3
+    some.encode(ref to)
+    var ages = HashMap<string, int> { {"ada", 36} }
+    ages.encode(ref to)
+    var tags = HashSet<string> { "x" }
+    tags.encode(ref to)
+    Box box = new 9
+    box.encode(ref to)
+    Held held = new shared "held".clone()
+    held.encode(ref to)
+    Watched watched = new shared checked List<int> { 1, 2 }
+    watched.encode(ref to)
+    nint index = 12
+    index.encode(ref to)
+    nuint count = 13
+    count.encode(ref to)
+    Ratio ratio = 0.25
+    ratio.encode(ref to)
+    var bytes = List<byte> { 1, 2, 255 }
+    bytes.encode(ref to)
+    var nested = List<List<int?>> { List<int?> { 1, null }, List<int?>() }
+    nested.encode(ref to)
+    var moment = DateTime.utc(2024, 2, 29, 12, 30, 0) ?? DateTime.utc(2000, 1, 1, 0, 0, 0) ?? panic("no moment")
+    moment.encode(ref to)
+    show(read to)
+    var from = readerOf(read to)
+    got(Pair.decode(ref from))
+    got(Eight.decode(ref from))
+    match MaybeInt.decode(ref from) {
+        Ok(value) => {
+            print($"ok {value ?? -1}")
+        }
+        Error(code) => {
+            print($"error {code}")
+        }
+    }
+    match one<int?, LineReader>(ref from) {
+        Ok(value) => {
+            print($"ok {value ?? -1}")
+        }
+        Error(code) => {
+            print($"error {code}")
+        }
+    }
+    got(Ages.decode(ref from))
+    got(Tags.decode(ref from))
+    match Box.decode(ref from) {
+        Ok(value) => {
+            print($"ok {value}")
+        }
+        Error(code) => {
+            print($"error {code}")
+        }
+    }
+    got(Held.decode(ref from))
+    match Watched.decode(ref from) {
+        Ok(_) => {
+            print("ok a shared checked list")
+        }
+        Error(code) => {
+            print($"error {code}")
+        }
+    }
+    got(nint.decode(ref from))
+    got(nuint.decode(ref from))
+    got(Ratio.decode(ref from))
+    got(List<byte>.decode(ref from))
+    match List<List<int?>>.decode(ref from) {
+        Ok(value) => {
+            print($"ok {value.length()} {value[0].length()} {value[0][0] ?? -1} {value[0][1] ?? -1} {value[1].length()}")
+        }
+        Error(code) => {
+            print($"error {code}")
+        }
+    }
+    got(DateTime.decode(ref from))
+    for error in read from.errors {
+        print(error)
+    }
+}
+
+// Errors of reading, each kept with its line, and the reading going on after it.
+void errors() {
+    var to = Lines { lines = List<string>(), depth = 0 }
+    "text".encode(ref to)
+    300.encode(ref to)
+    to.beginList(3)
+    1.encode(ref to)
+    "x".encode(ref to)
+    3.encode(ref to)
+    to.endList()
+    var twice = List<string> { "a", "a", "b" }
+    twice.encode(ref to)
+    to.beginMap(3)
+    "a".encode(ref to)
+    1.encode(ref to)
+    true.encode(ref to)
+    2.encode(ref to)
+    "a".encode(ref to)
+    3.encode(ref to)
+    to.endMap()
+    var shorter = List<int> { 1 }
+    shorter.encode(ref to)
+    var longer = List<int> { 1, 2, 3 }
+    longer.encode(ref to)
+    to.writeNull()
+    var corner = List<int> { 4, 5 }
+    corner.encode(ref to)
+    to.put(read "date-time not a moment")
+    "after".encode(ref to)
+    77.encode(ref to)
+    for line in read to.lines {
+        print(line)
+    }
+    var from = readerOf(read to)
+    got(int.decode(ref from))
+    got(byte.decode(ref from))
+    got(List<int>.decode(ref from))
+    got(HashSet<string>.decode(ref from))
+    got(HashMap<string, int>.decode(ref from))
+    got(Pair.decode(ref from))
+    got(Pair.decode(ref from))
+    got(int.decode(ref from))
+    match Point.decode(ref from) {
+        Ok(point) => {
+            print($"ok {point.x} {point.y}")
+        }
+        Error(code) => {
+            print($"error {code}")
+        }
+    }
+    got(DateTime.decode(ref from))
+    got(string.decode(ref from))
+    match Holder<int>.take(ref from) {
+        Ok(holder) => {
+            print($"ok held {holder.held}")
+        }
+        Error(code) => {
+            print($"error {code}")
+        }
+    }
+    for error in read from.errors {
+        print(error)
+    }
+}
+
+void main() {
+    roundTrip()
+    errors()
+}

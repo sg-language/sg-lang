@@ -1,0 +1,118 @@
+list of 2
+  int 7
+  string seven
+end list
+list of 8
+  byte 1
+  sbyte -2
+  short -3
+  ushort 4
+  uint 5
+  ulong 6
+  float 0.5
+  char x
+end list
+null
+not null
+int 3
+map of 1
+  string ada
+  int 36
+end map
+list of 1
+  string x
+end list
+int 9
+string held
+list of 2
+  int 1
+  int 2
+end list
+long 12
+ulong 13
+double 0.25
+bytes [1, 2, 255]
+list of 2
+  list of 2
+    not null
+    int 1
+    null
+  end list
+  list of 0
+  end list
+end list
+date-time 2024-02-29T12:30:00Z
+ok (7, "seven")
+ok (1, -2, -3, 4, 5, 6, 0.5, 'x')
+ok -1
+ok 3
+ok {"ada": 36}
+ok {"x"}
+ok 9
+ok held
+ok a shared checked list
+ok 12
+ok 13
+ok 0.25
+ok [1, 2, 255]
+ok 2 2 1 -1 0
+ok 2024-02-29T12:30:00Z
+string text
+int 300
+list of 3
+  int 1
+  string x
+  int 3
+end list
+list of 3
+  string a
+  string a
+  string b
+end list
+map of 3
+  string a
+  int 1
+  bool true
+  int 2
+  string a
+  int 3
+end map
+list of 1
+  int 1
+end list
+list of 3
+  int 1
+  int 2
+  int 3
+end list
+null
+list of 2
+  int 4
+  int 5
+end list
+date-time not a moment
+string after
+int 77
+error WrongKind
+error OutOfRange
+error WrongKind
+error Twice
+error WrongKind
+error WrongLength
+error WrongKind
+error Null
+ok 4 5
+error InvalidText
+ok after
+ok held 77
+WrongKind at line 1
+OutOfRange at line 3
+WrongKind at line 5
+Twice at line 11
+WrongKind at line 16
+Twice at line 20
+WrongLength at line 24
+WrongKind at line 26
+WrongLength at line 27
+Null at line 29
+InvalidText at line 35
