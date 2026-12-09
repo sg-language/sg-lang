@@ -59,10 +59,23 @@ fn offered_alone(index: &Index, target: &Target) -> bool {
     }
 }
 
+/// The lines `SG_COMPLETE_AT` names, if it is set: a file with a `path:line` in each of its
+/// lines, as a run writes a miss, so that what a run of every name missed is asked again alone,
+/// in seconds.
+fn places_named() -> Option<std::collections::HashSet<(String, usize)>> {
+    let listed = std::fs::read_to_string(std::env::var_os("SG_COMPLETE_AT")?).expect("the file `SG_COMPLETE_AT` names is read");
+    let place = |word: &str| {
+        let (path, line) = word.rsplit_once(':')?;
+        Some((path.to_string(), line.parse().ok()?))
+    };
+    Some(listed.lines().filter_map(|line| line.split('\t').find_map(place)).collect())
+}
+
 #[test]
 fn a_name_written_is_offered_where_it_is_written() {
     sg::fetch::fetch_nothing();
     let programs = programs();
+    let only = places_named();
     let next = AtomicUsize::new(0);
     let (asked, passed_over) = (AtomicUsize::new(0), AtomicUsize::new(0));
     let missed: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -87,12 +100,16 @@ fn a_name_written_is_offered_where_it_is_written() {
                         places.push((file, each.span.start, each.span.end, each.target.clone()));
                     }
                 }
-                // `SG_COMPLETE_ALL` looks for every name, as a slower look for holes.
-                let step = if std::env::var_os("SG_COMPLETE_ALL").is_some() { 1 } else { places.len().div_ceil(PER_PROGRAM).max(1) };
+                // `SG_COMPLETE_ALL` looks for every name, as a slower look for holes; so does
+                // `SG_COMPLETE_AT`, on the lines it names alone.
+                let step = if std::env::var_os("SG_COMPLETE_ALL").is_some() || only.is_some() { 1 } else { places.len().div_ceil(PER_PROGRAM).max(1) };
                 for (file, start, end, target) in places.into_iter().step_by(step) {
                     let read = &sources.files[file];
                     let text = &sources.text[read.start..read.end];
                     let name = &text[start..end];
+                    if only.as_ref().is_some_and(|only| !only.contains(&(read.path.clone(), text[..start].matches('\n').count() + 1))) {
+                        continue;
+                    }
                     let after_dot = text[..start].trim_end_matches([' ', '\t']).ends_with('.');
                     if !after_dot && !offered_alone(&index, &target) {
                         passed_over.fetch_add(1, Ordering::Relaxed);
@@ -227,22 +244,10 @@ fn what_is_offered_for_an_example() {
     std::fs::remove_file(&path).unwrap();
 }
 
-/// What is offered in the shapes the completion once missed (choice 2793): the count of an array
-/// named by a const of a block, a type in the one field of a struct that names a source, the
-/// parameter after `from`, a name in a pattern of an `or` after the first, a `when` and an arm of a
-/// `select` cut before their `=>`, an item of a value over several lines cut before its comma, a
-/// dot after a `{...}` of an interpolated text in the head of an `if`, the `clone` of a box, a
-/// function of an alias of a number, the `compare` the language makes for an enum, a raw text with
-/// values, a loop with a label, a range in brackets, a `match` inside a call, a value that goes
-/// on below after an operator, the token and the place of a `lock`, a type inside `<>` in a
-/// variant, the type a method of a union gives, the head of an `if` over two lines, an item of a
-/// `HashMap`, the `fromBytes` of a struct of structs of numbers, and the `toString` of a `bool` and the
-/// `position` of a `TextError`, which had no row in the pages of the library.
-#[test]
-fn what_is_offered_in_the_shapes_once_missed() {
-    sg::fetch::fetch_nothing();
-    let text = "alias Count = int\n\nstruct Label {\n    string text\n}\n\nstruct Point : ICopyable {\n    int x\n}\n\nstruct Cursor<from source> {\n    read Label label\n}\n\nread Label labelOf(read Cursor c) from c.source {\n    return c.label\n}\n\nenum Level : sbyte, ICopyable, IComparable {\n    High = 1\n    Low = -1\n}\n\nunion Shape {\n    Rect(int width, int height)\n    Square(int side, int same)\n    Many(List<Shape> parts)\n\n    Shape unit() {\n        return Shape.Rect(1, 1)\n    }\n}\n\nstruct Queue {\n    List<int> items\n    bool done\n}\n\nstruct Bits {\n    byte low\n    ushort high\n}\n\nstruct Header {\n    Bits bits\n    uint size\n}\n\nint? take(shared locked Queue queue, CancellationToken token) {\n    int? item = null\n    lock (read token) queue as q when q.items.length() > 0 || q.done {\n        if q.items.length() > 0 {\n            item = q.items.removeLast()\n        }\n    } cancelled {\n        print(\"gave up\")\n    }\n    return item\n}\n\nstruct Pair {\n    string left\n    string right\n}\n\nint area(Shape s) {\n    return match s {\n        Rect(w, h) or Square(w, h) when w > 0 => w * h\n        Many(parts) => (int)parts.length()\n        _ => 0\n    }\n}\n\nvoid main() {\n    const int Cells = 3\n    int[Cells] grid = int[Cells](1)\n    var label = Label { text = \"a\".clone() }\n    var cursor = Cursor { label = read label }\n    var p = Pair {\n        left = label.text.clone(),\n        right = \"R\".clone(),\n    }\n    var path = \"a/b\".clone()\n    if path.startsWith(read $\"{p.left}/\".toString()) || path.endsWith(\"b\") {\n        print(path)\n    }\n    var boxed = new Point { x = 1 }\n    var copy = boxed.clone()\n    print(copy.x + (Count.parse(\"2\") ?? 0) + Level.High.compare(read Level.Low))\n    print($\"\"\"{path} done\"\"\")\n    rows: for cell in grid {\n        for again in grid {\n            if again > cell {\n                continue rows\n            }\n        }\n        print(cell)\n    }\n    for i in (0..grid.length()).reversed() {\n        print(i)\n    }\n    print(match labelOf(read cursor).text.length() {\n        0 => \"empty\"\n        _ => \"full\"\n    })\n    var mixed = area(Shape.Rect(grid[0], 1)) ^\n        grid[1]\n    print(mixed)\n    if grid[0] == 1 && grid[1] == 1 &&\n        grid[2] == 1 {\n        print(\"ones\")\n    }\n    var names = HashMap<int, string> { {grid[0], \"one\"} }\n    print(names.length())\n    var packed = byte[8](0)\n    var header = Header.fromBytes(read packed)\n    print(header.size)\n    print((grid[0] == 1).toString())\n    match string.fromUtf8(packed[..1]) {\n        Ok(text) => print(text.length())\n        Error(cause) => print(cause.position)\n    }\n    var numbers = Channel<int>(1)\n    var tx = numbers.sender()\n    _ = tx.send(grid[0])\n    select {\n        numbers.receive() as n => print(n)\n        ended => print(\"ended\")\n    }\n    print(area(Shape.Rect(2, 3)) + cursor.label.text.length())\n}\n";
-    let path = std::env::temp_dir().join(format!("sg-complete-shapes-{}.sg", std::process::id()));
+/// Asks for each name of `places`, written after the text beside it in `text`, with the name
+/// taken away alone and with the line cut there: each is offered.
+fn offered_in(file: &str, text: &str, places: &[(&str, &str)]) {
+    let path = std::env::temp_dir().join(format!("sg-complete-{file}-{}.sg", std::process::id()));
     std::fs::write(&path, text).unwrap();
     let offered = |before: &str, name: &str, cut: bool| -> bool {
         let at = text.find(before).unwrap_or_else(|| panic!("`{before}` is in the program")) + before.len();
@@ -255,6 +260,39 @@ fn what_is_offered_in_the_shapes_once_missed() {
         let found = sg::complete::offered(&path, false, HashMap::from([(path.clone(), written)]), &path, &path, at, &[]);
         found.is_some_and(|(_, items)| items.iter().any(|item| item.label == name))
     };
+    for cut in [false, true] {
+        for (before, name) in places {
+            assert!(offered(before, name, cut), "`{name}` after `{before}`, {}", if cut { "the line cut" } else { "the whole line" });
+        }
+    }
+    std::fs::remove_file(&path).unwrap();
+}
+
+/// What is offered in the shapes the completion once missed (choice 2793): the count of an array
+/// named by a const of a block, a type in the one field of a struct that names a source, the
+/// parameter after `from`, a name in a pattern of an `or` after the first, a `when` and an arm of a
+/// `select` cut before their `=>`, an item of a value over several lines cut before its comma, a
+/// dot after a `{...}` of an interpolated text in the head of an `if`, the `clone` of a box, a
+/// function of an alias of a number, the `compare` the language makes for an enum, a raw text with
+/// values, a loop with a label, a range in brackets, a `match` inside a call, a value that goes
+/// on below after an operator, the token and the place of a `lock`, a type inside `<>` in a
+/// variant, the type a method of a union gives, the head of an `if` over two lines, an item of a
+/// `HashMap`, the `fromBytes` of a struct of structs of numbers, and the `toString` of a `bool` and the
+/// `position` of a `TextError`, which had no row in the pages of the library.
+///
+/// And those a look at every name found since: a value in the default of a parameter of an
+/// interface's method and of the method that answers it, cut so that the two no longer agree, also
+/// a default no const holds, `Settings {}`; a type parameter after `where` in the head of a struct
+/// that names an interface, and one of a method of an enum; a parameter after `from` in the head of
+/// a generic function; a method of an interface through a box of a type parameter; the parameter of
+/// a lambda in a call that lacks its last arguments; a type of a module inside `std` after `std.`;
+/// and a line of a value or of a head written over several: the first line cut, with the lines
+/// below it going on from what it no longer writes, and a line below, which closes what the lines
+/// above it opened.
+#[test]
+fn what_is_offered_in_the_shapes_once_missed() {
+    sg::fetch::fetch_nothing();
+    let text = "alias Count = int\n\nstruct Label {\n    string text\n}\n\nstruct Point : ICopyable {\n    int x\n}\n\nstruct Cursor<from source> {\n    read Label label\n}\n\nread Label labelOf(read Cursor c) from c.source {\n    return c.label\n}\n\nenum Level : sbyte, ICopyable, IComparable {\n    High = 1\n    Low = -1\n}\n\nunion Shape {\n    Rect(int width, int height)\n    Square(int side, int same)\n    Many(List<Shape> parts)\n\n    Shape unit() {\n        return Shape.Rect(1, 1)\n    }\n}\n\nstruct Queue {\n    List<int> items\n    bool done\n}\n\nstruct Bits {\n    byte low\n    ushort high\n}\n\nstruct Header {\n    Bits bits\n    uint size\n}\n\nint? take(shared locked Queue queue, CancellationToken token) {\n    int? item = null\n    lock (read token) queue as q when q.items.length() > 0 || q.done {\n        if q.items.length() > 0 {\n            item = q.items.removeLast()\n        }\n    } cancelled {\n        print(\"gave up\")\n    }\n    return item\n}\n\nstruct Pair {\n    string left\n    string right\n}\n\nint area(Shape s) {\n    return match s {\n        Rect(w, h) or Square(w, h) when w > 0 => w * h\n        Many(parts) => (int)parts.length()\n        _ => 0\n    }\n}\n\nvoid main() {\n    const int Cells = 3\n    int[Cells] grid = int[Cells](1)\n    var label = Label { text = \"a\".clone() }\n    var cursor = Cursor { label = read label }\n    var p = Pair {\n        left = label.text.clone(),\n        right = \"R\".clone(),\n    }\n    var path = \"a/b\".clone()\n    if path.startsWith(read $\"{p.left}/\".toString()) || path.endsWith(\"b\") {\n        print(path)\n    }\n    var boxed = new Point { x = 1 }\n    var copy = boxed.clone()\n    print(copy.x + (Count.parse(\"2\") ?? 0) + Level.High.compare(read Level.Low))\n    print($\"\"\"{path} done\"\"\")\n    rows: for cell in grid {\n        for again in grid {\n            if again > cell {\n                continue rows\n            }\n        }\n        print(cell)\n    }\n    for i in (0..grid.length()).reversed() {\n        print(i)\n    }\n    print(match labelOf(read cursor).text.length() {\n        0 => \"empty\"\n        _ => \"full\"\n    })\n    var mixed = area(Shape.Rect(grid[0], 1)) ^\n        grid[1]\n    print(mixed)\n    if grid[0] == 1 && grid[1] == 1 &&\n        grid[2] == 1 {\n        print(\"ones\")\n    }\n    var names = HashMap<int, string> { {grid[0], \"one\"} }\n    print(names.length())\n    var packed = byte[8](0)\n    var header = Header.fromBytes(read packed)\n    print(header.size)\n    print((grid[0] == 1).toString())\n    match string.fromUtf8(packed[..1]) {\n        Ok(text) => print(text.length())\n        Error(cause) => print(cause.position)\n    }\n    var numbers = Channel<int>(1)\n    var tx = numbers.sender()\n    _ = tx.send(grid[0])\n    select {\n        numbers.receive() as n => print(n)\n        ended => print(\"ended\")\n    }\n    print(area(Shape.Rect(2, 3)) + cursor.label.text.length())\n}\n";
     let places = [
         ("    int[", "Cells"),
         ("= int[", "Cells"),
@@ -285,12 +323,29 @@ fn what_is_offered_in_the_shapes_once_missed() {
         ("== 1).", "toString"),
         ("print(cause.", "position"),
     ];
-    for cut in [false, true] {
-        for (before, name) in places {
-            assert!(offered(before, name, cut), "`{name}` after `{before}`, {}", if cut { "the line cut" } else { "the whole line" });
-        }
-    }
-    std::fs::remove_file(&path).unwrap();
+    offered_in("shapes", text, &places);
+    let text = "interface IShape {\n    double area(read this)\n}\n\nenum Level : ICopyable, IEquatable {\n    High\n    Low\n\n    T choose<T>(this, T one, T two) {\n        match this {\n            High => { return one }\n            Low => { return two }\n        }\n    }\n}\n\nconst int Limit = 3\n\nstruct Settings {\n    int width = 4\n}\n\ninterface ISource {\n    int most(read this, Level level = Level.High, int limit = Limit * 2, Settings settings = Settings {})\n}\n\nstruct Up : ISource {\n    int at\n\n    int most(read this, Level level = Level.High, int limit = Limit * 2, Settings settings = Settings {}) {\n        return level == Level.High ? limit + settings.width : this.at\n    }\n}\n\nstruct Kept<T> : IFormattable where T : IFormattable {\n    T value\n}\n\nstruct Square : IShape {\n    double side\n\n    double area(read this) {\n        return this.side * this.side\n    }\n}\n\nunion Wrong {\n    Statement(string text)\n    Other\n}\n\nread T pick<T>(read List<T> items) from items {\n    return items[0]\n}\n\ndouble first<T>(read List<T*> shapes) where T : IShape {\n    return shapes[0].area()\n}\n\nint best(read List<int> xs, read Func<read int, bool> keep, read Func<read int, int> score) {\n    var most = 0\n    for x in xs {\n        if keep(x) && score(x) > most {\n            most = score(x)\n        }\n    }\n    return most\n}\n\nint sum(read int[] values) {\n    var total = 0\n    for value in values {\n        total += value\n    }\n    return total\n}\n\nResult<int, Wrong> counted(read string name, read List<int> values) {\n    if values.length() == 0 {\n        return Error(Wrong.Statement(\n            $\"table {name} has {values.length()} values\".toString()))\n    }\n    return Ok((int)values.length())\n}\n\nint digits(read string text) {\n    var bytes = text.asBytes()\n    var at = 0\n    while at < bytes.length() && (bytes[at] >= '0' && bytes[at] <= '9'\n            || bytes[at] == '.' && at > 0) {\n        at += 1\n    }\n    return at\n}\n\nvoid main() {\n    var xs = List<int> { 1, 2, 3 }\n    print(best(read xs, x => x != 2, x => x * 3))\n    print(std.Hex.encode(\"Hi\".asBytes()))\n    print(pick(read xs))\n    print(Level.High.choose(1, 2))\n    var up = Up { at = 1 }\n    print(up.most())\n    var kept = Kept<int> { value = 4 }\n    print(kept)\n    var shapes = List<Square*>()\n    shapes.add(new Square { side = 2.0 })\n    print(first(read shapes))\n    match counted(\"t\", read xs) {\n        Ok(count) => print(count)\n        Error(_) => print(\"none\")\n    }\n    print(digits(\"12.5\"))\n    print(sum(read int[3] {\n        xs[0], best(read xs, x => x > 0, x => x), 3 }))\n}\n";
+    let places = [
+        ("int most(read this, Level level = Level.", "High"),
+        ("Level level = Level.High, int limit = ", "Limit"),
+        ("int at\n\n    int most(read this, Level level = Level.", "High"),
+        ("int limit = Limit * 2, Settings settings = ", "Settings"),
+        ("int at\n\n    int most(read this, Level level = Level.High, int limit = Limit * 2, Settings settings = ", "Settings"),
+        ("struct Kept<T> : IFormattable where ", "T"),
+        ("T choose<T>(this, ", "T"),
+        ("(read List<T> items) from ", "items"),
+        ("    return shapes[0].", "area"),
+        ("print(best(read xs, x => ", "x"),
+        ("print(std.", "Hex"),
+        ("return Error(Wrong.", "Statement"),
+        ("            $\"table {", "name"),
+        ("} values\".", "toString"),
+        ("    while at < ", "bytes"),
+        ("            || ", "bytes"),
+        ("        xs[0], ", "best"),
+        ("print(digits(\"12.5\"))\n    print(", "sum"),
+    ];
+    offered_in("shapes-since", text, &places);
 }
 
 /// What is offered in a program that is one file of a folder costs the same whatever else the

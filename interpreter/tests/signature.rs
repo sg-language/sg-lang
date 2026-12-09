@@ -47,8 +47,13 @@ fn places_in_call(text: &str, paren: usize) -> Vec<(usize, usize)> {
     let mut places = vec![(paren + 1, 0)];
     let mut depth = 0;
     let mut commas = 0;
-    for token in &tokens[first..] {
+    // How deep in the types a type holds, `HashMap<string, int>()`: their commas are not the call's.
+    let mut types = 0;
+    for (number, token) in tokens.iter().enumerate().skip(first) {
         match token.tok {
+            Tok::Lt if sg::signature::opens_types(&tokens, number) => types += 1,
+            Tok::Gt if types > 0 => types -= 1,
+            _ if types > 0 => {}
             Tok::LParen | Tok::LBracket | Tok::LBrace => depth += 1,
             Tok::RParen | Tok::RBracket | Tok::RBrace => {
                 depth -= 1;
@@ -70,10 +75,23 @@ fn places_in_call(text: &str, paren: usize) -> Vec<(usize, usize)> {
     places
 }
 
+/// The lines `SG_SIGNATURE_AT` names, if it is set: a file with a `path:line` in each of its
+/// lines, as a run writes a miss, so that what a run of every call missed is asked again alone,
+/// in seconds. The line is the one the name of the call is written on.
+fn places_named() -> Option<std::collections::HashSet<(String, usize)>> {
+    let listed = std::fs::read_to_string(std::env::var_os("SG_SIGNATURE_AT")?).expect("the file `SG_SIGNATURE_AT` names is read");
+    let place = |word: &str| {
+        let (path, line) = word.rsplit_once(':')?;
+        Some((path.to_string(), line.parse().ok()?))
+    };
+    Some(listed.lines().filter_map(|line| line.split('\t').find_map(place)).collect())
+}
+
 #[test]
 fn a_call_written_shows_what_it_calls() {
     sg::fetch::fetch_nothing();
     let programs = programs();
+    let only = places_named();
     let next = AtomicUsize::new(0);
     let (asked, passed_over, arms) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0));
     let missed: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -98,12 +116,16 @@ fn a_call_written_shows_what_it_calls() {
                         calls.push((file, each.span.start, each.span.end, each.target.clone()));
                     }
                 }
-                // `SG_SIGNATURE_ALL` asks about every call, as a slower look for holes.
-                let step = if std::env::var_os("SG_SIGNATURE_ALL").is_some() { 1 } else { calls.len().div_ceil(PER_PROGRAM).max(1) };
+                // `SG_SIGNATURE_ALL` asks about every call, as a slower look for holes; so does
+                // `SG_SIGNATURE_AT`, on the lines it names alone.
+                let step = if std::env::var_os("SG_SIGNATURE_ALL").is_some() || only.is_some() { 1 } else { calls.len().div_ceil(PER_PROGRAM).max(1) };
                 for (file, start, end, target) in calls.into_iter().step_by(step) {
                     let read = &sources.files[file];
                     let text = &sources.text[read.start..read.end];
                     let name = &text[start..end];
+                    if only.as_ref().is_some_and(|only| !only.contains(&(read.path.clone(), text[..start].matches('\n').count() + 1))) {
+                        continue;
+                    }
                     // What is looked for: the line that declares it, or a row of its page.
                     let expected = match &target {
                         Target::Symbol(id) if matches!(index.symbols[*id].kind, SymbolKind::Function | SymbolKind::Method | SymbolKind::Variant) => Some(index.symbols[*id].shown.replace("std.", "")),
@@ -168,4 +190,52 @@ fn a_call_written_shows_what_it_calls() {
     // A member of the language shows the row of its page: one with no row is a gap of the pages
     // (website/docs/library/), as where completion offers it (`tests/complete.rs`).
     assert!(no_row.is_empty(), "members of the language with no row in the pages of the library: {no_row:?}");
+}
+
+/// What is shown in the shapes the signature help once missed, which a look at every call found:
+/// a call with a type that holds types before the cursor, `put(HashMap<string, int>(), `, whose
+/// comma is not the call's; a call on a line that goes on from the lines above it, with what
+/// they opened to close; one in the first line of a head written over two, the second starting
+/// with its operator; and one in a line whose lines below go on from what the line cut no
+/// longer writes: the arms of a `match` in a value, the items of an array in a call.
+#[test]
+fn what_is_shown_in_the_shapes_once_missed() {
+    sg::fetch::fetch_nothing();
+    let text = "struct Pair {\n    string left\n    string right\n}\n\nunion Wrong {\n    Statement(string text)\n    Other\n}\n\nint best(read List<int> xs, read Func<read int, bool> keep, read Func<read int, int> score) {\n    var most = 0\n    for x in xs {\n        if keep(x) && score(x) > most {\n            most = score(x)\n        }\n    }\n    return most\n}\n\nint sum(read int[] values) {\n    var total = 0\n    for value in values {\n        total += value\n    }\n    return total\n}\n\nint put(HashMap<string, int> seen, int more) {\n    return (int)seen.length() + more\n}\n\nbool isDigit(byte b) {\n    return b >= '0' && b <= '9'\n}\n\nResult<int, Wrong> counted(read string name, read List<int> values) {\n    if values.length() == 0 {\n        return Error(Wrong.Statement(\n            $\"table {name} has {values.length()} values\".toString()))\n    }\n    return Ok((int)values.length())\n}\n\nint digits(read string text) {\n    var bytes = text.asBytes()\n    var at = 0\n    while at < bytes.length() && (isDigit(bytes[at])\n            || bytes[at] == '.' && at > 0) {\n        at += 1\n    }\n    return at\n}\n\nstring pairOf(int k) {\n    var p = Pair { left = \"L\".clone(), right = match k {\n        0 => \"R\".clone()\n        _ => return \"no pair\".clone()\n    } }\n    return $\"{p.left}{p.right}\".toString()\n}\n\nvoid main() {\n    var xs = List<int> { 1, 2, 3 }\n    print(put(HashMap<string, int>(), 1))\n    match counted(\"t\", read xs) {\n        Ok(count) => print(count)\n        Error(_) => print(\"none\")\n    }\n    print(digits(\"12.5\"))\n    print(pairOf(0))\n    print(sum(read int[3] {\n        xs[0], best(read xs, x => x > 0, x => x), 3 }))\n}\n";
+    let path = std::env::temp_dir().join(format!("sg-signature-shapes-{}.sg", std::process::id()));
+    std::fs::write(&path, text).unwrap();
+    // `before` ends with the `(` of the call or with a comma of it, where the cursor is; the
+    // line is whole, or cut there as it is being written.
+    let shown = |before: &str, cut: bool| -> Option<(Vec<String>, usize)> {
+        let at = text.find(before).unwrap_or_else(|| panic!("`{before}` is in the program")) + before.len();
+        let line_end = text[at..].find('\n').map_or(text.len(), |end| at + end);
+        let written = match cut {
+            true => format!("{}{}", &text[..at], &text[line_end..]),
+            false => text.to_string(),
+        };
+        let found = sg::signature::at_cursor(&path, false, HashMap::from([(path.clone(), written)]), &path, &path, at, &[]);
+        found.map(|help| (help.signatures.into_iter().map(|each| each.label).collect(), help.active_parameter))
+    };
+    // What the label shown holds, and the parameter being written.
+    let places = [
+        ("print(put(", "put", 0),
+        ("print(put(HashMap<string, int>(), ", "put", 1),
+        ("return Error(Wrong.Statement(", "Statement", 0),
+        ("} values\".toString(", "toString", 0),
+        ("    while at < bytes.length(", "length", 0),
+        ("&& (isDigit(", "isDigit", 0),
+        ("var p = Pair { left = \"L\".clone(", "clone", 0),
+        ("print(pairOf(0))\n    print(", "print", 0),
+        ("print(pairOf(0))\n    print(sum(", "sum", 0),
+        ("        xs[0], best(", "best", 0),
+        ("        xs[0], best(read xs, ", "best", 1),
+    ];
+    for cut in [false, true] {
+        for (before, name, parameter) in places {
+            let found = shown(before, cut);
+            let right = found.as_ref().is_some_and(|(labels, at)| *at == parameter && labels.iter().any(|label| label.contains(name)));
+            assert!(right, "`{name}` after `{before}`, {}: {found:?}", if cut { "the line cut" } else { "the whole line" });
+        }
+    }
+    std::fs::remove_file(&path).unwrap();
 }

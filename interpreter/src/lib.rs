@@ -533,13 +533,24 @@ fn without_wrong<T, F: FnOnce(&ast::Program, &check::Decls) -> T>(sources: &Sour
     // type in front of a dot.
     let hole = sources.text.find(check::HOLE);
     let mut carried = check::Recorder::default();
+    // Whether the const that holds the place, the default value of a parameter, was read: until
+    // then it stays when its function is left out for something else, a head that is not what
+    // an interface asks for, so that the check reads it alone and notes what is seen there.
+    let mut read = false;
     loop {
         let (prog, _) = parse_all(sources, true);
         let mut prog = finish(prog, sources).ok()?;
-        let unit = unit_at(&prog, at)?;
-        if gone.contains(&unit) {
-            return None;
+        for unit in &gone {
+            leave_out(&mut prog, *unit, hole.filter(|_| !read));
         }
+        // A mistake in that const, from the type of its parameter to the end of its value. Once
+        // its function is gone it is the unit itself, also for a mistake in its type.
+        let holds = |decl: &ast::ConstDecl, place: usize| decl.init.span.start <= place && place <= decl.init.span.end;
+        let whole = |decl: &ast::ConstDecl| diag::Span::new(decl.ty.span.start.min(decl.name_span.start), decl.init.span.end);
+        let asked = hole.and_then(|hole| prog.consts.iter().find(|decl| holds(decl, hole) && whole(decl).start <= at && at <= whole(decl).end));
+        let alone = asked.map(|decl| Unit { key: decl.name_span.start, extent: whole(decl), used: false });
+        let unit = unit_at(&prog, at).filter(|unit| !gone.contains(unit)).or(alone.filter(|unit| !gone.contains(unit)))?;
+        read |= asked.is_some();
         let inside = |span: &diag::Span| unit.extent.start <= span.start && span.end <= unit.extent.end;
         if let Some(left) = noted.take().filter(|_| hole.is_some_and(|hole| inside(&diag::Span::new(hole, hole)))) {
             carried.refs.extend(left.refs.into_iter().filter(|(span, _)| inside(span)));
@@ -551,9 +562,7 @@ fn without_wrong<T, F: FnOnce(&ast::Program, &check::Decls) -> T>(sources: &Sour
             }
         }
         gone.push(unit);
-        for unit in &gone {
-            leave_out(&mut prog, *unit);
-        }
+        leave_out(&mut prog, unit, hole.filter(|_| !read));
         match check::check_or_back(&mut prog, &sources.text, true, Some(carried.clone()), then) {
             Ok((_, seen)) => return Some(seen),
             Err(wrong) => {
@@ -591,6 +600,7 @@ fn unit_at(prog: &ast::Program, at: usize) -> Option<Unit> {
         .iter()
         .chain(prog.structs.iter().flat_map(|decl| &decl.methods))
         .chain(prog.enums.iter().flat_map(|decl| &decl.methods))
+        .chain(prog.interfaces.iter().flat_map(|decl| &decl.methods))
         .flat_map(|func| func.params.iter().map(|param| &param.default))
         .chain(prog.structs.iter().flat_map(|decl| decl.fields.iter().map(|field| &field.default)))
         .filter_map(|default| match default {
@@ -607,8 +617,10 @@ fn unit_at(prog: &ast::Program, at: usize) -> Option<Unit> {
 
 /// Takes a unit out of the program, with the consts and statics of the blocks written in it. A
 /// method the language calls by its name goes with what its type says it is that asks for it, so
-/// that the type stays.
-fn leave_out(prog: &mut ast::Program, unit: Unit) {
+/// that the type stays. A const in it that holds `hole`, where the language server asked what may
+/// be written (choice 2527), stays to be read alone: the default value of a parameter of a
+/// function left out for something else, a head that is not what an interface asks for.
+fn leave_out(prog: &mut ast::Program, unit: Unit, hole: Option<usize>) {
     if unit.used {
         for file in prog.files.iter_mut() {
             file.uses.retain(|(_, span)| *span != unit.extent);
@@ -644,7 +656,8 @@ fn leave_out(prog: &mut ast::Program, unit: Unit) {
         decl.methods.retain(|method| kept(&method.name_span));
         decl.variants.retain(|variant| kept(&variant.span));
     }
-    prog.consts.retain(|decl| kept(&decl.name_span) && (decl.local.is_none() || outside(&decl.name_span)));
+    let asked = |decl: &ast::ConstDecl| hole.is_some_and(|hole| decl.init.span.start <= hole && hole <= decl.init.span.end);
+    prog.consts.retain(|decl| kept(&decl.name_span) && (decl.local.is_none() || outside(&decl.name_span) || asked(decl)));
     // A flag of a `flags enum` that is left out is no longer seen by the flags below it, and one
     // with nothing written is the bit after the flags still above it.
     let live: std::collections::HashSet<String> = prog.consts.iter().map(|decl| decl.name.clone()).collect();

@@ -10711,7 +10711,8 @@ impl<'a> Checker<'a> {
         let mut seen: HashSet<&str> = HashSet::new();
         let mut scope = Vec::new();
         for var in self.scopes.iter().rev().flat_map(|scope| scope.vars.iter().rev()) {
-            if var.name != HOLE && seen.insert(&var.name) {
+            // A variable no one can name, `#lent` of a call given lambdas, is the checker's own.
+            if var.name != HOLE && !var.name.starts_with('#') && seen.insert(&var.name) {
                 scope.push((var.name.clone(), var.declared.clone()));
             }
         }
@@ -10748,6 +10749,21 @@ impl<'a> Checker<'a> {
             }
             let mut copy = arg.clone();
             let _ = self.expr(&mut copy, None);
+        }
+    }
+
+    /// Asked what may be written at `HOLE` (choice 2527) in a lambda that is an argument of a
+    /// call cut short where it is being written, `best(read xs, x => `: the call is refused for
+    /// the arguments it lacks before any is read, and a lambda read alone has no types for its
+    /// parameters. Its body is read first, on a copy, with the types its parameter gives them,
+    /// as it is read to find what it returns, so that they are seen at the place.
+    fn hole_as(&mut self, args: &[Expr], params: &[Ty]) {
+        let Some(hole) = self.names.hole() else { return };
+        let Some(place) = args.iter().position(|arg| arg.span.start <= hole && hole <= arg.span.end) else { return };
+        if let (Some(Ty::Func(takes, _, waits)), ExprKind::Lambda(lambda)) = (params.get(place).map(Ty::strip_borrow), &args[place].kind) {
+            if takes.len() == lambda.params.len() {
+                let _ = self.lambda_result(&args[place], takes.to_vec(), *waits);
+            }
         }
     }
 
@@ -21057,6 +21073,9 @@ impl<'a> Checker<'a> {
     /// written, any other value by its const; lent for a `read` parameter.
     fn fill_defaults(&mut self, name: &str, sig: &FuncSig, args: &mut Vec<Expr>, span: Span) -> Res<()> {
         let required = sig.defaults.iter().take_while(|default| default.is_none()).count();
+        if args.len() < required {
+            self.hole_as(args, &sig.params);
+        }
         if required == sig.params.len() {
             return Ok(());
         }
