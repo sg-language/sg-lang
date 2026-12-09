@@ -1,0 +1,7 @@
+// Nothing is ended where nothing is open (choice 3240).
+
+void main() {
+    var w = JsonWriter.create()
+    print(w.text().length())
+    w.endArray()
+}

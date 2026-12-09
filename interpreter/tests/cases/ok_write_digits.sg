@@ -1,0 +1,43 @@
+// A whole number written at every count of digits, 1 to 20, at both sides of each power of ten and at the
+// ends of a `long` and a `ulong`, by `print`, into a text, and with zeros before it (`{n:D4}`): compiled code
+// writes two digits for each division by a hundred (choice 3244), and what it writes is what the interpreter
+// writes. Two hundred thousand numbers written and read back sum to the same.
+
+void show(long n) {
+    var text = string.withCapacity(8)
+    text.write(n)
+    print($"{n} {text} {n:D4} {n:D20}")
+}
+
+void main() {
+    long p = 1
+    for _ in 0..19 {
+        show(p - 1)
+        show(p)
+        show(p + 1)
+        show(0 - p)
+        show(1 - p)
+        p = p.wrappingMultiply(10)
+    }
+    show(long.MaxValue)
+    show(long.MinValue)
+    ulong big = ulong.MaxValue
+    var text = string.withCapacity(8)
+    text.write(big)
+    text.write(' ')
+    ulong twenty = 10000000000000000000
+    ulong nineteen = 9999999999999999999
+    text.write(twenty)
+    text.write(' ')
+    text.write(nineteen)
+    print($"{big} {text} {big:D20}")
+    long sum = 0
+    for i in 0..200000 {
+        long v = (long)i * 7919 - 500000000
+        var t = string.withCapacity(8)
+        t.write(v)
+        sum += (long.parse(read t) ?? 0) - v
+        sum += (long)t.length()
+    }
+    print(sum)
+}

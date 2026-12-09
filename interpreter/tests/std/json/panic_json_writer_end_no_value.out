@@ -1,0 +1,5 @@
+{"id":
+panic: JsonWriter.endObject: the last name has no value yet
+  --> json/panic_json_writer_end_no_value.sg:8:5
+ 8 |     w.endObject()
+   |     ^^^^^^^^^^^^^

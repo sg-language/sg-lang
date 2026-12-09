@@ -22,6 +22,33 @@ string nested(nint depth, bool objects) {
     return text
 }
 
+// What `Json.encodeTo` passes on to a stream, in blocks and with nothing asked of the stack, is the
+// text `Json.encode` gives (choice 3253).
+bool streamed(read JsonValue value, read string text, JsonOptions options) {
+    var stream = MemoryWriter.create()
+    bool written = false
+    match Json.encodeTo(ref stream, read value, options) {
+        Ok => written = true
+        Error(_) => {}
+    }
+    var sent = stream.take()
+    if !written {
+        return false
+    }
+    match Json.encode(read value, options) {
+        Ok(whole) => {
+            if whole != text {
+                return false
+            }
+        }
+        Error(_) => return false
+    }
+    match string.fromUtf8(read sent) {
+        Ok(passed) => return passed == text
+        Error(_) => return false
+    }
+}
+
 void main() {
     nint depth = 5000
     var options = JsonOptions { maxDepth = 5001 }
@@ -29,7 +56,7 @@ void main() {
         var text = nested(depth, objects)
         var value = Json.parse(read text, options) ?? JsonValue.Null
         var back = value.toJson(options)
-        print($"{text.length()} {back == text} {back[0..30]}")
+        print($"{text.length()} {back == text && streamed(read value, read text, options)} {back[0..30]}")
         // One level deeper than the limit, read and written.
         var tight = JsonOptions { maxDepth = (int)depth }
         match Json.parse(read text, tight) {

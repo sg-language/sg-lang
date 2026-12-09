@@ -7,6 +7,9 @@
 // or an exponent is a `Number`. Nothing maps a struct of the program on its own: the program writes
 // its `toJson` and `fromJson` by hand. Beneath all reading is `JsonReader`, which is given bytes and
 // lends its tokens (choices 3240, 3248 to 3251): `Json.parse` puts what its steps find into values.
+// All writing goes into the text of a `JsonWriter` (choices 3252 to 3256), which writes the tokens a
+// program gives it and holds them to the structure of JSON; `Json.encode` and `Json.encodeTo` write
+// a `JsonValue` into it, and give back what JSON cannot write as an error where `toJson` panics.
 
 const char[16] JsonHexDigits = { '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f' }
 
@@ -108,15 +111,15 @@ public union JsonValue : IEquatable, IFormattable {
         }
     }
 
-    // The value as JSON: with no spaces, `{"name":"Ada","tags":[1,2]}`, or on lines, each level
-    // `indent` spaces further in, `"name": value` in an object, an empty array or object staying
-    // `[]` or `{}`. Arrays and objects nested deeper than `maxDepth`, 128 unless said, are a panic,
-    // as `Json.parse` with the same options reads no deeper.
+    // The value as JSON, as `Json.encode` writes it. What JSON cannot write is a panic here, a
+    // `NaN`, an infinity, and arrays and objects nested deeper than `maxDepth`, 128 unless said, as
+    // `Json.parse` with the same options reads no deeper; `Json.encode` gives it back as an error.
     public string toJson(read this, JsonOptions options = JsonOptions {}) {
-        options.check()
-        var text = string.withCapacity(64)
-        writeJsonValue(ref text, this, options.indent ?? -1, 0, options.maxDepth)
-        return text
+        match Json.encode(this, options) {
+            Ok(text) => return text
+            Error(e) => jsonWritePanic(read e.kind)
+        }
+        return ""
     }
 
     // `$"{value}"` writes what `toJson` gives.
@@ -405,6 +408,10 @@ public open union JsonErrorKind : IEquatable, IFormattable {
     // Bytes that are not UTF-8, in a name or a string or where a character is looked for; only
     // from bytes: a `string` holds none.
     InvalidUtf8
+    // In writing: a `NaN` or an infinity, which JSON has no way to write.
+    NotFinite
+    // In writing: the stream the text is passed on to failed.
+    Write(IoError cause)
 
     public void format(read this, ref Formatter f) {
         match this {
@@ -427,31 +434,42 @@ public open union JsonErrorKind : IEquatable, IFormattable {
             TooDeep(limit) => f.write($"nested deeper than {limit}")
             TrailingText => f.write("text after the value")
             InvalidUtf8 => f.write("bytes that are not UTF-8")
+            NotFinite => f.write("a number that is NaN or an infinity, which JSON cannot write")
+            Write(cause) => f.write($"cannot write: {cause}")
         }
     }
 }
 
 // Where a text stops being JSON, and why: `line 3, column 14: duplicate key "id"`. The line and the
-// column count from 1, the column in characters.
+// column count from 1, the column in characters. An error of writing has no place in a text: its
+// line and its column are 0, and it is written as its kind alone, `nested deeper than 128`.
 public struct JsonError : IEquatable, IFormattable {
     public readonly long line
     public readonly long column
     public readonly JsonErrorKind kind
 
     public void format(read this, ref Formatter f) {
+        if this.line == 0 {
+            f.write($"{this.kind}")
+            return
+        }
         f.write($"line {this.line}, column {this.column}: {this.kind}")
     }
 }
 
 // How JSON is written and read, when not on one line and to 128 levels:
-// `v.toJson(JsonOptions { indent = 2 })`, `Json.parse(text, JsonOptions { maxDepth = 512 })`.
+// `Json.encode(read v, JsonOptions { indent = 2 })`, `Json.parse(text, JsonOptions { maxDepth = 512 })`.
 // Arrays and objects open are kept on a list in reading, and in writing where the stack runs low.
 public struct JsonOptions : ICopyable {
-    // How deep arrays and objects may be nested: as many are written and read, one more is a panic
-    // in writing and a `TooDeep` in reading. At least 1.
+    // How deep arrays and objects may be nested: as many are written and read, one more is a
+    // `TooDeep`, in writing and in reading. At least 1.
     public int maxDepth = JsonDepthLimit
     // `null` for one line with no spaces; otherwise each level this many spaces further in.
     public int? indent = null
+    // `<`, `>`, `&`, U+2028 and U+2029 are written as `\u` escapes in every name and string, so
+    // that JSON put into a page of HTML never closes a `<script>`; a reader of JSON reads the same
+    // text (choice 3086).
+    public bool escapeHtml = true
 
     void check(read this) {
         if this.maxDepth < 1 {
@@ -475,6 +493,46 @@ public struct Json {
             Ok(value) => return Ok(value)
             Error(fault) => return Error(jsonErrorAt(bytes, fault.position, fault.kind))
         }
+    }
+
+    // The text of `value`: on one line with no spaces, `{"name":"Ada","tags":[1,2]}`, or with
+    // the `indent` of `options` on lines, each level that many spaces further in, `"name": value`
+    // in an object, an empty array or object staying `[]` or `{}`. What JSON cannot write is given
+    // back: `NotFinite` for a `NaN` or an infinity, `TooDeep` for arrays and objects nested deeper
+    // than `maxDepth` (choices 3238 and 3253).
+    public Result<string, JsonError> encode(read JsonValue value, JsonOptions options = JsonOptions {}) {
+        var w = JsonWriter.create(options)
+        jsonWriteValue(ref w, value)
+        return w.take()
+    }
+
+    // The same text, passed on to `writer` each time 64 KB of it are written, so a value of any
+    // size is written with a buffer of one: no text of the whole value is made. An error of the
+    // stream is `Write`. After an error the stream holds the part of the text written before it;
+    // the stream itself is not flushed.
+    public Result<void, JsonError> encodeTo(ref IWriter writer, read JsonValue value, JsonOptions options = JsonOptions {}) {
+        var w = JsonWriter.create(options)
+        _ = w.ready()
+        match jsonWriteDeep(ref w, value, 0, ref writer, JsonBlock) {
+            Ok => {}
+            Error(cause) => return Error(JsonError { line = 0, column = 0, kind = JsonErrorKind.Write(cause) })
+        }
+        if w.fault != JsonWroteWell {
+            return Error(w.kept())
+        }
+        match w.flushTo(ref writer) {
+            Ok => {}
+            Error(cause) => return Error(JsonError { line = 0, column = 0, kind = JsonErrorKind.Write(cause) })
+        }
+        return Ok()
+    }
+}
+
+// `toJson` and `$"{value}"` have no way to give an error back.
+void jsonWritePanic(read JsonErrorKind kind) {
+    match kind {
+        TooDeep(limit) => panic($"JSON nested deeper than {limit} cannot be written: `JsonOptions {{ maxDepth = ... }}` writes deeper, and `Json.encode` gives the error back")
+        _ => panic("JSON has no NaN and no infinity: only finite numbers can be written, and `Json.encode` gives the error back")
     }
 }
 
@@ -1116,18 +1174,187 @@ string jsonQuoted(read string text) {
     return quoted
 }
 
-// Only what JSON must have escaped is: the quote, the backslash and the control characters.
-void writeJsonString(ref string target, read string text) {
+// What a `JsonWriter` waits for.
+const int JsonWriteTop = 0
+// A value of the array open, or its end.
+const int JsonWriteItem = 1
+// A name of the object open, or its end.
+const int JsonWriteName = 2
+// The value of the name just written.
+const int JsonWriteValue = 3
+// Nothing: the value has ended.
+const int JsonWriteDone = 4
+// Nothing: an error is kept.
+const int JsonWriteFailed = 5
+
+// The error a `JsonWriter` keeps.
+const int JsonWroteWell = 0
+const int JsonWroteNotFinite = 1
+const int JsonWroteTooDeep = 2
+
+// How much text `Json.encodeTo` gathers before it passes it on.
+const nint JsonBlock = 65536
+
+// The bytes a text of JSON never holds as they are, looked for eight at a time (choice 3244). A
+// byte with `JsonQuoteFold` put into it is `"` for a quote and, where what closes a tag of HTML is
+// escaped, for `&` too, which is a quote with one bit more; `<` and `>` are told apart by one bit as
+// well, and U+2028 and U+2029 begin with the byte 0xE2. Where they are not escaped, the byte looked
+// for in their place is 0xFF, which no UTF-8 holds.
+const ulong JsonQuotes = 0x2222222222222222
+const ulong JsonSlashes = 0x5C5C5C5C5C5C5C5C
+const ulong JsonSpaces = 0x2020202020202020
+const ulong JsonAmpersandFold = 0x0404040404040404
+const ulong JsonAmpersands = 0x2626262626262626
+const ulong JsonAngleFold = 0x0202020202020202
+const ulong JsonAngles = 0x3E3E3E3E3E3E3E3E
+const ulong JsonSeparatorLeads = 0xE2E2E2E2E2E2E2E2
+const ulong JsonNoBytes = 0xFFFFFFFFFFFFFFFF
+
+// The same bytes one at a time, for the last of a text that are fewer than eight: 1 for a byte
+// that is always escaped, 2 for one that is looked at where what closes a tag of HTML is escaped.
+const byte[256] JsonMarked = {
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+}
+
+// The highest bit of each byte of `word` that a text of JSON does not hold as it is; the lowest
+// such bit is always right, and those above it may be set for a byte that is none.
+ulong jsonMarks(ulong word, bool html) {
+    ulong fold = 0
+    ulong quotes = JsonQuotes
+    ulong angleFold = 0
+    ulong angles = JsonNoBytes
+    ulong leads = JsonNoBytes
+    if html {
+        fold = JsonAmpersandFold
+        quotes = JsonAmpersands
+        angleFold = JsonAngleFold
+        angles = JsonAngles
+        leads = JsonSeparatorLeads
+    }
+    ulong quote = (word | fold) ^ quotes
+    ulong slash = word ^ JsonSlashes
+    ulong angle = (word | angleFold) ^ angles
+    ulong lead = word ^ leads
+    return ((quote.wrappingSubtract(JsonLowBits) & ~quote) | (slash.wrappingSubtract(JsonLowBits) & ~slash) | (angle.wrappingSubtract(JsonLowBits) & ~angle) | (lead.wrappingSubtract(JsonLowBits) & ~lead) | (word.wrappingSubtract(JsonSpaces) & ~word)) & JsonHighBits
+}
+
+// `text` as a string of JSON, in quotes. What JSON must have escaped is: the quote, the backslash
+// and the control characters; with `html`, `<`, `>`, `&`, U+2028 and U+2029 are written as `\u`
+// escapes too, so that the text put into a page of HTML never closes a `<script>` (choice 3086).
+// Most texts are short and hold nothing to escape, and are settled here: one shorter than eight
+// bytes a byte at a time, one of up to sixteen by the two words at its ends, which may lie over
+// each other. A longer one, and one that holds an escape, is written by `jsonWriteWords`, which is
+// kept apart so that what it keeps is not paid for by a name of four letters (a name written 1.5
+// ns sooner, M3 Max).
+void jsonWriteText(ref string target, read string text, bool html) {
     var bytes = text.asBytes()
+    nint length = bytes.length()
+    if length > 16 {
+        jsonWriteWords(ref target, text, html)
+        return
+    }
+    bool plain = false
+    if length < 8 {
+        byte marked = 1
+        if html {
+            marked = 3
+        }
+        nint at = 0
+        while at < length && (JsonMarked[(nint)bytes[at]] & marked) == 0 {
+            at += 1
+        }
+        plain = at >= length
+    } else {
+        plain = (jsonMarks(ulong.fromLittleEndian(bytes[0..8]), html) | jsonMarks(ulong.fromLittleEndian(bytes[length - 8..length]), html)) == 0
+    }
+    if !plain {
+        jsonWriteWords(ref target, text, html)
+        return
+    }
+    target.write('"')
+    target.write(text)
+    target.write('"')
+}
+
+// A text of any length as a string of JSON, as `jsonWriteText` says: the bytes are looked at
+// eight at a time (choice 3244), the last of them one at a time, and those between two escapes
+// are copied whole.
+void jsonWriteWords(ref string target, read string text, bool html) {
+    var bytes = text.asBytes()
+    nint length = bytes.length()
+    byte marked = 1
+    if html {
+        marked = 3
+    }
     target.write('"')
     nint run = 0
-    for i in 0..bytes.length() {
-        byte c = bytes[i]
-        if c >= 32 && c != '"' && c != '\\' {
-            continue
+    nint at = 0
+    while true {
+        if at + 8 <= length {
+            ulong fold = 0
+            ulong quotes = JsonQuotes
+            ulong angleFold = 0
+            ulong angles = JsonNoBytes
+            ulong leads = JsonNoBytes
+            if html {
+                fold = JsonAmpersandFold
+                quotes = JsonAmpersands
+                angleFold = JsonAngleFold
+                angles = JsonAngles
+                leads = JsonSeparatorLeads
+            }
+            while at + 8 <= length {
+                ulong word = ulong.fromLittleEndian(bytes[at..at + 8])
+                ulong quote = (word | fold) ^ quotes
+                ulong slash = word ^ JsonSlashes
+                ulong angle = (word | angleFold) ^ angles
+                ulong lead = word ^ leads
+                // The highest bit of each byte that is looked for; the lowest such bit is always
+                // right, and those above it may be set for a byte that is none.
+                ulong found = ((quote.wrappingSubtract(JsonLowBits) & ~quote) | (slash.wrappingSubtract(JsonLowBits) & ~slash) | (angle.wrappingSubtract(JsonLowBits) & ~angle) | (lead.wrappingSubtract(JsonLowBits) & ~lead) | (word.wrappingSubtract(JsonSpaces) & ~word)) & JsonHighBits
+                if found != 0 {
+                    at += found.trailingZeros() >> 3
+                    break
+                }
+                at += 8
+            }
         }
-        target.write(text[run..i])
-        run = i + 1
+        while at < length && (JsonMarked[(nint)bytes[at]] & marked) == 0 {
+            at += 1
+        }
+        if at >= length {
+            break
+        }
+        byte c = bytes[at]
+        if c >= 32 && c != '"' && c != '\\' {
+            if c == 0xE2 {
+                // U+2028 is E2 80 A8 and U+2029 is E2 80 A9; every other character that begins
+                // with the byte is written as it is.
+                if at + 2 >= length || bytes[at + 1] != 0x80 || (bytes[at + 2] != 0xA8 && bytes[at + 2] != 0xA9) {
+                    at += 1
+                    continue
+                }
+                target.write(text[run..at])
+                if bytes[at + 2] == 0xA8 {
+                    target.write("\\u2028")
+                } else {
+                    target.write("\\u2029")
+                }
+                at += 3
+                run = at
+                continue
+            }
+        }
+        target.write(text[run..at])
+        at += 1
+        run = at
         if c == '"' {
             target.write("\\\"")
         } else if c == '\\' {
@@ -1143,6 +1370,7 @@ void writeJsonString(ref string target, read string text) {
         } else if c == 12 {
             target.write("\\f")
         } else {
+            // A control character, or one of `<`, `>` and `&`: `<`.
             target.write("\\u00")
             target.write(JsonHexDigits[(nint)(c >> 4)])
             target.write(JsonHexDigits[(nint)(c & 15)])
@@ -1152,11 +1380,8 @@ void writeJsonString(ref string target, read string text) {
     target.write('"')
 }
 
-// A `Number` always has a `.` or an exponent, so that it is read back as a `Number`: `2.0`.
-void writeJsonNumber(ref string target, double value) {
-    if !value.isFinite() {
-        panic($"JSON has no {value}: only finite numbers can be written")
-    }
+// A `double` always has a `.` or an exponent, so that it is read back as a `Number`: `2.0`.
+void jsonWriteDouble(ref string target, double value) {
     nint start = target.length()
     target.write(value)
     // Only the bytes just written are looked at: the interpreter makes a cell of each byte it is
@@ -1171,96 +1396,510 @@ void writeJsonNumber(ref string target, double value) {
     target.write(".0")
 }
 
-// A new line and the spaces of `level`, when the text is indented.
-void writeJsonBreak(ref string target, int spaces, int level) {
-    if spaces < 0 {
-        return
-    }
-    target.write('\n')
-    for _ in 0..spaces * level {
-        target.write(' ')
-    }
-}
+// A writer of the tokens of JSON (choices 3240 and 3252): the beginning and the end of an object and
+// of an array, a name, and the values, into a text of its own that is taken at the end, or passed on
+// to a stream as often as the program asks, so a value of any size is written with a buffer of one.
+//
+//     var w = JsonWriter.create()
+//     w.beginObject()
+//     w.name("id")
+//     w.writeLong(7)
+//     w.name("tags")
+//     w.beginArray()
+//     w.writeString("new")
+//     w.endArray()
+//     w.endObject()
+//     var text = try w.take()    // {"id":7,"tags":["new"]}
+//
+// It writes one value, and holds the program to the structure of JSON, so that what it gives is
+// JSON: a value of an object before its name, a name with no value, an end that closes nothing or
+// the other kind, anything after the value has ended, each is the program's mistake and a panic. A
+// name written twice in one object is not looked for. What JSON cannot write is an error and not a
+// panic, since it may come from what a program was sent: a `NaN` or an infinity (`NotFinite`), and
+// arrays and objects nested deeper than the `maxDepth` of the options (`TooDeep`). The writer keeps
+// the first, writes nothing after it, and gives it to `take` and to `error`.
+public struct JsonWriter {
+    string buffer
+    // Whether each of the arrays and objects open is an array, the innermost in the lowest bit,
+    // for the 64 outermost; those opened inside them are on `deep`, a `[` or a `{` each.
+    ulong kinds
+    nint levels
+    List<byte> deep
+    int expect
+    // Nothing is in the array or the object open yet, so what comes has no comma before it.
+    bool first
+    nint limit
+    // How many spaces a level is further in; -1 for one line with no spaces.
+    int spaces
+    bool html
+    // The first error, one of `JsonWroteNotFinite` and `JsonWroteTooDeep`, or `JsonWroteWell`.
+    int fault
 
-void jsonCheckDepth(int level, int limit) {
-    if level >= limit {
-        panic($"JSON nested deeper than {limit} cannot be written: `toJson(JsonOptions {{ maxDepth = ... }})` writes deeper")
+    // A writer of one value, with the `maxDepth`, the `indent` and the `escapeHtml` of `options`.
+    public JsonWriter create(JsonOptions options = JsonOptions {}) {
+        options.check()
+        return JsonWriter { buffer = string.withCapacity(64), kinds = 0, levels = 0, deep = List<byte>(), expect = JsonWriteTop, first = true, limit = (nint)options.maxDepth, spaces = options.indent ?? -1, html = options.escapeHtml, fault = JsonWroteWell }
     }
-}
 
-// `spaces` is -1 for one line with no spaces. What is in an array or an object is written by calling
-// this again, the fastest way to write it; where the stack runs low, which is looked at every 16
-// levels, the rest of the value is written by `writeJsonDeep` with lists of its own, so that a value
-// however deep is written up to `limit` (choices 1820, 1832, 2970). An array or an object at `level`
-// `limit` would be nested one deeper than `limit`, which a reader with the same limit refuses.
-void writeJsonValue(ref string target, read JsonValue value, int spaces, int level, int limit) {
-    match value {
-        Null => target.write("null")
-        Bool(b) => {
-            if b {
-                target.write("true")
+    // `{`: an object begins, whose members follow, each a `name` and its value, up to `endObject`.
+    public void beginObject(ref this) {
+        if this.levels >= this.limit && this.waits() {
+            this.fail(JsonWroteTooDeep)
+            return
+        }
+        if this.ready() {
+            this.enter('{')
+            this.expect = JsonWriteName
+        }
+    }
+
+    // `}`: the object open ends.
+    public void endObject(ref this) {
+        if this.expect != JsonWriteName {
+            this.wrongEnd("endObject", "object")
+            return
+        }
+        this.leave('}')
+    }
+
+    // `[`: an array begins, whose values follow up to `endArray`. One nested deeper than the
+    // limit is the error `TooDeep`, as a reader with the same limit refuses it; so is an object.
+    public void beginArray(ref this) {
+        if this.levels >= this.limit && this.waits() {
+            this.fail(JsonWroteTooDeep)
+            return
+        }
+        if this.ready() {
+            this.enter('[')
+            this.expect = JsonWriteItem
+        }
+    }
+
+    // `]`: the array open ends.
+    public void endArray(ref this) {
+        if this.expect != JsonWriteItem {
+            this.wrongEnd("endArray", "array")
+            return
+        }
+        this.leave(']')
+    }
+
+    // The name of a member of the object open, before its value.
+    public void name(ref this, read string name) {
+        if this.expect != JsonWriteName {
+            this.wrongName(name)
+            return
+        }
+        if !this.first {
+            this.buffer.write(',')
+        }
+        this.first = false
+        if this.spaces >= 0 {
+            this.line(this.levels)
+        }
+        jsonWriteText(ref this.buffer, name, this.html)
+        this.buffer.write(':')
+        if this.spaces >= 0 {
+            this.buffer.write(' ')
+        }
+        this.expect = JsonWriteValue
+    }
+
+    // A text, in quotes and escaped.
+    public void writeString(ref this, read string value) {
+        if this.ready() {
+            jsonWriteText(ref this.buffer, value, this.html)
+        }
+    }
+
+    // A whole number.
+    public void writeLong(ref this, long value) {
+        if this.ready() {
+            this.buffer.write(value)
+        }
+    }
+
+    // A whole number without a sign. One past 2^53 is not held exactly by a reader that keeps
+    // every number in a `double`, as JavaScript does.
+    public void writeUlong(ref this, ulong value) {
+        if this.ready() {
+            this.buffer.write(value)
+        }
+    }
+
+    // A number with a fraction, in the fewest digits that read back as the same `double`, always
+    // with a `.` or an exponent: `2.0`. A `NaN` or an infinity is the error `NotFinite`.
+    public void writeDouble(ref this, double value) {
+        if !value.isFinite() && this.waits() {
+            this.fail(JsonWroteNotFinite)
+            return
+        }
+        if this.ready() {
+            jsonWriteDouble(ref this.buffer, value)
+        }
+    }
+
+    // `true` or `false`.
+    public void writeBool(ref this, bool value) {
+        if this.ready() {
+            if value {
+                this.buffer.write("true")
             } else {
-                target.write("false")
+                this.buffer.write("false")
             }
         }
-        Integer(n) => target.write(n)
-        Number(d) => writeJsonNumber(ref target, d)
-        String(s) => writeJsonString(ref target, s)
-        Array(items) => {
-            if (level & 15) == 15 && System.stackLow() {
-                writeJsonDeep(ref target, value, spaces, level, limit)
+    }
+
+    // `null`.
+    public void writeNull(ref this) {
+        if this.ready() {
+            this.buffer.write("null")
+        }
+    }
+
+    // The error that stopped the writing, if one did: nothing was written after it, so what the
+    // writer holds and has passed on is not a whole value.
+    public JsonError? error(read this) {
+        if this.fault == JsonWroteWell {
+            return null
+        }
+        return this.kept()
+    }
+
+    // What is written and not passed on, lent.
+    public read string text(read this) {
+        return read this.buffer
+    }
+
+    // The text of the value, which has ended; the writer ends. The error, if one stopped the
+    // writing.
+    public Result<string, JsonError> take(this) {
+        if this.fault != JsonWroteWell {
+            return Error(this.kept())
+        }
+        if this.expect != JsonWriteDone {
+            this.unfinished()
+        }
+        return Ok(this.buffer)
+    }
+
+    // Passes what is written on to `writer` and holds none of it after, at any place of the value;
+    // the stream itself is not flushed.
+    public Result<void, IoError> flushTo(ref this, ref IWriter writer) {
+        try writer.writeBytes(this.buffer.asBytes())
+        this.buffer.clear()
+        return Ok()
+    }
+
+    // The same, without holding the thread while the bytes go.
+    public async Result<void, IoError> flushToAsync(ref this, ref IAsyncWriter writer, read CancellationToken token = CancellationToken.None) {
+        try await writer.writeBytesAsync(this.buffer.asBytes(), token)
+        this.buffer.clear()
+        return Ok()
+    }
+
+    // Before a value: the comma and the line it goes on. `false` when nothing is to be written.
+    bool ready(ref this) {
+        if this.expect == JsonWriteItem {
+            if !this.first {
+                this.buffer.write(',')
+            }
+            this.first = false
+            if this.spaces >= 0 {
+                this.line(this.levels)
+            }
+            return true
+        }
+        if this.expect == JsonWriteValue {
+            this.expect = JsonWriteName
+            return true
+        }
+        if this.expect == JsonWriteTop {
+            this.expect = JsonWriteDone
+            return true
+        }
+        return this.refuse()
+    }
+
+    // Whether a value may come here, asked before an error is kept in its place: a value where
+    // none may come is the program's mistake first.
+    bool waits(read this) {
+        if this.expect == JsonWriteItem || this.expect == JsonWriteValue || this.expect == JsonWriteTop {
+            return true
+        }
+        return this.refuse()
+    }
+
+    // A value where none is waited for: the program's mistake, unless an error is kept.
+    bool refuse(read this) {
+        if this.expect == JsonWriteName {
+            panic("JsonWriter: a value of an object is written after its name: `name` comes first")
+        }
+        if this.expect == JsonWriteDone {
+            panic("JsonWriter: the value has ended, and nothing is written after it")
+        }
+        return false
+    }
+
+    // An array or an object begins, with its mark.
+    void enter(ref this, char mark) {
+        if this.levels < 64 {
+            this.kinds = this.kinds << 1
+            if mark == '[' {
+                this.kinds |= 1
+            }
+        } else {
+            this.deep.add((byte)mark)
+        }
+        this.levels += 1
+        this.first = true
+        this.buffer.write(mark)
+    }
+
+    // The array or the object open ends, with its mark, and the one around it goes on.
+    void leave(ref this, char mark) {
+        if this.levels > 64 {
+            _ = this.deep.removeLast()
+        } else {
+            this.kinds = this.kinds >> 1
+        }
+        this.levels -= 1
+        if this.spaces >= 0 && !this.first {
+            this.line(this.levels)
+        }
+        this.buffer.write(mark)
+        this.first = false
+        if this.levels == 0 {
+            this.expect = JsonWriteDone
+        } else if this.levels > 64 {
+            if this.deep[this.deep.length() - 1] == '[' {
+                this.expect = JsonWriteItem
+            } else {
+                this.expect = JsonWriteName
+            }
+        } else if (this.kinds & 1) != 0 {
+            this.expect = JsonWriteItem
+        } else {
+            this.expect = JsonWriteName
+        }
+    }
+
+    // A new line and the spaces of `level`.
+    void line(ref this, nint level) {
+        this.buffer.write('\n')
+        nint count = (nint)this.spaces * level
+        for _ in 0..count {
+            this.buffer.write(' ')
+        }
+    }
+
+    // Keeps the first error; nothing is written after it.
+    void fail(ref this, int fault) {
+        if this.fault == JsonWroteWell {
+            this.fault = fault
+        }
+        this.expect = JsonWriteFailed
+    }
+
+    // The error kept, as the calls of `Json` give it: it has no place in a text.
+    JsonError kept(read this) {
+        if this.fault == JsonWroteTooDeep {
+            return JsonError { line = 0, column = 0, kind = JsonErrorKind.TooDeep((int)this.limit) }
+        }
+        return JsonError { line = 0, column = 0, kind = JsonErrorKind.NotFinite }
+    }
+
+    // The text is asked for before the value has ended.
+    void unfinished(read this) {
+        if this.expect == JsonWriteTop {
+            panic("JsonWriter.take: no value is written yet")
+        }
+        if this.expect == JsonWriteValue {
+            panic("JsonWriter.take: the last name has no value yet")
+        }
+        panic($"JsonWriter.take: the value has not ended: {this.levels} of its arrays and objects are open")
+    }
+
+    void wrongEnd(read this, read string call, read string kind) {
+        if this.expect == JsonWriteFailed {
+            return
+        }
+        if this.expect == JsonWriteValue {
+            panic($"JsonWriter.{call}: the last name has no value yet")
+        }
+        if this.expect == JsonWriteItem {
+            panic($"JsonWriter.{call}: an array is open, which `endArray` ends")
+        }
+        if this.expect == JsonWriteName {
+            panic($"JsonWriter.{call}: an object is open, which `endObject` ends")
+        }
+        panic($"JsonWriter.{call}: no {kind} is open")
+    }
+
+    void wrongName(read this, read string name) {
+        if this.expect == JsonWriteFailed {
+            return
+        }
+        if this.expect == JsonWriteValue {
+            panic($"JsonWriter.name({jsonQuoted(name)}): the name before it has no value yet")
+        }
+        panic($"JsonWriter.name({jsonQuoted(name)}): a name is written in an object, before each of its values")
+    }
+
+    bool failed(read this) {
+        return this.expect == JsonWriteFailed
+    }
+}
+
+// `value` written through `w`, where the writer waits for a value: the one value of the writer, the
+// value of a name, or a value of an array.
+void jsonWriteValue(ref JsonWriter w, read JsonValue value) {
+    if w.ready() {
+        jsonWriteInside(ref w, value, w.levels)
+    }
+}
+
+// `value` written into the text of `w` at `level`, with the writer's escapes, its lines, its limit
+// and its error, and without its look at the structure, which a `JsonValue` has right by what it is
+// (choice 3240): only what the program writes token by token is held to it. What is in an array or
+// an object is written by calling this again, the fastest way to write it; where the stack runs
+// low, which is looked at every 16 levels, the rest of the value is written by `jsonWriteDeep` with
+// lists of its own, so that a value however deep is written up to the limit of the writer (choices
+// 1820, 1832, 2970). An array or an object at the level of the limit would be nested one deeper
+// than it, which a reader with the same limit refuses. Nothing is written once an error is kept.
+void jsonWriteInside(ref JsonWriter w, read JsonValue value, nint level) {
+    match value {
+        Null => w.buffer.write("null")
+        Bool(b) => {
+            if b {
+                w.buffer.write("true")
+            } else {
+                w.buffer.write("false")
+            }
+        }
+        Integer(n) => w.buffer.write(n)
+        Number(d) => {
+            if !d.isFinite() {
+                w.fail(JsonWroteNotFinite)
                 return
             }
-            jsonCheckDepth(level, limit)
-            target.write('[')
-            for i in 0..items.length() {
+            jsonWriteDouble(ref w.buffer, d)
+        }
+        String(s) => jsonWriteText(ref w.buffer, s, w.html)
+        Array(items) => {
+            if (level & 15) == 15 && System.stackLow() {
+                jsonWriteHeld(ref w, value, level)
+                return
+            }
+            if level >= w.limit {
+                w.fail(JsonWroteTooDeep)
+                return
+            }
+            bool lines = w.spaces >= 0
+            w.buffer.write('[')
+            nint count = items.length()
+            for i in 0..count {
                 if i > 0 {
-                    target.write(',')
+                    w.buffer.write(',')
                 }
-                writeJsonBreak(ref target, spaces, level + 1)
-                writeJsonValue(ref target, items[i], spaces, level + 1, limit)
+                if lines {
+                    w.line(level + 1)
+                }
+                jsonWriteInside(ref w, items[i], level + 1)
+                if w.failed() {
+                    return
+                }
             }
-            if items.length() > 0 {
-                writeJsonBreak(ref target, spaces, level)
+            if lines && count > 0 {
+                w.line(level)
             }
-            target.write(']')
+            w.buffer.write(']')
         }
         Object(members) => {
             if (level & 15) == 15 && System.stackLow() {
-                writeJsonDeep(ref target, value, spaces, level, limit)
+                jsonWriteHeld(ref w, value, level)
                 return
             }
-            jsonCheckDepth(level, limit)
-            target.write('{')
+            if level >= w.limit {
+                w.fail(JsonWroteTooDeep)
+                return
+            }
+            bool lines = w.spaces >= 0
+            bool html = w.html
+            w.buffer.write('{')
             // The members read here, not through `names()`: see `JsonObject.equals`. An empty
             // object has none.
             var inner = read members.inner
             if inner is not null {
                 for i in 0..inner.keys.length() {
                     if i > 0 {
-                        target.write(',')
+                        w.buffer.write(',')
                     }
-                    writeJsonBreak(ref target, spaces, level + 1)
-                    writeJsonString(ref target, inner.keys[i])
-                    target.write(':')
-                    if spaces >= 0 {
-                        target.write(' ')
+                    if lines {
+                        w.line(level + 1)
                     }
-                    writeJsonValue(ref target, inner.values[i], spaces, level + 1, limit)
+                    jsonWriteText(ref w.buffer, inner.keys[i], html)
+                    w.buffer.write(':')
+                    if lines {
+                        w.buffer.write(' ')
+                    }
+                    jsonWriteInside(ref w, inner.values[i], level + 1)
+                    if w.failed() {
+                        return
+                    }
                 }
-                writeJsonBreak(ref target, spaces, level)
+                if lines {
+                    w.line(level)
+                }
             }
-            target.write('}')
+            w.buffer.write('}')
         }
     }
 }
 
-// The array or the object `value` at `level`, written where the stack runs low. The arrays and
-// objects open are kept on lists, not in a recursion (choice 1820). The items of one are written in
-// a loop of its own, until an array or an object starts in it.
-void writeJsonDeep(ref string target, read JsonValue value, int spaces, int base, int limit) {
-    if !writeJsonOpens(ref target, value, base, limit) {
-        return
+// `value` at `level` written by `jsonWriteDeep` with nothing passed on: the writer never holds as
+// much as would be, so the stream is one of memory that is given nothing.
+void jsonWriteHeld(ref JsonWriter w, read JsonValue value, nint level) {
+    var none = MemoryWriter.create()
+    _ = jsonWriteDeep(ref w, value, level, ref none, nint.MaxValue)
+    _ = none.close()
+}
+
+// Writes the `[` or the `{` that opens an array or an object at `level`, and gives `true`; any
+// other value is written by `jsonWriteInside`, so that the deep path repeats none of what the
+// recursion writes (choice 1832). `false` too when the limit refuses it: the error is kept.
+bool jsonWriteOpens(ref JsonWriter w, read JsonValue value, nint level) {
+    match value {
+        Array(_) => {
+            if level >= w.limit {
+                w.fail(JsonWroteTooDeep)
+                return false
+            }
+            w.buffer.write('[')
+            return true
+        }
+        Object(_) => {
+            if level >= w.limit {
+                w.fail(JsonWroteTooDeep)
+                return false
+            }
+            w.buffer.write('{')
+            return true
+        }
+        _ => jsonWriteInside(ref w, value, level)
+    }
+    return false
+}
+
+// The value `value` at the level `base`, written into the text of `w` as `jsonWriteInside` writes
+// it, with the arrays and objects open kept on lists, not in a recursion (choice 1820), so it asks
+// nothing of the stack, and passed on to `stream` each time the writer holds `block` bytes of it:
+// what `Json.encodeTo` writes with, and what `jsonWriteInside` goes on with where the stack runs
+// low. The items of an array or an object are written in a loop of its own, until an array or an
+// object starts among them.
+Result<void, IoError> jsonWriteDeep(ref JsonWriter w, read JsonValue value, nint base, ref IWriter stream, nint block) {
+    if !jsonWriteOpens(ref w, value, base) {
+        return Ok()
     }
     // The arrays and objects open, the innermost last, and the place of the item each writes next.
     var open = List<read JsonValue>()
@@ -1268,6 +1907,9 @@ void writeJsonDeep(ref string target, read JsonValue value, int spaces, int base
     open.add(value)
     next.add(0)
     while open.length() > 0 {
+        if w.buffer.length() >= block {
+            try w.flushTo(ref stream)
+        }
         nint last = open.length() - 1
         nint level = base + open.length()
         nint at = next[last]
@@ -1276,24 +1918,32 @@ void writeJsonDeep(ref string target, read JsonValue value, int spaces, int base
             Array(items) => {
                 while at < items.length() {
                     if at > 0 {
-                        target.write(',')
+                        w.buffer.write(',')
                     }
-                    writeJsonBreak(ref target, spaces, (int)level)
+                    if w.spaces >= 0 {
+                        w.line(level)
+                    }
                     var item = items[at]
                     at += 1
-                    if writeJsonOpens(ref target, item, (int)level, limit) {
+                    if jsonWriteOpens(ref w, item, level) {
                         next[last] = at
                         open.add(item)
                         next.add(0)
                         inside = true
                         break
                     }
+                    if w.failed() {
+                        return Ok()
+                    }
+                    if w.buffer.length() >= block {
+                        try w.flushTo(ref stream)
+                    }
                 }
                 if !inside {
-                    if at > 0 {
-                        writeJsonBreak(ref target, spaces, (int)level - 1)
+                    if at > 0 && w.spaces >= 0 {
+                        w.line(level - 1)
                     }
-                    target.write(']')
+                    w.buffer.write(']')
                 }
             }
             Object(members) => {
@@ -1303,30 +1953,38 @@ void writeJsonDeep(ref string target, read JsonValue value, int spaces, int base
                 if inner is not null {
                     while at < inner.keys.length() {
                         if at > 0 {
-                            target.write(',')
+                            w.buffer.write(',')
                         }
-                        writeJsonBreak(ref target, spaces, (int)level)
-                        writeJsonString(ref target, inner.keys[at])
-                        target.write(':')
-                        if spaces >= 0 {
-                            target.write(' ')
+                        if w.spaces >= 0 {
+                            w.line(level)
+                        }
+                        jsonWriteText(ref w.buffer, inner.keys[at], w.html)
+                        w.buffer.write(':')
+                        if w.spaces >= 0 {
+                            w.buffer.write(' ')
                         }
                         var item = inner.values[at]
                         at += 1
-                        if writeJsonOpens(ref target, item, (int)level, limit) {
+                        if jsonWriteOpens(ref w, item, level) {
                             next[last] = at
                             open.add(item)
                             next.add(0)
                             inside = true
                             break
                         }
+                        if w.failed() {
+                            return Ok()
+                        }
+                        if w.buffer.length() >= block {
+                            try w.flushTo(ref stream)
+                        }
                     }
-                    if !inside {
-                        writeJsonBreak(ref target, spaces, (int)level - 1)
+                    if !inside && w.spaces >= 0 {
+                        w.line(level - 1)
                     }
                 }
                 if !inside {
-                    target.write('}')
+                    w.buffer.write('}')
                 }
             }
             _ => {}
@@ -1336,27 +1994,7 @@ void writeJsonDeep(ref string target, read JsonValue value, int spaces, int base
             _ = next.removeLast()
         }
     }
-}
-
-// Writes the `[` or the `{` that opens an array or an object at `level`, and gives `true`; any other
-// value is written by `writeJsonValue`, so that the deep path repeats none of what the recursion
-// writes (choice 1832). An array or an object at `level` `limit` would be nested one deeper than
-// `limit`, which a reader with the same limit refuses.
-bool writeJsonOpens(ref string target, read JsonValue value, int level, int limit) {
-    match value {
-        Array(_) => {
-            jsonCheckDepth(level, limit)
-            target.write('[')
-            return true
-        }
-        Object(_) => {
-            jsonCheckDepth(level, limit)
-            target.write('{')
-            return true
-        }
-        _ => writeJsonValue(ref target, value, -1, level, limit)
-    }
-    return false
+    return Ok()
 }
 
 // A name or a string of a text of JSON as a `JsonReader` lends it (choice 3248): the text between

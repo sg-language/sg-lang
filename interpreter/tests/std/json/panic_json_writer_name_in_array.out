@@ -1,0 +1,5 @@
+[1
+panic: JsonWriter.name("id"): a name is written in an object, before each of its values
+  --> json/panic_json_writer_name_in_array.sg:8:5
+ 8 |     w.name("id")
+   |     ^^^^^^^^^^^^

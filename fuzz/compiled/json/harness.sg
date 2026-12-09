@@ -2,7 +2,9 @@
 // to their end or its first error, each token asked for what it lends; bytes that are a text are
 // read by `Json.parse` too, with the default depth and with a depth of 4. Each ends with a value, the
 // tokens or a `JsonError`, never a panic. A value read is written by `toJson`, on one line and
-// indented, and each reads back as the same value. The two readers are held to each other: what
+// indented, and each reads back as the same value; `Json.encode` writes the text `toJson` does,
+// `Json.encodeTo` passes the same text on to a stream, and a `JsonWriter` given the tokens of the
+// text writes a text that reads back as the value (choices 3252 and 3253). The two readers are held to each other: what
 // `Json.parse` reads is one value to the reader, and one value to the reader is read by `Json.parse`
 // but for a name given twice and a number out of range, which the tokens leave to the program;
 // bytes that are not a text are never read to their end; and each number among the tokens is the
@@ -126,6 +128,78 @@ bool leftToTheProgram(read JsonError e) {
     }
 }
 
+// A value read from `text` is written every other way too: by `Json.encode`, as `toJson` writes
+// it and with what closes a tag of HTML left as it is; passed on to a stream; and token by token,
+// by a `JsonWriter` given what a `JsonReader` reads of the text, a number as the `long` or the
+// `double` `Json.parse` makes of it.
+void writesBack(read string text, read JsonValue value) {
+    string line = value.toJson()
+    match Json.encode(read value) {
+        Ok(whole) => {
+            if whole != line {
+                panic($"Json.encode writes {whole}, and toJson {line}")
+            }
+        }
+        Error(e) => panic($"Json.encode refuses a value that was read ({e}): {line}")
+    }
+    match Json.encode(read value, JsonOptions { escapeHtml = false, indent = 1 }) {
+        Ok(plain) => readsBack(read value, read plain, "Json.encode with HTML as it is")
+        Error(e) => panic($"Json.encode refuses a value that was read ({e}): {line}")
+    }
+    var stream = MemoryWriter.create()
+    if Json.encodeTo(ref stream, read value) is Error(e) {
+        panic($"Json.encodeTo refuses a value that was read ({e}): {line}")
+    }
+    var sent = stream.take()
+    match string.fromUtf8(read sent) {
+        Ok(passed) => {
+            if passed != line {
+                panic($"Json.encodeTo passes on {passed}, and toJson writes {line}")
+            }
+        }
+        Error(_) => panic($"Json.encodeTo passes on bytes that are not a text: {line}")
+    }
+    var reader = JsonReader.create()
+    var writer = JsonWriter.create()
+    var bytes = text.asBytes()
+    while true {
+        match reader.next(bytes) {
+            Ok(token) => {
+                match token {
+                    BeginArray => writer.beginArray()
+                    EndArray => writer.endArray()
+                    BeginObject => writer.beginObject()
+                    EndObject => writer.endObject()
+                    Name(name) => writer.name(read name.toString())
+                    String(lent) => writer.writeString(read lent.toString())
+                    Number(written) => {
+                        // `-0` is a `Number` to `Json.parse`, the zero with its sign, and no `long`.
+                        match long.parse(written) {
+                            Ok(whole) => {
+                                if written == "-0" {
+                                    writer.writeDouble(-0.0)
+                                } else {
+                                    writer.writeLong(whole)
+                                }
+                            }
+                            Error(_) => writer.writeDouble(double.parse(written) ?? panic($"{written} is a number among the tokens and no double"))
+                        }
+                    }
+                    True => writer.writeBool(true)
+                    False => writer.writeBool(false)
+                    Null => writer.writeNull()
+                    End => break
+                }
+            }
+            Error(e) => panic($"the tokens of a text Json.parse read end with {e}")
+        }
+    }
+    match writer.take() {
+        Ok(tokens) => readsBack(read value, read tokens, "a JsonWriter given the tokens")
+        Error(e) => panic($"a JsonWriter given the tokens of a value that was read keeps {e}: {line}")
+    }
+}
+
 void readAll(read string text, long values) {
     match Json.parse(read text) {
         Ok(value) => {
@@ -134,6 +208,7 @@ void readAll(read string text, long values) {
             }
             readsBack(read value, read value.toJson(), "toJson")
             readsBack(read value, read value.toJson(JsonOptions { indent = 2 }), "toJson with an indent")
+            writesBack(read text, read value)
         }
         Error(e) => {
             if values == 1 && !leftToTheProgram(read e) {
@@ -143,7 +218,13 @@ void readAll(read string text, long values) {
         }
     }
     match Json.parse(read text, JsonOptions { maxDepth = 4 }) {
-        Ok(value) => _ = value.toJson(JsonOptions { maxDepth = 4 })
+        Ok(value) => {
+            if Json.encode(read value, JsonOptions { maxDepth = 4 }) is Error(e) {
+                panic($"Json.encode refuses with a depth of 4 what was read with it: {e}")
+            }
+            // One level less, and what is nested four deep is an error and no panic.
+            _ = Json.encode(read value, JsonOptions { maxDepth = 3 })
+        }
         Error(e) => _ = $"{e}".toString()
     }
 }

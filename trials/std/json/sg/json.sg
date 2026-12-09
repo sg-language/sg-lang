@@ -1,7 +1,7 @@
 // `json`: `std`'s JSON measured (choices 1553, 1629-1637). Three ways of using it:
 //
 //     json sum FILE      reads the document and walks it: what it holds, counted and added up
-//     json copy FILE     reads the document and writes it back on one line
+//     json copy FILE     reads the document and writes it back on one line, passed on as it is written
 //     json lines FILE    reads a document on each line, and walks each, as `sum` does
 //
 // What `sum` and `lines` print: how many values of each kind there are, the bytes of the texts and
@@ -127,7 +127,13 @@ void main(List<string> args) {
                         walk(read value, ref c)
                         show(read c)
                     } else {
-                        print(value.toJson())
+                        match Json.encodeTo(ref Stdout, read value) {
+                            Ok => _ = Stdout.writeLine("")
+                            Error(e) => {
+                                printError($"json: {e}")
+                                exit(1)
+                            }
+                        }
                     }
                 }
                 Error(e) => {

@@ -1,0 +1,5 @@
+{"id":1
+panic: JsonWriter: a value of an object is written after its name: `name` comes first
+  --> json/panic_json_writer_value_no_name.sg:9:5
+ 9 |     w.writeLong(2)
+   |     ^^^^^^^^^^^^^^

@@ -1,0 +1,5 @@
+{"id":
+panic: JsonWriter.name("the \"next\""): the name before it has no value yet
+  --> json/panic_json_writer_name_twice.sg:8:5
+ 8 |     w.name("the \"next\"")
+   |     ^^^^^^^^^^^^^^^^^^^^^^

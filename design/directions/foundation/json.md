@@ -237,6 +237,11 @@ are for, the memory, as one budget.
    the type's table with its quotes and its colon, no character of it looked at: no name, written or given by `as`,
    holds one that needs an escape ([`fields.md`](fields.md#words-on-a-field), proposal 9).
 
+   *Built for a `JsonValue` in the second slice ([choice 3253](../../decisions/2026-12-10.md#the-second-slice-of-json)).* `Json.encode(read value, options)`
+   and `Json.encodeTo(ref writer, read value, options)` take a `JsonValue` from that slice on, and any type that
+   names `IEncodable` from the third, with the same spelling. `encodeTo` passes the text on each time 64 KB of it
+   are written, and the 95 MB of `copy` are gone: 799 MB where `toJson` and `print` hold 896.
+
 8. **An error of writing is a value, not a panic:** a `NaN` or an infinity, which JSON cannot write (serde writes
    `null` in its place, which changes the value without a word; .NET and Go refuse it); a value nested deeper than
    `maxDepth`, which is how a circle through `shared` values ends; and an error of the stream. *Decided when the
@@ -244,6 +249,11 @@ are for, the memory, as one budget.
    first, writes nothing after it, and the call gives it back ([`fields.md`](fields.md#the-two-interfaces), proposal
    2). They are panics today, and a panic stops a server with every connection on it, while a `NaN` can be made from
    what a client sent.
+
+   *Built in the second slice ([choices 3253 and 3255](../../decisions/2026-12-10.md#the-second-slice-of-json)).* The kinds are `NotFinite`, `TooDeep(limit)`,
+   which reading had, and `Write(IoError cause)`. An error of writing has no place in a text, so the `line` and the
+   `column` of its `JsonError` are 0 until the third slice gives a `JsonError` its path. `toJson`, `print(doc)` and
+   `$"{doc}"` stay panics, having no way to give an error.
 
 ## The options
 
@@ -268,6 +278,9 @@ are for, the memory, as one budget.
    options out reads and writes the strict and safe way: `Json.encode(read page, JsonOptions { indent = 2 })`. A
    default does not change once it is published ([what does not grow](#what-grows-without-breaking)), which is why
    each is the strict way from the start.
+
+   *`escapeHtml` built in the second slice ([choice 3254](../../decisions/2026-12-10.md#the-second-slice-of-json)),* with the writer of strings, which applies
+   it: `maxDepth`, `indent` and `escapeHtml` are the options of today, and the rest come with the third slice.
 
 ## A reader and a writer of tokens
 
@@ -302,6 +315,15 @@ are for, the memory, as one budget.
     ([`fields.md`](fields.md#formats), proposal 13), so an `encode` written by hand writes through it, and a program
     that writes JSON without a type uses it directly. The check costs a bit for each level open; if it costs more
     than 1% on the records, the `encode` the compiler writes, right by how it is made, is spared it.
+
+    *Built in the second slice ([choices 3252 and 3256](../../decisions/2026-12-10.md#the-second-slice-of-json)).* The calls are `beginObject`, `endObject`,
+    `beginArray`, `endArray` and `name`, as the tokens of the reader are named, and `writeString`, `writeLong`,
+    `writeUlong`, `writeDouble`, `writeBool` and `writeNull`, as `IEncoder` names them; `take()` gives the text or
+    the error the writer kept, `text()` lends what is written, `flushTo` and `flushToAsync` pass it on, and
+    `error()` says what stopped the writing. A writer writes one value; a name written twice is not looked for. The
+    check cost 4% on the records when a `JsonValue` was written through it, so a `JsonValue`, right by what it is,
+    is written into the writer's text without it, as the `encode` the compiler writes will be. A decimal waits for
+    its type, and naming `IEncoder` for the third slice.
 
 ## Streams
 
@@ -425,7 +447,11 @@ the type, one pass, no text copied that need not be, and names found by the tabl
     `System.nearestDouble`, a call of `std` alone, and the text read by `double.parse` only when its digits are
     more than 64 bits hold or the way does not settle it. `double.parse` takes the same way after its own fast
     path, for every program: the table of five to the -342 up to the 308, 10 KB, is in a program that reads a
-    `double`. Its writing is the second slice's.
+    `double`.
+
+    *Its writing built in the second slice ([the record](../../decisions/2026-12-10.md#the-second-slice-of-json)).* A whole number is written two digits at a
+    time by every compiled program, `print(n)` and `$"{n}"` too: one division by a hundred and a pair copied from a
+    table of 200 bytes, the digits counted four at a time by comparing.
 
 20. **Strings eight bytes at a time.** *Decided when the part started ([choice
     3244](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)).* The quote, the backslash and a control
@@ -437,8 +463,12 @@ the type, one pass, no text copied that need not be, and names found by the tabl
 
     *Its reading built in the first slice.* The end of a name or a string, a `\` and a control character are
     looked for in words of 64 bits; whether its bytes are UTF-8 is checked once, by `string.fromUtf8` when the
-    text of a token is made of them, and not at all in `Json.parse`, whose text is UTF-8 already. Its writing is
-    the second slice's.
+    text of a token is made of them, and not at all in `Json.parse`, whose text is UTF-8 already.
+
+    *Its writing built in the second slice ([the record](../../decisions/2026-12-10.md#the-second-slice-of-json)).* A name or a string shorter than eight bytes
+    is looked at a byte at a time, one of 8 to 16 by the two words at its ends, a longer one eight bytes at a time
+    with the runs between two escapes copied whole: a text of 100 bytes is written in 18 ns where it took 58, and
+    one of two in 5.4 ns where it took 4.8. Vectors were not needed.
 
 21. **The error is small on its way up.** *Decided when the part started ([choice
     3244](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)), and built so by the fields (choice 3213).*
@@ -452,6 +482,9 @@ the type, one pass, no text copied that need not be, and names found by the tabl
 - `Json.parse(read text)` stays (choice 3085). `value.toJson()` goes: `print(value)` and `$"{value}"` write
   its text, as today, and `Json.encode(read value, options)` writes it indented or gives an error back
   (proposals 2 and 8). `<`, `>` and `&` are written escaped, unless `escapeHtml` is turned off (choice 3086).
+  Since the second slice `Json.encode` and `Json.encodeTo` write a `JsonValue`, what closes a tag of HTML is
+  escaped, and the panics of `toJson` say that `Json.encode` gives the error back; `toJson` itself goes with the
+  third.
 - A whole number past a `long` is an error of `Json.parse`, `NumberOutOfRange`, where it was the nearest `double`
   (proposal 2).
 - A token of `JsonReader` lends its bytes, and its text and number are read when asked (proposal 10): since
@@ -507,6 +540,9 @@ with the rest ([choice 3246](../../decisions/2026-12-09.md#the-start-of-the-part
   ([`fields.md`](fields.md#what-grows-without-breaking)).
 - **A method of `JsonText`,** beside `equalsText` and `toString`: its text held to another in any case, or
   written into bytes of the program. What it holds does not change: `written` and `escaped` are read by programs.
+- **A call of `JsonWriter`,** beside those of the second slice: a number as it is written, a `decimal`, a token of
+  a `JsonReader` written as it was lent, values one after another from one writer, which the fourth slice looks at.
+  That a writer holds the program to the structure, and that `take` gives a `Result`, does not change.
 
 What does not grow:
 
@@ -563,7 +599,13 @@ is what the first three slices of the fields were built for.
    MB in two thirds of the time. A program that reads JSON is 16 KB larger, a page, of which the table of Eisel and
    Lemire's way is 10 KB.
 2. **The writer,** as it goes, its structure checked; a `JsonValue` written through it, and an error of writing a
-   value.
+   value. *Built on 10 December 2026 ([choices 3252 to 3256](../../decisions/2026-12-10.md#the-second-slice-of-json)).* `JsonWriter` writes tokens and is held
+   to the structure of JSON; `Json.encode` and `Json.encodeTo` write a `JsonValue`, the second in blocks of 64 KB;
+   `escapeHtml` came with it, and the kinds `NotFinite` and `Write`. A `JsonValue` is written without the look at
+   the structure, which cost 4% on the records. Records are written 6% to 8% sooner than before the slice (0.165 s
+   and 0.155 s for 100 MB, 3.12 ms and 2.87 ms for 2 MB), coordinates in the time they took (0.2330 s and 0.2333
+   s), a record of 61 bytes in 91.6 ns where it took 90.8 and an order of 408 bytes in 620 ns where it took 631;
+   `encodeTo` writes 100 MB in the time of `toJson` and `print` with 95 MB less held.
 3. **A type read and written,** once [`fields.md`](fields.md#the-slices) has its first two slices: the encoder
    and the decoder of JSON, the table of types, unions, the options, the errors, the budget of memory;
    `JsonValue` through the interfaces, `Json.parse` read through `decode`, and `toJson` gone.

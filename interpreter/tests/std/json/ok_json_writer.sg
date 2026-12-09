@@ -1,0 +1,419 @@
+// `JsonWriter` (choices 3240 and 3252): the tokens of a value written one by one, on one line and
+// on lines, with every escape of JSON and those of HTML (3254), numbers at their ends, arrays and
+// objects open past the 64 a word holds, its text passed on to a stream at any place and awaited,
+// and what JSON cannot write kept as an error and not a panic (3238, 3255). `Json.encode` and
+// `Json.encodeTo` write a `JsonValue` (3253), the second in blocks, and each reads back as the
+// value it wrote.
+
+// A stream that keeps what it is given and counts the calls, and has no room past `most` bytes.
+struct Kept : IWriter {
+    List<byte> bytes
+    int calls
+    nint largest
+    nint most
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        if this.bytes.length() + bytes.length() > this.most {
+            return Error(IoError.NoSpace)
+        }
+        this.bytes.addAll(bytes)
+        this.calls += 1
+        if bytes.length() > this.largest {
+            this.largest = bytes.length()
+        }
+        return Ok()
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        panic("the stream is never flushed by who writes JSON into it")
+    }
+
+    public Result<void, IoError> close(this) {
+        return Ok()
+    }
+}
+
+Kept kept(nint most) {
+    return Kept { bytes = List<byte>(), calls = 0, largest = 0, most = most }
+}
+
+string textOf(read List<byte> bytes) {
+    match string.fromUtf8(read bytes) {
+        Ok(text) => return text.clone()
+        Error(_) => panic("what was written is not UTF-8")
+    }
+}
+
+// The tokens of one value, with every kind among them.
+void order(ref JsonWriter w) {
+    w.beginObject()
+    w.name("id")
+    w.writeLong(7)
+    w.name("customer")
+    w.writeString("Ada")
+    w.name("lines")
+    w.beginArray()
+    w.beginObject()
+    w.name("price")
+    w.writeDouble(12.5)
+    w.name("count")
+    w.writeUlong(3)
+    w.endObject()
+    w.beginObject()
+    w.endObject()
+    w.beginArray()
+    w.endArray()
+    w.endArray()
+    w.name("paid")
+    w.writeBool(true)
+    w.name("late")
+    w.writeBool(false)
+    w.name("note")
+    w.writeNull()
+    w.endObject()
+}
+
+void shapes() {
+    var w = JsonWriter.create()
+    order(ref w)
+    print(w.text().length())
+    print(w.error() is null)
+    string line = w.take() ?? panic("a value was written")
+    print(line)
+    for indent in (List<int> { 0, 2, 3 }) {
+        var lines = JsonWriter.create(JsonOptions { indent = indent })
+        order(ref lines)
+        string text = lines.take() ?? panic("a value was written")
+        print(text)
+        // The same value, however it is laid out, and what `Json.encode` writes of it.
+        var value = Json.parse(read text) ?? panic("what the writer wrote is JSON")
+        print(value == (Json.parse(read line) ?? JsonValue.Null))
+        print((Json.encode(read value, JsonOptions { indent = indent }) ?? "") == text)
+    }
+    // One value alone, of each kind.
+    var one = JsonWriter.create()
+    one.writeString("alone")
+    print(one.take() ?? "-")
+    var none = JsonWriter.create(JsonOptions { indent = 2 })
+    none.beginArray()
+    none.endArray()
+    print(none.take() ?? "-")
+    var zero = JsonWriter.create()
+    zero.writeNull()
+    print(zero.take() ?? "-")
+    // What closes a tag of HTML is escaped wherever a value is written, `print` and `$"..."`
+    // among them, unless the options say otherwise (choice 3254).
+    var page = JsonValue.String("</script> & more")
+    print(page)
+    print($"in a text: {page}")
+    print(page.toJson())
+    print(page.toJson(JsonOptions { escapeHtml = false }))
+    print(Json.encode(read page, JsonOptions { escapeHtml = false }) ?? "-")
+}
+
+void numbers() {
+    var w = JsonWriter.create()
+    w.beginArray()
+    w.writeLong(0)
+    w.writeLong(-1)
+    w.writeLong(long.MaxValue)
+    w.writeLong(long.MinValue)
+    w.writeUlong(ulong.MaxValue)
+    w.writeDouble(0.0)
+    w.writeDouble(-0.0)
+    w.writeDouble(2.0)
+    w.writeDouble(0.1)
+    w.writeDouble(1e21)
+    w.writeDouble(1e-7)
+    w.writeDouble(5e-324)
+    w.writeDouble(1.7976931348623157e308)
+    w.writeDouble(123456789012345680.0)
+    w.endArray()
+    string text = w.take() ?? panic("numbers were written")
+    print(text)
+    // Each reads back as it was written: a whole number as an `Integer` while a `long` holds it,
+    // a `double` as a `Number`.
+    var reader = JsonReader.create()
+    var bytes = text.asBytes()
+    var kinds = string.withCapacity(16)
+    while true {
+        match reader.next(bytes) {
+            Ok(token) => {
+                match token {
+                    Number(written) => {
+                        if written.contains('.') || written.contains('e') {
+                            kinds.write('d')
+                        } else {
+                            kinds.write('w')
+                        }
+                    }
+                    End => break
+                    _ => {}
+                }
+            }
+            Error(e) => panic($"{e}")
+        }
+    }
+    print(kinds)
+}
+
+// Every character JSON writes escaped, and those of HTML, at each place of texts of every length
+// around the eight bytes looked at together.
+void escapes() {
+    var w = JsonWriter.create()
+    w.beginObject()
+    w.name("a\"b\\c\n<d>&\u{2028}")
+    w.writeString("quote \" slash \\ line \n return \r tab \t back \u{8} feed \u{C} nul \u{0} unit \u{1F} del \u{7F}")
+    w.name("html")
+    w.writeString("<script>alert(1 && 2)</script> \u{2028} \u{2029} € “é” \u{2027} \u{202A}")
+    w.endObject()
+    string text = w.take() ?? panic("a value was written")
+    print(text)
+    var plain = JsonWriter.create(JsonOptions { escapeHtml = false })
+    plain.beginArray()
+    plain.writeString("<script>alert(1 && 2)</script> \u{2028} \u{2029} € “é”")
+    plain.endArray()
+    string as = plain.take() ?? panic("a value was written")
+    print(as.replaceAll("\u{2028}", "(2028)").replaceAll("\u{2029}", "(2029)"))
+
+    var marks = List<string> { "\"", "\\", "\n", "\u{1}", "<", ">", "&", "\u{2028}", "\u{2029}", "é", "€", "\u{2027}", "😀" }
+    long texts = 0
+    for length in 0..20 {
+        for mark in read marks {
+            for at in 0..length + 1 {
+                var made = string.withCapacity(32)
+                for i in 0..length {
+                    if i == at {
+                        made.write(mark)
+                    }
+                    made.write((char)('a' + i))
+                }
+                if at == length {
+                    made.write(mark)
+                }
+                for html in (List<bool> { true, false }) {
+                    var each = JsonWriter.create(JsonOptions { escapeHtml = html })
+                    each.beginObject()
+                    each.name(read made)
+                    each.writeString(read made)
+                    each.endObject()
+                    string written = each.take() ?? panic("a value was written")
+                    if html && (written.contains('<') || written.contains('>') || written.contains('&') || written.contains("\u{2028}") || written.contains("\u{2029}")) {
+                        panic($"written as it is where HTML is escaped: {written}")
+                    }
+                    var back = Json.parse(read written) ?? panic($"not JSON: {written}")
+                    var got = back.get(read made) ?? panic($"no member of the name written: {written}")
+                    if (got.asString() ?? "") != made {
+                        panic($"reads back as another text: {written}")
+                    }
+                    // A `JsonValue` is written with the same escapes.
+                    if (Json.encode(read back, JsonOptions { escapeHtml = html }) ?? "") != written {
+                        panic($"a JsonValue is written another way: {written}")
+                    }
+                    texts += 1
+                }
+            }
+        }
+    }
+    print(texts)
+}
+
+// Arrays and objects open past the 64 a word of the writer holds, each closed as its kind.
+void deep() {
+    var options = JsonOptions { maxDepth = 300 }
+    var w = JsonWriter.create(options)
+    for level in 0..300 {
+        if level % 3 == 0 {
+            w.beginObject()
+            w.name("in")
+        } else {
+            w.beginArray()
+            w.writeLong((long)level)
+        }
+    }
+    w.writeString("the innermost")
+    for level in 0..300 {
+        if (299 - level) % 3 == 0 {
+            w.endObject()
+        } else {
+            w.endArray()
+        }
+    }
+    string text = w.take() ?? panic("a value was written")
+    print(text.length())
+    var value = Json.parse(read text, options) ?? panic("what the writer wrote is JSON")
+    print((Json.encode(read value, options) ?? "") == text)
+
+    // One deeper is an error, as the reader refuses it, and nothing is written after it.
+    var over = JsonWriter.create(JsonOptions { maxDepth = 2 })
+    over.beginArray()
+    over.beginObject()
+    over.name("third")
+    nint before = over.text().length()
+    over.beginArray()
+    over.writeLong(1)
+    over.endArray()
+    over.endObject()
+    over.endArray()
+    print(over.text().length() == before)
+    print(over.error() ?? panic("an error is kept"))
+    match over.take() {
+        Ok(written) => print(written)
+        Error(e) => print($"{e.kind}, line {e.line}, column {e.column}")
+    }
+    match Json.encode(read value) {
+        Ok(written) => print(written.length())
+        Error(e) => print(e.kind == JsonErrorKind.TooDeep(128))
+    }
+}
+
+void notFinite() {
+    double zero = 0.0
+    for bad in (List<double> { zero / zero, 1.0 / zero, -1.0 / zero }) {
+        var w = JsonWriter.create()
+        w.beginArray()
+        w.writeDouble(1.5)
+        w.writeDouble(bad)
+        // Nothing after the error, a mistake of structure among it.
+        w.writeDouble(2.5)
+        w.name("no object is open")
+        w.endObject()
+        print(w.text())
+        match w.take() {
+            Ok(written) => print(written)
+            Error(e) => print(e.kind == JsonErrorKind.NotFinite)
+        }
+        var values = List<JsonValue> { JsonValue.Integer(1), JsonValue.Number(bad), JsonValue.Integer(2) }
+        match Json.encode(read JsonValue.Array(values)) {
+            Ok(written) => print(written)
+            Error(e) => print(e)
+        }
+    }
+}
+
+// A value of some 300 KB: `Json.encodeTo` passes it on in blocks, `Json.encode` makes one text.
+JsonValue large() {
+    var rows = List<JsonValue>()
+    for i in 0..4000 {
+        var row = JsonObject()
+        row.add("id", JsonValue.Integer((long)i))
+        row.add("name", JsonValue.String($"the row {i} <of> 4000 & more".toString()))
+        row.add("ratio", JsonValue.Number((double)i / 8.0))
+        var tags = List<JsonValue> { JsonValue.Bool(i % 2 == 0), JsonValue.Null, JsonValue.String("tag") }
+        row.add("tags", JsonValue.Array(tags))
+        rows.add(JsonValue.Object(row))
+    }
+    var all = JsonObject()
+    all.add("rows", JsonValue.Array(rows))
+    all.add("count", JsonValue.Integer(4000))
+    return JsonValue.Object(all)
+}
+
+Result<void, JsonError> streams() {
+    var value = large()
+    for indent in (List<int?> { null, 1 }) {
+        var options = JsonOptions { indent = indent }
+        string whole = try Json.encode(read value, options)
+        var stream = kept(nint.MaxValue)
+        try Json.encodeTo(ref stream, read value, options)
+        print($"{whole.length()} bytes in {stream.calls} calls, the largest under 70000: {stream.largest < 70000}")
+        print(textOf(read stream.bytes) == whole)
+        print((Json.parse(read whole) ?? JsonValue.Null) == value)
+        _ = stream.close()
+    }
+
+    // A stream with no room: its error is the error of the call.
+    var small = kept(100000)
+    match Json.encodeTo(ref small, read value) {
+        Ok => print("written")
+        Error(e) => print($"{e} ({e.kind == JsonErrorKind.Write(IoError.NoSpace)}), after {small.calls} call")
+    }
+    _ = small.close()
+
+    // What JSON cannot write, found after a part has gone to the stream.
+    var rows = List<JsonValue>()
+    for i in 0..30000 {
+        rows.add(JsonValue.Integer((long)i))
+    }
+    double zero = 0.0
+    rows.add(JsonValue.Number(zero / zero))
+    var stream = kept(nint.MaxValue)
+    match Json.encodeTo(ref stream, read JsonValue.Array(rows)) {
+        Ok => print("written")
+        Error(e) => print($"{e}, after {stream.calls} calls")
+    }
+    _ = stream.close()
+
+    // A scalar alone.
+    var alone = kept(nint.MaxValue)
+    try Json.encodeTo(ref alone, read JsonValue.String("alone"))
+    print(textOf(read alone.bytes))
+    _ = alone.close()
+    return Ok()
+}
+
+// Tokens passed on between the items of an array, so the writer never holds more than one.
+Result<void, IoError> parts() {
+    var stream = kept(nint.MaxValue)
+    var w = JsonWriter.create()
+    w.beginArray()
+    nint most = 0
+    for i in 0..1000 {
+        w.beginObject()
+        w.name("id")
+        w.writeLong((long)i)
+        w.endObject()
+        if w.text().length() > most {
+            most = w.text().length()
+        }
+        try w.flushTo(ref stream)
+    }
+    w.endArray()
+    try w.flushTo(ref stream)
+    print($"{stream.calls} calls, {stream.bytes.length()} bytes, never more than {most} held")
+    print(w.error() is null)
+    var value = Json.parse(read textOf(read stream.bytes)) ?? panic("what was passed on is JSON")
+    print(value.asArray()?.length() ?? -1)
+
+    var small = kept(10)
+    var failing = JsonWriter.create()
+    failing.writeString("a text longer than the room")
+    match failing.flushTo(ref small) {
+        Ok => print("written")
+        Error(cause) => print(cause)
+    }
+    _ = small.close()
+    _ = stream.close()
+    return Ok()
+}
+
+async Result<void, IoError> awaited() {
+    var stream = MemoryWriter.create()
+    var w = JsonWriter.create(JsonOptions { indent = 1 })
+    w.beginArray()
+    for i in 0..3 {
+        w.writeLong((long)i)
+        try await w.flushToAsync(ref stream)
+    }
+    w.endArray()
+    try await w.flushToAsync(ref stream, read CancellationToken.None)
+    print(textOf(read stream.take()))
+    return Ok()
+}
+
+void main() {
+    shapes()
+    numbers()
+    escapes()
+    deep()
+    notFinite()
+    if streams() is Error(e) {
+        print(e)
+    }
+    if parts() is Error(cause) {
+        print(cause)
+    }
+    if awaited().wait() is Error(cause) {
+        print(cause)
+    }
+}

@@ -26,11 +26,38 @@ string nested(nint depth, bool objects) {
     return text
 }
 
+// What `Json.encodeTo` passes on to a stream, in blocks and with nothing asked of the stack, is the
+// text `Json.encode` gives (choice 3253).
+bool streamed(read JsonValue value, read string text, JsonOptions options) {
+    var stream = MemoryWriter.create()
+    bool written = false
+    match Json.encodeTo(ref stream, read value, options) {
+        Ok => written = true
+        Error(_) => {}
+    }
+    var sent = stream.take()
+    if !written {
+        return false
+    }
+    match Json.encode(read value, options) {
+        Ok(whole) => {
+            if whole != text {
+                return false
+            }
+        }
+        Error(_) => return false
+    }
+    match string.fromUtf8(read sent) {
+        Ok(passed) => return passed == text
+        Error(_) => return false
+    }
+}
+
 void tell(read string kind, read string what, read string text, JsonOptions options) {
     match Json.parse(read text, options) {
         Ok(value) => {
             var back = value.toJson(options)
-            print($"{kind} {what}: {text.length()} bytes, written back {back == text}")
+            print($"{kind} {what}: {text.length()} bytes, written back {back == text && streamed(read value, read text, options)}")
         }
         Error(e) => print($"{kind} {what}: {e}")
     }

@@ -1,0 +1,5 @@
+[]
+panic: JsonWriter: the value has ended, and nothing is written after it
+  --> json/panic_json_writer_after_end.sg:8:5
+ 8 |     w.writeNull()
+   |     ^^^^^^^^^^^^^

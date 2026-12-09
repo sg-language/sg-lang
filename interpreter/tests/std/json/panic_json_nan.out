@@ -1,5 +1,5 @@
 1.5
-panic: JSON has no NaN: only finite numbers can be written
+panic: JSON has no NaN and no infinity: only finite numbers can be written, and `Json.encode` gives the error back
   --> json/panic_json_nan.sg:8:11
  8 |     print(array.toJson())
    |           ^^^^^^^^^^^^^^
