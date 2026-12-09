@@ -165,4 +165,7 @@ fn a_call_written_shows_what_it_calls() {
         eprintln!("  {each}");
     }
     assert!(missed.is_empty(), "{} calls did not show what they call", missed.len());
+    // A member of the language shows the row of its page: one with no row is a gap of the pages
+    // (website/docs/library/), as where completion offers it (`tests/complete.rs`).
+    assert!(no_row.is_empty(), "members of the language with no row in the pages of the library: {no_row:?}");
 }

@@ -203,7 +203,7 @@ fn a_call_of_the_language_is_shown_with_its_row() {
 /// of the language are each known under the row their page writes (choices 2537, 2543, 2544).
 #[test]
 fn what_the_language_does_or_makes_is_shown_with_its_row() {
-    let text = "struct Label : IClonable, IEquatable, IEncodable, IDecodable {\n    int size\n}\n\nvoid put<E>(ref E to) where E : IEncoder {\n    var made = Label { size = 2 }\n    made.encode(ref to)\n}\n\nvoid get<D>(ref D from) where D : IDecoder {\n    _ = Label.decode(ref from)\n    _ = Access.decode(ref from)\n}\n\nenum Level : int, ICopyable, IComparable {\n    Low = 1\n}\n\nflags enum Access : byte {\n    Read\n}\n\nResult<int, int> half(int n) {\n    return Ok(n / 2)\n}\n\nvoid main() {\n    print(File.exists(\"a.txt\"))\n    var c = 'x'\n    _ = c.category()\n    var label = Label { size = 1 }\n    var copy = label.clone()\n    print(copy.equals(read label))\n    print(Level.fromValue(1) is null)\n    var access = Access.none()\n    print(access.has(Access.Read) || access.isEmpty())\n    int? kept = 3\n    var taken = kept.take()\n    var number = 1\n    var old = number.replace(2)\n    var counter = new shared atomic 0\n    _ = counter.fetchAdd(1)\n    match half(4) {\n        Ok(value) => print(value)\n        Error(cause) => panic($\"{cause}\")\n    }\n    print($\"{taken ?? 0} {old}\")\n}\n";
+    let text = "struct Label : IClonable, IEquatable, IEncodable, IDecodable {\n    int size\n}\n\nvoid put<E>(ref E to) where E : IEncoder {\n    var made = Label { size = 2 }\n    made.encode(ref to)\n}\n\nvoid get<D>(ref D from) where D : IDecoder {\n    _ = Label.decode(ref from)\n    _ = Access.decode(ref from)\n}\n\nResult<T, DecodeError> any<T, D>(ref D from) where T : IDecodable where D : IDecoder {\n    return T.decode(ref from)\n}\n\nList<int> twice(read int[] items) {\n    return items.map(item => item * 2)\n}\n\nenum Level : int, ICopyable, IComparable {\n    Low = 1\n}\n\nflags enum Access : byte {\n    Read\n}\n\nResult<int, int> half(int n) {\n    return Ok(n / 2)\n}\n\nvoid main() {\n    print(File.exists(\"a.txt\"))\n    var c = 'x'\n    _ = c.category()\n    var label = Label { size = 1 }\n    var copy = label.clone()\n    print(copy.equals(read label))\n    print(Level.fromValue(1) is null)\n    var access = Access.none()\n    print(access.has(Access.Read) || access.isEmpty())\n    int? kept = 3\n    var taken = kept.take()\n    var number = 1\n    var old = number.replace(2)\n    var counter = new shared atomic 0\n    _ = counter.fetchAdd(1)\n    match half(4) {\n        Ok(value) => print(value)\n        Error(cause) => panic($\"{cause}\")\n    }\n    print($\"{taken ?? 0} {old}\")\n}\n";
     let dir = folder("made");
     std::fs::write(dir.join("main.sg"), text).unwrap();
     let sources = sg::load_over(&dir.join("main.sg"), true, &HashMap::new()).unwrap();
@@ -224,6 +224,8 @@ fn what_the_language_does_or_makes_is_shown_with_its_row() {
         ("made.encode", "struct.encode"),
         ("Label.decode", "struct.decode"),
         ("Access.decode", "enum.decode"),
+        ("T.decode", "type parameter.decode"),
+        ("items.map", "T[].map"),
         ("Level.fromValue", "enum.fromValue"),
         ("Access.none", "enum.none"),
         ("access.has", "enum.has"),

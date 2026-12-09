@@ -55,6 +55,15 @@ List<int> keys(read List<Person> people, read Func<read Person, int> key) {
     return people.map(key)
 }
 
+// `map` on a slice, whatever it is a window of: a new list.
+List<int> twice(read int[] items) {
+    return items.map(item => item * 2)
+}
+
+List<string> namesIn(ref Person[] people) {
+    return people.map(p => p.name.clone())
+}
+
 void sortWith(ref List<Person> people, read Func<read Person, int> key) {
     people.sortByKey(key)
 }
@@ -102,6 +111,11 @@ void main() {
     var numbers = int[5] { 4, 1, 3, 5, 2 }
     print(numbers.map(x => x * x))
     print(numbers[1..4].map(x => $"<{x}>".toString()))
+    print(twice(read numbers))
+    print(twice(numbers[3..]))
+    print(twice(numbers[2..2]).length())
+    print(namesIn(ref people))
+    print(namesIn(ref people[1..3]))
     var none = List<string>()
     print(none.map(s => s.length()).length())
 

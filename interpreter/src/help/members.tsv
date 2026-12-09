@@ -259,11 +259,12 @@ T[]	binarySearchBy	method	indexOf, contains, binarySearch, lowerBound, upperBoun
 T[]	lowerBoundBy	method	indexOf, contains, binarySearch, lowerBound, upperBound, binarySearchBy, lowerBoundBy, upperBoundBy, findIndex	As on a list, the places counted from the start of the slice	https://sg-lang.org/library/collections#slices
 T[]	upperBoundBy	method	indexOf, contains, binarySearch, lowerBound, upperBound, binarySearchBy, lowerBoundBy, upperBoundBy, findIndex	As on a list, the places counted from the start of the slice	https://sg-lang.org/library/collections#slices
 T[]	findIndex	method	indexOf, contains, binarySearch, lowerBound, upperBound, binarySearchBy, lowerBoundBy, upperBoundBy, findIndex	As on a list, the places counted from the start of the slice	https://sg-lang.org/library/collections#slices
-T[]	any	method	any, all, count, find, filter	As on a list	https://sg-lang.org/library/collections#slices
-T[]	all	method	any, all, count, find, filter	As on a list	https://sg-lang.org/library/collections#slices
-T[]	count	method	any, all, count, find, filter	As on a list	https://sg-lang.org/library/collections#slices
-T[]	find	method	any, all, count, find, filter	As on a list	https://sg-lang.org/library/collections#slices
-T[]	filter	method	any, all, count, find, filter	As on a list	https://sg-lang.org/library/collections#slices
+T[]	any	method	any, all, count, find, filter, map	As on a list; filter and map give a List	https://sg-lang.org/library/collections#slices
+T[]	all	method	any, all, count, find, filter, map	As on a list; filter and map give a List	https://sg-lang.org/library/collections#slices
+T[]	count	method	any, all, count, find, filter, map	As on a list; filter and map give a List	https://sg-lang.org/library/collections#slices
+T[]	find	method	any, all, count, find, filter, map	As on a list; filter and map give a List	https://sg-lang.org/library/collections#slices
+T[]	filter	method	any, all, count, find, filter, map	As on a list; filter and map give a List	https://sg-lang.org/library/collections#slices
+T[]	map	method	any, all, count, find, filter, map	As on a list; filter and map give a List	https://sg-lang.org/library/collections#slices
 T[]	sort	method	sort, sortBy, sortByKey, reverse, copyFrom, s[i] = v	Only through a ref T[]; xs[2..5].sort() sorts those items where they are, buf[0..n].copyFrom(buf[k..k + n]) copies inside one list	https://sg-lang.org/library/collections#slices
 T[]	sortBy	method	sort, sortBy, sortByKey, reverse, copyFrom, s[i] = v	Only through a ref T[]; xs[2..5].sort() sorts those items where they are, buf[0..n].copyFrom(buf[k..k + n]) copies inside one list	https://sg-lang.org/library/collections#slices
 T[]	sortByKey	method	sort, sortBy, sortByKey, reverse, copyFrom, s[i] = v	Only through a ref T[]; xs[2..5].sort() sorts those items where they are, buf[0..n].copyFrom(buf[k..k + n]) copies inside one list	https://sg-lang.org/library/collections#slices
