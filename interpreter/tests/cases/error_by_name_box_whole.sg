@@ -1,0 +1,7 @@
+// `compare` of a number takes the other value lent in its box (choice 3231); a box given whole
+// is no number, and the fix lends it.
+void main() {
+    int* x = new 1
+    int* y = new 2
+    print(x.compare(y))
+}

@@ -1,0 +1,5 @@
+error: a `T` cannot be cloned: it is not asked to be `IClonable`
+  --> error_generic_box_clone_not_asked.sg:4:14
+ 4 |     return a.clone()
+   |              ^^^^^
+  hint: ask for it: `where T : IEquatable, IClonable`

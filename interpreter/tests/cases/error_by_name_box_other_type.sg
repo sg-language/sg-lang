@@ -1,0 +1,7 @@
+// What the box lent to `equals` owns is of the type the call compares: a text in a box is not
+// compared with a number.
+void main() {
+    int* x = new 1
+    string* t = new "1"
+    print(x.equals(read t))
+}

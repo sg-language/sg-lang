@@ -184,3 +184,7 @@ list of 1
   end union
 end list
 variant Status.Open OPEN = 0
+int 6
+string boxed
+variant Status.Open OPEN = 0
+int 7

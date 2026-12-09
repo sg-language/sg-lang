@@ -268,6 +268,40 @@ fn offered_in(file: &str, text: &str, places: &[(&str, &str)]) {
     std::fs::remove_file(&path).unwrap();
 }
 
+/// What is offered after the box of a value of a type parameter (choice 3230): `equals`,
+/// `compare`, `clone` and `encode` where the `where` of `T` asks for the interface that has
+/// them, as after a `T` itself, and none of them where it does not, since the checker refuses
+/// them there; the methods of an interface of the program the parameter is asked for either way.
+#[test]
+fn what_a_box_of_a_type_parameter_offers() {
+    sg::fetch::fetch_nothing();
+    let text = "interface IShape {\n    double area(read this)\n}\n\nbool alike<T>(read T* a, read T* b) where T : IEquatable, IComparable, IClonable, IShape {\n    return a.equals(read b)\n}\n\ndouble plain<T>(read T* shape, read T** deep) where T : IShape {\n    return shape.area() + deep.area()\n}\n\nvoid save<T, E>(read T* value, ref E to) where T : IEncodable where E : IEncoder {\n    value.encode(ref to)\n}\n\nvoid main() {\n}\n";
+    let path = std::env::temp_dir().join(format!("sg-complete-box-{}.sg", std::process::id()));
+    std::fs::write(&path, text).unwrap();
+    let labels = |before: &str, name: &str| -> Vec<String> {
+        let at = text.find(before).unwrap_or_else(|| panic!("`{before}` is in the program")) + before.len();
+        assert!(text[at..].starts_with(name), "`{name}` follows `{before}`");
+        let written = format!("{}{}", &text[..at], &text[at + name.len()..]);
+        let found = sg::complete::offered(&path, false, HashMap::from([(path.clone(), written)]), &path, &path, at, &[]);
+        found.map_or(Vec::new(), |(_, items)| items.into_iter().map(|item| item.label).collect())
+    };
+    let asked = labels("return a.", "equals");
+    for name in ["equals", "compare", "clone", "area", "replace"] {
+        assert!(asked.iter().any(|label| label == name), "`{name}` after a `T*` asked for it: {asked:?}");
+    }
+    assert!(!asked.iter().any(|label| label == "encode"), "`encode` after a `T*` not asked to be `IEncodable`: {asked:?}");
+    assert!(labels("    value.", "encode").iter().any(|label| label == "encode"), "`encode` after a `T*` asked to be `IEncodable`");
+    assert!(labels("value.encode(ref ", "to").iter().any(|label| label == "to"), "the encoder in `encode` through a `T*`");
+    for (before, name) in [("return shape.", "area"), ("+ deep.", "area")] {
+        let unasked = labels(before, name);
+        assert!(unasked.iter().any(|label| label == "area"), "`area` after `{before}`: {unasked:?}");
+        for name in ["equals", "compare", "clone", "encode"] {
+            assert!(!unasked.iter().any(|label| label == name), "`{name}` after `{before}`, which is not asked for it: {unasked:?}");
+        }
+    }
+    std::fs::remove_file(&path).unwrap();
+}
+
 /// What is offered in the shapes the completion once missed (choice 2793): the count of an array
 /// named by a const of a block, a type in the one field of a struct that names a source, the
 /// parameter after `from`, a name in a pattern of an `or` after the first, a `when` and an arm of a

@@ -1,0 +1,8 @@
+// A `T*` whose `T` has no `where`: `compare` by name is asked of the `T` the box owns.
+int order<T>(read T* a, read T* b) {
+    return a.compare(read b)
+}
+
+void main() {
+    print(order(read new 1, read new 2))
+}

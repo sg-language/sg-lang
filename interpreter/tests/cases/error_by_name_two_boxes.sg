@@ -1,0 +1,7 @@
+// The other value of `equals` is lent in one box, as a method of a struct is lent its parameter:
+// a box of a box is no number.
+void main() {
+    int* x = new 1
+    int** y = new new 1
+    print(x.equals(read y))
+}

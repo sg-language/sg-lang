@@ -1,0 +1,4 @@
+error: the argument must be an integer, found `string`
+  --> error_by_name_box_other_type.sg:6:20
+ 6 |     print(x.equals(read t))
+   |                    ^^^^^^

@@ -292,6 +292,11 @@ void writeAll<T>(read T value, ref Lines to) where T : IEncodable {
     value.encode(ref to)
 }
 
+// Through a box of a value of a type parameter, the `T` the box owns is written (choice 3230).
+void writeBoxed<T>(read T* value, ref Lines to) where T : IEncodable {
+    value.encode(ref to)
+}
+
 void main() {
     var to = Lines { lines = List<string>(), depth = 0 }
     var numbers = Numbers {
@@ -355,6 +360,10 @@ void main() {
     writeAll(read "text", ref to)
     writeAll(read List<Shape> { Shape.Circle(1) }, ref to)
     writeAll(read Status.Open, ref to)
+    writeBoxed(read new 6, ref to)
+    writeBoxed(read new "boxed", ref to)
+    writeBoxed(read new Status.Open, ref to)
+    writeBoxed(read new new 7, ref to)
     for line in to.lines {
         print(line)
     }

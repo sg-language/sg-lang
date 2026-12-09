@@ -1,0 +1,9 @@
+// `clone` through a box of a value of a type parameter gives the `T`, not a box of it, as
+// `clone` through a `Square*` gives a `Square`.
+T* twin<T>(read T* a) where T : IClonable {
+    return a.clone()
+}
+
+void main() {
+    print(twin(read new 1))
+}

@@ -1,0 +1,9 @@
+// The value `equals` is called on is reached through every box; the other value is lent in one
+// box at most, as a method of a struct is lent its parameter.
+bool alike<T>(read T** a, read T** b) where T : IEquatable {
+    return a.equals(read b)
+}
+
+void main() {
+    print(alike(read new new 1, read new new 1))
+}

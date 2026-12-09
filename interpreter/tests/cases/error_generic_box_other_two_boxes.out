@@ -1,0 +1,4 @@
+error: expected `read T`, found `read T**`
+  --> error_generic_box_other_two_boxes.sg:4:21
+ 4 |     return a.equals(read b)
+   |                     ^^^^^^

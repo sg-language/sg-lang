@@ -1,0 +1,9 @@
+// Through the box of a value of a type parameter, `equals` by name asks of `T` what it asks of
+// a `T` itself (choice 3230): the error is that of the `T` the box owns, with the `where` to write.
+bool alike<T>(read T* a, read T* b) where T : IComparable {
+    return a.equals(read b)
+}
+
+void main() {
+    print(alike(read new 1, read new 2))
+}

@@ -62,7 +62,8 @@ text, going to another task. What `==` and `<` are short for is called by name t
 0 when the two are equal, in one call where `<` would be asked twice. A copy of the function calls what its
 type has by that name: a fractional number is put in its total order, where `NaN` equals itself and comes
 first, a distinct type is compared as its base, and a type with `==` and no `equals` of its own (a `T?`, a
-tuple, a collection) with `==`. The body is checked where the function is written, against what its `where`
+tuple, a collection) with `==`. Through a pointer to such a value, a `read T* a`, the same calls are
+made on the `T` it owns, the other value lent in its pointer or not, and `a.clone()` gives the `T`. The body is checked where the function is written, against what its `where`
 says, so a function that passes the check works for every type a call may give it; a function that is never
 called is checked too. A call is then held to the `where`, and the error of a type that lacks an interface is
 at the call.

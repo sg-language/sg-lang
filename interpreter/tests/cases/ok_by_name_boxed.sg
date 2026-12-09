@@ -1,0 +1,70 @@
+// `compare` and `equals` of a number, a `char`, a text and a `bool` take the other value lent in
+// its box (choice 3231), `x.equals(read y)` for an `int* y`, as a method of a struct is lent its
+// parameter and as `x == y` reads it: the value the call is made on in a box or not, the box
+// with a name, lent, a field or an item of a list. A fractional number by name stays in its
+// total order, where `NaN` equals itself; the operators are the machine's.
+
+struct Square : IEquatable, IComparable {
+    int side
+
+    int compare(read this, read Square other) {
+        return this.side.compare(other.side)
+    }
+}
+
+struct Holder {
+    int* count
+    string* label
+}
+
+// A box that is lent, on either side and on both.
+int lent(read int* a, ref long* b, read string* s, read string* t) {
+    return a.compare(b) * 100 + b.compare(a) * 10 + s.compare(t)
+}
+
+void main() {
+    // Integers, of one type and of two.
+    int* four = new 4
+    int* nine = new 9
+    long* wide = new 9
+    print((four.compare(read nine), nine.compare(read four), four.equals(read four), four.equals(read nine)))
+    print((4.compare(read nine), 9.equals(read nine), nine.equals(9), nine.equals(read wide), wide.compare(read four)))
+    byte* small = new (byte)200
+    print((small.compare(read nine), nine.compare(read small), small.equals(read small)))
+
+    // Fractional numbers in their total order by name.
+    double nan = 0.0 / 0.0
+    double* none = new nan
+    double* half = new 0.5
+    float* single = new (float)0.5
+    print((none.equals(read none), none.compare(read half), half.compare(read none), nan == nan))
+    print((half.equals(read single), 0.5.compare(read half), half.compare(read four)))
+
+    // A `char`, texts and a `bool`.
+    char* a = new 'a'
+    char* b = new 'b'
+    print((a.compare(read b), b.compare(read a), a.equals(read a), 'b'.equals(read b)))
+    string* first = new "apple"
+    string* second = new "pear"
+    print((first.compare(read second), second.compare(read first), first.equals(read first), "pear".equals(read second)))
+    bool* yes = new true
+    bool* no = new false
+    print((yes.equals(read yes), yes.equals(read no), true.equals(read yes)))
+
+    // A struct, as before, for the same call on each kind of type.
+    Square* one = new Square { side = 1 }
+    Square* two = new Square { side = 2 }
+    print((one.compare(read two), one.equals(read one), one.equals(read two)))
+
+    // A box that is lent, a field and an item of a list.
+    print(lent(read four, ref wide, read first, read second))
+    var holder = Holder { count = new 4, label = new "pear" }
+    print((four.equals(read holder.count), holder.count.compare(read nine), second.equals(read holder.label), holder.label.compare(read first)))
+    var boxes = List<int*>()
+    boxes.add(new 9)
+    boxes.add(new 1)
+    print((boxes[0].compare(read boxes[1]), nine.equals(read boxes[0]), boxes[1].equals(read boxes[1])))
+
+    // The boxes are lent and stay.
+    print((four, nine, first, second, holder.count))
+}

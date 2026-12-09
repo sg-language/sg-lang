@@ -1,0 +1,5 @@
+error: expected `read string`, found `string*`
+  --> error_by_name_text_box_whole.sg:6:20
+ 6 |     print(s.equals(t))
+   |                    ^
+  hint: lend it with `read`: `read t`
