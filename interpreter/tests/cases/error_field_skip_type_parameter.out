@@ -1,0 +1,6 @@
+error: `last` is `skip`, so it takes its default where a value is read, and it has none
+  `T`, a type parameter, has no zero value
+  --> error_field_skip_type_parameter.sg:4:5
+ 4 |     skip T last
+   |     ^^^^
+  hint: a `T` has no value to write for it; a `T?` starts at `null`: `skip T? last`

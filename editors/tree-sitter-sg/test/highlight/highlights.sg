@@ -21,6 +21,12 @@ struct Point {
     //                  ^ property
     //                    ^ operator
     //                      ^ number
+    skip string label as "text" = ""
+    // <- keyword
+    //   ^ type.builtin
+    //          ^ property
+    //                ^ keyword.control
+    //                   ^ string
     List<string?> names
     // <- type
     //  ^ punctuation.bracket

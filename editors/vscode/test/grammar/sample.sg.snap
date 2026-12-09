@@ -191,6 +191,26 @@
 >    }
 >}
 >
+>struct Token : IEncodable, IFormattable {
+#^^^^^^ storage.type.sg
+#       ^^^^^ entity.name.type.sg
+#             ^ keyword.operator.ternary.sg
+#               ^^^^^^^^^^ entity.name.type.sg
+#                           ^^^^^^^^^^^^ entity.name.type.sg
+>    string accessToken as "access_token"
+#    ^^^^^^ storage.type.primitive.sg
+#                       ^^ keyword.control.sg
+#                          ^ string.quoted.double.sg
+#                           ^^^^^^^^^^^^ string.quoted.double.sg
+#                                       ^ string.quoted.double.sg
+>    skip List<int> seen
+#    ^^^^ storage.modifier.sg
+#         ^^^^ entity.name.type.sg
+#             ^ keyword.operator.comparison.sg
+#              ^^^ storage.type.primitive.sg
+#                 ^ keyword.operator.comparison.sg
+>}
+>
 >Result<int, NumberError> twice(read string text) {
 #^^^^^^ entity.name.type.sg
 #      ^ keyword.operator.comparison.sg
@@ -461,6 +481,23 @@
 #             ^ constant.numeric.integer.sg
 >    print(hits)
 #    ^^^^^ entity.name.function.sg
+>    int skip = 1
+#    ^^^ storage.type.primitive.sg
+#             ^ keyword.operator.assignment.sg
+#               ^ constant.numeric.integer.sg
+>    print(Token { accessToken = "a".clone(), seen = List<int> { skip } })
+#    ^^^^^ entity.name.function.sg
+#          ^^^^^ entity.name.type.sg
+#                              ^ keyword.operator.assignment.sg
+#                                ^ string.quoted.double.sg
+#                                 ^ string.quoted.double.sg
+#                                  ^ string.quoted.double.sg
+#                                    ^^^^^ entity.name.function.sg
+#                                                  ^ keyword.operator.assignment.sg
+#                                                    ^^^^ entity.name.type.sg
+#                                                        ^ keyword.operator.comparison.sg
+#                                                         ^^^ storage.type.primitive.sg
+#                                                            ^ keyword.operator.comparison.sg
 >
 >    var shapes = List<Shape> { Shape.Circle(2), Shape.Rect(3, 4), Shape.Empty }
 #    ^^^ storage.type.sg

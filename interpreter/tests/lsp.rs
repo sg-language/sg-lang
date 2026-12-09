@@ -1307,6 +1307,34 @@ fn shows_a_distinct_type() {
     assert_eq!(shown("next", 0), "UserId next(UserId id)");
 }
 
+/// The words on a field (choices 3083, 3226) in the editor: a field is shown with them, a field
+/// renamed keeps its name outside, which is a text and no name, and a type is offered after `skip`,
+/// also where a type is named `skip`, which would make what is written next a name.
+#[test]
+fn shows_the_words_on_a_field() {
+    const TEXT: &str = "struct Token : IEncodable, IDecodable, IFormattable {\n    string accessToken as \"access_token\"\n    public skip string secret = \"\"\n}\n\nvoid main() {\n    var token = Token { accessToken = \"a\".clone() }\n    print(token.accessToken)\n    print(token.secret)\n}\n";
+    let dir = folder("shows_the_words_on_a_field");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("main.sg"), TEXT).unwrap();
+    let uri = sg::lsp::path_to_uri(&dir.join("main.sg"));
+    let mut client = Client::start();
+    client.open(&uri, TEXT);
+    assert!(client.diagnostics(&uri).is_empty());
+    let mut shown = |word: &str, nth: usize| client.shown(&uri, TEXT, word, nth).unwrap_or_else(|| panic!("nothing is shown for `{word}` ({nth})")).0;
+    assert_eq!(shown("accessToken", 0), "string accessToken as \"access_token\"");
+    assert_eq!(shown("accessToken", 2), "string accessToken as \"access_token\"");
+    assert_eq!(shown("secret", 1), "skip string secret");
+    let edit = client.rename(&uri, TEXT, "accessToken", 2, "token").expect("a field is renamed");
+    let (_, renamed) = make_edit(&edit).into_iter().next().expect("one file");
+    assert!(renamed.contains("    string token as \"access_token\"\n"), "{renamed}");
+    assert!(renamed.contains("print(token.token)"), "{renamed}");
+    let offered = client.offered_names(&uri, &TEXT.replacen("    public skip string secret = \"\"\n", "    skip |\n", 1));
+    assert!(offered.iter().any(|name| name == "string") && offered.iter().any(|name| name == "Token"), "{offered:?}");
+    let named = format!("struct skip : IEncodable, IDecodable, IFormattable {{\n    int count\n}}\n\n{TEXT}");
+    let offered = client.offered_names(&uri, &named.replacen("    public skip string secret = \"\"\n", "    skip |\n", 1));
+    assert!(offered.iter().any(|name| name == "string") && offered.iter().any(|name| name == "skip"), "{offered:?}");
+}
+
 /// A `flags enum` (choices 2715-2724) in the editor: the enum is shown as the line that declares
 /// it, a flag where it is written by its name alone too (`All = Read | Write`), and what the
 /// language gives the enum (`has`, `isEmpty`, `none`, `fromValue`) is shown, offered after the dot

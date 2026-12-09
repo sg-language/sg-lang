@@ -9438,14 +9438,17 @@ impl<'a, 'e> Interp<'a, 'e> {
                     }
                     // A struct without fields is written by its name alone, as in Rust; one made
                     // of a generic struct by the name of that struct, without its types (2829).
+                    // A field with `skip` is left out (choice 3144), and a struct whose fields
+                    // are all left out is written by its name alone too.
                     out.push_str(short_name(crate::types::base_name(name)));
-                    if fields.is_empty() {
+                    let decl = self.structs[&**name];
+                    let shown: Vec<_> = decl.fields.iter().zip(fields.iter()).filter(|(field, _)| field.words.skip.is_none()).collect();
+                    if shown.is_empty() {
                         continue;
                     }
-                    let decl = self.structs[&**name];
                     out.push_str(" { ");
                     left.push(Writing::Text(" }"));
-                    for (at, (field, part)) in decl.fields.iter().zip(fields.iter()).enumerate().rev() {
+                    for (at, (field, part)) in shown.into_iter().enumerate().rev() {
                         left.push(Writing::Part(part.clone()));
                         left.push(Writing::Text(" = "));
                         left.push(Writing::Text(&field.name));

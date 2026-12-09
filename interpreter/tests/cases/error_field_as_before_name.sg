@@ -1,0 +1,7 @@
+// `as "name"` stands after the name of the field (choice 3226).
+struct Token : IEncodable {
+    string as "access_token" accessToken
+}
+
+void main() {
+}

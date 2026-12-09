@@ -1,0 +1,5 @@
+error: the name of a field outside has `ı`, which a format may have to escape
+  a name outside is made of ASCII letters, digits, `_`, `-`, `.`, `$` and `@`, which no format escapes
+  --> error_field_as_letter.sg:3:20
+ 3 |     string name as "adı"
+   |                    ^^^^^

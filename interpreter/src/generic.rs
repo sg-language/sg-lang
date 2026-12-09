@@ -65,7 +65,7 @@ fn copy_field(field: &FieldDecl, names: &[String], first: usize) -> FieldDecl {
         }
         default
     });
-    FieldDecl { public: field.public, readonly: field.readonly, ty, name: field.name.clone(), span: field.span, bits: field.bits, align: field.align, default }
+    FieldDecl { public: field.public, readonly: field.readonly, ty, name: field.name.clone(), span: field.span, bits: field.bits, align: field.align, default, words: field.words.clone() }
 }
 
 /// The copy of the generic union `template` named `name`, `Option<int>`: its variants, with

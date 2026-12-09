@@ -447,6 +447,11 @@ impl<'a> Builder<'a> {
                     Some(ty) => format!("{ty} {}", field.name),
                     None => field.name.clone(),
                 };
+                // What a format reads of it (choice 3083): `skip string hash`, `string accessToken as
+                // "access_token"`.
+                let skip = if field.words.skip.is_some() { "skip " } else { "" };
+                let outside = field.words.outside.as_ref().map_or(String::new(), |(name, _)| format!(" as \"{name}\""));
+                let shown = format!("{skip}{shown}{outside}");
                 if let Some(member) = self.symbol(SymbolKind::Field, &format!("{}.{}", decl.name, field.name), &field.name, field.span, Some(id), shown, ty, field.public) {
                     self.members.insert((decl.name.clone(), field.name.clone()), member);
                 }

@@ -1,0 +1,5 @@
+error: `as "name"` is written on a field of a struct, not on a variant
+  a variant is written by its name in the case the format asks for
+  --> error_variant_as.sg:4:9
+ 4 |     Red as "red"
+   |         ^^

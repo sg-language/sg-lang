@@ -1,0 +1,4 @@
+error: bits left empty are no part of what a format writes or reads, so they are not `skip`
+  --> error_field_skip_gap.sg:4:5
+ 4 |     skip uint _ : 28
+   |     ^^^^

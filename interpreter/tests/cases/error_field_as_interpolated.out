@@ -1,0 +1,4 @@
+error: the name of a field outside is a text known when the program is compiled, not a `$"..."`
+  --> error_field_as_interpolated.sg:3:27
+ 3 |     string accessToken as $"access_{1}"
+   |                           ^^^^^^^^^^^^^

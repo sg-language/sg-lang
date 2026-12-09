@@ -1,0 +1,5 @@
+error: `as "name"` is written on a field of a struct, not on what a variant carries
+  what a variant carries is written by its names in the case the format asks for
+  --> error_variant_field_as.sg:3:26
+ 3 |     Circle(double radius as "r")
+   |                          ^^

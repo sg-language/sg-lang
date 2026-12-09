@@ -1,0 +1,7 @@
+// A name outside is a text known when the program is compiled (choice 3227).
+struct Token : IEncodable {
+    string accessToken as $"access_{1}"
+}
+
+void main() {
+}

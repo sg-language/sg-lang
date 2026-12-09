@@ -2,7 +2,7 @@
 name: struct
 kind: keyword
 summary: Declares a type made of named fields, with the methods that work on them.
-see: with, readonly, this, enum, interface, packed, f<T>, where
+see: with, readonly, skip, this, enum, interface, packed, f<T>, where
 learn: ../docs/learn/book/05-structs-and-enums.md#structs-and-their-fields
 ---
 
@@ -13,6 +13,7 @@ learn: ../docs/learn/book/05-structs-and-enums.md#structs-and-their-fields
 | `struct Name { T field ... }` | a type with one field on each line |
 | `T field = value` | a field with a default value |
 | `readonly T field`, `public T field` | a field given only when the value is built; a field other modules see |
+| `skip T field`, `T field as "name"` | a field no format writes or reads; the name of a field in a format |
 | `struct Name : ICopyable, IFormattable` | a type that takes built-in interfaces |
 | `Name { field = value, ... }` | a value; a field left out takes its default, or the zero value of its type |
 | `value.field` | a field, read or written |

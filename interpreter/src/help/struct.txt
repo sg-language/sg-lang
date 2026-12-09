@@ -13,6 +13,9 @@ SYNOPSIS
             a field given only when the value is built; a field other modules
             see
 
+     skip T field, T field as "name"
+            a field no format writes or reads; the name of a field in a format
+
      struct Name : ICopyable, IFormattable
             a type that takes built-in interfaces
 
@@ -354,7 +357,7 @@ WHAT THE COMPILER REFUSES
            hint: give `mix.songs` a value again, or use the other fields one by one
 
 SEE ALSO
-     sg help with, sg help readonly, sg help this, sg help enum, sg help
-     interface, sg help packed, sg help type-parameter, sg help where
+     sg help with, sg help readonly, sg help skip, sg help this, sg help enum,
+     sg help interface, sg help packed, sg help type-parameter, sg help where
 
      https://sg-lang.org/reference/struct.html

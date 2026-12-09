@@ -1,0 +1,8 @@
+// The fields a variant carries are told apart in every case a format may write (choice 3228).
+union Event : IEncodable {
+    Joined(long userId, long user_id)
+    Left
+}
+
+void main() {
+}

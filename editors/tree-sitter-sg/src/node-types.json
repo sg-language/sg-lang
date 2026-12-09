@@ -4126,6 +4126,16 @@
           }
         ]
       },
+      "outside": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "string_literal",
+            "named": true
+          }
+        ]
+      },
       "type": {
         "multiple": false,
         "required": true,
@@ -5757,6 +5767,16 @@
         "types": [
           {
             "type": "type_identifier",
+            "named": true
+          }
+        ]
+      },
+      "sources": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "source_parameters",
             "named": true
           }
         ]
@@ -13771,6 +13791,10 @@
   },
   {
     "type": "shared",
+    "named": false
+  },
+  {
+    "type": "skip",
     "named": false
   },
   {

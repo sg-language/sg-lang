@@ -1,0 +1,5 @@
+error: expected the name of the field outside, as a text, found `access_token`
+  --> error_field_as_not_text.sg:3:27
+ 3 |     string accessToken as access_token
+   |                           ^^^^^^^^^^^^
+  hint: `string accessToken as "access_token"`

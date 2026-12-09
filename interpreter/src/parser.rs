@@ -13,6 +13,12 @@ pub(crate) const WORDS: &[&str] = &["shared", "weak", "share", "using", "checked
 
 type Res<T> = Result<T, Diag>;
 
+/// The order of what is written on a field (choice 3226), which a mistake in it names.
+const FIELD_ORDER: &str = "a field is written `public readonly skip align(16) Type name as \"name\" : 4 = value`, each but the type and the name when it is needed";
+
+/// The characters of a name outside besides ASCII letters and digits (choice 3227).
+const OUTSIDE: &str = "_-.$@";
+
 pub fn parse(src: &str) -> Res<Program> {
     parse_files(src, &[(0, src.len(), String::new(), Default::default())])
 }
@@ -724,6 +730,49 @@ impl<'a> Parser<'a> {
     /// Whether the next token is the word `word` (one of `WORDS`).
     fn at_word(&self, word: &str) -> bool {
         matches!(self.peek(), Tok::Ident(name) if name == word)
+    }
+
+    /// Whether `skip` in front of a field starts here (choice 3226): the word, unless it is the
+    /// type of a field or of what a method gives, `skip name`, `skip name = 1` or `skip name()`,
+    /// since `skip` is a name everywhere else.
+    fn at_skip(&self) -> bool {
+        // Where the language server asks what is written after `skip` (`skip |`), a type is: the
+        // name of a field is the program's to choose, and nothing is offered for it.
+        let named = matches!(self.peek_at(1), Tok::Ident(word) if !word.contains(crate::check::HOLE))
+            && (matches!(self.peek_at(2), Tok::Newline | Tok::Eof | Tok::Assign | Tok::Colon | Tok::RBrace | Tok::LParen) || matches!(self.peek_at(2), Tok::Ident(word) if word == "as"));
+        self.at_word("skip") && !named
+    }
+
+    /// Whether `as "name"` starts `at` tokens from here: `as` and a text, which no name followed by
+    /// `as` is (`long as = 2`).
+    fn at_outside_name(&self, at: usize) -> bool {
+        matches!(self.peek_at(at), Tok::Ident(word) if word == "as") && matches!(self.peek_at(at + 1), Tok::Str(_) | Tok::Interp(_))
+    }
+
+    /// `as "access_token"` after the name of a field: its name outside, made of what no format
+    /// escapes, so that a table holds it ready to write (choice 3227).
+    fn outside_name(&mut self) -> Res<(String, Span)> {
+        self.bump();
+        let span = self.span();
+        let name = match self.peek() {
+            Tok::Str(name) => name.clone(),
+            Tok::Interp(_) => return Err(Diag::error(span, "the name of a field outside is a text known when the program is compiled, not a `$\"...\"`")),
+            _ => return Err(self.unexpected("the name of the field outside, as a text").hint("`string accessToken as \"access_token\"`")),
+        };
+        self.bump();
+        if name.is_empty() {
+            return Err(Diag::error(span, "the name of a field outside is not empty"));
+        }
+        if let Some(found) = name.chars().find(|c| !c.is_ascii_alphanumeric() && !OUTSIDE.contains(*c)) {
+            let shown = match found {
+                ' ' => "a space".to_string(),
+                found if found.is_control() => format!("`{}`", found.escape_debug()),
+                found => format!("`{found}`"),
+            };
+            return Err(Diag::error(span, format!("the name of a field outside has {shown}, which a format may have to escape"))
+                .note("a name outside is made of ASCII letters, digits, `_`, `-`, `.`, `$` and `@`, which no format escapes"));
+        }
+        Ok((name, span))
     }
 
     /// Whether a type alias starts here: `alias Name = T`. `alias` is a word only at the top of
@@ -1980,6 +2029,23 @@ impl<'a> Parser<'a> {
         let yields = self.eat_yield()?;
         let readonly_span = self.span();
         let readonly = self.eat(&Tok::Readonly);
+        // `public skip string passwordHash = ""`: a field the members the compiler writes leave
+        // out (choices 3083, 3226).
+        let skip = match self.at_skip() {
+            true => {
+                let span = self.bump().span;
+                let before = match self.peek() {
+                    Tok::Public => Some("public"),
+                    Tok::Readonly => Some("readonly"),
+                    _ => None,
+                };
+                if let Some(word) = before {
+                    return Err(Diag::error(self.span(), format!("`{word}` is written before `skip`")).note(FIELD_ORDER));
+                }
+                Some(span)
+            }
+            false => None,
+        };
         // `align(16) float[4] lanes`: where the field starts (choice 2374).
         let align = if self.at_word("align") && *self.peek_at(1) == Tok::LParen {
             let start = self.bump().span.start;
@@ -1991,12 +2057,22 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
+        if align.is_some() && self.at_skip() {
+            return Err(Diag::error(self.span(), "`skip` is written before `align`").note(FIELD_ORDER));
+        }
         let ty = self.type_expr()?;
+        // `string as "token" accessToken`: the name of the field comes first.
+        if self.at_outside_name(0) {
+            return Err(Diag::error(self.span(), "`as \"name\"` is written after the name of the field").note(FIELD_ORDER));
+        }
         let (member, span) = self.ident("a field or method name")?;
         // `U convert<U>(...)`: a method with type parameters of its own (choice 2813).
         if matches!(self.peek(), Tok::LParen | Tok::Lt) {
             if readonly {
                 return Err(Diag::error(readonly_span, "`readonly` is written on a field, not on a function"));
+            }
+            if let Some(span) = skip {
+                return Err(Diag::error(span, "`skip` is written on a field, not on a function").note("a function is no part of what a format writes or reads"));
             }
             if let Some((_, span)) = align {
                 return Err(Diag::error(span, "`align` is written on a field, not on a function"));
@@ -2018,6 +2094,12 @@ impl<'a> Parser<'a> {
             if yields {
                 return Err(Diag::error(yield_span, "`yield` is written in front of a function, not of a field"));
             }
+            // `string skip passwordHash`: the word comes in front of the type.
+            if member == "skip" && matches!(self.peek(), Tok::Ident(_)) {
+                return Err(Diag::error(span, "`skip` is written in front of the type of the field").note(FIELD_ORDER));
+            }
+            // `string accessToken as "access_token"`: the name outside (choices 3083, 3227).
+            let outside = if self.at_word("as") { Some(self.outside_name()?) } else { None };
             // `uint version : 4`: a field of that many bits.
             let bits = if *self.peek() == Tok::Colon {
                 let start = self.bump().span.start;
@@ -2037,14 +2119,26 @@ impl<'a> Parser<'a> {
                 if public || readonly {
                     return Err(Diag::error(span, "bits left empty have no name, so they are neither `public` nor `readonly`"));
                 }
+                if let Some(span) = skip {
+                    return Err(Diag::error(span, "bits left empty are no part of what a format writes or reads, so they are not `skip`"));
+                }
+                if let Some((_, span)) = outside {
+                    return Err(Diag::error(span, "bits left empty have no name, so they have none outside either"));
+                }
                 if let Some((_, span)) = align {
                     return Err(Diag::error(span, "bits left empty have no address, so they are not `align(N)`"));
                 }
                 layout.gaps.push(Gap { before: fields.len(), ty, bits: width, span: Span::new(span.start, self.prev_end()) });
             } else {
+                if outside.is_none() && self.at_word("as") {
+                    return Err(Diag::error(self.span(), "`as \"name\"` is written right after the name of the field").note(FIELD_ORDER));
+                }
                 let default = if *self.peek() == Tok::Assign { Some(self.field_default(name, &member, span, &ty, layout.union)?) } else { None };
+                if self.at_word("as") {
+                    return Err(Diag::error(self.span(), "`as \"name\"` is written right after the name of the field").note(FIELD_ORDER));
+                }
                 self.extent(span, member_start);
-                fields.push(FieldDecl { public, readonly, ty, name: member, span, bits, align, default });
+                fields.push(FieldDecl { public, readonly, ty, name: member, span, bits, align, default, words: FieldWords { skip, outside } });
             }
         }
         if *self.peek() != Tok::RBrace {
@@ -2418,7 +2512,7 @@ impl<'a> Parser<'a> {
         // A variant is a name alone on its line or followed by `(`; anything else is a
         // function: a type, then its name.
         let variant_line = matches!(self.peek(), Tok::Ident(_))
-            && matches!(self.peek_at(1), Tok::LParen | Tok::Assign | Tok::Newline | Tok::RBrace | Tok::Comma | Tok::Eof);
+            && (matches!(self.peek_at(1), Tok::LParen | Tok::Assign | Tok::Newline | Tok::RBrace | Tok::Comma | Tok::Eof) || self.at_outside_name(1));
         let member_start = self.span().start;
         if !variant_line {
             self.no_private(true)?;
@@ -2456,6 +2550,10 @@ impl<'a> Parser<'a> {
         if *self.peek() == Tok::LParen {
             let open = self.bump().span;
             while *self.peek() != Tok::RParen {
+                if self.at_word("skip") && !matches!(self.peek_at(2), Tok::Comma | Tok::RParen) {
+                    return Err(Diag::error(self.span(), "`skip` is written on a field of a struct, not on what a variant carries")
+                        .note("a variant is built with every value it carries, so a format writes and reads them all"));
+                }
                 let ty = self.type_expr()?;
                 // The language server asks what type may be written at `HOLE` (choice 2527), and
                 // the name is not written yet.
@@ -2464,7 +2562,11 @@ impl<'a> Parser<'a> {
                     false => self.ident("a field name")?,
                 };
                 self.declares(span, Named::Field);
-                fields.push(FieldDecl { public: true, readonly: false, ty, name: field, span, bits: None, align: None, default: None });
+                if self.at_outside_name(0) {
+                    return Err(Diag::error(self.span(), "`as \"name\"` is written on a field of a struct, not on what a variant carries")
+                        .note("what a variant carries is written by its names in the case the format asks for"));
+                }
+                fields.push(FieldDecl { public: true, readonly: false, ty, name: field, span, bits: None, align: None, default: None, words: FieldWords::default() });
                 if !self.eat(&Tok::Comma) {
                     break;
                 }
@@ -2475,6 +2577,11 @@ impl<'a> Parser<'a> {
                     .hint(format!("`{variant}`"))
                     .fix(open.to(close), ""));
             }
+        }
+        // `Red as "red"`: the words are written on a field of a struct alone (choice 3229).
+        if self.at_outside_name(0) {
+            return Err(Diag::error(self.span(), "`as \"name\"` is written on a field of a struct, not on a variant")
+                .note("a variant is written by its name in the case the format asks for"));
         }
         // `Image = 0x2C`: a number, held by a const of the enum's integer type.
         let mut number = None;

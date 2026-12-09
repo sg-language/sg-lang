@@ -1,0 +1,7 @@
+// A name outside is written as a text.
+struct Token : IEncodable {
+    string accessToken as access_token
+}
+
+void main() {
+}

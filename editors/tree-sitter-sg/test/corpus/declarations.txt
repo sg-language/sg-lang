@@ -387,6 +387,75 @@ struct Token<from source, from names> : unsafe ISendable, IFormattable {
         name: (field_identifier)))))
 
 ================================================================================
+Words on a field: skip and a name outside, and skip as a name
+================================================================================
+
+struct Token : IEncodable, IDecodable {
+    string accessToken as "access_token"
+    long expiresIn as "expires_in" = 3600
+    public readonly skip string secret = ""
+    skip align(16) float[4] lanes
+    skip held
+    skip skip spare
+
+    skip made(read this) {
+        return skip { as = 1 }
+    }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (struct_declaration
+    name: (type_identifier)
+    interfaces: (interface_list
+      (type_identifier)
+      (type_identifier))
+    body: (field_declaration_list
+      (field_declaration
+        type: (primitive_type)
+        name: (field_identifier)
+        outside: (string_literal
+          (string_content)))
+      (field_declaration
+        type: (primitive_type)
+        name: (field_identifier)
+        outside: (string_literal
+          (string_content))
+        default: (integer_literal))
+      (field_declaration
+        type: (primitive_type)
+        name: (field_identifier)
+        default: (string_literal))
+      (field_declaration
+        (align_modifier
+          (integer_literal))
+        type: (array_type
+          element: (primitive_type)
+          length: (integer_literal))
+        name: (field_identifier))
+      (field_declaration
+        type: (type_identifier)
+        name: (field_identifier))
+      (field_declaration
+        type: (type_identifier)
+        name: (field_identifier))
+      (function_declaration
+        return_type: (type_identifier)
+        name: (identifier)
+        parameters: (parameter_list
+          (self_parameter
+            (this)))
+        body: (block
+          (return_statement
+            (struct_expression
+              type: (type_identifier)
+              body: (field_initializer_list
+                (field_initializer
+                  name: (field_identifier)
+                  value: (integer_literal))))))))))
+
+================================================================================
 Layout: packed, align, unions and bit fields
 ================================================================================
 
@@ -1359,6 +1428,40 @@ struct Box {
                 (integer_literal))))
           (return_statement
             (identifier)))))))
+
+================================================================================
+An interface that lends from a source
+================================================================================
+
+public interface ILendingDecoder<from source> : IDecoder {
+    Result<read string, DecodeError> readLentString(ref this) from source
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (interface_declaration
+    name: (type_identifier)
+    sources: (source_parameters
+      (source_parameter
+        name: (identifier)))
+    interfaces: (interface_list
+      (type_identifier))
+    body: (signature_list
+      (function_signature
+        return_type: (generic_type
+          type: (type_identifier)
+          type_arguments: (type_arguments
+            (reference_type
+              type: (primitive_type))
+            (type_identifier)))
+        name: (identifier)
+        parameters: (parameter_list
+          (self_parameter
+            (this)))
+        sources: (from_clause
+          (borrow_source
+            parameter: (identifier)))))))
 
 ================================================================================
 Interfaces

@@ -1,0 +1,10 @@
+// A variable hides a function of its name, but not a type: `item { ... }` builds the struct of
+// `parts` even where a local is named `item`, and the language server finds the name there.
+use parts
+
+void main() {
+    int item = 3
+    print(item)
+    var built = item { count = item + 1 }
+    print(built)
+}

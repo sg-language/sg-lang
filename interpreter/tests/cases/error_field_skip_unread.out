@@ -1,0 +1,5 @@
+error: nothing reads the `skip` of `hash`: `User` is none of `IEncodable`, `IDecodable` and `IFormattable`
+  `skip` leaves a field out of the `encode` and the `decode` the compiler writes, and of the text it makes for `IFormattable`
+  --> error_field_skip_unread.sg:4:5
+ 4 |     skip string hash = ""
+   |     ^^^^

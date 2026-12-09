@@ -1,0 +1,5 @@
+error: `refreshToken` and `accessToken` both have the name `token` outside
+  a format that writes that case would write two members of one name, and read both into the first
+  --> error_field_names_clash_two_outside.sg:4:28
+ 4 |     string refreshToken as "token"
+   |                            ^^^^^^^

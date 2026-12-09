@@ -18,8 +18,8 @@ IEquatable { ... }`):
 |---|---|
 | `T clone(read this)` | For an `IClonable` struct: a copy that owns its own memory, each field cloned, unless the struct writes its own `clone` |
 | `bool equals(read this, read T other)` | For an `IEquatable` struct: field by field, what `==` is short for, unless the struct writes its own `equals` |
-| `void encode<E>(read this, ref E to)` | For an `IEncodable` struct: its fields, each by its name, given to the encoder `to`, a type that names `IEncoder`, unless the struct writes its own `encode` |
-| `Result<T, DecodeError> T.decode<D>(ref D from)` | For an `IDecodable` struct: the value read from the decoder `from`, a type that names `IDecoder`, each field by its name and each left out taking its default, unless the struct writes its own `decode`; for one that carries a borrow, from a decoder that lends, `ILendingDecoder`, its texts and bytes lent from the input without a copy ([reading without a copy](encoding.md#reading-without-a-copy)) |
+| `void encode<E>(read this, ref E to)` | For an `IEncodable` struct: its fields, each by its name or the name `as` gives it, given to the encoder `to`, a type that names `IEncoder`, but those with `skip` ([words on a field](encoding.md#words-on-a-field)), unless the struct writes its own `encode` |
+| `Result<T, DecodeError> T.decode<D>(ref D from)` | For an `IDecodable` struct: the value read from the decoder `from`, a type that names `IDecoder`, each field by its name or the name `as` gives it and each left out, or with `skip`, taking its default, unless the struct writes its own `decode`; for one that carries a borrow, from a decoder that lends, `ILendingDecoder`, its texts and bytes lent from the input without a copy ([reading without a copy](encoding.md#reading-without-a-copy)) |
 | `T T.fromBytes(read byte[] bytes)` | For a struct that every pattern of bits is a value of (numbers, arrays of them, such structs): the value those bytes are, with no `unsafe`; bytes of another length are a panic |
 
 `compare` is not made for a struct: an `IComparable` struct writes its own `int compare(read this, read T

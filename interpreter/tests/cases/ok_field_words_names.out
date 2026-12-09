@@ -1,0 +1,5 @@
+4
+Holder { held = skip { as = 2, skip = 5 } }
+skip { as = 2, skip = 6 }
+3
+7

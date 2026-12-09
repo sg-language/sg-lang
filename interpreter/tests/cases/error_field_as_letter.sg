@@ -1,0 +1,7 @@
+// A name outside is made of ASCII letters, digits and `_ - . $ @` (choice 3227).
+struct Person : IEncodable {
+    string name as "adı"
+}
+
+void main() {
+}

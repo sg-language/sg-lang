@@ -1,0 +1,9 @@
+// The words are written on a field of a struct alone (choice 3229): a variant is written by its name
+// in the case of the format.
+enum Color : IEncodable {
+    Red as "red"
+    Green
+}
+
+void main() {
+}

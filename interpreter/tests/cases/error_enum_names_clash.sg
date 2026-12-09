@@ -1,0 +1,8 @@
+// The variants of an enum are told apart in every case a format may write (choice 3228).
+enum Protocol : IEncodable {
+    Http
+    HTTP
+}
+
+void main() {
+}

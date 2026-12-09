@@ -1,0 +1,5 @@
+error: `skip` is written on a field of a struct, not on what a variant carries
+  a variant is built with every value it carries, so a format writes and reads them all
+  --> error_variant_field_skip.sg:3:12
+ 3 |     Circle(skip double radius)
+   |            ^^^^

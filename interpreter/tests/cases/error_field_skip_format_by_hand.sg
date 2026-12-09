@@ -1,0 +1,13 @@
+// A word on a field that nothing reads is an error (choice 3195): a `format` written by hand writes
+// what it chooses.
+struct User : IFormattable {
+    string name
+    skip string hash = ""
+
+    public void format(read this, ref Formatter f) {
+        f.write(this.name)
+    }
+}
+
+void main() {
+}

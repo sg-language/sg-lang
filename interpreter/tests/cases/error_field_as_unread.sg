@@ -1,0 +1,7 @@
+// A word on a field that nothing reads is an error (choice 3195).
+struct Token : IFormattable {
+    string accessToken as "access_token"
+}
+
+void main() {
+}

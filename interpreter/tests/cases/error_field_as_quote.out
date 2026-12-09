@@ -1,0 +1,5 @@
+error: the name of a field outside has `"`, which a format may have to escape
+  a name outside is made of ASCII letters, digits, `_`, `-`, `.`, `$` and `@`, which no format escapes
+  --> error_field_as_quote.sg:3:27
+ 3 |     string accessToken as "access\"token"
+   |                           ^^^^^^^^^^^^^^^

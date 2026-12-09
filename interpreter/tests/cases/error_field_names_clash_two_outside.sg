@@ -1,0 +1,8 @@
+// Two fields have one name outside (choice 3228).
+struct Token : IEncodable {
+    string accessToken as "token"
+    string refreshToken as "token"
+}
+
+void main() {
+}

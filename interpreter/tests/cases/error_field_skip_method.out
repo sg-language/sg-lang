@@ -1,0 +1,5 @@
+error: `skip` is written on a field, not on a function
+  a function is no part of what a format writes or reads
+  --> error_field_skip_method.sg:5:12
+ 5 |     public skip string shown(read this) {
+   |            ^^^^

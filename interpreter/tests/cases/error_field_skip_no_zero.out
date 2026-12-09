@@ -1,0 +1,6 @@
+error: `last` is `skip`, so it takes its default where a value is read, and it has none
+  `Shape`, a union, has no zero value
+  --> error_field_skip_no_zero.sg:9:5
+ 9 |     skip Shape last
+   |     ^^^^
+  hint: give it one: `skip Shape last = ...`

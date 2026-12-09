@@ -1,0 +1,8 @@
+// Bits left empty are in no format.
+struct Header : IEncodable {
+    uint version : 4
+    skip uint _ : 28
+}
+
+void main() {
+}

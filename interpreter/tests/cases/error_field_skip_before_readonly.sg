@@ -1,0 +1,8 @@
+// The words of a field go in their order (choice 3226): `readonly` before `skip`.
+struct User : IEncodable {
+    string name
+    skip readonly string hash = ""
+}
+
+void main() {
+}

@@ -1,0 +1,4 @@
+error: bits left empty have no name, so they have none outside either
+  --> error_field_as_gap.sg:4:15
+ 4 |     uint _ as "rest" : 28
+   |               ^^^^^^

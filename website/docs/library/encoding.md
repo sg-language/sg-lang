@@ -271,11 +271,14 @@ struct Line : IEncodable {
 
 struct Order : IEncodable {
     long id
-    string customerName
+    // Its name in every format, whatever the case.
+    string customerName as "customer"
     List<Line> lines
     Status status
     Payment payment
     string? note
+    // Neither written nor read.
+    skip string draft = ""
 }
 
 void main() {
@@ -285,7 +288,8 @@ void main() {
         lines = List<Line> { Line { product = "tea", count = 2 } },
         status = Status.PaidLate,
         payment = Payment.Card("4242"),
-        note = null
+        note = null,
+        draft = "call back"
     }
     var to = Outline { lines = List<string>(), depth = 0, name = "" }
     order.encode(ref to)
@@ -300,7 +304,7 @@ It prints:
 ```text
 Order:
   id = long 7
-  customer_name = string "Ada"
+  customer = string "Ada"
   lines = list of 1:
     Line:
       product = string "tea"
@@ -310,6 +314,8 @@ Order:
     last_digits = string "4242"
   note = null
 ```
+
+`customerName` goes as `customer`, its name outside, and `draft` not at all: the words on a field below.
 
 What each type tells the encoder:
 
@@ -346,6 +352,27 @@ public void encode<E>(read this, ref E to) where E : IEncoder {
     to.endStruct()
 }
 ```
+
+### Words on a field
+
+Two words on a field of a struct change what the compiler writes from the fields, for every format:
+
+- **`as "name"`** after the name of the field gives its name outside, the same in every case a format writes:
+  `string accessToken as "access_token"` is `access_token` in a format that writes snake_case and in one that writes
+  the names as written alike. The name is made of ASCII letters, digits, `_`, `-`, `.`, `$` and `@`, which no format
+  escapes, so `@type` and `$ref` are names too.
+- **[`skip`](../../words/skip.md)** in front of a field leaves it out: it is not written, and where a value is read it
+  takes its default, written or the zero value of its type. Its type need not be one a format takes, so a cache or a
+  counter may stand in a type that is written and read. The text the compiler makes for `IFormattable` leaves it out
+  too, so `print(user)` does not show a `skip string passwordHash`.
+
+They are written in this order with the other words of a field: `public readonly skip align(16) Type name as "name" :
+4 = value`. The names of a type are told apart in every case of [`NameCase`](#typenames-and-namecase), with a name
+outside or without one, so `id` beside `ID`, both `id` in snake_case, is an error. A variant of an enum or a union and
+what it carries take neither word: they are written by their names in the case the format asks for. A word that
+nothing reads is an error: `as` on a type that names neither `IEncodable` nor `IDecodable`, or that writes both
+members itself, and `skip` on one that writes none of `encode`, `decode` and the text of `IFormattable` from its
+fields.
 
 ## Reading a value from a format
 

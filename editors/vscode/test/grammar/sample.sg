@@ -56,6 +56,11 @@ struct Counter : IFormattable {
     }
 }
 
+struct Token : IEncodable, IFormattable {
+    string accessToken as "access_token"
+    skip List<int> seen
+}
+
 Result<int, NumberError> twice(read string text) {
     var value = try int.parse(text)
     return Ok(value * 2)
@@ -125,6 +130,8 @@ void main() {
     var hits = Counter("hits")
     hits.add(2)
     print(hits)
+    int skip = 1
+    print(Token { accessToken = "a".clone(), seen = List<int> { skip } })
 
     var shapes = List<Shape> { Shape.Circle(2), Shape.Rect(3, 4), Shape.Empty }
     for shape in read shapes {
