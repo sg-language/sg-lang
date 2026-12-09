@@ -55,7 +55,7 @@ void main() {
     for objects in (List<bool> { false, true }) {
         var text = nested(depth, objects)
         var value = Json.parse(read text, options) ?? JsonValue.Null
-        var back = value.toJson(options)
+        var back = (Json.encode(read value, options) ?? "")
         print($"{text.length()} {back == text && streamed(read value, read text, options)} {back[0..30]}")
         // One level deeper than the limit, read and written.
         var tight = JsonOptions { maxDepth = (int)depth }

@@ -56,7 +56,7 @@ bool streamed(read JsonValue value, read string text, JsonOptions options) {
 void tell(read string kind, read string what, read string text, JsonOptions options) {
     match Json.parse(read text, options) {
         Ok(value) => {
-            var back = value.toJson(options)
+            var back = (Json.encode(read value, options) ?? "")
             print($"{kind} {what}: {text.length()} bytes, written back {back == text && streamed(read value, read text, options)}")
         }
         Error(e) => print($"{kind} {what}: {e}")
@@ -124,7 +124,7 @@ void main() {
     var lined = JsonOptions { maxDepth = (int)depth, indent = 1 }
     match Json.parse(read plain, lined) {
         Ok(value) => {
-            var wide = value.toJson(lined)
+            var wide = (Json.encode(read value, lined) ?? "")
             // Each `[` on a line of its own, as far in as it is deep, the innermost `[]`.
             var expected = string.withCapacity(depth * depth)
             var pad = string.withCapacity(depth)

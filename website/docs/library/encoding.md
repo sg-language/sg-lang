@@ -201,6 +201,7 @@ struct Outline : IEncoder {
     }
 
     public bool readable(read this) { return true }
+    public bool stopped(read this) { return false }
     public void writeNull(ref this) { this.put("null") }
     public void writeNotNull(ref this) {}
     public void writeBool(ref this, bool value) { this.put(read $"bool {value}".toString()) }

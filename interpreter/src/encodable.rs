@@ -21,6 +21,11 @@ use std::collections::HashSet;
 /// has `#`.
 pub const NAMES: &str = "#names";
 
+/// The member that names the variant of a union in a format of text, as written: a format writes
+/// it in the case it writes the names in (choices 3088 and 3258), so no field a variant carries
+/// has its name in any case.
+pub(crate) const TAG: &str = "type";
+
 /// The name of the encoder `encode` is lent.
 const TO: &str = "to";
 
@@ -106,7 +111,7 @@ pub(crate) fn make(prog: &mut Program) -> Vec<MadeStatic> {
         if encodes {
             let body = match (decl.flags.is_some(), decl.word()) {
                 (true, _) => at.flags_body(decl, &written),
-                (false, "union") => vec![at.union_body(decl, &written)],
+                (false, "union") => at.union_body(decl, &written),
                 (false, _) => vec![at.enum_body(decl, &written)],
             };
             decl.methods.push(at.method(&decl.generics, param_name("E", &decl.generics, &types), body));
@@ -360,10 +365,17 @@ impl Made {
         }
     }
 
-    /// A struct: where it begins, each field by its place among the names and its value, and
-    /// where it ends (choice 3190).
+    /// `if to.stopped() { return }`: an encoder that keeps an error is told nothing more (choice
+    /// 3259), which is what ends the writing of a value that holds itself.
+    fn unless_stopped(&self) -> Stmt {
+        let stopped = self.call(self.var(TO), "stopped", Vec::new());
+        self.when(stopped, vec![self.stmt(StmtKind::Return(None))])
+    }
+
+    /// A struct: unless the encoder has stopped, where it begins, each field by its place among
+    /// the names and its value, and where it ends (choice 3190).
     fn struct_body(&self, written: &str, fields: &[&str]) -> Block {
-        let mut body = vec![self.to("beginStruct", vec![self.names(written)])];
+        let mut body = vec![self.unless_stopped(), self.to("beginStruct", vec![self.names(written)])];
         for (at, field) in fields.iter().enumerate() {
             body.push(self.to("field", vec![self.names(written), self.int(at)]));
             body.push(self.encode(self.field(self.var("this"), field)));
@@ -378,9 +390,9 @@ impl Made {
         self.stmt(StmtKind::Expr(self.expr(ExprKind::Match { subject: Box::new(self.var("this")), arms, borrowed: false })))
     }
 
-    /// A union: its variant, and what it carries as the fields of a struct, named by the table
-    /// of the variant (choice 3203).
-    fn union_body(&self, decl: &EnumDecl, written: &str) -> Stmt {
+    /// A union: unless the encoder has stopped, its variant, and what it carries as the fields of
+    /// a struct, named by the table of the variant (choice 3203).
+    fn union_body(&self, decl: &EnumDecl, written: &str) -> Block {
         let mut arms = Vec::new();
         for (at, variant) in decl.variants.iter().enumerate() {
             let mut body = vec![self.to("beginVariant", vec![self.names(written), self.int(at)])];
@@ -394,7 +406,7 @@ impl Made {
             let args = (!variant.fields.is_empty()).then(|| bound.iter().map(|name| Pattern { kind: PatternKind::Bind(name.clone()), span: self.span }).collect());
             arms.push(self.arm(&variant.name, args, body));
         }
-        self.stmt(StmtKind::Expr(self.expr(ExprKind::Match { subject: Box::new(self.var("this")), arms, borrowed: false })))
+        vec![self.unless_stopped(), self.stmt(StmtKind::Expr(self.expr(ExprKind::Match { subject: Box::new(self.var("this")), arms, borrowed: false })))]
     }
 
     fn arm(&self, variant: &str, args: Option<Vec<Pattern>>, body: Block) -> Arm {

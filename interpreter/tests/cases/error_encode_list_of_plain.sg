@@ -10,6 +10,10 @@ struct Lines : IEncoder {
         return true
     }
 
+    public bool stopped(read this) {
+        return false
+    }
+
     public void writeNull(ref this) {
     }
 

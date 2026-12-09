@@ -31,6 +31,11 @@ void show(read string text) {
     }
 }
 
+// The text `Json.encode` gives of a value that JSON can write.
+string textOf(read JsonValue value, JsonOptions options = JsonOptions {}) {
+    return Json.encode(value, options) ?? "not written"
+}
+
 void main() {
     // Reading: every kind of value, spaces around it.
     var text = """
@@ -52,8 +57,8 @@ void main() {
         """
     var doc = Json.parse(read text) ?? panic("not JSON")
     print(doc)
-    print(doc.toJson(JsonOptions { indent = 2 }))
-    print(doc.toJson(JsonOptions { indent = 0 }))
+    print(textOf(read doc, JsonOptions { indent = 2 }))
+    print(textOf(read doc, JsonOptions { indent = 0 }))
 
     // Looking into it: `null` for what is not there, or not of the kind asked.
     print($"{doc.get("name")?.asString() ?? "-"} {doc.get("id")?.asLong() ?? 0} {doc.get("ratio")?.asDouble() ?? 0.0}")
@@ -111,7 +116,7 @@ void main() {
     print($"{gone ?? JsonValue.Null} {o.remove("zzz") is null}")
     var built = JsonValue.Object(o)
     print(built)
-    print(built.toJson().length())
+    print(textOf(read built).length())
 
     // Past 16 members an object finds a name through a table (1444): read, added to, changed,
     // taken from, a name twice refused.
@@ -160,13 +165,13 @@ void main() {
     print($"{x == y} {x == z} {x != z}")
     print($"{JsonValue.Integer(1) == JsonValue.Number(1.0)} {JsonValue.Null == JsonValue.Null} {JsonValue.String("a") == JsonValue.String("a")}")
     var copy = doc.clone()
-    print($"{copy == doc} {copy.toJson() == doc.toJson()}")
+    print($"{copy == doc} {textOf(read copy) == textOf(read doc)}")
 
     // Reading what was written gives the same value.
-    var written = doc.toJson()
+    var written = textOf(read doc)
     var again = Json.parse(read written) ?? panic("again")
     print($"{again == doc}")
-    var indented = doc.toJson(JsonOptions { indent = 4 })
+    var indented = textOf(read doc, JsonOptions { indent = 4 })
     var againIndented = Json.parse(read indented) ?? panic("again indented")
     print($"{againIndented == doc}")
 
@@ -228,23 +233,23 @@ void main() {
         deep.write(']')
     }
     var parsedDeep = Json.parse(read deep) ?? JsonValue.Null
-    print(parsedDeep.toJson().length())
+    print(textOf(read parsedDeep).length())
     var deeper = $"[{deep}]".toString()
     match Json.parse(read deeper) {
         Ok(_) => print("read")
         Error(e) => print(e)
     }
     // The same 128 levels are written, as `Json.parse` reads them.
-    print(parsedDeep.toJson(JsonOptions { indent = 0 }).length())
+    print(textOf(read parsedDeep, JsonOptions { indent = 0 }).length())
 
     // Options: another depth, in reading and in writing; an indentation or one line.
     var deep4 = JsonOptions { maxDepth = 4 }
     match Json.parse("[[[[1]]]]", deep4) {
-        Ok(value) => print($"read: {value.toJson(deep4)}")
+        Ok(value) => print($"read: {textOf(read value, deep4)}")
         Error(e) => print(e)
     }
     match Json.parse("[{\"a\":[[1]]}]", deep4) {
-        Ok(value) => print($"read: {value.toJson(deep4)}")
+        Ok(value) => print($"read: {textOf(read value, deep4)}")
         Error(e) => print(e)
     }
     match Json.parse("[[[[[1]]]]]", deep4) {
@@ -258,7 +263,7 @@ void main() {
     }
     match Json.parse(read deep300, options) {
         Ok(value) => {
-            var deepText = value.toJson(options)
+            var deepText = textOf(read value, options)
             print($"{deepText.length()} {deepText == deep300}")
             var deepBack = Json.parse(read deepText, options) ?? JsonValue.Null
             print(deepBack == value)
@@ -266,11 +271,11 @@ void main() {
         Error(e) => print(e)
     }
     var small = Json.parse("{\"name\":\"Ada\",\"tags\":[1,{}],\"none\":[]}") ?? JsonValue.Null
-    print(small.toJson(JsonOptions {}) == small.toJson())
-    print(small.toJson(JsonOptions { indent = null }) == small.toJson())
-    print(small.toJson(JsonOptions { indent = 0 }))
+    print(textOf(read small, JsonOptions {}) == textOf(read small))
+    print(textOf(read small, JsonOptions { indent = null }) == textOf(read small))
+    print(textOf(read small, JsonOptions { indent = 0 }))
     // Options kept and given again; an `ICopyable` struct, given by value.
     var kept = JsonOptions { maxDepth = 512, indent = 1 }
-    print(small.toJson(kept))
-    print(Json.parse(read small.toJson(kept), kept) ?? JsonValue.Null)
+    print(textOf(read small, kept))
+    print(Json.parse(read textOf(read small, kept), kept) ?? JsonValue.Null)
 }

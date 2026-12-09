@@ -14,6 +14,12 @@ public interface IEncoder {
     // Whether people read what the format writes (JSON, settings): a type with a text of its own, a
     // `Duration`, writes its text then, and its number otherwise.
     bool readable(read this)
+    // Whether the writing has stopped: the encoder keeps an error and writes nothing more. The
+    // `encode` the compiler writes for a struct and for a union asks first, and tells the encoder
+    // nothing then, so a value nested deeper than the format takes, one that holds itself through
+    // `shared` values among them, ends at the limit of the format and not at the end of the stack
+    // (choice 3259). An `encode` written by hand that calls itself may ask too.
+    bool stopped(read this)
 
     // A `T?` that holds nothing.
     void writeNull(ref this)
@@ -237,7 +243,8 @@ const nint Cases = 5
 // union) in each case of `NameCase`, ready to be written.
 public struct TypeNames {
     string written
-    // The names of each member in every case, a member after another.
+    // The name of each member in every case, a member after another, each kept as a format of
+    // text writes it after another member, `,"id":`, so that one is written with one copy.
     List<string> names
     // The number of each variant of an enum: the one written, its bit in a flags enum, or its place.
     List<long> numbers
@@ -279,6 +286,14 @@ public struct TypeNames {
 
     // The name of the member `index` in `case`.
     public read string name(read this, nint index, NameCase case) {
+        var label = this.names[index * Cases + caseIndex(case)]
+        return label[2..label.length() - 2]
+    }
+
+    // The same name as a format of text writes it after another member, with its comma, its quotes
+    // and its colon: `,"id":`. The first member of a value is written without the comma, as
+    // `label(index, case)[1..]`. No name of a member holds a character a text escapes (choice 3227).
+    public read string label(read this, nint index, NameCase case) {
         return this.names[index * Cases + caseIndex(case)]
     }
 
@@ -307,11 +322,11 @@ public struct TypeNames {
     public nint? find(read this, read string name, NameCase case, nint first) {
         nint count = this.count()
         nint column = caseIndex(case)
-        if first >= 0 && first < count && this.names[first * Cases + column] == name {
+        if first >= 0 && first < count && named(this.names[first * Cases + column], name) {
             return first
         }
         for index in 0..count {
-            if index != first && this.names[index * Cases + column] == name {
+            if index != first && named(this.names[index * Cases + column], name) {
                 return index
             }
         }
@@ -330,13 +345,22 @@ nint caseIndex(NameCase case) {
     }
 }
 
-// The lines of `text`, each ended by a line feed.
+// Whether `label`, a name as `TypeNames` keeps it (`,"id":`), is the name `name`.
+bool named(read string label, read string name) {
+    return label.length() == name.length() + 4 && label[2..label.length() - 2] == name
+}
+
+// The lines of `text`, each ended by a line feed, each kept as `TypeNames` keeps a name: `,"id":`.
 List<string> lines(read string text) {
     var found = List<string>()
     nint start = 0
     for i in 0..text.length() {
         if text[i] == '\n' {
-            found.add(text[start..i].clone())
+            var label = string.withCapacity(i - start + 4)
+            label.write(",\"")
+            label.write(text[start..i])
+            label.write("\":")
+            found.add(label)
             start = i + 1
         }
     }

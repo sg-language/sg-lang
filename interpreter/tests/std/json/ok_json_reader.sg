@@ -236,7 +236,7 @@ void nested(nint levels) {
     }
     bool same = false
     match Json.parse(read text, JsonOptions { maxDepth = (int)levels }) {
-        Ok(value) => same = value.toJson(JsonOptions { maxDepth = (int)levels }) == text
+        Ok(value) => same = (Json.encode(read value, JsonOptions { maxDepth = (int)levels }) ?? "") == text
         Error(e) => print($"ERR({e})")
     }
     print($"nested {levels}: {begun} begun, {ended} ended, {names} names, {numbers} numbers, deepest {deepest}, written back the same: {same}")
