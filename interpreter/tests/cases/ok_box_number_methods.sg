@@ -1,0 +1,79 @@
+// The methods of a number and of a `char` through a box: `count.abs()` with an `int* count`. The
+// number is read where it is, whoever owns the box: a box with a name, a field, an item of a
+// list, a box lent with `read` or `ref`, the item of a `for` over a list that is lent, the
+// parameter of a lambda, a box inside a box, and a box made for the call. The boxes are there
+// after the calls, each owning what it owned, the same interpreted and compiled.
+
+struct Holder {
+    int* count
+    double** deep
+}
+
+int lent(read int* a, ref long* b) {
+    return a.abs() + (int)b.abs() + a.compare(-9) + (b.equals(7) ? 100 : 0)
+}
+
+double fraction(read double* a) {
+    return a.abs() + a.floor()
+}
+
+bool letter(read char* c, ref char* d) {
+    return c.compare('b') < 0 && d.equals('z')
+}
+
+string written(read int* a) {
+    return a.toString()
+}
+
+int inside(read int** a, ref byte*** b) {
+    return a.min(3) + (int)b.max(1)
+}
+
+int held(read Holder h) {
+    return h.count.abs() + (int)h.deep.ceil()
+}
+
+int summed(read List<int*> boxes) {
+    var sum = 0
+    for box in read boxes {
+        sum += box.abs()
+    }
+    for at in 0..(int)boxes.length() {
+        sum += boxes[at].abs()
+    }
+    return sum
+}
+
+void main() {
+    // A box that is lent, twice, and still there.
+    int* four = new -4
+    long* seven = new 7
+    print((lent(read four, ref seven), lent(read four, ref seven)))
+    print($"{four} {seven}")
+    double* half = new -2.5
+    print((fraction(read half), fraction(read half)))
+    print(half)
+    char* a = new 'a'
+    char* z = new 'z'
+    print((letter(read a, ref z), letter(read a, ref z)))
+    print($"{a} {z}")
+    print((written(read four), written(read four)))
+
+    // A box inside a box: with a name, lent, and made for the call.
+    int** deep = new new -6
+    byte*** deeper = new new new (byte)9
+    print((deep.abs(), deep.abs(), inside(read deep, ref deeper), inside(read deep, ref deeper)))
+    print($"{deep} {deeper}")
+    print(((new -5).abs(), (new new -5).abs(), (new new new 2.5).ceil()))
+
+    // A field, the item of a `for`, an item by its place, the parameter of a lambda.
+    var holder = Holder { count = new -3, deep = new new 1.5 }
+    print((held(read holder), held(read holder), holder.count.abs(), holder.deep.floor()))
+    var boxes = List<int*>()
+    boxes.add(new -1)
+    boxes.add(new 2)
+    boxes.add(new -3)
+    print((summed(read boxes), summed(read boxes)))
+    print((boxes.findIndex(box => box.abs() == 3) ?? -1, boxes.count(box => box.compare(0) < 0)))
+    print(boxes)
+}

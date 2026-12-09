@@ -25488,6 +25488,14 @@ impl<'a> Checker<'a> {
         let target = target.clone();
         let mut recv_ty = recv_ty;
         if target.is_number() || target == Ty::Char {
+            // A box that is lent, `read int* count`, and a box inside a box are looked through to
+            // the number where it is, a borrow of what they own: the box is its owner's, and is
+            // not read out as a value of the call.
+            let lent = matches!(&recv_ty, Ty::Read(inner) | Ty::Ref(inner) if matches!(**inner, Ty::Ptr(_)));
+            let inside = matches!(&recv_ty, Ty::Ptr(inner) if matches!(**inner, Ty::Ptr(_)));
+            if lent || inside {
+                look_through_boxes(recv, &mut recv_ty);
+            }
             while let Ty::Ptr(inner) | Ty::Read(inner) | Ty::Ref(inner) = recv_ty {
                 wrap(recv, ExprKind::Load);
                 recv.ty = (*inner).clone();
