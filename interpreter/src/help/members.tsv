@@ -419,7 +419,7 @@ IoError	fromCode	static	IoError IoError.fromCode(int code)	The error for a code 
 IoError	fromErrno	static	IoError IoError.fromErrno(int number)	The error for a number of C's library, as C.errno() gives it; the two differ on Windows	https://sg-lang.org/library/files#ioerror
 Task	run	static	Task<R> Task.run(work, args...)	Starts work(args...) as a task; R is what work returns. work is a function or a Func	https://sg-lang.org/library/tasks#taskr
 Task	wait	method	R wait(this)	Waits for the task and gives what it returned; try t.wait() passes its error on	https://sg-lang.org/library/tasks#taskr
-Task	delay	static	Task<void> Task.delay(int ms)	A task that ends after so many milliseconds	https://sg-lang.org/library/tasks#taskr
+Task	delay	static	Task<void> Task.delay(int ms)	A task that ends after so many milliseconds of the clock of Instant, which on Linux and macOS stops while the machine sleeps	https://sg-lang.org/library/tasks#taskr
 Task	delay	static	Task<Result<void, Cancelled>> Task.delay(int ms, read CancellationToken token)	One that ends early, with Cancelled, when the token is cancelled	https://sg-lang.org/library/tasks#taskr
 Task	whenAll	static	Task<List<R>> Task.whenAll(List<Task<R>> tasks)	What every task gave, in the order of the list	https://sg-lang.org/library/tasks#taskr
 Task	whenAny	static	Task<R> Task.whenAny(ref List<Task<R>> tasks)	What the first task to end gave; it is taken out of the list	https://sg-lang.org/library/tasks#taskr
@@ -462,7 +462,7 @@ atomic	notifyAll	method	void notifyOne(read this), notifyAll	Wakes one thread as
 Atomic	fence	static	Atomic.fence(MemoryOrder order), Atomic.compilerFence(order), Atomic.spinLoop()	A fence, one for the compiler only, a hint inside a spin loop	https://sg-lang.org/library/tasks#atomic-t
 Atomic	compilerFence	static	Atomic.fence(MemoryOrder order), Atomic.compilerFence(order), Atomic.spinLoop()	A fence, one for the compiler only, a hint inside a spin loop	https://sg-lang.org/library/tasks#atomic-t
 Atomic	spinLoop	static	Atomic.fence(MemoryOrder order), Atomic.compilerFence(order), Atomic.spinLoop()	A fence, one for the compiler only, a hint inside a spin loop	https://sg-lang.org/library/tasks#atomic-t
-CancellationSource	after	static	CancellationSource CancellationSource.after(int ms)	One that cancels by itself after so many milliseconds	https://sg-lang.org/library/tasks#cancellationsource-and-cancellationtoken
+CancellationSource	after	static	CancellationSource CancellationSource.after(int ms)	One that cancels by itself after so many milliseconds, counted as a delay counts them	https://sg-lang.org/library/tasks#cancellationsource-and-cancellationtoken
 CancellationSource	linked	static	CancellationSource CancellationSource.linked(read CancellationToken token)	One cancelled when the token's source is, as well as by itself; cancelling it leaves that source as it is (tokio's child_token())	https://sg-lang.org/library/tasks#cancellationsource-and-cancellationtoken
 CancellationSource	token	method	CancellationToken token(read this)	A token of the source	https://sg-lang.org/library/tasks#cancellationsource-and-cancellationtoken
 CancellationToken	token	method	CancellationToken token(read this)	A token of the source	https://sg-lang.org/library/tasks#cancellationsource-and-cancellationtoken
