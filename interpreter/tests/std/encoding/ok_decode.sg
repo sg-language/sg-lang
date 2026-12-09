@@ -1,14 +1,18 @@
-// The `decode` the compiler writes for the types of the language (choice 3212), read back from what an
-// encoder of the test writes, a line for each call, one level deeper inside what begins and ends. The
-// value of another kind, a number out of range, a member given twice and a list of another length
-// are errors the reading keeps, and goes on after them; each value gives its first.
+// The `decode` the compiler writes (choice 3212), for the types of the language and for those of the
+// program: structs, unions, enums, `flags enum`s, arrays of a length as fields (choice 3220), and
+// `Duration` and `SocketAddress` as their text (choices 3216, 3217). Each is read back from what an
+// encoder of the test writes, a line for each call, one level deeper inside what begins and ends. A
+// value of another kind, a number out of range, a member given twice, a field left out and a list of
+// another length are errors the reading keeps, and goes on after them; each value gives its first.
 
 struct Lines : IEncoder {
     List<string> lines
     nint depth
+    // Whether it is a format for people: a `Duration` is written as its text, else as a number.
+    bool human = true
 
     public bool readable(read this) {
-        return true
+        return this.human
     }
 
     void put(ref this, read string text) {
@@ -173,9 +177,10 @@ struct LineReader : IDecoder {
     bool specialAsText
     // Members a type does not have are kept as `UnknownMember`, not passed over.
     bool refuseUnknown
+    bool human
 
     public bool readable(read this) {
-        return true
+        return this.human
     }
 
     nint depthAt(read this, nint index) {
@@ -560,7 +565,7 @@ LineReader readerOf(read Lines written) {
     for line in read written.lines {
         lines.add(line.clone())
     }
-    return LineReader { lines = lines, at = 0, open = List<Open>(), errors = List<string>(), specialAsText = false, refuseUnknown = false }
+    return LineReader { lines = lines, at = 0, open = List<Open>(), errors = List<string>(), specialAsText = false, refuseUnknown = false, human = written.human }
 }
 
 distinct UserId = long
@@ -619,6 +624,119 @@ struct Holder<T> where T : IDecodable {
         T value = try T.decode(ref from)
         return Ok(Holder<T> { held = value })
     }
+}
+
+// The types of the program the compiler writes `decode` for (choice 3212): a struct by the names
+// of its fields, each left out taking its default; a union, an enum and a `flags enum` by the
+// names of their variants.
+struct Spot : IEncodable, IDecodable, IFormattable {
+    int x
+    int y
+}
+
+enum Color : IEncodable, IDecodable, IFormattable {
+    Red
+    Green
+}
+
+flags enum Access : uint {
+    Read
+    Write
+    Exec
+    All = Read | Write | Exec
+}
+
+union Shape : IEncodable, IDecodable, IFormattable {
+    Circle(int radius)
+    Rect(int width, int height)
+    Dot
+}
+
+struct Note : IEncodable, IDecodable {
+    string text
+    int size = 12
+    int? weight
+    string? tag = "none"
+    Color color
+    Access access
+    List<Shape> shapes
+    HashMap<string, Spot> spots
+}
+
+// A `Note` as another program writes it: `text`, and a member `Note` does not have.
+struct Short : IEncodable {
+    string text
+    int extra
+}
+
+// A `Spot` with a member more.
+struct Deep : IEncodable {
+    int x
+    int y
+    int z
+}
+
+struct Labeled<T> : IEncodable, IDecodable {
+    string label
+    T value
+}
+
+union Maybe<T> : IEncodable, IDecodable {
+    Some(T value)
+    None
+}
+
+// Arrays of a length, read only as fields (choice 3220): as many items as the type says, each
+// filled in where it starts at its zero.
+struct Arrays : IEncodable, IDecodable {
+    int[3] numbers
+    byte[4] key
+    string[2] names
+    int[2] counts = int[2] { 10, 20 }
+    Spot[2] spots
+    int?[2] maybe
+    Pair[2] pairs
+    Access[2] access
+    List<int>[2] lists
+}
+
+// The same names, as lists of any length.
+struct AsLists : IEncodable {
+    List<int> numbers
+    List<byte> key
+    List<Spot> spots
+}
+
+// One name of them alone.
+struct OnlyNumbers : IEncodable {
+    List<int> numbers
+}
+
+union Packet : IEncodable, IDecodable {
+    Data(byte[2] bytes, int[2] counts)
+    Empty
+}
+
+struct Grid<T> : IEncodable, IDecodable {
+    int[2] row
+    T value
+}
+
+// A `Duration` as its text in a format for people and as its nanoseconds in another, and a
+// `SocketAddress` as its text in both (choices 3216, 3217).
+struct Timing : IEncodable, IDecodable {
+    Duration wait
+    Duration? limit
+    List<Duration> steps
+    HashMap<string, Duration> named
+    SocketAddress peer
+    SocketAddress? other
+}
+
+// The same names, with texts no `Duration` and no `SocketAddress` is.
+struct Wrong : IEncodable {
+    string wait
+    string peer
 }
 
 // Each type of the language, read back as it was written.
@@ -776,7 +894,276 @@ void errors() {
     }
 }
 
+void give<T, E>(read T value, ref E to) where T : IEncodable where E : IEncoder {
+    value.encode(ref to)
+}
+
+void showNote(Result<Note, DecodeError> found) {
+    match found {
+        Ok(note) => {
+            string tag = note.tag ?? "null"
+            print($"ok {note.text} {note.size} {note.weight ?? -1} {tag} {note.color} {note.access} {note.shapes} {note.spots}")
+        }
+        Error(code) => print($"error {code}")
+    }
+}
+
+void showMaybe(Result<Maybe<Spot>, DecodeError> found) {
+    match found {
+        Ok(maybe) => {
+            match maybe {
+                Some(spot) => print($"ok some {spot}")
+                None => print("ok none")
+            }
+        }
+        Error(code) => print($"error {code}")
+    }
+}
+
+// What the compiler writes for the types of the program, read back as it was written.
+void made() {
+    var to = Lines { lines = List<string>(), depth = 0 }
+    var spots = HashMap<string, Spot>()
+    spots.add("home", Spot { x = 1, y = 2 })
+    var note = Note { text = "hi".clone(), size = 3, weight = null, tag = null, color = Color.Green, access = Access.Read | Access.Exec, shapes = List<Shape> { Shape.Circle(2), Shape.Rect(3, 4), Shape.Dot }, spots = spots }
+    note.encode(ref to)
+    Labeled<int?> { label = "none".clone(), value = null }.encode(ref to)
+    Labeled<List<Color>> { label = "colors".clone(), value = List<Color> { Color.Red, Color.Green } }.encode(ref to)
+    Maybe<Spot>.Some(Spot { x = 5, y = 6 }).encode(ref to)
+    Maybe<Spot>.None.encode(ref to)
+    Maybe<int?>.Some(null).encode(ref to)
+    Access.All.encode(ref to)
+    Access.none().encode(ref to)
+    Color.Red.encode(ref to)
+    show(read to)
+    var from = readerOf(read to)
+    showNote(Note.decode(ref from))
+    match Labeled<int?>.decode(ref from) {
+        Ok(labeled) => print($"ok {labeled.label} {labeled.value ?? -1}")
+        Error(code) => print($"error {code}")
+    }
+    match Labeled<List<Color>>.decode(ref from) {
+        Ok(labeled) => print($"ok {labeled.label} {labeled.value}")
+        Error(code) => print($"error {code}")
+    }
+    for _ in 0..2 {
+        showMaybe(Maybe<Spot>.decode(ref from))
+    }
+    match Maybe<int?>.decode(ref from) {
+        Ok(maybe) => {
+            match maybe {
+                Some(value) => print($"ok some {value ?? -1}")
+                None => print("ok none")
+            }
+        }
+        Error(code) => print($"error {code}")
+    }
+    got(Access.decode(ref from))
+    got(Access.decode(ref from))
+    got(Color.decode(ref from))
+    for error in read from.errors {
+        print(error)
+    }
+}
+
+// A field of a struct, or of a variant, as `Lines` writes it.
+void fieldOf(ref Lines to, read string name) {
+    to.put(read $"field {name}".toString())
+}
+
+// Errors of the reading the compiler writes: each kept with its line, and the first given once the
+// value is read to its end; the value after them is read as it was written.
+void madeErrors() {
+    var to = Lines { lines = List<string>(), depth = 0 }
+    // `text` and a member `Note` does not have: each field with no default is missing.
+    Short { text = "short".clone(), extra = 1 }.encode(ref to)
+    // A field twice, one null that cannot be, and one of another kind.
+    to.put(read "struct Note of 8")
+    to.depth += 1
+    fieldOf(ref to, read "text")
+    "one".encode(ref to)
+    fieldOf(ref to, read "text")
+    "two".encode(ref to)
+    fieldOf(ref to, read "size")
+    to.writeNull()
+    fieldOf(ref to, read "weight")
+    "heavy".encode(ref to)
+    fieldOf(ref to, read "color")
+    Color.Red.encode(ref to)
+    fieldOf(ref to, read "access")
+    Access.none().encode(ref to)
+    fieldOf(ref to, read "shapes")
+    List<Shape>().encode(ref to)
+    fieldOf(ref to, read "spots")
+    HashMap<string, Spot>().encode(ref to)
+    to.depth -= 1
+    to.put(read "end struct")
+    // A variant no union has, and a variant with one of its fields left out, each in turn.
+    to.put(read "union Shape.square of 1")
+    to.depth += 1
+    fieldOf(ref to, read "side")
+    2.encode(ref to)
+    to.depth -= 1
+    to.put(read "end union")
+    for name in (List<string> { "width", "height" }) {
+        to.put(read "union Shape.rect of 1")
+        to.depth += 1
+        fieldOf(ref to, read name)
+        5.encode(ref to)
+        to.depth -= 1
+        to.put(read "end union")
+    }
+    // A variant no enum has.
+    to.put(read "variant Color.Blue BLUE = 2")
+    // Flags: one twice, one with another inside it, and one no flag is.
+    for second in (List<string> { "Read", "All", "Other" }) {
+        to.beginList(2)
+        to.put(read "variant Access.Read READ = 1 unsigned")
+        to.put(read $"variant Access.{second} OTHER = 0 unsigned".toString())
+        to.endList()
+    }
+    // A member the format refuses: the decoder keeps it, and the value is read.
+    Deep { x = 1, y = 2, z = 3 }.encode(ref to)
+    // Kinds of their own, when the format holds them as text.
+    var moment = DateTime.utc(2024, 2, 29, 12, 30, 0) ?? panic("no moment")
+    moment.encode(ref to)
+    "not a moment".encode(ref to)
+    77.encode(ref to)
+    show(read to)
+    var from = readerOf(read to)
+    showNote(Note.decode(ref from))
+    showNote(Note.decode(ref from))
+    for _ in 0..3 {
+        match Shape.decode(ref from) {
+            Ok(shape) => print($"ok {shape}")
+            Error(code) => print($"error {code}")
+        }
+    }
+    got(Color.decode(ref from))
+    for _ in 0..3 {
+        got(Access.decode(ref from))
+    }
+    from.refuseUnknown = true
+    got(Spot.decode(ref from))
+    from.specialAsText = true
+    got(DateTime.decode(ref from))
+    got(DateTime.decode(ref from))
+    got(int.decode(ref from))
+    for error in read from.errors {
+        print(error)
+    }
+}
+
+void showArrays(Result<Arrays, DecodeError> found) {
+    match found {
+        Ok(value) => {
+            var pairs = ""
+            for pair in value.pairs {
+                pairs.write($"({pair.0}, {pair.1})")
+            }
+            print($"ok {value.numbers} {value.key} {value.names} {value.counts} {value.spots} {value.maybe[0] ?? -1} {value.maybe[1] ?? -1} {pairs} {value.access[0]} {value.access[1]} {value.lists[0]} {value.lists[1]}")
+        }
+        Error(code) => print($"error {code}")
+    }
+}
+
+// Arrays of a length, and their items, read back; too few items, too many, and bytes of another
+// length are each `WrongLength`, and an array left out takes its default.
+void arrays() {
+    var to = Lines { lines = List<string>(), depth = 0 }
+    var one = Arrays {
+        numbers = int[3] { 1, 2, 3 },
+        key = byte[4] { 9, 8, 7, 6 },
+        names = string[2] { "x", "y" },
+        counts = int[2] { 1, 2 },
+        spots = Spot[2] { Spot { x = 1, y = 2 }, Spot { x = 3, y = 4 } },
+        maybe = int?[2] { null, 5 },
+        pairs = Pair[2] { (1, "one"), (2, "two") },
+        access = Access[2] { Access.Read | Access.Exec, Access.none() },
+        lists = List<int>[2] { List<int> { 1 }, List<int>() }
+    }
+    one.encode(ref to)
+    // Too few, too many, bytes of another length, and the names left out with their default.
+    AsLists { numbers = List<int> { 1, 2 }, key = List<byte> { 1, 2, 3 }, spots = List<Spot> { Spot { x = 5, y = 6 }, Spot { x = 7, y = 8 }, Spot { x = 9, y = 10 } } }.encode(ref to)
+    // Every field but `numbers` left out.
+    OnlyNumbers { numbers = List<int> { 4, 5, 6 } }.encode(ref to)
+    Packet.Data(byte[2] { 1, 2 }, int[2] { 3, 4 }).encode(ref to)
+    Packet.Empty.encode(ref to)
+    Grid<string> { row = int[2] { 7, 8 }, value = "g".clone() }.encode(ref to)
+    77.encode(ref to)
+    show(read to)
+    var from = readerOf(read to)
+    showArrays(Arrays.decode(ref from))
+    showArrays(Arrays.decode(ref from))
+    showArrays(Arrays.decode(ref from))
+    for _ in 0..2 {
+        match Packet.decode(ref from) {
+            Ok(packet) => {
+                match packet {
+                    Data(bytes, counts) => print($"ok data {bytes} {counts}")
+                    Empty => print("ok empty")
+                }
+            }
+            Error(code) => print($"error {code}")
+        }
+    }
+    match Grid<string>.decode(ref from) {
+        Ok(grid) => print($"ok grid {grid.row} {grid.value}")
+        Error(code) => print($"error {code}")
+    }
+    got(int.decode(ref from))
+    for error in read from.errors {
+        print(error)
+    }
+}
+
+void showTiming(Result<Timing, DecodeError> found) {
+    match found {
+        Ok(t) => {
+            var other = "none"
+            var held = t.other
+            if held is not null {
+                other = $"{held}".toString()
+            }
+            print($"ok {t.wait} {t.limit ?? Duration.fromSeconds(-1)} {t.steps} {t.named.get("a") ?? Duration.fromSeconds(-1)} {t.peer} {other}")
+        }
+        Error(code) => print($"error {code}")
+    }
+}
+
+// `Duration` and `SocketAddress` written and read back, in a format for people and in one that
+// is not; a text neither is, `InvalidText`.
+void timing() {
+    var named = HashMap<string, Duration>()
+    named.add("a", Duration.fromMicroseconds(3))
+    var peer = SocketAddress.parse("127.0.0.1:8080") ?? panic("no address")
+    var other = SocketAddress.parse("[::1]:53") ?? panic("no address")
+    var sample = Timing { wait = Duration.fromMilliseconds(1500), limit = null, steps = List<Duration> { Duration.fromNanoseconds(7), Duration.fromSeconds(-90) }, named = named, peer = peer, other = other }
+    for human in (List<bool> { true, false }) {
+        var to = Lines { lines = List<string>(), depth = 0, human = human }
+        sample.encode(ref to)
+        Wrong { wait = "1.5x".clone(), peer = "nowhere".clone() }.encode(ref to)
+        Duration.fromMilliseconds(-2).encode(ref to)
+        give(read peer, ref to)
+        give(read Duration.fromSeconds(5), ref to)
+        show(read to)
+        var from = readerOf(read to)
+        showTiming(Timing.decode(ref from))
+        showTiming(Timing.decode(ref from))
+        got(Duration.decode(ref from))
+        got(one<SocketAddress, LineReader>(ref from))
+        got(one<Duration, LineReader>(ref from))
+        for error in read from.errors {
+            print(error)
+        }
+    }
+}
+
 void main() {
     roundTrip()
     errors()
+    made()
+    madeErrors()
+    arrays()
+    timing()
 }

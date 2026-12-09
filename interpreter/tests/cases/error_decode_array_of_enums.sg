@@ -1,0 +1,11 @@
+// An array of a length is read in place, each item from its zero (choice 3220): an enum has none.
+enum Status : IDecodable {
+    Active
+    Closed
+}
+
+struct Account : IDecodable {
+    Status[3] states
+}
+
+void main() {}

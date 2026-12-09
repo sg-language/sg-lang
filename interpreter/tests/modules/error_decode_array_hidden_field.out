@@ -1,0 +1,7 @@
+error: `Outside` cannot be read from a format field by field: `points` is a `parts.Point[2]`, which is not `IDecodable`
+  the items of a `parts.Point[2]` start at their zero before each is read
+  `parts.Point`, whose field `y` is not public here, has no zero value
+  --> error_decode_array_hidden_field.sg:6:5
+ 6 |     parts.Point[2] points
+   |     ^^^^^^^^^^^^^^
+  hint: a `List<parts.Point>` holds as many items as the input gives

@@ -19,6 +19,7 @@ IEquatable { ... }`):
 | `T clone(read this)` | For an `IClonable` struct: a copy that owns its own memory, each field cloned, unless the struct writes its own `clone` |
 | `bool equals(read this, read T other)` | For an `IEquatable` struct: field by field, what `==` is short for, unless the struct writes its own `equals` |
 | `void encode<E>(read this, ref E to)` | For an `IEncodable` struct: its fields, each by its name, given to the encoder `to`, a type that names `IEncoder`, unless the struct writes its own `encode` |
+| `Result<T, DecodeError> T.decode<D>(ref D from)` | For an `IDecodable` struct: the value read from the decoder `from`, a type that names `IDecoder`, each field by its name and each left out taking its default, unless the struct writes its own `decode` |
 | `T T.fromBytes(read byte[] bytes)` | For a struct that every pattern of bits is a value of (numbers, arrays of them, such structs): the value those bytes are, with no `unsafe`; bytes of another length are a panic |
 
 `compare` is not made for a struct: an `IComparable` struct writes its own `int compare(read this, read T
@@ -58,6 +59,7 @@ Pair { first = 1, second = 2 }
 | `T clone(read this)` | For an `IClonable` union: a copy that owns what its variant holds |
 | `bool equals(read this, read T other)` | For an `IEquatable` union or enum: the same variant holding equal values, what `==` is short for |
 | `void encode<E>(read this, ref E to)` | For an `IEncodable` union or enum, and every `flags enum`: the variant, and each value it carries by its name, given to the encoder `to`; a `flags enum` as the list of its flags |
+| `Result<T, DecodeError> T.decode<D>(ref D from)` | For an `IDecodable` union or enum, and every `flags enum`: the variant read by its name from the decoder `from`, with each value it carries; a `flags enum` from the list of its flags |
 | `int compare(read this, read T other)` | For an enum with numbers (`enum Level : int, IComparable`): by the numbers, with nothing to write |
 | `T? T.fromValue(N value)` | For an enum with numbers: the variant that has the number, or `null`. For a `flags enum`: the set whose bits the number is, or `null` when a bit of it is no flag |
 | `bool has(this, T flags)` | For a `flags enum`: whether the set has every flag of `flags` |
@@ -108,10 +110,11 @@ Read | Write: true false true
 ## A value of a type parameter
 
 What a generic function calls by name on a value of one of its type parameters, each when the `where` of the
-parameter asks for its interface. A copy of the function calls what its type has: a fractional number is
-compared in its total order, a distinct type as its base, and a type with `==` and no `equals` of its own (a
-`T?`, a tuple, a collection) with `==`. A value of a type parameter asked for an interface of the program has
-the methods that interface declares as well: the reference page of `interface` has them.
+parameter asks for its interface; `decode` it calls on the type parameter itself, `T.decode(ref from)`, as there is
+no value before it is read. A copy of the function calls what its type has: a fractional number is compared in its
+total order, a distinct type as its base, and a type with `==` and no `equals` of its own (a `T?`, a tuple, a
+collection) with `==`. A value of a type parameter asked for an interface of the program has the methods that
+interface declares as well: the reference page of `interface` has them.
 
 | Signature | What it does |
 |---|---|
@@ -119,6 +122,7 @@ the methods that interface declares as well: the reference page of `interface` h
 | `bool equals(read this, read T other)` | With `IEquatable`: what `==` is short for |
 | `int compare(read this, read T other)` | With `IComparable`: what `<` is short for, negative when this one comes first, 0 when they are equal |
 | `void encode<E>(read this, ref E to)` | With `IEncodable`: the value given to the encoder `to`, as its type writes itself |
+| `Result<T, DecodeError> T.decode<D>(ref D from)` | With `IDecodable`: a value read from the decoder `from`, as its type reads itself |
 
 ## `bool`
 

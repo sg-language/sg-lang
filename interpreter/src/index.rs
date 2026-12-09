@@ -115,7 +115,8 @@ pub struct Symbol {
     /// A method that takes no `this`: it is called on its type, `Point.create(1, 2)`.
     pub is_static: bool,
     /// Of a struct or an enum: the members the language makes for it (choice 2543), by what it
-    /// says it is and holds, for completion to offer: `clone` of an `IClonable` one.
+    /// says it is and holds, for completion to offer: `clone` of an `IClonable` one. Of a type
+    /// parameter: the functions of the type its `where` asks for, `decode` of an `IDecodable` one.
     pub made: Vec<&'static str>,
     /// Of a struct or an enum: the names after `:` in its head, what it says it is, each with
     /// where it is written in the file (choice 2560).
@@ -347,6 +348,11 @@ impl<'a> Builder<'a> {
                 false => asked(param),
             };
             let Some(param_id) = self.symbol(SymbolKind::TypeParameter, &param.name, &param.name, param.span, None, shown, None, false) else { continue };
+            // The function the language gives the type itself when its `where` asks for it:
+            // `T.decode(ref from)` of an `IDecodable` one (choice 3212).
+            if param.bounds.iter().any(|(name, _)| name == "IDecodable") {
+                self.index.symbols[param_id].made = vec!["decode"];
+            }
             self.locals.insert(param.span.start, param_id);
             if let Some(at) = param.asked.filter(|at| self.text(*at) == Some(param.name.as_str())) {
                 let (file, span) = self.in_file(at);

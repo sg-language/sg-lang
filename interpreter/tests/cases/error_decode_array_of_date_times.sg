@@ -1,0 +1,6 @@
+// A `DateTime` has no zero to start an item of an array from.
+struct Log : IDecodable {
+    DateTime[2] times
+}
+
+void main() {}

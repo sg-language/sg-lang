@@ -1,0 +1,7 @@
+error: `Log` cannot be read from a format field by field: `times` is a `DateTime[2]`, which is not `IDecodable`
+  the items of a `DateTime[2]` start at their zero before each is read
+  `DateTime`, made by its functions, has no zero value
+  --> error_decode_array_of_date_times.sg:3:5
+ 3 |     DateTime[2] times
+   |     ^^^^^^^^^^^
+  hint: a `List<DateTime>` holds as many items as the input gives

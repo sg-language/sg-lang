@@ -1,0 +1,12 @@
+// So is an array a variant carries, as a field of the variant.
+union Answer : IDecodable {
+    Some(Status[2] states)
+    None
+}
+
+enum Status : IDecodable {
+    Active
+    Closed
+}
+
+void main() {}

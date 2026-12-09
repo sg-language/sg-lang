@@ -1,0 +1,10 @@
+ok [Point { x = 1, y = 2 }, Point { x = 3, y = 4 }] [1, 2] [10, 20]
+error Missing
+ok e [5, 6]
+ok d [7, 8] 9
+ok one 4
+ok none
+error UnknownVariant
+after 77
+Missing Point.y at word 30
+UnknownVariant at word 69

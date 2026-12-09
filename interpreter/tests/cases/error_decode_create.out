@@ -1,0 +1,6 @@
+error: `Port` is made by its `create`, so it is not read from a format field by field
+  a value read field by field would be made without what `create` sees to
+  --> error_decode_create.sg:3:8
+ 3 | struct Port : IDecodable {
+   |        ^^^^
+  hint: write `decode` yourself, and give what it reads to `create`: `public Result<Port, DecodeError> decode<D>(ref D from) where D : IDecoder`

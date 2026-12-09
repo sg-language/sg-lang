@@ -1,0 +1,13 @@
+// A type that is not `IDecodable` does not meet a `where` that asks for it.
+struct Plain {
+    int x
+}
+
+struct Holder<T> where T : IDecodable {
+    T held
+}
+
+void main() {
+    var holder = Holder<Plain> { held = Plain { x = 1 } }
+    print(holder.held.x)
+}

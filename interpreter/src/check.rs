@@ -21497,7 +21497,14 @@ impl<'a> Checker<'a> {
             // the place of a type parameter, called on the type.
             Ty::Struct(full) | Ty::Enum(full) if !of_the_model(full) => {
                 if !of_param {
+                    // The decoder given to the `decode` of an `IDecodable` type is told as that
+                    // of `encode` is: lent to change, and a type that names `IDecoder`.
+                    let given = match self.names.decodable.contains(full) && args.len() == 1 {
+                        true => self.decoder_given(&args[0]).map(|_| ()),
+                        false => Ok(()),
+                    };
                     self.names.back_to(notes);
+                    given?;
                     return Ok(None);
                 }
                 let owner = at(ExprKind::Collection { ty: written_type(&ty, recv.span), args: Vec::new(), items: None });

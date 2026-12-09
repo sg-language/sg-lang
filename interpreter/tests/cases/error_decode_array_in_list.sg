@@ -1,0 +1,6 @@
+// An array of a length is read only as a field, not as an item of a list (choice 3220).
+struct Table : IDecodable {
+    List<int[3]> rows
+}
+
+void main() {}

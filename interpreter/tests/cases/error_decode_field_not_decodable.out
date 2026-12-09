@@ -1,0 +1,5 @@
+error: `Line` cannot be read from a format field by field: `from` is a `Point`, which is not `IDecodable`
+  --> error_decode_field_not_decodable.sg:7:5
+ 7 |     Point from
+   |     ^^^^^
+  hint: make `Point` `IDecodable` too, or write `decode` yourself

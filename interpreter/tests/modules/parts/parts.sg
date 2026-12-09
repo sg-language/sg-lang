@@ -1,0 +1,27 @@
+// Types whose `decode` the compiler writes inside a module, read from outside it: a field the
+// module keeps to itself, arrays of a length with their defaults, a generic union, and types named
+// as the type parameters of what the compiler writes, `E` of `encode` and `D` of `decode`.
+public struct Point : IEncodable, IDecodable, IFormattable {
+    public int x
+    int y
+}
+
+public struct Shape : IEncodable, IDecodable {
+    public Point[2] corners
+    public byte[2] tag = byte[2] { 1, 2 }
+    public int[2] counts = int[2] { 10, 20 }
+}
+
+public struct E : IEncodable, IDecodable {
+    public int[2] e
+}
+
+public struct D : IEncodable, IDecodable {
+    public E inner
+    public int d
+}
+
+public union Kept<T> : IEncodable, IDecodable {
+    One(T value)
+    None
+}

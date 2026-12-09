@@ -1,0 +1,5 @@
+error: `decode` reads from the decoder it is lent to change
+  --> error_decode_not_lent.sg:3:23
+ 3 |     return int.decode(from)
+   |                       ^^^^
+  hint: `ref from`

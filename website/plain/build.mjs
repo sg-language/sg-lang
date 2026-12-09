@@ -1086,8 +1086,9 @@ nothing installs the manual pages. What it prints for <code>read</code>: <a href
         const call = code.match(/(?:^|[\s>])((?:[A-Z][A-Za-z0-9]*|string|char|T|byte|sbyte|short|ushort|int|uint|long|ulong|nint|nuint|float|double)(?:<[^>]*>)?\.)?([a-z][A-Za-z0-9]*)(?:<[^>]*>)?\(/) ?? code.match(/^()([a-z][A-Za-z0-9]*)$/);
         // A word of a type alone (`on a \`double\``) names no member.
         if (!call || NUMBERS.has(call[2]) || ['string', 'char', 'bool', 'this', 'null', 'true', 'false'].includes(call[2])) continue;
-        // `T.fromBytes(...)` under the heading of every struct is a function of that struct.
-        const ofEvery = call[1] === 'T.' && owners.some((of) => of === 'struct' || of === 'enum');
+        // `T.fromBytes(...)` under the heading of every struct is a function of that struct, and
+        // `T.decode(...)` under that of a type parameter one of the type in its place.
+        const ofEvery = call[1] === 'T.' && owners.some((of) => of === 'struct' || of === 'enum' || of === 'type parameter');
         const named = call[1] && !ofEvery ? [owner(call[1].slice(0, -1))] : owners;
         // `U wrappingToU()` stands for a method of each integer type: `wrappingToInt`, `wrappingToByte`, `wrappingToCLong`.
         const INTEGERS = ['byte', 'sbyte', 'short', 'ushort', 'int', 'uint', 'long', 'ulong', 'nint', 'nuint', 'CLong', 'CULong'];

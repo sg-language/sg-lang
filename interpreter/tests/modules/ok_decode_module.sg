@@ -1,0 +1,254 @@
+// What the compiler writes for the types of a module, read from outside it (choice 3212): a field
+// the module keeps to itself, arrays of a length with their defaults (choice 3220), a generic union,
+// and types named `E` and `D`, as the type parameters of what the compiler writes are.
+use parts
+
+// Reads values from words: `{` and `}` around the names and values of a struct, `[` and `]` around a
+// list, a variant by its name, and bytes as numbers between commas. What the types here do not
+// read is of another kind.
+struct Words : IDecoder {
+    List<string> words
+    nint at
+    List<string> errors
+
+    public bool readable(read this) {
+        return true
+    }
+
+    // The next word, taken; "" past the end.
+    string next(ref this) {
+        if this.at >= this.words.length() {
+            return ""
+        }
+        this.at += 1
+        return this.words[this.at - 1].clone()
+    }
+
+    public Result<ValueKind, DecodeError> nextKind(ref this) {
+        return Error(this.fail(DecodeError.WrongKind))
+    }
+
+    public Result<bool, DecodeError> readNull(ref this) {
+        if this.at < this.words.length() && this.words[this.at] == "null" {
+            this.at += 1
+            return Ok(true)
+        }
+        return Ok(false)
+    }
+
+    public Result<bool, DecodeError> readBool(ref this) {
+        return Error(this.fail(DecodeError.WrongKind))
+    }
+
+    public Result<sbyte, DecodeError> readSbyte(ref this) {
+        return Error(this.fail(DecodeError.WrongKind))
+    }
+
+    public Result<byte, DecodeError> readByte(ref this) {
+        return Error(this.fail(DecodeError.WrongKind))
+    }
+
+    public Result<short, DecodeError> readShort(ref this) {
+        return Error(this.fail(DecodeError.WrongKind))
+    }
+
+    public Result<ushort, DecodeError> readUshort(ref this) {
+        return Error(this.fail(DecodeError.WrongKind))
+    }
+
+    public Result<int, DecodeError> readInt(ref this) {
+        string word = this.next()
+        return match int.parse(read word) {
+            Ok(value) => Ok(value)
+            Error(_) => Error(this.fail(DecodeError.WrongKind))
+        }
+    }
+
+    public Result<uint, DecodeError> readUint(ref this) {
+        return Error(this.fail(DecodeError.WrongKind))
+    }
+
+    public Result<long, DecodeError> readLong(ref this) {
+        return Error(this.fail(DecodeError.WrongKind))
+    }
+
+    public Result<ulong, DecodeError> readUlong(ref this) {
+        return Error(this.fail(DecodeError.WrongKind))
+    }
+
+    public Result<float, DecodeError> readFloat(ref this) {
+        return Error(this.fail(DecodeError.WrongKind))
+    }
+
+    public Result<double, DecodeError> readDouble(ref this) {
+        return Error(this.fail(DecodeError.WrongKind))
+    }
+
+    public Result<char, DecodeError> readChar(ref this) {
+        return Error(this.fail(DecodeError.WrongKind))
+    }
+
+    public Result<string, DecodeError> readString(ref this) {
+        return Ok(this.next())
+    }
+
+    public Result<List<byte>, DecodeError> readBytes(ref this) {
+        string word = this.next()
+        var bytes = List<byte>()
+        for part in word.split(",") {
+            match byte.parse(part) {
+                Ok(value) => bytes.add(value)
+                Error(_) => return Error(this.fail(DecodeError.OutOfRange))
+            }
+        }
+        return Ok(bytes)
+    }
+
+    public Result<SpecialValue?, DecodeError> readSpecial(ref this, SpecialKind kind) {
+        return Ok(null)
+    }
+
+    public Result<nint, DecodeError> beginList(ref this) {
+        if this.next() != "[" {
+            return Error(this.fail(DecodeError.WrongKind))
+        }
+        return Ok(0)
+    }
+
+    public Result<bool, DecodeError> nextItem(ref this) {
+        if this.at < this.words.length() && this.words[this.at] == "]" {
+            this.at += 1
+            return Ok(false)
+        }
+        return Ok(true)
+    }
+
+    public Result<nint, DecodeError> beginMap(ref this) {
+        return Error(this.fail(DecodeError.WrongKind))
+    }
+
+    public Result<bool, DecodeError> nextEntry(ref this) {
+        return Ok(false)
+    }
+
+    public Result<void, DecodeError> beginStruct(ref this, read TypeNames names) {
+        if this.next() != "{" {
+            return Error(this.fail(DecodeError.WrongKind))
+        }
+        return Ok()
+    }
+
+    public Result<nint?, DecodeError> nextField(ref this, read TypeNames names) {
+        string word = this.next()
+        while word != "}" && word != "" {
+            nint? index = names.find(read word, NameCase.AsWritten, 0)
+            if index is not null {
+                return Ok(index)
+            }
+            try this.skipValue()
+            word = this.next()
+        }
+        return Ok(null)
+    }
+
+    public Result<nint, DecodeError> readVariant(ref this, read TypeNames names) {
+        string word = this.next()
+        nint? index = names.find(read word, NameCase.AsWritten, 0)
+        if index is null {
+            return Error(this.fail(DecodeError.UnknownVariant))
+        }
+        return Ok(index)
+    }
+
+    // A variant of a union: its name, then its fields between `{` and `}`, passed over with a name
+    // the union does not have.
+    public Result<nint, DecodeError> beginVariant(ref this, read TypeNames names) {
+        match this.readVariant(read names) {
+            Ok(index) => {
+                if this.next() != "{" {
+                    return Error(this.fail(DecodeError.WrongKind))
+                }
+                return Ok(index)
+            }
+            Error(code) => {
+                try this.skipValue()
+                return Error(code)
+            }
+        }
+    }
+
+    public Result<void, DecodeError> skipValue(ref this) {
+        nint depth = 0
+        var word = this.next()
+        if word == "[" || word == "{" {
+            depth = 1
+        }
+        while depth > 0 && word != "" {
+            word = this.next()
+            if word == "[" || word == "{" {
+                depth += 1
+            }
+            if word == "]" || word == "}" {
+                depth -= 1
+            }
+        }
+        return Ok()
+    }
+
+    public DecodeError fail(ref this, DecodeError code) {
+        this.errors.add($"{code} at word {this.at}".toString())
+        return code
+    }
+
+    public DecodeError missing(ref this, read TypeNames names, nint index) {
+        this.errors.add($"Missing {names.typeName()}.{names.name(index, NameCase.AsWritten)} at word {this.at}".toString())
+        return DecodeError.Missing
+    }
+}
+
+Words wordsOf(read string text) {
+    var words = List<string>()
+    for word in text.split(" ") {
+        words.add(word.clone())
+    }
+    return Words { words = words, at = 0, errors = List<string>() }
+}
+
+void main() {
+    // The first shape names its corners alone, and its tag and its counts take their defaults;
+    // the second has a corner with no `y`, and a member no shape has.
+    var shapes = "{ corners [ { x 1 y 2 } { x 3 y 4 } ] } { corners [ { x 5 y 6 } { x 7 } ] tag 9,8 counts [ 1 2 ] size 3 }"
+    var from = wordsOf(read $"{shapes} {{ e [ 5 6 ] }} {{ inner {{ e [ 7 8 ] }} d 9 }} One {{ value 4 }} None {{ }} Two {{ }} 77".toString())
+    for _ in 0..2 {
+        match parts.Shape.decode(ref from) {
+            Ok(shape) => print($"ok {shape.corners} {shape.tag} {shape.counts}")
+            Error(code) => print($"error {code}")
+        }
+    }
+    match parts.E.decode(ref from) {
+        Ok(e) => print($"ok e {e.e}")
+        Error(code) => print($"error {code}")
+    }
+    match parts.D.decode(ref from) {
+        Ok(d) => print($"ok d {d.inner.e} {d.d}")
+        Error(code) => print($"error {code}")
+    }
+    for _ in 0..3 {
+        match parts.Kept<int>.decode(ref from) {
+            Ok(kept) => {
+                match kept {
+                    One(value) => print($"ok one {value}")
+                    None => print("ok none")
+                }
+            }
+            Error(code) => print($"error {code}")
+        }
+    }
+    match int.decode(ref from) {
+        Ok(value) => print($"after {value}")
+        Error(code) => print($"error {code}")
+    }
+    for error in read from.errors {
+        print(error)
+    }
+}

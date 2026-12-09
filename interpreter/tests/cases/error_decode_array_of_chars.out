@@ -1,0 +1,7 @@
+error: `Code` cannot be read from a format field by field: `letters` is a `char[4]`, which is not `IDecodable`
+  the items of a `char[4]` start at their zero before each is read
+  `char` has no zero value
+  --> error_decode_array_of_chars.sg:3:5
+ 3 |     char[4] letters
+   |     ^^^^^^^
+  hint: a `List<char>` holds as many items as the input gives

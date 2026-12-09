@@ -1,0 +1,9 @@
+error: `Holder` asks for an `IDecodable` type as `T`, and `Plain` is not `IDecodable`
+  --> error_decode_where_not_met.sg:11:25
+ 11 |     var holder = Holder<Plain> { held = Plain { x = 1 } }
+    |                         ^^^^^
+  asked for here:
+  --> error_decode_where_not_met.sg:6:18
+ 6 | struct Holder<T> where T : IDecodable {
+   |                  ^^^^^^^^^^^^^^^^^^^^
+  hint: add it to the definition: `Plain : IDecodable`

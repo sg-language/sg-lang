@@ -1,0 +1,6 @@
+error: `Run` cannot be read from a format field by field: `started` is an `Instant`, which is not `IDecodable`
+  an `Instant` is a moment of this machine's clock, which no other machine reads
+  --> error_decode_instant_field.sg:3:5
+ 3 |     Instant started
+   |     ^^^^^^^
+  hint: write the time between two of them, a `Duration`

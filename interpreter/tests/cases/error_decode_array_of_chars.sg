@@ -1,0 +1,6 @@
+// A `char` has no zero to start an item of an array from: a text is a `string`.
+struct Code : IDecodable {
+    char[4] letters
+}
+
+void main() {}

@@ -1,0 +1,12 @@
+// What `decode` reads from is a decoder, a type that names `IDecoder`.
+struct Point : IDecodable {
+    int x
+}
+
+void main() {
+    var from = 5
+    match Point.decode(ref from) {
+        Ok(point) => print(point.x)
+        Error(code) => print(code)
+    }
+}
