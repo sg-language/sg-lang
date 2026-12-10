@@ -185,6 +185,23 @@ impl IntTy {
         }
     }
 
+    /// Whether a cast of a value of this type to `to` has nothing to check in compiled code:
+    /// `to` holds every value of this type. `nint` and `nuint` are 64 bits wide in the C that
+    /// is written, on every machine, so a `long` always fits one; C's `long` is as wide as the
+    /// machine that compiles the C makes it, so it is counted at its widest as what is cast and
+    /// at its narrowest as what is cast to.
+    pub fn always_fits(self, to: IntTy) -> bool {
+        if self == to {
+            return true;
+        }
+        let room = if to.is_c() { to.least_bits() } else { to.bits() };
+        match (self.signed(), to.signed()) {
+            (true, false) => false,
+            (false, true) => self.most_bits() < room,
+            _ => self.most_bits() <= room,
+        }
+    }
+
     /// Common type of two integer types: the one the other widens to. `None` when neither
     /// holds every value of the other, as with `int` and `uint`.
     pub fn unify(self, other: IntTy) -> Option<IntTy> {
