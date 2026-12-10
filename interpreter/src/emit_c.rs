@@ -11628,6 +11628,8 @@ impl<'a> Emitter<'a> {
             ExprKind::Cast { ty: Ty::Char, expr: inner } if *inner.ty.strip_borrow() != Ty::Char => of(inner).max(Effect::Stops),
             // A vector made from an array, or an array from a vector, is a copy (2414).
             ExprKind::Cast { ty: Ty::Vector(..) | Ty::Array(..), expr: inner } => of(inner),
+            // A cast to a type that holds every value of the one it is given checks nothing.
+            ExprKind::Cast { ty: Ty::Int(to), expr: inner } if matches!(inner.ty.strip_borrow(), Ty::Int(from) if from.always_fits(*to)) => of(inner),
             ExprKind::Unary(UnOp::Neg, inner) | ExprKind::Cast { expr: inner, .. } => of(inner).max(if self.checked { Effect::Stops } else { Effect::Reads }),
             ExprKind::Binary(op, left, right) => {
                 let own = match op {
@@ -15838,6 +15840,9 @@ impl<'a> Emitter<'a> {
                             int_ctype(*to)
                         ))
                     }
+                    // A type that holds every value of the one it is given: `(long)count`
+                    // of an `int` has nothing to check, in a debug build as in a release one.
+                    (Ty::Int(to), Ty::Int(from)) if !self.checked || from.always_fits(*to) => Ok(format!("(({})({inner}))", int_ctype(*to))),
                     (Ty::Int(to), _) => {
                         if !self.checked {
                             return Ok(format!("(({})({inner}))", int_ctype(*to)));

@@ -1799,6 +1799,95 @@ fn emits_c() {
     assert_eq!(left, ["calc.sg", "hello.sg", "tests.sg", "wrong.sg"]);
 }
 
+/// A cast to a type that holds every value of the one it is given has nothing to check, so a
+/// debug build writes it as the cast of C it is in a release build: `(long)count` of an `int`
+/// called the test of a range that no value could fail. Every pair of the twelve integer types
+/// is cast here, each in a function of its own, and the C of each is read: a call of the test
+/// where a value may not fit, and none where every value does. What fits is told here from the
+/// values themselves and not from the widths: `nint` and `nuint` are 64 bits wide in the C that
+/// is written, and C's `long` is 32 or 64 bits wide by the machine, so it is taken at its widest
+/// where it is cast and at its narrowest where it is cast to. Then the program is run with the
+/// least and the greatest value of each type, interpreted and compiled both ways.
+#[test]
+fn a_cast_that_every_value_fits_checks_nothing() {
+    let dir = work("a_cast_that_every_value_fits_checks_nothing");
+    // The name, whether it has a sign, its bits at the widest and at the narrowest.
+    let types: [(&str, bool, u32, u32); 12] = [
+        ("sbyte", true, 8, 8),
+        ("byte", false, 8, 8),
+        ("short", true, 16, 16),
+        ("ushort", false, 16, 16),
+        ("int", true, 32, 32),
+        ("uint", false, 32, 32),
+        ("long", true, 64, 64),
+        ("ulong", false, 64, 64),
+        ("nint", true, 64, 64),
+        ("nuint", false, 64, 64),
+        ("CLong", true, 64, 32),
+        ("CULong", false, 64, 32),
+    ];
+    let ends = |signed: bool, bits: u32| -> (i128, i128) {
+        match signed {
+            true => (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1),
+            false => (0, (1i128 << bits) - 1),
+        }
+    };
+    let (mut functions, mut calls, mut said, mut pairs) = (String::new(), String::new(), String::new(), Vec::new());
+    for (from, from_signed, widest, narrowest) in types {
+        for (to, to_signed, _, room) in types {
+            let (given, held) = (ends(from_signed, widest), ends(to_signed, room));
+            let fits = from == to || (held.0 <= given.0 && given.1 <= held.1);
+            let at = pairs.len();
+            functions.push_str(&format!("{to} cast{at}({from} v) {{\n    return ({to})v\n}}\n\n"));
+            // The ends of the type on every machine where every value fits, and a value every
+            // type holds where one may not.
+            let (least, greatest) = ends(from_signed, narrowest);
+            for value in if fits { vec![least, greatest] } else { vec![1] } {
+                calls.push_str(&format!("    print(cast{at}({value}))\n"));
+                said.push_str(&format!("{value}\n"));
+            }
+            pairs.push((from, to, fits));
+        }
+    }
+    write(&dir, "casts.sg", &format!("{functions}void main() {{\n{calls}}}\n"));
+    assert_eq!(ran(&sg(&dir, &["casts.sg"])), (0, said.clone(), String::new()));
+    let bodies = |words: &[&str]| -> Vec<String> {
+        let (code, c, err) = ran(&sg(&dir, words));
+        assert_eq!((code, err.as_str()), (0, ""), "{words:?}");
+        let body = |at: usize| {
+            let found = c.split(&format!(" f_cast{at}(")).skip(1).find_map(|rest| {
+                let (line, after) = rest.split_once('\n')?;
+                line.ends_with('{').then(|| after.split("\n}\n").next().unwrap_or(after).to_string())
+            });
+            found.unwrap_or_else(|| panic!("no body of cast{at}"))
+        };
+        (0..pairs.len()).map(body).collect()
+    };
+    let (debug, release) = (bodies(&["emit-c", "casts.sg"]), bodies(&["emit-c", "casts.sg", "--release"]));
+    for (at, (from, to, fits)) in pairs.iter().enumerate() {
+        assert_eq!(debug[at].contains("sg_cast_"), !fits, "({to})v of a `{from}`: {}", debug[at]);
+        assert!(debug[at].contains("return ") && !release[at].contains("sg_cast_"), "({to})v of a `{from}`: {}", release[at]);
+        // With nothing to check, the two builds write the same cast.
+        if *fits {
+            let line = |body: &str| body.lines().find(|line| line.contains("return ")).map(str::to_string);
+            assert_eq!(line(&debug[at]), line(&release[at]), "({to})v of a `{from}`");
+        }
+    }
+    // Some of each kind, so that a table that went wrong does not pass by agreeing with itself.
+    let fits = |from: &str, to: &str| pairs.iter().find(|pair| (pair.0, pair.1) == (from, to)).expect("every pair is cast").2;
+    for (from, to) in [("int", "long"), ("long", "nint"), ("nint", "long"), ("uint", "long"), ("byte", "short"), ("int", "nint"), ("int", "CLong"), ("CLong", "long"), ("CULong", "ulong"), ("ushort", "CULong")] {
+        assert!(fits(from, to), "({to})v of a `{from}`");
+    }
+    for (from, to) in [("long", "int"), ("int", "uint"), ("uint", "int"), ("ulong", "long"), ("nint", "nuint"), ("long", "CLong"), ("CLong", "int"), ("CULong", "CLong"), ("uint", "CLong"), ("CLong", "CULong")] {
+        assert!(!fits(from, to), "({to})v of a `{from}`");
+    }
+    for words in [&["build", "casts.sg"][..], &["build", "casts.sg", "--release"]] {
+        assert_eq!(ran(&sg(&dir, words)), (0, String::new(), String::new()), "{words:?}");
+        let out = Command::new(program(&dir, "casts")).output().unwrap();
+        assert_eq!(ran(&out), (0, said.clone(), String::new()), "{words:?}");
+    }
+}
+
 /// `sg` with these words, in `dir`, with `tmp` as the temporary folder.
 fn sg_in(dir: &Path, tmp: &Path, words: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_sg")).args(words).current_dir(dir).env("TMPDIR", tmp).env("TMP", tmp).env("TEMP", tmp).stdin(Stdio::null()).finished()
