@@ -1,0 +1,143 @@
+label 1
+FAIL  format: print
+panic: -1 is below zero
+  --> placedpanic/main.sg:45:11
+ 45 |     print(label)
+    |           ^^^^^
+FAIL  format: a hole
+panic: -2 is below zero
+  --> placedpanic/main.sg:50:20
+ 50 |     print($"it is {label} here")
+    |                    ^^^^^
+FAIL  format: a hole with a width
+panic: -3 is below zero
+  --> placedpanic/main.sg:55:20
+ 55 |     print($"it is {label,12} here")
+    |                    ^^^^^
+FAIL  format: write into a text
+panic: -4 is below zero
+  --> placedpanic/main.sg:61:16
+ 61 |     text.write(label)
+    |                ^^^^^
+FAIL  format: inside a list
+panic: -5 is below zero
+  --> placedpanic/main.sg:66:11
+ 66 |     print(labels)
+    |           ^^^^^^
+FAIL  format: inside a struct of the program
+panic: -6 is below zero
+  --> placedpanic/main.sg:71:11
+ 71 |     print(row)
+    |           ^^^
+FAIL  format: inside a tuple, an option and a box
+panic: -7 is below zero
+  --> placedpanic/main.sg:77:11
+ 77 |     print((1, maybe, boxed))
+    |           ^^^^^^^^^^^^^^^^^
+FAIL  format: inside a map
+panic: -8 is below zero
+  --> placedpanic/main.sg:83:11
+ 83 |     print(byName)
+    |           ^^^^^^
+FAIL  format: inside the program's own format
+panic: -9 is below zero
+  --> placedpanic/main.sg:19:17
+ 19 |         f.write(this.label)
+    |                 ^^^^^^^^^^
+FAIL  format: inside the package's own format
+panic: -10 is below zero
+  --> placedpanic/main.sg:93:11
+ 93 |     print(tagged)
+    |           ^^^^^^
+FAIL  format: called by its name
+panic: -26 is below zero
+  --> placedpanic/main.sg:38:9
+ 38 |         this.label.format(ref f)
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  format: of a type written once for any type
+panic: -27 is below zero
+  --> placedpanic/main.sg:103:11
+ 103 |     print(counted)
+     |           ^^^^^^^
+FAIL  format: inside one written once for any type
+panic: -28 is below zero
+  --> placedpanic/main.sg:108:14
+ 108 |     print($"{inside}")
+     |              ^^^^^^
+FAIL  format: through a function of the package
+panic: -11 is below zero
+  --> placedpanic/main.sg:113:5
+ 113 |     places.show(read label)
+     |     ^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  format: written to a stream
+panic: -12 is below zero
+  --> placedpanic/main.sg:118:26
+ 118 |     _ = Stdout.writeLine(label)
+     |                          ^^^^^
+FAIL  format: the sides of an assert
+panic: -13 is below zero
+  --> placedpanic/main.sg:124:12
+ 124 |     assert(labels == others)
+     |            ^^^^^^^^^^^^^^^^
+FAIL  format: the error of a try in a test
+panic: -21 is below zero
+  --> placedpanic/main.sg:127:6
+ 127 | test "format: the error of a try in a test" {
+     |      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  format: a key that is not in the map
+panic: -22 is below zero
+  --> placedpanic/main.sg:133:11
+ 133 |     print(counts[read Label { id = -22 }])
+     |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  format: in an async function
+panic: -23 is below zero
+  --> placedpanic/main.sg:30:21
+ 30 |     print($"later: {label}")
+    |                     ^^^^^
+  in the task `later` started here:
+  --> placedpanic/main.sg:137:5
+ 137 |     later(Label { id = -23 }).wait()
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  format: in a lambda
+panic: -24 is below zero
+  --> placedpanic/main.sg:142:36
+ 142 |     print(labels.count(label => $"{label}".toString().length() > 3))
+     |                                    ^^^^^
+[label 25]
+FAIL  format: a window and a shared value
+panic: -25 is below zero
+  --> placedpanic/main.sg:149:11
+ 149 |     print(held)
+     |           ^^^^
+FAIL  equals: written with ==
+panic: -14 is below zero
+  --> packages/lib/places/places.sg:33:16
+ 33 |         return positive(this.id) == other.id
+    |                ^^^^^^^^^^^^^^^^^
+FAIL  equals: in a list
+panic: -15 is below zero
+  --> packages/lib/places/places.sg:33:16
+ 33 |         return positive(this.id) == other.id
+    |                ^^^^^^^^^^^^^^^^^
+FAIL  equals: through a function of the package
+panic: -16 is below zero
+  --> packages/lib/places/places.sg:33:16
+ 33 |         return positive(this.id) == other.id
+    |                ^^^^^^^^^^^^^^^^^
+FAIL  compare: written with <
+panic: a key below zero has no place before zero
+  --> packages/lib/places/places.sg:40:22
+ 40 |                 0 => panic("a key below zero has no place before zero")
+    |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  compare: in a sort
+panic: a key below zero has no place before zero
+  --> packages/lib/places/places.sg:40:22
+ 40 |                 0 => panic("a key below zero has no place before zero")
+    |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+-19
+FAIL  dispose: where the value ends
+panic: -19 is below zero
+  --> packages/lib/places/places.sg:52:13
+ 52 |         _ = positive(this.id)
+    |             ^^^^^^^^^^^^^^^^^
+27 of 27 test(s) failed

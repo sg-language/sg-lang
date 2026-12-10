@@ -99,7 +99,7 @@ static void sg_take_@N(sg_@N* m, int64_t entry) {
 }
 SG_COLD static _Noreturn void sg_fail_@N(@P key, bool missing, const char* loc) {
     sg_string text = SG_LIT("", 0);
-    sg_kshow_@N(&text, key);
+    sg_kshow_@N(&text, key, loc);
     if (missing) sg_panic_line(loc, "key %.*s is not in the map\n  `map.get(key)` gives `null` for a missing key; `map.add(key, value)` puts one in", text.len, (const char*)text.ptr);
     sg_panic_line(loc, "key %.*s is already in the map\n  to change what is kept under a key, write `map[key] = value`", text.len, (const char*)text.ptr);
 }

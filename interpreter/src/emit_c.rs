@@ -46,7 +46,8 @@
 //! `UDP_ASYNC_RUNTIME`). An async method is
 //! an async function with `this` in front of its parameters. A function of the module takes the
 //! place of its call as one more parameter, so a panic inside it is shown at the program's line
-//! (see `Emitter::tracked`). A type
+//! (see `Emitter::tracked`), and so does the helper that writes a value as text when the
+//! `format` of a type of the module can be reached from it (see `Emitter::show_placed`). A type
 //! alias is the type it names. Anything else is an error
 //! that names what is missing, so nothing is compiled wrongly in silence.
 //!
@@ -714,6 +715,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         exits: 0,
         ways_out: 0,
         in_test: false,
+        test_at: Span::new(0, 0),
         late_types: String::new(),
         unchecked: Vec::new(),
         break_to: None,
@@ -768,6 +770,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         frames: Vec::new(),
         closing: None,
         tracked: HashSet::new(),
+        show_places: HashMap::new(),
         at: false,
         site: None,
         written_stmts: prog.freestanding.then(Vec::new),
@@ -836,13 +839,13 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         } else if func.is_async && !func.yields {
             let _ = writeln!(emitter.types, "typedef struct F_{name} F_{name};");
             emitter.made.insert("tasks".to_string());
-            if tracks(sources, &func.name, None) {
+            if tracks(sources, func, None) {
                 emitter.tracked.extend([format!("a_init_{name}"), format!("a_start_{name}")]);
             }
             emitter.sigs.insert(format!("a_init_{name}"), params.clone());
             emitter.sigs.insert(format!("a_start_{name}"), params);
         } else {
-            if tracks(sources, &func.name, None) {
+            if tracks(sources, func, None) {
                 emitter.tracked.insert(format!("f_{name}"));
             }
             emitter.sigs.insert(format!("f_{name}"), params);
@@ -864,14 +867,14 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
                 let _ = writeln!(emitter.types, "typedef struct F_{name} F_{name};");
                 emitter.made.insert("tasks".to_string());
                 emitter.async_methods.insert(format!("{owner}.{}", method.name));
-                if tracks(sources, &method.name, Some(owner)) {
+                if tracks(sources, method, Some(owner)) {
                     emitter.tracked.extend([format!("a_init_{name}"), format!("a_start_{name}")]);
                 }
                 emitter.sigs.insert(format!("a_init_{name}"), params.clone());
                 emitter.sigs.insert(format!("a_start_{name}"), params);
                 continue;
             }
-            if tracks(sources, &method.name, Some(owner)) {
+            if tracks(sources, method, Some(owner)) {
                 emitter.tracked.insert(method_cname(owner, &method.name));
             }
             emitter.sigs.insert(method_cname(owner, &method.name), params);
@@ -1644,16 +1647,21 @@ fn next_of(kind: TextIter) -> &'static str {
 
 /// Whether a function takes where it was called from (see `Emitter::tracked`): every function
 /// of the language's own module and of a package (choice 2285) but the methods the runtime calls
-/// with no place to give
-/// (`format` when a value is written, `equals`, `compare` and `hash` in a collection,
-/// `dispose` when a value ends).
-fn tracks(sources: &Sources, name: &str, owner: Option<&str>) -> bool {
-    sources.is_library(module_of(owner.unwrap_or(name))) && !(owner.is_some() && RUNTIME_METHODS.contains(&name))
+/// with no place to give (`UNPLACED_METHODS`). A `format` takes it: the runtime calls it where
+/// a value is written, and that place is the program's (choice 3261, see `Emitter::show_placed`).
+fn tracks(sources: &Sources, func: &Func, owner: Option<&str>) -> bool {
+    sources.is_library(module_of(owner.unwrap_or(&func.name))) && !(owner.is_some() && func.this.is_some() && UNPLACED_METHODS.contains(&func.name.as_str()))
 }
 
-/// The methods the runtime calls on its own (see `tracks`); the interpreter shows a panic in
-/// one of the module's at its own line too.
+/// The methods the runtime calls on its own: `format` when a value is written, `equals`,
+/// `compare` and `hash` in a collection, `dispose` when a value ends.
 pub const RUNTIME_METHODS: [&str; 5] = ["format", "equals", "compare", "hash", "dispose"];
+
+/// Those of them the runtime calls with no place to give (see `tracks`): through what a
+/// collection compares and hashes with, and where a value ends, which no call of the program
+/// names. A panic in one of a library is shown at its own line, as the body of one is where the
+/// place of a call inside it is; the interpreter shows the same (`interp::unplaced`).
+pub const UNPLACED_METHODS: [&str; 4] = ["equals", "compare", "hash", "dispose"];
 
 /// `(void)v;` for the variable of a `for` written `_`, which the body cannot use: SG reads
 /// every other name it declares, so C is not told that one is used.
@@ -2898,8 +2906,9 @@ struct IndexSum<'a> {
 enum Piece {
     /// A `printf` format and the values for it.
     Text(String, Vec<String>),
-    /// A value written by the helper of its type: the helper, a pointer to the value, and the
-    /// width it takes (`{p,20}`; 0 when none is written).
+    /// A value written by the helper of its type: the helper, a pointer to the value (and after
+    /// it where it is written, for a helper that takes the place, `Emitter::show_place`), and
+    /// the width it takes (`{p,20}`; 0 when none is written).
     Show(String, String, i32),
 }
 
@@ -3245,6 +3254,9 @@ struct Emitter<'a> {
     ways_out: usize,
     /// A `test` block is being written: a `try` that meets an error writes it and ends the test.
     in_test: bool,
+    /// The name of the test being written: where the error that ends it is written, as the
+    /// interpreter has it, which writes the error after the test.
+    test_at: Span,
     /// What the entries of the hash tables are made of: written after every struct is whole.
     late_types: String,
     /// The copy of a loop that runs without the overflow test of its sums is being written:
@@ -3376,6 +3388,9 @@ struct Emitter<'a> {
     /// a last parameter `sg_caller`: a panic in them is shown at the call of the program that led
     /// there (see `tracks`).
     tracked: HashSet<String>,
+    /// Whether the helper that writes a value of a type as text takes where the value is
+    /// written, by the type as it is written in SG (see `show_placed`).
+    show_places: HashMap<String, bool>,
     /// The function being written is one of them: every place in it is `sg_caller`.
     at: bool,
     /// Where the call being written is (see `call_at`).
@@ -4253,7 +4268,7 @@ impl<'a> Emitter<'a> {
                             format!("{}(key, 0)", self.window_hasher(item, span)?),
                             equal,
                             format!("({window}){{ held->ptr, held->len }}"),
-                            format!("{key_c} shown = {{ key.ptr, key.len, key.len }}; {}(out, &shown);", self.shower(key, span)?),
+                            format!("{key_c} shown = {{ key.ptr, key.len, key.len }}; {}(out, &shown{});", self.shower(key, span)?, self.show_place_inside(key)?),
                         )
                     }
                     // An enum whose variants carry nothing is its tag (choice 1893).
@@ -4262,21 +4277,21 @@ impl<'a> Emitter<'a> {
                         "sg_hash_fixed((uint64_t)key->tag)".to_string(),
                         format!("{}(held, key)", self.equaler(key, span)?),
                         "held".to_string(),
-                        format!("{}(out, key);", self.shower(key, span)?),
+                        format!("{}(out, key{});", self.shower(key, span)?, self.show_place_inside(key)?),
                     ),
                     _ => (
                         format!("{key_c} const*"),
                         format!("{}(key, 0)", self.hasher(key, span)?),
                         format!("{}(held, key)", self.equaler(key, span)?),
                         "held".to_string(),
-                        format!("{}(out, key);", self.shower(key, span)?),
+                        format!("{}(out, key{});", self.shower(key, span)?, self.show_place_inside(key)?),
                     ),
                 };
                 let mut code = String::new();
                 let _ = writeln!(code, "static inline uint64_t sg_khash_{name}({given} key) {{ return {hash}; }}");
                 let _ = writeln!(code, "static inline bool sg_keq_{name}({key_c} const* held, {given} key) {{ return {equal}; }}");
                 let _ = writeln!(code, "static inline {given} sg_kof_{name}({key_c} const* held) {{ return {of}; }}");
-                let _ = writeln!(code, "static void sg_kshow_{name}(sg_string* out, {given} key) {{ {show} }}");
+                let _ = writeln!(code, "static void sg_kshow_{name}(sg_string* out, {given} key, const char* at) {{ (void)at; {show} }}");
                 let drop_key = if self.droppable(key) { self.drop_of(key, "$") } else { String::new() };
                 let drop_value = match &value {
                     Some(value) if self.droppable(value) => self.drop_of(value, "$.m_value"),
@@ -5694,9 +5709,74 @@ impl<'a> Emitter<'a> {
         methods.iter().any(|func| func.name == method)
     }
 
+    /// Whether the helper that writes a value of this type as text takes where the value is
+    /// written, as a last parameter `at` (choice 3261): it does when writing the value can run
+    /// the `format` of a type of a library, which is told where the program wrote the value, so
+    /// that a panic inside it is shown there. A type of the program that wrote its own `format`
+    /// ends the search: what it writes is written in that body, which has places of its own.
+    /// Found from the type alone, before any helper is written, as a type may hold itself; a
+    /// program that writes no value of a library's type with a `format` passes nothing more.
+    fn show_placed(&mut self, ty: &Ty) -> Res<bool> {
+        let name = mangle(ty);
+        if let Some(known) = name.as_ref().and_then(|name| self.show_places.get(name)) {
+            return Ok(*known);
+        }
+        let (mut seen, mut left, mut placed): (Vec<Ty>, _, _) = (Vec::new(), vec![ty.clone()], false);
+        while let Some(next) = left.pop() {
+            if seen.contains(&next) {
+                continue;
+            }
+            match &next {
+                Ty::Read(inner) | Ty::Ref(inner) | Ty::Ptr(inner) | Ty::Shared(inner, _) | Ty::Nullable(inner) => left.push((**inner).clone()),
+                Ty::List(item) | Ty::Array(item, _) | Ty::Slice(item) | Ty::Set(item) => left.push((**item).clone()),
+                Ty::Map(key, value) | Ty::Result(key, value) => left.extend([(**key).clone(), (**value).clone()]),
+                Ty::Struct(owner) | Ty::Enum(owner) if self.own_method(owner, "format") => {
+                    if self.tracked.contains(&method_cname(owner, "format")) {
+                        placed = true;
+                        break;
+                    }
+                }
+                Ty::Struct(owner) if owner.starts_with(crate::tuples::PREFIX) => left.extend(self.tuple_items(&next)),
+                Ty::Struct(owner) => {
+                    let decl: &'a StructDecl = self.structs[owner.as_str()];
+                    for field in decl.fields.iter().filter(|field| field.words.skip.is_none()) {
+                        left.push(self.written(&field.ty)?);
+                    }
+                }
+                Ty::Enum(_) => {
+                    let variants = self.variants(&next, Span::new(0, 0))?.expect("an enum");
+                    left.extend(variants.into_iter().flatten().map(|(_, ty, _)| ty));
+                }
+                _ => {}
+            }
+            seen.push(next);
+        }
+        if let Some(name) = name {
+            self.show_places.insert(name, placed);
+        }
+        Ok(placed)
+    }
+
+    /// What follows the value in a call of the helper that writes a value of this type, where
+    /// the program writes one at `span`: the place, for a helper that takes it (`show_placed`).
+    fn show_place(&mut self, ty: &Ty, span: Span) -> Res<String> {
+        Ok(match self.show_placed(ty)? {
+            true => format!(", {}", self.called_loc(span)),
+            false => String::new(),
+        })
+    }
+
+    /// The same inside a helper, which hands on the place it was given.
+    fn show_place_inside(&mut self, ty: &Ty) -> Res<&'static str> {
+        Ok(if self.show_placed(ty)? { ", at" } else { "" })
+    }
+
     /// The helper that writes a value of this type as text into a `Formatter`, written once:
     /// a struct field by field (or by its own `format`), an enum as its variant, a list
-    /// between brackets. Text inside is quoted.
+    /// between brackets. Text inside is quoted. One that can reach the `format` of a type of a
+    /// library takes where the value is written (see `show_placed`), which each call of it
+    /// gives after the value (`show_place` where the program writes, `show_place_inside` in a
+    /// helper).
     fn shower(&mut self, ty: &Ty, span: Span) -> Res<String> {
         if let Ty::Nullable(inner) = ty {
             if matches!(**inner, Ty::Ptr(_) | Ty::Shared(..)) {
@@ -5709,7 +5789,8 @@ impl<'a> Emitter<'a> {
         if !self.made.insert(helper.clone()) {
             return Ok(helper);
         }
-        let _ = writeln!(self.glue_protos, "static void {helper}(sg_string* out, {ctype} const* v);");
+        let placed = if self.show_placed(ty)? { ", const char* at" } else { "" };
+        let _ = writeln!(self.glue_protos, "static void {helper}(sg_string* out, {ctype} const* v{placed});");
         let mut body = String::new();
         match ty {
             Ty::Int(ty) => {
@@ -5725,14 +5806,18 @@ impl<'a> Emitter<'a> {
             // A `T*` and a `T*?` are one C type and share this helper, so it knows `null`. A
             // `shared T` is written as what it points to.
             Ty::Ptr(inner) | Ty::Shared(inner, _) => {
-                let _ = write!(body, "if (*v) {}(out, *v); else sg_put(out, \"null\", 4);", self.shower(inner, span)?);
+                let at = self.show_place_inside(inner)?;
+                let _ = write!(body, "if (*v) {}(out, *v{at}); else sg_put(out, \"null\", 4);", self.shower(inner, span)?);
             }
             Ty::Nullable(inner) if is_option(ty) => {
-                let _ = write!(body, "if (v->has) {}(out, &v->value); else sg_put(out, \"null\", 4);", self.shower(inner, span)?);
+                let at = self.show_place_inside(inner)?;
+                let _ = write!(body, "if (v->has) {}(out, &v->value{at}); else sg_put(out, \"null\", 4);", self.shower(inner, span)?);
             }
             Ty::Nullable(_) => unreachable!("a `T*?` has the name of the `T*`"),
+            // The `format` of a type of a library is told where the value is written.
             Ty::Struct(owner) | Ty::Enum(owner) if self.own_method(owner, "format") => {
-                let _ = write!(body, "f_{}_format(({ctype}*)v, out);", cname(owner));
+                let at = self.show_place_inside(ty)?;
+                let _ = write!(body, "{}(({ctype}*)v, out{at});", method_cname(owner, "format"));
             }
             // A tuple: `(1, "one")`, the items in their order (choice 2748).
             Ty::Struct(owner) if owner.starts_with(crate::tuples::PREFIX) => {
@@ -5852,24 +5937,28 @@ impl<'a> Emitter<'a> {
             }
             other => return Err(not_yet(span, &format!("writing a `{other}` as text"))),
         }
-        let _ = writeln!(self.glue, "static void {helper}(sg_string* out, {ctype} const* v) {{ {body} }}");
+        let _ = writeln!(self.glue, "static void {helper}(sg_string* out, {ctype} const* v{placed}) {{ {body} }}");
         Ok(helper)
     }
 
     /// The C statement that writes what is at `place`: a field of a struct or of a variant.
-    /// A field that borrows is written like the value it points at.
+    /// A field that borrows is written like the value it points at. Where the helper of the
+    /// type takes the place of the write, it is given what is named `at` there.
     fn show_at(&mut self, ty: &Ty, place: &str, span: Span) -> Res<String> {
         match ty {
             _ if is_text_view(ty) => Ok(format!("sg_put_quoted(out, {place});")),
             // A window is a value of its own: it is written from where it is kept.
-            _ if is_window(ty) => Ok(format!("{}(out, &{place});", self.shower(flat(ty).strip_borrow(), span)?)),
+            _ if is_window(ty) => {
+                let window = flat(ty).strip_borrow();
+                Ok(format!("{}(out, &{place}{});", self.shower(window, span)?, self.show_place_inside(window)?))
+            }
             Ty::Read(inner) if is_option(inner) => {
                 let Ty::Nullable(held) = &**inner else { unreachable!("an option is a `T?`") };
                 let shown = self.show_at(&Ty::Read(held.clone()), place, span)?;
                 Ok(format!("if ({}) {{ {shown} }} else sg_put(out, \"null\", 4);", self.lent_holds(inner, place)))
             }
-            Ty::Read(inner) | Ty::Ref(inner) => Ok(format!("{}(out, {place});", self.shower(inner, span)?)),
-            _ => Ok(format!("{}(out, &{place});", self.shower(ty, span)?)),
+            Ty::Read(inner) | Ty::Ref(inner) => Ok(format!("{}(out, {place}{});", self.shower(inner, span)?, self.show_place_inside(inner)?)),
+            _ => Ok(format!("{}(out, &{place}{});", self.shower(ty, span)?, self.show_place_inside(ty)?)),
         }
     }
 
@@ -7503,7 +7592,9 @@ impl<'a> Emitter<'a> {
                     }
                     // A struct or an enum is written by the helper of its type.
                     other => {
-                        shown = format!("sg_string text = SG_LIT(\"\", 0); {}(&text, &{cause});\n        ", self.shower(other, main.ret.span)?);
+                        // Where the interpreter writes it: at the name of `main`.
+                        let at = self.show_place(other, main.name_span)?;
+                        shown = format!("sg_string text = SG_LIT(\"\", 0); {}(&text, &{cause}{at});\n        ", self.shower(other, main.ret.span)?);
                         drop = format!("sg_drop_string(&text); {drop}");
                         ("%.*s", "text.len, (const char*)text.ptr".to_string())
                     }
@@ -7530,6 +7621,7 @@ impl<'a> Emitter<'a> {
         self.cleaned.clear();
         self.scopes = vec![streams()];
         self.in_test = true;
+        self.test_at = test.name_span;
         let mut body = String::new();
         let written = self.stmts(&test.body, 1, &mut body);
         self.in_test = false;
@@ -11858,6 +11950,7 @@ impl<'a> Emitter<'a> {
                                 self.pre.push(format!("const void* {temp} = {at};"));
                                 at = temp;
                             }
+                            at.push_str(&self.show_place(expr.ty.strip_borrow(), expr.span)?);
                             if straight {
                                 if !format.is_empty() {
                                     done.push(Piece::Text(std::mem::take(&mut format), std::mem::take(&mut values)));
@@ -11901,7 +11994,8 @@ impl<'a> Emitter<'a> {
             }
             _ if straight && has_helper(&arg.ty) => {
                 let shower = self.shower(arg.ty.strip_borrow(), arg.span)?;
-                done.push(Piece::Show(shower, self.pointer(arg)?, 0));
+                let at = format!("{}{}", self.pointer(arg)?, self.show_place(arg.ty.strip_borrow(), arg.span)?);
+                done.push(Piece::Show(shower, at, 0));
             }
             _ => self.formatted(arg, None, &mut format, &mut values)?,
         }
@@ -12001,7 +12095,8 @@ impl<'a> Emitter<'a> {
 
     /// The line that writes a value with the helper of its type above what the scratch block
     /// holds; the room is given back after the statement. The block can move while it grows,
-    /// so the text is found from its start at the moment it is used.
+    /// so the text is found from its start at the moment it is used. `at` is what the helper
+    /// is given after the block: a pointer to the value, and the place where it takes one.
     fn shown(&mut self, shower: &str, at: &str, format: &mut String, values: &mut Vec<String>) -> String {
         let temp = self.temp();
         format.push_str("%.*s");
@@ -12132,7 +12227,7 @@ impl<'a> Emitter<'a> {
         // of its type.
         if has_helper(&expr.ty) {
             let shower = self.shower(expr.ty.strip_borrow(), expr.span)?;
-            let at = self.pointer(expr)?;
+            let at = format!("{}{}", self.pointer(expr)?, self.show_place(expr.ty.strip_borrow(), expr.span)?);
             let line = self.shown(&shower, &at, format, values);
             self.pre.push(line);
             return Ok(());
@@ -14166,10 +14261,15 @@ impl<'a> Emitter<'a> {
                 let same = self.same_at(&lent, &l, &r, cond.span)?;
                 let not = if *op == BinOp::Ne { "!" } else { "" };
                 let (show_l, show_r) = (self.show_at(&lent, &l, cond.span)?, self.show_at(&lent, &r, cond.span)?);
+                // What `show_at` names `at`: where the values are written, the test.
+                let at = match self.show_placed(&lent)? {
+                    true => format!("const char* at = {}; ", self.called_loc(cond.span)),
+                    false => String::new(),
+                };
                 self.flush_pre(pad, out);
                 let _ = writeln!(
                     out,
-                    "{pad}{{ {ctype} {l} = {left}; {ctype} {r} = {right}; if (!({not}({same}))) {{ sg_string {l}s = SG_LIT(\"\", 0), {r}s = SG_LIT(\"\", 0); \
+                    "{pad}{{ {ctype} {l} = {left}; {ctype} {r} = {right}; if (!({not}({same}))) {{ {at}sg_string {l}s = SG_LIT(\"\", 0), {r}s = SG_LIT(\"\", 0); \
                      {{ sg_string* out = &{l}s; {show_l} }} {{ sg_string* out = &{r}s; {show_r} }} sg_assert_fail_t({text}, sg_view(&{l}s), sg_view(&{r}s), {loc}); }} }}"
                 );
                 self.flush_post(pad, out);
@@ -14184,11 +14284,12 @@ impl<'a> Emitter<'a> {
                 let left = self.at_head(|emitter| emitter.pointer(left))?;
                 let right = self.at_head(|emitter| emitter.pointer(right))?;
                 let (test, shower) = (self.compared(*op, &ty, &l, &r, cond.span)?, self.shower(&ty, cond.span)?);
+                let at = self.show_place(&ty, cond.span)?;
                 self.flush_pre(pad, out);
                 let _ = writeln!(
                     out,
                     "{pad}{{ {ctype} const* {l} = {left}; {ctype} const* {r} = {right}; if (!({test})) {{ sg_string {l}s = SG_LIT(\"\", 0), {r}s = SG_LIT(\"\", 0); \
-                     {shower}(&{l}s, {l}); {shower}(&{r}s, {r}); sg_assert_fail_t({text}, sg_view(&{l}s), sg_view(&{r}s), {loc}); }} }}"
+                     {shower}(&{l}s, {l}{at}); {shower}(&{r}s, {r}{at}); sg_assert_fail_t({text}, sg_view(&{l}s), sg_view(&{r}s), {loc}); }} }}"
                 );
                 self.flush_post(pad, out);
                 return Ok(());
@@ -15239,8 +15340,8 @@ impl<'a> Emitter<'a> {
                         exit.push(match &**error {
                             Ty::Str => format!("sg_test_failed(sg_view(&{cause}));"),
                             other => {
-                                let shower = self.shower(other, expr.span)?;
-                                format!("{{ sg_string sg_text = SG_LIT(\"\", 0); {shower}(&sg_text, &{cause}); sg_test_failed(sg_view(&sg_text)); sg_drop_string(&sg_text); }}")
+                                let (shower, at) = (self.shower(other, expr.span)?, self.show_place(other, self.test_at)?);
+                                format!("{{ sg_string sg_text = SG_LIT(\"\", 0); {shower}(&sg_text, &{cause}{at}); sg_test_failed(sg_view(&sg_text)); sg_drop_string(&sg_text); }}")
                             }
                         });
                         if self.droppable(error) {

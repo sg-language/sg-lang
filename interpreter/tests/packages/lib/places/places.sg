@@ -1,0 +1,73 @@
+// Types that write the methods the runtime calls on its own, each with a panic inside it: one
+// in a `format` is shown where the program wrote the value, one in any other at its own line.
+
+// What each of them calls: a function of the package, which is told where it was called from.
+public int positive(int number) {
+    if number < 0 {
+        panic($"{number} is below zero")
+    }
+    return number
+}
+
+public struct Label : IFormattable, IEquatable, IHashable {
+    public int id
+
+    public void format(read this, ref Formatter f) {
+        f.write($"label {positive(this.id)}")
+    }
+}
+
+// One that holds a label, and writes it inside its own text.
+public struct Tagged : IFormattable {
+    public Label label
+
+    public void format(read this, ref Formatter f) {
+        f.write($"<{this.label}>")
+    }
+}
+
+public struct Key : IEquatable, IComparable {
+    public int id
+
+    public bool equals(read this, read Key other) {
+        return positive(this.id) == other.id
+    }
+
+    // The panic is its own, inside a `match` inside an `if`.
+    public int compare(read this, read Key other) {
+        if this.id < 0 {
+            match other.id {
+                0 => panic("a key below zero has no place before zero")
+                _ => {}
+            }
+        }
+        return this.id - other.id
+    }
+}
+
+public struct Handle : IDisposable {
+    public int id
+
+    void dispose(ref this) {
+        _ = positive(this.id)
+    }
+}
+
+// A type written once for any type, with a `format` of its own.
+public struct Counted<T> : IFormattable where T : IFormattable {
+    public T item
+    public int count
+
+    public void format(read this, ref Formatter f) {
+        f.write($"{positive(this.count)} of {this.item}")
+    }
+}
+
+// Written once for any value: a write inside the package is at the call of the program.
+public void show<T>(read T value) where T : IFormattable {
+    print($"shown: {value}")
+}
+
+public bool alike(read Key a, read Key b) {
+    return a == b
+}

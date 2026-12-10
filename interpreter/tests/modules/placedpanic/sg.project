@@ -1,0 +1,4 @@
+// A package of the folder of the tests, whose types write `format`, `equals`, `compare` and
+// `dispose`.
+require places example.com/ada/places 1.0.0
+local places ../../packages/lib/places

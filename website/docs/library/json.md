@@ -33,7 +33,7 @@ no `long` holds reads the [tokens](#tokens-one-after-another), which keep them.
 | Signature | What it does |
 |---|---|
 | `Result<JsonValue, JsonError> Json.parse(read string text, JsonOptions options = JsonOptions {})` | The value the text holds, spaces allowed around it, nested to 128 levels unless `options` says more |
-| `string v.toJson(JsonOptions options = JsonOptions {})` | The text of the value, as `Json.encode` gives it ([Writing](#writing)), and a panic where that gives an error; `print(v)` and `$"{v}"` write the same, with the default options |
+| `string v.toJson(JsonOptions options = JsonOptions {})` | The text of the value, as `Json.encode` gives it ([Writing](#writing)), and a panic where that gives an error; `print(v)` and `$"{v}"` write the same, with the default options, and their panic is shown where `v` is written |
 | `JsonOptions { maxDepth = 128, indent = null, escapeHtml = true }` | How deep arrays and objects may be nested, in writing and in reading; the spaces of each level (`null`: one line); and whether `<`, `>`, `&`, U+2028 and U+2029 are written as `\u` escapes. A `maxDepth` below 1 or a negative `indent` is a panic |
 | `read JsonValue? v.get(read string name)` | The member of an object, `null` when there is none or `v` is not an object |
 | `read JsonValue? v.at(nint index)` | The item of an array, `null` when there is none or `v` is not an array |

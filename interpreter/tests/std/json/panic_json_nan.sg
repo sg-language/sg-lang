@@ -1,9 +1,15 @@
-// JSON has no NaN or infinity: writing one is a panic, not a text no reader takes.
+// JSON has no NaN or infinity: `print` and `$"..."` have no error to give, so writing one is a
+// panic, not a text no reader takes, shown where the value is written; `Json.encode` gives the
+// error back.
 
 void main() {
     double zero = 0.0
     var values = List<JsonValue> { JsonValue.Number(1.5), JsonValue.Number(zero / zero) }
     var array = JsonValue.Array(values)
-    print(array.at(0)?.toJson() ?? "-")
-    print(array.toJson())
+    print(array.at(0)?.asDouble() ?? 0.0)
+    match Json.encode(read array) {
+        Ok(text) => print(text)
+        Error(error) => print(error.kind)
+    }
+    print($"written: {array}")
 }
