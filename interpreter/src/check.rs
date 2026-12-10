@@ -614,6 +614,47 @@ pub struct Recorder {
     pub scope_globals: Vec<String>,
     /// The parts holding `HOLE` read ahead of what they are in, by where they are written.
     pub pre_read: HashSet<(usize, usize)>,
+    /// Each cast of an integer to an integer type, by where it starts (choice 3287).
+    pub casts: HashMap<usize, CastSeen>,
+}
+
+/// A cast of an integer to an integer type, as the checker read it (choice 3287). The editor
+/// dims one that changed nothing each time it was read: the value was of that type already,
+/// or it stood where a value of its type becomes the wider one without a cast.
+#[derive(Clone, Copy, Debug)]
+pub struct CastSeen {
+    /// The cast as it is written, from its `(` to its `)`.
+    pub written: Span,
+    /// The type of the value, the type it is cast to, and the type of the place it went to.
+    pub from: IntTy,
+    pub to: IntTy,
+    pub place: IntTy,
+    /// How many times it was read, and how many of them it changed nothing.
+    pub reads: u32,
+    pub idle: u32,
+    /// Whether the last reading may still turn out to change nothing: its place says.
+    open: bool,
+}
+
+impl CastSeen {
+    /// Whether no reading of the cast changed anything.
+    pub fn changes_nothing(&self) -> bool {
+        self.reads == self.idle
+    }
+}
+
+/// Whether an expression, as it is written, has its type wherever it stands: a name, a field,
+/// an item, a call, a cast, one of them after `unsafe` or in front of `?`, and an operation
+/// whose left side is one of them. A number written
+/// in the code takes the type of the place it goes to, and so does what is made of such
+/// numbers only.
+fn settled(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Var(_) | ExprKind::Field { .. } | ExprKind::Index { .. } | ExprKind::Call { .. } | ExprKind::Method { .. } | ExprKind::Cast { .. } => true,
+        ExprKind::Unary(_, inner) | ExprKind::Unsafe(inner) | ExprKind::Try { expr: inner, .. } => settled(inner),
+        ExprKind::Binary(_, left, _) => settled(left),
+        _ => false,
+    }
 }
 
 /// What a name written in a program means.
@@ -704,6 +745,44 @@ impl Names {
         if let Some(record) = &self.record {
             record.borrow_mut().types.push((span, ty.clone()));
         }
+    }
+
+    /// Notes a reading of the cast of an integer that starts at `at`. `widened`: the type of
+    /// the value and the type it is cast to, when that one holds every value of the first, or
+    /// is the same, and the value has its type wherever it stands; `None` for a cast that
+    /// changes the value, or chooses the type of a number written in the code.
+    fn note_cast(&self, at: usize, written: Span, widened: Option<(IntTy, IntTy)>) {
+        let Some(record) = &self.record else { return };
+        let mut record = record.borrow_mut();
+        let (from, to) = widened.unwrap_or((IntTy::Int, IntTy::Int));
+        let seen = record.casts.entry(at).or_insert(CastSeen { written, from, to, place: to, reads: 0, idle: 0, open: false });
+        seen.reads += 1;
+        seen.open = false;
+        if widened.is_some() {
+            (seen.from, seen.to, seen.place) = (from, to, to);
+            match from == to {
+                // `(long)total` with a `long total`: nothing, wherever it stands.
+                true => seen.idle += 1,
+                false => seen.open = true,
+            }
+        }
+    }
+
+    /// Notes that the cast `expr` went where a value of the type `place` is taken, and where
+    /// the value it casts would have gone on its own: the last reading of it changed nothing
+    /// if `place` is the type it casts to, or holds every value of that type. Says whether
+    /// it did change nothing.
+    fn cast_alone(&self, expr: &Expr, place: &Ty) -> bool {
+        let (Some(record), ExprKind::Cast { .. }, Ty::Int(place)) = (&self.record, &expr.kind, place) else { return false };
+        let mut record = record.borrow_mut();
+        let Some(seen) = record.casts.get_mut(&expr.span.start).filter(|seen| seen.open) else { return false };
+        seen.open = false;
+        let alone = seen.to == *place || seen.to.widens_to(*place);
+        if alone {
+            seen.idle += 1;
+            seen.place = *place;
+        }
+        alone
     }
 
     /// Where `HOLE` is written, when the language server asked what may be written there.
@@ -15411,6 +15490,9 @@ impl<'a> Checker<'a> {
     /// Checks `expr` and makes it fit `expected`, inserting implicit conversions.
     fn typed(&mut self, expr: &mut Expr, expected: &Ty) -> Res<()> {
         let found = self.expr(expr, Some(expected))?;
+        // `long total = (long)count`: the place says the type, and the value would have
+        // become it without the cast (choice 3287).
+        let _ = self.names.cast_alone(expr, expected);
         self.coerce(expr, found, expected)
     }
 
@@ -17997,6 +18079,10 @@ impl<'a> Checker<'a> {
                 Ok(ty.clone())
             }
             ExprKind::Cast { ty, expr: operand } => {
+                // What the editor is told of the cast (choice 3287): one written with the name
+                // of the type itself, of a value whose type does not come from where it stands,
+                // in the code as it is written and not in a copy of a generic one.
+                let mut told = self.names.record.is_some() && matches!(&*ty, Ty::Int(_)) && settled(operand) && !COPY.with(|copy| copy.borrow().is_some());
                 // `(Big)n`: an alias of a number type, or of `char`, casts as its type does.
                 if let Ty::Struct(written) = &*ty {
                     let written = written.clone();
@@ -18033,6 +18119,7 @@ impl<'a> Checker<'a> {
                         wrap(operand, |recv| ExprKind::Method { recv, name: NUMBER_OF.to_string(), name_span, args: Vec::new(), callee: Callee::Plain });
                         operand.ty = Ty::Int(numbers);
                         (found, from) = (Ty::Int(numbers), Ty::Int(numbers));
+                        told = false;
                     }
                 }
                 // `(nuint)p`: the address, as a number. Nothing is read, so no `unsafe`.
@@ -18068,6 +18155,15 @@ impl<'a> Checker<'a> {
                         (Ty::Enum(owner), Ty::Int(_)) => diag.note(format!("the variants of `{0}` have no numbers; an enum has them when it names their integer type: `enum {0} : int`", short_name(owner))),
                         _ => diag,
                     });
+                }
+                if let (true, Ty::Int(had), Ty::Int(made)) = (told, &from, &*ty) {
+                    let (had, made) = (*had, *made);
+                    // A type of C is as wide as the machine makes it: a cast from it or to it
+                    // is needed on one machine if not on this one.
+                    let widened = (had == made || had.widens_to(made)) && !had.is_c() && !made.is_c() && !matches!(operand.kind, ExprKind::Int(..));
+                    let close = self.src[span.start..operand.span.start].rfind(')').map_or(operand.span.start, |at| span.start + at + 1);
+                    let open = self.src[span.start..close].rfind('(').map_or(span.start, |at| span.start + at);
+                    self.names.note_cast(span.start, Span::new(open, close), widened.then_some((had, made)));
                 }
                 self.coerce(operand, found, &from)?;
                 if let (ExprKind::Int(value, _), Ty::Char) = (&operand.kind, &to) {
@@ -18849,6 +18945,8 @@ impl<'a> Checker<'a> {
             }
         }
         let ty = self.any_int_operand(expr, Some(IntTy::Nint), what)?;
+        // `items[(nint)count]` with an `int count`: an index takes it as it is (choice 3287).
+        let _ = self.names.cast_alone(expr, &Ty::Int(IntTy::Nint));
         self.coerce(expr, Ty::Int(ty), &Ty::Int(IntTy::Nint))
     }
 
@@ -20558,6 +20656,10 @@ impl<'a> Checker<'a> {
             return self.shift(op, left, right, expected, span);
         }
         let wanted = if op.is_comparison() { None } else { expected.filter(|ty| ty.is_number() || matches!(ty, Ty::Distinct(..))) };
+        // For what the editor is told of a cast on a side (choice 3287), the sides as they are
+        // written: whether the left one is a number written in the code, which takes its type
+        // from the right, and whether the type of the right one is its own.
+        let beside = self.names.record.as_ref().map(|_| (matches!(left.kind, ExprKind::Int(..) | ExprKind::Char(_)), settled(right)));
         // A number beside a `T?` of numbers takes the type of its values: `count == 4` with a
         // `byte? count`.
         let like = |ty: &Ty| {
@@ -20824,6 +20926,17 @@ impl<'a> Checker<'a> {
         }
         match (left_ty.strip_borrow(), right_ty.strip_borrow()) {
             (Ty::Int(_), Ty::Int(_)) => {
+                if let Some((left_written, right_settled)) = beside {
+                    // `total + (long)count` with a `long total`: the left side says the type,
+                    // and `count` would have become it.
+                    let right_alone = !left_written && self.names.cast_alone(right, left_ty.strip_borrow());
+                    // `(long)count + total`: the same from the other side, when the right
+                    // side is of its type whatever stands on the left. Of two casts that
+                    // would each go, the one on the left stays and says the type.
+                    if right_settled && !right_alone {
+                        self.names.cast_alone(left, right_ty.strip_borrow());
+                    }
+                }
                 let common = self.common_int(left, left_ty.clone(), right, right_ty.clone())?;
                 if common.is_c() && !op.is_comparison() {
                     let sides = [(&*left, int_of(&left_ty)), (&*right, int_of(&right_ty))];
@@ -25790,12 +25903,14 @@ impl<'a> Checker<'a> {
             (Ty::Int(ty), "wrappingAdd" | "wrappingSubtract" | "wrappingMultiply" | "saturatingAdd" | "saturatingSubtract" | "saturatingMultiply") => {
                 arity(1)?;
                 let other = self.int_operand(&mut args[0], Some(*ty), "the argument")?;
+                let _ = self.names.cast_alone(&args[0], recv_ty.strip_borrow());
                 let common = Ty::Int(self.common_int(recv, recv_ty.clone(), &mut args[0], Ty::Int(other))?);
                 Ok(common)
             }
             (Ty::Int(ty), "tryAdd" | "trySubtract" | "tryMultiply" | "tryDivide") => {
                 arity(1)?;
                 let other = self.int_operand(&mut args[0], Some(*ty), "the argument")?;
+                let _ = self.names.cast_alone(&args[0], recv_ty.strip_borrow());
                 let common = Ty::Int(self.common_int(recv, recv_ty.clone(), &mut args[0], Ty::Int(other))?);
                 Ok(Ty::Nullable(Box::new(common)))
             }
@@ -26116,6 +26231,9 @@ impl<'a> Checker<'a> {
             (Ty::Int(_), "min" | "max") => {
                 arity(1)?;
                 let other = self.int_operand(&mut args[0], None, "the argument")?;
+                // `total.min((long)count)`: what the method is called on says the type, as the
+                // left side of an operation does (choice 3287).
+                let _ = self.names.cast_alone(&args[0], recv_ty.strip_borrow());
                 Ok(Ty::Int(self.common_int(recv, recv_ty.clone(), &mut args[0], Ty::Int(other))?))
             }
             // `big.tryToInt()`: `null` if it does not fit; `big.wrappingToInt()`: cut to size;

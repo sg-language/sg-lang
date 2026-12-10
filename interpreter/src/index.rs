@@ -191,6 +191,9 @@ pub struct Index {
     /// their symbols: those it names and every interface they are over. For an interface, the
     /// interfaces it is over, near or far.
     pub own_interfaces: HashMap<usize, Vec<usize>>,
+    /// The casts that change nothing (choice 3287), in the order they are written. Their
+    /// places are those of the whole program, as the checker gives them, not of a file.
+    pub idle_casts: Vec<crate::check::CastSeen>,
 }
 
 /// The `//` lines right above the line a declaration starts on, with no empty line between
@@ -627,6 +630,8 @@ impl<'a> Builder<'a> {
     fn noted(&mut self, prog: &Program) {
         let recorded = self.decls.recorded();
         self.index.hole_scope = recorded.scope;
+        self.index.idle_casts = recorded.casts.into_values().filter(|cast| cast.changes_nothing()).collect();
+        self.index.idle_casts.sort_by_key(|cast| cast.written.start);
         let scope_globals = recorded.scope_globals;
         // The parameters and the variables, each once: a body read twice declares them twice.
         for (span, name, ty) in recorded.locals {

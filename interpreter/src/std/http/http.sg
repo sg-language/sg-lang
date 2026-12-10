@@ -269,7 +269,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
             if started {
                 ms = this.options.headTimeout
                 if ms > 0 {
-                    var left = (long)ms - firstByte.elapsed().milliseconds()
+                    var left = ms - firstByte.elapsed().milliseconds()
                     if left <= 0 {
                         this.open = false
                         return Ok(false)
@@ -407,7 +407,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
         while this.start < this.filled && (this.block[this.start] == '\n' || (this.block[this.start] == '\r' && this.start + 1 < this.filled && this.block[this.start + 1] == '\n')) {
             this.start += 1
         }
-        var most = this.start + (nint)this.options.maxHeadBytes
+        var most = this.start + this.options.maxHeadBytes
         var stop = httpHeadStop(read this.block, this.start, this.filled, most)
         if stop < 0 {
             if this.filled >= most {
@@ -699,12 +699,12 @@ public struct HttpConnection<S> : IClosable where S : IStream {
             try await this.flushAsync(read token)
             var ms = this.options.idleTimeout
             if this.options.bodyTimeout > 0 {
-                var rest = (long)this.options.bodyTimeout - began.elapsed().milliseconds()
+                var rest = this.options.bodyTimeout - began.elapsed().milliseconds()
                 if rest <= 0 {
                     this.open = false
                     return Ok(false)
                 }
-                if ms == 0 || rest < (long)ms {
+                if ms == 0 || rest < ms {
                     ms = (int)rest
                 }
             }
@@ -778,7 +778,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
                 }
                 w += take
                 r += take
-                left -= (long)take
+                left -= take
                 if left > 0 {
                     break
                 }
@@ -826,7 +826,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
                     }
                     return 0
                 }
-                if (long)(r - this.headStop) > (long)this.options.maxHeadBytes {
+                if (long)(r - this.headStop) > this.options.maxHeadBytes {
                     return 431
                 }
                 r = httpNextLine(read this.block, eol)
@@ -835,14 +835,14 @@ public struct HttpConnection<S> : IClosable where S : IStream {
             // The size of the next chunk, in hex, then any extensions. It is never let past what
             // the body may still take, so nothing it is added to overflows; zeros in front are let
             // be.
-            var room = this.options.maxBodyBytes - (long)(w - this.headStop)
+            var room = this.options.maxBodyBytes - (w - this.headStop)
             long size = 0
             var q = r
             while q < eol && httpHexValue(this.block[q]) >= 0 {
                 if size > room / 16 {
                     return 413
                 }
-                size = size * 16 + (long)httpHexValue(this.block[q])
+                size = size * 16 + httpHexValue(this.block[q])
                 if size > room {
                     return 413
                 }
@@ -1067,7 +1067,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
         try this.writeHead(status, contentType)
         if status != 204 && status != 304 {
             this.out.addAll("content-length: ".asBytes())
-            httpDecimal(ref this.out, (long)body.length())
+            httpDecimal(ref this.out, body.length())
             this.out.addAll("\r\n".asBytes())
         }
         this.endHead()
@@ -1120,10 +1120,10 @@ public struct HttpConnection<S> : IClosable where S : IStream {
             panic("`writeAsync` sends a part of an answer `beginAsync` began")
         }
         if this.answer == HttpAnswerState.OfLength {
-            if (long)part.length() > this.owed {
+            if part.length() > this.owed {
                 panic($"a part of {part.length()} bytes where the answer's length leaves {this.owed}")
             }
-            this.owed -= (long)part.length()
+            this.owed -= part.length()
         }
     }
 
@@ -1177,7 +1177,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
             this.keep = false
         }
         this.out.addAll("HTTP/1.1 ".asBytes())
-        httpDecimal(ref this.out, (long)status)
+        httpDecimal(ref this.out, status)
         this.out.add(' ')
         this.out.addAll(httpReason(status).asBytes())
         this.out.addAll("\r\ndate: ".asBytes())
@@ -1218,7 +1218,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
         if this.answer != HttpAnswerState.Answered || !this.keep || this.out.length() >= HttpHeldBytes || this.next < 0 {
             return false
         }
-        var most = this.next + (nint)this.options.maxHeadBytes
+        var most = this.next + this.options.maxHeadBytes
         return httpHeadStop(read this.block, this.next, this.filled, most) >= 0
     }
 
@@ -1245,13 +1245,13 @@ public struct HttpConnection<S> : IClosable where S : IStream {
         }
         var text = httpReason(status)
         this.out.addAll("HTTP/1.1 ".asBytes())
-        httpDecimal(ref this.out, (long)status)
+        httpDecimal(ref this.out, status)
         this.out.add(' ')
         this.out.addAll(text.asBytes())
         this.out.addAll("\r\ndate: ".asBytes())
         this.writeDate()
         this.out.addAll("\r\nconnection: close\r\ncontent-type: text/plain\r\ncontent-length: ".asBytes())
-        httpDecimal(ref this.out, (long)text.length())
+        httpDecimal(ref this.out, text.length())
         this.out.addAll("\r\n\r\n".asBytes())
         this.out.addAll(text.asBytes())
         this.answer = HttpAnswerState.Answered
@@ -1283,13 +1283,13 @@ public struct HttpConnection<S> : IClosable where S : IStream {
     // nginx's lingering close does.
     async void lingerAsync(ref this, read CancellationToken token) {
         var started = Instant.now()
-        var most = Duration.fromMilliseconds((long)HttpLingerMost)
+        var most = Duration.fromMilliseconds(HttpLingerMost)
         long drained = 0
         while drained < HttpLingerBytes && started.elapsed() < most {
             this.start = 0
             this.filled = 0
             match await this.fillAsync(HttpLingerQuiet, false, read token) {
-                Ok(true) => drained += (long)this.filled
+                Ok(true) => drained += this.filled
                 _ => return
             }
         }
@@ -1693,7 +1693,7 @@ long httpLength(read byte[] v) {
         if c < '0' || c > '9' {
             return -1
         }
-        n = n * 10 + (long)(c - '0')
+        n = n * 10 + (c - '0')
     }
     return n
 }

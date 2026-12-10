@@ -88,6 +88,13 @@ the number without a word. A program that needs it reads into a type (a `ulong`,
 program needs it read, it comes as an option of `JsonOptions` that asks for the nearest `double`, off unless asked.
 A variant that keeps the digits cannot come: `JsonValue` is not `open`.
 
+*Deferred on 10 December 2026: an index of every integer type* ([choice 3288](decisions/2026-12-10.md#a-cast-that-changes-nothing)).
+An index and the ends of a slice take an `nint` and what widens to it, so `items[at]` with a `uint at` or a
+`long at` is an error whose way out is a cast, `items[(nint)at]`; Go and C# take every integer type there, Rust
+takes `usize` alone. They will take every integer type, with the bounds checked in the wide type, so a value
+that does not fit an `nint` is out of range and never cut to size. It is decided and not built: it comes after
+the parts of JSON and of the HTTP server, before the preview.
+
 *Deferred on 10 December 2026: the variants of unions inside unions found in one look ahead* ([a `JsonValue` read
 through `decode`](decisions/2026-12-10.md#a-jsonvalue-read-through-decode)). A union whose member that names its
 variant is not the first is looked ahead for, once for each union around it: a hundred unions inside each other,

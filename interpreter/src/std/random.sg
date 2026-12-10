@@ -60,7 +60,7 @@ public struct Random {
         if low >= high {
             panic($"`nextInt` is given no number to choose from: {low} up to {high}, without {high}")
         }
-        ulong range = ((long)high - (long)low).wrappingToUlong()
+        ulong range = ((long)high - low).wrappingToUlong()
         var m = (this.nextUlong() >> 32) * range
         if (m & 0xffff_ffff) < range {
             var floor = (0x1_0000_0000 - range) % range
@@ -68,7 +68,7 @@ public struct Random {
                 m = (this.nextUlong() >> 32) * range
             }
         }
-        return (int)((long)low + (long)(m >> 32))
+        return (int)(low + (long)(m >> 32))
     }
 
     // The same for a `long`: the bits of a draw that the range needs, drawn again until they fall
@@ -139,7 +139,7 @@ public struct SecureRandom {
         if low >= high {
             panic($"`nextInt` is given no number to choose from: {low} up to {high}, without {high}")
         }
-        ulong range = ((long)high - (long)low).wrappingToUlong()
+        ulong range = ((long)high - low).wrappingToUlong()
         var m = (SecureRandom.nextUlong() >> 32) * range
         if (m & 0xffff_ffff) < range {
             var floor = (0x1_0000_0000 - range) % range
@@ -147,7 +147,7 @@ public struct SecureRandom {
                 m = (SecureRandom.nextUlong() >> 32) * range
             }
         }
-        return (int)((long)low + (long)(m >> 32))
+        return (int)(low + (long)(m >> 32))
     }
 
     public long nextLong(long low, long high) {
@@ -169,7 +169,7 @@ public struct SecureRandom {
         if length < 0 {
             panic($"`hexString` is given a length below 0: {length}")
         }
-        var text = string.withCapacity((nint)length)
+        var text = string.withCapacity(length)
         var bytes = byte[32]
         var digits = "0123456789abcdef"
         var left = length
@@ -188,10 +188,10 @@ public struct SecureRandom {
             Entropy.fill(ref bytes)
             nint i = 0
             while i < 32 && left > 0 {
-                text.write((char)digits[(nint)(bytes[i] >> 4)])
+                text.write((char)digits[bytes[i] >> 4])
                 left -= 1
                 if left > 0 {
-                    text.write((char)digits[(nint)(bytes[i] & 15)])
+                    text.write((char)digits[bytes[i] & 15])
                     left -= 1
                 }
                 i += 1

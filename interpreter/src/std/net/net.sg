@@ -80,7 +80,7 @@ public struct SocketAddress : ICopyable, IEquatable, IHashable, IFormattable {
 
     // The port: 0 to 65535.
     public int port(read this) {
-        return (int)this.number
+        return this.number
     }
 
     // Whether the host is a v6 address: `[::ffff:1.2.3.4]:53` is, `1.2.3.4:53` is not.
@@ -350,7 +350,7 @@ public struct UdpSocket : IDisposable {
                 Error(_) => return Error(IoError.HostNotFound)
             }
         }
-        var fd = try System.udpBind(at.isV6(), at.high, at.low, (int)at.number, at.zone)
+        var fd = try System.udpBind(at.isV6(), at.high, at.low, at.number, at.zone)
         return Ok(UdpSocket { fd = fd, v6 = at.isV6() })
     }
 
@@ -387,7 +387,7 @@ public struct UdpSocket : IDisposable {
     // and nothing of it is sent.
     public Result<void, IoError> sendTo(read this, read byte[] bytes, SocketAddress to) {
         var at = this.target(to)
-        return System.udpSend(this.fd, bytes, true, at.isV6(), at.high, at.low, (int)at.number, at.zone)
+        return System.udpSend(this.fd, bytes, true, at.isV6(), at.high, at.low, at.number, at.zone)
     }
 
     // The next datagram, into the buffer, with who sent it. A datagram longer than the buffer is
@@ -404,7 +404,7 @@ public struct UdpSocket : IDisposable {
     // it never waits. A second `connect` takes the place of the first.
     public Result<void, IoError> connect(read this, SocketAddress to) {
         var at = this.target(to)
-        return System.udpConnect(this.fd, at.isV6(), at.high, at.low, (int)at.number, at.zone)
+        return System.udpConnect(this.fd, at.isV6(), at.high, at.low, at.number, at.zone)
     }
 
     // `sendTo` the address of `connect`.
@@ -423,7 +423,7 @@ public struct UdpSocket : IDisposable {
     // sends nothing.
     public async Result<void, IoError> sendToAsync(read this, read byte[] bytes, SocketAddress to, read CancellationToken token = CancellationToken.None) {
         var at = this.target(to)
-        return await System.udpSendAsync(this.fd, bytes, true, at.isV6(), at.high, at.low, (int)at.number, at.zone, read token)
+        return await System.udpSendAsync(this.fd, bytes, true, at.isV6(), at.high, at.low, at.number, at.zone, read token)
     }
 
     // `receiveFrom` without holding the thread, for an async function. A cancel ends the wait at once;
@@ -520,7 +520,7 @@ Result<uint, IoError> zoneOf(read string text) {
     }
     ulong value = 0
     for at in 0..text.length() {
-        value = value * 10 + (ulong)(text[at] - '0')
+        value = value * 10 + (text[at] - '0')
     }
     if value > 0xffffffff {
         return Error(IoError.InvalidInput)
@@ -564,7 +564,7 @@ int portOf(read string text, nint colon) {
     for at in colon + 1..text.length() {
         var c = text[at]
         if c >= '0' && c <= '9' {
-            value = value * 10 + (int)(c - '0')
+            value = value * 10 + (c - '0')
         }
     }
     return value
@@ -600,7 +600,7 @@ long v4Of(read string host) {
         if c < '0' || c > '9' || digits == 3 || (digits == 1 && value == 0) {
             return -1
         }
-        value = value * 10 + (long)(c - '0')
+        value = value * 10 + (c - '0')
         if value > 255 {
             return -1
         }
@@ -615,7 +615,7 @@ long v4Of(read string host) {
 // The value of a hex digit, or -1.
 int hexOf(byte c) {
     if c >= '0' && c <= '9' {
-        return (int)(c - '0')
+        return c - '0'
     }
     if c >= 'a' && c <= 'f' {
         return (int)(c - 'a') + 10

@@ -239,6 +239,13 @@ name, with the name it would be, as `sg fmt` tells of it. Each `notImplemented()
 a warning too, from its name to its `)`: the program runs with it and stops when it gets there, and a build for
 release refuses it. It is shown while the program has mistakes as well.
 
+When the program has no mistake, what is written and not needed is shown dimmed: a `use` that brings no name
+the file uses, and a cast of an integer that changes nothing where it stands. `long total = (long)count` with an
+`int count`, `total + (long)count`, `items[(nint)count]` and `(long)total` are such casts, and each comes with
+the quick fix `sg: take the cast away`. A cast that says a type is none: `var wide = (long)count`,
+`(long)count * 2` and `(long)count * count` each multiply or keep the value in a `long` because of it, and of
+`(long)a * (long)b` the left one stays. Neither is an error, and `sg`, `sg build` and `sg test` say nothing of them.
+
 The packages of the program are read from the cache, as `sg add` and the lock left them. The server fetches
 nothing: a package that is not in the cache is an error in the editor, and running the program, `sg main.sg`, fetches it.
 A file of a package in the cache is the code of a library: opened in the editor it is no program, and nothing is

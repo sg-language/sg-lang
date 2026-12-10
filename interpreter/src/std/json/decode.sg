@@ -108,7 +108,7 @@ struct JsonDecoder<from source> : IDecoder {
     // Sets how much memory the value may take: what the options say, or `JsonMemoryTimes` times
     // the bytes of the input and no less than `JsonMemoryLeast`.
     void limited(ref this, long? most) {
-        this.memory = most ?? ((long)this.bytes.length() * JsonMemoryTimes).max(JsonMemoryLeast)
+        this.memory = most ?? (this.bytes.length() * JsonMemoryTimes).max(JsonMemoryLeast)
         this.room = this.memory
     }
 
@@ -413,7 +413,7 @@ struct JsonDecoder<from source> : IDecoder {
             if c < '0' || c > '9' {
                 return false
             }
-            value = value.wrappingMultiply(10).wrappingAdd((ulong)(c - '0'))
+            value = value.wrappingMultiply(10).wrappingAdd(c - '0')
         }
         this.s.whole = true
         this.s.digits = digits

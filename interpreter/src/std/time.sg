@@ -173,13 +173,13 @@ public struct Duration : ICopyable, IEquatable, IHashable, IComparable, IFormatt
         long count = 0
         for index in whole..wholeEnd {
             long tens = count.tryMultiply(10) ?? return Error(NumberError.OutOfRange)
-            count = tens.tryAdd(sign * (long)(text[index] - '0')) ?? return Error(NumberError.OutOfRange)
+            count = tens.tryAdd(sign * (text[index] - '0')) ?? return Error(NumberError.OutOfRange)
         }
         long ns = count.tryMultiply(unit) ?? return Error(NumberError.OutOfRange)
         long scale = unit
         for index in part..partEnd {
             scale /= 10
-            ns = ns.tryAdd(sign * (long)(text[index] - '0') * scale) ?? return Error(NumberError.OutOfRange)
+            ns = ns.tryAdd(sign * (text[index] - '0') * scale) ?? return Error(NumberError.OutOfRange)
         }
         return Ok(Duration { ns = ns })
     }
@@ -348,7 +348,7 @@ public struct DateTime : ICopyable, IEquatable, IHashable, IComparable, IFormatt
         if !holdsSeconds(seconds, 0) {
             return Error(DateError.OutOfRange)
         }
-        if floorModulo(floorDivide(seconds, 86400) + 3, 7) != (long)named {
+        if floorModulo(floorDivide(seconds, 86400) + 3, 7) != named {
             return Error(DateError.InvalidText(0))
         }
         return Ok(DateTime { ns = seconds * 1000000000 })
@@ -520,7 +520,7 @@ public struct DateTimeOffset : ICopyable, IEquatable, IHashable, IComparable, IF
                 if count == 9 {
                     return Error(DateError.InvalidText(at))
                 }
-                part = part * 10 + (int)(text[at] - '0')
+                part = part * 10 + (text[at] - '0')
                 count += 1
                 at += 1
             }
@@ -743,8 +743,8 @@ const string HttpMonths = "JanFebMarAprMayJunJulAugSepOctNovDec"
 Result<int, DateError> httpName(read string text, ref nint at, read string names, nint width) {
     if at + width <= text.length() {
         var i = 0
-        while (nint)i * width < names.length() {
-            var start = (nint)i * width
+        while i * width < names.length() {
+            var start = i * width
             // Bytes, not text: a character of several bytes may stand across `at + width`.
             if text.asBytes()[at..at + width] == names.asBytes()[start..start + width] {
                 at += width
@@ -786,7 +786,7 @@ Result<int, DateError> digitsAt(read string text, ref nint at, int count) {
         if at >= text.length() || text[at] < '0' || text[at] > '9' {
             return Error(DateError.InvalidText(at))
         }
-        value = value * 10 + (int)(text[at] - '0')
+        value = value * 10 + (text[at] - '0')
         at += 1
         left -= 1
     }

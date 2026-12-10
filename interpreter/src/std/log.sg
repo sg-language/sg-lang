@@ -55,7 +55,7 @@ public struct Log {
     // From now on, lines of `level` and above are written; `Off` writes none. Any task may set
     // it, and what it set is seen by the others' next lines.
     public void setLevel(LogLevel level) {
-        LogFrom.store((int)(byte)level, MemoryOrder.Relaxed)
+        LogFrom.store((byte)level, MemoryOrder.Relaxed)
     }
 
     public LogLevel level() {
@@ -65,7 +65,7 @@ public struct Log {
     // A line of `level` would be written: `if Log.isOn(LogLevel.Debug) { ... }` around work
     // done only for the log.
     public bool isOn(LogLevel level) {
-        return level != LogLevel.Off && (int)(byte)level >= LogFrom.load(MemoryOrder.Relaxed)
+        return level != LogLevel.Off && (byte)level >= LogFrom.load(MemoryOrder.Relaxed)
     }
 
     // From now on, lines are written to the end of the file at `path`, made if it is not there
@@ -171,7 +171,7 @@ void logEscaped(ref string line, read string text) {
     nint at = 0
     while at < bytes.length() {
         byte c = bytes[at]
-        int code = (int)c
+        int code = c
         nint size = 1
         if c >= 0x80 {
             size = logCharAt(bytes, at, ref code)
@@ -196,14 +196,14 @@ void logEscaped(ref string line, read string text) {
 nint logCharAt(read byte[] bytes, nint at, ref int code) {
     byte c = bytes[at]
     if c >= 0xF0 {
-        code = ((int)(c & 7) << 18) | ((int)(bytes[at + 1] & 63) << 12) | ((int)(bytes[at + 2] & 63) << 6) | (int)(bytes[at + 3] & 63)
+        code = ((int)(c & 7) << 18) | ((int)(bytes[at + 1] & 63) << 12) | ((int)(bytes[at + 2] & 63) << 6) | (bytes[at + 3] & 63)
         return 4
     }
     if c >= 0xE0 {
-        code = ((int)(c & 15) << 12) | ((int)(bytes[at + 1] & 63) << 6) | (int)(bytes[at + 2] & 63)
+        code = ((int)(c & 15) << 12) | ((int)(bytes[at + 1] & 63) << 6) | (bytes[at + 2] & 63)
         return 3
     }
-    code = ((int)(c & 31) << 6) | (int)(bytes[at + 1] & 63)
+    code = ((int)(c & 31) << 6) | (bytes[at + 1] & 63)
     return 2
 }
 
@@ -214,11 +214,11 @@ int logStartLevel() {
     // A value that is not UTF-8 comes as a name of the system does (choice 1950) and names no level.
     match Environment.get("SG_LOG") {
         Ok(text) => given = text
-        Error(Missing) => return (int)(byte)LogLevel.Info
+        Error(Missing) => return (byte)LogLevel.Info
     }
     var names = string[6] { "trace", "debug", "info", "warn", "error", "off" }
     if given.length() == 0 {
-        return (int)(byte)LogLevel.Info
+        return (byte)LogLevel.Info
     }
     for i in 0..6 {
         if given.equalsIgnoreAsciiCase(names[i]) {
@@ -230,7 +230,7 @@ int logStartLevel() {
     quoted.write(given)
     quoted.write('"')
     logLine(LogLevel.Warn, read $"SG_LOG is {quoted}, which is not a level (trace, debug, info, warn, error, off); Info is used".toString(), false)
-    return (int)(byte)LogLevel.Info
+    return (byte)LogLevel.Info
 }
 
 bool logColourOn() {

@@ -17,7 +17,7 @@ public struct Terminal {
     public Result<void, IoError> giveTo(read Process process) {
         match process.groupId() {
             null => panic("`Terminal.giveTo` of a program that was not started in a group of its own (`Command.newGroup`)")
-            var group => return System.terminalFront((long)group)
+            var group => return System.terminalFront(group)
         }
     }
 

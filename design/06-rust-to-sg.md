@@ -92,6 +92,7 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 | `x as i32` (cuts the bits) | `(int)x` (panics if it does not fit) | built | `wrappingToInt()` cuts the bits, `tryToInt()` gives `null` |
 | `x as f64 / 8.0` (an `i32 x`) | `(double)x / 8` | built | Rust does not compile `let y: f64 = x / 8`; SG refuses it too, as "this divides two integers, so the fraction is dropped" with both casts in the hint: `(double)x / 8` keeps the fraction, `(double)(x / 8)` drops it (2262). `double a = 7 / 8`, numbers written out, is 0.875 |
 | `i32::try_from(x).ok()` | `x.tryToInt()` | built | `int?` |
+| `i64::from(x)`, `x as i64` where a widening is meant; `clippy::unnecessary_cast` for a cast to the type the value has | nothing: an `int` becomes a `long` on its own; the editor dims `(long)x` where it changes nothing | built | Rust widens nothing on its own, so the cast or `from` is always written, and Clippy warns only of a cast to the same type. In SG a cast that only does what the widening would is a hint of the editor with the edit that takes it away, and no error (3287); a cast that says the type of an operation (`(long)x * y`) is left alone |
 | `a.wrapping_add(b)` | `a.wrappingAdd(b)` | built | |
 | `a.checked_add(b)` | `a.tryAdd(b)` | built | `int?` |
 | `a.saturating_add(b)`, `saturating_sub`, `saturating_mul` | `a.saturatingAdd(b)`, `saturatingSubtract`, `saturatingMultiply` | built | On every integer type. `saturating_div` and `saturating_pow` are not in SG |

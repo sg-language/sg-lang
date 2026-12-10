@@ -348,7 +348,7 @@ public struct Directory {
         var entries = List<DirectoryEntry>()
         var at = 0
         for name in names {
-            entries.add(DirectoryEntry { name = name, kind = kindOf((long)kinds[at]) })
+            entries.add(DirectoryEntry { name = name, kind = kindOf(kinds[at]) })
             at += 1
         }
         return Ok(entries)
@@ -458,7 +458,7 @@ public struct Directory {
         var entries = List<DirectoryEntry>()
         var at = 0
         for name in names {
-            entries.add(DirectoryEntry { name = name, kind = kindOf((long)kinds[at]) })
+            entries.add(DirectoryEntry { name = name, kind = kindOf(kinds[at]) })
             at += 1
         }
         return Ok(entries)
@@ -550,7 +550,7 @@ public struct DirectoryRoot : IDisposable {
         if count == 0 {
             return Error(System.errorAt(IoError.InvalidInput, path))
         }
-        var outside = (int)bytes[0] == (int)'/'
+        var outside = bytes[0] == (int)'/'
         var bad = false
         nint start = 0
         for at in 0..count {
@@ -592,7 +592,7 @@ public struct DirectoryRoot : IDisposable {
             return false
         }
         if last == (int)'.' {
-            return n == 1 || (n == 2 && (int)bytes[start] == (int)'.')
+            return n == 1 || (n == 2 && bytes[start] == (int)'.')
         }
         // Lower case of an ASCII letter.
         var first = (int)bytes[start] | 32
@@ -784,7 +784,7 @@ List<DirectoryEntry> entriesOf(read List<string> names, read List<byte> kinds) {
     var entries = List<DirectoryEntry>()
     var at = 0
     for name in names {
-        entries.add(DirectoryEntry { name = name.clone(), kind = kindOf((long)kinds[at]) })
+        entries.add(DirectoryEntry { name = name.clone(), kind = kindOf(kinds[at]) })
         at += 1
     }
     return entries

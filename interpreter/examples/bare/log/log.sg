@@ -29,7 +29,7 @@ public struct Log : IFormattable {
     }
 
     public void add(ref this, int reading) {
-        if this.ring.length() < (nint)this.capacity {
+        if this.ring.length() < this.capacity {
             this.ring.add(reading)
         } else {
             this.ring[this.next] = reading
@@ -46,7 +46,7 @@ public struct Log : IFormattable {
     public List<int> inOrder(read this) {
         var ordered = List<int>()
         var start = 0
-        if this.ring.length() == (nint)this.capacity {
+        if this.ring.length() == this.capacity {
             start = this.next
         }
         for i in 0..this.ring.length() {
@@ -63,7 +63,7 @@ public struct Log : IFormattable {
         for reading in read this.ring {
             total += reading
         }
-        return (int)(total / (long)this.ring.length())
+        return (int)(total / this.ring.length())
     }
 
     void format(read this, ref Formatter f) {
