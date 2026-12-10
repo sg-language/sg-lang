@@ -178,12 +178,17 @@ run:
 | one array | `Json.decode<List<T>>` of the text | 279 ms | 5.23 G | 276 MB |
 | one array | `Json.decodeBytes<List<T>>` of the bytes | 299 ms | 5.40 G | 276 MB |
 | one array | `JsonValues<T>`, an item at a time | 289 ms | 5.29 G | 3 MB |
-| one array | `Json.decodeFrom<List<T>>` | 310 ms | 5.50 G | 398 MB |
+| one array | `Json.decodeFrom<List<T>>` | 301 ms | 5.44 G | 276 MB |
 
 A stream is read from bytes, each name and each string checked to be UTF-8, which the text of a line is before
 it is read: the items of an array take the time of `Json.decodeBytes` and the memory of one item. `decodeFrom`
-reads the stream to its end into a block that doubles, 4% over `decodeBytes`, and holds 398 MB where the bytes
-and the value are 276. An error says its line and its column in the stream, counted as the bytes are let go:
+holds the bytes and the value, 276 MB, since its block grows in place ([choice
+3293](../design/decisions/2026-12-10.md#the-one-value-of-a-stream-is-looked-for)); it took 307 ms and held
+398 MB while the block was copied as it doubled, before and after in turns. A stream that goes on past
+`maxBytes` after a value that fits it is gone over twice, once for the end of the value, and takes 409 ms where
+303 ms read it with a limit above its length. Short values read from a stream in memory take 0.84 µs for a
+record of 319 bytes (0.80 µs before, 0.74 µs by `Json.decodeBytes`), 16.3 µs for 6 KB (15.8 µs and 15.8 µs)
+and 2.75 ms for 1 MB (2.73 ms and 2.72 ms). An error says its line and its column in the stream, counted as the bytes are let go:
 against the same code without the count, a value a line takes 1.3% more instructions, an array with an item a
 line 1.3%, an array on one line 5.0% (2.7% more cycles), and an array written indented 11% (12% more cycles).
 The four cases above take what they took, before and after in turns: 483 ms and 485 ms, 627 ms and 628 ms,

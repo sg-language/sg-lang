@@ -1,9 +1,11 @@
-// JSON read from a stream (choices 3241 and 3289 to 3292): `Json.decodeFrom<T>`, which reads the
+// JSON read from a stream (choices 3241 and 3289 to 3293): `Json.decodeFrom<T>`, which reads the
 // one value of a stream, and `JsonValues<T>`, which reads values one at a time, written one after
 // another or as the items of the one array at the top. Whatever number of bytes a read gives, the
 // values and the errors are the same, and they are those of the bytes read from memory: the place
 // of an error counted from the start of the stream, in a long text of many lines and letters past
-// ASCII too, and the path of an item from the array. `maxBytes` to the byte; a stream that
+// ASCII too, and the path of an item from the array. The one value of a stream read both ways,
+// tried when the stream has ended and looked for by the scan in a stream longer than a value may
+// be, with what follows it read to the end of the stream. `maxBytes` to the byte; a stream that
 // fails; what comes after an error; `maxDepth` of an item; numbers and words at the end of a
 // read; and the async three, `decodeFromAsync`, `nextAsync` and `encodeToAsync`.
 
@@ -125,6 +127,40 @@ void one<T>(read string text, JsonOptions options = JsonOptions {}) where T : ID
             print($"  NOT THE SAME, {step} bytes a read: {got}")
         }
     }
+}
+
+// The same of a stream that is longer than a value may be, so that the end of the value is
+// looked for: `text` with `after` behind it, the value having the bytes of `text` at most.
+void cut<T>(read string text, read string after) where T : IDecodable, IEncodable {
+    one<T>(read $"{text}{after}".toString(), JsonOptions { maxBytes = text.asBytes().length() })
+}
+
+// A long stream held to its bytes read from memory, with a line of what it gave, cut short.
+void held<T>(read string label, read List<byte> bytes, nint step, JsonOptions options) where T : IDecodable, IEncodable {
+    string want = ""
+    match Json.decodeBytes<T>(bytes[0..], options) {
+        Ok(value) => want = shown(read value)
+        Error(e) => want = $"{e}".toString()
+    }
+    var reader = Drip { bytes = bytes.clone(), at = 0, step = step, fails = -1, reads = 0 }
+    string got = from<T>(ref reader, options)
+    string start = want.length() > 60 ? want[0..60].clone() : want.clone()
+    if got == want {
+        print($"{label}: {want.length()} bytes, {start}")
+    } else {
+        print($"{label}: NOT THE SAME, {step} bytes a read: {got.length()} bytes for {want.length()}, {start}")
+    }
+}
+
+// The bytes of `before`, of `text` `times` times, and of `after`.
+List<byte> run(read string before, read string text, nint times, read string after) {
+    var bytes = List<byte>()
+    bytes.addAll(before.asBytes())
+    for _ in 0..times {
+        bytes.addAll(text.asBytes())
+    }
+    bytes.addAll(after.asBytes())
+    return bytes
 }
 
 // What `calls` calls of `next` give: each value, each error between `<` and `>`, and `end` for
@@ -255,16 +291,105 @@ void single() {
     one<List<long>>("[1, 2,\n 3")
     one<JsonValue>("{\"a\":[1,{\"b\":null}],\"c\":\"\\u00e9\"}")
     one<JsonValue>("[[[1]]]", JsonOptions { maxDepth = 2 })
-    // Of a stream every byte is counted, the spaces around the value too.
+    // What cannot follow a value, with no space before it.
+    one<long>("12[1]")
+    one<long>("12\"a\"")
+    one<long>("1x")
+    one<long>("1,2")
+    one<bool>("true{}")
+    one<string>("\"a\"é")
+    one<Order>("{\"id\":1,\"name\":\"a\"}\u{a0}")
+    one<JsonValue>("[1}")
+    one<JsonValue>("[1]]")
+    one<JsonValue>("{\"a\":[1} , 2]}")
+    one<JsonValue>("]")
+    // A stream longer than a value may be: the end of the value is looked for, and what follows
+    // it is read to the end of the stream.
+    print("--- the one value of a stream that goes on")
+    cut<Order>("{\"id\":2,\"name\":\"a\\\"}b\",\"price\":2.5}", "  \n ")
+    cut<Order>("{\"id\":3,\"name\":\"x\"}", " x")
+    cut<Order>("{\"id\":3,\"name\":\"x\"}", "{\"id\":4,\"name\":\"y\"}")
+    cut<Order>("{\"id\":3,\n\"name\":7}", " \n ")
+    cut<Order>("{\"id\":3,\n\"name\":7}", " \n y")
+    cut<Order>("{\"id\":3,\"name\":\"x\"}", "\n\n é")
+    cut<long>("12345", " ")
+    cut<long>("12345", "  \n  6")
+    cut<long>("12", "[1]")
+    cut<long>("12", "\"a\"")
+    cut<bool>("true", "{}")
+    cut<string>("\"şehir 日本\"", "   ")
+    cut<string>("\"şehir 日本\"", "é")
+    cut<string>("\"şehir\n日本\"", "   ")
+    cut<List<long>>("[1, 2,\n 3]", "\n")
+    cut<List<long>>("[1, 2,\n 3]", "]")
+    cut<JsonValue>("[1}", "  ")
+    cut<JsonValue>("{\"a\":[1} , 2]", "}")
+    cut<JsonValue>("{\"a\":[1,{\"b\":null}],\"c\":\"\\u00e9\"}", "\t\r\n")
+    // With as many errors as are kept the reading stops, and what follows is not looked at.
+    one<Order>("1[,,]", JsonOptions { maxErrors = 1 })
+    one<Order>("{\"id\":3,\"name\":7} y", JsonOptions { maxErrors = 1 })
+    one<Order>("{\"id\":3,\"name\":7} y", JsonOptions { maxErrors = 1, maxBytes = 17 })
+    one<Order>("{\"id\":\"q\",\"name\":7} y", JsonOptions { maxErrors = 2, maxBytes = 19 })
+    one<Order>("{\"id\":\"q\",\"name\":7} y", JsonOptions { maxErrors = 3, maxBytes = 19 })
+    one<List<long>>("[1,\"a\",oops] y", JsonOptions { maxErrors = 1, maxBytes = 12 })
+    // Spaces before the value are not kept either, and the lines among them are counted.
+    one<Order>(" \n \n  {\"id\":3,\n\"name\":7}  \n\n y", JsonOptions { maxBytes = 18 })
+    one<Order>(" \n \n  {\"id\":3,\n\"name\":tru}  \n\n y", JsonOptions { maxBytes = 20 })
+    // Values and what is around them longer than the block they are read through.
+    print("--- long streams of one value")
+    var numbers = run("[", "123456,", 30000, "7]")
+    for step in Steps {
+        held<List<long>>("an array", read numbers, step * 1000, JsonOptions {})
+    }
+    held<List<long>>("an array, looked for", read numbers, 5000, JsonOptions { maxBytes = numbers.length() })
+    held<List<long>>("an array cut short", read run("[", "123456,", 30000, "7"), 5000, JsonOptions {})
+    held<List<long>>("an array with a wrong item", read run("[", "123456,\n", 30000, "tru]"), 5000, JsonOptions {})
+    held<List<long>>("an array with an item of another type", read run("[", "123456,\n", 30000, "\"é\", 1]  "), 5000, JsonOptions {})
+    held<long>("spaces after", read run("12345", " \n", 100000, ""), 7000, JsonOptions {})
+    held<long>("spaces after, looked for", read run("12345", " \n", 100000, ""), 7000, JsonOptions { maxBytes = 5 })
+    held<long>("spaces before", read run("", "\n ", 100000, "12345"), 7000, JsonOptions { maxBytes = 5 })
+    held<long>("a letter after the spaces", read run("12345", " \n", 100000, " é"), 7000, JsonOptions {})
+    held<long>("a letter after the spaces, looked for", read run("12345", " \n", 100000, " é"), 7000, JsonOptions { maxBytes = 5 })
+    held<List<long>>("a value after an array", read run("[1,2]", "\n ", 100000, "[3]"), 7000, JsonOptions { maxBytes = 5 })
+    held<List<long>>("a wrong item before the spaces", read run("[1,\"é\"]", " \n", 100000, ""), 7000, JsonOptions { maxBytes = 8 })
+    held<List<long>>("a wrong item and a letter after the spaces", read run("[1,\"é\"]", " \n", 100000, "x"), 7000, JsonOptions { maxBytes = 8 })
+    // Of the one value of a stream the bytes of the value are counted, and not the spaces around
+    // it. A value that is too long is told where it starts.
     print("--- maxBytes of the one value")
-    var six = drip(" [1,2]", 2)
-    print(from<List<long>>(ref six, JsonOptions { maxBytes = 6 }))
     var five = drip(" [1,2]", 2)
     print(from<List<long>>(ref five, JsonOptions { maxBytes = 5 }))
+    var around = drip(" \n [1,2] \n ", 2)
+    print(from<List<long>>(ref around, JsonOptions { maxBytes = 5 }))
+    var four = drip(" \n [1,2] \n ", 2)
+    print(from<List<long>>(ref four, JsonOptions { maxBytes = 4 }))
+    var word = drip("12345 ", 2)
+    print(from<long>(ref word, JsonOptions { maxBytes = 4 }))
     var none = drip(" [1,2]", 2)
     print(from<List<long>>(ref none, JsonOptions { maxBytes = 0 }))
     var empty = drip("", 2)
     print(from<List<long>>(ref empty, JsonOptions { maxBytes = 0 }))
+    // A megabyte unless said, to the byte: a string of that many bytes, and of one more, with
+    // spaces around it.
+    for over in 0..2 {
+        var bytes = List<byte>.repeat('a', 1048576 + over + 2000)
+        for i in 0..1000 {
+            bytes[i] = ' '
+            bytes[bytes.length() - 1 - i] = ' '
+        }
+        bytes[1000] = '"'
+        bytes[bytes.length() - 1001] = '"'
+        var reader = Drip { bytes = bytes, at = 0, step = 50000, fails = -1, reads = 0 }
+        match Json.decodeFrom<string>(ref reader) {
+            Ok(text) => print($"a string of {text.length()} bytes")
+            Error(e) => print($"{e}, {reader.at < 1048576 + 200000}")
+        }
+    }
+    // A stream that never ends is stopped when the value has that many bytes and has not ended.
+    var endless = Endless { member = true, given = 0 }
+    match Json.decodeFrom<JsonValue>(ref endless, JsonOptions { maxBytes = 100000 }) {
+        Ok(_) => print("read")
+        Error(e) => print($"{e}, {endless.given <= 200000}")
+    }
     // An error of the stream, at its first read and after some bytes.
     print("--- a stream that fails")
     var broken = drip("[1,2]", 2)
@@ -543,6 +668,16 @@ async Result<void, JsonError> awaited() {
     }
     var long = drip("[1,2]", 2)
     match await Json.decodeFromAsync<List<long>>(ref long, JsonOptions { maxBytes = 4 }) {
+        Ok(_) => print("read")
+        Error(e) => print(e)
+    }
+    var spaced = drip(" [1,2] \n ", 2)
+    match await Json.decodeFromAsync<List<long>>(ref spaced, JsonOptions { maxBytes = 5 }) {
+        Ok(list) => print($"read {list.length()}")
+        Error(e) => print(e)
+    }
+    var followed = drip(" [1,2] \n x", 2)
+    match await Json.decodeFromAsync<List<long>>(ref followed, JsonOptions { maxBytes = 5 }) {
         Ok(_) => print("read")
         Error(e) => print(e)
     }

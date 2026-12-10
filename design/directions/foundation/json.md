@@ -406,9 +406,10 @@ are for, the memory, as one budget.
    own tells it. A `maxErrors` below 1 is a panic, as a `maxDepth` below 1 is. *`maxMemory` built in the third
    part ([choices 3269 to 3271](../../decisions/2026-12-10.md#a-jsonvalue-read-through-decode)),* a `long?`: `null` leaves the limit to the length of the text, 0
    lets nothing be kept outside the value itself, and a limit below 0 is a panic. *`maxBytes` built in the
-   fourth slice ([JSON from a stream](../../decisions/2026-12-10.md#json-from-a-stream)),* a `long`: of the one
-   value `decodeFrom` reads it bounds the bytes of the stream, of the values of a `JsonValues<T>` each value on
-   its own, the spaces between them not counted; 0 is a limit and a value below it a panic.
+   fourth slice ([JSON from a stream](../../decisions/2026-12-10.md#json-from-a-stream)),* a `long`: the most
+   bytes of a value read from a stream, of the one value `decodeFrom` reads and of each value of a
+   `JsonValues<T>` on its own, the spaces around and between them not counted ([choice
+   3293](../../decisions/2026-12-10.md#the-one-value-of-a-stream-is-looked-for)); 0 is a limit and a value below it a panic.
 
 ## A reader and a writer of tokens
 
@@ -482,12 +483,15 @@ are for, the memory, as one budget.
     in proposal 13, ask `ISendable` of the type beside `IDecodable`, as every async function that gives a `T` back
     does: what comes back from a task owns all it holds ([what an async call is
     given](../../rules/concurrency.md#what-an-async-call-is-given)). *Built in the fourth slice ([JSON from a
-    stream](../../decisions/2026-12-10.md#json-from-a-stream)), another way:* only spaces may follow the one
-    value of a stream, so its end is the end of the stream, and `decodeFrom` reads the stream to its end, into a
-    block that doubles, and then reads the value as `Json.decodeBytes` does, with no scan before it. `maxBytes`
-    bounds the bytes of the stream, and one with more is `TooLong(limit)` when that many have come; an error of
-    the stream is `Read(cause)`. A stream that stays open after its value is read with `JsonValues<T>`, which
-    is where the scan is.
+    stream](../../decisions/2026-12-10.md#json-from-a-stream)), and as it is here since [choice
+    3293](../../decisions/2026-12-10.md#the-one-value-of-a-stream-is-looked-for).* After the value the stream is read to
+    its end and not kept, and anything but a space there is `TrailingText`: the value and the errors are those
+    `Json.decodeBytes` gives of the same bytes, however many each read gives, and a stream that stays open
+    after its value is read with `JsonValues<T>`, which gives a value when it has ended. Since the stream is
+    read to its end, the end of the value is looked for by the scan only in a stream longer than `maxBytes`;
+    of a shorter one the decoder is tried on the whole, and says where the value ended. `maxBytes` bounds the
+    bytes of the value, the spaces around it not counted, and a longer one is `TooLong(limit)` when that many
+    have come, told where the value starts; an error of the stream is `Read(cause)`.
 
 13. **Values one after another,** a type at a time: JSON Lines, values parted by spaces as jq reads them, and the
     items of one array at the top, read one at a time as .NET's `DeserializeAsyncEnumerable` reads them, so a file
@@ -613,7 +617,10 @@ are for, the memory, as one budget.
     limit. *Since the fourth slice* any bytes are read as a stream too, given all at once, a byte at a read and
     a few at a read: the three give the same values and the same errors, nothing follows an error that is not of
     a value, an array read an item at a time gives the items and the errors of the list `Json.decodeBytes`
-    reads of it, and `decodeFrom` gives what `decodeBytes` does. Reading in place waits for its slice.
+    reads of it, and `decodeFrom` gives what `decodeBytes` does, with a `maxBytes` of the bytes between the
+    spaces around the value, of one less and of half of them too, where it is `TooLong` of a value that is
+    longer and of no other; the limit of the memory, where the options set none, is of the bytes of the value
+    in the one and of the text in the other. Reading in place waits for its slice.
 
 ## Speed
 
@@ -851,7 +858,8 @@ is what the first three slices of the fields were built for.
    `Read` and `TooLong`. Records of 100 MB, one a line, are read in 292 ms where `readLine` and `Json.decode` of
    each line take 268 ms, a stream being read from bytes, each name and string checked; as the items of one
    array in 289 ms holding 3 MB, where the whole read from its bytes takes 299 ms and holds 276 MB;
-   `decodeFrom` of the whole in 310 ms, holding 398 MB while its block doubles. The place of an error in the
+   `decodeFrom` of the whole in 301 ms, holding 276 MB (398 MB before [choice
+   3293](../../decisions/2026-12-10.md#the-one-value-of-a-stream-is-looked-for), its block copied as it doubled). The place of an error in the
    stream costs 1.3% of the instructions where each value has a line and 11% for an array written indented.
    What was there before reads as it did. The test of time reads six streams at two lengths.
 5. **Reading in place,** with the fourth slice of `fields.md`: the reader that lends, which writes a text without

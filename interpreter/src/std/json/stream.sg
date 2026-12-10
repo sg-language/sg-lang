@@ -1,7 +1,7 @@
-// Values of JSON read from a stream one at a time (choices 3241 and 3289 to 3292). The bytes
-// of a value are gathered until it ends, and the value is read from them by the one decoder,
-// which alone says what is wrong with a text: the gathering only finds where a value ends. So
-// a stream gives the same values and the same errors however it hands its bytes out.
+// Values of JSON read from a stream, one at a time or the one value of it (choices 3241 and 3289
+// to 3293). The bytes of a value are gathered until it ends, and the value is read from them by
+// the one decoder, which alone says what is wrong with a text: the gathering only finds where a
+// value ends. So a stream gives the same values and the same errors however it hands its bytes out.
 
 // What a `JsonGather` asks of who drives it: more bytes, read with `fill`; a value that may lie
 // whole in its block, tried with `ahead`; a value that does, read with `decode`; nothing more,
@@ -19,14 +19,16 @@ const int JsonShapeWord = 1
 const int JsonShapeString = 2
 const int JsonShapeNest = 3
 
-// Where a stream of several values is: nothing of it seen; values one after another; in the one
-// array at the top, before its first item, after an item, after a comma; past its end.
+// Where a stream is among its values: nothing of it seen; values one after another; before the
+// one value of a stream that has one; in the one array at the top, before its first item, after
+// an item, after a comma; past the end of the array, or of the one value.
 const int JsonListUnknown = 0
 const int JsonListApart = 1
-const int JsonListFirst = 2
-const int JsonListNext = 3
-const int JsonListItem = 4
-const int JsonListDone = 5
+const int JsonListOne = 2
+const int JsonListFirst = 3
+const int JsonListNext = 4
+const int JsonListItem = 5
+const int JsonListDone = 6
 
 // The block the one value of a stream is first read into, and the one values are read through.
 const nint JsonGatherFirst = 4096
@@ -74,8 +76,16 @@ void jsonCountWord(ulong word, ref long lines, ref long chars) {
 // alone and checks nothing else, and the decoder then reads the value from its first byte to
 // its last and says what is wrong with it. Most values of a stream are read the first way,
 // and the one each block ends inside the second.
+//
+// The one value of a stream (`Json.decodeFrom`, choice 3293) is read through the same gathering.
+// Only spaces may follow it, so its end is not looked for while the bytes come: the stream is
+// read to its end and the decoder tried on the whole, which says where the value ended. A stream
+// that goes on past the most bytes a value may have is gone over by the scan from there, and
+// what follows the value is then read and let go a block at a time.
 struct JsonGather {
     List<byte> block
+    // The zeros a block that is full grows by: made when the first one does.
+    List<byte> more
     // The first byte not let go, and how many bytes of the block are read.
     nint start
     nint filled
@@ -114,9 +124,21 @@ struct JsonGather {
     long most
     JsonError? fault
 
+    // The gathering of values one after another, or of the items of one array.
     JsonGather create(JsonOptions options) {
+        return JsonGather.of(options, JsonGatherBlock, JsonListUnknown)
+    }
+
+    // The gathering of the one value of a stream, which is most often a short one.
+    JsonGather one(JsonOptions options) {
+        return JsonGather.of(options, JsonGatherFirst, JsonListOne)
+    }
+
+    // With a block of `first` bytes, at `list` among the values of its stream.
+    JsonGather of(JsonOptions options, nint first, int list) {
         return JsonGather {
-            block = List<byte>.repeat(0, JsonGatherBlock),
+            block = List<byte>.repeat(0, first),
+            more = List<byte>(),
             start = 0,
             filled = 0,
             counted = 0,
@@ -134,7 +156,7 @@ struct JsonGather {
             last = 0,
             ended = false,
             over = false,
-            list = JsonListUnknown,
+            list = list,
             index = 0,
             limit = options.maxDepth,
             most = options.maxBytes,
@@ -211,6 +233,14 @@ struct JsonGather {
                 return this.stop(this.start, jsonStray(this.block[0..this.filled], this.start))
             } else if this.list == JsonListDone {
                 return this.stop(this.start, JsonErrorKind.TrailingText)
+            } else if this.list == JsonListOne && !this.ended {
+                // The one value of a stream ends where the stream does, but for spaces: it is
+                // tried when all of it has come. With more bytes read than a value may have,
+                // the scan says whether the value ends among them.
+                if this.filled - this.start <= this.most {
+                    return JsonGatherMore
+                }
+                this.tried = true
             }
             // A value starts here. With more bytes read than the last value had it is tried
             // at once; with fewer the bytes are gone over first, so that no more are asked of
@@ -363,7 +393,7 @@ struct JsonGather {
 
     // The stream has ended between two values.
     int close(ref this) {
-        if this.list == JsonListFirst || this.list == JsonListNext || this.list == JsonListItem {
+        if this.list == JsonListOne || this.list == JsonListFirst || this.list == JsonListNext || this.list == JsonListItem {
             return this.stop(this.start, JsonErrorKind.UnexpectedEnd)
         }
         this.over = true
@@ -431,7 +461,10 @@ struct JsonGather {
         return this.fault.take() ?? JsonError { line = 0, column = 0, kind = JsonErrorKind.UnexpectedEnd }
     }
 
-    // Room for a read at the end of the block: what was let go makes it, or the block grows.
+    // Room for a read at the end of the block: what was let go makes it, or the block grows. It
+    // grows by a block added at its end, which the list does in place where the memory after it
+    // is free and by twice its room where it is not: a block made anew and copied into for each
+    // growth leaves the old ones behind it, as much again as the value they held.
     void make(ref this) {
         if this.start > 0 && (this.filled == this.block.length() || this.start == this.filled) {
             this.count(this.start)
@@ -444,9 +477,12 @@ struct JsonGather {
             this.counted = 0
         }
         if this.filled == this.block.length() {
-            var larger = List<byte>.repeat(0, this.block.length() * 2)
-            larger[0..this.filled].copyFrom(this.block[0..this.filled])
-            this.block = larger
+            // As much again, and no more than a block at a time.
+            nint by = this.block.length().min(JsonGatherBlock)
+            if this.more.length() < by {
+                this.more = List<byte>.repeat(0, by)
+            }
+            this.block.addAll(this.more[0..by])
         }
     }
 
@@ -546,6 +582,50 @@ struct JsonGather {
         if this.list == JsonListFirst || this.list == JsonListItem {
             this.list = JsonListNext
             this.index += 1
+        } else if this.list == JsonListOne {
+            this.list = JsonListDone
+        }
+    }
+
+    // The one value of a stream, where `step` asks for no more bytes: tried at once, all of the
+    // stream being read, or read from where the scan found it to end. The spaces after it are
+    // then stepped over as after the array at the top, and anything else is `TrailingText`.
+    Result<T, JsonError> only<T>(ref this, int found, JsonOptions options) where T : IDecodable {
+        if found == JsonGatherAhead {
+            match this.ahead<T>(options) {
+                Ok(value) => return Ok(value)
+                Error(_) => {}
+            }
+            // The stream has ended: the scan gives the value, cut where the stream is, or a fault.
+            found = this.step()
+        }
+        if found != JsonGatherValue {
+            return Error(this.failed())
+        }
+        // The value is read as the text it is, and not as one of several. An error of the value
+        // leaves the rest of the stream to be looked at, as of a text, unless the reading
+        // stopped inside the value.
+        nint ends = this.end - this.start
+        nint to = this.end
+        if this.shape == JsonShapeWord && to < this.filled {
+            to += 1
+        }
+        bool rest = true
+        var result = jsonDecodeOne<T>(this.block[this.start..to], options, this.limit, ends, ref rest)
+        match result {
+            Ok(value) => {
+                this.taken()
+                return Ok(value)
+            }
+            Error(wrong) => {
+                var placed = this.placed(wrong, false)
+                this.taken()
+                match read placed.kind {
+                    InvalidValue(_) => this.over = !rest
+                    _ => this.over = true
+                }
+                return Error(placed)
+            }
         }
     }
 

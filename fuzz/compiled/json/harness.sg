@@ -22,7 +22,7 @@
 // same errors whether the stream gives its bytes all at once, one at a read or a few at a read,
 // nothing after an error that is not of a value, and of bytes that start with `[` the items and
 // the error `Json.decodeBytes` reads of the whole as a list; and `Json.decodeFrom` gives what
-// `Json.decodeBytes` does, or `TooLong` for a stream longer than `maxBytes`.
+// `Json.decodeBytes` does, or `TooLong` for a value longer than `maxBytes` (choice 3293).
 
 extern {
     void sgFuzzInput(raw byte target)
@@ -692,35 +692,87 @@ void sameValues<T>(read byte[] bytes, JsonOptions options) where T : IDecodable,
     }
 }
 
-// The one value of a stream is what `Json.decodeBytes` reads from its bytes, and a stream longer
-// than `maxBytes` by a byte is `TooLong`.
+// The one value of a stream is what `Json.decodeBytes` reads from its bytes (choice 3293), with
+// `maxBytes` the most bytes of the value and not of the spaces around it: a stream that is no
+// longer than that between its spaces is read as its bytes are, a value that is longer is
+// `TooLong`, and a text that is no value is the one or the other.
 void sameFrom(read byte[] bytes, JsonOptions options) {
     var known = Json.decodeBytes<Every>(read bytes, options)
     string want = outcome(read known, options)
     var ragged = parts(bytes, 0)
     var found = Json.decodeFrom<Every>(ref ragged, options)
     string got = outcome(read found, options)
-    if got != want {
+    if got != want && !ownMemory(read found, read known, options) {
         panic($"Json.decodeFrom gives {got}, and Json.decodeBytes {want}")
     }
-    options.maxBytes = bytes.length()
-    var exact = parts(bytes, 0)
-    var fits = Json.decodeFrom<Every>(ref exact, options)
-    string held = outcome(read fits, options)
-    if held != want {
-        panic($"Json.decodeFrom with as many bytes as the stream has gives {held}, and Json.decodeBytes {want}")
+    nint from = 0
+    nint to = bytes.length()
+    while from < to && spaceOfJson(bytes[from]) {
+        from += 1
     }
-    if bytes.length() > 0 {
-        options.maxBytes = bytes.length() - 1
-        var long = parts(bytes, 0)
-        match Json.decodeFrom<Every>(ref long, options) {
-            Ok(_) => panic("Json.decodeFrom reads a stream longer than maxBytes")
-            Error(e) => {
-                if e.kind != JsonErrorKind.TooLong(options.maxBytes) {
-                    panic($"a stream longer than maxBytes is {e}")
-                }
-            }
+    while to > from && spaceOfJson(bytes[to - 1]) {
+        to -= 1
+    }
+    nint inside = to - from
+    // A text that is no value may go on to the end of the stream, in a string that does not end.
+    nint longest = bytes.length() - from
+    if known is Ok(_) {
+        longest = inside
+    }
+    fromWithin(read bytes, options, bytes.length(), longest, read known, read want)
+    fromWithin(read bytes, options, inside, longest, read known, read want)
+    if inside > 0 {
+        fromWithin(read bytes, options, inside - 1, longest, read known, read want)
+        fromWithin(read bytes, options, inside / 2, longest, read known, read want)
+    }
+}
+
+// Whether one of two readings ended at the limit of its memory, where the options set none: a
+// text is held to 32 times all its bytes, and the one value of a stream to 32 times its own,
+// those it was gathered to, so the limit of the two is not one number.
+bool ownMemory(read Result<Every, JsonError> found, read Result<Every, JsonError> known, JsonOptions options) {
+    if options.maxMemory is not null {
+        return false
+    }
+    return tooLarge(read found) || tooLarge(read known)
+}
+
+bool tooLarge(read Result<Every, JsonError> found) {
+    if found is Error(e) {
+        match read e.kind {
+            TooLarge(_) => return true
+            _ => {}
         }
+    }
+    return false
+}
+
+bool spaceOfJson(byte c) {
+    return c == ' ' || c == '\n' || c == '\r' || c == '\t'
+}
+
+// The stream of `bytes`, whose value has `inside` bytes at most, read with a value of `most`
+// bytes at most.
+void fromWithin(read byte[] bytes, JsonOptions options, nint most, nint inside, read Result<Every, JsonError> known, read string want) {
+    options.maxBytes = most
+    var reader = parts(bytes, 0)
+    var found = Json.decodeFrom<Every>(ref reader, options)
+    bool long = false
+    if found is Error(e) {
+        long = e.kind == JsonErrorKind.TooLong(most)
+    }
+    if long {
+        if inside <= most {
+            panic($"Json.decodeFrom says a value of {inside} bytes is longer than {most}")
+        }
+        return
+    }
+    if inside > most && known is Ok(_) {
+        panic($"Json.decodeFrom reads a value of {inside} bytes with maxBytes {most}")
+    }
+    string got = outcome(read found, options)
+    if got != want && !ownMemory(read found, read known, options) {
+        panic($"Json.decodeFrom with maxBytes {most} gives {got}, and Json.decodeBytes {want}")
     }
 }
 
@@ -794,10 +846,19 @@ void sameItems(read byte[] bytes) {
                 InvalidValue(errors) => {
                     string want = faults(read errors)
                     // The whole stops at a hundred errors, and each item of a stream at its own
-                    // hundred: the stream reads on, to more errors or to where the text is no JSON.
+                    // hundred: the stream reads on, to more errors or to where the text is no JSON,
+                    // which may be in the item of the hundredth error, past where the whole
+                    // stopped: that item is then the mistake of the text and no error of a value.
                     bool same = wrong == want && last.length() == 0
                     if errors.length() >= 100 {
                         same = wrong.startsWith(read want)
+                        if !same && last.length() > 0 {
+                            var but = string.withCapacity(64)
+                            for i in 0..errors.length() - 1 {
+                                but.write($"{errors[i].path} {errors[i].line}:{errors[i].column}\n")
+                            }
+                            same = wrong == but
+                        }
                     }
                     if !same {
                         panic($"the items of an array read whole are wrong at {want}, and read from a stream at {wrong}{last}")
