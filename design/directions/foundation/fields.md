@@ -434,7 +434,13 @@ Not taken, each with its reason:
     giving a `Result` with a `DecodeError`; the writer and the reader of JSON are written against them in its part.
     *The writer of JSON, written against it on 10 December 2026, gave `IEncoder` its twenty-ninth call ([choice
     3259](../../decisions/2026-12-10.md#a-type-written-as-json)):* `bool stopped(read this)`, whether the encoder
-    keeps an error and writes nothing more (proposal 11).
+    keeps an error and writes nothing more (proposal 11). *The decoder of JSON, written against `IDecoder` the same
+    day, changed no call and one sentence of its contract ([choice
+    3267](../../decisions/2026-12-10.md#a-type-read-from-json)):* a `decode` reads to its end the list, the map or
+    the struct it began, also when it gives an error, as the one the compiler writes does. A decoder passes over a
+    value that was given and not read, an item, the value of a key or of a member; it cannot pass over a list left
+    open inside another, since `nextItem` does not say which list it asks of, and gives an error for one, never a
+    value read wrong. Choice 3212 had said the decoder passes over all that such a `decode` left.
 
 ## A description of a type
 

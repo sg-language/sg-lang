@@ -173,6 +173,7 @@ JsonReader	library type	Types of the library	a type of the library, in JSON		htt
 JsonText	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#tokens-one-after-another
 JsonToken	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#tokens-one-after-another
 JsonValue	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json
+JsonValueError	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#when-the-value-is-not-of-the-type
 JsonWriter	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#tokens-written-one-by-one
 List	library type	Types of the library	a list of items that grows, kept in one block of memory	list	https://sg-lang.org/reference/list
 LogLevel	library type	Types of the library	a type of the library, in Log		https://sg-lang.org/library/log
@@ -243,7 +244,7 @@ Databases	module	Modules of the library	Sql, DbValue, DbError and the three inte
 Files and folders	module	Modules of the library	File, StreamReader and StreamWriter, the standard streams, Directory and watching a folder, Path, FileInfo and IoError		https://sg-lang.org/library/files
 Hex, Base64 and percent	module	Modules of the library	Hex, Base64 and the percent-encoding of URLs, bytes written as text and read back, strictly; and the model every format implements		https://sg-lang.org/library/encoding
 HTTP	module	Modules of the library	HttpConnection, the server's side of HTTP/1.1, a request pulled and answered at a time, read where it lies, with the limits a server on the internet needs on from the start		https://sg-lang.org/library/http
-JSON	module	Modules of the library	Json, JsonValue and JsonObject, JSON read strictly into values, looked into, built and changed, and a value of any type written as JSON, whole, to a stream, or token by token		https://sg-lang.org/library/json
+JSON	module	Modules of the library	Json, JsonValue and JsonObject, JSON read strictly into values or straight into the types of a program, looked into, built and changed, and a value of any type written as JSON, whole, to a stream, or token by token		https://sg-lang.org/library/json
 Log	module	Modules of the library	Log and LogLevel, lines of a log written to the standard error or to a file, a level that is off costing almost nothing, and a message never read for anything in it		https://sg-lang.org/library/log
 Memory and C	module	Modules of the library	Memory for raw memory, the address of the items of a list for C, CString and string.fromCString for text, and C for errno and the last error of the system		https://sg-lang.org/library/memory
 Normal forms of Unicode	module	Modules of the library	Unicode.normalize and Unicode.isNormalized, a text in NFC, NFD, NFKC or NFKD		https://sg-lang.org/library/unicode

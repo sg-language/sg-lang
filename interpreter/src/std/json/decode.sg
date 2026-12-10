@@ -1,0 +1,1116 @@
+// The decoder of JSON: what the `decode` of a type asks of a text of JSON (choices 3232 and 3234),
+// answered from the steps of a `JsonReader`, the one reader beneath everything that reads JSON
+// (choices 3240 and 3251). `Json.decode` and `Json.decodeBytes` make one, give it to the `decode`
+// of the type, and make a `JsonError` of what it kept.
+
+// Who steps the reader for the decoder, which has a copy of `step` and of the scanners of its own
+// (choices 3251 and 3266).
+struct JsonFields {
+}
+
+// An error of a value as the decoder keeps it while it reads: its code, what was read for, and
+// where the reader was, just past the token the error is of. Its path and its place are found
+// once, when the reading has ended (`jsonPlaced`), so a value with no error pays nothing for
+// them.
+struct JsonKept {
+    DecodeError code
+    int wanted
+    nint at
+    // The error is of the list that holds the token, not of the token.
+    bool holder
+    // The member left out, of `Missing`; empty otherwise.
+    string name
+}
+
+// A variant of a union open around the one being read: the depth of its object, and whether the
+// member that names it has been gone past.
+struct JsonTagged {
+    nint level
+    bool seen
+}
+
+JsonScan jsonNoScan() {
+    return JsonScan { from = 0, to = 0, escaped = false, whole = false, exact = false, wrong = false, digits = 0, value = 0, scale = 0, faultAt = 0, fault = JsonErrorKind.UnexpectedEnd }
+}
+
+// A kind of error of the text as the reader gives it, made again: the decoder keeps the first
+// while the scan it was found in goes on being used.
+JsonErrorKind jsonSameKind(read JsonErrorKind kind) {
+    match kind {
+        UnexpectedCharacter(found) => return JsonErrorKind.UnexpectedCharacter(found)
+        InvalidNumber => return JsonErrorKind.InvalidNumber
+        InvalidEscape => return JsonErrorKind.InvalidEscape
+        LoneSurrogate => return JsonErrorKind.LoneSurrogate
+        ControlCharacter => return JsonErrorKind.ControlCharacter
+        TooDeep(limit) => return JsonErrorKind.TooDeep(limit)
+        TrailingText => return JsonErrorKind.TrailingText
+        InvalidUtf8 => return JsonErrorKind.InvalidUtf8
+        _ => return JsonErrorKind.UnexpectedEnd
+    }
+}
+
+// Ten to the 0 up to the 10, each a `float` that holds it exactly.
+const float[11] JsonFloatTens = { 1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10 }
+
+// The `IDecoder` of JSON. It holds the bytes of the text and a `JsonReader` over them, and each
+// call steps the reader: a struct and a map are an object, a list an array, a variant of a union
+// an object with a member that names it (choice 3236). A member's value is stepped when it is
+// read; the first token of an item of an array and the key of an entry are stepped when the item
+// or the entry is asked for, and held until a call takes them.
+//
+// An error of the text (its syntax, bytes that are not UTF-8, `maxDepth`) stops the reading, and
+// is the `JsonError` of the call. An error of a value is kept with where the reader was, the
+// value is passed over, and the reading goes on (choice 3194), up to `maxErrors` of them.
+//
+// A `decode` written by hand reads to its end the list, the map or the struct it began, as the
+// `decode` the compiler writes does, also when it gives an error: what it leaves of a value it
+// was given, an item not read or the value of a key, is passed over by the next `nextItem`,
+// `nextEntry` or `nextField`, and a list, a map or a struct left open is an error of the call
+// (choice 3267).
+struct JsonDecoder<from source> : IDecoder {
+    // The input as a text, when the call was given one; its bytes are UTF-8 then (`trusted`).
+    read string text
+    read byte[] bytes
+    bool trusted
+    JsonReader reader
+    JsonScan s
+    // A token stepped that no call has taken: the first of an item, the key of an entry, or what
+    // `readNull` and `nextKind` looked at.
+    bool have
+    JsonFound held
+    // The value of the text has been asked for.
+    bool begun
+    NameCase case
+    bool refuse
+    nint most
+    List<JsonKept> kept
+    // A mistake of the text stopped the reading, the first: where, and what.
+    bool faulted
+    nint faultAt
+    JsonErrorKind fault
+    // The depth of the object of the innermost variant of a union open, 0 when none is, and
+    // whether the member that names it has been gone past; those around it wait on `variants`.
+    nint variantAt
+    bool variantSeen
+    List<JsonTagged> variants
+    // Where the member after the one found last is among the names of its type, for each depth
+    // of 32: members mostly come in the order they are written (choice 3218).
+    nint[32] hints
+
+    public bool readable(read this) {
+        return true
+    }
+
+    // The first token of the value that comes: the one held, or a step of the reader after the
+    // name of a member. Anywhere else no value has been asked for (`unasked`).
+    JsonFound take(ref this) {
+        if this.have {
+            this.have = false
+            return this.held
+        }
+        if this.reader.expect != JsonReadObjectValue {
+            return this.unasked()
+        }
+        return this.reader.step<JsonFields>(this.bytes, false, ref this.s)
+    }
+
+    // A value read where the reader is not after a name: the value of the text, once; anywhere
+    // else none is there, since an item comes after `nextItem` and a key after `nextEntry`, and
+    // the answer is the end of what holds it, which `other` makes an error.
+    JsonFound unasked(ref this) {
+        if this.reader.expect == JsonReadTop && !this.begun {
+            this.begun = true
+            return this.reader.step<JsonFields>(this.bytes, false, ref this.s)
+        }
+        return JsonFound.EndArray
+    }
+
+    // The mistake of the text a step found, in `s`, stops the reading: the first is kept. The
+    // code to give back.
+    DecodeError stop(ref this) {
+        if !this.faulted {
+            this.faulted = true
+            this.faultAt = this.s.faultAt
+            this.fault = jsonSameKind(read this.s.fault)
+        }
+        match read this.fault {
+            TooDeep(_) => return DecodeError.TooDeep
+            _ => return DecodeError.InvalidInput
+        }
+    }
+
+    DecodeError stopAt(ref this, nint position, JsonErrorKind kind) {
+        _ = this.s.fail(position, kind)
+        return this.stop()
+    }
+
+    // Keeps an error of the value, at the token the reader has just gone past, and gives the
+    // code to give back: `TooManyErrors`, which stops the reading, once as many are kept as the
+    // options allow (choice 3239).
+    DecodeError keep(ref this, DecodeError code, int wanted, bool holder, string name) {
+        if this.kept.length() >= this.most {
+            return DecodeError.TooManyErrors
+        }
+        this.kept.add(JsonKept { code = code, wanted = wanted, at = this.reader.at, holder = holder, name = name })
+        if this.kept.length() >= this.most {
+            return DecodeError.TooManyErrors
+        }
+        return code
+    }
+
+    DecodeError problem(ref this, DecodeError code, int wanted) {
+        return this.keep(code, wanted, false, "")
+    }
+
+    // What a call does with a token that is not of the kind it reads. A mistake of the text
+    // stops the reading. A `null` is `Null` and a value of another kind `WrongKind`, kept, and
+    // what an array or an object holds is passed over, so that the reading goes on after the
+    // value. Where no value was there to read, past the end of a list or with none asked for,
+    // it is `WrongLength`. The code to give back.
+    DecodeError other(ref this, JsonFound found, int wanted) {
+        if found == JsonFound.Fault {
+            return this.stop()
+        }
+        if found == JsonFound.End {
+            return this.stopAt(this.reader.at, JsonErrorKind.UnexpectedEnd)
+        }
+        if found == JsonFound.EndArray || found == JsonFound.EndObject {
+            return this.problem(DecodeError.WrongLength, JsonWantNothing)
+        }
+        DecodeError code = this.problem(found == JsonFound.Null ? DecodeError.Null : DecodeError.WrongKind, wanted)
+        if found == JsonFound.BeginArray || found == JsonFound.BeginObject {
+            if !this.inside() {
+                return this.stop()
+            }
+        } else if !this.trusted && (found == JsonFound.String || found == JsonFound.Name) && !this.utf8() {
+            return this.stop()
+        }
+        return code
+    }
+
+    // Whether the bytes of the name or the string last stepped are UTF-8, which only bytes that
+    // were no text can fail; the mistake goes into `s`.
+    bool utf8(ref this) {
+        match string.fromUtf8(this.bytes[this.s.from..this.s.to]) {
+            Ok(_) => return true
+            Error(e) => return this.s.fail(this.s.from + e.position, JsonErrorKind.InvalidUtf8)
+        }
+    }
+
+    // The name or the string last stepped as it is written between its quotes, lent from the
+    // input, checked to be UTF-8 when the input is bytes (choice 3232).
+    Result<read string, DecodeError> written(ref this) from source {
+        if this.trusted {
+            return Ok(this.text[this.s.from..this.s.to])
+        }
+        match string.fromUtf8(this.bytes[this.s.from..this.s.to]) {
+            Ok(text) => return Ok(text)
+            Error(e) => return Error(this.stopAt(this.s.from + e.position, JsonErrorKind.InvalidUtf8))
+        }
+    }
+
+    // The same, for bytes already checked, and for a number, which is digits: "" otherwise.
+    read string lent(read this) from source {
+        if this.trusted {
+            return this.text[this.s.from..this.s.to]
+        }
+        return string.fromUtf8(this.bytes[this.s.from..this.s.to]) ?? ""
+    }
+
+    // The text the name or the string last stepped stands for, its escapes read, as a new
+    // `string`.
+    Result<string, DecodeError> owned(ref this) {
+        var written = try this.written()
+        if !this.s.escaped {
+            return Ok(written.clone())
+        }
+        var text = string.withCapacity(written.length())
+        jsonUnescapeTo(ref text, written)
+        return Ok(text)
+    }
+
+    // The member of `names` the name or the string last stepped, `written`, names, in the case
+    // of the options.
+    nint? named(read this, read TypeNames names, read string written, nint first) {
+        if !this.s.escaped {
+            return names.find(written, this.case, first)
+        }
+        var name = string.withCapacity(written.length())
+        jsonUnescapeTo(ref name, written)
+        return names.find(read name, this.case, 0)
+    }
+
+    // Passes over what the array or the object open at `level` still holds, to its end, each
+    // name and string of bytes checked to be UTF-8. `false` at a mistake of the text, in `s`.
+    bool rest(ref this, nint level) {
+        while this.reader.levels >= level {
+            var found = this.reader.step<JsonFields>(this.bytes, false, ref this.s)
+            if found == JsonFound.Fault {
+                return false
+            }
+            if !this.trusted && (found == JsonFound.Name || found == JsonFound.String) && !this.utf8() {
+                return false
+            }
+        }
+        return true
+    }
+
+    // Passes over what the array or the object just opened holds.
+    bool inside(ref this) {
+        return this.rest(this.reader.levels)
+    }
+
+    // Lets go of the token held, which no call took: an item not read, or a key.
+    bool drop(ref this) {
+        this.have = false
+        var found = this.held
+        if found == JsonFound.BeginArray || found == JsonFound.BeginObject {
+            return this.inside()
+        }
+        if !this.trusted && (found == JsonFound.String || found == JsonFound.Name) {
+            return this.utf8()
+        }
+        return true
+    }
+
+    // Passes over what the item, the entry or the member before left: a token no call took, and
+    // the value of a name no call read.
+    bool passed(ref this) {
+        if this.have && !this.drop() {
+            return false
+        }
+        if this.reader.expect != JsonReadObjectValue {
+            return true
+        }
+        var found = this.reader.step<JsonFields>(this.bytes, false, ref this.s)
+        if found == JsonFound.Fault {
+            return false
+        }
+        if found == JsonFound.BeginArray || found == JsonFound.BeginObject {
+            return this.inside()
+        }
+        if !this.trusted && found == JsonFound.String {
+            return this.utf8()
+        }
+        return true
+    }
+
+    // Whether the stack runs low under the array or the object just opened, looked at every 16
+    // levels: a value however deep is an error and never a crash, also when `maxDepth` allows
+    // more than the stack of the thread holds (choices 1832 and 3196).
+    bool low(ref this) {
+        nint level = this.reader.levels
+        if (level & 15) == 15 && System.stackLow() {
+            return !this.s.fail(this.reader.at - 1, JsonErrorKind.TooDeep((int)level))
+        }
+        return false
+    }
+
+    public Result<ValueKind, DecodeError> nextKind(ref this) {
+        var found = this.take()
+        var kind = ValueKind.Null
+        match found {
+            Null => {}
+            True or False => kind = ValueKind.Bool
+            Number => {
+                kind = ValueKind.Number
+                if this.s.whole {
+                    kind = ValueKind.Integer
+                }
+            }
+            String or Name => kind = ValueKind.Text
+            BeginArray => kind = ValueKind.List
+            BeginObject => kind = ValueKind.Map
+            _ => return Error(this.other(found, JsonWantNothing))
+        }
+        this.have = true
+        this.held = found
+        return Ok(kind)
+    }
+
+    public Result<bool, DecodeError> readNull(ref this) {
+        var found = this.take()
+        if found == JsonFound.Null {
+            return Ok(true)
+        }
+        if found == JsonFound.Fault || found == JsonFound.End || found == JsonFound.EndArray || found == JsonFound.EndObject {
+            return Error(this.other(found, JsonWantNothing))
+        }
+        this.have = true
+        this.held = found
+        return Ok(false)
+    }
+
+    public Result<bool, DecodeError> readBool(ref this) {
+        var found = this.take()
+        if found == JsonFound.True {
+            return Ok(true)
+        }
+        if found == JsonFound.False {
+            return Ok(false)
+        }
+        return Error(this.other(found, JsonWantBool))
+    }
+
+    // Whether the name last stepped, the key of a map, is written as a whole number and nothing
+    // more: a key that is a whole number is written as a string, `"12"`, and read back from one
+    // (choice 3235). Its digits go into `s` as those of a number do. A key is short, and is read
+    // here a digit at a time, so that the scanner of numbers stays where the steps call it.
+    bool numbered(ref this) {
+        if this.s.escaped {
+            return false
+        }
+        nint to = this.s.to
+        nint first = this.s.from
+        if first < to && this.bytes[first] == '-' {
+            first += 1
+        }
+        nint digits = to - first
+        // No digit, a `0` before another, or more digits than 64 bits hold.
+        if digits < 1 || digits > 20 || (digits > 1 && this.bytes[first] == '0') {
+            return false
+        }
+        ulong value = 0
+        for i in first..to {
+            byte c = this.bytes[i]
+            if c < '0' || c > '9' {
+                return false
+            }
+            value = value.wrappingMultiply(10).wrappingAdd((ulong)(c - '0'))
+        }
+        this.s.whole = true
+        this.s.digits = digits
+        this.s.value = value
+        return true
+    }
+
+    // A whole number from `least` to `most`, of a field of that range: one written with a
+    // fraction or an exponent, and one out of the range, is `OutOfRange` (choice 3234).
+    Result<long, DecodeError> signed(ref this, long least, long most, int wanted) {
+        var found = this.take()
+        if found != JsonFound.Number && !(found == JsonFound.Name && this.numbered()) {
+            return Error(this.other(found, JsonWantWhole))
+        }
+        if !this.s.whole {
+            return Error(this.problem(DecodeError.OutOfRange, JsonWantWhole))
+        }
+        // Up to 19 digits are held as they were read; past them the number is past a `long`.
+        if this.s.digits <= 19 {
+            ulong digits = this.s.value
+            if this.bytes[this.s.from] == '-' {
+                if digits <= 9223372036854775807 {
+                    long value = -(long)digits
+                    if value >= least {
+                        return Ok(value)
+                    }
+                } else if digits == 9223372036854775808 && least == long.MinValue {
+                    return Ok(long.MinValue)
+                }
+            } else if digits <= (ulong)most {
+                return Ok((long)digits)
+            }
+        }
+        return Error(this.problem(DecodeError.OutOfRange, wanted))
+    }
+
+    public Result<sbyte, DecodeError> readSbyte(ref this) {
+        long value = try this.signed(-128, 127, JsonWantSbyte)
+        return Ok((sbyte)value)
+    }
+
+    public Result<byte, DecodeError> readByte(ref this) {
+        long value = try this.signed(0, 255, JsonWantByte)
+        return Ok((byte)value)
+    }
+
+    public Result<short, DecodeError> readShort(ref this) {
+        long value = try this.signed(-32768, 32767, JsonWantShort)
+        return Ok((short)value)
+    }
+
+    public Result<ushort, DecodeError> readUshort(ref this) {
+        long value = try this.signed(0, 65535, JsonWantUshort)
+        return Ok((ushort)value)
+    }
+
+    public Result<int, DecodeError> readInt(ref this) {
+        long value = try this.signed(-2147483648, 2147483647, JsonWantInt)
+        return Ok((int)value)
+    }
+
+    public Result<uint, DecodeError> readUint(ref this) {
+        long value = try this.signed(0, 4294967295, JsonWantUint)
+        return Ok((uint)value)
+    }
+
+    public Result<long, DecodeError> readLong(ref this) {
+        return this.signed(long.MinValue, long.MaxValue, JsonWantLong)
+    }
+
+    public Result<ulong, DecodeError> readUlong(ref this) {
+        var found = this.take()
+        if found != JsonFound.Number && !(found == JsonFound.Name && this.numbered()) {
+            return Error(this.other(found, JsonWantWhole))
+        }
+        if !this.s.whole {
+            return Error(this.problem(DecodeError.OutOfRange, JsonWantWhole))
+        }
+        if this.bytes[this.s.from] == '-' {
+            // `-0` is 0.
+            if this.s.digits == 1 && this.s.value == 0 {
+                return Ok(0)
+            }
+        } else if this.s.digits <= 19 {
+            return Ok(this.s.value)
+        } else if this.s.digits == 20 {
+            // More digits than were kept as they were read: the text says whether 64 bits hold it.
+            match ulong.parse(this.lent()) {
+                Ok(value) => return Ok(value)
+                Error(_) => {}
+            }
+        }
+        return Error(this.problem(DecodeError.OutOfRange, JsonWantUlong))
+    }
+
+    public Result<float, DecodeError> readFloat(ref this) {
+        var found = this.take()
+        if found != JsonFound.Number {
+            return Error(this.other(found, JsonWantFloat))
+        }
+        float value = float.NaN
+        if this.s.exact && this.s.value <= 16777216 && this.s.scale >= -10 && this.s.scale <= 10 {
+            // Few digits and a small power of ten, both held exactly: one multiplication or
+            // division gives the nearest `float`. Through a `double` it would be rounded twice.
+            value = (float)this.s.value
+            if this.s.scale < 0 {
+                value = value / JsonFloatTens[(nint)(-this.s.scale)]
+            } else {
+                value = value * JsonFloatTens[(nint)this.s.scale]
+            }
+            if this.bytes[this.s.from] == '-' {
+                value = -value
+            }
+        } else {
+            value = float.parse(this.lent()) ?? float.NaN
+        }
+        if value.isNaN() || value.isInfinite() {
+            return Error(this.problem(DecodeError.OutOfRange, JsonWantFloat))
+        }
+        return Ok(value)
+    }
+
+    // A number as the nearest `double`, as `Json.parse` makes one (choice 3244): of the digits
+    // read as the number was gone over where they settle it, and of its text otherwise. A field
+    // of a fraction takes a whole number as well (choice 3234).
+    public Result<double, DecodeError> readDouble(ref this) {
+        var found = this.take()
+        if found != JsonFound.Number {
+            return Error(this.other(found, JsonWantDouble))
+        }
+        double value = double.NaN
+        if this.s.exact {
+            if this.s.value <= 9007199254740992 && this.s.scale >= -22 && this.s.scale <= 22 {
+                value = (double)this.s.value
+                if this.s.scale < 0 {
+                    value = value / JsonTens[(nint)(-this.s.scale)]
+                } else {
+                    value = value * JsonTens[(nint)this.s.scale]
+                }
+            } else {
+                value = System.nearestDouble(this.s.value, this.s.scale)
+            }
+            if this.bytes[this.s.from] == '-' {
+                value = -value
+            }
+        }
+        if value.isNaN() {
+            value = double.parse(this.lent()) ?? double.NaN
+        }
+        if value.isNaN() || value.isInfinite() {
+            return Error(this.problem(DecodeError.OutOfRange, JsonWantDouble))
+        }
+        return Ok(value)
+    }
+
+    // A `char` is a string of one character.
+    public Result<char, DecodeError> readChar(ref this) {
+        var found = this.take()
+        if found != JsonFound.String && found != JsonFound.Name {
+            return Error(this.other(found, JsonWantChar))
+        }
+        string text = try this.owned()
+        for c in text.chars() {
+            if c.utf8Length() == text.length() {
+                return Ok(c)
+            }
+            break
+        }
+        return Error(this.problem(DecodeError.WrongLength, JsonWantChar))
+    }
+
+    public Result<string, DecodeError> readString(ref this) {
+        var found = this.take()
+        if found != JsonFound.String && found != JsonFound.Name {
+            return Error(this.other(found, JsonWantText))
+        }
+        return this.owned()
+    }
+
+    // Bytes are a string in Base64 with its padding, as `Base64.decode` reads it and no other
+    // way (RFC 4648, choices 3235 and 3265): one text for each set of bytes.
+    public Result<List<byte>, DecodeError> readBytes(ref this) {
+        var found = this.take()
+        if found != JsonFound.String {
+            return Error(this.other(found, JsonWantBytes))
+        }
+        string text = try this.owned()
+        match Base64.decode(read text) {
+            Ok(bytes) => return Ok(bytes)
+            Error(_) => return Error(this.problem(DecodeError.InvalidText, JsonWantBytes))
+        }
+    }
+
+    // JSON has no kind of its own: a moment is its text, which the next call reads.
+    public Result<SpecialValue?, DecodeError> readSpecial(ref this, SpecialKind kind) {
+        return Ok(null)
+    }
+
+    // An array says nothing of how many items it holds.
+    public Result<nint, DecodeError> beginList(ref this) {
+        var found = this.take()
+        if found != JsonFound.BeginArray {
+            return Error(this.other(found, JsonWantArray))
+        }
+        if this.low() {
+            return Error(this.stop())
+        }
+        return Ok(0)
+    }
+
+    // Whether the array open has one more item: what the item before left is passed over, and
+    // the first token of the item is stepped and held. `false` reads the end of the array.
+    public Result<bool, DecodeError> nextItem(ref this) {
+        if this.have && !this.drop() {
+            return Error(this.stop())
+        }
+        int expect = this.reader.expect
+        if expect != JsonReadArrayFirst && expect != JsonReadArrayNext {
+            // The reader is in no array: there is no item.
+            return Ok(false)
+        }
+        var found = this.reader.step<JsonFields>(this.bytes, false, ref this.s)
+        if found == JsonFound.EndArray {
+            return Ok(false)
+        }
+        if found == JsonFound.Fault {
+            return Error(this.stop())
+        }
+        this.have = true
+        this.held = found
+        return Ok(true)
+    }
+
+    public Result<nint, DecodeError> beginMap(ref this) {
+        var found = this.take()
+        if found != JsonFound.BeginObject {
+            return Error(this.other(found, JsonWantObject))
+        }
+        if this.low() {
+            return Error(this.stop())
+        }
+        return Ok(0)
+    }
+
+    // Whether the object open has one more member, the entry of a map: its name is stepped and
+    // held, the key, which the `decode` of the key reads as a text or as the number it writes.
+    public Result<bool, DecodeError> nextEntry(ref this) {
+        if !this.passed() {
+            return Error(this.stop())
+        }
+        int expect = this.reader.expect
+        if expect != JsonReadObjectFirst && expect != JsonReadObjectNext {
+            return Ok(false)
+        }
+        var found = this.reader.step<JsonFields>(this.bytes, false, ref this.s)
+        if found == JsonFound.EndObject {
+            return Ok(false)
+        }
+        if found != JsonFound.Name {
+            return Error(this.stop())
+        }
+        this.have = true
+        this.held = found
+        return Ok(true)
+    }
+
+    public Result<void, DecodeError> beginStruct(ref this, read TypeNames names) {
+        var found = this.take()
+        if found != JsonFound.BeginObject {
+            return Error(this.other(found, JsonWantObject))
+        }
+        nint level = this.reader.levels
+        if this.variantAt >= level {
+            this.left(level)
+        }
+        if this.low() {
+            return Error(this.stop())
+        }
+        this.hints[level & 31] = 0
+        return Ok()
+    }
+
+    // The member that comes next in the object open: its place among `names`, found by its name
+    // in the case of the options, byte for byte once its escapes are read (choice 3234). A
+    // member the type does not have is passed over, its value read and checked as any is, or
+    // kept as `UnknownMember` when the options refuse it; in the object of a variant of a
+    // union, the member that names the variant is passed over once. `null` reads the end of the
+    // object.
+    public Result<nint?, DecodeError> nextField(ref this, read TypeNames names) {
+        while true {
+            if !this.passed() {
+                return Error(this.stop())
+            }
+            int expect = this.reader.expect
+            if expect != JsonReadObjectFirst && expect != JsonReadObjectNext {
+                return Ok(null)
+            }
+            var found = this.reader.step<JsonFields>(this.bytes, false, ref this.s)
+            if found != JsonFound.Name {
+                if found != JsonFound.EndObject {
+                    return Error(this.stop())
+                }
+                if this.variantAt > this.reader.levels {
+                    this.left(this.reader.levels + 1)
+                }
+                return Ok(null)
+            }
+            nint level = this.reader.levels
+            var written = try this.written()
+            nint? index = this.named(names, written, this.hints[level & 31])
+            if index is not null {
+                this.hints[level & 31] = index + 1
+                return Ok(index)
+            }
+            if level == this.variantAt && this.tagged(written) {
+                // The member that names the variant, found ahead when the variant began: gone
+                // past here. A second one is a name twice.
+                if this.variantSeen {
+                    DecodeError code = this.problem(DecodeError.Twice, JsonWantNothing)
+                    if code.stops() {
+                        return Error(code)
+                    }
+                }
+                this.variantSeen = true
+            } else if this.refuse {
+                DecodeError code = this.problem(DecodeError.UnknownMember, JsonWantNothing)
+                if code.stops() {
+                    return Error(code)
+                }
+            }
+        }
+    }
+
+    // A variant of an enum is its name, a string, in the case of the options.
+    public Result<nint, DecodeError> readVariant(ref this, read TypeNames names) {
+        var found = this.take()
+        if found != JsonFound.String && found != JsonFound.Name {
+            return Error(this.other(found, JsonWantVariant))
+        }
+        var written = try this.written()
+        nint? index = this.named(names, written, 0)
+        if index is null {
+            return Error(this.problem(DecodeError.UnknownVariant, JsonWantNothing))
+        }
+        return Ok(index)
+    }
+
+    // A variant of a union is an object with a member that names it, `"type"` in the case of
+    // the options, and what the variant carries beside it (choices 3088, 3236 and 3258). The
+    // member is first where SG wrote the text. Where it is not, the decoder looks ahead in the
+    // input it holds for it, past the members before it, and goes back to read them: a scan of
+    // the object that keeps nothing. With no such member the variant is `Missing`; with a name
+    // the union does not have, `UnknownVariant`; either way the object is passed over.
+    public Result<nint, DecodeError> beginVariant(ref this, read TypeNames names) {
+        var found = this.take()
+        if found != JsonFound.BeginObject {
+            return Error(this.other(found, JsonWantObject))
+        }
+        nint level = this.reader.levels
+        if this.variantAt >= level {
+            this.left(level)
+        }
+        if this.low() {
+            return Error(this.stop())
+        }
+        nint start = this.reader.at
+        found = this.reader.step<JsonFields>(this.bytes, false, ref this.s)
+        if found == JsonFound.Name && !this.trusted && !this.utf8() {
+            return Error(this.stop())
+        }
+        bool first = found == JsonFound.Name && this.tagged(this.lent())
+        if !first {
+            if found == JsonFound.Name {
+                found = this.ahead()
+            }
+            if found == JsonFound.Fault {
+                return Error(this.stop())
+            }
+            if found != JsonFound.Name {
+                // The object has ended, and no member of it named the variant.
+                return Error(this.keep(DecodeError.Missing, JsonWantNothing, false, this.tag()))
+            }
+        }
+        // The name of the variant.
+        found = this.reader.step<JsonFields>(this.bytes, false, ref this.s)
+        if found == JsonFound.Fault {
+            return Error(this.stop())
+        }
+        nint? index = null
+        var code = DecodeError.UnknownVariant
+        if found == JsonFound.String {
+            var written = try this.written()
+            index = this.named(names, written, 0)
+            if index is null {
+                code = this.problem(DecodeError.UnknownVariant, JsonWantNothing)
+            }
+        } else {
+            code = this.problem(found == JsonFound.Null ? DecodeError.Null : DecodeError.WrongKind, JsonWantVariant)
+            if (found == JsonFound.BeginArray || found == JsonFound.BeginObject) && !this.inside() {
+                return Error(this.stop())
+            }
+        }
+        if !first {
+            // Back to the first member, the reader as deep as it was there.
+            this.reader.at = start
+            this.reader.expect = JsonReadObjectFirst
+        }
+        if index is null {
+            if !this.rest(level) {
+                return Error(this.stop())
+            }
+            return Error(code)
+        }
+        if this.variantAt != 0 {
+            this.variants.add(JsonTagged { level = this.variantAt, seen = this.variantSeen })
+        }
+        this.variantAt = level
+        this.variantSeen = first
+        this.hints[level & 31] = 0
+        return Ok(index)
+    }
+
+    // Looks ahead in the object open for the member that names the variant, the name of a
+    // member that is not it having been read: past the value of each member before it. `Name`
+    // when it is found, the reader past its name; `EndObject` when the object ends without it,
+    // read to its end; `Fault` at a mistake of the text.
+    JsonFound ahead(ref this) {
+        nint level = this.reader.levels
+        while true {
+            var found = this.reader.step<JsonFields>(this.bytes, false, ref this.s)
+            if found == JsonFound.Fault {
+                return found
+            }
+            if found == JsonFound.BeginArray || found == JsonFound.BeginObject {
+                if !this.rest(level + 1) {
+                    return JsonFound.Fault
+                }
+            } else if !this.trusted && found == JsonFound.String && !this.utf8() {
+                return JsonFound.Fault
+            }
+            found = this.reader.step<JsonFields>(this.bytes, false, ref this.s)
+            if found != JsonFound.Name {
+                return found
+            }
+            if !this.trusted && !this.utf8() {
+                return JsonFound.Fault
+            }
+            if this.tagged(this.lent()) {
+                return found
+            }
+        }
+    }
+
+    // The name of the member that names the variant of a union, in the case of the options.
+    string tag(read this) {
+        match this.case {
+            Pascal => return "Type"
+            UpperSnake => return "TYPE"
+            _ => return "type"
+        }
+    }
+
+    // Whether the name last stepped, `written`, is that of the member that names the variant.
+    bool tagged(read this, read string written) {
+        if !this.s.escaped {
+            return written == this.tag()
+        }
+        var name = string.withCapacity(written.length())
+        jsonUnescapeTo(ref name, written)
+        return name == this.tag()
+    }
+
+    // The variants whose objects were at `level` or deeper have ended: the one around them is
+    // the innermost again.
+    void left(ref this, nint level) {
+        while this.variantAt >= level {
+            var around = this.variants.removeLast()
+            if around is null {
+                this.variantAt = 0
+                this.variantSeen = false
+                return
+            }
+            this.variantAt = around.level
+            this.variantSeen = around.seen
+        }
+    }
+
+    public Result<void, DecodeError> skipValue(ref this) {
+        var found = this.take()
+        if found == JsonFound.BeginArray || found == JsonFound.BeginObject {
+            if !this.inside() {
+                return Error(this.stop())
+            }
+            return Ok()
+        }
+        if found == JsonFound.Fault || found == JsonFound.End || found == JsonFound.EndArray || found == JsonFound.EndObject {
+            return Error(this.other(found, JsonWantNothing))
+        }
+        if !this.trusted && (found == JsonFound.String || found == JsonFound.Name) && !this.utf8() {
+            return Error(this.stop())
+        }
+        return Ok()
+    }
+
+    // An error a `decode` found itself is of the value read last. A list with an item more than
+    // its type holds is told while that item is held: the error is of the list.
+    public DecodeError fail(ref this, DecodeError code) {
+        return this.keep(code, JsonWantNothing, this.have && code == DecodeError.WrongLength, "")
+    }
+
+    public DecodeError missing(ref this, read TypeNames names, nint index) {
+        return this.keep(DecodeError.Missing, JsonWantNothing, false, names.name(index, this.case).clone())
+    }
+
+    // What the call that started the reading gives once the type has read itself, `given` the
+    // code its `decode` gave, if one: `null` when the value was read and only spaces follow it.
+    // A mistake of the text is the error alone (choice 3263); otherwise the errors of the value
+    // are, each with its path and its place.
+    JsonError? end(ref this, DecodeError? given) {
+        bool stopped = this.faulted
+        if given is not null && given.stops() {
+            stopped = true
+        }
+        if !stopped {
+            this.finish(given is null)
+        }
+        if this.faulted {
+            return jsonErrorAt(this.bytes, this.faultAt, jsonSameKind(read this.fault))
+        }
+        if given is not null && this.kept.length() == 0 {
+            // A `decode` written by hand gave a code and kept no error.
+            this.kept.add(JsonKept { code = given, wanted = JsonWantNothing, at = this.reader.at, holder = false, name = "" })
+        }
+        if this.kept.length() == 0 {
+            return null
+        }
+        var errors = jsonPlaced(this.bytes, read this.kept, this.reader.limit)
+        long line = errors[0].line
+        long column = errors[0].column
+        return JsonError { line = line, column = column, kind = JsonErrorKind.InvalidValue(errors) }
+    }
+
+    // The rest of the text once the type has read itself: what its `decode` left of the value
+    // is passed over, and only spaces may follow. A list, a map or a struct left open by a
+    // `decode` that gave no error is one here, of what was left open.
+    void finish(ref this, bool well) {
+        if this.have && !this.drop() {
+            _ = this.stop()
+            return
+        }
+        if this.reader.levels > 0 {
+            if well && this.kept.length() == 0 {
+                _ = this.keep(DecodeError.WrongLength, JsonWantNothing, true, "")
+            }
+            if !this.rest(1) {
+                _ = this.stop()
+                return
+            }
+        }
+        nint position = this.reader.at
+        jsonSkipSpaces(this.bytes, ref position)
+        if position < this.bytes.length() {
+            _ = this.stopAt(position, JsonErrorKind.TrailingText)
+        }
+    }
+}
+
+// An array or an object open in the walk that finds the paths: of an array the place of the
+// item being read, -1 before the first; of an object where the name of the member being read
+// is between its quotes, `from` -1 before the first.
+struct JsonStep {
+    bool array
+    nint index
+    nint from
+    nint to
+    bool escaped
+}
+
+// The errors a decoder kept, each with its path and its place, in the order of the text. The
+// text is walked once more, token by token, up to the last of them: an error is of the token
+// the reader had just gone past when it was kept, so its path is what was open then, and its
+// place where that token starts. The walk is made only when a value had an error, and takes no
+// longer than the reading did.
+List<JsonValueError> jsonPlaced(read byte[] bytes, read List<JsonKept> kept, int limit) {
+    // An error found while looking ahead for the variant of a union is before those of the
+    // members gone back to.
+    var order = List<nint>.withCapacity(kept.length())
+    for i in 0..kept.length() {
+        order.add(i)
+    }
+    order.sortBy((a, b) => kept[a].at == kept[b].at ? a.compare(b) : kept[a].at.compare(kept[b].at))
+    var placed = List<JsonValueError>.withCapacity(kept.length())
+    var reader = JsonReader { kinds = 0, levels = 0, deep = List<byte>(), expect = JsonReadTop, at = 0, limit = limit, single = true }
+    var s = jsonNoScan()
+    var open = List<JsonStep>()
+    nint next = 0
+    // The line of the byte `counted`, where it starts, and the column of the byte `columnAt`.
+    long line = 1
+    nint lineStart = 0
+    nint counted = 0
+    long column = 1
+    nint columnAt = 0
+    while next < order.length() {
+        var token = reader.step<JsonFields>(bytes, false, ref s)
+        nint end = reader.at
+        nint start = end - 1
+        if token == JsonFound.Fault || token == JsonFound.End {
+            // Never, for a text the decoder read: what is left is placed where it was kept.
+            end = bytes.length()
+            start = kept[order[next]].at.min(end)
+        } else if token == JsonFound.Name {
+            nint top = open.length() - 1
+            open[top].from = s.from
+            open[top].to = s.to
+            open[top].escaped = s.escaped
+            start = s.from - 1
+        } else if token == JsonFound.EndArray || token == JsonFound.EndObject {
+            _ = open.removeLast()
+        } else {
+            // A value: of an array, its next item.
+            nint top = open.length() - 1
+            if top >= 0 && open[top].array {
+                open[top].index += 1
+            }
+            if token == JsonFound.BeginArray || token == JsonFound.BeginObject {
+                open.add(JsonStep { array = token == JsonFound.BeginArray, index = -1, from = -1, to = -1, escaped = false })
+            } else if token == JsonFound.String {
+                start = s.from - 1
+            } else if token == JsonFound.Number {
+                start = s.from
+            } else if token == JsonFound.False {
+                start = end - 5
+            } else {
+                start = end - 4
+            }
+        }
+        while next < order.length() && kept[order[next]].at <= end {
+            var wrong = read kept[order[next]]
+            // The line and the column are counted on from the error before.
+            for i in counted..start.max(counted) {
+                if bytes[i] == '\n' {
+                    line += 1
+                    lineStart = i + 1
+                }
+            }
+            counted = start.max(counted)
+            if columnAt < lineStart {
+                columnAt = lineStart
+                column = 1
+            }
+            for i in columnAt..start.max(columnAt) {
+                if bytes[i] & 0xC0 != 0x80 {
+                    column += 1
+                }
+            }
+            columnAt = start.max(columnAt)
+            var path = jsonPathOf(bytes, read open, wrong.holder)
+            if wrong.name.length() > 0 {
+                jsonPathName(ref path, read wrong.name)
+            }
+            placed.add(JsonValueError { code = wrong.code, path = path, line = line, column = column, wanted = wrong.wanted })
+            next += 1
+        }
+    }
+    return placed
+}
+
+// The path of the value being read in the arrays and objects `open`, from the value of the
+// text, `$`: `$.lines[2].price`. With `holder`, the path of what holds that value.
+string jsonPathOf(read byte[] bytes, read List<JsonStep> open, bool holder) {
+    nint count = open.length()
+    if holder {
+        // Without the last part an array or an object open gives.
+        count = 0
+        for i in 0..open.length() {
+            if (open[i].array && open[i].index >= 0) || (!open[i].array && open[i].from >= 0) {
+                count = i
+            }
+        }
+    }
+    var path = string.withCapacity(32)
+    path.write('$')
+    for i in 0..count {
+        if open[i].array {
+            if open[i].index >= 0 {
+                path.write($"[{open[i].index}]")
+            }
+        } else if open[i].from >= 0 {
+            var written = string.fromUtf8(bytes[open[i].from..open[i].to]) ?? "?"
+            if open[i].escaped {
+                var name = string.withCapacity(written.length())
+                jsonUnescapeTo(ref name, written)
+                jsonPathName(ref path, read name)
+            } else {
+                jsonPathName(ref path, written)
+            }
+        }
+    }
+    return path
+}
+
+// Adds a member to a path: `.name` for a name written as an identifier is, and `["a name"]` for
+// any other, what cannot be seen in it escaped as the errors of the text escape it. A name of
+// more than `JsonPathName` bytes is cut there, `["aaaa"...]`.
+void jsonPathName(ref string path, read string name) {
+    var bytes = name.asBytes()
+    nint length = bytes.length()
+    bool plain = length > 0 && length <= JsonPathName
+    if plain {
+        for i in 0..length {
+            byte c = bytes[i]
+            bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+            if !letter && (i == 0 || c < '0' || c > '9') {
+                plain = false
+                break
+            }
+        }
+    }
+    if plain {
+        path.write('.')
+        path.write(name)
+        return
+    }
+    path.write('[')
+    if length <= JsonPathName {
+        path.write(jsonQuoted(name))
+    } else {
+        // Cut where a character starts.
+        nint cut = JsonPathName
+        while cut > 0 && bytes[cut] & 0xC0 == 0x80 {
+            cut -= 1
+        }
+        path.write(jsonQuoted(name[..cut]))
+        path.write("...")
+    }
+    path.write(']')
+}

@@ -15,9 +15,10 @@ started (choices
 `"type"` ([proposal 5](#reading-into-a-type)), and JSON is escaped for HTML by default and a value from a stream
 stops at 1 MiB ([proposal 9](#the-options)). Its first slice, the reader of bytes, was built the day the part
 started ([choices 3248 to 3251](../../decisions/2026-12-09.md#the-first-slice-of-json)); its second, the writer, and
-the first of the three parts of its third, a type written, the day after ([choices 3252 to
-3256](../../decisions/2026-12-10.md#the-second-slice-of-json) and [3257 to
-3260](../../decisions/2026-12-10.md#a-type-written-as-json)).*
+the first two of the three parts of its third, a type written and a type read, the day after ([choices 3252 to
+3256](../../decisions/2026-12-10.md#the-second-slice-of-json), [3257 to
+3260](../../decisions/2026-12-10.md#a-type-written-as-json) and [3263 to
+3267](../../decisions/2026-12-10.md#a-type-read-from-json)).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The calls](#the-calls) · [Reading into a type](#reading-into-a-type) ·
@@ -50,9 +51,10 @@ every rival.
 - `JsonReader` gives the tokens of values written one after another, over bytes that may grow between two
   calls (`more`, `rebase`); the jq trial is built on it (choice 1814). Since the first slice a token lends from
   the bytes and owns nothing; before it, a name or a string was a new `string`, and a number a copy of its text.
-- Nothing reads into a struct: a program writes its `fromJson` by hand, some sixty lines for twenty fields. When
-  the part started nothing wrote one either, and its `toJson` was as long; since the first part of the third
-  slice `Json.encode` writes any type that names `IEncodable`.
+- When the part started nothing read into a struct: a program wrote its `fromJson` by hand, some sixty lines for
+  twenty fields. Nothing wrote one either, and its `toJson` was as long. Since the first part of the third slice
+  `Json.encode` writes any type that names `IEncodable`, and since the second `Json.decode` reads any that names
+  `IDecodable`.
 - `Json.parse` takes a `string`, which was checked to be UTF-8 when it was made, so the bytes of a body are
   looked at once to become a text and again to become a value; the reader of tokens takes bytes since the first
   slice.
@@ -68,7 +70,10 @@ every rival.
   of `std/json`, holding less memory ([library](../../../benchmarks/library.md#json)). Against C it read at
   1.15 times cJSON then, every string, list and object being a block of its own and each value coming up through
   a `Result`; measured again on 9 December 2026, after the first slice, it takes 0.96 of cJSON's time
-  ([against C](../../../benchmarks/against-c.md)). No case reads into a type, where serde_json is at its fastest.
+  ([against C](../../../benchmarks/against-c.md)). No case read into a type then, where serde_json is at its
+  fastest; since the second part of the third slice SG reads records of 100 MB into types in 0.259 s and into a
+  `JsonValue` in 0.458 s ([library](../../../benchmarks/library.md#json)), and the others are measured into types
+  at the end of the part.
 
 ## How others do it
 
@@ -121,6 +126,11 @@ are for, the memory, as one budget.
    that have not been made a text, as the body of a request: UTF-8 is checked where it can be wrong, inside
    strings, as they are read, so the bytes are looked at once.
 
+   *Reading built in the second part of the third slice ([choices 3263 to 3267](../../decisions/2026-12-10.md#a-type-read-from-json)).*
+   `Json.decode<T>` and `Json.decodeBytes<T>` read any type that names `IDecodable`, through a decoder of JSON
+   the module keeps to itself, which steps the one `JsonReader`: no parser of its own. From bytes a name and a
+   string are checked to be UTF-8 as each is stepped, in a member passed over too.
+
 2. **`JsonValue` is a type like any other.** *Decided when the part started ([choice
    3233](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)), with a whole number past a `long` made an
    error then.* It names both interfaces and writes them by hand ([`fields.md`](fields.md#the-model), proposal 4),
@@ -143,7 +153,8 @@ are for, the memory, as one budget.
    `writeNulls = false`, as any `null` is. Told to the writer call by call, a `JsonValue` took 16% longer than in
    the second slice; a module of `std` may ask whether a type parameter is one type
    (`System.typeIs<E, JsonWriter>()`, answered when the copy is compiled), and where the encoder is the writer of
-   JSON a `JsonValue` walks itself into its text, as before. `toJson` is gone. Reading waits for the third part.
+   JSON a `JsonValue` walks itself into its text, as before. `toJson` is gone. Reading waits for the third part
+   of the slice: the second reads every other type.
 
    For a `JsonValue` the decoder says the kind of the next value, which a type that takes any value asks first
    (serde's `deserialize_any`; `nextKind` in [the model as built](fields.md#formats)), and tells a number written
@@ -174,6 +185,12 @@ are for, the memory, as one budget.
    `3.0` or `3e0`, the rule by which `JsonValue` tells an `Integer` from a `Number` (serde, .NET and Go refuse them
    too; Zig takes them); a field of a fraction takes a whole number as well, and a field of a
    [`decimal`](decimal.md#read-from-outside) any number it holds exactly.
+
+   *Built in the second part of the third slice ([a type read from JSON](../../decisions/2026-12-10.md#a-type-read-from-json)).* Each rule is a code
+   of `DecodeError` kept with its path and its place (proposal 6). A `float` is made of the digits of the number
+   and not of the nearest `double`, which would round it twice; a number below what its field holds, `1e-400`,
+   is 0, and one above it `OutOfRange`. A `char` is a string of one character, and one of none or of two is
+   `WrongLength`.
 
 4. **What each type is in JSON.** *Decided when the part started ([choice
    3235](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)), with the rows of [the model as
@@ -210,7 +227,14 @@ are for, the memory, as one budget.
    whole number, a variant of an enum or a distinct type of one of them; the compiler takes no other for a map that
    is written, and an `encode` written by hand that gives another is a panic. A `JsonValue` is the value it is. A
    window of an array, being a borrow, is the `T` of no call: it writes itself through a writer,
-   `items.encode(ref writer)`. Reading comes with the second part.
+   `items.encode(ref writer)`.
+
+   *Read since the second part ([choice 3265](../../decisions/2026-12-10.md#a-type-read-from-json)),* each row from what it is written as. Bytes
+   are read from Base64 with its padding and in the standard alphabet, what `Base64.decode` reads, and no other
+   way: a string without its padding, in the alphabet of URLs, or with a space in it is `InvalidText`, so that
+   each set of bytes has one text. The key of a map that is a whole number is read from its string, `"12"`, a digit
+   at a time, and `"012"`, `"1.0"` and `""` are no key of one; a key twice, also once its escapes are read, and an
+   item twice in a set are `Twice`. A `JsonValue` is read in the third part.
 
 5. **A union carries its tag inside:** `{"type":"Circle","radius":3}`, and `{"type":"Empty"}` for a variant that
    carries nothing. *Decided when the part started ([choice
@@ -245,7 +269,15 @@ are for, the memory, as one budget.
    PascalCase and `"TYPE"` in UPPER_SNAKE_CASE; the name of the variant is in that case too, `{"type":"paid_late"}`.
    The error of a field of that name is for `type`, `Type` and `TYPE` alike, in a union that names `IEncodable` or
    `IDecodable`, since any of the three is the member in one of the cases; what a variant carries takes no
-   `as "name"`, so no other spelling reaches it. The tag read wherever it comes is the second part.
+   `as "name"`, so no other spelling reaches it.
+
+   *Read wherever it comes since the second part ([a type read from JSON](../../decisions/2026-12-10.md#a-type-read-from-json)).* Where the
+   member is the first, it is read and the rest follows. Where it is not, the decoder steps ahead through the
+   object for it, reads the name of the variant, and puts the reader back at the first member: the arrays and
+   objects open are what they were there, so going back is one position, and nothing is kept. The member is
+   passed over when the members are read, and a second one is `Twice`. An object without it is `Missing` at
+   `type`, and a name the union does not have `UnknownVariant`; either way the object is passed over and the
+   reading goes on. A name written with an escape, `"\u0074ype"`, is the member too.
 
 6. **An error of reading is a `JsonError`.** *Decided when the part started ([choice
    3237](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)).* It holds, for an error of the text (its
@@ -258,6 +290,21 @@ are for, the memory, as one budget.
    `DecodeError`, and the decoder of JSON keeps every error of the value with its path and its place, up to
    `maxErrors` (proposal 9), and puts them into the `JsonError` the call gives; how a `JsonError` holds them is set
    by the slice that reads a type.
+
+   *Set and built in the second part of the third slice ([choices 3263 and 3264](../../decisions/2026-12-10.md#a-type-read-from-json)).* The
+   errors of a value are in the kind of the error, `JsonErrorKind.InvalidValue(List<JsonValueError> errors)`,
+   in the order of the text; the `line` and the `column` of the `JsonError` are those of the first, and `{e}`
+   writes the first and how many more there are. A text that is not JSON is that error alone, with no list, also
+   when values before the mistake were wrong, so a `match` on the kind tells a body that is not JSON from one
+   whose values are not taken ([choice 3093](../../decisions/2026-12-08.md#checks-of-what-a-request-sent)). A
+   `JsonValueError` is a type of `std.json`: `code`, `path`, `line` and `column`, written as
+   `$.lines[2].price: must be a number (line 1, column 40)`, its message from the code and from what was read
+   for (`must be from 0 to 255`, `must be a string`, `is missing`). Nothing of a path is kept while a value is
+   read: when the reading has ended with errors the text is walked once more, token by token, and each error,
+   kept with where the reader was, is given the arrays and objects open there as its path and the start of its
+   token as its place. A member left out is placed at the end of its object. A name of the text in a path that
+   is not written as an identifier is, the key of a map among them, is in brackets, `$.counts["two words"]`,
+   escaped as the errors of the text escape a name, and cut after 64 bytes.
 
 ## Writing from a type
 
@@ -292,7 +339,7 @@ are for, the memory, as one budget.
 
    *Built in the second slice ([choices 3253 and 3255](../../decisions/2026-12-10.md#the-second-slice-of-json)).* The kinds are `NotFinite`, `TooDeep(limit)`,
    which reading had, and `Write(IoError cause)`. An error of writing has no place in a text, so the `line` and the
-   `column` of its `JsonError` are 0 until the second part of the third slice gives a `JsonError` its path.
+   `column` of its `JsonError` are 0; a path is of an error of a value read (proposal 6).
    `print(doc)` and `$"{doc}"` stay panics, having no way to give an error.
 
    *For a type, in the first part of the third slice ([choice
@@ -335,8 +382,11 @@ are for, the memory, as one budget.
    what a variant carries; an item of a list and the value of a key are written still. `sortKeys` puts the members
    of a `JsonObject` in order as it does the keys of a `HashMap`; it does not put the items of a `HashSet` in
    order, since an encoder is told a list and cannot tell a set from one, and it stays so ([choice
-   3262](../../decisions/2026-12-10.md#a-type-written-as-json)). `refuseUnknown` and `maxErrors` come
-   with the second part, which reads a type, `maxMemory` with the third, and `maxBytes` with the streams.
+   3262](../../decisions/2026-12-10.md#a-type-written-as-json)). *`refuseUnknown` and `maxErrors` built in the
+   second part ([a type read from JSON](../../decisions/2026-12-10.md#a-type-read-from-json)),* with `names` read as it is written. With as
+   many errors kept as `maxErrors` says the reading stops, and the list of that length says so: no kind of its
+   own tells it. A `maxErrors` below 1 is a panic, as a `maxDepth` below 1 is. `maxMemory` comes with the third
+   part, and `maxBytes` with the streams.
 
 ## A reader and a writer of tokens
 
@@ -694,7 +744,16 @@ is what the first three slices of the fields were built for.
      36 ms), and a program that writes a `JsonValue` has 1,500 more lines of C, the calls of the writer that
      `sortKeys` walks it through, and is built for release in 0.706 s where it took 0.652 s, 1.6 KB larger.
    - **A type read:** `Json.decode<T>` and `decodeBytes<T>`, the rules of reading, the tag of a union wherever it
-     comes, `refuseUnknown`, `maxErrors`, and a `JsonError` with its path and its list.
+     comes, `refuseUnknown`, `maxErrors`, and a `JsonError` with its path and its list. *Built on 10 December 2026
+     ([choices 3263 to 3267](../../decisions/2026-12-10.md#a-type-read-from-json)).* The decoder steps the one reader, with a copy of the
+     step and of the scanners of its own, as each caller has now: a program with both readers read 3% to 6%
+     slower while the scanners were shared. The errors of a value are in the kind of the error, each a
+     `JsonValueError` with its path and its place, found by a second walk of the text when there is an error. A
+     `decode` written by hand reads to its end what it began ([`fields.md`](fields.md#formats)). Records of 100
+     MB are read into types in 259 ms where a `JsonValue` takes 458 ms, holding 265 MB where it holds 799; a
+     record of 341 bytes in 684 ns where it takes 1,146; coordinates of 100 MB in 191 ms where it takes 267.
+     From bytes records take 9% longer, each name and string checked. A program that uses `std.json` is
+     compiled 6.5 ms later (40.8 ms and 47.3 ms before the C compiler starts), the decoder read with it.
    - **`JsonValue` read through `decode`:** `JsonValue : IDecodable`, `Json.parse` and `decode` one code,
      `maxMemory`, the tests of time, the fuzzing of a type, and the new cases of the measurements.
 4. **Streams:** a value gathered from a stream, in both ways of waiting; values one after another; a value
