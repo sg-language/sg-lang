@@ -56,7 +56,10 @@ What it makes, and from what:
   no example on a word's page is left unchecked.
 - **Names in programs.** In every program on every page, each word of the language and each type of the library
   is a link to its page (or to its line of the index), with what it is in one line; so is a name written alone
-  in `code` in the text, and a command written alone (`sg build`) is a link to its page.
+  in `code` in the text, and a command written alone (`sg build`) is a link to its page. A type the program
+  itself declares has no page, and is no link: its name has the colour of a type wherever the program names it,
+  and the name of a struct a colour of its own (`--struct` in `assets/style.css`, for the light theme and the
+  dark), so that a reader sees which of the types is a struct.
 - **Manual pages.** Each word's file also becomes its manual page, `build/man/man7/sg-read.7`, and the text `man`
   shows for it, on the site under Manual. A command's file (`sg-build.md`, `kind: command`) becomes a page of
   section 1, `build/man/man1/sg-build.1` (choice 2087). A link keeps only its text there, as in `sg help`: ``[`packed`](packed.md)`` is `packed`, while code that looks like a link, `int[5](7)`, stays as written. `npm run check` reads them with mandoc's lint, and compares the text the site

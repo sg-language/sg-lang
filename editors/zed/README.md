@@ -23,11 +23,38 @@ It is not in Zed's registry yet. It is installed from this folder, as a dev exte
   declaration, going to a definition or a declaration, the symbols of a file, the places a name is used, renaming
   a name and the quick fixes that rename a name against the naming rule, what may be written at the
   cursor, the parameters of the call it is in) reaches Zed as it is built into
-  `sg lsp`, with nothing to change here. The server also colours the names by what they mean and
-  tells which parts of a file fold; Zed colours and folds by the tree-sitter grammar, and whether
-  it reads those of the server has not been looked at in a window yet. The types shown after `var`
+  `sg lsp`, with nothing to change here. The server also tells which parts of a file fold; Zed
+  folds by the tree-sitter grammar, and whether it reads those of the server has not been looked
+  at in a window yet. The types shown after `var`
   and `for` are inlay hints, which Zed shows once `inlay_hints` is enabled in its settings; the
   declarations of every program open are found with `project symbols: toggle` (`cmd-t`).
+- **The colours of the server.** The grammar colours a file by how it is written: every name in
+  PascalCase is a type, and the name of a struct is one only where it is declared (`type.struct`).
+  The server knows what each name is, and tells Zed so (semantic tokens): a struct is a `struct`
+  wherever it is named, as the type of a parameter too, an enum an `enum`, a const a `variable`
+  that is `readonly`. Zed asks for them once its settings say so, which an extension cannot do
+  for you:
+
+  ```json
+  "languages": {
+    "SG": { "semantic_tokens": "combined" }
+  }
+  ```
+
+  `combined` lays the colours of the server over those of the grammar. Zed gives a `struct` the
+  style `type.struct` of the theme, then `struct`, then `type`; an `enum` `type.enum`, then
+  `enum`, then `type`; an interface `type.interface`. A theme with none of the first gives every
+  type one colour, and takes one for structs from the settings:
+
+  ```json
+  "theme_overrides": {
+    "One Dark": { "syntax": { "type.struct": { "color": "#f39ac6" } } },
+    "One Light": { "syntax": { "type.struct": { "color": "#c0306f" } } }
+  }
+  ```
+
+  `languages/sg/semantic_token_rules.json` adds one rule to Zed's own: a const has the style
+  `constant`. `dev: open highlights tree view` shows what each name of a file was told to be.
 - **Laying out**: Zed formats with the language server where it has no formatter of its own for a
   language (`"formatter": "auto"`), so `editor: format` and `editor: format selections` lay the file
   or the lines picked out as `sg fmt` does, with the `sg.format` above the file. Formatting on
@@ -71,6 +98,12 @@ What it does not give: an icon for `.sg` files (see below), and snippets.
    `editors/zed`. Zed fetches the grammar from GitHub at the commit `extension.toml` names and
    compiles it, which takes a minute the first time.
 4. Open a folder with `.sg` files. The language of the file reads `SG` at the bottom right.
+
+Zed keeps the grammar it compiled until it is told to compile it again, while it reads the queries
+of this folder as they are now. So after a pull that moved the grammar (`rev` in `extension.toml`):
+`zed: extensions`, then **Rebuild** on the line of SG. With a grammar older than the queries the
+language does not load at all, a file of SG has no colours, its language reads `Unknown`, and
+`zed: open log` says `failed to load language SG: Error loading highlights query`.
 
 Another `sg` than the one on the `PATH` is named in Zed's `settings.json`. With a `path` there
 Zed starts that program with the arguments written beside it and none of its own, so `lsp` is

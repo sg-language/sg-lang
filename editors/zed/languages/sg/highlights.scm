@@ -67,6 +67,15 @@
 (enum_variant
   name: (identifier) @type)
 
+; A struct where it is declared. Where it is used the grammar cannot tell it from another type;
+; the language server can, and names it a `struct`, which Zed gives the same style. A theme with
+; no colour for `type.struct` takes the one of `type`.
+(struct_declaration
+  name: (type_identifier) @type.struct)
+
+(extern_struct_declaration
+  name: (type_identifier) @type.struct)
+
 ; `assert(...)` and `embed(...)` are words of the language, written like calls.
 ((call_expression
   function: (identifier) @keyword)

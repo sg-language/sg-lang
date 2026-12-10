@@ -2,7 +2,7 @@
 name: lock
 kind: keyword
 summary: A short block that alone touches a locked value; it waits for no other lock, task or channel.
-see: locked, as, shared, atomic, await, Channel, Task
+see: locked, as, shared, atomic, await, select, Channel, Task
 learn: ../docs/learn/book/10-concurrency.md#values-that-several-tasks-change
 library: ../docs/library/tasks.md#shared-locked-t
 ---

@@ -409,6 +409,6 @@ WHAT THE COMPILER REFUSES
            hint: await the task before the block or after it
 
 SEE ALSO
-     sg help async, sg help lock, sg help yield
+     sg help async, sg help lock, sg help select, sg help yield
 
      https://sg-lang.org/reference/await.html

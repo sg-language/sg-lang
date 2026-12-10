@@ -87,7 +87,11 @@ parameter being written marked.
 Once a file has been checked, its names take the colours of what they mean, over those of the
 grammar: a variant as a variant, a const as a const, a field as a field, and what the language
 has as part of its library, in the colours of the theme (`editor.semanticHighlighting.enabled`
-turns them off). A file folds by its brackets, its raw texts, its comments and its `use` lines,
+turns them off). A struct is a `struct` wherever it is named, as the type of a parameter too,
+which a theme reads as `entity.name.type.struct`, the name the grammar gives it where it is
+declared; an enum is an `enum`, an interface an `interface`. A theme with no colour for structs
+shows them as it shows every type, and takes one from the settings:
+`"editor.semanticTokenColorCustomizations": { "rules": { "struct:sg": "#f39ac6" } }`. A file folds by its brackets, its raw texts, its comments and its `use` lines,
 also while it has a mistake. The type of a variable declared with `var` is shown right after the
 word (`var ‹int› count = 3`), and that of the variable of a `for` after `for`
 (`editor.inlayHints.enabled` turns them off). **Go to Symbol in Workspace** (`Ctrl+T`, `Cmd+T` on

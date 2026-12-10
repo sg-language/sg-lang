@@ -400,6 +400,6 @@ WHAT THE COMPILER REFUSES
 
 SEE ALSO
      sg help read, sg help ref, sg help lock, sg help locked, sg help checked,
-     sg help shared, sg help skip
+     sg help shared, sg help select, sg help skip
 
      https://sg-lang.org/reference/as.html

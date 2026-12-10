@@ -2,7 +2,7 @@
 name: as
 kind: keyword
 summary: Names a value lent for a block: a shared value opened, a locked value taken, an item a select receives; and gives a field its name in a format.
-see: read, ref, lock, locked, checked, shared, skip
+see: read, ref, lock, locked, checked, shared, select, skip
 learn: ../docs/learn/book/07-ownership.md#changed-through-any-owner-shared-checked-t
 ---
 

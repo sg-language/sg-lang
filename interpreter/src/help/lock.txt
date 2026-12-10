@@ -572,6 +572,7 @@ WHAT THE COMPILER REFUSES
      A value with one owner needs no lock: it is changed where it is.
 
 SEE ALSO
-     sg help locked, sg help as, sg help shared, sg help atomic, sg help await
+     sg help locked, sg help as, sg help shared, sg help atomic, sg help
+     await, sg help select
 
      https://sg-lang.org/reference/lock.html
