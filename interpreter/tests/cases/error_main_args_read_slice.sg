@@ -1,0 +1,6 @@
+// A window onto the words of the command line: the list is the program's own, and the
+// error says so with the name the parameter has.
+Result<void, string> main(read string[] argv) {
+    print(argv)
+    return Ok()
+}

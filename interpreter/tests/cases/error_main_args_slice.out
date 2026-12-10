@@ -1,0 +1,5 @@
+error: the command line comes to `main` as a `List<string>`, not as `string[]`
+  --> error_main_args_slice.sg:2:11
+ 2 | void main(string[] args) {
+   |           ^^^^^^^^
+  hint: `List<string> args`: the list is the program's own

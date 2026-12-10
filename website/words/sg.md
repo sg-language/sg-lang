@@ -355,6 +355,25 @@ error: `main` is written `void main()` or `Result<void, E> main()`
 
 The exit code is given with `exit(code)`, and an error by returning it from `Result<void, E> main()`.
 
+### The command line written as an array
+
+```sg error
+void main(string[] args) {
+    print(args.length())
+}
+```
+
+```text
+error: the command line comes to `main` as a `List<string>`, not as `string[]`
+  --> example.sg:1:11
+ 1 | void main(string[] args) {
+   |           ^^^^^^^^
+  hint: `List<string> args`: the list is the program's own
+```
+
+`string[]` alone is not a type: a [slice](slice.md) is a window onto items that something else owns, and the
+words of the command line are the program's. `read string[] args` gets the same error.
+
 ### Several functions with a mistake
 
 ```sg error

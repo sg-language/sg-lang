@@ -151,6 +151,8 @@ behind them is in [`design/decisions/`](../../design/decisions/README.md).
   `void format(read this, ref Formatter f)`.
 - `print(x)` of a struct or an enum that is not `IFormattable` is an error whose hint is the two words to add.
 - The error type of `Result<void, E> main()` must be `IFormattable` (or a `string`), because it is printed.
+- The one parameter of `main` written `string[] args`, with `read` or `ref` in front or without, is an error at
+  the type whose hint is `List<string> args` (choice 3282); elsewhere a bare `T[]` has the error of a slice.
 - `==` on a struct or an enum that is not `IEquatable` is an error whose hint is the word to add; so are `<` on
   one that is not `IComparable`, `sort` and `indexOf` on such items, and a key that is not `IHashable`.
 - `: IEquatable` without an `equals` needs every field to be `IEquatable`; `: IHashable` needs `IEquatable` and
