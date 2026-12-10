@@ -47,9 +47,9 @@ long jsonMarked(ulong marks) {
 // byte that does not continue one.
 void jsonCountWord(ulong word, ref long lines, ref long chars) {
     ulong x = word ^ JsonLineEnds
-    // The highest bit of each byte that is a line end, and of each that continues a character.
-    ulong ends = ~(((x & JsonSevenBits).wrappingAdd(JsonSevenBits)) | x) & JsonHighBits
+    // The highest bit of each byte that continues a character, and of each that is a line end.
     ulong continues = word & ~(word << 1) & JsonHighBits
+    ulong ends = ~(((x & JsonSevenBits).wrappingAdd(JsonSevenBits)) | x) & JsonHighBits
     if ends == 0 {
         chars += 8 - jsonMarked(continues)
         return
@@ -379,10 +379,8 @@ struct JsonGather {
         return column
     }
 
-    // Counts the lines and the characters up to `to`, which is not past `start`. Sixteen bytes
-    // at a time where none of them ends a line or is past ASCII, each then a character of the
-    // line; eight at a time where one does, the ends of lines and the bytes that continue a
-    // character counted from the bits of the word.
+    // Counts the lines and the characters up to `to`, which is not past `start`: sixteen bytes
+    // at a time where no line ends among them, eight at a time where one does.
     void count(ref this, nint to) {
         long lines = this.lines
         long chars = this.chars
@@ -392,11 +390,14 @@ struct JsonGather {
             ulong second = ulong.fromLittleEndian(this.block[at + 8..at + 16])
             ulong a = first ^ JsonLineEnds
             ulong b = second ^ JsonLineEnds
-            if ((a.wrappingSubtract(JsonLowBits) & ~a) | first | (b.wrappingSubtract(JsonLowBits) & ~b) | second) & JsonHighBits == 0 {
-                chars += 16
+            if ((a.wrappingSubtract(JsonLowBits) & ~a) | (b.wrappingSubtract(JsonLowBits) & ~b)) & JsonHighBits == 0 {
+                // No line ends here: each byte that does not continue a character is one.
+                ulong continued = ((first & ~(first << 1) & JsonHighBits) >> 7) + ((second & ~(second << 1) & JsonHighBits) >> 7)
+                chars += 16 - (long)(continued.wrappingMultiply(JsonLowBits) >> 56)
                 at += 16
                 continue
             }
+            // A line ends among the sixteen: each word is counted from its bits.
             jsonCountWord(first, ref lines, ref chars)
             jsonCountWord(second, ref lines, ref chars)
             at += 16
