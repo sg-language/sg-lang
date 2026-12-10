@@ -17,7 +17,7 @@ top of the repository, checks them before a commit.
 | [`match`, `is` and narrowing](patterns.md) | Patterns, `match` and `is`, and the names a condition opens. | 41 |
 | [Errors and panics](errors.md) | Errors as values (`Result`, `try`, `??`) and what a panic does. | 17 |
 | [Statements, variables and names](statements.md) | How a program is laid out: lines, blocks, loops, assignments, the order things run in, and values and names that are not used; the naming rule. | 34 |
-| [Numbers](numbers.md) | The integer and fractional types, overflow, conversions, bits and bytes, and the math methods. | 47 |
+| [Numbers](numbers.md) | The integer and fractional types, overflow, conversions, bits and bytes, and the math methods. | 48 |
 | [Text and characters](text.md) | `string`, `char` and bytes, building and formatting text, and Unicode. | 42 |
 | [Collections](collections.md) | `List`, `HashMap`, `HashSet`, arrays, slices and ranges, and the checks on their indexes. | 63 |
 | [Modules and packages](modules.md) | How a program is split into modules, what each one shows, and packages. | 15 |
