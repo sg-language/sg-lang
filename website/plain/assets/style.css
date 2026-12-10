@@ -12,6 +12,7 @@
   --accent: #0b7a94;
   --accent-soft: #e4f4f8;
   --type: #6a4fb3;
+  --struct: #ad2f7c;
   --brand: #12b5d3;
   --str: #2c6e4f;
   --num: #9a5b13;
@@ -26,14 +27,14 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #070d17; --fg: #e8eef5; --soft: #a5b3c4; --faint: #75849a; --line: #1a2533; --panel: #0e1723;
-    --accent: #3fd3ea; --accent-soft: #0d2831; --type: #b9a3f5; --brand: #2fd6ee; --str: #8fd1a8; --num: #e6b673;
+    --accent: #3fd3ea; --accent-soft: #0d2831; --type: #b9a3f5; --struct: #f39ac6; --brand: #2fd6ee; --str: #8fd1a8; --num: #e6b673;
     --warn: #ff8a8f; --term-bg: #03070d; --term-fg: #dbe4ee; --term-bold: #ffffff;
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
   --bg: #070d17; --fg: #e8eef5; --soft: #a5b3c4; --faint: #75849a; --line: #1a2533; --panel: #0e1723;
-  --accent: #3fd3ea; --accent-soft: #0d2831; --type: #b9a3f5; --brand: #2fd6ee; --str: #8fd1a8; --num: #e6b673;
+  --accent: #3fd3ea; --accent-soft: #0d2831; --type: #b9a3f5; --struct: #f39ac6; --brand: #2fd6ee; --str: #8fd1a8; --num: #e6b673;
   --warn: #ff8a8f; --term-bg: #03070d; --term-fg: #dbe4ee; --term-bold: #ffffff;
   color-scheme: dark;
 }
@@ -185,13 +186,15 @@ code, pre, kbd { font-family: var(--mono); font-size: 0.875em; }
   .onpage { display: block; position: sticky; top: 1.5rem; max-height: calc(100vh - 3rem); overflow-y: auto; }
 }
 
-/* Programs: a soft panel. Each name of the language in one leads to its page. */
+/* Programs: a soft panel. Each name of the language in one leads to its page. A type the program declares has
+   the colour of a type, and a struct a colour of its own (.sn), wherever it is named. */
 pre { background: var(--panel); border-radius: 8px; padding: 1rem 1.15rem; overflow-x: auto; line-height: 1.6; margin: 0.8rem 0; }
 pre code { font-size: inherit; background: none; padding: 0; }
 pre a { text-decoration: none; border-radius: 3px; }
 pre a:hover, pre a:focus-visible { background: var(--accent-soft); box-shadow: 0 0 0 2px var(--accent-soft); outline: none; }
 pre .kw { color: var(--accent); font-weight: 600; }
 pre .ty { color: var(--type); }
+pre .sn { color: var(--struct); }
 pre .lt { color: var(--fg); text-decoration: underline dotted color-mix(in srgb, var(--fg) 35%, transparent); text-underline-offset: 3px; }
 pre .cm { color: var(--faint); }
 pre .st { color: var(--str); }

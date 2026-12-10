@@ -22,6 +22,8 @@
 //    the extension is published: `--release` refuses a `rev` that is behind. Without it a
 //    `rev` that is behind is a note, with the commit to set: a change that moves the grammar
 //    cannot name its own commit, and the change after it is not held up.
+// 5. The rules of the server's colours (`semantic_token_rules.json`): each is of a kind of name
+//    `sg lsp` sends.
 //
 // It needs Node, `python3` 3.11 or later (for its TOML reader), git, and the tree-sitter CLI
 // of `editors/tree-sitter-sg` (`npm ci --ignore-scripts && node verify-cli.js --install`
@@ -324,10 +326,49 @@ function checkRunnables() {
   }
 }
 
+// `semantic_token_rules.json` is a list of rules, each of a kind of name and of things said of a
+// name that `sg lsp` tells an editor of (`interpreter/src/semantic.rs`), with the styles of a
+// theme to give it. A rule of a kind the server never sends would colour nothing, and nobody
+// would see that it does not.
+function checkTokenRules() {
+  const file = 'languages/sg/semantic_token_rules.json';
+  const source = fs.readFileSync(path.join(repo, 'interpreter', 'src', 'semantic.rs'), 'utf8');
+  const listed = name => {
+    const found = source.match(new RegExp(`pub const ${name}: &\\[&str\\] = &\\[([^\\]]*)\\]`));
+    return found ? [...found[1].matchAll(/"(\w+)"/g)].map(match => match[1]) : [];
+  };
+  const [types, modifiers] = [listed('TYPES'), listed('MODIFIERS')];
+  if (types.length === 0 || modifiers.length === 0) {
+    wrong.push(`interpreter/src/semantic.rs no longer lists TYPES and MODIFIERS as ${file} is checked against them`);
+    return;
+  }
+  let rules;
+  try {
+    rules = JSON.parse(fs.readFileSync(path.join(here, file), 'utf8'));
+  } catch (error) {
+    wrong.push(`${file} is not JSON: ${error.message}`);
+    return;
+  }
+  if (!Array.isArray(rules)) {
+    wrong.push(`${file} is to be a list of rules`);
+    return;
+  }
+  for (const rule of rules) {
+    const unknown = (rule.token_modifiers ?? []).filter(modifier => !modifiers.includes(modifier));
+    if (!types.includes(rule.token_type) || unknown.length > 0) {
+      wrong.push(`${file}: a rule of \`${rule.token_type}\`${unknown.length > 0 ? ` with ${unknown.map(name => `\`${name}\``).join(', ')}` : ''}, which \`sg lsp\` never sends`);
+    }
+    if (!Array.isArray(rule.style) || rule.style.length === 0 || rule.style.some(style => typeof style !== 'string')) {
+      wrong.push(`${file}: the rule of \`${rule.token_type}\` is to name the styles of a theme it takes, the first a theme has`);
+    }
+  }
+}
+
 checkCopies();
 const grammar = checkManifest();
 checkQueries();
 checkRunnables();
+checkTokenRules();
 if (grammar) {
   checkRev(grammar);
 }

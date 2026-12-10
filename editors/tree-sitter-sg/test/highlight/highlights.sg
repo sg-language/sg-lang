@@ -8,7 +8,7 @@ use shop.stock
 public struct Empty : ICopyable {}
 // <- keyword
 //     ^ keyword
-//            ^ type
+//            ^ type.struct
 //                  ^ punctuation.delimiter
 //                    ^ type
 //                              ^ punctuation.bracket

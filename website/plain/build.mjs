@@ -348,7 +348,33 @@ function hostOf(href) {
   }
 }
 
+// The words a type is declared after: `struct Point`, `enum Colour`, `union Shape`, `interface IShape`,
+// `alias Scores = ...`, `distinct UserId = long`.
+const DECLARES_TYPE = new Set(['struct', 'enum', 'union', 'interface', 'alias', 'distinct']);
+
+/** The types a program declares, each name with the word it is declared after. A name in a comment or a text
+    is not one: they are tokens of their own. */
+function declaredTypes(code) {
+  const declared = new Map();
+  let before = '';
+  for (const m of code.matchAll(TOKEN)) {
+    const word = m[6];
+    if (word && DECLARES_TYPE.has(before) && /^[A-Z]/.test(word) && !declared.has(word)) declared.set(word, before);
+    if (!/^\s+$/.test(m[0])) before = word ?? '';
+  }
+  return declared;
+}
+
+// The words of a `select` are words only where they stand, and names everywhere else (`var select = 0`): what
+// follows one tells, and for the `cancelled` of a `lock`, the `}` before it.
+const WORD_WHERE = {
+  select: (after) => /^\s*[({]/.test(after),
+  ended: (after) => /^\s*=>/.test(after),
+  cancelled: (after, last) => /^\s*=>/.test(after) || (last === '}' && /^\s*\{/.test(after)),
+};
+
 function colour(code, from) {
+  const declared = declaredTypes(code);
   let html = '';
   let last = '';
   for (const m of code.matchAll(TOKEN)) {
@@ -356,7 +382,10 @@ function colour(code, from) {
     if (comment) html += `<span class="cm">${escape(comment)}</span>`;
     else if (raw || string || char) html += `<span class="st">${escape(text)}</span>`;
     else if (number) html += `<span class="nu">${escape(number)}</span>`;
-    else if (word && last !== '.' && nameOf.has(word)) {
+    // A type the program declares has a colour wherever it is named, a struct one of its own; it has no page,
+    // so it is no link.
+    else if (word && declared.has(word)) html += `<span class="${declared.get(word) === 'struct' ? 'sn' : 'ty'}">${escape(word)}</span>`;
+    else if (word && last !== '.' && nameOf.has(word) && (!Object.hasOwn(WORD_WHERE, word) || WORD_WHERE[word](code.slice(m.index + word.length), last))) {
       const entry = nameOf.get(word);
       const cls = entry.kind === 'keyword' ? 'kw' : entry.kind === 'library-type' ? 'lt' : 'ty';
       html += `<a class="${cls}" href="${escape(link(from, entry.url))}" title="${escape(entry.summary)}">${escape(word)}</a>`;
@@ -856,7 +885,7 @@ const REFERENCE_GROUPS = [
   ['Input and output', ['exit', 'print', 'print-error', 'stderr', 'stdin', 'stdout']],
   ['Modules', ['public', 'use']],
   ['Testing', ['assert', 'test']],
-  ['Tasks', ['async', 'atomic', 'await', 'lock', 'locked']],
+  ['Tasks', ['async', 'atomic', 'await', 'lock', 'locked', 'select']],
   ['C and the machine', ['align', 'cfunc', 'embed', 'export', 'extern', 'packed', 'pointer', 'raw', 'unsafe', 'vector']],
   ['Commands', ['sg', 'sg-add', 'sg-build', 'sg-emit-c', 'sg-fmt', 'sg-help', 'sg-lsp', 'sg-test']],
 ];

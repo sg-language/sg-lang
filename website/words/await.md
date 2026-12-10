@@ -2,7 +2,7 @@
 name: await
 kind: keyword
 summary: Waits for a task in an async function, without holding the thread, and gives what it returned.
-see: async, Task, TaskGroup, Channel, CancellationSource, lock, yield
+see: async, Task, TaskGroup, Channel, CancellationSource, lock, select, yield
 learn: ../docs/learn/book/10-concurrency.md#async-functions
 library: ../docs/library/tasks.md#taskr
 ---

@@ -134,7 +134,7 @@
 >
 >struct Counter : IFormattable {
 #^^^^^^ storage.type.sg
-#       ^^^^^^^ entity.name.type.sg
+#       ^^^^^^^ entity.name.type.struct.sg
 #               ^ keyword.operator.ternary.sg
 #                 ^^^^^^^^^^^^ entity.name.type.sg
 >    public readonly string name
@@ -193,7 +193,7 @@
 >
 >struct Token : IEncodable, IFormattable {
 #^^^^^^ storage.type.sg
-#       ^^^^^ entity.name.type.sg
+#       ^^^^^ entity.name.type.struct.sg
 #             ^ keyword.operator.ternary.sg
 #               ^^^^^^^^^^ entity.name.type.sg
 #                           ^^^^^^^^^^^^ entity.name.type.sg
