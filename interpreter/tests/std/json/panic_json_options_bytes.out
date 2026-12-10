@@ -1,0 +1,7 @@
+line 1, column 1: the text ends before the value
+-1
+[1]
+panic: JsonOptions.maxBytes is -1: it is at least 0
+  --> json/panic_json_options_bytes.sg:26:17
+ 26 |     var never = JsonValues<long>.create(JsonOptions { maxBytes = -1 })
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

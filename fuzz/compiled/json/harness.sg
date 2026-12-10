@@ -17,7 +17,12 @@
 // `Json.parse` reads is one value to the reader, and one value to the reader is read by `Json.parse`
 // but for a name given twice and a number out of range, which the tokens leave to the program;
 // bytes that are not a text are never read to their end; and each number among the tokens is the
-// `long` or the `double` that `long.parse` and `double.parse` make of its text.
+// `long` or the `double` that `long.parse` and `double.parse` make of its text. Any bytes are read
+// as a stream too (choices 3241 and 3289 to 3292): `JsonValues<T>` gives the same values and the
+// same errors whether the stream gives its bytes all at once, one at a read or a few at a read,
+// nothing after an error that is not of a value, and of bytes that start with `[` the items and
+// the error `Json.decodeBytes` reads of the whole as a list; and `Json.decodeFrom` gives what
+// `Json.decodeBytes` does, or `TooLong` for a stream longer than `maxBytes`.
 
 extern {
     void sgFuzzInput(raw byte target)
@@ -384,11 +389,18 @@ struct Passed : IDecodable {
     }
 }
 
+// The options a value read with `options` is written with: a value may be written deeper than
+// its text was, a list or a map the text left out being written empty, one level further in.
+JsonOptions widened(JsonOptions options) {
+    options.maxDepth = 128
+    return options
+}
+
 // What reading into a type gave, as a text to hold two readings to each other.
 string outcome(read Result<Every, JsonError> found, JsonOptions options) {
     match found {
         Ok(value) => {
-            match Json.encode(read value, options) {
+            match Json.encode(read value, widened(options)) {
                 Ok(written) => return written
                 Error(e) => panic($"Json.encode refuses a value Json.decode read: {e}")
             }
@@ -408,17 +420,18 @@ void readsType(read byte[] bytes, long values, read string? text, JsonOptions op
             }
             // What was read is written, and reads back as what writes the same text.
             string written = ""
-            match Json.encode(read value, options) {
+            match Json.encode(read value, widened(options)) {
                 Ok(whole) => written = whole
                 Error(e) => panic($"Json.encode refuses a value Json.decodeBytes read: {e}")
             }
-            // It is read back without the limit of memory of `options`: a text written out may
-            // count more than the one read (a `Duration` in another form).
-            var unheld = options
+            // It is read back without the limit of memory of `options`, and as deep as it was
+            // written: a text written out may count more than the one read (a `Duration` in
+            // another form).
+            var unheld = widened(options)
             unheld.maxMemory = null
             match Json.decode<Every>(read written, unheld) {
                 Ok(again) => {
-                    match Json.encode(read again, options) {
+                    match Json.encode(read again, widened(options)) {
                         Ok(second) => {
                             if second != written {
                                 panic($"a value read is written as {written}, and that reads back as {second}")
@@ -579,6 +592,240 @@ void readAll(read string text, long values) {
     }
 }
 
+// A stream of `bytes` that gives `step` of them at a read, or with a `step` of 0 from 1 to 16 as
+// the bytes themselves say.
+struct Parts : IReader {
+    List<byte> bytes
+    nint at
+    nint step
+    ulong state
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        nint count = this.step
+        if count == 0 {
+            this.state = this.state.wrappingMultiply(6364136223846793005).wrappingAdd(1442695040888963407)
+            count = 1 + (nint)(this.state >> 60)
+        }
+        count = count.min(buffer.length()).min(this.bytes.length() - this.at)
+        buffer[0..count].copyFrom(this.bytes[this.at..this.at + count])
+        this.at += count
+        return Ok(count)
+    }
+}
+
+Parts parts(read byte[] bytes, nint step) {
+    var own = List<byte>()
+    own.addAll(bytes)
+    ulong state = (ulong)bytes.length()
+    for b in bytes {
+        state = state.wrappingMultiply(31).wrappingAdd((ulong)b)
+    }
+    return Parts { bytes = own, at = 0, step = step, state = state }
+}
+
+// What `JsonValues<T>` gives of a stream to its end, as a text to hold two readings to each
+// other: each value as `Json.encode` writes it, and each error. No more values and errors than
+// the stream has bytes; after an error that is not of a value nothing but `null` (choice 3291);
+// and after the end the end again.
+string streamed<T>(ref Parts reader, JsonOptions options, read string how) where T : IDecodable, IEncodable {
+    var values = JsonValues<T>.create(options)
+    var all = string.withCapacity(256)
+    long calls = 0
+    bool over = false
+    bool ended = false
+    while !ended {
+        calls += 1
+        if calls > reader.bytes.length() + 4 {
+            panic($"JsonValues gives more values than its stream has bytes ({how})")
+        }
+        match values.next(ref reader) {
+            Ok(value) => {
+                if value is null {
+                    ended = true
+                } else {
+                    if over {
+                        panic($"JsonValues gives a value after an error that ends the reading ({how})")
+                    }
+                    match Json.encode(read value, widened(options)) {
+                        Ok(text) => all.write($"{text}\n")
+                        Error(e) => panic($"Json.encode refuses a value JsonValues read: {e} ({how})")
+                    }
+                }
+            }
+            Error(e) => {
+                if over {
+                    panic($"JsonValues gives an error after an error that ends the reading: {e} ({how})")
+                }
+                match read e.kind {
+                    InvalidValue(_) => {}
+                    _ => over = true
+                }
+                all.write($"error {e}\n")
+            }
+        }
+    }
+    match values.next(ref reader) {
+        Ok(value) => {
+            if value is not null {
+                panic($"JsonValues gives a value after the end of its stream ({how})")
+            }
+        }
+        Error(e) => panic($"JsonValues gives an error after the end of its stream: {e} ({how})")
+    }
+    return all
+}
+
+// The values of a stream are the same however it gives its bytes: all at once, one at a read,
+// and a few at a read.
+void sameValues<T>(read byte[] bytes, JsonOptions options) where T : IDecodable, IEncodable {
+    var whole = parts(bytes, 100000)
+    string want = streamed<T>(ref whole, options, "at once")
+    var single = parts(bytes, 1)
+    string one = streamed<T>(ref single, options, "a byte at a read")
+    if one != want {
+        panic($"a stream that gives a byte at a read is read as {one}, and one that gives all at once as {want}")
+    }
+    var ragged = parts(bytes, 0)
+    string few = streamed<T>(ref ragged, options, "a few bytes at a read")
+    if few != want {
+        panic($"a stream that gives a few bytes at a read is read as {few}, and one that gives all at once as {want}")
+    }
+}
+
+// The one value of a stream is what `Json.decodeBytes` reads from its bytes, and a stream longer
+// than `maxBytes` by a byte is `TooLong`.
+void sameFrom(read byte[] bytes, JsonOptions options) {
+    var known = Json.decodeBytes<Every>(read bytes, options)
+    string want = outcome(read known, options)
+    var ragged = parts(bytes, 0)
+    var found = Json.decodeFrom<Every>(ref ragged, options)
+    string got = outcome(read found, options)
+    if got != want {
+        panic($"Json.decodeFrom gives {got}, and Json.decodeBytes {want}")
+    }
+    options.maxBytes = bytes.length()
+    var exact = parts(bytes, 0)
+    var fits = Json.decodeFrom<Every>(ref exact, options)
+    string held = outcome(read fits, options)
+    if held != want {
+        panic($"Json.decodeFrom with as many bytes as the stream has gives {held}, and Json.decodeBytes {want}")
+    }
+    if bytes.length() > 0 {
+        options.maxBytes = bytes.length() - 1
+        var long = parts(bytes, 0)
+        match Json.decodeFrom<Every>(ref long, options) {
+            Ok(_) => panic("Json.decodeFrom reads a stream longer than maxBytes")
+            Error(e) => {
+                if e.kind != JsonErrorKind.TooLong(options.maxBytes) {
+                    panic($"a stream longer than maxBytes is {e}")
+                }
+            }
+        }
+    }
+}
+
+// The errors of a value as a text, a line each: the path and the place.
+string faults(read List<JsonValueError> errors) {
+    var all = string.withCapacity(64)
+    for error in errors {
+        all.write($"{error.path} {error.line}:{error.column}\n")
+    }
+    return all
+}
+
+// Bytes that start with `[` are one array to a stream, whose items are those `Json.decodeBytes`
+// reads of the whole as a list. Where items of the whole are wrong, the stream gives the same
+// errors, an item at a time, with the paths and the places of the whole, and goes on; where the
+// whole is no JSON, the stream ends with that error, at that place (choices 3289, 3291 and 3292).
+void sameItems(read byte[] bytes) {
+    nint first = 0
+    while first < bytes.length() && (bytes[first] == ' ' || bytes[first] == '\n' || bytes[first] == '\r' || bytes[first] == '\t') {
+        first += 1
+    }
+    if first >= bytes.length() || bytes[first] != '[' {
+        return
+    }
+    var reader = parts(bytes, 0)
+    var values = JsonValues<JsonValue>.create()
+    var items = string.withCapacity(256)
+    var wrong = string.withCapacity(64)
+    string last = ""
+    long calls = 0
+    bool more = true
+    while more {
+        calls += 1
+        if calls > bytes.length() + 4 {
+            panic("JsonValues gives more items than its stream has bytes")
+        }
+        match values.next(ref reader) {
+            Ok(value) => {
+                if value is null {
+                    more = false
+                } else {
+                    match Json.encode(read value) {
+                        Ok(text) => items.write($"{text}\n")
+                        Error(e) => panic($"Json.encode refuses an item JsonValues read: {e}")
+                    }
+                }
+            }
+            Error(e) => {
+                match read e.kind {
+                    InvalidValue(errors) => wrong.write(faults(read errors))
+                    _ => last = $"{e}".toString()
+                }
+            }
+        }
+    }
+    match Json.decodeBytes<List<JsonValue>>(read bytes) {
+        Ok(list) => {
+            var want = string.withCapacity(256)
+            for item in list {
+                match Json.encode(read item) {
+                    Ok(text) => want.write($"{text}\n")
+                    Error(e) => panic($"Json.encode refuses a value Json.decodeBytes read: {e}")
+                }
+            }
+            if items != want || wrong.length() > 0 || last.length() > 0 {
+                panic($"the items of an array read from a stream are {items} with the errors {wrong}{last}, and read whole {want}")
+            }
+        }
+        Error(e) => {
+            match read e.kind {
+                InvalidValue(errors) => {
+                    string want = faults(read errors)
+                    // The whole stops at a hundred errors, and each item of a stream at its own
+                    // hundred: the stream reads on, to more errors or to where the text is no JSON.
+                    bool same = wrong == want && last.length() == 0
+                    if errors.length() >= 100 {
+                        same = wrong.startsWith(read want)
+                    }
+                    if !same {
+                        panic($"the items of an array read whole are wrong at {want}, and read from a stream at {wrong}{last}")
+                    }
+                }
+                _ => {
+                    if last != $"{e}".toString() {
+                        panic($"an array read whole is wrong with {e}, and read from a stream an item at a time with {wrong}{last}")
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Any bytes read as a stream (choices 3241 and 3289 to 3292): values of any kind and of a type,
+// with the default options, four levels deep, and with other names and members refused.
+void readsStreams(read byte[] bytes) {
+    sameValues<JsonValue>(read bytes, JsonOptions {})
+    sameValues<JsonValue>(read bytes, JsonOptions { maxDepth = 4, maxBytes = 64 })
+    sameValues<Every>(read bytes, JsonOptions {})
+    sameValues<Every>(read bytes, JsonOptions { names = NameCase.Snake, refuseUnknown = true, maxErrors = 3, maxDepth = 4 })
+    sameValues<long>(read bytes, JsonOptions {})
+    sameFrom(read bytes, JsonOptions {})
+    sameFrom(read bytes, JsonOptions { maxDepth = 4, maxErrors = 1 })
+    sameItems(read bytes)
+}
+
 export int sgFuzz(nint length) {
     var bytes = List<byte>.repeat(0, length)
     unsafe sgFuzzInput(bytes.pointer())
@@ -595,5 +842,6 @@ export int sgFuzz(nint length) {
             readsTypes(bytes[..], values, null)
         }
     }
+    readsStreams(bytes[..])
     return 0
 }

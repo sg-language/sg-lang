@@ -17,3 +17,15 @@ JSON
 cat > "$2"/every-4.json <<'JSON'
 {"any":{"id":1,"tags":["a",null,-0,1.5e3],"id":2,"big":[99999999999999999999,1e400]},"every":[null,true,"s",[[]],{"":{"":0}},-0.0],"named":{"a":{"b":[{},{"c":1,"c":2}]},"":null},"z":[{},{},{"any":[1,2,3]}]}
 JSON
+# Streams of several values (choices 3241 and 3289): a value a line, values with nothing between
+# them, and the one array at the top with a value in it that is no `Every`.
+cat > "$2"/stream-1.ndjson <<'JSON'
+{"a":1,"k":"x"}
+{"a":2,"k":"é"}
+{"a":"three"}
+
+{"a":4}
+JSON
+printf '%s' '1 2.5 "a""b"[1,[2]]{"a":{}}true null nul' > "$2"/stream-2.json
+printf '%s' '[{"a":1}, {"a":"x","q":[1]},
+ {"z":[{"z":[{"z":[{"z":[{}]}]}]}]}, 7, {"a":3}] ' > "$2"/stream-3.json

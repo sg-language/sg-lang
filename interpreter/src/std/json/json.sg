@@ -455,6 +455,11 @@ public open union JsonErrorKind : IEquatable, IFormattable {
     NotFinite
     // In writing: the stream the text is passed on to failed.
     Write(IoError cause)
+    // In reading from a stream: the stream failed.
+    Read(IoError cause)
+    // In reading from a stream: the value has more bytes than `limit`, the `maxBytes` of
+    // `JsonOptions` (choice 3087).
+    TooLong(long limit)
     // In reading a type: the text is JSON, and its value is not one of the type. Every error of
     // the value, in the order of the text, each with its code, its path and its place (choice
     // 3263); as many as `maxErrors` when the reading stopped there.
@@ -482,6 +487,8 @@ public open union JsonErrorKind : IEquatable, IFormattable {
             TooLarge(limit) => f.write($"the value takes more memory than {limit} bytes")
             NotFinite => f.write("a number that is NaN or an infinity, which JSON cannot write")
             Write(cause) => f.write($"cannot write: {cause}")
+            Read(cause) => f.write($"cannot read: {cause}")
+            TooLong(limit) => f.write($"the value is longer than {limit} bytes")
             InvalidValue(errors) => {
                 // The first, and how many more there are.
                 if errors.length() > 0 {
@@ -691,6 +698,12 @@ public struct JsonOptions : ICopyable {
     // bytes, so `Json.parse` reads every text unless a limit is set, and a type is held to what
     // a `JsonValue` may take. At least 0.
     public long? maxMemory = null
+    // In reading from a stream: the most bytes one value may have, from its first to its last;
+    // one that has more is `TooLong`, told when that many have come and the value has not
+    // ended, so a stream that sends bytes for ever is stopped here (choice 3087). The spaces
+    // between values are not counted, and a text or bytes in memory have no such limit. 1 MiB
+    // unless said; at least 0.
+    public long maxBytes = JsonStreamBytes
 
     void check(read this) {
         if this.maxDepth < 1 {
@@ -702,6 +715,9 @@ public struct JsonOptions : ICopyable {
         long memory = this.maxMemory ?? 0
         if memory < 0 {
             panic($"JsonOptions.maxMemory is {memory}: it is at least 0")
+        }
+        if this.maxBytes < 0 {
+            panic($"JsonOptions.maxBytes is {this.maxBytes}: it is at least 0")
         }
         int spaces = this.indent ?? 0
         if spaces < 0 {
@@ -752,7 +768,9 @@ public struct Json {
             variantAt = 0,
             variantSeen = false,
             variants = List<JsonTagged>(),
-            hints = nint[32]
+            hints = nint[32],
+            ends = text.asBytes().length(),
+            apart = false
         }
         from.limited(options.maxMemory)
         match T.decode(ref from) {
@@ -772,40 +790,63 @@ public struct Json {
     // the bytes are looked at once; bytes that are not are `InvalidUtf8`.
     public Result<T, JsonError> decodeBytes<T>(read byte[] bytes, JsonOptions options = JsonOptions {}) where T : IDecodable {
         options.check()
-        var from = JsonDecoder {
-            text = "",
-            bytes = bytes,
-            trusted = false,
-            reader = JsonReader { kinds = 0, levels = 0, deep = List<byte>(), expect = JsonReadTop, at = 0, limit = options.maxDepth, single = true },
-            s = jsonNoScan(),
-            have = false,
-            held = JsonFound.End,
-            begun = false,
-            case = options.names,
-            refuse = options.refuseUnknown,
-            most = options.maxErrors,
-            memory = 0,
-            room = 0,
-            kept = List<JsonKept>(),
-            faulted = false,
-            faultAt = 0,
-            fault = JsonErrorKind.UnexpectedEnd,
-            variantAt = 0,
-            variantSeen = false,
-            variants = List<JsonTagged>(),
-            hints = nint[32]
-        }
-        from.limited(options.maxMemory)
-        match T.decode(ref from) {
-            Ok(value) => {
-                JsonError? wrong = from.end(null)
-                if wrong is not null {
-                    return Error(wrong)
-                }
-                return Ok(value)
+        return jsonDecodeBytes<T>(bytes, options, options.maxDepth, bytes.length(), false)
+    }
+
+    // A value of `T` read from a stream (choice 3241): the stream is read to its end, and the
+    // value is read from its bytes as `decodeBytes` reads it, with the same result and the same
+    // errors, so only spaces may come around the value. A stream that goes on after a value, as
+    // a connection that stays open does, is read with `JsonValues<T>`. No more than the
+    // `maxBytes` of `options` are read: a stream that has more is `TooLong`, told when that
+    // many have come. An error of the stream is `Read`.
+    public Result<T, JsonError> decodeFrom<T>(ref IReader reader, JsonOptions options = JsonOptions {}) where T : IDecodable {
+        options.check()
+        var block = List<byte>.repeat(0, JsonGatherFirst)
+        nint filled = 0
+        while true {
+            if filled == block.length() {
+                block = jsonGrown(block)
             }
-            Error(code) => return Error(from.end(code) ?? JsonError { line = 0, column = 0, kind = JsonErrorKind.UnexpectedEnd })
+            match reader.readBytes(ref block[filled..]) {
+                Ok(count) => {
+                    if count <= 0 {
+                        break
+                    }
+                    filled += count
+                }
+                Error(cause) => return Error(JsonError { line = 0, column = 0, kind = JsonErrorKind.Read(cause) })
+            }
+            if filled > options.maxBytes {
+                return Error(JsonError { line = 0, column = 0, kind = JsonErrorKind.TooLong(options.maxBytes) })
+            }
         }
+        return jsonDecodeBytes<T>(block[0..filled], options, options.maxDepth, filled, false)
+    }
+
+    // The same, without holding the thread while the bytes come. What comes back from a task
+    // owns all it holds, so the type is `ISendable` too.
+    public async Result<T, JsonError> decodeFromAsync<T>(ref IAsyncReader reader, JsonOptions options = JsonOptions {}, read CancellationToken token = CancellationToken.None) where T : IDecodable, ISendable {
+        options.check()
+        var block = List<byte>.repeat(0, JsonGatherFirst)
+        nint filled = 0
+        while true {
+            if filled == block.length() {
+                block = jsonGrown(block)
+            }
+            match await reader.readBytesAsync(ref block[filled..], token) {
+                Ok(count) => {
+                    if count <= 0 {
+                        break
+                    }
+                    filled += count
+                }
+                Error(cause) => return Error(JsonError { line = 0, column = 0, kind = JsonErrorKind.Read(cause) })
+            }
+            if filled > options.maxBytes {
+                return Error(JsonError { line = 0, column = 0, kind = JsonErrorKind.TooLong(options.maxBytes) })
+            }
+        }
+        return jsonDecodeBytes<T>(block[0..filled], options, options.maxDepth, filled, false)
     }
 
     // The text of `value`, of any type that names `IEncodable` (choice 3232), a `JsonValue` among
@@ -831,6 +872,119 @@ public struct Json {
         var to = JsonStream { w = JsonWriter.create(options), stream = ref writer, failed = null }
         value.encode(ref to)
         return to.end()
+    }
+
+    // The text of `value` written to a stream without holding the thread while the bytes go
+    // (choice 3241): the value is written into a buffer whole, since an `encode` does not wait,
+    // and the buffer is then awaited. A value too large to hold is written in parts, with a
+    // `JsonWriter` and `flushToAsync` between the items of an array. An error of the stream is
+    // `Write`, and nothing is passed on of a value JSON cannot write.
+    public async Result<void, JsonError> encodeToAsync<T>(ref IAsyncWriter writer, read T value, JsonOptions options = JsonOptions {}, read CancellationToken token = CancellationToken.None) where T : IEncodable {
+        var w = JsonWriter.create(options)
+        value.encode(ref w)
+        w.whole("Json.encodeToAsync")
+        string text = try w.take()
+        match await writer.writeBytesAsync(text.asBytes(), token) {
+            Ok => return Ok()
+            Error(cause) => return Error(JsonError { line = 0, column = 0, kind = JsonErrorKind.Write(cause) })
+        }
+    }
+}
+
+// A block of twice the bytes, with what `block` holds at its start.
+List<byte> jsonGrown(List<byte> block) {
+    var larger = List<byte>.repeat(0, block.length() * 2)
+    larger[0..block.length()].copyFrom(read block)
+    return larger
+}
+
+// The decoder of `bytes` that have not been made a text, which may open `limit` arrays and
+// objects. The value ends at `ends`: the length of the bytes of a text, where only spaces may
+// come before it; of a value gathered from a stream, where it was found to end, with the byte
+// after it, if one came, behind. `apart` says the value is one of several written one after
+// another.
+JsonDecoder jsonDecoderOf(read byte[] bytes, JsonOptions options, int limit, nint ends, bool apart) from bytes {
+    return JsonDecoder {
+        text = "",
+        bytes = bytes,
+        trusted = false,
+        reader = JsonReader { kinds = 0, levels = 0, deep = List<byte>(), expect = JsonReadTop, at = 0, limit = limit, single = true },
+        s = jsonNoScan(),
+        have = false,
+        held = JsonFound.End,
+        begun = false,
+        case = options.names,
+        refuse = options.refuseUnknown,
+        most = options.maxErrors,
+        memory = 0,
+        room = 0,
+        kept = List<JsonKept>(),
+        faulted = false,
+        faultAt = 0,
+        fault = JsonErrorKind.UnexpectedEnd,
+        variantAt = 0,
+        variantSeen = false,
+        variants = List<JsonTagged>(),
+        hints = nint[32],
+        ends = ends,
+        apart = apart
+    }
+}
+
+// A value of `T` read from `bytes` that have not been made a text, which ends at `ends`.
+Result<T, JsonError> jsonDecodeBytes<T>(read byte[] bytes, JsonOptions options, int limit, nint ends, bool apart) where T : IDecodable {
+    var from = jsonDecoderOf(bytes, options, limit, ends, apart)
+    from.limited(options.maxMemory)
+    match T.decode(ref from) {
+        Ok(value) => {
+            JsonError? wrong = from.end(null)
+            if wrong is not null {
+                return Error(wrong)
+            }
+            return Ok(value)
+        }
+        Error(code) => return Error(from.end(code) ?? JsonError { line = 0, column = 0, kind = JsonErrorKind.UnexpectedEnd })
+    }
+}
+
+// A value of `T` at the start of `bytes` of a stream, which may go on past it or stop inside
+// it: read without first finding where it ends, which is given in `ends`. `Error` when the
+// bytes do not say that the value is there whole and right: the reading gave an error, which
+// bytes that stop inside a value give too; a number or a word reaches the end of the bytes and
+// the stream has not ended (`last`), or is followed by what cannot follow one; the value took
+// more memory than one of its length may. The value is then gathered to its end and read as
+// `jsonDecodeBytes` reads it, which gives the same value or says what is wrong. `item` says it
+// is an item of the array at the top.
+Result<T, bool> jsonDecodeAhead<T>(read byte[] bytes, JsonOptions options, int limit, bool item, bool last, ref nint ends) where T : IDecodable {
+    var from = jsonDecoderOf(bytes, options, limit, 0, true)
+    // No more than the value may take once its length is known.
+    from.limited(options.maxMemory ?? (bytes.length() * JsonMemoryTimes).max(JsonMemoryLeast))
+    match T.decode(ref from) {
+        Ok(value) => {
+            if from.end(null) is not null {
+                return Error(false)
+            }
+            nint at = from.reader.at
+            byte first = bytes[0]
+            if first != '"' && first != '[' && first != '{' {
+                if at >= bytes.length() {
+                    if !last {
+                        return Error(false)
+                    }
+                } else {
+                    byte after = bytes[at]
+                    if !jsonEndsWord(after) && !(item && (after == ',' || after == ']')) {
+                        return Error(false)
+                    }
+                }
+            }
+            if options.maxMemory is null && from.memory - from.room > (at * JsonMemoryTimes).max(JsonMemoryLeast) {
+                return Error(false)
+            }
+            ends = at
+            return Ok(value)
+        }
+        Error(_) => return Error(false)
     }
 }
 
@@ -951,6 +1105,8 @@ struct JsonOpen {
 // what keeps its members and the name.
 const long JsonMemoryTimes = 32
 const long JsonMemoryLeast = 1048576
+// The most bytes of one value read from a stream, unless the options say another.
+const long JsonStreamBytes = 1048576
 
 // An empty array, or an empty object.
 JsonValue jsonOpened(bool array) {
@@ -3211,7 +3367,7 @@ const int JsonReadObjectValue = 7
 // Who steps a `JsonReader`: `Json.parse`, which makes values, `next`, which lends tokens, or the
 // decoder a type is read through (`JsonFields`, in `decode.sg`). Each names itself to `step`, and
 // has a copy of it.
-struct JsonValues {
+struct JsonParsed {
 }
 
 struct JsonTokens {
@@ -3359,7 +3515,7 @@ public struct JsonReader {
 
     // One step: the token from where the reader is, the reader moved past it, and what it is
     // made of in `s`. With a fault the reader is left as it was. A text made of the bytes of a
-    // name or a string is still to be checked to be UTF-8. `Caller` names who steps, `JsonValues`,
+    // name or a string is still to be checked to be UTF-8. `Caller` names who steps, `JsonParsed`,
     // `JsonTokens` or `JsonFields`: the compiler makes a copy of the step for each, so that of
     // `Json.parse` and that of `next` are each called from one place and the C compiler puts them
     // there, keeping where the reader is in registers; with one copy for both, a program that

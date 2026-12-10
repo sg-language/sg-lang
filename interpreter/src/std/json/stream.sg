@@ -1,0 +1,666 @@
+// Values of JSON read from a stream one at a time (choices 3241 and 3289 to 3292). The bytes
+// of a value are gathered until it ends, and the value is read from them by the one decoder,
+// which alone says what is wrong with a text: the gathering only finds where a value ends. So
+// a stream gives the same values and the same errors however it hands its bytes out.
+
+// What a `JsonGather` asks of who drives it: more bytes, read with `fill`; a value that may lie
+// whole in its block, tried with `ahead`; a value that does, read with `decode`; nothing more,
+// the stream having ended; or its fault.
+const int JsonGatherMore = 0
+const int JsonGatherAhead = 1
+const int JsonGatherValue = 2
+const int JsonGatherEnd = 3
+const int JsonGatherFault = 4
+
+// What is being gathered: nothing, between two values; a number or a word, which ends before
+// a space or the start of another value; a string; an array or an object.
+const int JsonShapeNone = 0
+const int JsonShapeWord = 1
+const int JsonShapeString = 2
+const int JsonShapeNest = 3
+
+// Where a stream of several values is: nothing of it seen; values one after another; in the one
+// array at the top, before its first item, after an item, after a comma; past its end.
+const int JsonListUnknown = 0
+const int JsonListApart = 1
+const int JsonListFirst = 2
+const int JsonListNext = 3
+const int JsonListItem = 4
+const int JsonListDone = 5
+
+// The block the one value of a stream is first read into, and the one values are read through.
+const nint JsonGatherFirst = 4096
+const nint JsonGatherBlock = 65536
+
+// A line end, and one in each byte of a word.
+const byte[1] JsonLineEnd = { '\n' }
+const ulong JsonLineEnds = 0x0A0A0A0A0A0A0A0A
+const ulong JsonSevenBits = 0x7F7F7F7F7F7F7F7F
+
+// How many of the bytes of a word have their highest bit set in `marks`, which has no other.
+long jsonMarked(ulong marks) {
+    return (long)((marks >> 7).wrappingMultiply(JsonLowBits) >> 56)
+}
+
+// Counts the eight bytes of `word`, the first of them in its lowest: a line more for each
+// line end, and the characters of the line that is open after them, a character being each
+// byte that does not continue one.
+void jsonCountWord(ulong word, ref long lines, ref long chars) {
+    ulong x = word ^ JsonLineEnds
+    // The highest bit of each byte that continues a character, and of each that is a line end.
+    ulong continues = word & ~(word << 1) & JsonHighBits
+    ulong ends = ~(((x & JsonSevenBits).wrappingAdd(JsonSevenBits)) | x) & JsonHighBits
+    if ends == 0 {
+        chars += 8 - jsonMarked(continues)
+        return
+    }
+    lines += jsonMarked(ends)
+    // The bytes after the last line end of the word open the line.
+    int last = 63 - ends.leadingZeros()
+    if last == 63 {
+        chars = 0
+        return
+    }
+    chars = (63 - last) / 8 - jsonMarked(continues >> (last + 1))
+}
+
+// The bytes of a stream that are read and not yet let go, and where the next value is in them.
+//
+// A value is read one of two ways. Where the block holds more bytes than the last value had,
+// the value is most likely whole, and the decoder is tried on it at once (`ahead`): each byte
+// is then looked at once, by the decoder. Otherwise, and when the try did not give a value, a
+// scan goes over the bytes as they come and keeps what it is inside from one read to the next,
+// a string, an escape, how many arrays and objects; it finds the end of the value by that
+// alone and checks nothing else, and the decoder then reads the value from its first byte to
+// its last and says what is wrong with it. Most values of a stream are read the first way,
+// and the one each block ends inside the second.
+struct JsonGather {
+    List<byte> block
+    // The first byte not let go, and how many bytes of the block are read.
+    nint start
+    nint filled
+    // Up to where the lines of the stream are counted, which is never past `start`: how many
+    // lines end before it, and how many characters of its line come before it (choice 3292).
+    nint counted
+    long lines
+    long chars
+    // No line ends between `counted` and `start` but where the gathering saw one, between two
+    // values: the count then starts anew after it, and the bytes before it need no look. It
+    // holds while each value given is looked through for a line end, which is done while the
+    // values come a line each (`lined`: a line ended before the value at `start`).
+    bool plain
+    bool lined
+    // The scan: what it is inside, where it is, and where the value it found ends. `cut` when
+    // the value is not gathered to its end, being nested deeper than it may.
+    int shape
+    nint at
+    nint end
+    nint depth
+    bool quoted
+    bool escaped
+    // The decoder was tried on the value at `start` and gave none, and how many bytes the value
+    // given last had.
+    bool tried
+    nint last
+    // The stream has given its last byte.
+    bool ended
+    // Nothing more is given: the stream has ended, or an error stopped the reading.
+    bool over
+    // Where among the values of the stream the gathering is, and how many items of the array
+    // at the top were given.
+    int list
+    long index
+    int limit
+    long most
+    JsonError? fault
+
+    JsonGather create(JsonOptions options) {
+        return JsonGather {
+            block = List<byte>.repeat(0, JsonGatherBlock),
+            start = 0,
+            filled = 0,
+            counted = 0,
+            lines = 0,
+            chars = 0,
+            plain = true,
+            lined = false,
+            shape = JsonShapeNone,
+            at = 0,
+            end = 0,
+            depth = 0,
+            quoted = false,
+            escaped = false,
+            tried = false,
+            last = 0,
+            ended = false,
+            over = false,
+            list = JsonListUnknown,
+            index = 0,
+            limit = options.maxDepth,
+            most = options.maxBytes,
+            fault = null
+        }
+    }
+
+    // What comes next: a value to try or one gathered whole, the need of more bytes, the end,
+    // or a fault.
+    int step(ref this) {
+        if this.over {
+            if this.fault is not null {
+                return JsonGatherFault
+            }
+            return JsonGatherEnd
+        }
+        while this.shape == JsonShapeNone {
+            while this.start < this.filled {
+                byte c = this.block[this.start]
+                if c != ' ' && c != '\n' && c != '\r' && c != '\t' {
+                    break
+                }
+                this.start += 1
+                if c == '\n' {
+                    this.lined = true
+                    if this.plain {
+                        // A line starts here, and what is before it is counted.
+                        this.lines += 1
+                        this.chars = 0
+                        this.counted = this.start
+                    }
+                }
+            }
+            if this.start >= this.filled {
+                if !this.ended {
+                    return JsonGatherMore
+                }
+                return this.close()
+            }
+            byte c = this.block[this.start]
+            if this.list == JsonListUnknown {
+                // The one array at the top is read an item at a time (choice 3289).
+                if c == '[' {
+                    this.list = JsonListFirst
+                    this.start += 1
+                    continue
+                }
+                this.list = JsonListApart
+            } else if this.list == JsonListFirst {
+                if c == ']' {
+                    this.list = JsonListDone
+                    this.start += 1
+                    continue
+                }
+            } else if this.list == JsonListNext {
+                if c == ',' {
+                    this.list = JsonListItem
+                    this.start += 1
+                    continue
+                }
+                if c == ']' {
+                    this.list = JsonListDone
+                    this.start += 1
+                    continue
+                }
+                // The character that stands where a comma should is named, so all of its bytes
+                // are waited for: the error is the same however few a read gives.
+                if c >= 0x80 && !this.ended {
+                    nint bytes = c >= 0xF0 ? 4 : (c >= 0xE0 ? 3 : 2)
+                    if this.filled - this.start < bytes {
+                        return JsonGatherMore
+                    }
+                }
+                return this.stop(this.start, jsonStray(this.block[0..this.filled], this.start))
+            } else if this.list == JsonListDone {
+                return this.stop(this.start, JsonErrorKind.TrailingText)
+            }
+            // A value starts here. With more bytes read than the last value had it is tried
+            // at once; with fewer the bytes are gone over first, so that no more are asked of
+            // the stream than the value needs.
+            if !this.tried && (this.ended || this.filled - this.start >= this.last + this.last / 4) {
+                return JsonGatherAhead
+            }
+            this.at = this.start + 1
+            if c == '"' {
+                this.shape = JsonShapeString
+                this.escaped = false
+            } else if c == '[' || c == '{' {
+                this.shape = JsonShapeNest
+                this.depth = 1
+                this.quoted = false
+                this.escaped = false
+                if this.depth > this.deepest() {
+                    this.end = this.at
+                    return this.whole()
+                }
+            } else {
+                this.shape = JsonShapeWord
+            }
+        }
+        if this.scan() {
+            return this.whole()
+        }
+        // The value goes on past what is read.
+        if this.at - this.start > this.most {
+            return this.stop(this.start, JsonErrorKind.TooLong(this.most))
+        }
+        if this.ended {
+            // The stream ended inside it: the decoder says what is missing.
+            this.end = this.filled
+            return JsonGatherValue
+        }
+        return JsonGatherMore
+    }
+
+    // A value found whole, unless it is longer than a value may be.
+    int whole(ref this) {
+        if this.end - this.start > this.most {
+            return this.stop(this.start, JsonErrorKind.TooLong(this.most))
+        }
+        return JsonGatherValue
+    }
+
+    // How many arrays and objects a value may open: those of the options, less the array at the
+    // top when its items are read, so that an item is refused where it would be in a text.
+    int deepest(read this) {
+        if this.list >= JsonListFirst {
+            return this.limit - 1
+        }
+        return this.limit
+    }
+
+    // Goes on over the bytes read: `true` once the value has ended, at `end`. Inside a string
+    // the bytes are looked at eight at a time up to a quote or a `\`, and outside one up to a
+    // quote or what opens or closes an array or an object (`[`, `]`, `{` and `}` are the bytes
+    // that are 0x7F with the bits of 0x26 set, as four more are which no JSON has there).
+    bool scan(ref this) {
+        nint at = this.at
+        nint filled = this.filled
+        if this.shape == JsonShapeWord {
+            bool item = this.list >= JsonListFirst
+            while at < filled {
+                byte c = this.block[at]
+                if jsonEndsWord(c) || (item && (c == ',' || c == ']')) {
+                    this.at = at
+                    this.end = at
+                    return true
+                }
+                at += 1
+            }
+            this.at = at
+            if this.ended {
+                this.end = at
+                return true
+            }
+            return false
+        }
+        bool quoted = this.shape == JsonShapeString || this.quoted
+        bool escaped = this.escaped
+        nint depth = this.depth
+        nint deepest = this.deepest()
+        bool whole = false
+        while at < filled {
+            if escaped {
+                escaped = false
+                at += 1
+                continue
+            }
+            while at + 8 <= filled {
+                ulong word = ulong.fromLittleEndian(this.block[at..at + 8])
+                ulong quote = word ^ 0x2222222222222222
+                ulong other = word ^ 0x5C5C5C5C5C5C5C5C
+                if !quoted {
+                    other = (word | 0x2626262626262626) ^ 0x7F7F7F7F7F7F7F7F
+                }
+                // The lowest bit set is of a byte looked for; those above it may be of none.
+                ulong found = ((quote.wrappingSubtract(JsonLowBits) & ~quote) | (other.wrappingSubtract(JsonLowBits) & ~other)) & JsonHighBits
+                if found != 0 {
+                    at += found.trailingZeros() >> 3
+                    break
+                }
+                at += 8
+            }
+            if at >= filled {
+                break
+            }
+            byte c = this.block[at]
+            at += 1
+            if quoted {
+                if c == '\\' {
+                    escaped = true
+                } else if c == '"' {
+                    quoted = false
+                    if this.shape == JsonShapeString {
+                        whole = true
+                        break
+                    }
+                }
+            } else if c == '"' {
+                quoted = true
+            } else if c == '[' || c == '{' {
+                depth += 1
+                if depth > deepest {
+                    // Deeper than a value may be: what is read is enough for the decoder to
+                    // say so.
+                    whole = true
+                    break
+                }
+            } else if c == ']' || c == '}' {
+                depth -= 1
+                if depth == 0 {
+                    whole = true
+                    break
+                }
+            }
+        }
+        this.at = at
+        this.quoted = quoted
+        this.escaped = escaped
+        this.depth = depth
+        if whole {
+            this.end = at
+        }
+        return whole
+    }
+
+    // The stream has ended between two values.
+    int close(ref this) {
+        if this.list == JsonListFirst || this.list == JsonListNext || this.list == JsonListItem {
+            return this.stop(this.start, JsonErrorKind.UnexpectedEnd)
+        }
+        this.over = true
+        return JsonGatherEnd
+    }
+
+    // A fault of the gathering itself, at a byte of the block: nothing more is given.
+    int stop(ref this, nint position, JsonErrorKind kind) {
+        this.count(this.start)
+        var place = jsonErrorAt(this.block[this.start..this.filled], position - this.start, JsonErrorKind.UnexpectedEnd)
+        this.fault = JsonError { line = this.lines + place.line, column = this.across(place.line, place.column), kind = kind }
+        this.over = true
+        return JsonGatherFault
+    }
+
+    // The column in the stream of a column counted from `start`, on the line counted from it.
+    long across(read this, long line, long column) {
+        if line == 1 {
+            return this.chars + column
+        }
+        return column
+    }
+
+    // Counts the lines and the characters up to `to`, which is not past `start`: sixteen bytes
+    // at a time where no line ends among them, eight at a time where one does.
+    void count(ref this, nint to) {
+        long lines = this.lines
+        long chars = this.chars
+        nint at = this.counted
+        while at + 16 <= to {
+            ulong first = ulong.fromLittleEndian(this.block[at..at + 8])
+            ulong second = ulong.fromLittleEndian(this.block[at + 8..at + 16])
+            ulong a = first ^ JsonLineEnds
+            ulong b = second ^ JsonLineEnds
+            if ((a.wrappingSubtract(JsonLowBits) & ~a) | (b.wrappingSubtract(JsonLowBits) & ~b)) & JsonHighBits == 0 {
+                // No line ends here: each byte that does not continue a character is one.
+                ulong continued = ((first & ~(first << 1) & JsonHighBits) >> 7) + ((second & ~(second << 1) & JsonHighBits) >> 7)
+                chars += 16 - (long)(continued.wrappingMultiply(JsonLowBits) >> 56)
+                at += 16
+                continue
+            }
+            // A line ends among the sixteen: each word is counted from its bits.
+            jsonCountWord(first, ref lines, ref chars)
+            jsonCountWord(second, ref lines, ref chars)
+            at += 16
+        }
+        while at < to {
+            byte c = this.block[at]
+            if c == '\n' {
+                lines += 1
+                chars = 0
+            } else if c & 0xC0 != 0x80 {
+                chars += 1
+            }
+            at += 1
+        }
+        this.lines = lines
+        this.chars = chars
+        this.counted = to
+        this.plain = to == this.start
+    }
+
+    // The fault that ended the reading.
+    JsonError failed(ref this) {
+        return this.fault.take() ?? JsonError { line = 0, column = 0, kind = JsonErrorKind.UnexpectedEnd }
+    }
+
+    // Room for a read at the end of the block: what was let go makes it, or the block grows.
+    void make(ref this) {
+        if this.start > 0 && (this.filled == this.block.length() || this.start == this.filled) {
+            this.count(this.start)
+            nint kept = this.filled - this.start
+            this.block[0..kept].copyFrom(this.block[this.start..this.filled])
+            this.at -= this.start
+            this.end -= this.start
+            this.filled = kept
+            this.start = 0
+            this.counted = 0
+        }
+        if this.filled == this.block.length() {
+            var larger = List<byte>.repeat(0, this.block.length() * 2)
+            larger[0..this.filled].copyFrom(this.block[0..this.filled])
+            this.block = larger
+        }
+    }
+
+    // What a read gave: `count` bytes more, or the end of the stream.
+    void took(ref this, nint count) {
+        if count <= 0 {
+            this.ended = true
+            return
+        }
+        this.filled += count
+    }
+
+    // An error of the stream: nothing more is given.
+    JsonError unread(ref this, IoError cause) {
+        this.over = true
+        return JsonError { line = 0, column = 0, kind = JsonErrorKind.Read(cause) }
+    }
+
+    // One read of the stream into the block.
+    Result<void, JsonError> fill(ref this, ref IReader reader) {
+        this.make()
+        match reader.readBytes(ref this.block[this.filled..]) {
+            Ok(count) => this.took(count)
+            Error(cause) => return Error(this.unread(cause))
+        }
+        return Ok()
+    }
+
+    // The same, without holding the thread while the bytes come.
+    async Result<void, JsonError> fillAsync(ref this, ref IAsyncReader reader, read CancellationToken token) {
+        this.make()
+        match await reader.readBytesAsync(ref this.block[this.filled..], token) {
+            Ok(count) => this.took(count)
+            Error(cause) => return Error(this.unread(cause))
+        }
+        return Ok()
+    }
+
+    // Tries the decoder on the value at `start`, which the block may hold whole: the value,
+    // gone past; `Error` when the bytes do not say so, and the value is gathered then.
+    Result<T, bool> ahead<T>(ref this, JsonOptions options) where T : IDecodable {
+        nint ends = 0
+        match jsonDecodeAhead<T>(this.block[this.start..this.filled], options, this.deepest(), this.list >= JsonListFirst, this.ended, ref ends) {
+            Ok(value) => {
+                if ends <= this.most {
+                    this.end = this.start + ends
+                    this.taken()
+                    return Ok(value)
+                }
+            }
+            Error(_) => {}
+        }
+        this.tried = true
+        return Error(false)
+    }
+
+    // Reads the value `step` found whole and goes past it. An error is placed in the stream.
+    // After an error of the value, whose text is JSON, the next value can be read (choice
+    // 3291); after any other nothing more is given.
+    Result<T, JsonError> decode<T>(ref this, JsonOptions options) where T : IDecodable {
+        nint ends = this.end - this.start
+        nint to = this.end
+        // The byte that ended a number or a word is shown to the decoder, which looks at it.
+        if this.shape == JsonShapeWord && to < this.filled {
+            to += 1
+        }
+        bool item = this.list >= JsonListFirst
+        var result = jsonDecodeBytes<T>(this.block[this.start..to], options, this.deepest(), ends, true)
+        match result {
+            Ok(value) => {
+                this.taken()
+                return Ok(value)
+            }
+            Error(wrong) => {
+                var placed = this.placed(wrong, item)
+                this.taken()
+                match read placed.kind {
+                    InvalidValue(_) => {}
+                    _ => this.over = true
+                }
+                return Error(placed)
+            }
+        }
+    }
+
+    // Past the value given.
+    void taken(ref this) {
+        this.last = this.end - this.start
+        // Whether the value holds a line end, which a value on a line of its own does not.
+        if this.plain && !(this.lined && this.block[this.start..this.end].indexOf(JsonLineEnd) is null) {
+            this.plain = false
+        }
+        this.lined = false
+        this.start = this.end
+        this.shape = JsonShapeNone
+        this.tried = false
+        if this.list == JsonListFirst || this.list == JsonListItem {
+            this.list = JsonListNext
+            this.index += 1
+        }
+    }
+
+    // An error of the value at `start`, as the decoder placed it in the bytes of that value,
+    // placed in the stream: its line and its column counted from the start of the stream, the
+    // path of an item of the array at the top from the array, `$[2].price`, and a depth told as
+    // that of the stream.
+    JsonError placed(ref this, JsonError wrong, bool item) {
+        this.count(this.start)
+        if wrong.line == 0 {
+            return wrong
+        }
+        long line = this.lines + wrong.line
+        long column = this.across(wrong.line, wrong.column)
+        match read wrong.kind {
+            InvalidValue(errors) => {
+                var moved = List<JsonValueError>()
+                for error in errors {
+                    string path = error.path.clone()
+                    if item {
+                        path = $"$[{this.index}]{error.path[1..]}".toString()
+                    }
+                    moved.add(JsonValueError { code = error.code, path = path, line = this.lines + error.line, column = this.across(error.line, error.column), wanted = error.wanted })
+                }
+                return JsonError { line = line, column = column, kind = JsonErrorKind.InvalidValue(moved) }
+            }
+            TooDeep(_) => return JsonError { line = line, column = column, kind = JsonErrorKind.TooDeep(this.limit) }
+            _ => {}
+        }
+        return JsonError { line = line, column = column, kind = jsonSameKind(read wrong.kind) }
+    }
+}
+
+// Values of `T` read from a stream one at a time, with the memory of one (choice 3241): values
+// written one after another, as JSON Lines and jq write them, or the items of the one array
+// at the top. Which of the two a stream is, its first byte says (choice 3289): a stream that
+// starts with `[` is one array, and each of its items is a `T`; any other is values of `T` one
+// after another. So values that are themselves arrays, one after another, are not read through
+// it: the first would be taken for the array of all.
+//
+// `next` gives the next value, `null` once the stream has ended: a `T` that may itself be
+// `null` is not a type it reads (choice 3290), and a stream that holds `null` among its values
+// is read as `JsonValues<JsonValue>`. The stream is given at each call, as the text is to a
+// `JsonReader`; the values keep the bytes read and not yet given, and let go of those given.
+//
+// Each value is held to the limits of the options on its own: `maxBytes` for its bytes,
+// `maxDepth`, `maxMemory`, `maxErrors`. An error says its place in the stream, the line and
+// the column from its start (choice 3292), and of an item of the array its path from the
+// array, `$[2].price`. After `InvalidValue`, a value whose text is JSON and which is not a `T`,
+// the next call gives the value that follows; after any other error it gives `null`, the
+// stream being read no further (choice 3291).
+public struct JsonValues<T> where T : IDecodable {
+    JsonGather gather
+    JsonOptions options
+
+    public JsonValues<T> create(JsonOptions options = JsonOptions {}) {
+        options.check()
+        return JsonValues<T> { gather = JsonGather.create(options), options = options }
+    }
+
+    // The next value of the stream, read from `reader` as far as it takes; `null` at the end.
+    public Result<T?, JsonError> next(ref this, ref IReader reader) {
+        int found = this.gather.step()
+        while found == JsonGatherMore || found == JsonGatherAhead {
+            if found == JsonGatherMore {
+                try this.gather.fill(ref reader)
+            } else {
+                match this.gather.ahead<T>(this.options) {
+                    Ok(value) => return Ok(value)
+                    Error(_) => {}
+                }
+            }
+            found = this.gather.step()
+        }
+        if found == JsonGatherValue {
+            T value = try this.gather.decode<T>(this.options)
+            return Ok(value)
+        }
+        if found == JsonGatherEnd {
+            return Ok(null)
+        }
+        return this.ended()
+    }
+
+    // The same, without holding the thread while the bytes come. What comes back from a task
+    // owns all it holds, so the type is `ISendable` too.
+    public async Result<T?, JsonError> nextAsync(ref this, ref IAsyncReader reader, read CancellationToken token = CancellationToken.None) where T : ISendable {
+        int found = this.gather.step()
+        while found == JsonGatherMore || found == JsonGatherAhead {
+            if found == JsonGatherMore {
+                try await this.gather.fillAsync(ref reader, token)
+            } else {
+                match this.gather.ahead<T>(this.options) {
+                    Ok(value) => return Ok(value)
+                    Error(_) => {}
+                }
+            }
+            found = this.gather.step()
+        }
+        if found == JsonGatherValue {
+            T value = try this.gather.decode<T>(this.options)
+            return Ok(value)
+        }
+        if found == JsonGatherEnd {
+            return Ok(null)
+        }
+        return this.ended()
+    }
+
+    // The fault of the gathering, given once: the calls after it give `null`.
+    Result<T?, JsonError> ended(ref this) {
+        var fault = this.gather.fault.take()
+        if fault is null {
+            return Ok(null)
+        }
+        return Error(fault)
+    }
+}

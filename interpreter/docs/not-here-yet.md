@@ -325,7 +325,7 @@
 - A collection changed inside its own `for` through another `ref` to it is not caught (it is part of the
   borrow check); the direct forms are. Here a list is gone over by position and a map or a set as it was when
   the loop started.
-- `reserve`, `clone`; an `IHashable`
+- `reserve` on a collection that is made (room is taken when it is made, `withCapacity`); an `IHashable`
   type with its own `equals` or `hash`.
 - What Unicode has beyond the tables of 635 and the normal forms (1599): grapheme clusters, sorting by a language, the width
   of a character, the title case, the Turkish and Azeri case mappings (640), and names in Unicode in the
