@@ -149,7 +149,7 @@ public struct ZipReader {
         if limit < 0 {
             panic($"a limit of {limit} bytes: it is 0 or more")
         }
-        long start = try this.dataStart(entry, (long)limit)
+        long start = try this.dataStart(entry, limit)
         var out = List<byte>()
         var crc = Crc32()
         if entry.method == 0 {
@@ -160,7 +160,7 @@ public struct ZipReader {
                 try this.fill(ref buffer[..count])
                 crc.update(buffer[..count])
                 out.addAll(buffer[..count])
-                left -= (long)count
+                left -= count
             }
         } else {
             var inflater = ref this.inflater
@@ -175,14 +175,14 @@ public struct ZipReader {
             }
             long left = entry.compressedSize
             nint stop = nint.MaxValue
-            if entry.size < (long)nint.MaxValue {
+            if entry.size < nint.MaxValue {
                 stop = (nint)entry.size + 1
             }
             while inflater.mode != InflateDone {
                 try feed(ref this.source, ref inflater, ref left)
                 var result = inflater.run(stop)
-                try openedAs(result, entry, start, start + inflater.inBase + (long)inflater.inPos)
-                if (long)inflater.outLen > entry.size {
+                try openedAs(result, entry, start, start + inflater.inBase + inflater.inPos)
+                if inflater.outLen > entry.size {
                     return Error(ZipError.SizeMismatch(entry.name.clone()))
                 }
                 if inflater.mode != InflateDone && inflater.inEof && inflater.inPos == inflater.inEnd {
@@ -201,7 +201,7 @@ public struct ZipReader {
                 out.addAll(inflater.out[..inflater.outLen])
             }
         }
-        try this.verify(entry, crc.value(), (long)out.length())
+        try this.verify(entry, crc.value(), out.length())
         return Ok(out)
     }
 
@@ -222,7 +222,7 @@ public struct ZipReader {
                 try this.fill(ref buffer[..count])
                 crc.update(buffer[..count])
                 try written(target.writeBytes(buffer[..count]))
-                left -= (long)count
+                left -= count
             }
             given = entry.size
         } else {
@@ -233,8 +233,8 @@ public struct ZipReader {
             while inflater.mode != InflateDone {
                 try feed(ref this.source, ref inflater, ref left)
                 var result = inflater.run(inflater.outLen + 65536)
-                try openedAs(result, entry, start, start + inflater.inBase + (long)inflater.inPos)
-                if inflater.outBase + (long)inflater.outLen > entry.size {
+                try openedAs(result, entry, start, start + inflater.inBase + inflater.inPos)
+                if inflater.outBase + inflater.outLen > entry.size {
                     return Error(ZipError.SizeMismatch(entry.name.clone()))
                 }
                 if inflater.mode != InflateDone && inflater.inEof && inflater.inPos == inflater.inEnd && inflater.outLen == from {
@@ -249,13 +249,13 @@ public struct ZipReader {
                     nint rest = inflater.outLen - cut
                     inflater.out[0..rest].copyFrom(inflater.out[cut..cut + rest])
                     inflater.outLen = rest
-                    inflater.outBase += (long)cut
+                    inflater.outBase += cut
                     inflater.counted = 0
                     from = rest
                 }
             }
             try ended(read inflater, left, entry, start)
-            given = inflater.outBase + (long)inflater.outLen
+            given = inflater.outBase + inflater.outLen
         }
         return this.verify(entry, crc.value(), given)
     }
@@ -281,8 +281,8 @@ public struct ZipReader {
         if uint.fromLittleEndian(header[0..4]) != 0x0403_4B50 {
             return Error(ZipError.Corrupt(entry.offset))
         }
-        nint nameLength = (nint)ushort.fromLittleEndian(header[26..28])
-        nint extraLength = (nint)ushort.fromLittleEndian(header[28..30])
+        nint nameLength = ushort.fromLittleEndian(header[26..28])
+        nint extraLength = ushort.fromLittleEndian(header[28..30])
         var name = List<byte>.repeat(0, nameLength)
         try this.fill(ref name)
         bool same = false
@@ -294,7 +294,7 @@ public struct ZipReader {
         if !same {
             return Error(ZipError.NameMismatch(entry.name.clone()))
         }
-        long start = entry.offset + 30 + (long)nameLength + (long)extraLength
+        long start = entry.offset + 30 + nameLength + extraLength
         if start + entry.compressedSize > entry.bound {
             return Error(ZipError.Overlap(entry.name.clone()))
         }
@@ -368,9 +368,9 @@ public struct ZipReader {
         nint at = block.length() - 22
         while at >= 0 {
             if block[at] == 0x50 && block[at + 1] == 0x4B && block[at + 2] == 5 && block[at + 3] == 6 {
-                nint comment = (nint)ushort.fromLittleEndian(block[at + 20..at + 22])
+                nint comment = ushort.fromLittleEndian(block[at + 20..at + 22])
                 if at + 22 + comment <= block.length() {
-                    found = (long)at
+                    found = at
                 }
                 break
             }
@@ -381,9 +381,9 @@ public struct ZipReader {
         }
         nint e = (nint)found
         long endAt = size - tail + found
-        ulong records = (ulong)ushort.fromLittleEndian(block[e + 10..e + 12])
-        ulong directorySize = (ulong)uint.fromLittleEndian(block[e + 12..e + 16])
-        ulong directoryOffset = (ulong)uint.fromLittleEndian(block[e + 16..e + 20])
+        ulong records = ushort.fromLittleEndian(block[e + 10..e + 12])
+        ulong directorySize = uint.fromLittleEndian(block[e + 12..e + 16])
+        ulong directoryOffset = uint.fromLittleEndian(block[e + 16..e + 20])
         bool wide = false
         if records == 0xFFFF || directorySize == 0xFFFF_FFFF || directoryOffset == 0xFFFF_FFFF {
             // The zip64 end record, which the locator just before the end record points at.
@@ -455,8 +455,8 @@ public struct ZipReader {
         // name of another key with the same hash, which is all but never seen, goes to `others`.
         var keys = HashMap<ulong, nint>()
         var others = HashSet<string>()
-        while w.before + (long)w.at < w.size {
-            long position = directoryAt + w.before + (long)w.at
+        while w.before + w.at < w.size {
+            long position = directoryAt + w.before + w.at
             if !try directoryHolds(ref this, ref w, 46) {
                 return Error(ZipError.Corrupt(position))
             }
@@ -464,7 +464,7 @@ public struct ZipReader {
             if uint.fromLittleEndian(w.held[p..p + 4]) != 0x0201_4B50 {
                 return Error(ZipError.Corrupt(position))
             }
-            nint length = 46 + (nint)ushort.fromLittleEndian(w.held[p + 28..p + 30]) + (nint)ushort.fromLittleEndian(w.held[p + 30..p + 32]) + (nint)ushort.fromLittleEndian(w.held[p + 32..p + 34])
+            nint length = 46 + (nint)ushort.fromLittleEndian(w.held[p + 28..p + 30]) + ushort.fromLittleEndian(w.held[p + 30..p + 32]) + ushort.fromLittleEndian(w.held[p + 32..p + 34])
             if !try directoryHolds(ref this, ref w, length) {
                 return Error(ZipError.Corrupt(position))
             }
@@ -500,7 +500,7 @@ public struct ZipReader {
             nint place = starts.lowerBound(entry.offset)
             long next = starts[place + 1]
             // Each part taken from the room that is left, so that no sum can overflow.
-            long room = next - entry.offset - 30 - (long)nameSize(read entry)
+            long room = next - entry.offset - 30 - nameSize(read entry)
             if next == entry.offset || room < 0 || entry.compressedSize > room {
                 return Error(ZipError.Overlap(entry.name.clone()))
             }
@@ -524,7 +524,7 @@ struct DirectoryWindow {
 // of the block is moved to its front and the rest read after it; a record longer than the block
 // makes it as long.
 Result<bool, ZipError> directoryHolds(ref ZipReader reader, ref DirectoryWindow w, nint count) {
-    if w.before + (long)w.at + (long)count > w.size {
+    if w.before + w.at + count > w.size {
         return Ok(false)
     }
     if w.at + count <= w.end {
@@ -532,7 +532,7 @@ Result<bool, ZipError> directoryHolds(ref ZipReader reader, ref DirectoryWindow 
     }
     nint left = w.end - w.at
     w.held[0..left].copyFrom(w.held[w.at..w.end])
-    w.before += (long)w.at
+    w.before += w.at
     w.at = 0
     w.end = left
     if count > w.held.length() {
@@ -540,7 +540,7 @@ Result<bool, ZipError> directoryHolds(ref ZipReader reader, ref DirectoryWindow 
         longer[0..left].copyFrom(w.held[0..left])
         w.held = longer
     }
-    nint more = (nint)((long)(w.held.length() - left)).min(w.size - w.before - (long)left)
+    nint more = (nint)((long)(w.held.length() - left)).min(w.size - w.before - left)
     try reader.fill(ref w.held[left..left + more])
     w.end = left + more
     return Ok(true)
@@ -556,7 +556,7 @@ ulong keyHash(read string name) {
         if b >= 128 {
             hash = 0xCBF2_9CE4_8422_2325
             for c in nameKey(name).asBytes() {
-                hash = (hash ^ (ulong)c).wrappingMultiply(0x0000_0100_0000_01B3)
+                hash = (hash ^ c).wrappingMultiply(0x0000_0100_0000_01B3)
             }
             return hash
         }
@@ -564,24 +564,24 @@ ulong keyHash(read string name) {
         if c >= 65 && c <= 90 {
             c += 32
         }
-        hash = (hash ^ (ulong)c).wrappingMultiply(0x0000_0100_0000_01B3)
+        hash = (hash ^ c).wrappingMultiply(0x0000_0100_0000_01B3)
     }
     return hash
 }
 
 // The entry whose record begins at `p` of the central directory, at `position` in the archive.
 Result<ZipEntry, ZipError> entryAt(read List<byte> d, nint p, long position, long base) {
-    int flags = (int)ushort.fromLittleEndian(d[p + 8..p + 10])
-    int method = (int)ushort.fromLittleEndian(d[p + 10..p + 12])
-    int dosTime = (int)ushort.fromLittleEndian(d[p + 12..p + 14])
-    int dosDate = (int)ushort.fromLittleEndian(d[p + 14..p + 16])
+    int flags = ushort.fromLittleEndian(d[p + 8..p + 10])
+    int method = ushort.fromLittleEndian(d[p + 10..p + 12])
+    int dosTime = ushort.fromLittleEndian(d[p + 12..p + 14])
+    int dosDate = ushort.fromLittleEndian(d[p + 14..p + 16])
     uint crc = uint.fromLittleEndian(d[p + 16..p + 20])
-    ulong compressed = (ulong)uint.fromLittleEndian(d[p + 20..p + 24])
-    ulong size = (ulong)uint.fromLittleEndian(d[p + 24..p + 28])
-    nint nameLength = (nint)ushort.fromLittleEndian(d[p + 28..p + 30])
-    nint extraLength = (nint)ushort.fromLittleEndian(d[p + 30..p + 32])
-    nint commentLength = (nint)ushort.fromLittleEndian(d[p + 32..p + 34])
-    ulong offset = (ulong)uint.fromLittleEndian(d[p + 42..p + 46])
+    ulong compressed = uint.fromLittleEndian(d[p + 20..p + 24])
+    ulong size = uint.fromLittleEndian(d[p + 24..p + 28])
+    nint nameLength = ushort.fromLittleEndian(d[p + 28..p + 30])
+    nint extraLength = ushort.fromLittleEndian(d[p + 30..p + 32])
+    nint commentLength = ushort.fromLittleEndian(d[p + 32..p + 34])
+    ulong offset = uint.fromLittleEndian(d[p + 42..p + 46])
     nint nameAt = p + 46
     if nameAt + nameLength + extraLength + commentLength > d.length() {
         return Error(ZipError.Corrupt(position))
@@ -604,8 +604,8 @@ Result<ZipEntry, ZipError> entryAt(read List<byte> d, nint p, long position, lon
     nint x = nameAt + nameLength
     nint extraEnd = x + extraLength
     while extraEnd - x >= 4 {
-        int tag = (int)ushort.fromLittleEndian(d[x..x + 2])
-        nint length = (nint)ushort.fromLittleEndian(d[x + 2..x + 4])
+        int tag = ushort.fromLittleEndian(d[x..x + 2])
+        nint length = ushort.fromLittleEndian(d[x + 2..x + 4])
         nint at = x + 4
         if at + length > extraEnd {
             break
@@ -634,12 +634,12 @@ Result<ZipEntry, ZipError> entryAt(read List<byte> d, nint p, long position, lon
             }
         } else if tag == 0x5455 {
             if length >= 5 && d[at] & 1 != 0 {
-                seconds = (long)uint.fromLittleEndian(d[at + 1..at + 5])
+                seconds = uint.fromLittleEndian(d[at + 1..at + 5])
                 nanoseconds = 0
             }
         } else if tag == 0x5855 || tag == 0x000D {
             if length >= 8 {
-                seconds = (long)uint.fromLittleEndian(d[at + 4..at + 8])
+                seconds = uint.fromLittleEndian(d[at + 4..at + 8])
                 nanoseconds = 0
             }
         } else if tag == 0x000A {
@@ -647,8 +647,8 @@ Result<ZipEntry, ZipError> entryAt(read List<byte> d, nint p, long position, lon
             // the change in tenths of a microsecond since 1601.
             nint a = at + 4
             while fieldEnd - a >= 4 {
-                int attribute = (int)ushort.fromLittleEndian(d[a..a + 2])
-                nint attributeLength = (nint)ushort.fromLittleEndian(d[a + 2..a + 4])
+                int attribute = ushort.fromLittleEndian(d[a..a + 2])
+                nint attributeLength = ushort.fromLittleEndian(d[a + 2..a + 4])
                 if a + 4 + attributeLength > fieldEnd {
                     break
                 }
@@ -714,11 +714,11 @@ Result<void, ZipError> feed(ref ISeekableReader source, ref Inflater inflater, r
     if inflater.inEof || inflater.inEnd - inflater.inPos >= InflateAhead {
         return Ok()
     }
-    nint held = (nint)(inflater.bits >> 3)
+    nint held = inflater.bits >> 3
     nint first = inflater.inPos - held
     nint unread = inflater.inEnd - first
     inflater.input[0..unread].copyFrom(inflater.input[first..first + unread])
-    inflater.inBase += (long)first
+    inflater.inBase += first
     inflater.inPos = held
     inflater.inEnd = unread
     while left > 0 && inflater.inEnd < InflateAhead {
@@ -730,7 +730,7 @@ Result<void, ZipError> feed(ref ISeekableReader source, ref Inflater inflater, r
                     return Error(ZipError.Truncated)
                 }
                 inflater.inEnd += count
-                left -= (long)count
+                left -= count
             }
             Error(error) => return Error(ZipError.Io(error))
         }
@@ -774,7 +774,7 @@ void restart(ref Inflater inflater, long limit) {
 // The end of an entry's DEFLATE stream must be the end of its compressed size.
 Result<void, ZipError> ended(read Inflater inflater, long left, read ZipEntry entry, long start) {
     if left > 0 || inflater.inPos < inflater.inEnd {
-        long position = start + inflater.inBase + (long)inflater.inPos
+        long position = start + inflater.inBase + inflater.inPos
         return Error(ZipError.Corrupt(position))
     }
     return Ok()
@@ -931,12 +931,12 @@ public struct ZipWriter : IClosable {
         try this.allowed(name, false)
         var record = recordOf(name, method, modified, 0)
         record.crc = Crc32.of(data)
-        record.size = (long)data.length()
+        record.size = data.length()
         record.offset = this.at
         if method == ZipMethod.Deflated {
             deflateRestart(ref this.deflater)
             deflateRun(ref this.deflater, data, DeflateFinish)
-            record.compressedSize = (long)this.deflater.out.length()
+            record.compressedSize = this.deflater.out.length()
             try this.header(read record)
             try this.putCompressed()
         } else {
@@ -967,17 +967,17 @@ public struct ZipWriter : IClosable {
                 Error(error) => return Error(ZipError.Io(error))
             }
             crc.update(buffer[..count])
-            size += (long)count
+            size += count
             if method == ZipMethod.Stored {
                 if count == 0 {
                     break
                 }
                 try this.put(buffer[..count])
-                compressed += (long)count
+                compressed += count
             } else {
                 deflateRun(ref this.deflater, buffer[..count], count == 0 ? DeflateFinish : DeflateNoFlush)
                 if this.deflater.out.length() >= 65536 || count == 0 {
-                    compressed += (long)this.deflater.out.length()
+                    compressed += this.deflater.out.length()
                     try this.putCompressed()
                 }
                 if count == 0 {
@@ -1024,8 +1024,8 @@ public struct ZipWriter : IClosable {
         for record in read this.records {
             centralRecord(ref out, record)
         }
-        long size = (long)out.length()
-        long count = (long)this.records.length()
+        long size = out.length()
+        long count = this.records.length()
         if count >= 0xFFFF || size >= 0xFFFF_FFFF || start >= 0xFFFF_FFFF {
             // zip64's end record and its locator.
             long record = start + size
@@ -1120,7 +1120,7 @@ public struct ZipWriter : IClosable {
 
     Result<void, ZipError> put(ref this, read byte[] bytes) {
         try written(this.target.writeBytes(bytes))
-        this.at += (long)bytes.length()
+        this.at += bytes.length()
         return Ok()
     }
 }

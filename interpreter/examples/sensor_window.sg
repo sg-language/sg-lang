@@ -27,7 +27,7 @@ struct Window {
         for v in this.values[..this.count] {
             total += v
         }
-        return (int)(total / (long)this.count)
+        return (int)(total / this.count)
     }
 }
 

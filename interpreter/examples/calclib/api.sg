@@ -138,14 +138,14 @@ Result<double, CalcError> sumText(read Scope scope, read CString text, read CStr
     var source = try fromC(text)
     var variable = try fromC(name)
     _ = try parse(read source)
-    long count = (long)to - (long)from + 1
+    long count = (long)to - from + 1
     if count <= 0 {
         return Ok(0.0)
     }
     var tasks = List<Task<Result<double, CalcError>>>()
     for part in 0..4 {
-        long low = (long)from + count * (long)part / 4
-        long high = (long)from + count * (long)(part + 1) / 4
+        long low = from + count * part / 4
+        long high = from + count * (part + 1) / 4
         tasks.add(Task.run(sumPart, source.clone(), variable.clone(), scope.copy(), low, high))
     }
     double total = 0.0

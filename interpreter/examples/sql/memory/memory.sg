@@ -84,7 +84,7 @@ struct MemoryConnection : IConnection {
                     at += 1
                 }
                 this.tables[table].rows = kept
-                return Ok((long)chosen.length())
+                return Ok(chosen.length())
             }
             Select(_, _, _) => return Error(DbError.Statement("a select gives rows: run it with query"))
         }

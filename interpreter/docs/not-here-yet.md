@@ -318,8 +318,8 @@
   Linux, datagrams, who the other side is (`SO_PEERCRED`), a descriptor sent over one, and `socketpair` (1964).
   The sizes of a socket's buffers, `SO_LINGER`, `SO_REUSEPORT` and timeouts of a call of the network (1968).
   `checked` on its own, in a value with one
-  owner (`checked int hits` in a plain struct, the design's `RefCell` outside `Rc`). `List<shared T>.clone()`,
-  since a list has no `clone` yet, so the design's hint "loop over a copy" is not given. A conflict through two
+  owner (`checked int hits` in a plain struct, the design's `RefCell` outside `Rc`). The design's hint "loop over a
+  copy" (`List<shared T>.clone()`) is not given. A conflict through two
   items of one list (`xs[i]` and `xs[j]`) is left to run time even when `i` and `j` are the same name.
 - An alias of a collection used to build it (`Names()`, 330). Running the tests of one module only.
 - A collection changed inside its own `for` through another `ref` to it is not caught (it is part of the

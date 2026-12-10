@@ -58,7 +58,7 @@ public struct Unicode {
         while at < bytes.length() {
             // The character at `at`, decoded here and not by a function: a call of one took a fifth of
             // the time, and one small enough to be put in its place a tenth more (choice 2299).
-            uint code = (uint)bytes[at]
+            uint code = bytes[at]
             nint size = 1
             if code >= 0xF0 {
                 code = ((code & 0x07) << 18) | (((uint)bytes[at + 1] & 0x3F) << 12) | (((uint)bytes[at + 2] & 0x3F) << 6) | ((uint)bytes[at + 3] & 0x3F)
@@ -185,7 +185,7 @@ const uint PackedCode = 0x1FFFFF
 ulong normRecord(uint code) {
     var mid = (nint)NormTop[(nint)(code >> 9)] << 5
     var leaf = (nint)NormMid[mid | (nint)((code >> 4) & 31)] << 4
-    return NormRecords[(nint)NormLeaf[leaf | (nint)(code & 15)]]
+    return NormRecords[NormLeaf[leaf | (nint)(code & 15)]]
 }
 
 // The bits by which the quick check says a character may change: No, and Maybe for C and KC.
@@ -282,7 +282,7 @@ void finish(ref List<uint> piece, ref List<ulong> order, bool compose, ref strin
         if end - at > 1 {
             order.clear()
             for k in at..end {
-                order.add(((ulong)(piece[k] >> 24) << 56) | ((ulong)(k - at) << 22) | (ulong)(piece[k] & 0x3FFFFF))
+                order.add(((ulong)(piece[k] >> 24) << 56) | ((ulong)(k - at) << 22) | (piece[k] & 0x3FFFFF))
             }
             order.sort()
             for k in at..end {
@@ -335,7 +335,7 @@ uint composed(uint first, uint second) {
     if first >= HangulFirst && first < HangulFirst + HangulCount && (first - HangulFirst) % HangulTCount == 0 && second > HangulT && second < HangulT + HangulTCount {
         return first + second - HangulT
     }
-    var at = NormPairKeys.binarySearch(((ulong)first << 21) | (ulong)second) ?? -1
+    var at = NormPairKeys.binarySearch(((ulong)first << 21) | second) ?? -1
     if at < 0 {
         return 0
     }

@@ -73,14 +73,14 @@ public struct MemoryReader : ISeekableReader, IAsyncReader {
 
     // What comes next, as much as the buffer holds; 0 at the end.
     public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
-        long left = (long)this.bytes.length() - this.at
+        long left = this.bytes.length() - this.at
         if left <= 0 {
             return Ok(0)
         }
         nint from = (nint)this.at
         nint count = buffer.length().min((nint)left)
         buffer[0..count].copyFrom(this.bytes[from..from + count])
-        this.at += (long)count
+        this.at += count
         return Ok(count)
     }
 
@@ -101,7 +101,7 @@ public struct MemoryReader : ISeekableReader, IAsyncReader {
                 offset = by
             }
             End(by) => {
-                base = (long)this.bytes.length()
+                base = this.bytes.length()
                 offset = by
             }
         }

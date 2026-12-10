@@ -43,7 +43,10 @@ DESCRIPTION
      next to a long in arithmetic: count * size is a long when either is. Two
      ints still give an int, and the long comes only after: long bytes =
      megabytes * 1048576 multiplies in 32 bits and can overflow.
-     (long)megabytes * 1048576 makes the long first.
+     (long)megabytes * 1048576 makes the long first. A cast where the int
+     would have become a long anyway, long total = (long)count or total +
+     (long)count, changes nothing: the editor shows it dimmed and takes it
+     away when asked.
 
      Nothing becomes smaller on its own. A long goes to an int with (int),
      which stops the program when the value does not fit (a release build

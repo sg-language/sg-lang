@@ -1496,7 +1496,7 @@ void regexAddRange(ref List<int> ranges, int low, int high) {
 List<int> regexNormal(read List<int> ranges) {
     var keys = List<long>()
     for i in 0..ranges.length() / 2 {
-        keys.add(((long)ranges[2 * i] << 21) | (long)ranges[2 * i + 1])
+        keys.add(((long)ranges[2 * i] << 21) | ranges[2 * i + 1])
     }
     keys.sort()
     var out = List<int>()
@@ -1628,7 +1628,7 @@ List<List<int>> regexCategoryKeys() {
     }
     for code in 0..RegexLastFolded + 1 {
         if code < 0xD800 || code > 0xDFFF {
-            regexAddKey(ref all[(nint)regexCategory((char)code)], code)
+            regexAddKey(ref all[regexCategory((char)code)], code)
         }
     }
     for i in 0..30 {
@@ -2612,7 +2612,7 @@ int regexDfaStart(ref RegexDfa d, int flags) {
 // The move of the state at row `row` on the character `ch` (-1 for the end of the text): the row
 // of the next state times two, plus one when a match ends before `ch`.
 int regexDfaStep(read Regex re, read List<RegexInst> code, ref RegexDfa d, int row, int ch) {
-    nint s = (nint)row / RegexDfaWidth
+    nint s = row / RegexDfaWidth
     int flags = d.flags[s]
     d.count = 0
     for k in d.setStart[s]..d.setStart[s + 1] {
@@ -2665,7 +2665,7 @@ int regexDfaStep(read Regex re, read List<RegexInst> code, ref RegexDfa d, int r
 int regexDfaMove(read Regex re, read List<RegexInst> code, ref RegexDfa d, int s, int ch) {
     int t = -1
     if ch < 0 {
-        t = d.table[(nint)s + RegexDfaEnd]
+        t = d.table[s + RegexDfaEnd]
     } else if ch < 0x80 {
         t = d.table[(nint)s + ch]
     } else {
@@ -2681,7 +2681,7 @@ int regexDfaMove(read Regex re, read List<RegexInst> code, ref RegexDfa d, int s
     }
     if d.resets == resets {
         if ch < 0 {
-            d.table[(nint)s + RegexDfaEnd] = t
+            d.table[s + RegexDfaEnd] = t
         } else if ch < 0x80 {
             d.table[(nint)s + ch] = t
         } else if d.used + RegexDfaWideCost <= RegexDfaBudget {

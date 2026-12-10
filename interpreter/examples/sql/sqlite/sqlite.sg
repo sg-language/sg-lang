@@ -131,7 +131,7 @@ CFunc<raw void, void> transient() {
 
 // The one statement in `text`, with `args` bound to its `?`.
 Result<raw sqlite3_stmt, DbError> prepare(raw sqlite3 db, read string text, read DbValue[] args) {
-    if text.length() >= (nint)int.MaxValue {
+    if text.length() >= int.MaxValue {
         return Error(DbError.Statement("a statement too long for SQLite"))
     }
     // SQLite reads a text up to its zero byte, so one inside would hide what follows it.
@@ -201,7 +201,7 @@ int bind(raw sqlite3_stmt statement, int index, read DbValue value) {
         Integer(number) => return unsafe sqlite3_bind_int64(statement, index, number)
         Real(number) => return unsafe sqlite3_bind_double(statement, index, number)
         Text(text) => {
-            if text.length() > (nint)int.MaxValue {
+            if text.length() > int.MaxValue {
                 return 18
             }
             // An empty text has no address, and no address is how SQLite is given a null.
@@ -212,7 +212,7 @@ int bind(raw sqlite3_stmt statement, int index, read DbValue value) {
             return unsafe sqlite3_bind_text(statement, index, text.asBytes().pointer(), (int)text.length(), transient())
         }
         Bytes(data) => {
-            if data.length() > (nint)int.MaxValue {
+            if data.length() > int.MaxValue {
                 return 18
             }
             if data.length() == 0 {
@@ -258,7 +258,7 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
         } else if unsafe sqlite3_total_changes(db) != before {
             // `sqlite3_changes` keeps the count of the last statement that changed rows, so one that
             // changes none (`create table`) would give the count of the statement before it.
-            result = Ok((long)unsafe sqlite3_changes(db))
+            result = Ok(unsafe sqlite3_changes(db))
         }
         _ = unsafe sqlite3_reset(this.kept)
         _ = unsafe sqlite3_clear_bindings(this.kept)

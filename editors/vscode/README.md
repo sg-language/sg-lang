@@ -44,7 +44,9 @@ when it gets there and `sg build --release` refuses it. A name that is not known
 comes with the nearest one as a quick fix that is not the preferred one: `sg: did you mean `total`?`.
 While a declaration is wrong, what is shown of the names comes from the program checked without it.
 When the program
-has no error, a `use` line that brings no name the file uses is shown dimmed.
+has no error, a `use` line that brings no name the file uses is shown dimmed, and so is a cast of an
+integer that changes nothing where it stands (`long total = (long)count`), with the quick fix
+`sg: take the cast away`.
 
 ## What a name is
 

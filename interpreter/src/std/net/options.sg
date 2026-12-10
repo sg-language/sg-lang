@@ -64,13 +64,13 @@ public struct UdpOptions {
     // The size of the buffer for datagrams that came, as the system gives it.
     public Result<nint, IoError> receiveBufferSize(read UdpSocket socket) {
         var n = names()
-        return Ok((nint)(try getInt(socket, n.socketLevel, n.receiveBuffer)))
+        return Ok(try getInt(socket, n.socketLevel, n.receiveBuffer))
     }
 
     // The size of the buffer for datagrams that are sent, as the system gives it.
     public Result<nint, IoError> sendBufferSize(read UdpSocket socket) {
         var n = names()
-        return Ok((nint)(try getInt(socket, n.socketLevel, n.sendBuffer)))
+        return Ok(try getInt(socket, n.socketLevel, n.sendBuffer))
     }
 
     // A socket at `host:port`, as `UdpSocket.bind` takes it, that other sockets of this program and
@@ -97,9 +97,9 @@ public struct UdpOptions {
             handle = unsafe WSASocketW(family, Datagram, UdpProtocol, null, 0, 0x81)
         } else if OperatingSystem.isLinux() {
             // SOCK_CLOEXEC: not handed to programs this one starts.
-            handle = (long)unsafe socket(family, Datagram | 0x80000, 0)
+            handle = unsafe socket(family, Datagram | 0x80000, 0)
         } else {
-            handle = (long)unsafe socket(family, Datagram, 0)
+            handle = unsafe socket(family, Datagram, 0)
         }
         if handle == -1 {
             return Error(lastError())

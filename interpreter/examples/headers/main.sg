@@ -102,7 +102,7 @@ void main() {
         files[0] = file
         ips[0] = ip
         print(c_bmp_offset((raw void)files) == file.dataOffset)
-        print(c_ip_version((raw void)ips) == (int)ip.version)
+        print(c_ip_version((raw void)ips) == ip.version)
         print(c_ip_source((raw void)ips) == ip.source.value)
         Memory.free(ips)
         Memory.free(files)

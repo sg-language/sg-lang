@@ -283,7 +283,7 @@ public struct Decompressor : IReader {
         match string.fromUtf8(this.inflater.out[from..end]) {
             Ok(text) => target.write(text)
             Error(cause) => {
-                long position = this.inflater.outBase + (long)from + (long)cause.position
+                long position = this.inflater.outBase + from + cause.position
                 return Error(CompressError.Io(IoError.InvalidText(position)))
             }
         }
@@ -293,7 +293,7 @@ public struct Decompressor : IReader {
     // How many of the opened bytes may be given: all of them, or those up to the limit.
     nint ready(read this) {
         long allowed = this.inflater.limit - this.inflater.outBase
-        if (long)this.inflater.outLen > allowed {
+        if this.inflater.outLen > allowed {
             return (nint)allowed
         }
         return this.inflater.outLen
@@ -318,7 +318,7 @@ public struct Decompressor : IReader {
         if this.failed != FailedNot {
             return Error(this.failure())
         }
-        if this.inflater.outBase + (long)this.inflater.outLen > this.inflater.limit {
+        if this.inflater.outBase + this.inflater.outLen > this.inflater.limit {
             return Error(CompressError.TooLarge)
         }
         this.forget()
@@ -356,7 +356,7 @@ public struct Decompressor : IReader {
             if this.ready() - this.given > waiting {
                 return Ok(true)
             }
-            if this.inflater.outBase + (long)this.inflater.outLen > this.inflater.limit {
+            if this.inflater.outBase + this.inflater.outLen > this.inflater.limit {
                 return Error(CompressError.TooLarge)
             }
             if this.inflater.mode != InflateDone {
@@ -398,11 +398,11 @@ public struct Decompressor : IReader {
     // never send before it hears back (choice 3001).
     Result<void, CompressError> refill(ref this) {
         // The whole bytes the bits still hold are kept too: a stored block gives them back.
-        nint held = (nint)(this.inflater.bits >> 3)
+        nint held = this.inflater.bits >> 3
         nint start = this.inflater.inPos - held
         nint unread = this.inflater.inEnd - start
         this.inflater.input[0..unread].copyFrom(this.inflater.input[start..start + unread])
-        this.inflater.inBase += (long)start
+        this.inflater.inBase += start
         this.inflater.inPos = held
         this.inflater.inEnd = unread
         if this.inflater.inEof {
@@ -432,7 +432,7 @@ public struct Decompressor : IReader {
         nint rest = this.inflater.outLen - cut
         this.inflater.out[0..rest].copyFrom(this.inflater.out[cut..cut + rest])
         this.inflater.outLen = rest
-        this.inflater.outBase += (long)cut
+        this.inflater.outBase += cut
         this.inflater.counted -= cut
         this.given -= cut
     }
@@ -504,7 +504,7 @@ Result<List<byte>, CompressError> inflateAll(int format, read byte[] data, nint 
     if limit < 0 {
         panic($"a limit of {limit} bytes: it is 0 or more")
     }
-    var inflater = inflaterNew(format, (long)limit)
+    var inflater = inflaterNew(format, limit)
     inflater.input.addAll(data)
     inflater.inEnd = data.length()
     inflater.inEof = true
@@ -517,12 +517,12 @@ Result<List<byte>, CompressError> inflateAll(int format, read byte[] data, nint 
     // past 1,032 times the input, the most DEFLATE can open into.
     long guess = (long)data.length() * 4
     if format == DeflateGzip && data.length() >= 18 {
-        guess = (long)uint.fromLittleEndian(data[data.length() - 4..])
+        guess = uint.fromLittleEndian(data[data.length() - 4..])
     }
-    guess = guess.min((long)data.length() * 1032).min((long)limit) + 512
+    guess = guess.min((long)data.length() * 1032).min(limit) + 512
     inflater.out = List<byte>.repeat(0, (nint)((guess + 4095) / 4096 * 4096))
     try inflater.run(stop)
-    if (long)inflater.outLen > inflater.limit {
+    if inflater.outLen > inflater.limit {
         return Error(CompressError.TooLarge)
     }
     if inflater.mode != InflateDone {
@@ -764,7 +764,7 @@ void deflateRestart(ref DeflateState s) {
     if s.totalIn <= DeflateRestartScan {
         var w = s.window[..]
         for p in 0..(nint)s.totalIn {
-            s.head[((nint)w[p] << 10 ^ (nint)w[p + 1] << 5 ^ (nint)w[p + 2]) & DeflateHashMask] = 0
+            s.head[((nint)w[p] << 10 ^ (nint)w[p + 1] << 5 ^ w[p + 2]) & DeflateHashMask] = 0
         }
     } else {
         for i in 0..s.head.length() {
@@ -843,7 +843,7 @@ void deflateRead(ref DeflateState s, read byte[] input, ref nint at, nint to, ni
     } else if s.format == DeflateGzip {
         s.crc.update(input[at..at + count])
     }
-    s.totalIn += (long)count
+    s.totalIn += count
     at += count
 }
 
@@ -897,9 +897,9 @@ void deflateFill(ref DeflateState s, read byte[] input, ref nint at) {
         if s.lookahead + s.insert >= 3 {
             nint str = s.strstart - s.insert
             s.insH = s.window[str]
-            s.insH = ((s.insH << 5) ^ (nint)s.window[str + 1]) & DeflateHashMask
+            s.insH = ((s.insH << 5) ^ s.window[str + 1]) & DeflateHashMask
             while s.insert > 0 {
-                s.insH = ((s.insH << 5) ^ (nint)s.window[str + 2]) & DeflateHashMask
+                s.insH = ((s.insH << 5) ^ s.window[str + 2]) & DeflateHashMask
                 s.prev[str & DeflateWMask] = s.head[s.insH]
                 s.head[s.insH] = (ushort)str
                 str += 1
@@ -917,7 +917,7 @@ void deflateFill(ref DeflateState s, read byte[] input, ref nint at) {
 
 // zlib's INSERT_STRING: the three bytes at `str` into their chain; the place before them on it.
 nint insertString(ref DeflateState s, nint str) {
-    s.insH = ((s.insH << 5) ^ (nint)s.window[str + 2]) & DeflateHashMask
+    s.insH = ((s.insH << 5) ^ s.window[str + 2]) & DeflateHashMask
     ushort head = s.head[s.insH]
     s.prev[str & DeflateWMask] = head
     s.head[s.insH] = (ushort)str
@@ -959,7 +959,7 @@ nint longestMatch(ref DeflateState s, nint curMatch) {
                 ulong apart = ulong.fromLittleEndian(s.window[scan + length..scan + length + 8]) ^
                     ulong.fromLittleEndian(s.window[candidate + length..candidate + length + 8])
                 if apart != 0 {
-                    length += (nint)(apart.trailingZeros() >> 3)
+                    length += apart.trailingZeros() >> 3
                     differs = true
                     break
                 }
@@ -1000,7 +1000,7 @@ bool tallyLiteral(ref DeflateState s, byte c) {
     s.symDist[s.symNext] = 0
     s.symLc[s.symNext] = c
     s.symNext += 1
-    s.freq[TreeL + (nint)c] += 1
+    s.freq[TreeL + c] += 1
     return s.symNext == DeflateSymEnd
 }
 
@@ -1009,7 +1009,7 @@ bool tallyMatch(ref DeflateState s, nint dist, nint length) {
     s.symDist[s.symNext] = (ushort)dist
     s.symLc[s.symNext] = (byte)length
     s.symNext += 1
-    s.freq[TreeL + (nint)DeflateLengthCode[length] + 257] += 1
+    s.freq[TreeL + DeflateLengthCode[length] + 257] += 1
     s.freq[TreeD + distCode(dist - 1)] += 1
     return s.symNext == DeflateSymEnd
 }
@@ -1058,7 +1058,7 @@ int deflateFast(ref DeflateState s, read byte[] input, ref nint at, int flush) {
                 s.strstart += s.matchLength
                 s.matchLength = 0
                 s.insH = s.window[s.strstart]
-                s.insH = ((s.insH << 5) ^ (nint)s.window[s.strstart + 1]) & DeflateHashMask
+                s.insH = ((s.insH << 5) ^ s.window[s.strstart + 1]) & DeflateHashMask
             }
         } else {
             full = tallyLiteral(ref s, s.window[s.strstart])
@@ -1202,7 +1202,7 @@ int deflateStored(ref DeflateState s, read byte[] input, ref nint at, int flush)
             } else if s.format == DeflateGzip {
                 s.crc.update(input[at..at + length])
             }
-            s.totalIn += (long)length
+            s.totalIn += length
             at += length
         }
         if last {
@@ -1361,10 +1361,10 @@ void downHeap(ref DeflateState s, nint tree, nint start) {
     int v = s.heap[k]
     nint j = k << 1
     while j <= s.heapLen {
-        if j < s.heapLen && smaller(read s, tree, (nint)s.heap[j + 1], (nint)s.heap[j]) {
+        if j < s.heapLen && smaller(read s, tree, s.heap[j + 1], s.heap[j]) {
             j += 1
         }
-        if smaller(read s, tree, (nint)v, (nint)s.heap[j]) {
+        if smaller(read s, tree, v, s.heap[j]) {
             break
         }
         s.heap[k] = s.heap[j]
@@ -1388,13 +1388,13 @@ void genBitLengths(ref DeflateState s, nint tree) {
     for bits in 0..16 {
         s.blCount[bits] = 0
     }
-    s.len[tree + (nint)s.heap[s.heapMax]] = 0
+    s.len[tree + s.heap[s.heapMax]] = 0
     int overflow = 0
     nint h = s.heapMax + 1
     while h < HeapSize {
         nint n = s.heap[h]
         h += 1
-        int bits = s.len[tree + (nint)s.dad[tree + n]] + 1
+        int bits = s.len[tree + s.dad[tree + n]] + 1
         if bits > maxLength {
             bits = maxLength
             overflow += 1
@@ -1415,9 +1415,9 @@ void genBitLengths(ref DeflateState s, nint tree) {
             }
         }
         long f = s.freq[tree + n]
-        s.optLen += f * (long)(bits + extra)
+        s.optLen += f * (bits + extra)
         if tree != TreeBl {
-            s.staticLen += f * (long)(staticLength(tree, n) + extra)
+            s.staticLen += f * (staticLength(tree, n) + extra)
         }
     }
     if overflow == 0 {
@@ -1444,7 +1444,7 @@ void genBitLengths(ref DeflateState s, nint tree) {
                 continue
             }
             if s.len[tree + m] != bits {
-                s.optLen += (long)(bits - s.len[tree + m]) * (long)s.freq[tree + m]
+                s.optLen += (long)(bits - s.len[tree + m]) * s.freq[tree + m]
                 s.len[tree + m] = bits
             }
             n -= 1
@@ -1501,7 +1501,7 @@ void buildTree(ref DeflateState s, nint tree) {
         s.depth[node] = 0
         s.optLen -= 1
         if tree != TreeBl {
-            s.staticLen -= (long)staticLength(tree, node)
+            s.staticLen -= staticLength(tree, node)
         }
     }
     s.maxCode[treeIndex(tree)] = maxCode
@@ -1559,10 +1559,10 @@ void scanTree(ref DeflateState s, nint tree, nint maxCode) {
         if count < maxCount && curLen == nextLen {
             continue
         } else if count < minCount {
-            s.freq[TreeBl + (nint)curLen] += count
+            s.freq[TreeBl + curLen] += count
         } else if curLen != 0 {
             if curLen != prevLen {
-                s.freq[TreeBl + (nint)curLen] += 1
+                s.freq[TreeBl + curLen] += 1
             }
             s.freq[TreeBl + 16] += 1
         } else if count <= 10 {
@@ -1606,12 +1606,12 @@ void sendTree(ref DeflateState s, nint tree, nint maxCode) {
             continue
         } else if count < minCount {
             while count > 0 {
-                sendCode(ref s, TreeBl, (nint)curLen)
+                sendCode(ref s, TreeBl, curLen)
                 count -= 1
             }
         } else if curLen != 0 {
             if curLen != prevLen {
-                sendCode(ref s, TreeBl, (nint)curLen)
+                sendCode(ref s, TreeBl, curLen)
                 count -= 1
             }
             sendCode(ref s, TreeBl, 16)
@@ -1871,7 +1871,7 @@ int inflateTable(int kind, read int[] lens, ref uint[] table, ref int[320] work,
             if length == max {
                 break
             }
-            length = lens[(nint)work[sym]]
+            length = lens[work[sym]]
         }
         if length > root && huff & mask != low {
             if drop == 0 {
@@ -2044,7 +2044,7 @@ struct Inflater {
                         return Error(CompressError.TrailingData)
                     }
                     // Another member of gzip.
-                    this.memberStart = this.outBase + (long)this.outLen
+                    this.memberStart = this.outBase + this.outLen
                     this.crc = Crc32()
                     this.headerCrc = Crc32()
                     this.step = 0
@@ -2089,7 +2089,7 @@ struct Inflater {
 
     // Where the reading is, in bytes of the compressed input.
     long position(read this) {
-        return this.inBase + (long)this.inPos - (long)(this.bits >> 3)
+        return this.inBase + this.inPos - (this.bits >> 3)
     }
 
     // The bytes of the input into the bits, as many as fit.
@@ -2118,7 +2118,7 @@ struct Inflater {
     // The bits to the end of their byte are dropped, and the whole bytes still held go back to
     // the input.
     void alignToByte(ref this) {
-        this.inPos -= (nint)(this.bits >> 3)
+        this.inPos -= this.bits >> 3
         this.hold = 0
         this.bits = 0
     }
@@ -2131,7 +2131,7 @@ struct Inflater {
         }
         uint cmf = this.input[this.inPos]
         uint flg = this.input[this.inPos + 1]
-        long at = this.inBase + (long)this.inPos
+        long at = this.inBase + this.inPos
         if (cmf * 256 + flg) % 31 != 0 || cmf & 15 != 8 || cmf >> 4 > 7 {
             return Error(CompressError.Corrupt(at))
         }
@@ -2173,7 +2173,7 @@ struct Inflater {
                 return Ok(false)
             }
             byte b = this.input[this.inPos]
-            long at = this.inBase + (long)this.inPos
+            long at = this.inBase + this.inPos
             if this.step < 15 {
                 this.headerCrc.update(this.input[this.inPos..this.inPos + 1])
             }
@@ -2248,10 +2248,10 @@ struct Inflater {
                 return Error(CompressError.Truncated)
             }
             nint p = this.inPos
-            nint length = (nint)this.input[p] | (nint)this.input[p + 1] << 8
-            nint check = (nint)this.input[p + 2] | (nint)this.input[p + 3] << 8
+            nint length = this.input[p] | (nint)this.input[p + 1] << 8
+            nint check = this.input[p + 2] | (nint)this.input[p + 3] << 8
             if length != (~check & 0xFFFF) {
-                return Error(CompressError.Corrupt(this.inBase + (long)p))
+                return Error(CompressError.Corrupt(this.inBase + p))
             }
             this.inPos += 4
             this.storedLeft = length
@@ -2519,7 +2519,7 @@ struct Inflater {
                     hold = hold >> count
                     bits -= count
                     if op < EntryBase || op >= EntryEnd {
-                        failed = CompressError.Corrupt(this.inBase + (long)pos - (long)(bits >> 3) - 1)
+                        failed = CompressError.Corrupt(this.inBase + pos - (bits >> 3) - 1)
                         break
                     }
                     nint dist = (nint)(entry >> 16)
@@ -2533,8 +2533,8 @@ struct Inflater {
                         hold = hold >> extra
                         bits -= extra
                     }
-                    if (long)dist > before + (long)size {
-                        failed = CompressError.Corrupt(this.inBase + (long)pos - (long)(bits >> 3) - 1)
+                    if dist > before + size {
+                        failed = CompressError.Corrupt(this.inBase + pos - (bits >> 3) - 1)
                         break
                     }
                     nint from = size - dist
@@ -2559,7 +2559,7 @@ struct Inflater {
                     ended = true
                     break
                 }
-                failed = CompressError.Corrupt(this.inBase + (long)pos - (long)(bits >> 3) - 1)
+                failed = CompressError.Corrupt(this.inBase + pos - (bits >> 3) - 1)
                 break
             }
             this.outLen = size
@@ -2608,7 +2608,7 @@ struct Inflater {
             if this.inEnd - p < 4 {
                 return Error(CompressError.Truncated)
             }
-            uint written = (uint)this.input[p] << 24 | (uint)this.input[p + 1] << 16 | (uint)this.input[p + 2] << 8 | (uint)this.input[p + 3]
+            uint written = (uint)this.input[p] << 24 | (uint)this.input[p + 1] << 16 | (uint)this.input[p + 2] << 8 | this.input[p + 3]
             this.inPos += 4
             if written != this.adler.value() {
                 return Error(CompressError.ChecksumMismatch)
@@ -2621,7 +2621,7 @@ struct Inflater {
         uint written = uint.fromLittleEndian(this.input[p..p + 4])
         uint size = uint.fromLittleEndian(this.input[p + 4..p + 8])
         this.inPos += 8
-        long opened = this.outBase + (long)this.outLen - this.memberStart
+        long opened = this.outBase + this.outLen - this.memberStart
         if written != this.crc.value() || size != (uint)(opened & 0xFFFF_FFFF) {
             return Error(CompressError.ChecksumMismatch)
         }

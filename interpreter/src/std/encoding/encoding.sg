@@ -147,9 +147,9 @@ public struct Hex {
             if (high | low) > 15 {
                 undo(ref target, start)
                 if high > 15 {
-                    return Error(EncodingError.InvalidCharacter((long)i))
+                    return Error(EncodingError.InvalidCharacter(i))
                 }
-                return Error(EncodingError.InvalidCharacter((long)(i + 1)))
+                return Error(EncodingError.InvalidCharacter(i + 1))
             }
             if n == 64 {
                 target.addAll(block[..])
@@ -236,7 +236,7 @@ void base64EncodeInto(ref string text, read byte[] data, read byte[64] digits, b
         }
         var from = data[i..i + 6]
         var to = ref block[n..n + 8]
-        ulong group = (ulong)from[0] << 40 | (ulong)from[1] << 32 | (ulong)from[2] << 24 | (ulong)from[3] << 16 | (ulong)from[4] << 8 | (ulong)from[5]
+        ulong group = (ulong)from[0] << 40 | (ulong)from[1] << 32 | (ulong)from[2] << 24 | (ulong)from[3] << 16 | (ulong)from[4] << 8 | from[5]
         to[0] = digits[(nint)(group >> 42 & 63)]
         to[1] = digits[(nint)(group >> 36 & 63)]
         to[2] = digits[(nint)(group >> 30 & 63)]
@@ -253,7 +253,7 @@ void base64EncodeInto(ref string text, read byte[] data, read byte[64] digits, b
             text.write(string.fromUtf8(block[..]) ?? "")
             n = 0
         }
-        uint group = (uint)data[i] << 16 | (uint)data[i + 1] << 8 | (uint)data[i + 2]
+        uint group = (uint)data[i] << 16 | (uint)data[i + 1] << 8 | data[i + 2]
         block[n] = digits[(nint)(group >> 18)]
         block[n + 1] = digits[(nint)(group >> 12 & 63)]
         block[n + 2] = digits[(nint)(group >> 6 & 63)]
@@ -351,13 +351,13 @@ Result<void, EncodingError> base64DecodeInto(ref List<byte> bytes, read string t
                 wrong += 1
             }
             undo(ref bytes, start)
-            return Error(EncodingError.InvalidCharacter((long)wrong))
+            return Error(EncodingError.InvalidCharacter(wrong))
         }
         if n == 60 {
             bytes.addAll(block[..])
             n = 0
         }
-        uint group = (uint)a << 18 | (uint)b << 12 | (uint)c << 6 | (uint)d
+        uint group = (uint)a << 18 | (uint)b << 12 | (uint)c << 6 | d
         block[n] = (byte)(group >> 16)
         block[n + 1] = (byte)(group >> 8 & 255)
         block[n + 2] = (byte)(group & 255)
@@ -371,9 +371,9 @@ Result<void, EncodingError> base64DecodeInto(ref List<byte> bytes, read string t
         byte value = values[digits[k]]
         if value > 63 {
             undo(ref bytes, start)
-            return Error(EncodingError.InvalidCharacter((long)k))
+            return Error(EncodingError.InvalidCharacter(k))
         }
-        group = group << 6 | (uint)value
+        group = group << 6 | value
         held += 1
     }
     // A last group of two or three digits gives one or two bytes; the bits it has beyond them must be
@@ -381,13 +381,13 @@ Result<void, EncodingError> base64DecodeInto(ref List<byte> bytes, read string t
     if held == 2 {
         if group & 15 != 0 {
             undo(ref bytes, start)
-            return Error(EncodingError.InvalidCharacter((long)(count - 1)))
+            return Error(EncodingError.InvalidCharacter(count - 1))
         }
         bytes.add((byte)(group >> 4))
     } else if held == 3 {
         if group & 3 != 0 {
             undo(ref bytes, start)
-            return Error(EncodingError.InvalidCharacter((long)(count - 1)))
+            return Error(EncodingError.InvalidCharacter(count - 1))
         }
         bytes.add((byte)(group >> 10))
         bytes.add((byte)(group >> 2 & 255))
@@ -460,19 +460,19 @@ public struct Percent {
             if i + 2 >= digits.length() {
                 undo(ref target, start)
                 if i + 1 < digits.length() && HexValues[digits[i + 1]] > 15 {
-                    return Error(EncodingError.InvalidCharacter((long)(i + 1)))
+                    return Error(EncodingError.InvalidCharacter(i + 1))
                 }
-                return Error(EncodingError.InvalidCharacter((long)i))
+                return Error(EncodingError.InvalidCharacter(i))
             }
             byte high = HexValues[digits[i + 1]]
             byte low = HexValues[digits[i + 2]]
             if high > 15 {
                 undo(ref target, start)
-                return Error(EncodingError.InvalidCharacter((long)(i + 1)))
+                return Error(EncodingError.InvalidCharacter(i + 1))
             }
             if low > 15 {
                 undo(ref target, start)
-                return Error(EncodingError.InvalidCharacter((long)(i + 2)))
+                return Error(EncodingError.InvalidCharacter(i + 2))
             }
             target.add(high << 4 | low)
             i += 3

@@ -138,7 +138,7 @@ test "execute gives the rows changed" {
         var db = try connect(read address)
         assert(try db.execute("create table t (n)") == 0)
         for i in 0..10 {
-            assert(try db.execute("insert into t values (?)", read List<DbValue> { DbValue.Integer((long)(i % 3)) }) == 1)
+            assert(try db.execute("insert into t values (?)", read List<DbValue> { DbValue.Integer(i % 3) }) == 1)
         }
         // A statement that changes no row gives 0, not the count of the one before it.
         assert(try db.execute("create table other (n)") == 0)
@@ -225,7 +225,7 @@ Result<IRows*, DbError> orphans(read string address) {
     var db = try connect(read address)
     _ = try db.execute("create table t (n)")
     for i in 0..100 {
-        _ = try db.execute("insert into t values (?)", read List<DbValue> { DbValue.Integer((long)i) })
+        _ = try db.execute("insert into t values (?)", read List<DbValue> { DbValue.Integer(i) })
     }
     return db.query("select n from t")
 }
@@ -249,7 +249,7 @@ test "two queries of one connection are read side by side" {
         var db = try connect(read address)
         _ = try db.execute("create table t (n)")
         for i in 0..5 {
-            _ = try db.execute("insert into t values (?)", read List<DbValue> { DbValue.Integer((long)i) })
+            _ = try db.execute("insert into t values (?)", read List<DbValue> { DbValue.Integer(i) })
         }
         var outer = try db.query("select n from t")
         nint pairs = 0
@@ -269,7 +269,7 @@ test "many rows, and a wide table" {
         var db = try connect(read address)
         _ = try db.execute("create table t (n, word)")
         for i in 0..20000 {
-            _ = try db.execute("insert into t values (?, ?)", read List<DbValue> { DbValue.Integer((long)i), DbValue.Text($"row {i}".toString()) })
+            _ = try db.execute("insert into t values (?, ?)", read List<DbValue> { DbValue.Integer(i), DbValue.Text($"row {i}".toString()) })
         }
         var rows = try db.query("select word, n from t")
         long seen = 0
@@ -290,7 +290,7 @@ test "many rows, and a wide table" {
             create.write(i > 0 ? ", " : "")
             create.write($"c{i}")
             insert.write(i > 0 ? ", ?" : "?")
-            values.add(DbValue.Integer((long)i))
+            values.add(DbValue.Integer(i))
         }
         create.write(")")
         insert.write(")")

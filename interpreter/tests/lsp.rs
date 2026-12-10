@@ -478,6 +478,119 @@ fn shows_a_use_that_brings_no_name_dimmed() {
     assert_eq!(client.finish(), 0);
 }
 
+/// A program whose casts of integers are of every kind: each line that ends with `// dimmed`
+/// has one cast that changes nothing, and no other line has one.
+const CASTS: &str = r#"enum Kind : byte {
+    First
+    Second
+}
+
+const int Limit = 5
+
+long twice(long x) {
+    return x * 2
+}
+
+T larger<T>(T a, T b) where T : IComparable {
+    return a > b ? a : b
+}
+
+struct Counter {
+    long count
+}
+
+void main() {
+    int count = 3
+    long total = 10
+    byte small = 1
+    var items = new List<int>()
+    items.add(4)
+    long a = (long)count // dimmed
+    total = (long)count // dimmed
+    total += (long)count // dimmed
+    print(twice((long)count)) // dimmed
+    print(total + (long)count) // dimmed
+    print((long)count + total) // dimmed
+    print(total == (long)count) // dimmed
+    print((long)total) // dimmed
+    long b = (int)small // dimmed
+    print(larger(total, (long)count)) // dimmed
+    print((long)count * (long)count) // dimmed
+    var counter = new Counter { count = (long)count } // dimmed
+    long h = (long)(count * 2) // dimmed
+    print(total - (long)(count + 1)) // dimmed
+    print(items[(nint)(count - 3)]) // dimmed
+    print(items[(nint)count - 1 * count])
+    var c = (long)count
+    print((long)count * count)
+    print((long)count * 2)
+    print(2 * (long)count)
+    long d = (long)2
+    print((byte)count)
+    print((uint)count)
+    print((long)Kind.Second)
+    print(((long)count).min(total))
+    print(larger((long)count, total))
+    long f = (long)(2 * count)
+    long g = (long)Limit // dimmed
+    print((long)count << 40)
+    print(a + b + c + d + f + g + h + counter.count)
+}
+"#;
+
+#[test]
+fn dims_a_cast_that_changes_nothing() {
+    // Choice 3287: a cast of an integer that changes nothing where it stands is a hint with
+    // the tag `Unnecessary`, with the edit that takes it away; a cast that says the type of
+    // an operation, of a `var`, of a number written in the code or of what a method is
+    // called on is none, and neither is one that changes the value.
+    let dir = folder("idle_cast");
+    let path = dir.join("main.sg");
+    std::fs::write(&path, CASTS).unwrap();
+    let uri = sg::lsp::path_to_uri(&path);
+    let mut client = Client::start();
+    client.open(&uri, CASTS);
+    let found = client.diagnostics(&uri);
+    let line_of = |shown: &Json| shown.get("range").get("start").get("line").as_u64().unwrap() as usize;
+    let lines: Vec<usize> = found.iter().map(line_of).collect();
+    let wanted: Vec<usize> = CASTS.lines().enumerate().filter(|(_, line)| line.ends_with("// dimmed")).map(|(at, _)| at).collect();
+    assert_eq!(lines, wanted, "{found:?}");
+    for shown in &found {
+        assert_eq!(shown.get("severity").as_u64(), Some(4));
+        assert_eq!(shown.get("tags").as_array().iter().map(|tag| tag.as_u64()).collect::<Vec<_>>(), [Some(1)]);
+        let range = shown.get("range");
+        let written = &CASTS[offset(CASTS, range.get("start"))..offset(CASTS, range.get("end"))];
+        assert!(["(long)", "(int)", "(nint)"].contains(&written), "{written}");
+    }
+    let told = |line: &str| found.iter().find(|shown| CASTS.lines().nth(line_of(shown)).unwrap().contains(line)).map(|shown| shown.get("message").as_str().unwrap().to_string());
+    assert_eq!(told("long a =").as_deref(), Some("this cast changes nothing: a `int` becomes a `long` here without it"));
+    assert_eq!(told("print((long)total)").as_deref(), Some("this cast changes nothing: the value is a `long` already"));
+    assert_eq!(told("long b =").as_deref(), Some("this cast changes nothing: a `byte` becomes a `long` here without it"));
+    // Of two casts beside each other, the one on the left says the type.
+    let pair = found.iter().find(|shown| CASTS.lines().nth(line_of(shown)).unwrap().contains("(long)count * (long)count")).unwrap();
+    assert_eq!(pair.get("range").get("start").get("character").as_u64(), Some(24));
+    // The program without them is right, and writes what it wrote with them.
+    let edits: Vec<Json> = found.iter().map(|shown| client.fix(&uri, shown).0).collect();
+    let fixed = apply_all(CASTS, &edits);
+    let casts = |text: &str| text.matches("(long)").count() + text.matches("(int)").count() + text.matches("(nint)").count();
+    assert_eq!(casts(&fixed), casts(CASTS) - found.len());
+    let without = folder("idle_cast_without").join("main.sg");
+    std::fs::write(&without, &fixed).unwrap();
+    let wrote = |path: &Path| {
+        let run = Command::new(env!("CARGO_BIN_EXE_sg")).arg(path).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        String::from_utf8(run.stdout).unwrap()
+    };
+    assert_eq!(wrote(&without), wrote(&path));
+    // Nothing is left to dim in it.
+    assert!(client.diagnostics_after(&uri, &fixed).is_empty());
+    // While there is an error, it alone is shown.
+    let found = client.diagnostics_after(&uri, &CASTS.replace("int count = 3", "int count = missing"));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].get("severity").as_u64(), Some(1));
+    assert_eq!(client.finish(), 0);
+}
+
 /// The edits of a reply applied to `text`, the last first, as an editor applies them: each
 /// range is of the text before any edit.
 fn apply_all(text: &str, edits: &[Json]) -> String {

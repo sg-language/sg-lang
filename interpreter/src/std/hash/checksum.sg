@@ -626,12 +626,12 @@ public struct Adler32 {
                 i += 8
             }
             long first = 0
-            long second = (long)high + (long)run * (long)low
+            long second = high + (long)run * low
             for lane in 0..8 {
-                first += (long)firsts[lane]
-                second += 8 * (long)seconds[lane] - (long)lane * (long)firsts[lane]
+                first += firsts[lane]
+                second += 8 * (long)seconds[lane] - (long)lane * firsts[lane]
             }
-            low = (uint)(((long)low + first) % 65521)
+            low = (uint)((low + first) % 65521)
             high = (uint)(second % 65521)
         }
         while i < n {

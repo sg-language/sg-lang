@@ -950,6 +950,18 @@ fn publish(state: &Arc<Mutex<State>>, out: &Out, open: &Opened, analyses: Vec<An
             // open in the editor (choice 2256).
             let dimmed = analysis.unused_uses.iter().map(|span| places.of(*span).0).filter(|(uri, _)| analysis.open.iter().any(|file| uri_of(file) == *uri));
             shown.extend(dimmed.map(|(uri, range)| (uri, unused_use(range), Vec::new())));
+            // Each cast that changes nothing is dimmed too, with the edit that takes it away
+            // (choice 3287): in the files open in the editor, and not in a package. As the
+            // `use` lines are, they are shown when nothing is wrong.
+            for cast in analysis.index.iter().filter(|_| analysis.wrong.is_empty()).flat_map(|index| &index.idle_casts) {
+                let ((uri, range), None) = places.of(cast.written) else { continue };
+                if analysis.open.iter().any(|file| uri_of(file) == uri) {
+                    let diagnostic = idle_cast(range, cast);
+                    let edit = Json::obj(vec![("range", range_json(range)), ("newText", Json::str(String::new()))]);
+                    let fix = Fixable { range, diagnostic: diagnostic.clone(), title: "sg: take the cast away".to_string(), edit: Json::obj(vec![("changes", Json::obj(vec![(uri.as_str(), Json::Arr(vec![edit]))]))]), preferred: true };
+                    shown.push((uri, diagnostic, vec![fix]));
+                }
+            }
             shown
         }));
         let shown = shown.unwrap_or_else(|_| vec![diagnostic_of(&stopped(), &Places { sources: None, ..places })]);
@@ -1119,6 +1131,16 @@ fn unused_use(range: Range) -> Json {
         ("message", Json::str("this `use` brings no name the file uses".to_string())),
         ("tags", Json::Arr(vec![Json::num(1)])),
     ])
+}
+
+/// A cast that changes nothing (choice 3287): a hint shown as dimmed text, as a `use` that
+/// brings no name is. It is no error: the program is the same with it and without it.
+fn idle_cast(range: Range, cast: &crate::check::CastSeen) -> Json {
+    let message = match cast.from == cast.to {
+        true => format!("this cast changes nothing: the value is a `{}` already", cast.to.name()),
+        false => format!("this cast changes nothing: a `{}` becomes a `{}` here without it", cast.from.name(), cast.place.name()),
+    };
+    Json::obj(vec![("range", range_json(range)), ("severity", Json::num(4)), ("source", Json::str("sg")), ("message", Json::str(message)), ("tags", Json::Arr(vec![Json::num(1)]))])
 }
 
 fn diagnostic_of(diag: &Diag, places: &Places) -> (String, Json, Vec<Fixable>) {
