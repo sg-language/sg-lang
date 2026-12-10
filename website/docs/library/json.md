@@ -1,12 +1,13 @@
 ---
 title: JSON
-description: Json, JsonValue and JsonObject, JSON read strictly into values, looked into, built and changed, and a value of any type written as JSON, whole, to a stream, or token by token.
+description: Json, JsonValue and JsonObject, JSON read strictly into values or straight into the types of a program, looked into, built and changed, and a value of any type written as JSON, whole, to a stream, or token by token.
 sidebar_position: 16
 ---
 
 # JSON
 
-`Json.parse` reads a JSON text (RFC 8259) into a `JsonValue`, and `Json.encode` writes a value as one: a
+`Json.parse` reads a JSON text (RFC 8259) into a `JsonValue`, `Json.decode` reads one straight into a
+[type of the program](#reading-a-type) that names `IDecodable`, and `Json.encode` writes a value as one: a
 `JsonValue`, or a value of any [type of the program](#types-of-the-program) that names `IEncodable`. It is written in
 SG in `std.json`, inside the module `std`: a program names its types with no `use` line. Reading is strict: what the RFC does not allow is an error with its line and column,
 and so is a name given twice in one object, which the RFC leaves to the reader. Two programs that read one
@@ -34,7 +35,7 @@ no `long` holds reads the [tokens](#tokens-one-after-another), which keep them.
 | Signature | What it does |
 |---|---|
 | `Result<JsonValue, JsonError> Json.parse(read string text, JsonOptions options = JsonOptions {})` | The value the text holds, spaces allowed around it, nested to 128 levels unless `options` says more |
-| `JsonOptions { maxDepth = 128, indent = null, escapeHtml = true, names = NameCase.AsWritten, writeNulls = true, sortKeys = false }` | How deep arrays and objects may be nested, in writing and in reading; the spaces of each level (`null`: one line); whether `<`, `>`, `&`, U+2028 and U+2029 are written as `\u` escapes; and three [options of writing](#the-options-of-writing): the case of the names of a type, whether a field that holds `null` is written, and whether the keys of a map are put in order. A `maxDepth` below 1 or a negative `indent` is a panic |
+| `JsonOptions { maxDepth = 128, indent = null, escapeHtml = true, names = NameCase.AsWritten, writeNulls = true, sortKeys = false, refuseUnknown = false, maxErrors = 100 }` | How deep arrays and objects may be nested, in writing and in reading; the spaces of each level (`null`: one line); whether `<`, `>`, `&`, U+2028 and U+2029 are written as `\u` escapes; three [options of writing](#the-options-of-writing): the case of the names of a type, which reading follows too, whether a field that holds `null` is written, and whether the keys of a map are put in order; and two [options of reading](#the-options-of-reading) a type: whether a member the type does not have is an error, and how many errors of one value are kept. A `maxDepth` or a `maxErrors` below 1, or a negative `indent`, is a panic |
 | `read JsonValue? v.get(read string name)` | The member of an object, `null` when there is none or `v` is not an object |
 | `read JsonValue? v.at(nint index)` | The item of an array, `null` when there is none or `v` is not an array |
 | `read string? v.asString()` | The text of a string, `null` for anything else |
@@ -221,41 +222,65 @@ program is compiled. A type that writes something else writes [its own
 | `writeNulls` | `true` | When `false`, a field that holds `null` is left out, of a struct and of what a variant carries. An item of a list and the value of a key of a map are written still, as `null` |
 | `sortKeys` | `false` | The keys of each `HashMap`, and the members of each `JsonObject`, are written in the order of their bytes, so that a value gives the same text whatever order its entries were added in, for a test, a hash or a cache. It costs a sort and a copy of the keys for each map. Without it a `HashMap` gives its keys in the order it holds them, and it promises none. A `HashSet` is written in the order it gives its items with either |
 
-No call reads a type from JSON yet. A program reads a `JsonValue`, takes what it needs out of it, and decides
-there what a missing or wrong member means:
+### Reading a type
+
+A struct, a union or an enum that names [`IDecodable`](encoding.md#reading-a-value-from-a-format) is read from
+JSON by `Json.decode` and `Json.decodeBytes`. The compiler writes the `decode` of the type from its fields, and
+the reader of JSON is the format it is read from: the text is gone over once and each value is put straight into
+its field, with no `JsonValue` made on the way.
+
+| Signature | What it does |
+|---|---|
+| `Result<T, JsonError> Json.decode<T>(read string text, JsonOptions options = JsonOptions {}) where T : IDecodable` | A value of `T` read from the text, spaces allowed around it. A text that is not JSON is the error `Json.parse` gives; one that is JSON and whose value is not a `T` is [`InvalidValue`](#when-the-value-is-not-of-the-type), with every error of the value |
+| `Result<T, JsonError> Json.decodeBytes<T>(read byte[] bytes, JsonOptions options = JsonOptions {}) where T : IDecodable` | The same from bytes that are no text yet, as the body of a request: they are checked to be UTF-8 inside names and strings, as each is read, so the bytes are looked at once. Bytes that are not UTF-8 are `InvalidUtf8` |
 
 ```sg
-struct Point : ICopyable, IEncodable {
-    double x
-    double y
+enum Status : IDecodable, IFormattable {
+    Open
+    PaidLate
 }
 
-Point? fromJson(read JsonValue value) {
-    var x = value.get("x")?.asDouble()
-    var y = value.get("y")?.asDouble()
-    if x is null || y is null {
-        return null
-    }
-    return Point { x = x, y = y }
+union Payment : IDecodable, IFormattable {
+    Card(string lastDigits)
+    Cash
+}
+
+struct Line : IDecodable, IFormattable {
+    string product
+    int count = 1
+    double price
+}
+
+struct Order : IDecodable, IFormattable {
+    long id
+    string customerName as "customer"
+    List<Line> lines
+    Status status
+    Payment payment
+    string? note
 }
 
 void main() {
-    var points = List<Point> { Point { x = 1.5, y = -2.0 }, Point { x = 0.0, y = 3.0 } }
-    var text = Json.encode(read points) ?? "[]"
-    print(text)
-
-    match Json.parse(read text) {
-        Ok(doc) => {
-            var items = doc.asArray()
-            if items is not null {
-                for item in items {
-                    var p = fromJson(item)
-                    if p is not null {
-                        print($"({p.x}, {p.y})")
-                    }
-                }
-            }
+    var text = """
+        {
+          "id": 7,
+          "customer": "Ada",
+          "lines": [{"product": "tea", "count": 2, "price": 4.5}, {"product": "milk", "price": 1}],
+          "status": "PaidLate",
+          "payment": {"lastDigits": "4242", "type": "Card"},
+          "coupon": "SPRING"
         }
+        """
+    match Json.decode<Order>(read text) {
+        Ok(order) => print($"{order}")
+        Error(e) => print(e)
+    }
+    match Json.decode<List<Payment>>("[{\"type\":\"Cash\"}]") {
+        Ok(payments) => print(payments)
+        Error(e) => print(e)
+    }
+    match Json.decode<HashMap<string, int>>("{\"tea\": 2, \"milk\": 1}") {
+        Ok(counts) => print(counts)
         Error(e) => print(e)
     }
 }
@@ -264,10 +289,135 @@ void main() {
 It prints:
 
 ```text
-[{"x":1.5,"y":-2.0},{"x":0.0,"y":3.0}]
-(1.5, -2)
-(0, 3)
+Order { id = 7, customerName = "Ada", lines = [Line { product = "tea", count = 2, price = 4.5 }, Line { product = "milk", count = 1, price = 1 }], status = PaidLate, payment = Card("4242"), note = null }
+[Cash]
+{"tea": 2, "milk": 1}
 ```
+
+`T` is any type that names `IDecodable`: a struct, a union or an enum of the program, a number, a text, a list, a
+map, a tuple, a `T?`. Each is read from what [the table above](#types-of-the-program) says it is written as. The
+rules of reading:
+
+- **A member the text leaves out** takes the default of its field (`count` above), is `null` in a `T?` (`note`),
+  and is an error in any other field: a text from outside never makes up a `0` or a `""`.
+- **`null` is a value of a `T?` alone.** In any other field it is an error, never the default.
+- **A name twice is an error,** as it is to `Json.parse`.
+- **A member the type does not have is passed over** (`coupon` above), so that a client that sends a newer
+  member still reaches an older program. Its value is read and checked as any is, to the same depth.
+  [`refuseUnknown`](#the-options-of-reading) makes it an error.
+- **A name is matched byte for byte** once its escapes are read, in the case `names` asks for: `"Id"` is not `id`.
+- **A whole number is one written without a fraction or an exponent,** in the range of its field: `3`, and not
+  `3.0` or `3e0`. A field of a fraction takes a whole number as well.
+- **Bytes are a string in Base64 with its padding** (RFC 4648), as `Json.encode` writes them and
+  [`Base64.decode`](encoding.md#base64) reads them: a string without its padding, in the alphabet of URLs or
+  with a space in it is an error.
+- **A union is read by the member that names its variant, wherever it comes** in its object (`payment` above):
+  where it is not the first, the reader looks ahead for it in the text it holds and goes back, which costs a
+  second look at that object and keeps nothing. An object without it, or with a name the union does not have, is
+  an error.
+- **The key of a map** that is a whole number, an enum or a distinct type of one is read from the string it is
+  written as, `"12"`, `"Open"`; a key twice, and an item twice in a `HashSet`, is an error.
+
+A type that is read as something else than its fields writes [its own
+`decode`](encoding.md#reading-a-value-from-a-format).
+
+### The options of reading
+
+| Option | Default | What it does |
+|---|---|---|
+| `names` | `NameCase.AsWritten` | The case the names of a type are read in, as they are [written](#the-options-of-writing): with `NameCase.Snake` the field `customerName` is read from `customer_name`, the variant `PaidLate` from `paid_late`. A name given with `as` keeps its own in every case |
+| `refuseUnknown` | `false` | A member the type does not have is an error, `UnknownMember`, and is not passed over |
+| `maxErrors` | 100 | How many errors of one value are kept before the reading stops. With 1 it stops at the first. A list of as many errors as `maxErrors` says that the reading stopped there, and the text may hold more |
+| `maxDepth` | 128 | As for `Json.parse`: how deep arrays and objects may be nested, also inside a member that is passed over |
+
+### When the value is not of the type
+
+A text that is JSON and whose value is not a `T` gives a `JsonError` whose kind is `InvalidValue(errors)`: every
+error of the value, in the order of the text, so that one answer tells of all that is wrong. Each is a
+`JsonValueError`:
+
+| Field | What it is |
+|---|---|
+| `DecodeError code` | What is wrong: `Missing`, `Null`, `WrongKind`, `OutOfRange`, `WrongLength`, `Twice`, `UnknownMember`, `UnknownVariant` or `InvalidText` ([`DecodeError`](encoding.md#decodeerror)) |
+| `string path` | Where the value is, from the value of the text, `$`: `$.lines[1].price`. A name not written as an identifier is stands in brackets, `$.counts["two words"]`, with what cannot be seen in it escaped, and a name of the text longer than 64 bytes is cut |
+| `long line`, `long column` | Where the value starts in the text, from 1, the column in characters; a member left out is placed at the end of its object |
+
+`{error}` writes one as `$.lines[1].price: must be a number (line 5, column 34)`, and `{e}` of the `JsonError`
+writes the first and how many more there are; its `line` and `column` are those of the first. No value of the
+text is put into an error. A text that is not JSON is that error alone, also when values before the mistake were
+wrong.
+
+```sg
+struct Line : IDecodable {
+    string product
+    int count = 1
+    double price
+}
+
+struct Order : IDecodable {
+    long id
+    string customer
+    List<Line> lines
+    string? note
+}
+
+void main() {
+    var text = """
+        {
+          "id": "7",
+          "lines": [
+            {"product": "tea", "count": 2.5, "price": 4.5},
+            {"product": null, "price": "low"}
+          ],
+          "note": 12
+        }
+        """
+    match Json.decode<Order>(read text) {
+        Ok(_) => print("read")
+        Error(e) => {
+            print(e)
+            match read e.kind {
+                InvalidValue(errors) => {
+                    for error in errors {
+                        print($"{error.code} at {error.path}, line {error.line}")
+                    }
+                }
+                _ => print("the text is not JSON")
+            }
+        }
+    }
+    match Json.decode<Order>(read text, JsonOptions { maxErrors = 1 }) {
+        Ok(_) => print("read")
+        Error(e) => print(e)
+    }
+    match Json.decode<Order>("{\"id\": 7, \"customer\": \"Ada\", \"lines\": [], \"coupon\": 1}", JsonOptions { refuseUnknown = true }) {
+        Ok(_) => print("read")
+        Error(e) => print(e)
+    }
+    match Json.decode<Order>("{\"id\": 7,") {
+        Ok(_) => print("read")
+        Error(e) => print(e)
+    }
+}
+```
+
+It prints:
+
+```text
+$.id: must be a whole number (line 2, column 9), and 5 more
+WrongKind at $.id, line 2
+OutOfRange at $.lines[0].count, line 4
+Null at $.lines[1].product, line 5
+WrongKind at $.lines[1].price, line 5
+WrongKind at $.note, line 7
+Missing at $.customer, line 8
+$.id: must be a whole number (line 2, column 9)
+$.coupon: is not a member of its type (line 1, column 43)
+line 1, column 10: the text ends before the value
+```
+
+A value of 100 MB of records is read into types in a little over half the time `Json.parse` takes to read it into
+a `JsonValue`, and holds a third of the memory.
 
 ## Tokens one after another
 
@@ -608,8 +758,10 @@ a panic where it is made.
 `Json.parse` gives a `JsonError`: `e.line` and `e.column`, counted from 1, the column in characters, and
 `e.kind`, a `JsonErrorKind`: `UnexpectedEnd`, `UnexpectedCharacter(found)`, `InvalidNumber`,
 `NumberOutOfRange`, `InvalidEscape`, `LoneSurrogate`, `ControlCharacter`, `DuplicateKey(name)`, `TooDeep(limit)`,
-`TrailingText` or, from a `JsonReader` given bytes that are not a text, `InvalidUtf8`. `{e}` writes them on
-one line. The `JsonError` of a call that [writes](#writing) has one of `TooDeep(limit)`, `NotFinite` and
+`TrailingText` or, from bytes that are not a text, given to a `JsonReader` or to `Json.decodeBytes`,
+`InvalidUtf8`. `{e}` writes them on one line. `Json.decode` gives the same for a text that is not JSON, and
+[`InvalidValue(errors)`](#when-the-value-is-not-of-the-type) for one whose value is not of the type read. The
+`JsonError` of a call that [writes](#writing) has one of `TooDeep(limit)`, `NotFinite` and
 `Write(cause)`, and no place in a text: the `line` and the `column` of such a `JsonError` are 0, and `{e}`
 writes its kind alone. `JsonErrorKind` is `open`: a `match` on it has a `_`.
 
@@ -702,3 +854,7 @@ line 1, column 129: nested deeper than 128
 600
 nested deeper than 128
 ```
+
+`Json.decode` reads a type as deep as `maxDepth` says too, each level a call of the `decode` of a type: it looks
+at the stack as it goes in, and a text nested deeper than the stack of the thread holds is `TooDeep` there, never
+a crash.

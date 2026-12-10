@@ -130,8 +130,8 @@ with neither is called on the type (`Duration.fromSeconds(1)`). A `Result<T, E>`
 - [What every type has](./types.md): what the language makes for a struct and an enum, `take` of a `T?`,
   `replace`, `makeUnique` of a `shared T`, the variants of `Result<T, E>`, and `print`, `assert`, `panic`, `exit`,
   `same` and `swap`.
-- [JSON](./json.md): `Json`, `JsonValue` and `JsonObject`, JSON read strictly, looked into,
-  built and written back.
+- [JSON](./json.md): `Json`, `JsonValue` and `JsonObject`, JSON read strictly into values or into the
+  types of a program, looked into, built and written back.
 - [Regular expressions](./regex.md): `Regex`, `RegexMatch` and `RegexCaptures`, patterns matched in a
   time that grows with the text and no more.
 - [Compression](./compression.md): `Deflate`, `Zlib` and `Gzip`, both ways, at once or

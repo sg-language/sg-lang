@@ -438,6 +438,10 @@ public open union JsonErrorKind : IEquatable, IFormattable {
     NotFinite
     // In writing: the stream the text is passed on to failed.
     Write(IoError cause)
+    // In reading a type: the text is JSON, and its value is not one of the type. Every error of
+    // the value, in the order of the text, each with its code, its path and its place (choice
+    // 3263); as many as `maxErrors` when the reading stopped there.
+    InvalidValue(List<JsonValueError> errors)
 
     public void format(read this, ref Formatter f) {
         match this {
@@ -462,19 +466,166 @@ public open union JsonErrorKind : IEquatable, IFormattable {
             InvalidUtf8 => f.write("bytes that are not UTF-8")
             NotFinite => f.write("a number that is NaN or an infinity, which JSON cannot write")
             Write(cause) => f.write($"cannot write: {cause}")
+            InvalidValue(errors) => {
+                // The first, and how many more there are.
+                if errors.length() > 0 {
+                    f.write($"{errors[0]}")
+                }
+                if errors.length() > 1 {
+                    f.write($", and {errors.length() - 1} more")
+                }
+            }
         }
+    }
+}
+
+// What a call of the decoder read for, kept with an error so that its message says it.
+const int JsonWantNothing = 0
+const int JsonWantBool = 1
+// A whole number of any width, where the value is no number or has a fraction or an exponent.
+const int JsonWantWhole = 2
+const int JsonWantSbyte = 3
+const int JsonWantByte = 4
+const int JsonWantShort = 5
+const int JsonWantUshort = 6
+const int JsonWantInt = 7
+const int JsonWantUint = 8
+const int JsonWantLong = 9
+const int JsonWantUlong = 10
+const int JsonWantFloat = 11
+const int JsonWantDouble = 12
+const int JsonWantChar = 13
+const int JsonWantText = 14
+const int JsonWantBytes = 15
+const int JsonWantArray = 16
+const int JsonWantObject = 17
+// The name of a variant, of an enum or of a union.
+const int JsonWantVariant = 18
+
+// How many bytes of a name of the input a path shows: one longer is cut, so that an error does not
+// hold what the input holds.
+const nint JsonPathName = 64
+
+// An error of a value read into a type (choices 3237, 3263 and 3264): the text is JSON, and this
+// value of it is not one of the type. `code` is what is wrong, `path` where the value is from the
+// value of the text, `$`, as `$.lines[2].price`, and `line` and `column` where it starts in the
+// text, both from 1, the column in characters. It is written as
+// `$.lines[2].price: must be a number (line 1, column 40)`. A member left out is placed at the end
+// of its object, and a name of the input in a path is written with what cannot be seen escaped and
+// cut after 64 bytes; no value of the input is in an error.
+public struct JsonValueError : IEquatable, IFormattable {
+    public readonly DecodeError code
+    public readonly string path
+    public readonly long line
+    public readonly long column
+    // What the call that found it read for: one of `JsonWant...`.
+    int wanted
+
+    public void format(read this, ref Formatter f) {
+        f.write(this.path)
+        f.write(": ")
+        jsonTell(ref f, this.code, this.wanted)
+        f.write($" (line {this.line}, column {this.column})")
+    }
+}
+
+// The message of an error of a value, in the words of JSON, for who wrote the text: what the
+// value must be, from the code and from what was read for.
+void jsonTell(ref Formatter f, DecodeError code, int wanted) {
+    match code {
+        Missing => f.write("is missing")
+        Null => f.write("must not be null")
+        WrongKind => {
+            if wanted == JsonWantBool {
+                f.write("must be true or false")
+            } else if wanted >= JsonWantWhole && wanted <= JsonWantUlong {
+                f.write("must be a whole number")
+            } else if wanted == JsonWantFloat || wanted == JsonWantDouble {
+                f.write("must be a number")
+            } else if wanted == JsonWantChar {
+                f.write("must be a string of one character")
+            } else if wanted == JsonWantText || wanted == JsonWantVariant {
+                f.write("must be a string")
+            } else if wanted == JsonWantBytes {
+                f.write("must be a string of Base64")
+            } else if wanted == JsonWantArray {
+                f.write("must be an array")
+            } else if wanted == JsonWantObject {
+                f.write("must be an object")
+            } else {
+                f.write("is of another kind than its type")
+            }
+        }
+        OutOfRange => {
+            if wanted == JsonWantWhole {
+                f.write("must be a whole number")
+            } else if wanted == JsonWantSbyte {
+                f.write("must be from -128 to 127")
+            } else if wanted == JsonWantByte {
+                f.write("must be from 0 to 255")
+            } else if wanted == JsonWantShort {
+                f.write("must be from -32768 to 32767")
+            } else if wanted == JsonWantUshort {
+                f.write("must be from 0 to 65535")
+            } else if wanted == JsonWantInt {
+                f.write("must be from -2147483648 to 2147483647")
+            } else if wanted == JsonWantUint {
+                f.write("must be from 0 to 4294967295")
+            } else if wanted == JsonWantLong {
+                f.write("must be from -9223372036854775808 to 9223372036854775807")
+            } else if wanted == JsonWantUlong {
+                f.write("must be from 0 to 18446744073709551615")
+            } else {
+                f.write("is out of the range of its type")
+            }
+        }
+        WrongLength => {
+            if wanted == JsonWantChar {
+                f.write("must be one character")
+            } else {
+                f.write("is of another length than its type")
+            }
+        }
+        Twice => f.write("is given twice")
+        UnknownMember => f.write("is not a member of its type")
+        UnknownVariant => f.write("is not a variant of its type")
+        InvalidText => {
+            if wanted == JsonWantBytes {
+                f.write("must be Base64 with its padding")
+            } else {
+                f.write("is not a text its type reads")
+            }
+        }
+        InvalidInput => f.write("is not of its format")
+        TooDeep => f.write("is nested too deep")
+        TooLarge => f.write("is too large")
+        TooManyErrors => f.write("has too many errors")
+        ReadFailed => f.write("could not be read")
+        _ => f.write($"{code}")
     }
 }
 
 // Where a text stops being JSON, and why: `line 3, column 14: duplicate key "id"`. The line and the
 // column count from 1, the column in characters. An error of writing has no place in a text: its
-// line and its column are 0, and it is written as its kind alone, `nested deeper than 128`.
+// line and its column are 0, and it is written as its kind alone, `nested deeper than 128`. A
+// text that is JSON and whose value is not one of the type read is `InvalidValue`, which holds
+// every error of the value: the line and the column are those of the first, and it is written as
+// that error and how many more there are,
+// `$.lines[0].price: must be a number (line 1, column 40), and 1 more`.
 public struct JsonError : IEquatable, IFormattable {
     public readonly long line
     public readonly long column
     public readonly JsonErrorKind kind
 
     public void format(read this, ref Formatter f) {
+        match read this.kind {
+            InvalidValue(_) => {
+                // Each error of a value says its own place.
+                f.write($"{this.kind}")
+                return
+            }
+            _ => {}
+        }
         if this.line == 0 {
             f.write($"{this.kind}")
             return
@@ -508,10 +659,20 @@ public struct JsonOptions : ICopyable {
     // same text on every run: a `HashMap` gives its keys in an order of its own, and the members
     // of a `JsonObject` are sorted with them. It costs a sort and a copy of the keys for each map.
     public bool sortKeys = false
+    // In reading a type: a member the type does not have is an error, `UnknownMember`, where it
+    // is passed over otherwise, so that a client that sends a newer member still reaches an
+    // older program.
+    public bool refuseUnknown = false
+    // In reading a type: how many errors of one value are kept before the reading stops. With 1
+    // it stops at the first. At least 1.
+    public int maxErrors = 100
 
     void check(read this) {
         if this.maxDepth < 1 {
             panic($"JsonOptions.maxDepth is {this.maxDepth}: it is at least 1")
+        }
+        if this.maxErrors < 1 {
+            panic($"JsonOptions.maxErrors is {this.maxErrors}: it is at least 1")
         }
         int spaces = this.indent ?? 0
         if spaces < 0 {
@@ -530,6 +691,87 @@ public struct Json {
         match jsonRead(text, bytes, options.maxDepth) {
             Ok(value) => return Ok(value)
             Error(fault) => return Error(jsonErrorAt(bytes, fault.position, fault.kind))
+        }
+    }
+
+    // A value of `T`, any type that names `IDecodable`, read from a text of JSON (choice 3232),
+    // by the rules of reading (choice 3234): a member left out takes the default of its field,
+    // is `null` in a `T?`, or is an error; `null` is a value of a `T?` alone; a name twice is an
+    // error; a member the type does not have is passed over unless `refuseUnknown`; a name is
+    // matched byte for byte, in the case of `names`; a whole number is one written without a
+    // fraction or an exponent, in the range of its field. A text that is not JSON is the error
+    // `Json.parse` gives. One that is JSON and whose value is not a `T` is `InvalidValue`, with
+    // every error of the value, up to `maxErrors`, each with its path and its place.
+    public Result<T, JsonError> decode<T>(read string text, JsonOptions options = JsonOptions {}) where T : IDecodable {
+        options.check()
+        var from = JsonDecoder {
+            text = text,
+            bytes = text.asBytes(),
+            trusted = true,
+            reader = JsonReader { kinds = 0, levels = 0, deep = List<byte>(), expect = JsonReadTop, at = 0, limit = options.maxDepth, single = true },
+            s = jsonNoScan(),
+            have = false,
+            held = JsonFound.End,
+            begun = false,
+            case = options.names,
+            refuse = options.refuseUnknown,
+            most = options.maxErrors,
+            kept = List<JsonKept>(),
+            faulted = false,
+            faultAt = 0,
+            fault = JsonErrorKind.UnexpectedEnd,
+            variantAt = 0,
+            variantSeen = false,
+            variants = List<JsonTagged>(),
+            hints = nint[32]
+        }
+        match T.decode(ref from) {
+            Ok(value) => {
+                JsonError? wrong = from.end(null)
+                if wrong is not null {
+                    return Error(wrong)
+                }
+                return Ok(value)
+            }
+            Error(code) => return Error(from.end(code) ?? JsonError { line = 0, column = 0, kind = JsonErrorKind.UnexpectedEnd })
+        }
+    }
+
+    // The same from bytes that have not been made a text, as the body of a request: they are
+    // checked to be UTF-8 where they can be wrong, inside names and strings, as each is read, so
+    // the bytes are looked at once; bytes that are not are `InvalidUtf8`.
+    public Result<T, JsonError> decodeBytes<T>(read byte[] bytes, JsonOptions options = JsonOptions {}) where T : IDecodable {
+        options.check()
+        var from = JsonDecoder {
+            text = "",
+            bytes = bytes,
+            trusted = false,
+            reader = JsonReader { kinds = 0, levels = 0, deep = List<byte>(), expect = JsonReadTop, at = 0, limit = options.maxDepth, single = true },
+            s = jsonNoScan(),
+            have = false,
+            held = JsonFound.End,
+            begun = false,
+            case = options.names,
+            refuse = options.refuseUnknown,
+            most = options.maxErrors,
+            kept = List<JsonKept>(),
+            faulted = false,
+            faultAt = 0,
+            fault = JsonErrorKind.UnexpectedEnd,
+            variantAt = 0,
+            variantSeen = false,
+            variants = List<JsonTagged>(),
+            hints = nint[32]
+        }
+        match T.decode(ref from) {
+            Ok(value) => {
+                JsonError? wrong = from.end(null)
+                if wrong is not null {
+                    return Error(wrong)
+                }
+                return Ok(value)
+            }
+            Error(code) => return Error(from.end(code) ?? JsonError { line = 0, column = 0, kind = JsonErrorKind.UnexpectedEnd })
         }
     }
 
@@ -892,8 +1134,10 @@ const ulong JsonHighBits = 0x8080808080808080
 // JSON's. The bytes are looked at eight at a time up to a quote, a `\` or a control character
 // (choice 3244); whether they are UTF-8 is for who makes a text of them. With `more`, an escape
 // the end of the text cuts is `UnexpectedEnd`, since the rest of it may come. `false` with the
-// fault in `s`.
-bool jsonScanString(read byte[] bytes, ref nint position, bool more, ref JsonScan s) {
+// fault in `s`. `Caller` is that of the step it is called from, which has a copy of its own: a
+// scanner of two callers is put where neither calls it by the C compiler, and a program that
+// read both a `JsonValue` and a type read each 3% to 6% slower (choice 3266).
+bool jsonScanString<Caller>(read byte[] bytes, ref nint position, bool more, ref JsonScan s) {
     nint length = bytes.length()
     nint at = position + 1
     s.from = at
@@ -1069,8 +1313,9 @@ ulong jsonEightValue(ulong word) {
 // a fraction. Its digits are read as they are gone over, eight at a time while eight are there
 // (choice 3244): `s.value` times ten to `s.scale` is the number without its sign, exactly so
 // when `s.exact`; otherwise it has more digits than 64 bits hold. Of a whole number `s.value` is
-// right up to 19 digits. `false` with the fault in `s` for one that is not a number.
-bool jsonScanNumber(read byte[] bytes, ref nint position, ref JsonScan s) {
+// right up to 19 digits. `false` with the fault in `s` for one that is not a number. A copy for
+// each `Caller`, as `jsonScanString` has.
+bool jsonScanNumber<Caller>(read byte[] bytes, ref nint position, ref JsonScan s) {
     nint length = bytes.length()
     nint at = position
     s.from = at
@@ -2998,8 +3243,9 @@ const int JsonReadObjectNext = 5
 const int JsonReadObjectName = 6
 const int JsonReadObjectValue = 7
 
-// Who steps a `JsonReader`: `Json.parse`, which makes values, or `next`, which lends tokens. Each
-// names itself to `step`, and has a copy of it.
+// Who steps a `JsonReader`: `Json.parse`, which makes values, `next`, which lends tokens, or the
+// decoder a type is read through (`JsonFields`, in `decode.sg`). Each names itself to `step`, and
+// has a copy of it.
 struct JsonValues {
 }
 
@@ -3150,10 +3396,11 @@ public struct JsonReader {
 
     // One step: the token from where the reader is, the reader moved past it, and what it is
     // made of in `s`. With a fault the reader is left as it was. A text made of the bytes of a
-    // name or a string is still to be checked to be UTF-8. `Caller` names who steps, `JsonValues`
-    // or `JsonTokens`: the compiler makes a copy of the step for each, so each is called from one
-    // place and the C compiler puts it there, keeping where the reader is in registers; with one
-    // copy for both, a program that used both would read values some 5% slower.
+    // name or a string is still to be checked to be UTF-8. `Caller` names who steps, `JsonValues`,
+    // `JsonTokens` or `JsonFields`: the compiler makes a copy of the step for each, so that of
+    // `Json.parse` and that of `next` are each called from one place and the C compiler puts them
+    // there, keeping where the reader is in registers; with one copy for both, a program that
+    // used both would read values some 5% slower. Each copy has its copy of the two scanners.
     JsonFound step<Caller>(ref this, read byte[] bytes, bool more, ref JsonScan s) {
         nint position = this.at
         nint length = bytes.length()
@@ -3202,7 +3449,7 @@ public struct JsonReader {
         }
         if c == '"' {
             // A name or a string: gone over in one place.
-            if !jsonScanString(bytes, ref position, more, ref s) {
+            if !jsonScanString<Caller>(bytes, ref position, more, ref s) {
                 return JsonFound.Fault
             }
             if !named {
@@ -3254,7 +3501,7 @@ public struct JsonReader {
         }
         var found = JsonFound.Null
         if c == '-' || (c >= '0' && c <= '9') {
-            if !jsonScanNumber(bytes, ref position, ref s) {
+            if !jsonScanNumber<Caller>(bytes, ref position, ref s) {
                 return JsonFound.Fault
             }
             found = JsonFound.Number

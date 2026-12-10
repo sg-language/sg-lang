@@ -1,0 +1,162 @@
+// `Json.decode` goes as deep as `maxDepth` says, with no bound of its own (choices 3196 and 3243):
+// with a `maxDepth` of 5001 a text 5000 deep is read into types that hold themselves, through a
+// list, through a `T*`, through a `decode` written by hand and through a union whose variant is
+// named last, and a text one level deeper than the limit is `TooDeep`. A text deeper than the stack
+// holds is tried by `cli.rs`, since how deep that is depends on the machine.
+
+struct Tree : IDecodable {
+    List<Tree> kids = List<Tree>()
+}
+
+struct Chain : IDecodable {
+    int value = 0
+    Chain*? next = null
+}
+
+// Lists inside lists, read by a `decode` written by hand.
+struct Nest : IDecodable {
+    List<Nest> inside
+
+    public Result<Nest, DecodeError> decode<D>(ref D from) where D : IDecoder {
+        var inside = try List<Nest>.decode(ref from)
+        return Ok(Nest { inside = inside })
+    }
+}
+
+// A union inside itself, the member that names its variant after what it carries.
+union Box : IDecodable {
+    Full(Box* inside, int count)
+    Empty
+}
+
+// How many arrays and objects a tree is: each struct, and its list.
+nint treeDepth(read Tree tree) {
+    nint depth = 2
+    var at = read tree
+    while at.kids.length() > 0 {
+        depth += 2
+        at = read at.kids[0]
+    }
+    return depth
+}
+
+nint chainLength(read Chain chain) {
+    nint length = 1
+    var at = read chain
+    while true {
+        var next = read at.next
+        if next is null {
+            return length
+        }
+        length += 1
+        at = read next
+    }
+}
+
+nint nestDepth(read Nest nest) {
+    nint depth = 1
+    var at = read nest
+    while at.inside.length() > 0 {
+        depth += 1
+        at = read at.inside[0]
+    }
+    return depth
+}
+
+nint boxDepth(read Box box) {
+    nint depth = 1
+    var at = read box
+    while true {
+        match at {
+            Full(inside, _) => {
+                depth += 1
+                at = read inside
+            }
+            Empty => return depth
+        }
+    }
+}
+
+void told(read JsonError e) {
+    match read e.kind {
+        TooDeep(limit) => print($"too deep, past {limit}")
+        _ => print($"another error: {e}")
+    }
+}
+
+void main() {
+    var options = JsonOptions { maxDepth = 5001 }
+
+    // 2500 structs, each with its list, the last list empty: 5000 levels.
+    var trees = string.withCapacity(30000)
+    for _ in 0..2499 {
+        trees.write("{\"kids\":[")
+    }
+    trees.write("{\"kids\":[]}")
+    for _ in 0..2499 {
+        trees.write("]}")
+    }
+    match Json.decode<Tree>(read trees, options) {
+        Ok(tree) => print($"a tree {treeDepth(read tree)} deep")
+        Error(e) => told(read e)
+    }
+    match Json.decode<Tree>(read trees, JsonOptions { maxDepth = 5000 }) {
+        Ok(_) => print("read")
+        Error(e) => told(read e)
+    }
+    match Json.decode<Tree>(read trees, JsonOptions { maxDepth = 4999 }) {
+        Ok(_) => print("read")
+        Error(e) => told(read e)
+    }
+    match Json.decode<Tree>(read trees) {
+        Ok(_) => print("read")
+        Error(e) => told(read e)
+    }
+
+    var chain = string.withCapacity(120000)
+    for i in 0..5000 {
+        chain.write($"{{\"value\":{i},\"next\":")
+    }
+    chain.write("null")
+    for _ in 0..5000 {
+        chain.write("}")
+    }
+    match Json.decode<Chain>(read chain, options) {
+        Ok(found) => print($"a chain of {chainLength(read found)}")
+        Error(e) => told(read e)
+    }
+    match Json.decode<Chain>(read chain, JsonOptions { maxDepth = 4999 }) {
+        Ok(_) => print("read")
+        Error(e) => told(read e)
+    }
+
+    var lists = string.withCapacity(10000)
+    for _ in 0..5000 {
+        lists.write("[")
+    }
+    for _ in 0..5000 {
+        lists.write("]")
+    }
+    match Json.decode<Nest>(read lists, options) {
+        Ok(nest) => print($"lists {nestDepth(read nest)} deep")
+        Error(e) => told(read e)
+    }
+
+    // Each level looks ahead once for the name of its variant, past all that is inside it.
+    var boxes = string.withCapacity(20000)
+    for _ in 0..300 {
+        boxes.write("{\"inside\":")
+    }
+    boxes.write("{\"type\":\"Empty\"}")
+    for i in 0..300 {
+        boxes.write($",\"count\":{i},\"type\":\"Full\"}}")
+    }
+    match Json.decode<Box>(read boxes, options) {
+        Ok(box) => print($"boxes {boxDepth(read box)} deep")
+        Error(e) => told(read e)
+    }
+    match Json.decode<Box>(read boxes, JsonOptions { maxDepth = 300 }) {
+        Ok(_) => print("read")
+        Error(e) => told(read e)
+    }
+}

@@ -1324,6 +1324,87 @@ fn json_compiled_reads_deep_texts_on_a_small_stack() {
     assert!(err.starts_with("panic: stack overflow"), "{err}");
 }
 
+/// A program that reads lists inside lists and objects inside objects, as deep as its first word
+/// says, into types that hold themselves, with a `maxDepth` no text reaches.
+const DEEP_DECODE: &str = r#"struct Nest : IDecodable {
+    List<Nest> inside
+
+    public Result<Nest, DecodeError> decode<D>(ref D from) where D : IDecoder {
+        var inside = try List<Nest>.decode(ref from)
+        return Ok(Nest { inside = inside })
+    }
+}
+
+struct Chain : IDecodable {
+    Chain*? next = null
+}
+
+void tell<T>(Result<T, JsonError> found) {
+    match found {
+        Ok(_) => print("read")
+        Error(e) => {
+            match read e.kind {
+                TooDeep(_) => print("too deep")
+                _ => print($"another error: {e}")
+            }
+        }
+    }
+}
+
+void main(List<string> args) {
+    nint depth = nint.parse(args[0]) ?? 0
+    var options = JsonOptions { maxDepth = 100000000 }
+    var lists = string.withCapacity(depth * 2)
+    for _ in 0..depth {
+        lists.write("[")
+    }
+    for _ in 0..depth {
+        lists.write("]")
+    }
+    tell(Json.decode<Nest>(read lists, options))
+    var objects = string.withCapacity(depth * 10)
+    for _ in 0..depth {
+        objects.write("{\"next\":")
+    }
+    objects.write("null")
+    for _ in 0..depth {
+        objects.write("}")
+    }
+    tell(Json.decode<Chain>(read objects, options))
+}
+"#;
+
+/// A text nested deeper than the stack holds is an error of `Json.decode` and never a crash, also
+/// when `maxDepth` allows it (choices 3196 and 3243): the decoder looks at the stack as it goes
+/// in. Interpreted, where a level takes more of the stack, 300,000 lists and as many objects; on
+/// Linux, compiled on a stack of 1 MB, 200,000 of each, where 500 are read.
+#[test]
+fn json_decode_gives_an_error_for_a_text_deeper_than_the_stack() {
+    let dir = work("json_decode_gives_an_error_for_a_text_deeper_than_the_stack");
+    write(&dir, "deep.sg", DEEP_DECODE);
+    let read = (0, "read\nread\n".to_string(), String::new());
+    let deep = (0, "too deep\ntoo deep\n".to_string(), String::new());
+    assert_eq!(ran(&sg(&dir, &["deep.sg", "500"])), read, "interpreted");
+    assert_eq!(ran(&sg(&dir, &["deep.sg", "300000"])), deep, "interpreted");
+    #[cfg(target_os = "linux")]
+    if has_compiler() {
+        // 800 MB of address space leaves no room for a stack of 1 GB.
+        let small = |depth: &str| {
+            let line = format!("ulimit -s 1024 && ulimit -v 800000 && exec '{}' {depth}", program(&dir, "deep").display());
+            ran(&Command::new("sh").arg("-c").arg(line).output().unwrap())
+        };
+        for release in [false, true] {
+            let mut words = vec!["build", "deep.sg"];
+            if release {
+                words.push("--release");
+            }
+            assert_eq!(ran(&sg(&dir, &words)).0, 0);
+            assert_eq!(small("500"), read, "release: {release}");
+            assert_eq!(small("200000"), deep, "release: {release}");
+        }
+    }
+}
+
 /// A chain of `shared` links (choice 2345) and one of `T*` links are freed in a loop: on a stack
 /// of 1 MB, where a call for each link would overflow after some ten thousand, a chain of two
 /// million of each is freed, and the program ends as it should.
@@ -1902,7 +1983,9 @@ fn a_command_line_read_or_exit() {
 }
 
 /// Every parsing case of JSONTestSuite (`tests/std/json/json-suite`, choice 1442), read by `Json.parse`
-/// interpreted and compiled: each `y_` read, each `n_` refused, each `i_` as SG's rules decide.
+/// interpreted and compiled: each `y_` read, each `n_` refused, each `i_` as SG's rules decide. Each
+/// is read by a `JsonReader` and passed over by the decoder of JSON too (choice 3232), which take
+/// and refuse the same.
 #[test]
 fn a_json_suite() {
     let suite = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/std/json/json-suite");

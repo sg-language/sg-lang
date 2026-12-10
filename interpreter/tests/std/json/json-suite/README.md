@@ -8,5 +8,8 @@
 file refused, and each `i_` file, which the RFC leaves to the reader, as SG's rules decide. A file
 that is not UTF-8 is refused before `Json.parse`, when it is made a `string`. Two `y_` files,
 `y_object_duplicated_key*`, are refused on purpose: a name twice in one object is an error in SG
-(choice 1411), which the RFC allows, since it only says names SHOULD be unique. `tests/cli.rs`
-(`a_json_suite`) runs it interpreted and compiled.
+(choice 1411), which the RFC allows, since it only says names SHOULD be unique. Each file is read
+once more as bytes by a `JsonReader`, and once more by `Json.decodeBytes` into a type that passes
+over its value (choice 3232): both take what `Json.parse` takes and refuse what it refuses, but for
+a name twice and a number no `long` or `double` holds, which they leave to the program.
+`tests/cli.rs` (`a_json_suite`) runs it interpreted and compiled.

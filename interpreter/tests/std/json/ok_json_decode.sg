@@ -1,0 +1,684 @@
+// `Json.decode<T>` and `Json.decodeBytes<T>` (choices 3232, 3234 to 3237, 3239, 3263 to 3265): a
+// value of any type that names `IDecodable` read from JSON. Every row of the table of types read
+// back from what `Json.encode` writes; the rules of reading; the names in each case; a union with
+// the member that names its variant wherever it comes; the errors of a value gathered, each with
+// its path and its place; `refuseUnknown` and `maxErrors`; a text that is not JSON; bytes that are
+// not UTF-8; and a `decode` written by hand.
+
+// What reading `text` into a `T` gives: the value, or the error with each error of the value.
+void got<T>(read string text, JsonOptions options = JsonOptions {}) where T : IDecodable, IFormattable {
+    match Json.decode<T>(read text, options) {
+        Ok(value) => print($"ok {value}")
+        Error(e) => wrong(read e)
+    }
+}
+
+void gotBytes<T>(read byte[] bytes, JsonOptions options = JsonOptions {}) where T : IDecodable, IFormattable {
+    match Json.decodeBytes<T>(read bytes, options) {
+        Ok(value) => print($"ok {value}")
+        Error(e) => wrong(read e)
+    }
+}
+
+void gotMaybe(read string text) {
+    match Json.decode<int?>(read text) {
+        Ok(found) => {
+            if found is null {
+                print("ok null")
+            } else {
+                print($"ok {found}")
+            }
+        }
+        Error(e) => wrong(read e)
+    }
+}
+
+void wrong(read JsonError e) {
+    match read e.kind {
+        InvalidValue(errors) => {
+            print($"error of the value, {errors.length()}, at line {e.line}, column {e.column}: {e}")
+            for one in errors {
+                print($"  {one.code}: {one}")
+            }
+        }
+        _ => print($"error of the text: {e}")
+    }
+}
+
+// `value` written, read back and written again: the two texts are the same.
+void back<T>(read T value, JsonOptions options = JsonOptions {}) where T : IEncodable, IDecodable, IFormattable {
+    string text = Json.encode(read value, options) ?? panic("not written")
+    print(text)
+    match Json.decode<T>(read text, options) {
+        Ok(found) => {
+            print($"ok {found}")
+            string again = Json.encode(read found, options) ?? panic("not written again")
+            if again != text {
+                print($"DIFFERENT: {again}")
+            }
+        }
+        Error(e) => wrong(read e)
+    }
+    // The same from bytes.
+    match Json.decodeBytes<T>(read text.asBytes(), options) {
+        Ok(found) => {
+            string again = Json.encode(read found, options) ?? panic("not written again")
+            if again != text {
+                print($"DIFFERENT FROM BYTES: {again}")
+            }
+        }
+        Error(e) => wrong(read e)
+    }
+}
+
+distinct UserId = long
+
+enum Status : IEquatable, IHashable, IEncodable, IDecodable, IFormattable {
+    Open
+    PaidLate
+}
+
+flags enum Access : uint {
+    Read
+    Write
+    Exec
+}
+
+enum Big : ulong, IEncodable, IDecodable, IEquatable, IHashable, IFormattable {
+    Small = 1
+    Huge = 0xFFFFFFFFFFFFFFFF
+}
+
+union Shape : IEncodable, IDecodable, IFormattable {
+    Circle(double radius)
+    Rect(double width, double height)
+    Empty
+}
+
+// Every number at an end of its range, a `char`, a `bool` and a distinct type.
+struct Numbers : IEncodable, IDecodable, IFormattable {
+    sbyte tiny
+    byte octet
+    short small
+    ushort smallUnsigned
+    int whole
+    uint wholeUnsigned
+    long large
+    ulong largeUnsigned
+    nint index
+    nuint count
+    float half
+    double quarter
+    char letter
+    bool done
+    UserId owner
+}
+
+// The collections, a `T?` and the tuples.
+struct Holder : IEncodable, IDecodable, IFormattable {
+    List<byte> bytes
+    byte[3] fixedBytes
+    List<int> numbers
+    int[2] pair
+    HashSet<string> tags
+    HashMap<string, int> counts
+    HashMap<int, string> byNumber
+    HashMap<ulong, bool> byLarge
+    HashMap<Status, bool> byStatus
+    HashMap<Big, int> byBig
+    HashMap<char, int> byLetter
+    HashMap<UserId, string> byUser
+    string? note
+    int? missing
+    List<int?> holes
+    (int, string) tuple
+    (int quotient, int remainder) named
+    (byte, short, int, long, bool, char, string, double) eight
+}
+
+// What a `T*` and a `shared T` own.
+struct Node : IEncodable, IDecodable, IFormattable {
+    int value
+    Node*? next
+}
+
+struct Kept : IEncodable, IDecodable, IFormattable {
+    shared string name
+    shared checked int count
+    int* one
+    List<int>* numbers
+    shared Shape? shape
+}
+
+// The kinds of their own, and the two written as their text.
+struct Moment : IEncodable, IDecodable, IFormattable {
+    DateTime at
+    DateTimeOffset local
+    Duration wait
+    Duration? limit
+    SocketAddress peer
+}
+
+// Names of more than one word, a name given with `as`, and a field no format sees.
+struct Session : IEncodable, IDecodable, IFormattable {
+    string accessToken
+    int httpPort
+    long userId as "uid"
+    skip int uses = 0
+    Status paidStatus
+    Access fileAccess
+    Shape lastShape
+    HashMap<Status, int> perStatus
+}
+
+union Event : IEncodable, IDecodable, IFormattable {
+    SignedIn(string userName, int? fromPort)
+    PaidLate(long orderId, int tries)
+    SignedOut
+}
+
+// A union inside a union, and one in a list.
+union Wrapped : IEncodable, IDecodable, IFormattable {
+    One(Shape shape, int count)
+    Many(List<Shape> shapes)
+    Inner(Wrapped* inside)
+}
+
+struct Line : IEncodable, IDecodable, IFormattable {
+    string sku
+    double price
+    int count = 1
+}
+
+struct Order : IEncodable, IDecodable, IFormattable {
+    long id
+    string customer
+    List<Line> lines = List<Line>()
+    string? note = null
+    HashMap<string, int> counts = HashMap<string, int>()
+    Shape? shape = null
+}
+
+struct Empty : IEncodable, IDecodable, IFormattable {
+}
+
+struct Pair<T> : IEncodable, IDecodable, IFormattable {
+    T first
+    T second
+}
+
+union Maybe<T> : IEncodable, IDecodable, IFormattable {
+    Some(T value)
+    Nothing
+}
+
+// A field of every width, each read alone.
+struct Widths : IDecodable, IFormattable {
+    sbyte a = 0
+    byte b = 0
+    short c = 0
+    ushort d = 0
+    int e = 0
+    uint f = 0
+    long g = 0
+    ulong h = 0
+    float i = 0.0
+    double j = 0.0
+    nint k = 0
+    nuint l = 0
+}
+
+struct Texts : IDecodable, IFormattable {
+    char letter = 'x'
+    string text = ""
+    bool flag = false
+    List<byte> bytes = List<byte>()
+    byte[2] two
+    Status? status = null
+    Access? access = null
+    Duration? wait = null
+    DateTime? at = null
+}
+
+struct Sets : IDecodable, IFormattable {
+    HashSet<int> numbers = HashSet<int>()
+    HashMap<int, int> squares = HashMap<int, int>()
+    HashMap<string, Line> lines = HashMap<string, Line>()
+    HashMap<char, int> letters = HashMap<char, int>()
+    HashMap<Status, int> statuses = HashMap<Status, int>()
+    (int, bool) pair = (0, false)
+    int[3] three
+}
+
+// A struct that holds itself, for values nested deep.
+struct Tree : IEncodable, IDecodable, IFormattable {
+    List<Tree> kids = List<Tree>()
+}
+
+// A `decode` written by hand: two numbers in a list. It reads the list to its end, also when a
+// number of it is wrong, and gives the error then.
+struct Point : IDecodable, IFormattable {
+    int x
+    int y
+
+    public Result<Point, DecodeError> decode<D>(ref D from) where D : IDecoder {
+        _ = try from.beginList()
+        Result<int, DecodeError> x = Error(DecodeError.WrongLength)
+        Result<int, DecodeError> y = Error(DecodeError.WrongLength)
+        nint count = 0
+        while try from.nextItem() {
+            if count == 0 {
+                x = int.decode(ref from)
+            } else if count == 1 {
+                y = int.decode(ref from)
+            }
+            count += 1
+        }
+        if count != 2 {
+            return Error(from.fail(DecodeError.WrongLength))
+        }
+        return Ok(Point { x = try x, y = try y })
+    }
+}
+
+// One written carelessly: it asks for an item, looks at no answer, and leaves the list open.
+struct Careless : IDecodable, IFormattable {
+    int x
+    int y
+
+    public Result<Careless, DecodeError> decode<D>(ref D from) where D : IDecoder {
+        _ = try from.beginList()
+        _ = try from.nextItem()
+        int x = try int.decode(ref from)
+        _ = try from.nextItem()
+        int y = try int.decode(ref from)
+        _ = try from.nextItem()
+        return Ok(Careless { x = x, y = y })
+    }
+}
+
+// One that reads a text and refuses it itself, with `fail` and without.
+struct Even : IDecodable, IFormattable {
+    int half
+
+    public Result<Even, DecodeError> decode<D>(ref D from) where D : IDecoder {
+        int whole = try int.decode(ref from)
+        if whole < 0 {
+            return Error(DecodeError.OutOfRange)
+        }
+        if whole % 2 != 0 {
+            return Error(from.fail(DecodeError.InvalidText))
+        }
+        return Ok(Even { half = whole / 2 })
+    }
+}
+
+void main() {
+    print("-- every row of the table, written and read back")
+    back(read Numbers { tiny = -128, octet = 255, small = -32768, smallUnsigned = 65535, whole = -2147483648, wholeUnsigned = 4294967295, large = long.MinValue, largeUnsigned = 18446744073709551615, index = -1, count = 7, half = 0.1, quarter = 0.25, letter = 'é', done = true, owner = (UserId)42 })
+    back(read Numbers { tiny = 127, octet = 0, small = 32767, smallUnsigned = 0, whole = 2147483647, wholeUnsigned = 0, large = long.MaxValue, largeUnsigned = 0, index = 0, count = 0, half = 3.4028235e38, quarter = 1.7976931348623157e308, letter = '"', done = false, owner = (UserId)(-1) })
+    var tags = HashSet<string>()
+    _ = tags.add("a")
+    _ = tags.add("two words")
+    var counts = HashMap<string, int>()
+    counts.add("apples", 3)
+    counts.add("", 0)
+    var byNumber = HashMap<int, string>()
+    byNumber.add(-12, "minus")
+    byNumber.add(0, "zero")
+    var byLarge = HashMap<ulong, bool>()
+    byLarge.add(18446744073709551615, true)
+    var byStatus = HashMap<Status, bool>()
+    byStatus.add(Status.PaidLate, true)
+    var byBig = HashMap<Big, int>()
+    byBig.add(Big.Huge, 1)
+    var byLetter = HashMap<char, int>()
+    byLetter.add('é', 1)
+    byLetter.add('"', 2)
+    var byUser = HashMap<UserId, string>()
+    byUser.add((UserId)7, "seven")
+    var bytes = List<byte>()
+    bytes.add(255)
+    bytes.add(255)
+    bytes.add(0)
+    bytes.add(104)
+    var numbers = List<int>()
+    numbers.add(1)
+    numbers.add(-2)
+    var holes = List<int?>()
+    holes.add(1)
+    holes.add(null)
+    back(read Holder { bytes = bytes, fixedBytes = byte[3] { 1, 2, 3 }, numbers = numbers, pair = int[2] { 5, 6 }, tags = tags, counts = counts, byNumber = byNumber, byLarge = byLarge, byStatus = byStatus, byBig = byBig, byLetter = byLetter, byUser = byUser, note = "a \"note\"\n", missing = null, holes = holes, tuple = (1, "one"), named = (7, 1), eight = (1, -2, 3, -4, true, 'c', "s", 0.5) })
+    back(read Node { value = 1, next = new Node { value = 2, next = new Node { value = 3, next = null } } })
+    back(read Kept { name = new shared "Ada", count = new shared checked 3, one = new 1, numbers = new List<int>(), shape = new shared Shape.Rect(2.0, 3.5) })
+    var at = DateTime.parse("2026-12-10T08:30:00.25Z") ?? panic("no moment")
+    var local = DateTimeOffset.parse("2026-12-10T11:30:00+03:00") ?? panic("no moment")
+    back(read Moment { at = at, local = local, wait = Duration.fromMilliseconds(1500), limit = null, peer = SocketAddress.parse("127.0.0.1:8080") ?? panic("no address") })
+    back(read Empty {})
+    back(read Pair<int> { first = 1, second = 2 })
+    back(read Pair<Maybe<string>> { first = Maybe<string>.Some("x"), second = Maybe<string>.Nothing })
+
+    print("-- the names in each case")
+    var perStatus = HashMap<Status, int>()
+    perStatus.add(Status.PaidLate, 2)
+    var session = Session { accessToken = "t", httpPort = 80, userId = 7, uses = 5, paidStatus = Status.PaidLate, fileAccess = Access.Read | Access.Exec, lastShape = Shape.Circle(1.5), perStatus = perStatus }
+    back(read session)
+    back(read session, JsonOptions { names = NameCase.Snake })
+    back(read session, JsonOptions { names = NameCase.Kebab })
+    back(read session, JsonOptions { names = NameCase.Pascal })
+    back(read session, JsonOptions { names = NameCase.UpperSnake })
+    back(read session, JsonOptions { names = NameCase.Snake, indent = 2 })
+    // A name in another case than the options ask for names no member.
+    got<Session>("""{"access_token":"t","httpPort":80,"uid":7,"paidStatus":"PaidLate","fileAccess":[],"lastShape":{"type":"Empty"},"perStatus":{}}""")
+
+    print("-- the values of the text itself")
+    got<int>("42")
+    got<int>("  -7\n")
+    got<string>("\"a\\u00e9\\n\"")
+    got<bool>("true")
+    gotMaybe("null")
+    gotMaybe("3")
+    gotMaybe("3.5")
+    got<List<int?>>(" [1, null,3] ")
+    got<HashMap<string, (int, bool)>>("""{"a":[1,true],"b":[2,false]}""")
+    got<Status>("\"PaidLate\"")
+    got<Shape>("""{"type":"Rect","width":2,"height":3}""")
+    got<Duration>("\"1.5s\"")
+    got<List<List<string>>>("""[[],["a"],["b","c"]]""")
+
+    print("-- a member left out, null, twice, not known")
+    got<Order>("""{"id":1,"customer":"Ada"}""")
+    got<Order>("""{"customer":"Ada","lines":null,"note":null,"id":null}""")
+    got<Order>("""{}""")
+    got<Order>("""{"id":1,"customer":"Ada","id":2,"customer":"Bob","note":"a","note":null}""")
+    got<Order>("""{"id":1,"extra":{"deep":[1,2,{"x":[null,true,"s",1.5e3]}]},"customer":"Ada","Id":2,"ID":3}""")
+    got<Order>("""{"id":1,"extra":1,"customer":"Ada","more":[{}]}""", JsonOptions { refuseUnknown = true })
+    // A name is matched once its escapes are read, and is a name twice beside the same written plainly.
+    got<Order>("""{"id":5,"customer":"Ada"}""")
+    got<Order>("""{"id":5,"customer":"Ada","id":6}""")
+    got<Line>("""{"sku":"a","price":1,"count":null}""")
+
+    print("-- numbers")
+    got<Widths>("""{"a":-128,"b":255,"c":-32768,"d":65535,"e":-2147483648,"f":4294967295,"g":-9223372036854775808,"h":18446744073709551615,"i":3.4028235e38,"j":1.7976931348623157e308,"k":-5,"l":5}""")
+    got<Widths>("""{"a":127,"b":0,"c":32767,"d":0,"e":2147483647,"f":0,"g":9223372036854775807,"h":0,"i":-0.0,"j":5e-324}""")
+    got<Widths>("""{"a":-129,"b":256,"c":-32769,"d":65536,"e":-2147483649,"f":4294967296,"g":-9223372036854775809,"h":18446744073709551616,"i":3.5e38,"j":1e400}""")
+    got<Widths>("""{"a":128,"b":-1,"c":32768,"d":-1,"e":2147483648,"f":-1,"g":9223372036854775808,"h":-1,"i":-1e39,"j":-1e309}""")
+    got<Widths>("""{"a":1.0,"b":1e0,"c":1.5,"d":10E-1,"e":0.0,"f":1e2,"g":123456789012345678901234567890,"h":123456789012345678901234567890}""")
+    got<Widths>("""{"a":-0,"b":-0,"h":-0,"g":-0,"i":1,"j":1,"k":9223372036854775807,"l":18446744073709551615}""")
+    got<Widths>("""{"a":"1","b":true,"c":null,"d":[1],"e":{"x":1},"f":"","i":"1.5","j":false}""")
+    got<Widths>("""{"i":0.1,"j":0.1,"h":9999999999999999999}""")
+    got<Widths>("""{"i":16777217,"j":9007199254740993,"h":10000000000000000000}""")
+    got<Widths>("""{"i":1.17549435e-38,"j":2.2250738585072014e-308}""")
+    got<Widths>("""{"i":1e-60,"j":1e-400}""")
+    got<Widths>("""{"i":7.038531e-26,"j":0.30000000000000004}""")
+    got<Widths>("""{"j":123456789012345678901234567890.5,"i":123456789012345678901234567890}""")
+
+    print("-- a char, a text, bytes, an enum, flags")
+    got<Texts>("""{"letter":"é","text":"a\tbA😀","flag":true,"bytes":"//8AaA==","two":"AQI=","status":"PaidLate","access":["Read","Exec"],"wait":"2ms","at":"2026-12-10T08:30:00Z"}""")
+    got<Texts>("""{"letter":"é","bytes":"\/\/8=","two":"AQI=","access":[]}""")
+    got<Texts>("""{"letter":"","two":"AQI="}""")
+    got<Texts>("""{"letter":"ab","two":"AQ=="}""")
+    got<Texts>("""{"letter":1,"text":2,"flag":"true","bytes":[1,2],"two":null,"status":1,"access":"Read","wait":5,"at":7}""")
+    got<Texts>("""{"bytes":"aGk","two":"AQI="}""")
+    got<Texts>("""{"bytes":"aGk_","two":"AQI="}""")
+    got<Texts>("""{"bytes":"aG k=","two":"AQI="}""")
+    got<Texts>("""{"bytes":"aGk=\n","two":"AQI="}""")
+    got<Texts>("""{"bytes":"aGl=","two":"AQI="}""")
+    got<Texts>("""{"two":"AQID"}""")
+    got<Texts>("""{"two":"AQI=","status":"paidLate","access":["Read","Read"]}""")
+    got<Texts>("""{"two":"AQI=","status":"Closed","access":["Read","Fly",3]}""")
+    got<Texts>("""{"two":"AQI=","wait":"soon","at":"yesterday"}""")
+    got<Texts>("""{"two":"AQI=","status":"paid_late"}""", JsonOptions { names = NameCase.Snake })
+
+    print("-- lists, sets, maps and tuples")
+    got<Sets>("""{"numbers":[3,1,2],"squares":{"2":4,"-3":9,"0":0},"lines":{"a":{"sku":"x","price":1}},"letters":{"é":1,"A":2},"statuses":{"Open":1,"PaidLate":2},"pair":[7,true],"three":[1,2,3]}""")
+    got<Sets>("""{"numbers":[1,2,1,2],"squares":{"2":4,"2":5},"lines":{"a":{"sku":"x","price":1},"a":{"sku":"y","price":2}},"three":[1,2,3]}""")
+    got<Sets>("""{"squares":{"02":4,"1.0":1,"":0," 1":1,"1e0":1,"x":2,"+1":1,"-":1,"9999999999":1},"three":[1,2,3]}""")
+    got<Sets>("""{"squares":{"1":"one","2":null,"x":[1,2,{"y":3}],"3":9},"three":[1,2,3]}""")
+    got<Sets>("""{"letters":{"ab":1,"":2},"statuses":{"Closed":1,"open":2},"three":[1,2,3]}""")
+    got<Sets>("""{"pair":[1],"three":[1,2]}""")
+    got<Sets>("""{"pair":[1,true,null,[2]],"three":[1,2,3,4,5]}""")
+    got<Sets>("""{"pair":{"a":1},"three":"abc","numbers":{"a":1},"squares":[1,2]}""")
+    got<Sets>("""{"pair":["x","y"],"three":[1,"two",3]}""")
+    got<Sets>("""{"lines":{"a":{"sku":1,"price":"x"},"b":{},"c":{"sku":"ok","price":2}},"three":[1,2,3]}""")
+
+    print("-- a union, the member that names its variant wherever it comes")
+    got<Shape>("""{"type":"Circle","radius":3}""")
+    got<Shape>("""{"radius":3,"type":"Circle"}""")
+    got<Shape>("""{"width":2,"type":"Rect","height":3.5}""")
+    got<Shape>("""{"extra":{"type":"Circle","radius":[1,{"type":"Empty"}]},"width":2,"height":3.5,"type":"Rect"}""")
+    got<Shape>("""{"type":"Empty"}""")
+    got<Shape>("""{"more":1,"type":"Empty","other":[]}""")
+    got<Shape>("""{"type":"Circle","radius":1}""")
+    got<Shape>("""{"radius":1,"type":"Circle"}""")
+    got<Shape>("""{"radius":3}""")
+    got<Shape>("""{}""")
+    got<Shape>("""{"type":"Square","side":3}""")
+    got<Shape>("""{"side":[1,2],"type":"Square"}""")
+    got<Shape>("""{"type":7,"radius":3}""")
+    got<Shape>("""{"radius":3,"type":null}""")
+    got<Shape>("""{"radius":3,"type":{"type":"Circle"}}""")
+    got<Shape>("""{"type":"Circle","radius":3,"type":"Circle"}""")
+    got<Shape>("""{"radius":3,"type":"Circle","type":"Rect"}""")
+    got<Shape>("""{"type":"Circle"}""")
+    got<Shape>("""{"type":"Rect","width":"wide","height":null}""")
+    got<Shape>("""["Circle",3]""")
+    got<Shape>("\"Circle\"")
+    got<Shape>("""{"Type":"Circle","radius":3}""")
+    got<Shape>("""{"Type":"Circle","radius":3}""", JsonOptions { names = NameCase.Pascal })
+    got<Shape>("""{"radius":3,"TYPE":"CIRCLE"}""", JsonOptions { names = NameCase.UpperSnake })
+    got<Shape>("""{"radius":3,"type":"Circle","more":1}""", JsonOptions { refuseUnknown = true })
+    got<Event>("""{"type":"signed_in","user_name":"ada","from_port":null}""", JsonOptions { names = NameCase.Snake })
+    got<Event>("""{"from-port":8080,"user-name":"ada","type":"signed-in"}""", JsonOptions { names = NameCase.Kebab })
+    got<List<Shape>>("""[{"type":"Empty"},{"radius":1,"type":"Circle"},{"type":"Nope"},{"height":2,"width":1,"type":"Rect"},{"radius":"x","type":"Circle"},7]""")
+    got<Wrapped>("""{"count":2,"shape":{"radius":1,"type":"Circle"},"type":"One"}""")
+    got<Wrapped>("""{"inside":{"inside":{"shapes":[{"width":1,"height":2,"type":"Rect"},{"type":"Empty"}],"type":"Many"},"type":"Inner"},"type":"Inner"}""")
+    got<Wrapped>("""{"inside":{"inside":{"shapes":[{"width":1,"type":"Rect"},{"type":"None"}],"type":"Many"},"type":"Inner","type":"Inner"},"type":"Inner"}""")
+    got<Pair<Maybe<int>>>("""{"first":{"value":1,"type":"Some"},"second":{"type":"Nothing","value":2}}""")
+
+    print("-- the errors of a value, each with its path and its place")
+    got<Order>("""{"id":"x","lines":[{"sku":"a","price":"9"}],"key":"aGk="}""")
+    var spread = """
+        {
+          "id": 1.5,
+          "customer": ["Ada"],
+          "lines": [
+            {"sku": "a", "price": 1},
+            {"sku": null, "price": true, "count": 2.5},
+            {"sku": "ç", "price": "é", "count": "ü"}
+          ],
+          "note": 7,
+          "counts": {"apples": "many", "two words": null, "tab\there": [], "": {}, "a.b": 1.5, "9": false},
+          "shape": {"type": "Rect", "width": []}
+        }
+        """
+    got<Order>(read spread)
+    got<Order>(read spread, JsonOptions { maxErrors = 3 })
+    got<Order>(read spread, JsonOptions { maxErrors = 1 })
+    // A name of the input is cut in a path, and what cannot be seen in it is written escaped.
+    var long = string.withCapacity(400)
+    long.write("{\"id\":1,\"customer\":\"a\",\"counts\":{\"")
+    for _ in 0..40 {
+        long.write("0123456789")
+    }
+    long.write("\":null,\"a\\u200bb\\u0007\":null,\"\\u00e9\\\"\\\\\":null}}")
+    got<Order>(read long)
+    got<List<List<List<int>>>>("""[[[1,2],[3,"x"]],[],[[],[null,4,5.5]]]""")
+    got<HashMap<string, List<Line>>>("""{"a":[],"b":[{"sku":"x","price":1},{"price":2}],"c d":[{"sku":"y"}]}""")
+
+    print("-- maxErrors")
+    var many = string.withCapacity(2000)
+    many.write("[")
+    for i in 0..150 {
+        if i > 0 {
+            many.write(",")
+        }
+        many.write("\"x\"")
+    }
+    many.write("]")
+    match Json.decode<List<int>>(read many) {
+        Ok(_) => print("read")
+        Error(e) => {
+            match read e.kind {
+                InvalidValue(errors) => print($"{errors.length()} errors, the last {errors[errors.length() - 1]}")
+                _ => print($"another error: {e}")
+            }
+        }
+    }
+    match Json.decode<List<int>>(read many, JsonOptions { maxErrors = 1000 }) {
+        Ok(_) => print("read")
+        Error(e) => {
+            match read e.kind {
+                InvalidValue(errors) => print($"{errors.length()} errors, the last {errors[errors.length() - 1]}")
+                _ => print($"another error: {e}")
+            }
+        }
+    }
+    got<List<int>>("""["a","b","c"]""", JsonOptions { maxErrors = 2 })
+
+    print("-- a text that is not JSON")
+    got<Order>("")
+    got<Order>("   ")
+    got<Order>("""{"id":1,"customer":"Ada"} x""")
+    got<Order>("""{"id":1,"customer":"Ada"}{}""")
+    got<Order>("""{"id":1,"customer":"Ada",}""")
+    got<Order>("""{"id":1 "customer":"Ada"}""")
+    got<Order>("""{"id":01,"customer":"Ada"}""")
+    got<Order>("{\"id\":1,\"customer\":\"Ada\"")
+    got<Order>("""{"id":"x","customer":7,"lines":[{"sku":1}""")
+    got<Order>("""{"id":"x","customer":7} trailing""")
+    got<Order>("""{"id":1,"customer":"Ada","extra":[1,2,}""")
+    got<Order>("""{"id":1,"customer":"Ada","extra":"a\qb"}""")
+    got<Order>("""{"id":1,"customer":"A	da"}""")
+    got<Order>("""{"id":1,"customer":"\ud83d"}""")
+    got<Order>("""{id:1}""")
+    got<Order>("""[1,2""")
+    got<Shape>("""{"radius":[1,2,"type":"Circle"}""")
+    got<Shape>("""{"radius":3,"type":"Circle" """)
+    got<Shape>("""{"radius":3,"type":}""")
+    got<int>("12 13")
+    got<int>("1,2")
+    got<int>("-")
+    got<bool>("tru")
+    got<string>("\"abc")
+
+    print("-- how deep")
+    var deep = string.withCapacity(600)
+    for _ in 0..64 {
+        deep.write("{\"kids\":[")
+    }
+    for _ in 0..64 {
+        deep.write("]}")
+    }
+    match Json.decode<Tree>(read deep) {
+        Ok(tree) => print($"128 levels read, {tree.kids.length()} at the top")
+        Error(e) => wrong(read e)
+    }
+    match Json.decode<Tree>(read deep, JsonOptions { maxDepth = 127 }) {
+        Ok(_) => print("read")
+        Error(e) => wrong(read e)
+    }
+    var deeper = string.withCapacity(600)
+    deeper.write("{\"kids\":[")
+    deeper.write(deep)
+    deeper.write("]}")
+    match Json.decode<Tree>(read deeper) {
+        Ok(_) => print("read")
+        Error(e) => wrong(read e)
+    }
+    // A member the type does not have is passed over, and counted as deep as it goes.
+    var passed = string.withCapacity(600)
+    passed.write("{\"extra\":")
+    for _ in 0..128 {
+        passed.write("[")
+    }
+    for _ in 0..128 {
+        passed.write("]")
+    }
+    passed.write("}")
+    match Json.decode<Tree>(read passed) {
+        Ok(_) => print("read")
+        Error(e) => wrong(read e)
+    }
+    match Json.decode<Tree>(read passed, JsonOptions { maxDepth = 129 }) {
+        Ok(tree) => print($"passed over, {tree.kids.length()} kids")
+        Error(e) => wrong(read e)
+    }
+
+    print("-- bytes")
+    gotBytes<Order>("""{"id":1,"customer":"Adaé","note":"é"}""".asBytes())
+    var bytesOf = List<byte>()
+    bytesOf.addAll("""{"id":1,"customer":"A""".asBytes())
+    bytesOf.add(0xFF)
+    bytesOf.addAll("""da"}""".asBytes())
+    gotBytes<Order>(read bytesOf)
+    // In a name, in a member passed over, in the key of a map, where a number is read, in a
+    // member looked past for the variant of a union, and outside every string.
+    var inName = List<byte>()
+    inName.addAll("""{"id":1,"customer":"Ada","n""".asBytes())
+    inName.add(0xC3)
+    inName.addAll("\":1}".asBytes())
+    gotBytes<Order>(read inName)
+    var inPassed = List<byte>()
+    inPassed.addAll("""{"id":1,"customer":"Ada","extra":[1,{"deep":"x""".asBytes())
+    inPassed.add(0x80)
+    inPassed.addAll("\"}]}".asBytes())
+    gotBytes<Order>(read inPassed)
+    var inKey = List<byte>()
+    inKey.addAll("""{"id":1,"customer":"Ada","counts":{"k""".asBytes())
+    inKey.add(0xE2)
+    inKey.add(0x82)
+    inKey.addAll("\":1}}".asBytes())
+    gotBytes<Order>(read inKey)
+    var inWrong = List<byte>()
+    inWrong.addAll("""{"id":"x""".asBytes())
+    inWrong.add(0xF0)
+    inWrong.addAll("\",\"customer\":\"Ada\"}".asBytes())
+    gotBytes<Order>(read inWrong)
+    var inAhead = List<byte>()
+    inAhead.addAll("""{"radius":3,"note":"x""".asBytes())
+    inAhead.add(0xFF)
+    inAhead.addAll("\",\"type\":\"Circle\"}".asBytes())
+    gotBytes<Shape>(read inAhead)
+    var inNoVariant = List<byte>()
+    inNoVariant.addAll("""{"radius":3,"note":"x""".asBytes())
+    inNoVariant.add(0xFF)
+    inNoVariant.addAll("\"}".asBytes())
+    gotBytes<Shape>(read inNoVariant)
+    var outside = List<byte>()
+    outside.addAll("""{"id":1,""".asBytes())
+    outside.add(0xC3)
+    outside.add(0xA9)
+    outside.addAll("\"customer\":\"Ada\"}".asBytes())
+    gotBytes<Order>(read outside)
+    var mark = List<byte>()
+    mark.add(0xEF)
+    mark.add(0xBB)
+    mark.add(0xBF)
+    mark.addAll("""{"id":1,"customer":"Ada"}""".asBytes())
+    gotBytes<Order>(read mark)
+    // The column of an error counts characters, from bytes as from a text.
+    gotBytes<Order>("""{"customer":"çöş","id":"é","note":7}""".asBytes())
+
+    print("-- a decode written by hand")
+    got<Point>("[1,2]")
+    got<List<Point>>("[[1,2],[3,4]]")
+    got<List<Point>>("""[[1,"x"],[3,4],[5],[6,7,8],[],"p",[9,10]]""")
+    got<HashMap<string, Point>>("""{"a":[1,2],"b":[1,2,3],"c":[null,2]}""")
+    got<Careless>("[1,2]")
+    got<Careless>("[1]")
+    got<Careless>("[1,2,3]")
+    got<List<Careless>>("[[1,2],[3,4]]")
+    got<List<Careless>>("[[1,2,3],[4,5]]")
+    got<List<Careless>>("[[1],5,[2,3]]")
+    got<Even>("10")
+    got<Even>("7")
+    got<Even>("-2")
+    got<List<Even>>("[2,3,-4,\"x\",6]")
+    got<Pair<Even>>("""{"first":3,"second":-1}""")
+
+    print("-- the options")
+    got<Order>("""{"id":1,"customer":"Ada"}""", JsonOptions { maxDepth = 1 })
+    got<Order>("""{"id":1,"customer":"Ada","lines":[]}""", JsonOptions { maxDepth = 1 })
+    got<Line>("""{"sku":"a","price":1,"Count":5,"COUNT":6}""", JsonOptions { refuseUnknown = true })
+}

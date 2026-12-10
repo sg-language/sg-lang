@@ -617,15 +617,25 @@ struct Point {
     int x
     int y
 
-    // Written by hand: two numbers in a list.
+    // Written by hand: two numbers in a list, which is read to its end also when a number of it
+    // is wrong (choice 3267).
     public Result<Point, DecodeError> decode<D>(ref D from) where D : IDecoder {
         _ = try from.beginList()
-        _ = try from.nextItem()
-        int x = try int.decode(ref from)
-        _ = try from.nextItem()
-        int y = try int.decode(ref from)
-        _ = try from.nextItem()
-        return Ok(Point { x = x, y = y })
+        Result<int, DecodeError> x = Error(DecodeError.WrongLength)
+        Result<int, DecodeError> y = Error(DecodeError.WrongLength)
+        nint count = 0
+        while try from.nextItem() {
+            if count == 0 {
+                x = int.decode(ref from)
+            } else if count == 1 {
+                y = int.decode(ref from)
+            }
+            count += 1
+        }
+        if count != 2 {
+            return Error(from.fail(DecodeError.WrongLength))
+        }
+        return Ok(Point { x = try x, y = try y })
     }
 }
 

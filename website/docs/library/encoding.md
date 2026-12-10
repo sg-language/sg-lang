@@ -516,9 +516,11 @@ encoder, which writes nothing after it and tells it when its work is asked for, 
 
 A format names `IDecoder` and writes each of its calls, which each give a `Result`. An error is kept in the decoder
 with the path of the value it is in (`$.lines[3].price`) and its place in the input, and the call gives its code
-back. A `decode` that gives an error before its value ends leaves the rest to the decoder: the next `nextField`,
-`nextItem` or `nextEntry` of the value around it passes over what was left, so a decoder keeps the containers it is
-inside.
+back. A `decode` reads to its end the list, the map or the struct it began, also when it gives an error, as the
+`decode` the compiler writes does: it keeps the error and reads on, or asks for what is left until none comes
+(`while try from.nextItem() {}`). A value it was given and did not read, an item, the value of a key or of a member,
+is passed over by the next `nextItem`, `nextEntry` or `nextField`. A list, a map or a struct left open is an error of
+the reading, never a value read wrong.
 
 | Interface | Its methods | What they do |
 |---|---|---|

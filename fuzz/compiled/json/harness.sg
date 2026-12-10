@@ -7,7 +7,13 @@
 // the tokens of the text writes a text that reads back as the value (choices 3252 and 3253). The
 // value is written among the fields of a type too, by the `encode` the compiler writes, with its
 // keys in order, its nulls left out and its names in another case, to a text and to a stream
-// (choices 3257 to 3260). The two readers are held to each other: what
+// (choices 3257 to 3260). Any bytes are read into a type too, by `Json.decodeBytes` (choices 3232
+// and 3263 to 3267): one with every kind of field, maps, a union and itself inside, with the
+// default options, with other names, members refused and few errors kept, and with a depth of 4.
+// Each ends with a value or a `JsonError`, never a panic; a value read is written and reads back
+// as the same text; the errors of a value have each a path and a place, and are no more than
+// `maxErrors`; a text is read as its bytes are; and the decoder passes over, as a member no type
+// has, what the tokens take as one value and nothing else. The two readers are held to each other: what
 // `Json.parse` reads is one value to the reader, and one value to the reader is read by `Json.parse`
 // but for a name given twice and a number out of range, which the tokens leave to the program;
 // bytes that are not a text are never read to their end; and each number among the tokens is the
@@ -300,6 +306,168 @@ void sameFields(read JsonValue value, read string written, JsonOptions options) 
     }
 }
 
+// The types bytes are read into: a field of every kind, each with a default so that any object is
+// read, maps keyed by a text, a whole number and an enum, a union that holds itself, and the type
+// inside itself through a `T*` and a list.
+enum Level : ICopyable, IEquatable, IHashable, IEncodable, IDecodable {
+    Low
+    High
+}
+
+flags enum Rights : uint {
+    Read
+    Write
+}
+
+union Figure : IEncodable, IDecodable {
+    Circle(double radius)
+    Rect(double width, double height)
+    Group(List<Figure> figures)
+    Empty
+}
+
+struct Every : IEncodable, IDecodable {
+    sbyte a = 0
+    byte b = 0
+    short c = 0
+    ushort d = 0
+    int e = 0
+    uint f = 0
+    long g = 0
+    ulong h = 0
+    float i = 0.0
+    double j = 0.0
+    char k = 'x'
+    bool l = false
+    string m = ""
+    string? n = null
+    List<byte> o = List<byte>()
+    List<int?> p = List<int?>()
+    HashSet<string> q = HashSet<string>()
+    HashMap<string, double> r = HashMap<string, double>()
+    HashMap<long, bool> s = HashMap<long, bool>()
+    HashMap<Level, int> t = HashMap<Level, int>()
+    Level u = Level.Low
+    Rights? v = null
+    Figure? w = null
+    (int, string)? x = null
+    Every*? y = null
+    List<Every> z = List<Every>()
+    Duration? wait = null
+    DateTime? at = null
+}
+
+// A type that reads any value by passing over it, as a decoder passes over a member no type has.
+struct Passed : IDecodable {
+    public Result<Passed, DecodeError> decode<D>(ref D from) where D : IDecoder {
+        try from.skipValue()
+        return Ok(Passed {})
+    }
+}
+
+// What reading into a type gave, as a text to hold two readings to each other.
+string outcome(read Result<Every, JsonError> found, JsonOptions options) {
+    match found {
+        Ok(value) => {
+            match Json.encode(read value, options) {
+                Ok(written) => return written
+                Error(e) => panic($"Json.encode refuses a value Json.decode read: {e}")
+            }
+        }
+        Error(e) => return $"error {e}".toString()
+    }
+}
+
+// `bytes` read into a type with `options`. `values`: how many values the tokens take them as, -1
+// after an error of theirs; `text`: the bytes as a text, when they are one.
+void readsType(read byte[] bytes, long values, read string? text, JsonOptions options) {
+    var found = Json.decodeBytes<Every>(read bytes, options)
+    match read found {
+        Ok(value) => {
+            if values != 1 {
+                panic($"Json.decodeBytes reads into a type what the tokens do not take as one value ({values})")
+            }
+            // What was read is written, and reads back as what writes the same text.
+            string written = ""
+            match Json.encode(read value, options) {
+                Ok(whole) => written = whole
+                Error(e) => panic($"Json.encode refuses a value Json.decodeBytes read: {e}")
+            }
+            match Json.decode<Every>(read written, options) {
+                Ok(again) => {
+                    match Json.encode(read again, options) {
+                        Ok(second) => {
+                            if second != written {
+                                panic($"a value read is written as {written}, and that reads back as {second}")
+                            }
+                        }
+                        Error(e) => panic($"Json.encode refuses the second time what it wrote the first: {e}")
+                    }
+                }
+                Error(e) => panic($"what Json.encode wrote of a value read is not read back ({e}): {written}")
+            }
+        }
+        Error(e) => {
+            _ = $"{e}".toString()
+            match read e.kind {
+                InvalidValue(errors) => {
+                    if errors.length() < 1 || errors.length() > (nint)options.maxErrors {
+                        panic($"{errors.length()} errors of a value, with maxErrors {options.maxErrors}")
+                    }
+                    for one in errors {
+                        if !one.path.startsWith("$") || one.line < 1 || one.column < 1 {
+                            panic($"an error of a value with no path or no place: {one}")
+                        }
+                        if one.path != errors[0].path && one.line < errors[0].line {
+                            panic($"the errors of a value are not in the order of the text: {one} after {errors[0]}")
+                        }
+                    }
+                    if e.line != errors[0].line || e.column != errors[0].column {
+                        panic($"the place of the error is not that of its first: {e}")
+                    }
+                    // A text that is not JSON is that error alone, unless the reading stopped at
+                    // its limit of errors before it reached the mistake.
+                    if values != 1 && errors.length() < (nint)options.maxErrors {
+                        panic($"the errors of a value for what the tokens do not take as one value ({values}): {e}")
+                    }
+                }
+                _ => {
+                    if e.line < 1 || e.column < 1 {
+                        panic($"an error of the text with no place: {e}")
+                    }
+                    if values == 1 && options.maxDepth >= 128 {
+                        panic($"the tokens are one value, and Json.decodeBytes says {e}")
+                    }
+                }
+            }
+        }
+    }
+    // A text is read as its bytes are.
+    if text is not null {
+        string fromBytes = outcome(read found, options)
+        string fromText = outcome(read Json.decode<Every>(read text, options), options)
+        if fromBytes != fromText {
+            panic($"a text is read as {fromText}, and its bytes as {fromBytes}")
+        }
+    }
+}
+
+// Any bytes read into a type: with the default options; with the names in another case, a member
+// the type does not have refused and three errors kept; and four levels deep.
+void readsTypes(read byte[] bytes, long values, read string? text) {
+    bool passed = false
+    match Json.decodeBytes<Passed>(read bytes) {
+        Ok(_) => passed = true
+        Error(e) => _ = $"{e}".toString()
+    }
+    if passed != (values == 1) {
+        panic($"the decoder passes over a value: {passed}, and the tokens take {values} values")
+    }
+    readsType(read bytes, values, read text, JsonOptions {})
+    readsType(read bytes, values, read text, JsonOptions { names = NameCase.Snake, refuseUnknown = true, maxErrors = 3 })
+    readsType(read bytes, values, read text, JsonOptions { maxDepth = 4, maxErrors = 1 })
+}
+
 void readAll(read string text, long values) {
     match Json.parse(read text) {
         Ok(value) => {
@@ -338,11 +506,15 @@ export int sgFuzz(nint length) {
     unsafe sgFuzzInput(bytes.pointer())
     long values = tokens(bytes[..])
     match string.fromUtf8(read bytes) {
-        Ok(text) => readAll(read text, values)
+        Ok(text) => {
+            readAll(read text, values)
+            readsTypes(bytes[..], values, read text)
+        }
         Error(_) => {
             if values >= 0 {
                 panic("bytes that are not a text were read as tokens to their end")
             }
+            readsTypes(bytes[..], values, null)
         }
     }
     return 0

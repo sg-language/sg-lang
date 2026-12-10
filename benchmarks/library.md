@@ -7,7 +7,7 @@ its arithmetic checked, Zig with `ReleaseFast` and `ReleaseSafe`. The machine, t
 are in [How it is measured](method.md), and so are the rules of fairness (1554). `python3 trials/measure.py std/json`
 measures one module again.
 
-Not measured yet: `address`, `atomic`, `files`, `model`, `options`, `process`, `regex`, `signals`, `terminal`.
+Not measured yet: `address`, `atomic`, `decode`, `files`, `model`, `options`, `process`, `regex`, `signals`, `terminal`.
 
 <!-- site: leave out -->
 
@@ -105,6 +105,32 @@ and 38.0 ms for one that writes a `JsonValue`). The one that reads is built for 
 is as large as it was; the one that writes has 1,534 more lines of C, the calls of the writer that `sortKeys`
 walks a `JsonValue` through, is built in 0.652 s and 0.706 s (0.196 s and 0.220 s without `--release`), and is 1.6
 KB larger. The build with its arithmetic checked is a page larger, 148 KB.
+
+Since the second part of the third slice (10 December 2026, choices
+[3263 to 3267](../design/decisions/2026-12-10.md#a-type-read-from-json)) `Json.decode` and `Json.decodeBytes` read
+any type that names `IDecodable`. The same inputs read into types of the program, three structs with lists, a
+`string?` and a tuple for the records and four structs with lists of lists of tuples for the coordinates, each
+field added up after, against `Json.parse` into a `JsonValue` walked the same way; ten runs each in turns, the
+best of each:
+
+| Case | `Json.parse`, a `JsonValue` | `Json.decode<T>` | `Json.decodeBytes<T>` |
+|---|---|---|---|
+| a record of 295 bytes, each reading | 955 ns | 553 ns | 612 ns |
+| a record of 341 bytes, each | 1,146 ns | 684 ns | 756 ns |
+| records of 2 MB | 7.78 ms | 4.85 ms | 5.28 ms |
+| coordinates of 2 MB | 4.49 ms | 3.69 ms | 3.58 ms |
+| records of 100 MB | 458 ms, 799 MB held | 259 ms, 265 MB | 281 ms, 265 MB |
+| coordinates of 100 MB | 267 ms, 518 MB | 191 ms, 151 MB | 186 ms, 151 MB |
+
+`Json.parse` reads as before the slice (records of 2 MB in 7.73 ms and 7.76 ms, a record of 341 bytes in 1,133 ns
+and 1,147 ns). A program that reads both a `JsonValue` and a type read each 3% to 6% slower than a program with
+one reader while the two shared the scanners of strings and of numbers, and reads as fast as it since each has a
+copy (records of 2 MB into types in 5.11 ms and 4.81 ms, into a `JsonValue` in 8.06 ms and 7.78 ms); it is 64
+bytes larger. A program that uses `std.json` is read with the decoder, 6.5 ms more before the C compiler starts
+(40.8 ms and 47.3 ms), and is built for release in the time it took (643 ms and 644 ms); one that reads a struct
+of three fields and no `JsonValue` is 107 KB where the one that reads a `JsonValue` is 125 KB. Reading into types
+is measured against `serde_json` with its derive and Zig's `std.json` at the end of the part of JSON; until then
+the file of the decoder, `decode`, is among those not measured yet.
 
 <!-- site: end -->
 

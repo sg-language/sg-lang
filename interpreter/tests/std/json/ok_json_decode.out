@@ -1,0 +1,408 @@
+-- every row of the table, written and read back
+{"tiny":-128,"octet":255,"small":-32768,"smallUnsigned":65535,"whole":-2147483648,"wholeUnsigned":4294967295,"large":-9223372036854775808,"largeUnsigned":18446744073709551615,"index":-1,"count":7,"half":0.1,"quarter":0.25,"letter":"é","done":true,"owner":42}
+ok Numbers { tiny = -128, octet = 255, small = -32768, smallUnsigned = 65535, whole = -2147483648, wholeUnsigned = 4294967295, large = -9223372036854775808, largeUnsigned = 18446744073709551615, index = -1, count = 7, half = 0.1, quarter = 0.25, letter = 'é', done = true, owner = 42 }
+{"tiny":127,"octet":0,"small":32767,"smallUnsigned":0,"whole":2147483647,"wholeUnsigned":0,"large":9223372036854775807,"largeUnsigned":0,"index":0,"count":0,"half":3.4028235e+38,"quarter":1.7976931348623157e+308,"letter":"\"","done":false,"owner":-1}
+ok Numbers { tiny = 127, octet = 0, small = 32767, smallUnsigned = 0, whole = 2147483647, wholeUnsigned = 0, large = 9223372036854775807, largeUnsigned = 0, index = 0, count = 0, half = 3.4028235e+38, quarter = 1.7976931348623157e+308, letter = '"', done = false, owner = -1 }
+{"bytes":"//8AaA==","fixedBytes":"AQID","numbers":[1,-2],"pair":[5,6],"tags":["a","two words"],"counts":{"apples":3,"":0},"byNumber":{"-12":"minus","0":"zero"},"byLarge":{"18446744073709551615":true},"byStatus":{"PaidLate":true},"byBig":{"Huge":1},"byLetter":{"é":1,"\"":2},"byUser":{"7":"seven"},"note":"a \"note\"\n","missing":null,"holes":[1,null],"tuple":[1,"one"],"named":[7,1],"eight":[1,-2,3,-4,true,"c","s",0.5]}
+ok Holder { bytes = [255, 255, 0, 104], fixedBytes = [1, 2, 3], numbers = [1, -2], pair = [5, 6], tags = {"a", "two words"}, counts = {"apples": 3, "": 0}, byNumber = {-12: "minus", 0: "zero"}, byLarge = {18446744073709551615: true}, byStatus = {PaidLate: true}, byBig = {Huge: 1}, byLetter = {'é': 1, '"': 2}, byUser = {7: "seven"}, note = "a \"note\"\n", missing = null, holes = [1, null], tuple = (1, "one"), named = (7, 1), eight = (1, -2, 3, -4, true, 'c', "s", 0.5) }
+{"value":1,"next":{"value":2,"next":{"value":3,"next":null}}}
+ok Node { value = 1, next = Node { value = 2, next = Node { value = 3, next = null } } }
+{"name":"Ada","count":3,"one":1,"numbers":[],"shape":{"type":"Rect","width":2.0,"height":3.5}}
+ok Kept { name = "Ada", count = 3, one = 1, numbers = [], shape = Rect(2, 3.5) }
+{"at":"2026-12-10T08:30:00.250Z","local":"2026-12-10T11:30:00+03:00","wait":"1.5s","limit":null,"peer":"127.0.0.1:8080"}
+ok Moment { at = 2026-12-10T08:30:00.250Z, local = 2026-12-10T11:30:00+03:00, wait = 1.5s, limit = null, peer = 127.0.0.1:8080 }
+{}
+ok Empty
+{"first":1,"second":2}
+ok Pair { first = 1, second = 2 }
+{"first":{"type":"Some","value":"x"},"second":{"type":"Nothing"}}
+ok Pair { first = Some("x"), second = Nothing }
+-- the names in each case
+{"accessToken":"t","httpPort":80,"uid":7,"paidStatus":"PaidLate","fileAccess":["Read","Exec"],"lastShape":{"type":"Circle","radius":1.5},"perStatus":{"PaidLate":2}}
+ok Session { accessToken = "t", httpPort = 80, userId = 7, paidStatus = PaidLate, fileAccess = Read | Exec, lastShape = Circle(1.5), perStatus = {PaidLate: 2} }
+{"access_token":"t","http_port":80,"uid":7,"paid_status":"paid_late","file_access":["read","exec"],"last_shape":{"type":"circle","radius":1.5},"per_status":{"paid_late":2}}
+ok Session { accessToken = "t", httpPort = 80, userId = 7, paidStatus = PaidLate, fileAccess = Read | Exec, lastShape = Circle(1.5), perStatus = {PaidLate: 2} }
+{"access-token":"t","http-port":80,"uid":7,"paid-status":"paid-late","file-access":["read","exec"],"last-shape":{"type":"circle","radius":1.5},"per-status":{"paid-late":2}}
+ok Session { accessToken = "t", httpPort = 80, userId = 7, paidStatus = PaidLate, fileAccess = Read | Exec, lastShape = Circle(1.5), perStatus = {PaidLate: 2} }
+{"AccessToken":"t","HttpPort":80,"uid":7,"PaidStatus":"PaidLate","FileAccess":["Read","Exec"],"LastShape":{"Type":"Circle","Radius":1.5},"PerStatus":{"PaidLate":2}}
+ok Session { accessToken = "t", httpPort = 80, userId = 7, paidStatus = PaidLate, fileAccess = Read | Exec, lastShape = Circle(1.5), perStatus = {PaidLate: 2} }
+{"ACCESS_TOKEN":"t","HTTP_PORT":80,"uid":7,"PAID_STATUS":"PAID_LATE","FILE_ACCESS":["READ","EXEC"],"LAST_SHAPE":{"TYPE":"CIRCLE","RADIUS":1.5},"PER_STATUS":{"PAID_LATE":2}}
+ok Session { accessToken = "t", httpPort = 80, userId = 7, paidStatus = PaidLate, fileAccess = Read | Exec, lastShape = Circle(1.5), perStatus = {PaidLate: 2} }
+{
+  "access_token": "t",
+  "http_port": 80,
+  "uid": 7,
+  "paid_status": "paid_late",
+  "file_access": [
+    "read",
+    "exec"
+  ],
+  "last_shape": {
+    "type": "circle",
+    "radius": 1.5
+  },
+  "per_status": {
+    "paid_late": 2
+  }
+}
+ok Session { accessToken = "t", httpPort = 80, userId = 7, paidStatus = PaidLate, fileAccess = Read | Exec, lastShape = Circle(1.5), perStatus = {PaidLate: 2} }
+error of the value, 1, at line 1, column 126: $.accessToken: is missing (line 1, column 126)
+  Missing: $.accessToken: is missing (line 1, column 126)
+-- the values of the text itself
+ok 42
+ok -7
+ok aé
+
+ok true
+ok null
+ok 3
+error of the value, 1, at line 1, column 1: $: must be a whole number (line 1, column 1)
+  OutOfRange: $: must be a whole number (line 1, column 1)
+ok [1, null, 3]
+ok {"a": (1, true), "b": (2, false)}
+ok PaidLate
+ok Rect(2, 3)
+ok 1.5s
+ok [[], ["a"], ["b", "c"]]
+-- a member left out, null, twice, not known
+ok Order { id = 1, customer = "Ada", lines = [], note = null, counts = {}, shape = null }
+error of the value, 2, at line 1, column 27: $.lines: must not be null (line 1, column 27), and 1 more
+  Null: $.lines: must not be null (line 1, column 27)
+  Null: $.id: must not be null (line 1, column 49)
+error of the value, 2, at line 1, column 2: $.id: is missing (line 1, column 2), and 1 more
+  Missing: $.id: is missing (line 1, column 2)
+  Missing: $.customer: is missing (line 1, column 2)
+error of the value, 3, at line 1, column 26: $.id: is given twice (line 1, column 26), and 2 more
+  Twice: $.id: is given twice (line 1, column 26)
+  Twice: $.customer: is given twice (line 1, column 33)
+  Twice: $.note: is given twice (line 1, column 61)
+ok Order { id = 1, customer = "Ada", lines = [], note = null, counts = {}, shape = null }
+error of the value, 2, at line 1, column 9: $.extra: is not a member of its type (line 1, column 9), and 1 more
+  UnknownMember: $.extra: is not a member of its type (line 1, column 9)
+  UnknownMember: $.more: is not a member of its type (line 1, column 36)
+ok Order { id = 5, customer = "Ada", lines = [], note = null, counts = {}, shape = null }
+error of the value, 1, at line 1, column 26: $.id: is given twice (line 1, column 26)
+  Twice: $.id: is given twice (line 1, column 26)
+error of the value, 1, at line 1, column 30: $.count: must not be null (line 1, column 30)
+  Null: $.count: must not be null (line 1, column 30)
+-- numbers
+ok Widths { a = -128, b = 255, c = -32768, d = 65535, e = -2147483648, f = 4294967295, g = -9223372036854775808, h = 18446744073709551615, i = 3.4028235e+38, j = 1.7976931348623157e+308, k = -5, l = 5 }
+ok Widths { a = 127, b = 0, c = 32767, d = 0, e = 2147483647, f = 0, g = 9223372036854775807, h = 0, i = -0, j = 5e-324, k = 0, l = 0 }
+error of the value, 10, at line 1, column 6: $.a: must be from -128 to 127 (line 1, column 6), and 9 more
+  OutOfRange: $.a: must be from -128 to 127 (line 1, column 6)
+  OutOfRange: $.b: must be from 0 to 255 (line 1, column 15)
+  OutOfRange: $.c: must be from -32768 to 32767 (line 1, column 23)
+  OutOfRange: $.d: must be from 0 to 65535 (line 1, column 34)
+  OutOfRange: $.e: must be from -2147483648 to 2147483647 (line 1, column 44)
+  OutOfRange: $.f: must be from 0 to 4294967295 (line 1, column 60)
+  OutOfRange: $.g: must be from -9223372036854775808 to 9223372036854775807 (line 1, column 75)
+  OutOfRange: $.h: must be from 0 to 18446744073709551615 (line 1, column 100)
+  OutOfRange: $.i: is out of the range of its type (line 1, column 125)
+  OutOfRange: $.j: is out of the range of its type (line 1, column 136)
+error of the value, 10, at line 1, column 6: $.a: must be from -128 to 127 (line 1, column 6), and 9 more
+  OutOfRange: $.a: must be from -128 to 127 (line 1, column 6)
+  OutOfRange: $.b: must be from 0 to 255 (line 1, column 14)
+  OutOfRange: $.c: must be from -32768 to 32767 (line 1, column 21)
+  OutOfRange: $.d: must be from 0 to 65535 (line 1, column 31)
+  OutOfRange: $.e: must be from -2147483648 to 2147483647 (line 1, column 38)
+  OutOfRange: $.f: must be from 0 to 4294967295 (line 1, column 53)
+  OutOfRange: $.g: must be from -9223372036854775808 to 9223372036854775807 (line 1, column 60)
+  OutOfRange: $.h: must be from 0 to 18446744073709551615 (line 1, column 84)
+  OutOfRange: $.i: is out of the range of its type (line 1, column 91)
+  OutOfRange: $.j: is out of the range of its type (line 1, column 101)
+error of the value, 8, at line 1, column 6: $.a: must be a whole number (line 1, column 6), and 7 more
+  OutOfRange: $.a: must be a whole number (line 1, column 6)
+  OutOfRange: $.b: must be a whole number (line 1, column 14)
+  OutOfRange: $.c: must be a whole number (line 1, column 22)
+  OutOfRange: $.d: must be a whole number (line 1, column 30)
+  OutOfRange: $.e: must be a whole number (line 1, column 40)
+  OutOfRange: $.f: must be a whole number (line 1, column 48)
+  OutOfRange: $.g: must be from -9223372036854775808 to 9223372036854775807 (line 1, column 56)
+  OutOfRange: $.h: must be from 0 to 18446744073709551615 (line 1, column 91)
+ok Widths { a = 0, b = 0, c = 0, d = 0, e = 0, f = 0, g = 0, h = 0, i = 1, j = 1, k = 9223372036854775807, l = 18446744073709551615 }
+error of the value, 8, at line 1, column 6: $.a: must be a whole number (line 1, column 6), and 7 more
+  WrongKind: $.a: must be a whole number (line 1, column 6)
+  WrongKind: $.b: must be a whole number (line 1, column 14)
+  Null: $.c: must not be null (line 1, column 23)
+  WrongKind: $.d: must be a whole number (line 1, column 32)
+  WrongKind: $.e: must be a whole number (line 1, column 40)
+  WrongKind: $.f: must be a whole number (line 1, column 52)
+  WrongKind: $.i: must be a number (line 1, column 59)
+  WrongKind: $.j: must be a number (line 1, column 69)
+ok Widths { a = 0, b = 0, c = 0, d = 0, e = 0, f = 0, g = 0, h = 9999999999999999999, i = 0.1, j = 0.1, k = 0, l = 0 }
+ok Widths { a = 0, b = 0, c = 0, d = 0, e = 0, f = 0, g = 0, h = 10000000000000000000, i = 16777216, j = 9007199254740992, k = 0, l = 0 }
+ok Widths { a = 0, b = 0, c = 0, d = 0, e = 0, f = 0, g = 0, h = 0, i = 1.1754944e-38, j = 2.2250738585072014e-308, k = 0, l = 0 }
+ok Widths { a = 0, b = 0, c = 0, d = 0, e = 0, f = 0, g = 0, h = 0, i = 0, j = 0, k = 0, l = 0 }
+ok Widths { a = 0, b = 0, c = 0, d = 0, e = 0, f = 0, g = 0, h = 0, i = 7.038531e-26, j = 0.30000000000000004, k = 0, l = 0 }
+ok Widths { a = 0, b = 0, c = 0, d = 0, e = 0, f = 0, g = 0, h = 0, i = 1.2345679e+29, j = 1.2345678901234568e+29, k = 0, l = 0 }
+-- a char, a text, bytes, an enum, flags
+ok Texts { letter = 'é', text = "a\tbA😀", flag = true, bytes = [255, 255, 0, 104], two = [1, 2], status = PaidLate, access = Read | Exec, wait = 2ms, at = 2026-12-10T08:30:00Z }
+ok Texts { letter = 'é', text = "", flag = false, bytes = [255, 255], two = [1, 2], status = null, access = none, wait = null, at = null }
+error of the value, 1, at line 1, column 11: $.letter: must be one character (line 1, column 11)
+  WrongLength: $.letter: must be one character (line 1, column 11)
+error of the value, 2, at line 1, column 11: $.letter: must be one character (line 1, column 11), and 1 more
+  WrongLength: $.letter: must be one character (line 1, column 11)
+  WrongLength: $.two: is of another length than its type (line 1, column 22)
+error of the value, 9, at line 1, column 11: $.letter: must be a string of one character (line 1, column 11), and 8 more
+  WrongKind: $.letter: must be a string of one character (line 1, column 11)
+  WrongKind: $.text: must be a string (line 1, column 20)
+  WrongKind: $.flag: must be true or false (line 1, column 29)
+  WrongKind: $.bytes: must be a string of Base64 (line 1, column 44)
+  Null: $.two: must not be null (line 1, column 56)
+  WrongKind: $.status: must be a string (line 1, column 70)
+  WrongKind: $.access: must be an array (line 1, column 81)
+  WrongKind: $.wait: must be a string (line 1, column 95)
+  WrongKind: $.at: must be a string (line 1, column 102)
+error of the value, 1, at line 1, column 10: $.bytes: must be Base64 with its padding (line 1, column 10)
+  InvalidText: $.bytes: must be Base64 with its padding (line 1, column 10)
+error of the value, 1, at line 1, column 10: $.bytes: must be Base64 with its padding (line 1, column 10)
+  InvalidText: $.bytes: must be Base64 with its padding (line 1, column 10)
+error of the value, 1, at line 1, column 10: $.bytes: must be Base64 with its padding (line 1, column 10)
+  InvalidText: $.bytes: must be Base64 with its padding (line 1, column 10)
+error of the value, 1, at line 1, column 10: $.bytes: must be Base64 with its padding (line 1, column 10)
+  InvalidText: $.bytes: must be Base64 with its padding (line 1, column 10)
+error of the value, 1, at line 1, column 10: $.bytes: must be Base64 with its padding (line 1, column 10)
+  InvalidText: $.bytes: must be Base64 with its padding (line 1, column 10)
+error of the value, 1, at line 1, column 8: $.two: is of another length than its type (line 1, column 8)
+  WrongLength: $.two: is of another length than its type (line 1, column 8)
+error of the value, 2, at line 1, column 24: $.status: is not a variant of its type (line 1, column 24), and 1 more
+  UnknownVariant: $.status: is not a variant of its type (line 1, column 24)
+  Twice: $.access[1]: is given twice (line 1, column 52)
+error of the value, 3, at line 1, column 24: $.status: is not a variant of its type (line 1, column 24), and 2 more
+  UnknownVariant: $.status: is not a variant of its type (line 1, column 24)
+  UnknownVariant: $.access[1]: is not a variant of its type (line 1, column 50)
+  WrongKind: $.access[2]: must be a string (line 1, column 56)
+error of the value, 2, at line 1, column 22: $.wait: is not a text its type reads (line 1, column 22), and 1 more
+  InvalidText: $.wait: is not a text its type reads (line 1, column 22)
+  InvalidText: $.at: is not a text its type reads (line 1, column 34)
+ok Texts { letter = 'x', text = "", flag = false, bytes = [], two = [1, 2], status = PaidLate, access = null, wait = null, at = null }
+-- lists, sets, maps and tuples
+ok Sets { numbers = {3, 1, 2}, squares = {2: 4, -3: 9, 0: 0}, lines = {"a": Line { sku = "x", price = 1, count = 1 }}, letters = {'é': 1, 'A': 2}, statuses = {Open: 1, PaidLate: 2}, pair = (7, true), three = [1, 2, 3] }
+error of the value, 4, at line 1, column 17: $.numbers[2]: is given twice (line 1, column 17), and 3 more
+  Twice: $.numbers[2]: is given twice (line 1, column 17)
+  Twice: $.numbers[3]: is given twice (line 1, column 19)
+  Twice: $.squares["2"]: is given twice (line 1, column 43)
+  Twice: $.lines.a: is given twice (line 1, column 105)
+error of the value, 9, at line 1, column 13: $.squares["02"]: must be a whole number (line 1, column 13), and 8 more
+  WrongKind: $.squares["02"]: must be a whole number (line 1, column 13)
+  WrongKind: $.squares["1.0"]: must be a whole number (line 1, column 20)
+  WrongKind: $.squares[""]: must be a whole number (line 1, column 28)
+  WrongKind: $.squares[" 1"]: must be a whole number (line 1, column 33)
+  WrongKind: $.squares["1e0"]: must be a whole number (line 1, column 40)
+  WrongKind: $.squares.x: must be a whole number (line 1, column 48)
+  WrongKind: $.squares["+1"]: must be a whole number (line 1, column 54)
+  WrongKind: $.squares["-"]: must be a whole number (line 1, column 61)
+  OutOfRange: $.squares["9999999999"]: must be from -2147483648 to 2147483647 (line 1, column 67)
+error of the value, 3, at line 1, column 17: $.squares["1"]: must be a whole number (line 1, column 17), and 2 more
+  WrongKind: $.squares["1"]: must be a whole number (line 1, column 17)
+  Null: $.squares["2"]: must not be null (line 1, column 27)
+  WrongKind: $.squares.x: must be a whole number (line 1, column 32)
+error of the value, 4, at line 1, column 13: $.letters.ab: must be one character (line 1, column 13), and 3 more
+  WrongLength: $.letters.ab: must be one character (line 1, column 13)
+  WrongLength: $.letters[""]: must be one character (line 1, column 20)
+  UnknownVariant: $.statuses.Closed: is not a variant of its type (line 1, column 38)
+  UnknownVariant: $.statuses.open: is not a variant of its type (line 1, column 49)
+error of the value, 2, at line 1, column 11: $.pair: is of another length than its type (line 1, column 11), and 1 more
+  WrongLength: $.pair: is of another length than its type (line 1, column 11)
+  WrongLength: $.three: is of another length than its type (line 1, column 25)
+error of the value, 2, at line 1, column 17: $.pair: is of another length than its type (line 1, column 17), and 1 more
+  WrongLength: $.pair: is of another length than its type (line 1, column 17)
+  WrongLength: $.three: is of another length than its type (line 1, column 42)
+error of the value, 2, at line 1, column 9: $.pair: must be an array (line 1, column 9), and 1 more
+  WrongKind: $.pair: must be an array (line 1, column 9)
+  WrongKind: $.three: must be an array (line 1, column 25)
+error of the value, 3, at line 1, column 10: $.pair[0]: must be a whole number (line 1, column 10), and 2 more
+  WrongKind: $.pair[0]: must be a whole number (line 1, column 10)
+  WrongKind: $.pair[1]: must be true or false (line 1, column 14)
+  WrongKind: $.three[1]: must be a whole number (line 1, column 30)
+error of the value, 4, at line 1, column 22: $.lines.a.sku: must be a string (line 1, column 22), and 3 more
+  WrongKind: $.lines.a.sku: must be a string (line 1, column 22)
+  WrongKind: $.lines.a.price: must be a number (line 1, column 32)
+  Missing: $.lines.b.sku: is missing (line 1, column 42)
+  Missing: $.lines.b.price: is missing (line 1, column 42)
+-- a union, the member that names its variant wherever it comes
+ok Circle(3)
+ok Circle(3)
+ok Rect(2, 3.5)
+ok Rect(2, 3.5)
+ok Empty
+ok Empty
+ok Circle(1)
+ok Circle(1)
+error of the value, 1, at line 1, column 12: $.type: is missing (line 1, column 12)
+  Missing: $.type: is missing (line 1, column 12)
+error of the value, 1, at line 1, column 2: $.type: is missing (line 1, column 2)
+  Missing: $.type: is missing (line 1, column 2)
+error of the value, 1, at line 1, column 9: $.type: is not a variant of its type (line 1, column 9)
+  UnknownVariant: $.type: is not a variant of its type (line 1, column 9)
+error of the value, 1, at line 1, column 22: $.type: is not a variant of its type (line 1, column 22)
+  UnknownVariant: $.type: is not a variant of its type (line 1, column 22)
+error of the value, 1, at line 1, column 9: $.type: must be a string (line 1, column 9)
+  WrongKind: $.type: must be a string (line 1, column 9)
+error of the value, 1, at line 1, column 20: $.type: must not be null (line 1, column 20)
+  Null: $.type: must not be null (line 1, column 20)
+error of the value, 1, at line 1, column 20: $.type: must be a string (line 1, column 20)
+  WrongKind: $.type: must be a string (line 1, column 20)
+error of the value, 1, at line 1, column 29: $.type: is given twice (line 1, column 29)
+  Twice: $.type: is given twice (line 1, column 29)
+error of the value, 1, at line 1, column 29: $.type: is given twice (line 1, column 29)
+  Twice: $.type: is given twice (line 1, column 29)
+error of the value, 1, at line 1, column 17: $.radius: is missing (line 1, column 17)
+  Missing: $.radius: is missing (line 1, column 17)
+error of the value, 2, at line 1, column 24: $.width: must be a number (line 1, column 24), and 1 more
+  WrongKind: $.width: must be a number (line 1, column 24)
+  Null: $.height: must not be null (line 1, column 40)
+error of the value, 1, at line 1, column 1: $: must be an object (line 1, column 1)
+  WrongKind: $: must be an object (line 1, column 1)
+error of the value, 1, at line 1, column 1: $: must be an object (line 1, column 1)
+  WrongKind: $: must be an object (line 1, column 1)
+error of the value, 1, at line 1, column 28: $.type: is missing (line 1, column 28)
+  Missing: $.type: is missing (line 1, column 28)
+error of the value, 1, at line 1, column 28: $.Radius: is missing (line 1, column 28)
+  Missing: $.Radius: is missing (line 1, column 28)
+error of the value, 1, at line 1, column 28: $.RADIUS: is missing (line 1, column 28)
+  Missing: $.RADIUS: is missing (line 1, column 28)
+error of the value, 1, at line 1, column 29: $.more: is not a member of its type (line 1, column 29)
+  UnknownMember: $.more: is not a member of its type (line 1, column 29)
+ok SignedIn("ada", null)
+ok SignedIn("ada", 8080)
+error of the value, 3, at line 1, column 56: $[2].type: is not a variant of its type (line 1, column 56), and 2 more
+  UnknownVariant: $[2].type: is not a variant of its type (line 1, column 56)
+  WrongKind: $[4].radius: must be a number (line 1, column 111)
+  WrongKind: $[5]: must be an object (line 1, column 132)
+ok One(Circle(1), 2)
+ok Inner(Inner(Many([Rect(1, 2), Empty])))
+error of the value, 3, at line 1, column 56: $.inside.inside.shapes[0].height: is missing (line 1, column 56), and 2 more
+  Missing: $.inside.inside.shapes[0].height: is missing (line 1, column 56)
+  UnknownVariant: $.inside.inside.shapes[1].type: is not a variant of its type (line 1, column 66)
+  Twice: $.inside.type: is given twice (line 1, column 105)
+ok Pair { first = Some(1), second = Nothing }
+-- the errors of a value, each with its path and its place
+error of the value, 3, at line 1, column 7: $.id: must be a whole number (line 1, column 7), and 2 more
+  WrongKind: $.id: must be a whole number (line 1, column 7)
+  WrongKind: $.lines[0].price: must be a number (line 1, column 39)
+  Missing: $.customer: is missing (line 1, column 57)
+error of the value, 16, at line 2, column 9: $.id: must be a whole number (line 2, column 9), and 15 more
+  OutOfRange: $.id: must be a whole number (line 2, column 9)
+  WrongKind: $.customer: must be a string (line 3, column 15)
+  Null: $.lines[1].sku: must not be null (line 6, column 13)
+  WrongKind: $.lines[1].price: must be a number (line 6, column 28)
+  OutOfRange: $.lines[1].count: must be a whole number (line 6, column 43)
+  WrongKind: $.lines[2].price: must be a number (line 7, column 27)
+  WrongKind: $.lines[2].count: must be a whole number (line 7, column 41)
+  WrongKind: $.note: must be a string (line 9, column 11)
+  WrongKind: $.counts.apples: must be a whole number (line 10, column 24)
+  Null: $.counts["two words"]: must not be null (line 10, column 45)
+  WrongKind: $.counts["tab\there"]: must be a whole number (line 10, column 64)
+  WrongKind: $.counts[""]: must be a whole number (line 10, column 72)
+  OutOfRange: $.counts["a.b"]: must be a whole number (line 10, column 83)
+  WrongKind: $.counts["9"]: must be a whole number (line 10, column 93)
+  WrongKind: $.shape.width: must be a number (line 11, column 38)
+  Missing: $.shape.height: is missing (line 11, column 40)
+error of the value, 3, at line 2, column 9: $.id: must be a whole number (line 2, column 9), and 2 more
+  OutOfRange: $.id: must be a whole number (line 2, column 9)
+  WrongKind: $.customer: must be a string (line 3, column 15)
+  Null: $.lines[1].sku: must not be null (line 6, column 13)
+error of the value, 1, at line 2, column 9: $.id: must be a whole number (line 2, column 9)
+  OutOfRange: $.id: must be a whole number (line 2, column 9)
+error of the value, 3, at line 1, column 437: $.counts["0123456789012345678901234567890123456789012345678901234567890123"...]: must not be null (line 1, column 437), and 2 more
+  Null: $.counts["0123456789012345678901234567890123456789012345678901234567890123"...]: must not be null (line 1, column 437)
+  Null: $.counts["a\u200bb\u0007"]: must not be null (line 1, column 459)
+  Null: $.counts["é\"\\"]: must not be null (line 1, column 477)
+error of the value, 3, at line 1, column 12: $[0][1][1]: must be a whole number (line 1, column 12), and 2 more
+  WrongKind: $[0][1][1]: must be a whole number (line 1, column 12)
+  Null: $[2][1][0]: must not be null (line 1, column 26)
+  OutOfRange: $[2][1][2]: must be a whole number (line 1, column 33)
+error of the value, 2, at line 1, column 46: $.b[1].sku: is missing (line 1, column 46), and 1 more
+  Missing: $.b[1].sku: is missing (line 1, column 46)
+  Missing: $["c d"][0].price: is missing (line 1, column 66)
+-- maxErrors
+100 errors, the last $[99]: must be a whole number (line 1, column 398)
+150 errors, the last $[149]: must be a whole number (line 1, column 598)
+error of the value, 2, at line 1, column 2: $[0]: must be a whole number (line 1, column 2), and 1 more
+  WrongKind: $[0]: must be a whole number (line 1, column 2)
+  WrongKind: $[1]: must be a whole number (line 1, column 6)
+-- a text that is not JSON
+error of the text: line 1, column 1: the text ends before the value
+error of the text: line 1, column 4: the text ends before the value
+error of the text: line 1, column 27: text after the value
+error of the text: line 1, column 26: text after the value
+error of the text: line 1, column 26: unexpected character '}'
+error of the text: line 1, column 9: unexpected character '"'
+error of the text: line 1, column 8: invalid number
+error of the text: line 1, column 25: the text ends before the value
+error of the text: line 1, column 42: the text ends before the value
+error of the text: line 1, column 25: text after the value
+error of the text: line 1, column 39: unexpected character '}'
+error of the text: line 1, column 36: invalid escape
+error of the text: line 1, column 22: control character in a string, which is written escaped
+error of the text: line 1, column 21: half of a surrogate pair without the other
+error of the text: line 1, column 2: unexpected character 'i'
+error of the text: line 1, column 5: the text ends before the value
+error of the text: line 1, column 22: unexpected character ':'
+error of the text: line 1, column 29: the text ends before the value
+error of the text: line 1, column 20: unexpected character '}'
+error of the text: line 1, column 4: text after the value
+error of the text: line 1, column 2: text after the value
+error of the text: line 1, column 2: the text ends before the value
+error of the text: line 1, column 4: the text ends before the value
+error of the text: line 1, column 5: the text ends before the value
+-- how deep
+128 levels read, 1 at the top
+error of the text: line 1, column 576: nested deeper than 127
+error of the text: line 1, column 577: nested deeper than 128
+error of the text: line 1, column 137: nested deeper than 128
+passed over, 0 kids
+-- bytes
+ok Order { id = 1, customer = "Adaé", lines = [], note = "é", counts = {}, shape = null }
+error of the text: line 1, column 22: bytes that are not UTF-8
+error of the text: line 1, column 28: bytes that are not UTF-8
+error of the text: line 1, column 47: bytes that are not UTF-8
+error of the text: line 1, column 38: bytes that are not UTF-8
+error of the text: line 1, column 9: bytes that are not UTF-8
+error of the text: line 1, column 22: bytes that are not UTF-8
+error of the text: line 1, column 22: bytes that are not UTF-8
+error of the text: line 1, column 9: unexpected character 'é'
+error of the text: line 1, column 1: unexpected character U+FEFF
+error of the value, 2, at line 1, column 24: $.id: must be a whole number (line 1, column 24), and 1 more
+  WrongKind: $.id: must be a whole number (line 1, column 24)
+  WrongKind: $.note: must be a string (line 1, column 35)
+-- a decode written by hand
+ok Point { x = 1, y = 2 }
+ok [Point { x = 1, y = 2 }, Point { x = 3, y = 4 }]
+error of the value, 5, at line 1, column 5: $[0][1]: must be a whole number (line 1, column 5), and 4 more
+  WrongKind: $[0][1]: must be a whole number (line 1, column 5)
+  WrongLength: $[2]: is of another length than its type (line 1, column 18)
+  WrongLength: $[3]: is of another length than its type (line 1, column 26)
+  WrongLength: $[4]: is of another length than its type (line 1, column 29)
+  WrongKind: $[5]: must be an array (line 1, column 31)
+error of the value, 2, at line 1, column 22: $.b: is of another length than its type (line 1, column 22), and 1 more
+  WrongLength: $.b: is of another length than its type (line 1, column 22)
+  Null: $.c[0]: must not be null (line 1, column 29)
+ok Careless { x = 1, y = 2 }
+error of the value, 1, at line 1, column 3: $: is of another length than its type (line 1, column 3)
+  WrongLength: $: is of another length than its type (line 1, column 3)
+error of the value, 1, at line 1, column 6: $: is of another length than its type (line 1, column 6)
+  WrongLength: $: is of another length than its type (line 1, column 6)
+ok [Careless { x = 1, y = 2 }, Careless { x = 3, y = 4 }]
+error of the value, 1, at line 1, column 8: $: is of another length than its type (line 1, column 8)
+  WrongLength: $: is of another length than its type (line 1, column 8)
+error of the value, 2, at line 1, column 4: $[0]: is of another length than its type (line 1, column 4), and 1 more
+  WrongLength: $[0]: is of another length than its type (line 1, column 4)
+  WrongKind: $[1]: must be an array (line 1, column 6)
+ok Even { half = 5 }
+error of the value, 1, at line 1, column 1: $: is not a text its type reads (line 1, column 1)
+  InvalidText: $: is not a text its type reads (line 1, column 1)
+error of the value, 1, at line 1, column 1: $: is out of the range of its type (line 1, column 1)
+  OutOfRange: $: is out of the range of its type (line 1, column 1)
+error of the value, 2, at line 1, column 4: $[1]: is not a text its type reads (line 1, column 4), and 1 more
+  InvalidText: $[1]: is not a text its type reads (line 1, column 4)
+  WrongKind: $[3]: must be a whole number (line 1, column 9)
+error of the value, 1, at line 1, column 10: $.first: is not a text its type reads (line 1, column 10)
+  InvalidText: $.first: is not a text its type reads (line 1, column 10)
+-- the options
+ok Order { id = 1, customer = "Ada", lines = [], note = null, counts = {}, shape = null }
+error of the text: line 1, column 34: nested deeper than 1
+error of the value, 2, at line 1, column 22: $.Count: is not a member of its type (line 1, column 22), and 1 more
+  UnknownMember: $.Count: is not a member of its type (line 1, column 22)
+  UnknownMember: $.COUNT: is not a member of its type (line 1, column 32)
