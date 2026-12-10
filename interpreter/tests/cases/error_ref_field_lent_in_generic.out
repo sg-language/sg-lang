@@ -1,0 +1,9 @@
+error: `w` cannot be changed here: `a` borrows from it and is used again later
+  --> error_ref_field_lent_in_generic.sg:17:13
+ 17 |     var b = w.next()
+    |             ^
+  `a` borrowed it here:
+  --> error_ref_field_lent_in_generic.sg:16:13
+ 16 |     var a = w.next()
+    |             ^
+  hint: finish with `a` before this line: a borrow ends at its last use

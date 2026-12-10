@@ -3,7 +3,7 @@ error: `w` cannot be changed here: `v` borrows from it and is used again later
  16 |     w.clear()
     |     ^
   `v` borrowed it here:
-  --> error_carrier_ref_this.sg:14:25
- 14 |     var w = W { items = ref xs }
-    |                         ^^^^^^
+  --> error_carrier_ref_this.sg:15:13
+ 15 |     var v = w.first()
+    |             ^
   hint: finish with `v` before this line: a borrow ends at its last use

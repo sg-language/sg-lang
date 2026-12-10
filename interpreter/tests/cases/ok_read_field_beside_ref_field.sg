@@ -1,0 +1,41 @@
+// A type with a `read` field and a `ref` field: what a method lends from the `read` field comes
+// from the source, not from the value, so a parameter of the type gives two that are used
+// together, through a type parameter too. What is behind the `ref` field is another place
+// (choice 3294).
+interface INext<from source> {
+    read string next(ref this) from source
+}
+
+struct Lexer<from source> : INext {
+    read string input
+    ref List<string> seen
+    nint at
+
+    public read string next(ref this) from source {
+        this.at += 1
+        this.seen.add("seen".clone())
+        return this.input[this.at - 1..this.at]
+    }
+}
+
+void two(ref Lexer lx) {
+    var a = lx.next()
+    var b = lx.next()
+    print($"{a}{b}")
+}
+
+void both<L>(ref L lx) where L : INext {
+    var a = lx.next()
+    var b = lx.next()
+    print($"{b}{a}")
+}
+
+void main() {
+    var seen = List<string>()
+    var text = "hello".clone()
+    var lx = Lexer { input = text[0..5], seen = ref seen, at = 0 }
+    two(ref lx)
+    both(ref lx)
+    print(lx.at)
+    print(seen.length())
+}

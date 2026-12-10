@@ -11679,6 +11679,30 @@ impl<'a> Checker<'a> {
         lends(ty, self.names)
     }
 
+    /// Whether a value of this type can change what it borrowed: a `ref`, or a value that holds
+    /// one. Behind a `read` nothing is changed.
+    fn holds_ref(&self, ty: &Ty, seen: &mut Vec<String>) -> bool {
+        match ty {
+            Ty::Ref(_) => true,
+            Ty::Struct(name) | Ty::Enum(name) => {
+                if !self.names.carriers.contains_key(base_name(name)) || seen.iter().any(|known| known == name) {
+                    return false;
+                }
+                seen.push(name.clone());
+                let fields: Vec<&Ty> = match (self.structs.get(name.as_str()), self.enums.get(name.as_str())) {
+                    (Some(info), _) => info.fields.iter().map(|(_, ty)| ty).collect(),
+                    (None, Some(info)) => info.variants.iter().flat_map(|(_, fields)| fields.iter().map(|(_, ty)| ty)).collect(),
+                    (None, None) => Vec::new(),
+                };
+                fields.into_iter().any(|field| self.holds_ref(field, seen))
+            }
+            Ty::Ptr(inner) | Ty::Nullable(inner) | Ty::List(inner) | Ty::Set(inner) | Ty::Array(inner, _) => self.holds_ref(inner, seen),
+            Ty::Result(a, b) | Ty::Map(a, b) | Ty::Entry(a, b) => self.holds_ref(a, seen) || self.holds_ref(b, seen),
+            Ty::Tuple(items, _) => items.iter().any(|item| self.holds_ref(item, seen)),
+            _ => false,
+        }
+    }
+
     /// The type of a place that has been checked.
     fn place_ty(&self, place: &Expr) -> Option<Ty> {
         match &place.kind {
@@ -11710,6 +11734,35 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Whether the place is reached through a field that is a `ref` (`this.bytes[0]`, with `ref
+    /// byte[] bytes`), with no `read` between: lending it lends the value that has the field
+    /// too, which may write there as soon as the borrow is over (choice 3294). A `read` is copied
+    /// out of where it is, and what it looks at changes for no one.
+    fn through_ref(&self, place: &Expr) -> bool {
+        match &place.kind {
+            ExprKind::Field { recv, .. } | ExprKind::Index { recv, .. } => match self.place_ty(place) {
+                Some(Ty::Ref(_)) => true,
+                Some(Ty::Read(_)) => false,
+                _ => self.through_ref(recv),
+            },
+            _ => false,
+        }
+    }
+
+    /// What lending a place behind a borrowed field gives: what the variable holds, and through
+    /// a `ref` field the variable itself (`through_ref`).
+    fn lent_through(&self, place: &Expr, mutable: bool, span: Span) -> Vec<Loan> {
+        let mut loans = self.held_by(place, span);
+        if self.through_ref(place) {
+            if let Some((name, path)) = store_path(place) {
+                if let Some(var) = self.var_named(name) {
+                    loans.push(Loan { root: var.id, path, mutable, held: false, span });
+                }
+            }
+        }
+        loans
+    }
+
     /// What the variable a place starts at holds: its own loans, and for a parameter the
     /// mark that says "what this parameter holds".
     fn held_by(&self, place: &Expr, span: Span) -> Vec<Loan> {
@@ -11733,7 +11786,7 @@ impl<'a> Checker<'a> {
             return self.place_loans(pointer, false, span);
         }
         if self.through_borrow(place) {
-            return self.held_by(place, span);
+            return self.lent_through(place, mutable, span);
         }
         let Some((name, path)) = store_path(place) else {
             let mut loans = self.loans_of(place, mutable);
@@ -11811,18 +11864,32 @@ impl<'a> Checker<'a> {
                     loans.push(Loan { root: var.id, path: String::new(), mutable, held: false, span: expr.span });
                 } else if var.param && self.holds(&var.declared) {
                     loans.push(Loan { root: var.id, path: String::new(), mutable: false, held: true, span: expr.span });
+                    // A copy of a value that holds a `ref` can change what the value can: it
+                    // borrows the value too, as a `ref` copied out of it does (choice 3294).
+                    if !expr.moved && self.holds_ref(&var.declared, &mut Vec::new()) {
+                        loans.push(Loan { root: var.id, path: String::new(), mutable, held: false, span: expr.span });
+                    }
                 }
                 loans
             }
             ExprKind::Field { .. } | ExprKind::Index { .. } => match self.through_borrow(expr) {
-                true => self.held_by(expr, expr.span),
+                true => self.lent_through(expr, mutable, expr.span),
                 // A part of a value with no name (`wrap(read text).text`) carries what that
                 // value borrowed (choice 1592).
                 false if store_path(expr).is_none() && (expr.ty.is_borrow() || self.holds(&expr.ty)) => self.loans_of(base_of(expr), mutable),
                 // A part that only carries a borrow (`p.a`, a `Word<from source>`) is not behind
                 // one, so lending it is a borrow of its owner; but a copy of it, or the value moved,
                 // swapped or replaced out of it, carries what its owner borrowed (choice 2601).
-                false if self.holds(&expr.ty) => self.held_by(expr, expr.span),
+                false if self.holds(&expr.ty) => {
+                    let mut loans = self.held_by(expr, expr.span);
+                    // A copy of a part that holds a `ref` borrows the part too (choice 3294).
+                    if let (false, true, Some((name, path))) = (expr.moved, self.holds_ref(&expr.ty, &mut Vec::new()), store_path(expr)) {
+                        if let Some(var) = self.var_named(name) {
+                            loans.push(Loan { root: var.id, path, mutable, held: false, span: expr.span });
+                        }
+                    }
+                    loans
+                }
                 false => Vec::new(),
             },
             ExprKind::Load(inner) | ExprKind::Unbox(inner) | ExprKind::AsSlice(inner) | ExprKind::AsInterface { inner, .. } | ExprKind::Widen(_, inner) | ExprKind::New(inner) | ExprKind::Try { expr: inner, .. } => {
@@ -12083,6 +12150,24 @@ impl<'a> Checker<'a> {
             }
             return Ok(());
         }
+        // A value holds no borrow of itself (choice 3296): the borrow would look at a part that
+        // the value changes or lets go of with nothing in the way (`o.view = o.buffer[0..1]`, then
+        // `o.buffer.add(x)`), and a new value for the whole variable ends the old one it looks at.
+        if let Some(own) = loans.iter().find(|loan| loan.root == id && !loan.held) {
+            let text = &self.src[value.span.start..value.span.end];
+            let whole = path.is_empty() && !adds && !reaches_item(target);
+            let diag = match whole {
+                true => Diag::error(value.span, format!("`{text}` borrows from `{name}`, and `{name}` is given this as its new value: the value it borrows from is gone then")),
+                false => Diag::error(value.span, format!("`{text}` borrows from `{name}`, and this would keep the borrow in `{name}` itself")),
+            };
+            let diag = match own.span == value.span {
+                true => diag,
+                false => diag.related(own.span, "it is borrowed here"),
+            };
+            return Err(diag
+                .note("a value holds no borrow of itself: nothing would stop it from changing the part the borrow looks at")
+                .hint("keep the borrow in a variable of its own, or keep where the part is as numbers (an index, a range) and lend it when it is read"));
+        }
         // A new value for the whole variable replaces what it borrowed; a field, an item or
         // one more item adds to it.
         let loans = loans.into_iter().filter(|loan| loan.root != id);
@@ -12113,7 +12198,9 @@ impl<'a> Checker<'a> {
         let root = var.id;
         let behind = var.declared.strip_borrow();
         let carrier = path.is_empty() && !var.declared.is_borrow() && var.loans.iter().any(|loan| loan.mutable && !loan.held);
-        let copy_as = (var.declared.is_borrow() && behind.is_copyable(self.copyable)).then(|| behind.to_string());
+        // A copy of a value that holds a `ref` borrows the value as a second borrow does: the hint
+        // to copy it would change nothing.
+        let copy_as = (var.declared.is_borrow() && behind.is_copyable(self.copyable) && !self.holds_ref(behind, &mut Vec::new())).then(|| behind.to_string());
         // Changing a place behind a `ref` field (`w.items.clear()`, with `ref List<string>
         // items`) changes what the field borrowed: it is touched too. So does giving away, as
         // `ref` or by value, a whole value that holds a `ref` (`wipe(ref w)`, `w.clear()` with
@@ -17272,6 +17359,44 @@ impl<'a> Checker<'a> {
         loans.into_iter().filter(|loan| loan.root != UNNAMED && !loan.held).collect()
     }
 
+    /// A part that can change what it borrowed is the only borrow of that place in the call or
+    /// the value (choice 3295): a value that holds a `ref` (`Over { bytes = ref body }`, `ref o`
+    /// with `o` holding `ref body`), and in a value a `ref` itself (`bytes = ref body`). Another
+    /// part does not hold a borrow of the place beside it: what is changed through the one would
+    /// change under the other. Two borrows written in one call are `lent_twice`'s.
+    fn held_with_a_ref(&self, parts: &[(&Expr, bool)], what: &str) -> Res<()> {
+        if !matches!(what, "call" | "value") {
+            return Ok(());
+        }
+        let loans: Vec<Vec<Loan>> = parts.iter().map(|(part, receiver)| self.part_loans(part, *receiver)).collect();
+        for (at, (part, _)) in parts.iter().enumerate() {
+            let read = matches!(part.ty, Ty::Read(_)) || matches!(part.kind, ExprKind::Borrow { mutable: false, .. });
+            let written = what == "value" && (matches!(part.kind, ExprKind::Borrow { mutable: true, .. }) || matches!(part.ty, Ty::Ref(_)));
+            if read || !(written || self.holds_ref(part.ty.strip_borrow(), &mut Vec::new())) {
+                continue;
+            }
+            for held in loans[at].iter().filter(|loan| loan.mutable) {
+                for (other, (beside, _)) in parts.iter().enumerate().filter(|(other, _)| *other != at) {
+                    let overlaps = |loan: &Loan| loan.root == held.root && (held.path.is_empty() || loan.path.is_empty() || within(&held.path, &loan.path) || within(&loan.path, &held.path));
+                    let Some(loan) = loans[other].iter().find(|loan| overlaps(loan)) else { continue };
+                    let text = self.src[beside.span.start..beside.span.end].trim();
+                    let holder = self.src[part.span.start..part.span.end].trim();
+                    let holds = match holder.starts_with("ref ") && written {
+                        true => format!("`{holder}` lends to be changed"),
+                        false => format!("`{holder}` holds a `ref` borrow of"),
+                    };
+                    let together = if what == "value" { "one value does not hold both" } else { "one call is not given both" };
+                    let inside = |outer: &Expr, span: Span| (outer.span.start..outer.span.end).contains(&span.start);
+                    return Err(Diag::error(if inside(beside, loan.span) { loan.span } else { beside.span }, format!("`{text}` borrows from a place that {holds}, and {together}"))
+                        .related(if inside(part, held.span) { held.span } else { part.span }, "the `ref` borrow")
+                        .note("a `ref` borrow is the only one of its place: what is changed through it would change under the other")
+                        .hint("give a copy (`.clone()`), or use the two one after the other"));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The parts of a call, an index or a range are computed from left to right, and the call
     /// runs after the last one: what an earlier part lent must not be changed or moved by a
     /// later one (`f(read xs[0], g(ref xs))`, `consume(read p, p)`, `s[change(ref s)..]`).
@@ -17304,6 +17429,7 @@ impl<'a> Checker<'a> {
             ),
             _ => return Ok(()),
         };
+        self.held_with_a_ref(&parts, what)?;
         let touched = &self.borrows.touched[mark..];
         // `swap(ref xs[i], ref xs[j])`: the same item twice changes nothing (choice 2334), so the
         // two items are not checked apart when the program runs.

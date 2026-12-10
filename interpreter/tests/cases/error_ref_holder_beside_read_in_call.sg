@@ -1,0 +1,17 @@
+// A value that holds a `ref` is the only borrow of that place in a call: a `read` of the place is
+// not given beside it (choice 3295).
+struct Window<from source> {
+    ref List<byte> bytes
+    void fill(ref this, byte with) {
+        this.bytes[0] = with
+    }
+}
+void drive(ref Window w, read byte[] seen) {
+    w.fill(0)
+    print(seen[0])
+}
+void main() {
+    var body = List<byte> { 104, 105 }
+    var w = Window { bytes = ref body }
+    drive(ref w, read body)
+}

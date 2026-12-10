@@ -1,0 +1,13 @@
+// A new value for the whole variable that borrows from the old one: the old value is gone when
+// the new one is in place (choice 3296).
+struct Own<from source> {
+    List<byte> buffer
+    read byte[] view
+}
+void main() {
+    var empty = List<byte>()
+    var o = Own { buffer = List<byte>(), view = empty[..] }
+    o.buffer.add(104)
+    o = Own { buffer = List<byte>(), view = o.buffer[0..1] }
+    print(o.view.length())
+}

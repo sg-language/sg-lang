@@ -1,0 +1,18 @@
+// A `ref` written in a value is the only borrow of its place in the value: a view of the same
+// bytes is not kept beside it (choice 3295).
+struct Inner<from source> {
+    read byte[] bytes
+}
+struct Over<from source> {
+    ref List<byte> bytes
+    Inner inner
+}
+Over over(ref List<byte> bytes) from bytes {
+    return Over { bytes = ref bytes, inner = Inner { bytes = bytes[..] } }
+}
+void main() {
+    var body = List<byte> { 104, 105 }
+    var o = over(ref body)
+    o.bytes[0] = 0
+    print(o.inner.bytes[0])
+}

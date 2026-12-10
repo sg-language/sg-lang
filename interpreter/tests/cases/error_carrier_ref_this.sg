@@ -2,7 +2,7 @@
 // 1592).
 struct W<from source> {
     ref List<string> items
-    read string first(read this) from source {
+    read string first(read this) {
         return read this.items[0]
     }
     void clear(ref this) {

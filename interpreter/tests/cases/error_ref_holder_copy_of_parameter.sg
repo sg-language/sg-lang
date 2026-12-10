@@ -1,0 +1,16 @@
+// A copy of a value that holds a `ref` can change what the value can, so it borrows the value it
+// was copied from: a parameter here (choice 3294).
+struct Copied<from source> : ICopyable {
+    ref List<string> items
+}
+void both(ref Copied a) {
+    Copied b = a
+    var v = read b.items[0]
+    a.items.clear()
+    print(v)
+}
+void main() {
+    var xs = List<string> { "a long text that lives on the heap one".clone() }
+    var a = Copied { items = ref xs }
+    both(ref a)
+}

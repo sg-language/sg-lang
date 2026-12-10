@@ -1,0 +1,9 @@
+error: `a.items` cannot be changed here: `v` borrows from it and is used again later
+  --> error_ref_holder_copy_of_value_parameter.sg:8:5
+ 8 |     a.items.clear()
+   |     ^^^^^^^
+  `v` borrowed it here:
+  --> error_ref_holder_copy_of_value_parameter.sg:6:16
+ 6 |     Copied b = a
+   |                ^
+  hint: finish with `v` before this line: a borrow ends at its last use
