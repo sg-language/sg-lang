@@ -334,7 +334,8 @@ are for, the memory, as one budget.
    follows it (proposal 5). With `writeNulls = false` a field that holds `null` is left out, of a struct and of
    what a variant carries; an item of a list and the value of a key are written still. `sortKeys` puts the members
    of a `JsonObject` in order as it does the keys of a `HashMap`; it does not put the items of a `HashSet` in
-   order, since an encoder is told a list and cannot tell a set from one. `refuseUnknown` and `maxErrors` come
+   order, since an encoder is told a list and cannot tell a set from one, and it stays so ([choice
+   3262](../../decisions/2026-12-10.md#a-type-written-as-json)). `refuseUnknown` and `maxErrors` come
    with the second part, which reads a type, `maxMemory` with the third, and `maxBytes` with the streams.
 
 ## A reader and a writer of tokens
