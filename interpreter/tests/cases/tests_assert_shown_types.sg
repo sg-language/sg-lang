@@ -1,0 +1,179 @@
+interface INamed {
+    string name(read this)
+}
+
+struct Cat : INamed {
+    string called
+
+    string name(read this) {
+        return this.called.clone()
+    }
+}
+
+struct Plain {
+    int count
+    string label
+}
+
+struct Own : IFormattable {
+    int count
+
+    void format(read this, ref Formatter to) {
+        to.write($"own {this.count}")
+    }
+}
+
+struct Holder {
+    INamed* pet
+    int count
+}
+
+distinct Cents = long
+
+union Found {
+    One(Plain item)
+    Pair((int, string) both)
+    Kept(shared Plain held)
+    Boxed(Plain* boxed)
+    Many(List<Plain> items, HashMap<string, int> counts)
+    Priced(Cents price, Own own)
+    Nothing
+}
+
+union Odd {
+    Pet(INamed* pet)
+    Call(Func<int, int> call)
+    Count(int count)
+}
+
+Result<INamed*, string> petOf(bool good) {
+    if good {
+        return Ok(new Cat { called = "tom".clone() })
+    }
+    return Error("no pet".clone())
+}
+
+Found found(int which) {
+    return match which {
+        0 => Found.One(Plain { count = 1, label = "one".clone() })
+        1 => Found.Pair((2, "two".clone()))
+        2 => Found.Kept(new shared Plain { count = 3, label = "three".clone() })
+        3 => Found.Boxed(new Plain { count = 4, label = "four".clone() })
+        4 => Found.Many(List<Plain> { Plain { count = 5, label = "five".clone() } }, HashMap<string, int> { {"six".clone(), 6} })
+        5 => Found.Priced((Cents)700, Own { count = 7 })
+        _ => Found.Nothing
+    }
+}
+
+test "a struct that names no interface" {
+    assert(found(0) is Nothing)
+}
+
+test "a tuple" {
+    assert(found(1) is Nothing)
+}
+
+test "a shared value" {
+    assert(found(2) is Nothing)
+}
+
+test "a boxed value" {
+    assert(found(3) is Nothing)
+}
+
+test "a list and a map" {
+    assert(found(4) is Nothing)
+}
+
+test "a distinct number and a format of its own" {
+    assert(found(5) is Nothing)
+}
+
+test "a tuple on the left" {
+    var pair = (1, "one".clone())
+    assert(pair is (2, _))
+}
+
+test "a missing struct" {
+    Plain? plain = Plain { count = 1, label = "one".clone() }
+    assert(plain is null)
+}
+
+test "a value behind an interface is not written" {
+    assert(petOf(true) is Error(_))
+}
+
+test "nor is its error, the type cannot be written whole" {
+    assert(petOf(false) is Ok(_))
+}
+
+test "a union that holds a function is not written" {
+    var odd = Odd.Count(3)
+    assert(odd is Pet(_))
+}
+
+test "a struct that holds an interface is not written" {
+    Holder? holder = Holder { pet = new Cat { called = "tom".clone() }, count = 1 }
+    assert(holder is null)
+}
+
+test "an error of a file" {
+    assert(File.open("/no/such/file/here") is Ok(_))
+}
+
+Result<void, string> done(bool good) {
+    if good {
+        return Ok()
+    }
+    return Error("not done".clone())
+}
+
+// A copy of a generic function goes by the types it was made with.
+void wanted<T>(Result<T, string> result) {
+    assert(result is Error(_))
+}
+
+void first<T>(read List<T> items, int count) {
+    assert(items.length() == count && items.get(0) is null)
+}
+
+test "a result with no value" {
+    assert(done(false) is Ok)
+}
+
+test "a result with no value that holds" {
+    assert(done(true) is Error(_))
+}
+
+test "a type parameter that is a number" {
+    wanted<int>(Ok(3))
+}
+
+test "a type parameter that is behind an interface" {
+    INamed* pet = new Cat { called = "tom".clone() }
+    wanted<INamed*>(Ok(pet))
+}
+
+test "a list of a type parameter" {
+    first<string>(read List<string> { "one".clone() }, 1)
+}
+
+test "a boxed value that may be missing" {
+    Plain*? boxed = new Plain { count = 1, label = "one".clone() }
+    assert(boxed is null)
+}
+
+test "a shared value that may be missing" {
+    shared Plain? held = new shared Plain { count = 2, label = "two".clone() }
+    assert(held is null)
+}
+
+test "a text that may be missing, lent" {
+    var names = List<string> { "ada".clone() }
+    assert(names.get(0) is null)
+}
+
+test "a number of a map" {
+    var ages = HashMap<string, int> { {"ada".clone(), 36} }
+    assert(ages.get("ada") is null)
+}

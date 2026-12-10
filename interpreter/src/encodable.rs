@@ -521,7 +521,7 @@ impl Made {
     }
 
     fn is_null(&self, name: &str, negated: bool) -> Expr {
-        self.expr(ExprKind::IsNull { expr: Box::new(self.var(name)), negated })
+        self.expr(ExprKind::IsNull { expr: Box::new(self.var(name)), negated, shown: false })
     }
 
     fn matching(&self, subject: Expr, arms: Vec<Arm>) -> Expr {

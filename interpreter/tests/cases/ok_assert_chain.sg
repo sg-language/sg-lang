@@ -1,0 +1,98 @@
+union Fault : IFormattable {
+    Missing(string what)
+    Closed
+}
+
+struct Line : IEquatable, IFormattable {
+    string item
+    int count
+}
+
+Result<string, Fault> name(int n) {
+    if n == 0 {
+        return Error(Fault.Missing($"name {n}".toString()))
+    }
+    return Ok($"name {n}".toString())
+}
+
+Result<int, Fault> count(int n) {
+    if n < 0 {
+        return Error(Fault.Closed)
+    }
+    return Ok(n)
+}
+
+Result<List<string>, Fault> names(int n) {
+    if n == 0 {
+        return Error(Fault.Missing("names".clone()))
+    }
+    var list = List<string>()
+    for at in 0..n {
+        list.add($"name {at}".toString())
+    }
+    return Ok(list)
+}
+
+Line lineOf(int n) {
+    return Line { item = $"item {n}".toString(), count = n }
+}
+
+bool told(read string what, bool answer) {
+    print($"asked {what}")
+    return answer
+}
+
+// Each part of a chain is asked once and in its order; what a part made with no name (a text,
+// a list, a struct that owns a text) is let go, and a name of an `is` is seen by the parts
+// after it, in a loop too, where the value it points into is made anew each round.
+void holds() {
+    assert(told("one", true) && told("two", true) && told("three", true))
+    assert(name(1) is Ok(text) && text == "name 1" && text.length() == 6)
+    assert(count(3) is Ok(n) && n == 3 && $"name {n}".toString() == "name 3" && lineOf(n) == Line { item = "item 3".clone(), count = 3 })
+    for round in 1..4 {
+        assert(names(round) is Ok(list) && list.length() == round && list[0] == "name 0" && name(round) is not Error(_))
+    }
+    var kept = name(2)
+    assert(kept is Ok(text) && text.clone() == "name 2" && (names(2) ?? List<string>()) == List<string> { "name 0".clone(), "name 1".clone() })
+    assert(name(0) is Error(Missing(what)) && what == "name 0" && count(-1) is Error(Closed))
+    string? none = null
+    assert(none is null && name(0) is not Ok(_) && $"a{1}".toString() != "a2")
+    // As the value of an arm, where a name of the arm is in a part.
+    match count(2) {
+        Ok(n) => assert(n == 2 && name(n) is Ok(text) && text == "name 2")
+        Error(_) => print("no count")
+    }
+    print("all hold")
+}
+
+// A `try` in a part leaves the function from there: the parts before it were asked, the
+// parts after it are not, and nothing made so far is left behind.
+Result<void, Fault> tried(int fails) {
+    assert(try name(fails == 1 ? 0 : 1) == "name 1" && told("after the first", true) && try count(fails == 2 ? -1 : 4) == 4 && told("after the second", true))
+    assert(told("before", true) && (try names(fails == 3 ? 0 : 2)).length() == 2 && lineOf(try count(fails == 4 ? -1 : 2)) == lineOf(2))
+    print("all tried")
+    return Ok()
+}
+
+async Result<int, Fault> later(int n) {
+    await Task.delay(1)
+    return count(n)
+}
+
+// An `await` in a part: the part waits where it stands.
+async void waited() {
+    assert(await later(1) is Ok(_) && told("between", true) && (await later(2) ?? 0) == 2)
+    assert(told("first", true) && await later(-1) is Error(Closed))
+    print("all waited")
+}
+
+async void main() {
+    holds()
+    for fails in 0..5 {
+        match tried(fails) {
+            Ok => print("ok")
+            Error(fault) => print($"error: {fault}")
+        }
+    }
+    await waited()
+}

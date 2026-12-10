@@ -2122,8 +2122,9 @@ pub enum ExprKind {
     WeakOf(Box<Expr>),
     /// `read e` / `ref e`
     Borrow { mutable: bool, expr: Box<Expr> },
-    /// `e is null` / `e is not null`
-    IsNull { expr: Box<Expr>, negated: bool },
+    /// `e is null` / `e is not null`. `shown`: an `assert` that fails on this test writes the
+    /// value of `e` (set by the checker, see `IsVariant`).
+    IsNull { expr: Box<Expr>, negated: bool, shown: bool },
     /// `a ?? b`. `on_result`: the left side is a `Result`, not a `T?` (set by the checker).
     Coalesce { left: Box<Expr>, right: Box<Expr>, on_result: bool },
     /// `c ? a : b`: `a` where `c` holds, otherwise `b`; only the arm chosen runs. As in an
@@ -2155,7 +2156,7 @@ pub enum ExprKind {
     Return(Option<Box<Expr>>),
     /// `e is Circle(r)` / `e is not Circle`. `by_ref`: the names are `ref` borrows, otherwise
     /// `read` (set by the checker).
-    IsVariant { expr: Box<Expr>, negated: bool, pattern: Pattern, by_ref: bool },
+    IsVariant { expr: Box<Expr>, negated: bool, pattern: Pattern, by_ref: bool, shown: bool },
     /// `match e { ... }`. `borrowed`: the names in the arms borrow from the value instead of
     /// taking what it holds (set by the checker).
     Match { subject: Box<Expr>, arms: Vec<Arm>, borrowed: bool },

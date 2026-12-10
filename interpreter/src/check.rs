@@ -10040,7 +10040,7 @@ enum NamesSeen {
 /// `a || b` is the other way round.
 fn null_facts(cond: &Expr) -> (Vec<String>, Vec<String>) {
     match &cond.kind {
-        ExprKind::IsNull { expr, negated } => match &expr.kind {
+        ExprKind::IsNull { expr, negated, .. } => match &expr.kind {
             ExprKind::Var(name) if *negated => (vec![name.clone()], Vec::new()),
             ExprKind::Var(name) => (Vec::new(), vec![name.clone()]),
             // `a?.b is not null` holds only when `a` is there.
@@ -10194,7 +10194,7 @@ fn one_type(diag: Diag, expected: Option<&Ty>, ty: &Ty) -> Diag {
 /// fails (`x is not null`), also under `!`.
 fn surely_null(cond: &Expr) -> (Option<&str>, Option<&str>) {
     match &cond.kind {
-        ExprKind::IsNull { expr, negated } => match &expr.kind {
+        ExprKind::IsNull { expr, negated, .. } => match &expr.kind {
             ExprKind::Var(name) if *negated => (None, Some(name.as_str())),
             ExprKind::Var(name) => (Some(name.as_str()), None),
             _ => (None, None),
@@ -18622,7 +18622,7 @@ impl<'a> Checker<'a> {
                 self.not_locked(inner, Access::Write)?;
                 Ok(Ty::Ref(base))
             }
-            ExprKind::IsNull { expr: inner, negated } => {
+            ExprKind::IsNull { expr: inner, negated, .. } => {
                 let ty = self.operand(inner, None)?;
                 // A `CFunc` too: a pointer of C, which may be `null` as it is.
                 if let Some(what) = compared_with_null(ty.strip_borrow()) {
@@ -19669,7 +19669,7 @@ impl<'a> Checker<'a> {
     /// They are seen by the code that runs only where the test holds (for `is not`, or under
     /// `!` when `flip`, where it fails), as `seen` says.
     fn is_variant(&mut self, expr: &mut Expr, seen: NamesSeen, flip: bool) -> Res<Binds> {
-        let ExprKind::IsVariant { expr: subject, negated, pattern, by_ref } = &mut expr.kind else {
+        let ExprKind::IsVariant { expr: subject, negated, pattern, by_ref, .. } = &mut expr.kind else {
             unreachable!("only called for an `is` test");
         };
         let ty = self.operand(subject, None)?;
@@ -21191,6 +21191,57 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Marks the tests whose value an `assert` that fails writes (choice 3279): an `is` that is
+    /// its condition, or a part of its chain of `&&`, where a value of the type on the left
+    /// can be written whole. Both back ends go by the mark, so they write the same.
+    fn shown_by_assert(&self, cond: &mut Expr) {
+        match &mut cond.kind {
+            ExprKind::Binary(BinOp::And, left, right) => {
+                self.shown_by_assert(left);
+                self.shown_by_assert(right);
+            }
+            ExprKind::IsVariant { expr, shown, .. } | ExprKind::IsNull { expr, shown, .. } => *shown = self.written_whole(&expr.ty),
+            _ => {}
+        }
+    }
+
+    /// Whether a value of this type is written whole, field by field, `IFormattable` or not,
+    /// as a side of an `assert` is: it is made of numbers, `bool`, characters and text, in
+    /// structs, enums, tuples, collections, `T?`, `Result`, pointers and borrows. A type with
+    /// a `format` of its own writes itself. What holds anything else (a value behind an
+    /// interface, a function, a task, a lock, raw memory, a type parameter) is not: the
+    /// compiled program has nothing to write it with.
+    fn written_whole(&self, ty: &Ty) -> bool {
+        let (mut seen, mut left) = (Vec::new(), vec![ty.clone()]);
+        while let Some(next) = left.pop() {
+            if seen.contains(&next) {
+                continue;
+            }
+            match &next {
+                Ty::Int(_) | Ty::Float(_) | Ty::Distinct(..) | Ty::Bool | Ty::Char | Ty::Str | Ty::Void => {}
+                Ty::Read(inner) | Ty::Ref(inner) | Ty::Ptr(inner) | Ty::Shared(inner, _) | Ty::Nullable(inner) => left.push((**inner).clone()),
+                Ty::List(item) | Ty::Set(item) | Ty::Array(item, _) | Ty::Slice(item) => left.push((**item).clone()),
+                Ty::Result(first, second) | Ty::Map(first, second) => left.extend([(**first).clone(), (**second).clone()]),
+                Ty::Tuple(items, _) => left.extend(items.iter().cloned()),
+                Ty::Struct(name) => match self.structs.get(name) {
+                    Some(info) if info.methods.contains_key("format") => {}
+                    Some(info) if !info.opaque && !info.shape.union => {
+                        left.extend(info.fields.iter().zip(&info.skipped).filter(|(_, skipped)| !**skipped).map(|((_, ty), _)| ty.clone()));
+                    }
+                    _ => return false,
+                },
+                Ty::Enum(name) => match self.enums.get(name) {
+                    Some(info) if info.methods.contains_key("format") => {}
+                    Some(info) => left.extend(info.variants.iter().flat_map(|(_, fields)| fields.iter().map(|(_, ty)| ty.clone()))),
+                    None => return false,
+                },
+                _ => return false,
+            }
+            seen.push(next);
+        }
+        true
+    }
+
     fn printable(&self, ty: &Ty, span: Span) -> Res<()> {
         let mut inner = ty.strip_borrow();
         while let Ty::Ptr(behind) | Ty::Shared(behind, _) = inner {
@@ -21381,6 +21432,7 @@ impl<'a> Checker<'a> {
                 }
                 arity(1)?;
                 self.typed(&mut args[0], &Ty::Bool)?;
+                self.shown_by_assert(&mut args[0]);
                 Ok(Ty::Void)
             }
             // `CancellationSource()`: a source that nothing has cancelled yet.

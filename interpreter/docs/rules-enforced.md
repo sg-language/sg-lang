@@ -73,7 +73,8 @@ behind them is in [`design/decisions/`](../../design/decisions/README.md).
   is not added to itself (`xs.addAll(xs[1..])`; the hint is `xs.add(xs[i])`). `sort` and `reverse` change
   the order of the items and not their number, so an array and a `ref T[]` have them and a `read T[]` does
   not; a range in front of them (`xs[2..5].sort()`) is lent as `ref`, with what `ref xs[2..5]` needs.
-- `assert` prints the expression text and, for a comparison, the value of both sides.
+- `assert` prints the expression text and, for a comparison, the value of both sides; for an `is`, the
+  value on its left; for a chain of `&&`, the part that was false and the values of that part.
 - Deep recursion ends in a readable panic when the stack of 1 GB is nearly full (about 380,000 calls in
   the interpreter, choice 1823), not a crash.
 - Errors come with the source line, a marker and, where the fix is known, a hint.

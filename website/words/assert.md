@@ -12,6 +12,8 @@ learn: ../docs/learn/book/13-testing.md#when-a-test-fails
 |---|---|
 | `assert(condition)` | panics when the `bool` is false; the text of the condition is the message |
 | `assert(a == b)`, `!=`, `<`, `<=`, `>`, `>=` | the same; a failed comparison writes the value of each side too |
+| `assert(a is Ok(_))`, `is not`, `is null` | the same; a failed `is` writes the value on its left too, where it can be written whole |
+| `assert(a && b)` | the same; a failed chain of `&&` names the part that was false, with the values of that part |
 | `const assert(condition)` | checked when the program is compiled; a false one is a compile error |
 | `const assert(condition, "message")` | the same, with a message for the error |
 
@@ -22,7 +24,15 @@ program stops with exit code 1; in a test, that test fails and the other tests s
 `assert failed:` and the condition as it is written in the source. When the condition is one comparison, the
 value of each side follows, as `left:` and `right:`; a list, a struct or an enum is written whole, field by
 field, a text in double quotes and a character in single quotes, with a character that is not seen written by
-its code (`"\u{1b}[2J"`). A condition joined with `&&` or `||` is written with no values.
+its code (`"\u{1b}[2J"`).
+
+When the condition is an `is`, the value on its left follows, as `value:`, written the same way. `is not null`
+has none: the value was `null`, which the condition says. A value whose type holds what cannot be written (a
+value behind an interface, a function, a task, a lock) is not written either: `File.open(path) is Ok(_)`
+writes the condition alone, and `File.open(path) ?? panic("...")` or a `match` reaches the error. When the
+condition is a chain of `&&`, the part that was false follows, as `failed:`, and under it the values of that
+part; the parts after it were not computed. A part in parentheses is one part. A condition joined with `||`,
+or under `!`, is written with no values.
 
 `assert` is on in every build, a release build too; there is no switch that leaves it out. It has one form:
 there is no `assertEqual`, and no message, since the condition written is the message. A check that needs a
@@ -210,7 +220,7 @@ panic: assert failed: line == expected
 Each side is written field by field, the struct inside it too, so the field that differs can be found:
 `cents` is `900` on the left. A compiled program writes the same lines.
 
-### A condition that is not one comparison
+### A part of a chain of `&&`
 
 ```sg panic
 void main() {
@@ -223,13 +233,57 @@ void main() {
 
 ```text
 panic: assert failed: wanted > 0 && stock >= wanted
+  failed: stock >= wanted
+  left:  3
+  right: 5
   --> example.sg:4:5
  4 |     assert(wanted > 0 && stock >= wanted)
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ```
 
-With `&&`, only the condition is written. Two `assert`s, `assert(wanted > 0)` and `assert(stock >= wanted)`,
-would each write their two sides.
+`wanted > 0` held, so the second part was computed, and it is the one named, with its two sides.
+
+### An `is` that does not hold
+
+```sg panic
+void main() {
+    var port = int.parse("80a")
+    assert(port is Ok(n) && n > 0)
+    print("listening")
+}
+```
+
+```text
+panic: assert failed: port is Ok(n) && n > 0
+  failed: port is Ok(n)
+  value: Error(Invalid(2))
+  --> example.sg:3:5
+ 3 |     assert(port is Ok(n) && n > 0)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+The value on the left of `is` is written whole, so the error `port` holds is seen without a `print` and a
+second run. `n > 0` was not computed.
+
+### A condition joined with `||`
+
+```sg panic
+void main() {
+    var stock = 3
+    var wanted = 5
+    assert(wanted == 0 || stock >= wanted)
+    print("shipped")
+}
+```
+
+```text
+panic: assert failed: wanted == 0 || stock >= wanted
+  --> example.sg:4:5
+ 4 |     assert(wanted == 0 || stock >= wanted)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+With `||`, every part was false and none is the one that failed, so only the condition is written.
 
 ## What the compiler refuses
 

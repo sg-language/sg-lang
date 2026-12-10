@@ -1,0 +1,187 @@
+asked one
+asked two
+asked three
+ok    a chain that holds asks each part once
+FAIL  an is that failed writes the value
+panic: assert failed: run(0) is Ok(_)
+  value: Error(Statement("expected create, found drop"))
+  --> tests_assert_shows.sg:73:5
+ 73 |     assert(run(0) is Ok(_))
+    |     ^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  an is with a number in it
+panic: assert failed: run(7) is Ok(8)
+  value: Ok(7)
+  --> tests_assert_shows.sg:77:5
+ 77 |     assert(run(7) is Ok(8))
+    |     ^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  an is not that failed writes the value
+panic: assert failed: run(-1) is not Error(Closed)
+  value: Error(Closed)
+  --> tests_assert_shows.sg:81:5
+ 81 |     assert(run(-1) is not Error(Closed))
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  an is on an enum
+panic: assert failed: light is Green
+  value: Red
+  --> tests_assert_shows.sg:86:5
+ 86 |     assert(light is Green)
+    |     ^^^^^^^^^^^^^^^^^^^^^^
+FAIL  an is on a value with a struct in it
+panic: assert failed: priced(450) is Circle(_)
+  value: Priced(Money { cents = 450, currency = 'E' }, "tea")
+  --> tests_assert_shows.sg:90:5
+ 90 |     assert(priced(450) is Circle(_))
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  an is on a variable with a name
+panic: assert failed: shape is Priced(price, _) && price.cents == 450
+  failed: price.cents == 450
+  left:  900
+  right: 450
+  --> tests_assert_shows.sg:95:5
+ 95 |     assert(shape is Priced(price, _) && price.cents == 450)
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  an is null that failed writes the text
+panic: assert failed: homeOf(1) is null
+  value: "/home/ada"
+  --> tests_assert_shows.sg:99:5
+ 99 |     assert(homeOf(1) is null)
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  an is null that failed writes the number
+panic: assert failed: port is null
+  value: 8080
+  --> tests_assert_shows.sg:104:5
+ 104 |     assert(port is null)
+     |     ^^^^^^^^^^^^^^^^^^^^
+FAIL  an is not null that failed has nothing to write
+panic: assert failed: homeOf(2) is not null
+  --> tests_assert_shows.sg:108:5
+ 108 |     assert(homeOf(2) is not null)
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+asked first
+FAIL  the first part of a chain
+panic: assert failed: told("first", false) && told("second", true)
+  failed: told("first", false)
+  --> tests_assert_shows.sg:112:5
+ 112 |     assert(told("first", false) && told("second", true))
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+asked first
+asked middle
+FAIL  the middle part of a chain
+panic: assert failed: told("first", true) && told("middle", false) && told("last", true)
+  failed: told("middle", false)
+  --> tests_assert_shows.sg:116:5
+ 116 |     assert(told("first", true) && told("middle", false) && told("last", true))
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  a name and its text
+panic: assert failed: run(0) is Error(Statement(message)) && message == "expected create, found update"
+  failed: message == "expected create, found update"
+  left:  "expected create, found drop"
+  right: "expected create, found update"
+  --> tests_assert_shows.sg:120:5
+ 120 |     assert(run(0) is Error(Statement(message)) && message == "expected create, found update")
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  a name and its number
+panic: assert failed: run(7) is Ok(n) && n > 0 && n == 8
+  failed: n == 8
+  left:  7
+  right: 8
+  --> tests_assert_shows.sg:124:5
+ 124 |     assert(run(7) is Ok(n) && n > 0 && n == 8)
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  the is of a chain
+panic: assert failed: count > 0 && run(0) is Ok(_)
+  failed: run(0) is Ok(_)
+  value: Error(Statement("expected create, found drop"))
+  --> tests_assert_shows.sg:129:5
+ 129 |     assert(count > 0 && run(0) is Ok(_))
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  a struct in a chain
+panic: assert failed: shape is Priced(price, label) && label == "tea" && price == Money { cents = 950, currency = 'E' }
+  failed: price == Money { cents = 950, currency = 'E' }
+  left:  Money { cents = 900, currency = 'E' }
+  right: Money { cents = 950, currency = 'E' }
+  --> tests_assert_shows.sg:134:5
+ 134 |     assert(shape is Priced(price, label) && label == "tea" && price == Money { cents = 950, currency = 'E' })
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  a list in a chain
+panic: assert failed: list.length() == 3 && list == List<int> { 1, 2, 4 }
+  failed: list == List<int> { 1, 2, 4 }
+  left:  [1, 2, 3]
+  right: [1, 2, 4]
+  --> tests_assert_shows.sg:139:5
+ 139 |     assert(list.length() == 3 && list == List<int> { 1, 2, 4 })
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  a missing value in a chain
+panic: assert failed: portOf(1) is not null && portOf(1) == none
+  failed: portOf(1) == none
+  left:  8080
+  right: null
+  --> tests_assert_shows.sg:144:5
+ 144 |     assert(portOf(1) is not null && portOf(1) == none)
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  a fraction in a chain
+panic: assert failed: half < 1.0 && half * 2.0 == 1.5
+  failed: half * 2.0 == 1.5
+  left:  1
+  right: 1.5
+  --> tests_assert_shows.sg:149:5
+ 149 |     assert(half < 1.0 && half * 2.0 == 1.5)
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  a character in a chain
+panic: assert failed: letter != 'b' && letter == 'c'
+  failed: letter == 'c'
+  left:  'a'
+  right: 'c'
+  --> tests_assert_shows.sg:154:5
+ 154 |     assert(letter != 'b' && letter == 'c')
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  a bool in a chain
+panic: assert failed: ready && ready == false
+  failed: ready == false
+  left:  true
+  right: false
+  --> tests_assert_shows.sg:159:5
+ 159 |     assert(ready && ready == false)
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  an or is written as it was
+panic: assert failed: count > 5 || count < 2
+  --> tests_assert_shows.sg:164:5
+ 164 |     assert(count > 5 || count < 2)
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  an or inside a chain is one part
+panic: assert failed: count > 0 && (count > 5 || count < 2)
+  failed: (count > 5 || count < 2)
+  --> tests_assert_shows.sg:169:5
+ 169 |     assert(count > 0 && (count > 5 || count < 2))
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  a chain under not is written as it was
+panic: assert failed: !(count > 0 && count < 5)
+  --> tests_assert_shows.sg:174:5
+ 174 |     assert(!(count > 0 && count < 5))
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  what is not seen is written by its code
+panic: assert failed: named(0) is Ok(_) && true
+  failed: named(0) is Ok(_)
+  value: Error(Statement("no name for 0"))
+  --> tests_assert_shows.sg:178:5
+ 178 |     assert(named(0) is Ok(_) && true)
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  a try in a part leaves
+error: Statement("expected create, found drop")
+FAIL  a condition on several lines
+panic: assert failed: count > 0 &&
+            run(0) is Ok(_)
+  failed: run(0) is Ok(_)
+  value: Error(Statement("expected create, found drop"))
+  --> tests_assert_shows.sg:187:5
+ 187 |     assert(count > 0 &&
+     |     ^^^^^^^^^^^^^^^^^^^
+FAIL  a text that is not seen in a part
+panic: assert failed: text.length() > 0 && text == "\u{1b}[2J"
+  failed: text == "\u{1b}[2J"
+  left:  "a\u{1b}[2Jb"
+  right: "\u{1b}[2J"
+  --> tests_assert_shows.sg:193:5
+ 193 |     assert(text.length() > 0 && text == "\u{1b}[2J")
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+27 of 28 test(s) failed

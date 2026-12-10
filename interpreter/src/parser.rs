@@ -4467,16 +4467,16 @@ impl<'a> Parser<'a> {
         let kind = match self.peek() {
             Tok::Null => {
                 self.bump();
-                ExprKind::IsNull { expr, negated }
+                ExprKind::IsNull { expr, negated, shown: false }
             }
             Tok::Ident(word) if word != "_" => {
                 let pattern = self.pattern(true)?;
-                ExprKind::IsVariant { expr, negated, pattern, by_ref: false }
+                ExprKind::IsVariant { expr, negated, pattern, by_ref: false, shown: false }
             }
             // `pair is (0, y)`: a tuple (choice 2769).
             Tok::LParen => {
                 let pattern = self.pattern(true)?;
-                ExprKind::IsVariant { expr, negated, pattern, by_ref: false }
+                ExprKind::IsVariant { expr, negated, pattern, by_ref: false, shown: false }
             }
             _ => return Err(self.unexpected("`null`, a variant name or a tuple").note("`is` tests for `null`, for one variant of an enum or a union, or for the items of a tuple: `pair is (0, y)`")),
         };

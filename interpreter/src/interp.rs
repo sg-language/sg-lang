@@ -7033,7 +7033,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                 Spot::Item(items, at) => Ok(Value::Borrow(cell(items.get(at).expect("an item in range")))),
             },
             ExprKind::Borrow { expr: inner, .. } => Ok(Value::Borrow(behind_borrows(self.place(inner, frame)?))),
-            ExprKind::IsNull { expr: inner, negated } => {
+            ExprKind::IsNull { expr: inner, negated, .. } => {
                 let is_null = matches!(strip(self.expr(inner, frame)?), Value::Null);
                 Ok(Value::Bool(is_null != *negated))
             }
@@ -9398,39 +9398,78 @@ impl<'a, 'e> Interp<'a, 'e> {
         }
     }
 
-    /// On failure writes the expression text and, for a comparison, the value of both sides.
+    /// On failure writes the text of the condition and what was looked at: both sides of a
+    /// comparison, the value on the left of an `is`, and, where the condition is a chain of
+    /// `&&`, the part of it that was false, with the values of that part.
     fn assert(&mut self, call: &'a Expr, cond: &'a Expr, frame: &mut Frame) -> Res<Value> {
-        let text = &self.src[cond.span.start..cond.span.end];
-        let failed = |sides: Option<(String, String)>| {
-            let mut diag = Diag::panic(call.span, format!("assert failed: {text}")).as_written();
-            if let Some((left, right)) = sides {
-                diag = diag.note(format!("left:  {left}")).note(format!("right: {right}"));
-            }
-            Unwind::from(diag)
-        };
+        let Some((part, notes)) = self.refuted(cond, frame)? else { return Ok(Value::Void) };
+        let mut diag = Diag::panic(call.span, format!("assert failed: {}", &self.src[cond.span.start..cond.span.end])).as_written();
+        if !std::ptr::eq(part, cond) {
+            diag = diag.note(format!("failed: {}", &self.src[part.span.start..part.span.end]));
+        }
+        Err(Unwind::from(notes.into_iter().fold(diag, Diag::note)))
+    }
+
+    /// Tests a condition of `assert`: `None` where it holds, otherwise the part that was false
+    /// (the condition itself, or a part of its chain of `&&`) and the lines of its values. The
+    /// parts run as `&&` runs them: left to right, and none after the first that is false.
+    fn refuted(&mut self, cond: &'a Expr, frame: &mut Frame) -> Res<Option<(&'a Expr, Vec<String>)>> {
         match &cond.kind {
+            ExprKind::Binary(BinOp::And, left, right) => {
+                if let Some(found) = self.refuted(left, frame)? {
+                    return Ok(Some(found));
+                }
+                // The right side runs only sometimes: what it made with no name ends with it.
+                let temps = frame.temps.len();
+                let found = self.refuted(right, frame)?;
+                self.settle(frame, temps)?;
+                Ok(found)
+            }
             ExprKind::Binary(op, left, right) if op.is_comparison() => {
                 let left = strip(self.expr(left, frame)?);
                 let right = strip(self.expr(right, frame)?);
                 match self.binary(*op, left.clone(), right.clone(), cond.span)? {
-                    Value::Bool(true) => Ok(Value::Void),
+                    Value::Bool(true) => Ok(None),
                     _ => {
-                        // A struct or an enum is written the way `print` would write it.
-                        let mut shown = Vec::new();
-                        for side in [&left, &right] {
-                            shown.push(match owned(side.clone()) {
-                                Value::Struct(..) | Value::Enum(..) | Value::List(_) | Value::Set(_) | Value::Map(_) | Value::Array(_) | Value::Slice(_) | Value::Bytes(..) => self.show(side, true, cond.span)?,
-                                _ => side.debug(),
-                            });
-                        }
-                        let right = shown.pop().expect("two sides");
-                        Err(failed(Some((shown.pop().expect("two sides"), right))))
+                        let (left, right) = (self.side(&left, cond.span)?, self.side(&right, cond.span)?);
+                        Ok(Some((cond, vec![format!("left:  {left}"), format!("right: {right}")])))
                     }
                 }
             }
-            _ if self.condition(cond, frame)? => Ok(Value::Void),
-            _ => Err(failed(None)),
+            // As `is` runs anywhere: it only looks, so the names borrow. The value is written
+            // where the checker found that its type can be written whole (`shown`).
+            ExprKind::IsVariant { expr: inner, negated, pattern, shown: true, .. } => {
+                let value = cell(self.expr(inner, frame)?);
+                let mut binds = Vec::new();
+                let found = fits(pattern, &value, true, &mut binds);
+                if found {
+                    for (name, bound) in binds {
+                        frame.scopes.last_mut().expect("an open scope").insert(name, cell(bound));
+                    }
+                }
+                if found != *negated {
+                    return Ok(None);
+                }
+                let value = strip(value.borrow().clone());
+                Ok(Some((cond, vec![format!("value: {}", self.side(&value, cond.span)?)])))
+            }
+            // `is not null` that failed looked at `null`, which the condition says already.
+            ExprKind::IsNull { expr: inner, negated: false, shown: true } => match strip(self.expr(inner, frame)?) {
+                Value::Null => Ok(None),
+                value => Ok(Some((cond, vec![format!("value: {}", self.side(&value, cond.span)?)]))),
+            },
+            _ if self.condition(cond, frame)? => Ok(None),
+            _ => Ok(Some((cond, Vec::new()))),
         }
+    }
+
+    /// A value an `assert` that failed looked at. A struct or an enum is written the way
+    /// `print` would write it.
+    fn side(&mut self, value: &Value, span: Span) -> Res<String> {
+        Ok(match owned(value.clone()) {
+            Value::Struct(..) | Value::Enum(..) | Value::List(_) | Value::Set(_) | Value::Map(_) | Value::Array(_) | Value::Slice(_) | Value::Bytes(..) => self.show(value, true, span)?,
+            _ => value.debug(),
+        })
     }
 
     /// How a value is written as text. A struct with a `format` method of its own writes

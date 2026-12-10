@@ -125,7 +125,10 @@ ok    the tests after it still run
 ```
 
 A failed `assert` writes the condition as it is written in the source, and for a comparison the value of each
-side, also when they are lists, structs or enums. What a test prints comes before its line in the report.
+side, also when they are lists, structs or enums. For an `is` it writes the value on the left, and for a chain
+of `&&` the part that was false, with the values of that part, so `assert(result is Ok(n) && n == 4)` shows
+the error `result` holds, or the `n` that was not 4. A value that holds what cannot be written, such as an
+open file, is left out. What a test prints comes before its line in the report.
 Integer overflow is checked in tests, as in a debug build.
 
 ## `try` in a test
