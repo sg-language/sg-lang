@@ -23,7 +23,7 @@ so must every word of the language written as a name wherever the compiler takes
 | `queries/overrides.scm`, `queries/textobjects.scm` | Two more that Zed reads: where a text and a comment are, and what a function, a class and a comment are to its Vim mode |
 | `queries/locals.scm` | Where a name is declared and used, for `tree-sitter highlight` and the editors that read it |
 | `test/corpus/*.txt` | A piece of SG and the tree it must give, for every form of the language |
-| `test/highlight/highlights.sg` | Lines of SG and the capture each part takes. A `.sg` file of the repository like any other, so it is kept as `sg fmt` lays it out: a comment stands at the indentation of the code around it, which is why a line that opens a block takes no comments there |
+| `test/highlight/highlights.sg` | Lines of SG and the capture each part takes. A `.sg` file of the repository like any other, so it is kept as `sg fmt` lays it out: a comment stands at the indentation of the code around it, which is why a line that opens a block takes no comments there. A block whose first line is held is written on one line (`test area {}`), which `sg fmt` leaves so, with the comments under it at the left edge. CI checks the layout of the folder |
 | `check-corpus.js` | The check against the compiler, over the files of the repository |
 | `check-words.js` | The check against the compiler, over the words that are also names |
 | `check-lib.js` | What the two share |

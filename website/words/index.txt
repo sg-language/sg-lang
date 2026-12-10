@@ -13,3 +13,4 @@ value | Error | The variant of a Result that holds the error: Error(cause), whic
 keyword | Self | In a signature of an interface, the type that has the interface: bool same(read this, read Self other)
 keyword | ended | The arm of a select that runs once every channel of it has ended: ended => break
 keyword | cancelled | What runs once the token of a select or of a lock is cancelled first: cancelled => ... in a select, } cancelled { ... } after a lock
+keyword | from | Names where a borrow comes from: after the parameters of a function, the ones its result can come from, from a, b; in the <> of a type that carries a borrow, its source, struct Cursor<from source>
