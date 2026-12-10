@@ -1730,7 +1730,12 @@ fn compiled_tests() {
         }
         let expected = std::fs::read_to_string(golden_of(golden)).unwrap_or_default();
         for (binary, _) in &builds {
-            let run = output_within(&mut std::process::Command::new(binary), &name);
+            // A test that panics ends its process with what it held: nothing is unwound, so
+            // whether Linux's address sanitizer finds a block at the end is up to where the C
+            // compiler left the pointer (a value moved into a call that always panics is in no
+            // frame), and its report would be added under the `FAIL` line. The look at the end
+            // of a run is off here, as in `compiled`; the tests that pass are looked at below.
+            let run = output_within(std::process::Command::new(binary).env("ASAN_OPTIONS", "detect_leaks=0"), &name);
             let actual = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
             let actual = with_slashes(&actual);
             let actual = under_tests(&if within.is_empty() { actual } else { actual.replace(within.as_str(), "").replace(&within.replace('\\', "/"), "") });
