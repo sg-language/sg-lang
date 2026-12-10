@@ -461,12 +461,18 @@ void readsType(read byte[] bytes, long values, read string? text, JsonOptions op
                     // Too large is said with the limit of the options, or with 32 times the
                     // bytes and no less than 1 MiB (choice 3270), and of a value alone.
                     long limit = options.maxMemory ?? ((long)bytes.length() * 32).max(1048576)
-                    bool large = e.kind == JsonErrorKind.TooLarge(limit)
+                    bool large = false
+                    match read e.kind {
+                        TooLarge(said) => {
+                            if said != limit {
+                                panic($"too large with the limit {said}, and the options and the text give {limit}")
+                            }
+                            large = true
+                        }
+                        _ => {}
+                    }
                     if !large && values == 1 && options.maxDepth >= 128 {
                         panic($"the tokens are one value, and Json.decodeBytes says {e}")
-                    }
-                    if !large && $"{e}".toString().contains("more memory") {
-                        panic($"too large with another limit than {limit}: {e}")
                     }
                 }
             }
@@ -509,7 +515,15 @@ void heldToMemory(read string text) {
     string whole = ""
     match Json.parse(read text) {
         Ok(value) => whole = $"{value}".toString()
-        Error(e) => whole = $"error {e}".toString()
+        Error(e) => {
+            // Without a limit said no text is too large for a `JsonValue`: it takes at most 32
+            // times its bytes (choice 3270).
+            match read e.kind {
+                TooLarge(limit) => panic($"a text of {text.length()} bytes is too large for a JsonValue, with the limit {limit}")
+                _ => {}
+            }
+            whole = $"error {e}".toString()
+        }
     }
     for times in 1..5 {
         if times == 2 || times == 3 {
@@ -528,11 +542,6 @@ void heldToMemory(read string text) {
                 }
             }
         }
-    }
-    // Without a limit said no text is too large for a `JsonValue`: it takes at most 32 times
-    // its bytes (choice 3270).
-    if whole.contains("more memory") {
-        panic($"a text of {text.length()} bytes is too large for a JsonValue: {whole}")
     }
 }
 
