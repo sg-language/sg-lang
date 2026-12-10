@@ -90,7 +90,9 @@ field ([3226 to 3229](../../decisions/2026-12-09.md#the-words-on-a-field)). The 
 the same day and is decided ([3232 to 3247](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)); it starts
 before part 3, which nothing needs before routing, since JSON is what the first slices of the fields were built for.
 Its first slice, the reader of bytes that lends its tokens, is built ([3248 to
-3251](../../decisions/2026-12-09.md#the-first-slice-of-json)).
+3251](../../decisions/2026-12-09.md#the-first-slice-of-json)), its second, the writer of tokens ([3252 to
+3256](../../decisions/2026-12-10.md#the-second-slice-of-json)), and the first of the three parts of its third, a
+type written ([3257 to 3260](../../decisions/2026-12-10.md#a-type-written-as-json)).
 No other part is decided yet; some of their proposals were decided before their parts start, on 8 December 2026
 (choices [3092 to 3158](../../decisions/2026-12-08.md)) and on 9 December 2026 (choice
 [3186](../../decisions/2026-12-09.md#a-decimal-number-of-the-language)), each marked where it stands on its page.

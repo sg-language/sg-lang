@@ -13000,10 +13000,38 @@ impl<'a> Checker<'a> {
             _ => return Err(Diag::error(cond.span, format!("`System.{TYPE_IS}` asks whether one type is another: `System.{TYPE_IS}<E, JsonWriter>()`"))),
         };
         let is = !asked.has_param() && !other.has_param() && asked == other;
+        // Read as written, the function has no branch for the type asked, and an editor would
+        // know none of the names in it: when one asks, the branch is read for what it notes.
+        if let (false, Ty::Param(param, _), false, true) = (is, &asked, other.has_param(), self.names.record.is_some()) {
+            self.branch_noted(then, param, &other);
+        }
         *then = if is { std::mem::take(then) } else { els.take().unwrap_or_default() };
         *els = None;
         cond.kind = ExprKind::Bool(true);
         Ok(())
+    }
+
+    /// The branch of `if System.typeIs<E, JsonWriter>()` in the function as it is written, read
+    /// for an editor: a copy of it, with `E` written in it and in the types of the variables
+    /// around it being the type asked, as in the copy of the function made for that type. Only
+    /// what the reading notes is kept, the names and their types: the checker is put back as it
+    /// was, and a mistake in the branch is told where a copy of the function is read.
+    fn branch_noted(&mut self, branch: &Block, param: &str, is: &Ty) {
+        let mut copy = branch.clone();
+        let saved = self.save();
+        let place = TYPE_ARGS.with(|types| {
+            let mut types = types.borrow_mut();
+            types.push(is.clone());
+            types.len() - 1
+        });
+        crate::generic::in_block(&mut copy, &[param.to_string()], place);
+        let given = |name: &str| (name == param).then(|| is.clone());
+        for var in self.scopes.iter_mut().flat_map(|scope| &mut scope.vars) {
+            var.declared = var.declared.with_params(&given);
+            var.current = var.current.with_params(&given);
+        }
+        let _ = self.block(&mut copy, &[]);
+        self.restore(saved);
     }
 
     fn stmt(&mut self, stmt: &mut Stmt) -> Res<()> {

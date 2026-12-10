@@ -1941,7 +1941,7 @@ void connect(read string host, int port = 80, int retries = 3) { ... }
 connect("example.org")                           // 80, 3
 connect("example.org", 8080)                     // 8080, 3
 
-string toJson(read this, JsonOptions options = JsonOptions {})
+Result<JsonValue, JsonError> parse(read string text, JsonOptions options = JsonOptions {})
 async Result<string, IoError> fetch(read string url, read CancellationToken token = CancellationToken.None)
 Result<long, DbError> execute(ref this, read string text, read DbValue[] args = {})
 ```

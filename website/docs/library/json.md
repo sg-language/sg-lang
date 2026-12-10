@@ -219,7 +219,7 @@ program is compiled. A type that writes something else writes [its own
 |---|---|---|
 | `names` | `NameCase.AsWritten` | The case of every name of a type: its fields, its variants, and the member that names the variant of a union. `NameCase.Snake` writes `customerName` as `customer_name` and `PaidLate` as `paid_late`, `Kebab` as `customer-name` and `paid-late`, `Pascal` as `CustomerName`, with `"Type"` naming the variant, and `UpperSnake` as `CUSTOMER_NAME`, with `"TYPE"`. A name given with `as` keeps its own in every case |
 | `writeNulls` | `true` | When `false`, a field that holds `null` is left out, of a struct and of what a variant carries. An item of a list and the value of a key of a map are written still, as `null` |
-| `sortKeys` | `false` | The keys of each `HashMap`, and the members of each `JsonObject`, are written in the order of their bytes, so that a value gives the same text on every run, for a test, a hash or a cache. It costs a sort and a copy of the keys for each map. Without it a `HashMap` gives its keys in an order of its own, which is another on each run. A `HashSet` is written in the order it gives its items with either |
+| `sortKeys` | `false` | The keys of each `HashMap`, and the members of each `JsonObject`, are written in the order of their bytes, so that a value gives the same text whatever order its entries were added in, for a test, a hash or a cache. It costs a sort and a copy of the keys for each map. Without it a `HashMap` gives its keys in the order it holds them, and it promises none. A `HashSet` is written in the order it gives its items with either |
 
 No call reads a type from JSON yet. A program reads a `JsonValue`, takes what it needs out of it, and decides
 there what a missing or wrong member means:

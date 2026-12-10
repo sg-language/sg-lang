@@ -207,3 +207,33 @@ fn every_call_is_shown_under_what_it_is_in() {
     assert!(programs_read > 100, "{programs_read}");
     assert!(outside.is_empty(), "{} places under no caller:\n{}", outside.len(), outside.join("\n"));
 }
+
+/// A branch of `if System.typeIs<E, JsonWriter>()` (choice 3260) is no part of the function as
+/// it is written, where `E` is any type, and is read for the index all the same, with `E` being
+/// the type asked: the names in it are known, a field of that type among them.
+#[test]
+fn the_branch_of_a_type_asked_is_known() {
+    sg::fetch::fetch_nothing();
+    let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("std").join("json").join("ok_json_writer.sg");
+    let Ok(sources) = sg::load_over(&program, true, &HashMap::new()) else { panic!("{} is not read", program.display()) };
+    let found = sg::examine(&sources, |prog, decls| Index::build(prog, decls, &sources, &[]));
+    let index = found.seen.filter(|_| found.wrong.is_empty()).expect("the program checks");
+    let at = sources.files.iter().position(|file| file.path.replace('\\', "/").ends_with("std/json/json.sg")).expect("the module of JSON is read");
+    let file = &sources.files[at];
+    let text = &sources.text[file.start..file.end];
+    for (asked, branch, field) in [("JsonWriter", "if to.sorted {", "sorted"), ("JsonStream", "if to.w.sorted {", "w")] {
+        let question = text.find(&format!("if System.typeIs<E, {asked}>()")).expect("the question is written");
+        let line = question + text[question..].find(branch).expect("the branch is written");
+        let named = |word: &str| {
+            let start = line + branch.find(word).unwrap();
+            let known = index.ref_at(at, start).unwrap_or_else(|| panic!("`{word}` in the branch of `{asked}` is not known"));
+            let Target::Symbol(id) = &known.target else { panic!("`{word}` in the branch of `{asked}`: {:?}", known.target) };
+            &index.symbols[*id]
+        };
+        assert_eq!(named("to").name, "to");
+        let member = named(field);
+        assert_eq!(member.name, field);
+        // A field of the type asked: `to` was read as that type there, not as the type parameter.
+        assert_eq!(member.container.map(|owner| index.symbols[owner].name.as_str()), Some(asked));
+    }
+}

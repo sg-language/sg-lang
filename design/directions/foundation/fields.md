@@ -262,7 +262,11 @@ compiler, not text in a tag or the arguments of an attribute.
    *As built on 9 December 2026 (choice [3218](../../decisions/2026-12-09.md#the-second-slice-of-the-fields)):* the
    lookup is no code made for each type but `TypeNames.find(name, case, first)`, a function of `std` that every format
    calls, by the length of the name and then by its bytes, with the member `first` tried before the others. The table is
-   the one `encode` gives the encoder.
+   the one `encode` gives the encoder. *Since the writer of JSON was written against it, on 10 December 2026
+   ([a type written as JSON](../../decisions/2026-12-10.md#a-type-written-as-json)):* the table holds each name as a
+   format of text writes it after another member, with its comma, its quotes and its colon, `,"id":`, in each
+   case, and `TypeNames.label(index, case)` lends it, so a name is written with one copy; `name` lends what is
+   between the quotes.
 
 8. **A type that writes its own `create` gets no `decode` made for it;** it writes its own, which may read a plain
    struct and give it to `create`. *Decided when the part started ([choice
@@ -369,7 +373,10 @@ Not taken, each with its reason:
     - **Depth.** The decoder counts the levels of structs, lists and maps against its limit and looks at the
       stack at each (`System.stackLow()`, as `std.json` does), so an input that goes too deep is an error,
       never a crash, also through a `T*` field that holds its own type. Writing stops at the same limit, so a
-      circle through `shared` values is an error of the encoder.
+      circle through `shared` values is an error of the encoder. *As the writer of JSON built it ([choice
+      3259](../../decisions/2026-12-10.md#a-type-written-as-json)):* the encoder keeps the error, and the `encode`
+      the compiler writes asks it `stopped()` where a struct and a union begin and returns then; without the
+      question the value was told to an encoder that wrote nothing until the stack ended.
     - **Counts.** Room is never reserved from a count the input claims beyond what the rest of the input can
       hold: a format of bytes that says a list has four billion items reserves what its remaining bytes allow.
     - **Errors say where.** The path of the value (`$.lines[3].price`) and the place in the input (a line and a
@@ -425,6 +432,9 @@ Not taken, each with its reason:
     slice](../../decisions/2026-12-09.md#the-first-slice-of-the-fields)) and `IDecoder` 29 ([choice
     3212](../../decisions/2026-12-09.md#the-second-slice-of-the-fields)), each but `readable`, `fail` and `missing`
     giving a `Result` with a `DecodeError`; the writer and the reader of JSON are written against them in its part.
+    *The writer of JSON, written against it on 10 December 2026, gave `IEncoder` its twenty-ninth call ([choice
+    3259](../../decisions/2026-12-10.md#a-type-written-as-json)):* `bool stopped(read this)`, whether the encoder
+    keeps an error and writes nothing more (proposal 11).
 
 ## A description of a type
 
