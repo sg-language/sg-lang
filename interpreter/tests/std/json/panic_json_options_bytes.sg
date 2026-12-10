@@ -1,0 +1,31 @@
+// A `maxBytes` below 0 is a panic, said where the options are given: to `Json.decodeFrom`, and
+// to `JsonValues<T>.create`. 0 is a limit, which every value is longer than.
+
+struct Nothing : IReader {
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        return Ok(0)
+    }
+}
+
+void main() {
+    var nothing = Nothing {}
+    match Json.decodeFrom<long>(ref nothing, JsonOptions { maxBytes = 0 }) {
+        Ok(value) => print(value)
+        Error(e) => print(e)
+    }
+    var values = JsonValues<long>.create(JsonOptions { maxBytes = 0 })
+    match values.next(ref nothing) {
+        Ok(value) => print(value ?? -1)
+        Error(e) => print(e)
+    }
+    // A text in memory has no such limit, and the options are checked all the same.
+    match Json.parse("[1]", JsonOptions { maxBytes = 0 }) {
+        Ok(value) => print(value)
+        Error(e) => print(e)
+    }
+    var never = JsonValues<long>.create(JsonOptions { maxBytes = -1 })
+    match never.next(ref nothing) {
+        Ok(value) => print(value ?? -1)
+        Error(e) => print(e)
+    }
+}

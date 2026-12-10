@@ -1,0 +1,585 @@
+// JSON read from a stream (choices 3241 and 3289 to 3292): `Json.decodeFrom<T>`, which reads the
+// one value of a stream, and `JsonValues<T>`, which reads values one at a time, written one after
+// another or as the items of the one array at the top. Whatever number of bytes a read gives, the
+// values and the errors are the same, and they are those of the bytes read from memory: the place
+// of an error counted from the start of the stream, in a long text of many lines and letters past
+// ASCII too, and the path of an item from the array. `maxBytes` to the byte; a stream that
+// fails; what comes after an error; `maxDepth` of an item; numbers and words at the end of a
+// read; and the async three, `decodeFromAsync`, `nextAsync` and `encodeToAsync`.
+
+struct Order : IDecodable, IEncodable {
+    long id
+    string name
+    double? price = null
+}
+
+// How many bytes a read gives: one, a few, and more than any text here has.
+const nint[4] Steps = { 1, 3, 7, 100000 }
+
+// A stream that gives `step` bytes at a read, and fails once it has given `fails` of them.
+struct Drip : IReader, IAsyncReader {
+    List<byte> bytes
+    nint at
+    nint step
+    nint fails
+    long reads
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        this.reads += 1
+        nint left = this.bytes.length() - this.at
+        if this.fails >= 0 {
+            if this.at >= this.fails {
+                return Error(IoError.ConnectionReset)
+            }
+            left = this.fails - this.at
+        }
+        nint count = buffer.length().min(left).min(this.step)
+        buffer[0..count].copyFrom(this.bytes[this.at..this.at + count])
+        this.at += count
+        return Ok(count)
+    }
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return this.readBytes(ref buffer)
+    }
+}
+
+Drip drip(read string text, nint step) {
+    var bytes = List<byte>()
+    bytes.addAll(text.asBytes())
+    return Drip { bytes = bytes, at = 0, step = step, fails = -1, reads = 0 }
+}
+
+// A stream that never ends: an array of numbers, the value of a member of an object or the
+// array at the top.
+struct Endless : IReader {
+    bool member
+    long given
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        string start = this.member ? "{\"a\":[" : "["
+        for i in 0..buffer.length() {
+            long at = this.given + i
+            if at < start.length() {
+                buffer[i] = start.asBytes()[(nint)at]
+            } else {
+                buffer[i] = (at - start.length()) % 2 == 0 ? '1' : ','
+            }
+        }
+        this.given += buffer.length()
+        return Ok(buffer.length())
+    }
+}
+
+// A stream that takes `most` bytes and no more.
+struct Narrow : IAsyncWriter {
+    List<byte> bytes
+    nint most
+    int calls
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        this.calls += 1
+        if this.bytes.length() + bytes.length() > this.most {
+            return Error(IoError.NoSpace)
+        }
+        this.bytes.addAll(bytes)
+        return Ok()
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        return Ok()
+    }
+}
+
+string shown<T>(read T value) where T : IEncodable {
+    match Json.encode(read value) {
+        Ok(text) => return text
+        Error(e) => return $"<{e}>".toString()
+    }
+}
+
+// What `Json.decodeFrom` makes of a stream.
+string from<T>(ref Drip reader, JsonOptions options) where T : IDecodable, IEncodable {
+    match Json.decodeFrom<T>(ref reader, options) {
+        Ok(value) => return shown(read value)
+        Error(e) => return $"{e}".toString()
+    }
+}
+
+// The one value of `text` read from memory, and each stream of it that gives another.
+void one<T>(read string text, JsonOptions options = JsonOptions {}) where T : IDecodable, IEncodable {
+    string want = ""
+    match Json.decodeBytes<T>(text.asBytes(), options) {
+        Ok(value) => want = shown(read value)
+        Error(e) => want = $"{e}".toString()
+    }
+    print(want)
+    for step in Steps {
+        var reader = drip(text, step)
+        string got = from<T>(ref reader, options)
+        if got != want {
+            print($"  NOT THE SAME, {step} bytes a read: {got}")
+        }
+    }
+}
+
+// What `calls` calls of `next` give: each value, each error between `<` and `>`, and `end` for
+// each `null`, after the second of which no more is asked.
+string taken<T>(ref JsonValues<T> values, ref Drip reader, int calls) where T : IDecodable, IEncodable {
+    var line = string.withCapacity(64)
+    int ends = 0
+    for _ in 0..calls {
+        match values.next(ref reader) {
+            Ok(value) => {
+                if value is null {
+                    line.write("end ")
+                    ends += 1
+                    if ends == 2 {
+                        break
+                    }
+                } else {
+                    line.write($"{shown(read value)} ")
+                }
+            }
+            Error(e) => line.write($"<{e}> ")
+        }
+    }
+    return line
+}
+
+// The values of `text` as a stream that gives all its bytes at once gives them, and each stream
+// of it that gives another.
+void many<T>(read string text, JsonOptions options = JsonOptions {}) where T : IDecodable, IEncodable {
+    string want = ""
+    bool first = true
+    for i in 0..Steps.length() {
+        nint step = Steps[Steps.length() - 1 - i]
+        var reader = drip(text, step)
+        var values = JsonValues<T>.create(options)
+        string got = taken<T>(ref values, ref reader, 12)
+        if first {
+            want = got
+            first = false
+            print(want)
+        } else if got != want {
+            print($"  NOT THE SAME, {step} bytes a read: {got}")
+        }
+    }
+}
+
+// Where an error is: of an error of the value, the path and the place of the first.
+string place(read JsonError e) {
+    match read e.kind {
+        InvalidValue(errors) => return $"{errors[0].path} at line {errors[0].line}, column {errors[0].column} (line {e.line}, column {e.column})".toString()
+        _ => return $"{e}".toString()
+    }
+}
+
+// The first error of `text`, an array, read whole as a `List<T>`, and the items before it; and
+// each stream of it that gives other items before its first error, or another error.
+void listed<T>(read string label, read string text, JsonOptions options = JsonOptions {}) where T : IDecodable, IEncodable {
+    string want = "no error"
+    match Json.decodeBytes<List<T>>(text.asBytes(), options) {
+        Ok(_) => {}
+        Error(e) => want = place(read e)
+    }
+    long before = -1
+    for each in Steps {
+        nint step = each
+        if text.length() > 20000 {
+            // A long text is read in blocks of a size no block of the reading is a multiple of,
+            // and all at once.
+            if step == 3 || step == 7 {
+                continue
+            }
+            if step == 1 {
+                step = 4099
+            }
+        }
+        var reader = drip(text, step)
+        var values = JsonValues<T>.create(options)
+        string got = "no error"
+        long seen = 0
+        while true {
+            match values.next(ref reader) {
+                Ok(item) => {
+                    if item is null {
+                        break
+                    }
+                    if got == "no error" {
+                        seen += 1
+                    }
+                }
+                Error(e) => {
+                    if got == "no error" {
+                        got = place(read e)
+                    }
+                }
+            }
+        }
+        if before < 0 {
+            before = seen
+            print($"{label}: {seen} items, {want}")
+        }
+        if got != want || seen != before {
+            print($"  NOT THE SAME, {step} bytes a read: {seen} items, {got}")
+        }
+    }
+}
+
+void single() {
+    print("--- the one value of a stream")
+    one<Order>("{\"id\":1,\"name\":\"Ada\"}")
+    one<Order>("  \n {\"id\":2,\"name\":\"a\\\"}b\",\"price\":2.5}  \n ")
+    one<Order>("{\"id\":3,\"name\":\"x\"} x")
+    one<Order>("{\"id\":3,\n\"name\":7}")
+    one<Order>("{\"id\":3,\n\"name\":7} y")
+    one<Order>("")
+    one<Order>(" \n\t ")
+    one<Order>("\n\n  {\"id\":3,\n\"name\":tru}")
+    one<Order>("{\"id\":3,\"name\":\"x\"")
+    one<Order>("{\"id\":3,\"name\":\"x\"}{\"id\":4,\"name\":\"y\"}")
+    one<long>("12345")
+    one<long>("12345 ")
+    one<long>("1 2")
+    one<long>("-")
+    one<bool>("tru")
+    one<bool>("truefalse")
+    one<string>("\"şehir 日本\"")
+    one<string>("\"şehir\n日本\"")
+    one<List<long>>("[1, 2,\n 3]")
+    one<List<long>>("[1, 2,\n 3")
+    one<JsonValue>("{\"a\":[1,{\"b\":null}],\"c\":\"\\u00e9\"}")
+    one<JsonValue>("[[[1]]]", JsonOptions { maxDepth = 2 })
+    // Of a stream every byte is counted, the spaces around the value too.
+    print("--- maxBytes of the one value")
+    var six = drip(" [1,2]", 2)
+    print(from<List<long>>(ref six, JsonOptions { maxBytes = 6 }))
+    var five = drip(" [1,2]", 2)
+    print(from<List<long>>(ref five, JsonOptions { maxBytes = 5 }))
+    var none = drip(" [1,2]", 2)
+    print(from<List<long>>(ref none, JsonOptions { maxBytes = 0 }))
+    var empty = drip("", 2)
+    print(from<List<long>>(ref empty, JsonOptions { maxBytes = 0 }))
+    // An error of the stream, at its first read and after some bytes.
+    print("--- a stream that fails")
+    var broken = drip("[1,2]", 2)
+    broken.fails = 0
+    print(from<List<long>>(ref broken, JsonOptions {}))
+    var later = drip("[1,2]", 2)
+    later.fails = 3
+    match Json.decodeFrom<List<long>>(ref later) {
+        Ok(_) => print("read")
+        Error(e) => print($"{e}, line {e.line}, column {e.column}, {e.kind == JsonErrorKind.Read(IoError.ConnectionReset)}")
+    }
+}
+
+void several() {
+    print("--- values one after another")
+    many<Order>("{\"id\":1,\"name\":\"a\"}\n{\"id\":2,\"name\":\"b\"}\n")
+    many<Order>("{\"id\":1,\"name\":\"a\"}\r\n{\"id\":2,\"name\":\"b\"}\r\n")
+    many<Order>("{\"id\":1,\"name\":\"a\"}{\"id\":2,\"name\":\"b\"}  {\"id\":3,\"name\":\"c\"}")
+    many<Order>("")
+    many<Order>(" \n \t \r\n ")
+    many<long>("1 2 3")
+    many<long>("1\n2\n3\n")
+    many<long>("12345")
+    many<long>("-1 2.0 3e2 4")
+    many<bool>("true false\ttrue")
+    many<string>("\"a\" \"b\"\"c\"\n\"\\\\\"\"\\\"\"")
+    many<string>("\"şehir\"\"日本\"")
+    many<JsonValue>("null 1 \"x\" {\"a\":null} 2.5 true")
+    many<JsonValue>("{\"a\":[1,2]}[3]{}")
+    many<List<long>>("{}")
+    print("--- the items of the one array at the top")
+    many<Order>("[{\"id\":1,\"name\":\"a\"}, {\"id\":2,\"name\":\"b\"}\n,{\"id\":3,\"name\":\"c\"}] ")
+    many<Order>("[]")
+    many<Order>(" [ ] ")
+    many<Order>("\n[\n]\n")
+    many<long>("[1,2,3]")
+    many<long>(" [ 1 , 2 , 3 ] ")
+    many<long>("[12345]")
+    many<string>("[\"a\",\"b]\",\"[c\",\"\\\"\"]")
+    many<bool>("[true,false]")
+    many<JsonValue>("[null,1,\"x\",{\"a\":null},[],[[2]]]")
+    many<List<long>>("[[1,2],[3],[]]")
+    // The first byte says what a stream is: arrays one after another are not values of an array
+    // each, the first being taken for the array of all (choice 3289).
+    many<List<long>>("[1,2]\n[3]")
+    many<List<long>>("[[1,2]]\n[[3]]")
+}
+
+void wrong() {
+    print("--- after an error of a value the next is read")
+    many<Order>("{\"id\":1,\"name\":\"a\"}\n{\"id\":2,\"name\":5}\n{\"id\":3,\"name\":\"c\"}\n")
+    many<Order>("[{\"id\":1,\"name\":\"a\"},\n {\"id\":2,\"name\":5},{\"id\":3,\"name\":\"c\"}]")
+    many<Order>("{\"id\":\"x\",\"name\":5}\n\n{\"id\":3}\n{\"id\":4,\"name\":\"d\"}", JsonOptions { maxErrors = 1 })
+    many<long>("1 \"two\" 3 4.5 5")
+    many<long>("[1,\"two\",3,4.5,5]")
+    many<long>("[1,\n\"şehir 日本\", [2],\n 3]")
+    print("--- after any other error nothing more is read")
+    many<Order>("{\"id\":1,\"name\":\"a\"}\n{\"id\":2,\"name\":tru}\n{\"id\":3,\"name\":\"c\"}\n")
+    many<Order>("[{\"id\":1,\"name\":\"a\"},]")
+    many<Order>("[{\"id\":1,\"name\":\"a\"} {\"id\":1,\"name\":\"a\"}]")
+    many<Order>("[{\"id\":1,\"name\":\"a\"}] 1")
+    many<Order>("[{\"id\":1,\"name\":\"a\"}]]")
+    many<Order>("[{\"id\":1,\"name\":\"a\"},{\"id\":1,\"name\":\"a\"}")
+    many<Order>("[{\"id\":1,\"name\":\"a\"},")
+    many<Order>("[")
+    many<Order>("[,")
+    many<Order>("]")
+    many<Order>("{\"id\":1,\"name\":\"a\"")
+    many<Order>("{\"id\":1,\"name\":\"a")
+    many<Order>("{\"id\":1,\"name\":\"a\\")
+    many<Order>("{\"id\":1,\"name\":\"a\"}}")
+    many<Order>("{\"id\":1,\"name\":\"a\"},{\"id\":2,\"name\":\"b\"}")
+    many<long>("1,2")
+    many<long>("[1x]")
+    many<long>("[1 2]")
+    many<long>("1x 2")
+    many<long>("1 -")
+    many<long>("1 2e")
+    many<long>("[1,-]")
+    // A letter past ASCII where a comma should be is named whole, however few of its bytes a
+    // read gives: of two bytes, of three and of four.
+    many<long>("[1 é, 2]")
+    many<JsonValue>("[{}日]")
+    many<string>("[\"a\"\n😀]")
+    many<string>("\"a\"😀 \"b\"")
+    many<bool>("truefalse")
+    many<bool>("true tru")
+    many<bool>("[true,tru]")
+    many<bool>("Yy_ true")
+    many<JsonValue>("{\"a\":Yy_}")
+    many<JsonValue>("{\"a\":1}\n\n  {\"b\":\"日本\", x}")
+    many<string>("\"şehir\" \"日本\" x")
+    many<string>("\"a\nb\" \"c\"")
+    many<string>("\"a\" \"\\q\" \"c\"")
+    // A fault is told once, and each call after it gives `null`.
+    var reader = drip("[1,]", 100)
+    var values = JsonValues<long>.create()
+    print(taken<long>(ref values, ref reader, 6))
+    var closed = drip("1 2", 100)
+    var ended = JsonValues<long>.create()
+    print(taken<long>(ref ended, ref closed, 6))
+}
+
+void limits() {
+    print("--- maxBytes of each value")
+    many<string>("\"abcdef\"", JsonOptions { maxBytes = 8 })
+    many<string>("\"abcdef\"", JsonOptions { maxBytes = 7 })
+    many<long>("12345", JsonOptions { maxBytes = 5 })
+    many<long>("12345", JsonOptions { maxBytes = 4 })
+    many<long>("12345 ", JsonOptions { maxBytes = 4 })
+    many<JsonValue>("{\"a\":[1,2]}", JsonOptions { maxBytes = 11 })
+    many<JsonValue>("{\"a\":[1,2]}", JsonOptions { maxBytes = 10 })
+    many<JsonValue>("[{\"a\":[1,2]},1]", JsonOptions { maxBytes = 11 })
+    many<JsonValue>("[{\"a\":[1,2]},1]", JsonOptions { maxBytes = 10 })
+    // The spaces between values are not counted, and a value that is too long ends the reading.
+    many<long>("      1  \n\n    22      ", JsonOptions { maxBytes = 2 })
+    many<long>("1 \n 22 333 4", JsonOptions { maxBytes = 2 })
+    many<long>("1", JsonOptions { maxBytes = 0 })
+    many<long>("", JsonOptions { maxBytes = 0 })
+    // A megabyte unless said, to the byte: a string of that many bytes, and of one more.
+    for over in 0..2 {
+        var bytes = List<byte>.repeat('a', 1048576 + over)
+        bytes[0] = '"'
+        bytes[bytes.length() - 1] = '"'
+        var reader = Drip { bytes = bytes, at = 0, step = 50000, fails = -1, reads = 0 }
+        var values = JsonValues<string>.create()
+        match values.next(ref reader) {
+            Ok(text) => print($"a string of {(text ?? "").length()} bytes")
+            Error(e) => print($"{e}, {reader.at < 1048576 + 200000}")
+        }
+    }
+    // A stream that never ends is stopped when a value has that many bytes and has not ended.
+    var endless = Endless { member = true, given = 0 }
+    var numbers = JsonValues<JsonValue>.create(JsonOptions { maxBytes = 100000 })
+    match numbers.next(ref endless) {
+        Ok(_) => print("read")
+        Error(e) => print($"{e}, line {e.line}, column {e.column}, {endless.given <= 131072}")
+    }
+    // Its items are values of their own, and are read for as long as they are asked for.
+    var items = Endless { member = false, given = 0 }
+    var each = JsonValues<long>.create(JsonOptions { maxBytes = 1 })
+    long sum = 0
+    for _ in 0..10000 {
+        match each.next(ref items) {
+            Ok(item) => sum += item ?? 0
+            Error(e) => print(e)
+        }
+    }
+    print($"{sum} items of a stream that never ends, {items.given <= 65536}")
+    print("--- maxDepth of each value")
+    many<JsonValue>("{\"a\":{\"b\":1}} {\"a\":{\"b\":{}}} 1", JsonOptions { maxDepth = 2 })
+    many<JsonValue>("[[1]] 1", JsonOptions { maxDepth = 2 })
+    many<JsonValue>("[[[1]], 1]", JsonOptions { maxDepth = 2 })
+    many<JsonValue>("[1, 2]", JsonOptions { maxDepth = 1 })
+    many<JsonValue>("[1, [2]]", JsonOptions { maxDepth = 1 })
+    many<JsonValue>("1 [2]", JsonOptions { maxDepth = 1 })
+    many<JsonValue>("1 [[2]]", JsonOptions { maxDepth = 1 })
+    listed<JsonValue>("too deep", "[1,\n [[1]],\n [[[1]]], 2]", JsonOptions { maxDepth = 3 })
+    listed<JsonValue>("deep enough", "[1,\n [[1]],\n [[[1]]], 2]", JsonOptions { maxDepth = 4 })
+    print("--- maxMemory of each value")
+    many<JsonValue>("[[1,2,3,4,5,6,7,8],[1],[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32],[2]]", JsonOptions { maxMemory = 300 })
+}
+
+void failing() {
+    print("--- a stream that fails")
+    for step in Steps {
+        var reader = drip("{\"id\":1,\"name\":\"a\"}\n{\"id\":2,\"name\":\"b\"}\n", step)
+        reader.fails = 25
+        var values = JsonValues<Order>.create()
+        print($"{step} bytes a read: {taken<Order>(ref values, ref reader, 6)}")
+    }
+    var reader = drip("[1,2]", 2)
+    reader.fails = 0
+    var values = JsonValues<long>.create()
+    match values.next(ref reader) {
+        Ok(_) => print("read")
+        Error(e) => print($"{e}, line {e.line}, column {e.column}, {e.kind == JsonErrorKind.Read(IoError.ConnectionReset)}")
+    }
+}
+
+// An array of `items` objects, the `id` of one of which is a string: on one line, an item a
+// line, a line every seven items, or indented, and with letters past ASCII in a name of three.
+string made(int shape, long bad, long items) {
+    var text = string.withCapacity(200000)
+    text.write("[")
+    for i in 0..items {
+        if i > 0 {
+            text.write(",")
+        }
+        if shape == 1 || (shape == 2 && i % 7 == 0) {
+            text.write("\n")
+        }
+        if shape == 3 {
+            text.write("\n  {\n    \"id\": ")
+        } else {
+            text.write("{\"id\":")
+        }
+        if i == bad {
+            text.write("\"x\"")
+        } else {
+            text.write($"{i}")
+        }
+        if shape == 3 {
+            text.write(",\n    \"name\": \"şehir 日本 café\"\n  }")
+        } else if i % 3 == 0 {
+            text.write(",\"name\":\"Größe 東京 İstanbul\"}")
+        } else {
+            text.write(",\"name\":\"plain ascii name\"}")
+        }
+    }
+    text.write("]")
+    return text
+}
+
+struct Item : IDecodable, IEncodable {
+    long id
+    string name
+}
+
+void places() {
+    print("--- the place of an error is that of the whole text")
+    listed<Order>("a name", "[{\"id\":1,\"name\":\"a\"},\n {\"id\":2,\"name\":5},{\"id\":3,\"name\":\"c\"}]")
+    listed<Order>("a comma", "[{\"id\":1,\"name\":\"a\"},\n\n {\"id\":2,\"name\":\"ş\"},,{\"id\":3,\"name\":\"c\"}]")
+    listed<Order>("no comma", "[{\"id\":1,\"name\":\"日本\"} {\"id\":3,\"name\":\"c\"}]")
+    listed<Order>("no end", "[{\"id\":1,\"name\":\"日本\"},\n{\"id\":3,\"name\":\"c\"}\n")
+    listed<Order>("no end of an item", "[{\"id\":1,\"name\":\"日本\"},\n{\"id\":3,\"name\":\"c\"")
+    listed<Order>("after the end", "[{\"id\":1,\"name\":\"日本\"}]\n ş")
+    listed<Order>("a word", "[{\"id\":1,\"name\":\"日本\"},\n  nul]")
+    listed<long>("a letter", "[1,2,\n 3x]")
+    listed<long>("a sign", "[1,2,\n -]")
+    listed<long>("a sign and no end", "[1,2,\n -")
+    listed<bool>("half a word", "[true,\n tru")
+    listed<long>("a string", "[1,2,\n \"日本\", 3]")
+    listed<string>("a line end", "[\"a\",\"日本\nb\"]")
+    listed<string>("bytes that are no text", "[\"a\",\n\"b\",\"\\ud800\"]")
+    listed<Order>("nothing wrong", "[{\"id\":1,\"name\":\"a\"},\n {\"id\":2,\"name\":\"b\"}]")
+    for shape in 0..4 {
+        // Each longer than the block the values are read through.
+        long items = shape == 3 ? 1100 : 2000 + shape * 177
+        listed<Item>(read $"shape {shape}, {items} items".toString(), read made(shape, items - 1 - shape * 13, items), JsonOptions { maxMemory = 100000000 })
+    }
+}
+
+async Result<void, JsonError> awaited() {
+    print("--- without holding the thread")
+    var reader = drip("{\"id\":1,\"name\":\"Ada\"}", 2)
+    var order = try await Json.decodeFromAsync<Order>(ref reader)
+    print($"{order.id} {order.name}")
+    var lines = drip("{\"id\":1,\"name\":\"a\"}\n{\"id\":2,\"name\":5}\n[{\"id\":3,\"name\":\"c\"}\n", 5)
+    var values = JsonValues<Order>.create()
+    for _ in 0..6 {
+        match await values.nextAsync(ref lines, read CancellationToken.None) {
+            Ok(next) => {
+                if next is null {
+                    print("end")
+                } else {
+                    print($"{next.id} {next.name}")
+                }
+            }
+            Error(e) => print(e)
+        }
+    }
+    var items = drip("[1, 2,\n 3x]", 1)
+    var longs = JsonValues<long>.create()
+    for _ in 0..5 {
+        match await longs.nextAsync(ref items) {
+            Ok(next) => print(next ?? -1)
+            Error(e) => print(e)
+        }
+    }
+    var broken = drip("[1,2]", 2)
+    broken.fails = 3
+    match await Json.decodeFromAsync<List<long>>(ref broken) {
+        Ok(_) => print("read")
+        Error(e) => print(e)
+    }
+    var long = drip("[1,2]", 2)
+    match await Json.decodeFromAsync<List<long>>(ref long, JsonOptions { maxBytes = 4 }) {
+        Ok(_) => print("read")
+        Error(e) => print(e)
+    }
+    var out = MemoryWriter.create()
+    try await Json.encodeToAsync(ref out, read order, JsonOptions { indent = 1 })
+    print(string.fromUtf8(read out.take()) ?? "?")
+    // The value is passed on in one write, and a stream with no room for it is `Write`.
+    var wide = Narrow { bytes = List<byte>(), most = 100, calls = 0 }
+    match await Json.encodeToAsync(ref wide, read order) {
+        Ok => print($"{string.fromUtf8(read wide.bytes) ?? "?"} in {wide.calls} write")
+        Error(e) => print(e)
+    }
+    _ = await wide.closeAsync()
+    var narrow = Narrow { bytes = List<byte>(), most = 10, calls = 0 }
+    match await Json.encodeToAsync(ref narrow, read order, JsonOptions {}, read CancellationToken.None) {
+        Ok => print("written")
+        Error(e) => print($"{e}, {e.kind == JsonErrorKind.Write(IoError.NoSpace)}, {narrow.bytes.length()} bytes passed on")
+    }
+    _ = await narrow.closeAsync()
+    // Of a value JSON cannot write nothing is passed on.
+    var never = Narrow { bytes = List<byte>(), most = 100, calls = 0 }
+    match await Json.encodeToAsync(ref never, read double.NaN) {
+        Ok => print("written")
+        Error(e) => print($"{e}, {never.calls} writes")
+    }
+    _ = await never.closeAsync()
+    return Ok()
+}
+
+void main() {
+    single()
+    several()
+    wrong()
+    limits()
+    failing()
+    places()
+    if awaited().wait() is Error(e) {
+        print(e)
+    }
+}

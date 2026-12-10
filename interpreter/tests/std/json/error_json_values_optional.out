@@ -1,0 +1,8 @@
+error: `JsonValues` cannot be written with `T` as `int?`: `??` is not a type: a value is either there or `null`
+  --> json/error_json_values_optional.sg:13:18
+ 13 |     var values = JsonValues<int?>.create()
+    |                  ^^^^^^^^^^^^^^^^
+  in `next` of `JsonValues`, here:
+  --> <built-in>/std/json/stream.sg:602:19
+ 602 |     public Result<T?, JsonError> next(ref this, ref IReader reader) {
+     |                   ^^

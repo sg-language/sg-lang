@@ -3,7 +3,8 @@
 // each five times. A line a case: its name, then for the short text and for the long one its
 // bytes, the least nanoseconds a reading took, the value let go with it, and how it ended:
 // `read`, `value` for a text that is JSON and no value of the type, `text` for any other error.
-// The test that runs this (`json_reads_in_the_time_of_its_length`) compares the two times.
+// The test that runs this (`json_reads_in_the_time_of_its_length`) compares the two times. The last
+// cases read from a stream that gives a thousand bytes at a read.
 
 struct Small : IDecodable {
     int id = 0
@@ -49,6 +50,91 @@ void timed<T>(read string name, read string small, read string large, JsonOption
     string how = once<T>(read small, options, ref first)
     string again = once<T>(read large, options, ref second)
     print($"{name} {small.length()} {first} {how} {large.length()} {second} {again}")
+}
+
+// A stream that gives a thousand bytes at a read.
+struct Drip : IReader {
+    List<byte> bytes
+    nint at
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        nint count = buffer.length().min(this.bytes.length() - this.at).min(1000)
+        buffer[0..count].copyFrom(this.bytes[this.at..this.at + count])
+        this.at += count
+        return Ok(count)
+    }
+}
+
+// Reads `text` from a stream five times, as the one value of the stream (`Json.decodeFrom`) or as
+// its values one at a time (`JsonValues<T>`): how the last reading ended, and in `least` the
+// fewest nanoseconds one took.
+string onceStreamed<T>(read string text, bool one, ref long least) where T : IDecodable {
+    // No value here is too long for a stream.
+    var options = JsonOptions { maxBytes = 1 << 40 }
+    var bytes = List<byte>()
+    bytes.addAll(text.asBytes())
+    var reader = Drip { bytes = bytes, at = 0 }
+    string how = "read"
+    for _ in 0..5 {
+        reader.at = 0
+        how = "read"
+        var start = Instant.now()
+        if one {
+            match Json.decodeFrom<T>(ref reader, options) {
+                Ok(_) => {}
+                Error(e) => {
+                    match read e.kind {
+                        InvalidValue(_) => how = "value"
+                        _ => how = "text"
+                    }
+                }
+            }
+        } else {
+            var values = JsonValues<T>.create(options)
+            bool more = true
+            while more {
+                match values.next(ref reader) {
+                    Ok(value) => more = value is not null
+                    Error(e) => {
+                        match read e.kind {
+                            InvalidValue(_) => {
+                                if how == "read" {
+                                    how = "value"
+                                }
+                            }
+                            _ => how = "text"
+                        }
+                    }
+                }
+            }
+        }
+        long took = start.elapsed().nanoseconds()
+        if took < least {
+            least = took
+        }
+    }
+    return how
+}
+
+void timedStreamed<T>(read string name, read string small, read string large, bool one) where T : IDecodable {
+    long first = long.MaxValue
+    long second = long.MaxValue
+    string how = onceStreamed<T>(read small, one, ref first)
+    string again = onceStreamed<T>(read large, one, ref second)
+    print($"{name} {small.length()} {first} {how} {large.length()} {second} {again}")
+}
+
+// Values a line each: zeros, or objects with a line end inside each.
+string lines(nint n, bool objects) {
+    var text = string.withCapacity(n + 8)
+    while text.length() < n {
+        if objects {
+            text.write("{\n}\n")
+        } else {
+            text.write("0\n")
+        }
+    }
+    return text
 }
 
 // A number of `n` digits, after `0.` or alone.
@@ -263,4 +349,22 @@ void main(List<string> args) {
     large = strings(m)
     timed<JsonValue>("strings-value", read small, read large)
     timed<List<string>>("strings", read small, read large)
+
+    // A stream (choice 3241): one long value, read as the one value of the stream and as the
+    // first of its values; and very many values, the items of an array and a line each, each
+    // read and each an error placed in the stream (choice 3292).
+    timedStreamed<List<string>>("stream-one", read small, read large, true)
+    small = $"{{\"a\":{small}}}".toString()
+    large = $"{{\"a\":{large}}}".toString()
+    timedStreamed<JsonValue>("stream-first", read small, read large, false)
+    small = zeros(n)
+    large = zeros(m)
+    timedStreamed<long>("stream-items", read small, read large, false)
+    timedStreamed<string>("stream-items-wrong", read small, read large, false)
+    small = lines(n, false)
+    large = lines(m, false)
+    timedStreamed<long>("stream-lines", read small, read large, false)
+    small = lines(n, true)
+    large = lines(m, true)
+    timedStreamed<long>("stream-lines-wrong", read small, read large, false)
 }

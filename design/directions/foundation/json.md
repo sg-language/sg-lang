@@ -15,10 +15,12 @@ started (choices
 `"type"` ([proposal 5](#reading-into-a-type)), and JSON is escaped for HTML by default and a value from a stream
 stops at 1 MiB ([proposal 9](#the-options)). Its first slice, the reader of bytes, was built the day the part
 started ([choices 3248 to 3251](../../decisions/2026-12-09.md#the-first-slice-of-json)); its second, the writer, and
-the first two of the three parts of its third, a type written and a type read, the day after ([choices 3252 to
-3256](../../decisions/2026-12-10.md#the-second-slice-of-json), [3257 to
-3260](../../decisions/2026-12-10.md#a-type-written-as-json) and [3263 to
-3267](../../decisions/2026-12-10.md#a-type-read-from-json)).*
+its third in three parts, a type written, a type read and a `JsonValue` read as a type is, the day after
+([choices 3252 to 3256](../../decisions/2026-12-10.md#the-second-slice-of-json), [3257 to
+3260](../../decisions/2026-12-10.md#a-type-written-as-json), [3263 to
+3267](../../decisions/2026-12-10.md#a-type-read-from-json) and [3268 to
+3272](../../decisions/2026-12-10.md#a-jsonvalue-read-through-decode)), and its fourth, the streams, that day
+too ([choices 3289 to 3292](../../decisions/2026-12-10.md#json-from-a-stream)).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The calls](#the-calls) · [Reading into a type](#reading-into-a-type) ·
@@ -403,8 +405,10 @@ are for, the memory, as one budget.
    many errors kept as `maxErrors` says the reading stops, and the list of that length says so: no kind of its
    own tells it. A `maxErrors` below 1 is a panic, as a `maxDepth` below 1 is. *`maxMemory` built in the third
    part ([choices 3269 to 3271](../../decisions/2026-12-10.md#a-jsonvalue-read-through-decode)),* a `long?`: `null` leaves the limit to the length of the text, 0
-   lets nothing be kept outside the value itself, and a limit below 0 is a panic. `maxBytes` comes with the
-   streams.
+   lets nothing be kept outside the value itself, and a limit below 0 is a panic. *`maxBytes` built in the
+   fourth slice ([JSON from a stream](../../decisions/2026-12-10.md#json-from-a-stream)),* a `long`: of the one
+   value `decodeFrom` reads it bounds the bytes of the stream, of the values of a `JsonValues<T>` each value on
+   its own, the spaces between them not counted; 0 is a limit and a value below it a panic.
 
 ## A reader and a writer of tokens
 
@@ -477,7 +481,13 @@ are for, the memory, as one budget.
     memory has no such limit; its size is the caller's. The calls that wait, `decodeFromAsync` here and `nextAsync`
     in proposal 13, ask `ISendable` of the type beside `IDecodable`, as every async function that gives a `T` back
     does: what comes back from a task owns all it holds ([what an async call is
-    given](../../rules/concurrency.md#what-an-async-call-is-given)).
+    given](../../rules/concurrency.md#what-an-async-call-is-given)). *Built in the fourth slice ([JSON from a
+    stream](../../decisions/2026-12-10.md#json-from-a-stream)), another way:* only spaces may follow the one
+    value of a stream, so its end is the end of the stream, and `decodeFrom` reads the stream to its end, into a
+    block that doubles, and then reads the value as `Json.decodeBytes` does, with no scan before it. `maxBytes`
+    bounds the bytes of the stream, and one with more is `TooLong(limit)` when that many have come; an error of
+    the stream is `Read(cause)`. A stream that stays open after its value is read with `JsonValues<T>`, which
+    is where the scan is.
 
 13. **Values one after another,** a type at a time: JSON Lines, values parted by spaces as jq reads them, and the
     items of one array at the top, read one at a time as .NET's `DeserializeAsyncEnumerable` reads them, so a file
@@ -485,13 +495,27 @@ are for, the memory, as one budget.
     3241](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)).* `JsonValues<T>` keeps the buffer and lets
     go of what it has read; `next(ref reader)` gives the next value, or `null` at the end, and
     `nextAsync(ref reader, read token)` awaits it. The stream is given at each call, as the text is to `JsonReader`.
+    *Built in the fourth slice ([choices 3289 to
+    3292](../../decisions/2026-12-10.md#json-from-a-stream)).* What a stream is, its first byte says: one that
+    starts with `[` is one array whose items are read, any other is values one after another, so arrays one
+    after another are not read through it (3289). `next` gives a `Result<T?, JsonError>`, and a `T` that may be
+    `null` is not read (3290). After an error of a value, `InvalidValue`, the next call gives the value that
+    follows; after any other error it gives `null` (3291). An error says its line and its column in the stream,
+    and the path of an item from the array, `$[2].price`: what the whole read from memory as a `List<T>` would
+    say (3292). A value is tried by the decoder at once where the block holds more bytes than the last value
+    had, and is gathered by a scan first where it does not, the scan of proposal 12, which holds `maxBytes` and
+    `maxDepth` as the bytes come; every error is the decoder's, so a stream gives the same values and errors
+    however it hands its bytes out. The items of an array of 100 MB are read in 289 ms holding 3 MB, where
+    `Json.decodeBytes<List<T>>` takes 299 ms and holds 276 MB.
 
 14. **A value to a stream:** `encodeTo` writes as it goes (proposal 7). *Decided when the part started ([choice
     3241](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)).*
     `await Json.encodeToAsync(ref IAsyncWriter writer, read value, read token)` writes the value into the buffer
     whole, then awaits its writing: an `encode` does not wait, so it cannot hand its buffer on half way, and an
     answer of HTTP is written so. A value too large to hold is written in parts, with a `JsonWriter` and
-    `flushToAsync` between the items of an array.
+    `flushToAsync` between the items of an array. *Built in the fourth slice ([JSON from a
+    stream](../../decisions/2026-12-10.md#json-from-a-stream)):* the text is passed on in one write, an error of
+    the stream is `Write(cause)`, and of a value JSON cannot write nothing is passed on.
 
 ## Reading in place
 
@@ -586,7 +610,10 @@ are for, the memory, as one budget.
     *Since the third part of the third slice* the type of the harness holds a `JsonValue?`, a list and a map of
     `JsonValue`, is read with a limit of memory of twice the bytes and of none, and a `JsonValue` is read with as
     much memory as the text has bytes: the value or the error it is without a limit, or `TooLarge` with that
-    limit. Reading in place and the streams wait for their slices.
+    limit. *Since the fourth slice* any bytes are read as a stream too, given all at once, a byte at a read and
+    a few at a read: the three give the same values and the same errors, nothing follows an error that is not of
+    a value, an array read an item at a time gives the items and the errors of the list `Json.decodeBytes`
+    reads of it, and `decodeFrom` gives what `decodeBytes` does. Reading in place waits for its slice.
 
 ## Speed
 
@@ -746,7 +773,8 @@ the language has (methods with type parameters, `ref IReader`, async).
 - **New cases:** the files of json-benchmark (canada, citm_catalog, twitter) read into types and into a
   `JsonValue` and written back; the small values of an API (a login of 60 bytes, an order of a kilobyte), the
   time and the allocations of one call; a million records read and written one at a time from a stream, the
-  memory held.
+  memory held. *Not measured as a set:* what each slice measured of them is in its record, the records read
+  one at a time from a stream in [the fourth](../../decisions/2026-12-10.md#json-from-a-stream).
 - **The size of a program and the time to compile it,** fifty types written and read.
 - **At the end,** in [`benchmarks.md`](benchmarks.md): against serde_json with its derive,
   System.Text.Json with its source generator, Go's `encoding/json` in both versions and Zig's `std.json`, with
@@ -815,9 +843,17 @@ is what the first three slices of the fields were built for.
      took 258). A program that calls `Json.parse` alone has the decoder in it: 34 KB larger (140,560 bytes where
      it was 106,064) and built for release in 0.78 s where it took 0.57. A test holds 28 texts made to be slow
      to the time of their length. The new cases of the measurements, the files other libraries are measured
-     with read into types, small values of an API and fifty types compiled, are measured after the slice.
+     with read into types, small values of an API and fifty types compiled, were not measured with the slice.
 4. **Streams:** a value gathered from a stream, in both ways of waiting; values one after another; a value
-   written to a stream.
+   written to a stream. *Built on 10 December 2026 ([choices 3289 to
+   3292](../../decisions/2026-12-10.md#json-from-a-stream)).* `Json.decodeFrom` and `decodeFromAsync`,
+   `JsonValues<T>` with `next` and `nextAsync`, `Json.encodeToAsync`, `maxBytes` in `JsonOptions`, and the kinds
+   `Read` and `TooLong`. Records of 100 MB, one a line, are read in 292 ms where `readLine` and `Json.decode` of
+   each line take 268 ms, a stream being read from bytes, each name and string checked; as the items of one
+   array in 289 ms holding 3 MB, where the whole read from its bytes takes 299 ms and holds 276 MB;
+   `decodeFrom` of the whole in 310 ms, holding 398 MB while its block doubles. The place of an error in the
+   stream costs 1.3% of the instructions where each value has a line and 11% for an array written indented.
+   What was there before reads as it did. The test of time reads six streams at two lengths.
 5. **Reading in place,** with the fourth slice of `fields.md`: the reader that lends, which writes a text without
    its escapes over the bytes it reads (proposal 15).
 

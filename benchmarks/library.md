@@ -7,7 +7,7 @@ its arithmetic checked, Zig with `ReleaseFast` and `ReleaseSafe`. The machine, t
 are in [How it is measured](method.md), and so are the rules of fairness (1554). `python3 trials/measure.py std/json`
 measures one module again.
 
-Not measured yet: `address`, `atomic`, `decode`, `files`, `model`, `options`, `process`, `regex`, `signals`, `terminal`.
+Not measured yet: `address`, `atomic`, `decode`, `files`, `model`, `options`, `process`, `regex`, `signals`, `stream`, `terminal`.
 
 <!-- site: leave out -->
 
@@ -163,6 +163,33 @@ text: 1.0% to 1.2% more instructions and 2.1% to 2.4% more cycles. What a `JsonV
 its text: citm_catalog 1.8, twitter 2.0, canada 2.4, the coordinates above 2.5, the records 4.9, and never more
 than 32. A program that calls `Json.parse` alone is read 4.6 ms later before the C compiler starts (45.3 ms and
 49.9 ms), is built for release in 0.78 s where it took 0.57, and is 34 KB larger (106,064 and 140,560 bytes).
+
+Since the fourth slice (10 December 2026, choices
+[3289 to 3292](../design/decisions/2026-12-10.md#json-from-a-stream)) a value is read from a stream:
+`Json.decodeFrom` reads the one value of a stream, and `JsonValues<T>` its values one at a time, through a block
+of 64 KB. The same records of 100 MB read into the types of the table above from a file, one record a line and
+all in one array; ten runs each in turns after one to warm up, the best of each, with the instructions of one
+run:
+
+| File | Read by | Time | Instructions | Memory held |
+|---|---|---|---|---|
+| a record a line | `readLine` and `Json.decode<T>` of each line | 268 ms | 5.03 G | 2 MB |
+| a record a line | `JsonValues<T>` | 292 ms | 5.28 G | 3 MB |
+| one array | `Json.decode<List<T>>` of the text | 279 ms | 5.23 G | 276 MB |
+| one array | `Json.decodeBytes<List<T>>` of the bytes | 299 ms | 5.40 G | 276 MB |
+| one array | `JsonValues<T>`, an item at a time | 289 ms | 5.29 G | 3 MB |
+| one array | `Json.decodeFrom<List<T>>` | 310 ms | 5.50 G | 398 MB |
+
+A stream is read from bytes, each name and each string checked to be UTF-8, which the text of a line is before
+it is read: the items of an array take the time of `Json.decodeBytes` and the memory of one item. `decodeFrom`
+reads the stream to its end into a block that doubles, 4% over `decodeBytes`, and holds 398 MB where the bytes
+and the value are 276. An error says its line and its column in the stream, counted as the bytes are let go:
+against the same code without the count, a value a line takes 1.3% more instructions, an array with an item a
+line 1.3%, an array on one line 5.0% (2.7% more cycles), and an array written indented 11% (12% more cycles).
+The four cases above take what they took, before and after in turns: 483 ms and 485 ms, 627 ms and 628 ms,
+400 ms and 395 ms, 275 ms and 283 ms, the medians within 1% and the instructions 0.1% to 0.2% fewer. The
+streams are measured against `serde_json` and Zig's `std.json` at the end of the part of JSON; until then the
+file of the streams, `stream`, is among those not measured yet.
 
 <!-- site: end -->
 

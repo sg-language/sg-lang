@@ -1,0 +1,18 @@
+// `JsonValues<T>` gives `null` at the end of its stream, so a `T` that may itself be `null` is
+// not a type it reads (choice 3290): a stream with `null` among its values is read as
+// `JsonValues<JsonValue>`.
+
+struct Nothing : IReader {
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        return Ok(0)
+    }
+}
+
+void main() {
+    var nothing = Nothing {}
+    var values = JsonValues<int?>.create()
+    match values.next(ref nothing) {
+        Ok(value) => print(value is null)
+        Error(e) => print(e)
+    }
+}

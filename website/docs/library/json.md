@@ -1,13 +1,14 @@
 ---
 title: JSON
-description: Json, JsonValue and JsonObject, JSON read strictly into values or straight into the types of a program, looked into, built and changed, and a value of any type written as JSON, whole, to a stream, or token by token.
+description: Json, JsonValue and JsonObject, JSON read strictly into values or straight into the types of a program, from a text or a stream, looked into, built and changed, and a value of any type written as JSON, whole, to a stream, or token by token.
 sidebar_position: 16
 ---
 
 # JSON
 
 `Json.parse` reads a JSON text (RFC 8259) into a `JsonValue`, `Json.decode` reads one straight into a
-[type of the program](#reading-a-type) that names `IDecodable`, and `Json.encode` writes a value as one: a
+[type of the program](#reading-a-type) that names `IDecodable`, [from a stream](#from-a-stream) too, and
+`Json.encode` writes a value as one: a
 `JsonValue`, or a value of any [type of the program](#types-of-the-program) that names `IEncodable`. It is written in
 SG in `std.json`, inside the module `std`: a program names its types with no `use` line. Reading is strict: what the RFC does not allow is an error with its line and column,
 and so is a name given twice in one object, which the RFC leaves to the reader. Two programs that read one
@@ -330,6 +331,7 @@ A type that is read as something else than its fields writes [its own
 | `maxErrors` | 100 | How many errors of one value are kept before the reading stops. With 1 it stops at the first. A list of as many errors as `maxErrors` says that the reading stopped there, and the text may hold more |
 | `maxDepth` | 128 | As for `Json.parse`: how deep arrays and objects may be nested, also inside a member that is passed over |
 | `maxMemory` | `null` | How many bytes the value read may count, see [the memory of a reading](#the-memory-of-a-reading). `null` for 32 times the bytes of the text, and no less than 1 MiB |
+| `maxBytes` | 1048576 | How many bytes one value read [from a stream](#from-a-stream) may have. A text or bytes in memory have no such limit. Below 0 is a panic |
 
 `Json.parse(text, options)` is `Json.decode<JsonValue>(text, options)`: the options and the errors of the two are
 the same.
@@ -539,6 +541,121 @@ line 1, column 14: the value takes more memory than 130 bytes
 [1,"two",[3]]
 ```
 
+## From a stream
+
+A value is read from an `IReader` or an `IAsyncReader` as it is from a text: a file, a connection, the standard
+input. `Json.decodeFrom` reads the one value of a stream. `JsonValues<T>` reads the values of a stream one at a
+time, so a file of a million records is read with the memory of one record: values written one after another,
+with spaces, line ends or nothing between them (JSON Lines, what `jq` writes), or the items of one array.
+
+| Signature | What it does |
+|---|---|
+| `Result<T, JsonError> Json.decodeFrom<T>(ref IReader reader, JsonOptions options = JsonOptions {}) where T : IDecodable` | The one value of the stream: the stream is read to its end, and the value is read from its bytes as `Json.decodeBytes` reads it, with the same errors. Only spaces may come around the value. No more than `maxBytes` bytes are read |
+| `async Result<T, JsonError> Json.decodeFromAsync<T>(ref IAsyncReader reader, JsonOptions options = JsonOptions {}, read CancellationToken token = CancellationToken.None) where T : IDecodable, ISendable` | The same, awaited: the thread is not held while the bytes come |
+| `JsonValues<T> JsonValues<T>.create(JsonOptions options = JsonOptions {}) where T : IDecodable` | The values of a stream, before any of it is read. It keeps the bytes read and not yet given, and lets go of those given |
+| `Result<T?, JsonError> values.next(ref IReader reader)` | The next value of the stream, read from `reader` as far as the value needs; `null` once the stream has ended |
+| `async Result<T?, JsonError> values.nextAsync(ref IAsyncReader reader, read CancellationToken token = CancellationToken.None) where T : ISendable` | The same, awaited |
+
+```sg
+struct Order : IDecodable {
+    long id
+    string item
+}
+
+MemoryReader streamOf(read string text) {
+    var bytes = List<byte>()
+    bytes.addAll(text.asBytes())
+    return MemoryReader.create(bytes)
+}
+
+void show(read string text) {
+    var stream = streamOf(text)
+    var orders = JsonValues<Order>.create()
+    while true {
+        match orders.next(ref stream) {
+            Ok(order) => {
+                if order is null {
+                    break
+                }
+                print($"{order.id}: {order.item}")
+            }
+            Error(e) => print(e)
+        }
+    }
+    print("the end")
+}
+
+void main() {
+    // A value a line, the second of them no `Order`.
+    show("{\"id\":1,\"item\":\"pen\"}\n{\"id\":\"two\",\"item\":\"ink\"}\n{\"id\":3,\"item\":\"cap\"}\n")
+    // One array, with what is not JSON after its second item.
+    show("[{\"id\":4,\"item\":\"nib\"},\n {\"id\":5},\n oops, {\"id\":6,\"item\":\"pad\"}]")
+    // The one value of a stream, and a stream that has more bytes than it may.
+    var one = streamOf("  {\"id\":7,\"item\":\"clip\"}\n")
+    match Json.decodeFrom<Order>(ref one) {
+        Ok(order) => print($"{order.id}: {order.item}")
+        Error(e) => print(e)
+    }
+    var long = streamOf("{\"id\":8,\"item\":\"a very long name of an item\"}")
+    match Json.decodeFrom<Order>(ref long, JsonOptions { maxBytes = 32 }) {
+        Ok(order) => print($"{order.id}: {order.item}")
+        Error(e) => print(e)
+    }
+}
+```
+
+It prints:
+
+```text
+1: pen
+$.id: must be a whole number (line 2, column 7)
+3: cap
+the end
+4: nib
+$[1].item: is missing (line 2, column 9)
+line 3, column 2: unexpected character 'o'
+the end
+7: clip
+the value is longer than 32 bytes
+```
+
+The first byte of a stream says what it is. A stream that starts with `[` is one array, and each of its items
+is a `T`; any other stream is values of `T` one after another. So values that are themselves arrays, one on each
+line, are not read with `JsonValues<List<long>>`: the first line would be taken for the array of all. Such a
+file is read a line at a time, each line with `Json.decode`. A stream that holds `null` among its values is read
+as `JsonValues<JsonValue>`, since `null` from `next` is the end: `JsonValues<int?>` is not a type.
+
+An error says where it is in the stream: its line and its column are counted from the first byte of the stream,
+and the path of an item starts at the array, `$[1].item`, as it would if the whole were read into a `List<T>`.
+After [`InvalidValue`](#when-the-value-is-not-of-the-type), a value that is JSON and is not a `T`, the next call
+gives the value that follows. After any other error nothing more is read, and each call gives `null`: a text
+that is not JSON, a value past a limit, a stream that fails (`Read(cause)`, with its `IoError`). The values and
+the errors are the same however many bytes each read of the stream gives.
+
+Each value has the limits of the [options](#the-options-of-reading) on its own: `maxDepth`, `maxMemory`,
+`maxErrors`, and `maxBytes`, the most bytes one value may have, 1 MiB unless said. A value with more is
+`TooLong(limit)`, told when that many bytes have come and the value has not ended, so a stream that sends bytes
+for ever is stopped there and not when the memory runs out; the spaces between values are not counted. A
+program that reads larger values says so: `JsonOptions { maxBytes = 200000000 }`.
+
+`Json.decodeFrom` reads its stream to the end before it reads the value, since only spaces may follow the value,
+and `maxBytes` is there the most bytes of the stream. It holds the bytes of the stream beside the value, in a
+block up to twice as long. A stream that stays open after a value, as a connection kept for the next request
+does, is read with `JsonValues<T>`, which reads no further than the value it gives; and a large array is read an
+item at a time with it, in the time `Json.decodeBytes` takes and the memory of one item. A file is a stream:
+
+```sg nocheck
+var file = try File.open(read path)
+var orders = JsonValues<Order>.create()
+while true {
+    var order = try orders.next(ref file)
+    if order is null {
+        break
+    }
+    total += order.id
+}
+```
+
 ## Tokens one after another
 
 `JsonReader` gives the tokens of JSON values written one after another, as jq and JSON Lines have them, for
@@ -664,12 +781,14 @@ EndArray
 `Json.encode` gives the text of a value, a `JsonValue` or a value of a [type that names
 `IEncodable`](#types-of-the-program), and `Json.encodeTo` passes the same text on to an `IWriter`, a file, a
 connection or the standard output, in blocks of 64 KB: a value of any size is written with a buffer of one size.
+`Json.encodeToAsync` passes it on to an `IAsyncWriter`.
 `print(doc)` and `$"{doc}"` write the text of a `JsonValue` too.
 
 | Signature | What it does |
 |---|---|
 | `Result<string, JsonError> Json.encode<T>(read T value, JsonOptions options = JsonOptions {}) where T : IEncodable` | The text of the value: on one line with no spaces, or on lines with `JsonOptions { indent = 2 }`, each level that many spaces further in |
 | `Result<void, JsonError> Json.encodeTo<T>(ref IWriter writer, read T value, JsonOptions options = JsonOptions {}) where T : IEncodable` | The same text passed on to the stream each time 64 KB of it are written, so no text of the whole value is made. A map whose keys are put in order (`sortKeys`) is passed on when it has ended |
+| `async Result<void, JsonError> Json.encodeToAsync<T>(ref IAsyncWriter writer, read T value, JsonOptions options = JsonOptions {}, read CancellationToken token = CancellationToken.None) where T : IEncodable` | The text passed on to a stream that is awaited, as the answer of a server is: the value is written whole first, and its text is given to the stream in one write. Of a value JSON cannot write nothing is passed on |
 
 ```sg
 void main() {
@@ -719,7 +838,9 @@ for arrays and objects nested deeper than `maxDepth`, and `Write(cause)` when th
 with its `IoError`. A value that holds itself through [`shared`](../../words/shared.md) values is nested without
 an end, and ends as `TooDeep`. An error of writing has no place in a text: its `line` and its `column` are 0.
 After an error `encodeTo` has passed on the part of the text written before it. The stream is not flushed: that
-is its owner's to do.
+is its owner's to do. `encodeToAsync` holds the text of the whole value while it is written; a value too large
+for that is written in parts, with a [`JsonWriter`](#tokens-written-one-by-one) and `flushToAsync` between its
+items.
 
 ## Tokens written one by one
 
@@ -884,7 +1005,9 @@ not JSON, and both give [`InvalidValue(errors)`](#when-the-value-is-not-of-the-t
 of the type read, a [`JsonValue`](#what-a-jsonvalue-does-not-hold) among them. The
 `JsonError` of a call that [writes](#writing) has one of `TooDeep(limit)`, `NotFinite` and
 `Write(cause)`, and no place in a text: the `line` and the `column` of such a `JsonError` are 0, and `{e}`
-writes its kind alone. `JsonErrorKind` is `open`: a `match` on it has a `_`.
+writes its kind alone. A call that reads [from a stream](#from-a-stream) gives two kinds more: `Read(cause)`
+when the stream fails, which has no place either, and `TooLong(limit)` for a value with more bytes than
+`maxBytes`. `JsonErrorKind` is `open`: a `match` on it has a `_`.
 
 ```sg
 void main() {
@@ -932,7 +1055,8 @@ value](#what-a-jsonvalue-does-not-hold).
 
 The reader takes about the time of cJSON on a document of 34 MB, 0.96 of it
 ([against C](../benchmarks/against-c.md)). `Json.parse` reads the whole text first, and the
-values take more room than the text (`JsonReader`, above, reads a stream): 3 to 8 bytes for each byte of a
+values take more room than the text ([`JsonValues<T>`](#from-a-stream) reads a stream a value at a time, and
+`JsonReader` a token at a time): 3 to 8 bytes for each byte of a
 document, and many more for a text of short values (a `JsonValue` takes 32 bytes, and each array and each object
 with members is a block of its own), so 10 MB of zeros in an array take about 170 MB, as a tree of values does in
 Go or Rust too. A program that reads JSON from outside bounds the length of the text before it reads it, and

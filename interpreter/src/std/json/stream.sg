@@ -200,6 +200,14 @@ struct JsonGather {
                     this.start += 1
                     continue
                 }
+                // The character that stands where a comma should is named, so all of its bytes
+                // are waited for: the error is the same however few a read gives.
+                if c >= 0x80 && !this.ended {
+                    nint bytes = c >= 0xF0 ? 4 : (c >= 0xE0 ? 3 : 2)
+                    if this.filled - this.start < bytes {
+                        return JsonGatherMore
+                    }
+                }
                 return this.stop(this.start, jsonStray(this.block[0..this.filled], this.start))
             } else if this.list == JsonListDone {
                 return this.stop(this.start, JsonErrorKind.TrailingText)
