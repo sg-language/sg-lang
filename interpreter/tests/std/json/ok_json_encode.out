@@ -1,0 +1,416 @@
+-- values alone
+true
+-5
+18446744073709551615
+2.5
+"x"
+"\""
+"\u003c"
+"a \"text\" of \u003c/script\u003e \u0026 é \n"
+"a \"text\" of </script> & é \n"
+"PaidLate"
+["Read","Exec"]
+[]
+"Huge"
+42
+[1,"one",0.5]
+null
+3
+7
+"shared"
+[]
+[]
+{}
+{}
+{}
+{}
+[{},{}]
+{"type":"Empty"}
+{
+  "type": "Empty"
+}
+[1,2,3,4]
+[2,3]
+"AP8QIA=="
+"AA=="
+"AP8="
+""
+"YW55IGJ5dGVzOiDDqQ=="
+"1.5s"
+"1970-01-02T00:00:00Z"
+-- numbers
+{"tiny":-128,"octet":255,"small":-32768,"smallUnsigned":65535,"whole":-2147483648,"wholeUnsigned":4294967295,"large":-9223372036854775808,"largeUnsigned":18446744073709551615,"index":-9,"count":10,"half":0.1,"quarter":0.30000000000000004,"letter":"é","done":true,"owner":42}
+[0.0,-0.0,1.0,1e+21,1e-7,123456789012345680.0,5e-324,1.7976931348623157e+308,100.0,0.1]
+[0.0,1.0,0.1,16777216.0,3.4028235e+38,1e-45,0.3333333,10000000000.0]
+[9223372036854775807,-9223372036854775808,0,-1]
+-- collections
+{"bytes":"AQL/","fixedBytes":"BwgJ","numbers":[10,20],"pair":[3,4],"tags":["a"],"counts":{"":0,"\u003cé\u003e":4,"One":5,"a \"b\"":3,"one":1,"two":2},"byNumber":{"-1":"minus one","10":"ten","9":"nine"},"byLarge":{"0":false,"18446744073709551615":true},"byStatus":{"Open":false,"PaidLate":true},"byBig":{"Huge":1},"byLetter":{"\"":0,"a":1,"z":26},"byUser":{"7":"ada"},"note":"hi","missing":null,"holes":[1,null],"tuple":[1,"one"],"named":[7,2],"eight":[1,2,3,4,false,"z","eight",0.5]}
+{
+  "bytes": "AQL/",
+  "fixed-bytes": "BwgJ",
+  "numbers": [
+    10,
+    20
+  ],
+  "pair": [
+    3,
+    4
+  ],
+  "tags": [
+    "a"
+  ],
+  "counts": {
+    "": 0,
+    "\u003cé\u003e": 4,
+    "One": 5,
+    "a \"b\"": 3,
+    "one": 1,
+    "two": 2
+  },
+  "by-number": {
+    "-1": "minus one",
+    "10": "ten",
+    "9": "nine"
+  },
+  "by-large": {
+    "0": false,
+    "18446744073709551615": true
+  },
+  "by-status": {
+    "open": false,
+    "paid-late": true
+  },
+  "by-big": {
+    "huge": 1
+  },
+  "by-letter": {
+    "\"": 0,
+    "a": 1,
+    "z": 26
+  },
+  "by-user": {
+    "7": "ada"
+  },
+  "note": "hi",
+  "missing": null,
+  "holes": [
+    1,
+    null
+  ],
+  "tuple": [
+    1,
+    "one"
+  ],
+  "named": [
+    7,
+    2
+  ],
+  "eight": [
+    1,
+    2,
+    3,
+    4,
+    false,
+    "z",
+    "eight",
+    0.5
+  ]
+}
+{"1":[{"Open":"open"}]}
+{
+ "1": [
+  {
+   "Open": "open"
+  }
+ ]
+}
+{"value":1,"next":{"value":2,"next":null}}
+{"name":"shared","count":3,"one":1,"numbers":[4,5],"shape":{"type":"Circle","radius":6.0}}
+{"at":"1970-01-02T00:00:00Z","local":"1970-01-02T03:00:00+03:00","wait":"1.5s","limit":null,"peer":"[::1]:53"}
+{"first":"x","second":"y"}
+{"first":{"first":1,"second":2},"second":{"first":3,"second":4}}
+{"type":"Some","value":5}
+{"type":"Nothing"}
+[{"type":"Some","value":"a"},{"type":"Nothing"}]
+{"sequence":9}
+[{"type":"Circle","radius":1.0},{"type":"Rect","width":2.0,"height":3.5},{"type":"Empty"}]
+[
+    {
+        "type": "Circle",
+        "radius": 1.0
+    },
+    {
+        "type": "Rect",
+        "width": 2.0,
+        "height": 3.5
+    },
+    {
+        "type": "Empty"
+    }
+]
+-- names
+{"accessToken":"t","httpPort":80,"uid":7,"paidStatus":"PaidLate","fileAccess":["Read","Write"],"lastShape":{"type":"Rect","width":1.0,"height":2.0},"perStatus":{"PaidLate":2}}
+{"access_token":"t","http_port":80,"uid":7,"paid_status":"paid_late","file_access":["read","write"],"last_shape":{"type":"rect","width":1.0,"height":2.0},"per_status":{"paid_late":2}}
+{"access-token":"t","http-port":80,"uid":7,"paid-status":"paid-late","file-access":["read","write"],"last-shape":{"type":"rect","width":1.0,"height":2.0},"per-status":{"paid-late":2}}
+{"AccessToken":"t","HttpPort":80,"uid":7,"PaidStatus":"PaidLate","FileAccess":["Read","Write"],"LastShape":{"Type":"Rect","Width":1.0,"Height":2.0},"PerStatus":{"PaidLate":2}}
+{"ACCESS_TOKEN":"t","HTTP_PORT":80,"uid":7,"PAID_STATUS":"PAID_LATE","FILE_ACCESS":["READ","WRITE"],"LAST_SHAPE":{"TYPE":"RECT","WIDTH":1.0,"HEIGHT":2.0},"PER_STATUS":{"PAID_LATE":2}}
+{
+  "access_token": "t",
+  "http_port": 80,
+  "uid": 7,
+  "paid_status": "paid_late",
+  "file_access": [
+    "read",
+    "write"
+  ],
+  "last_shape": {
+    "type": "rect",
+    "width": 1.0,
+    "height": 2.0
+  },
+  "per_status": {
+    "paid_late": 2
+  }
+}
+[{"type":"SignedIn","userName":"ada","fromPort":null},{"type":"PaidLate","orderId":5,"tries":3},{"type":"SignedOut"}]
+[{"type":"signed_in","user_name":"ada","from_port":null},{"type":"paid_late","order_id":5,"tries":3},{"type":"signed_out"}]
+[{"type":"signed-in","user-name":"ada","from-port":null},{"type":"paid-late","order-id":5,"tries":3},{"type":"signed-out"}]
+[{"Type":"SignedIn","UserName":"ada","FromPort":null},{"Type":"PaidLate","OrderId":5,"Tries":3},{"Type":"SignedOut"}]
+[{"TYPE":"SIGNED_IN","USER_NAME":"ada","FROM_PORT":null},{"TYPE":"PAID_LATE","ORDER_ID":5,"TRIES":3},{"TYPE":"SIGNED_OUT"}]
+{
+  "type": "SignedOut"
+}
+{
+  "type": "signed_out"
+}
+{
+  "type": "signed-out"
+}
+{
+  "Type": "SignedOut"
+}
+{
+  "TYPE": "SIGNED_OUT"
+}
+{
+  "TYPE": "SIGNED_IN",
+  "USER_NAME": "ada",
+  "FROM_PORT": 8080
+}
+-- nulls
+{"first":null,"id":0,"shape":null,"note":null,"holes":[],"byName":{},"inner":null,"last":null}
+{"id":0,"holes":[],"byName":{}}
+{
+  "id": 0,
+  "holes": [],
+  "byName": {}
+}
+{"first":"f","id":1,"shape":{"type":"Empty"},"note":"n","holes":[null,2,null],"byName":{"none":null},"inner":{"first":null,"id":2,"shape":null,"note":null,"holes":[],"byName":{},"inner":null,"last":"inner"},"last":"l"}
+{"first":"f","id":1,"shape":{"type":"Empty"},"note":"n","holes":[null,2,null],"byName":{"none":null},"inner":{"id":2,"holes":[],"byName":{},"last":"inner"},"last":"l"}
+{
+  "first": "f",
+  "id": 1,
+  "shape": {
+    "type": "Empty"
+  },
+  "note": "n",
+  "holes": [
+    null,
+    2,
+    null
+  ],
+  "byName": {
+    "none": null
+  },
+  "inner": {
+    "id": 2,
+    "holes": [],
+    "byName": {},
+    "last": "inner"
+  },
+  "last": "l"
+}
+{"id":3,"note":"n","holes":[],"byName":{}}
+{
+  "id": 3,
+  "note": "n",
+  "holes": [],
+  "byName": {}
+}
+{}
+{}
+{"b":"b"}
+[{},{"a":1},{}]
+[
+  {},
+  {
+    "a": 1
+  },
+  {}
+]
+{"type":"SignedIn","userName":"ada"}
+{
+  "type": "SignedIn",
+  "userName": "ada"
+}
+{"type":"Some"}
+{
+  "type": "Some"
+}
+null
+[null,"a"]
+[null,1]
+null
+{"kind":"k","body":null,"maybe":null,"rest":[null]}
+{"kind":"k","rest":[null]}
+{
+  "kind": "k",
+  "rest": [
+    null
+  ]
+}
+-- keys in order
+{"":{"-1":[{"Open":{"first":-1,"second":1},"PaidLate":{"first":-1,"second":2}},{}],"10":[{"Open":{"first":10,"second":1},"PaidLate":{"first":10,"second":2}},{}],"100":[{"Open":{"first":100,"second":1},"PaidLate":{"first":100,"second":2}},{}],"9":[{"Open":{"first":9,"second":1},"PaidLate":{"first":9,"second":2}},{}]},"\u003c":{"-1":[{"Open":{"first":-1,"second":1},"PaidLate":{"first":-1,"second":2}},{}],"10":[{"Open":{"first":10,"second":1},"PaidLate":{"first":10,"second":2}},{}],"100":[{"Open":{"first":100,"second":1},"PaidLate":{"first":100,"second":2}},{}],"9":[{"Open":{"first":9,"second":1},"PaidLate":{"first":9,"second":2}},{}]},"B":{"-1":[{"Open":{"first":-1,"second":1},"PaidLate":{"first":-1,"second":2}},{}],"10":[{"Open":{"first":10,"second":1},"PaidLate":{"first":10,"second":2}},{}],"100":[{"Open":{"first":100,"second":1},"PaidLate":{"first":100,"second":2}},{}],"9":[{"Open":{"first":9,"second":1},"PaidLate":{"first":9,"second":2}},{}]},"a":{"-1":[{"Open":{"first":-1,"second":1},"PaidLate":{"first":-1,"second":2}},{}],"10":[{"Open":{"first":10,"second":1},"PaidLate":{"first":10,"second":2}},{}],"100":[{"Open":{"first":100,"second":1},"PaidLate":{"first":100,"second":2}},{}],"9":[{"Open":{"first":9,"second":1},"PaidLate":{"first":9,"second":2}},{}]},"a\"":{"-1":[{"Open":{"first":-1,"second":1},"PaidLate":{"first":-1,"second":2}},{}],"10":[{"Open":{"first":10,"second":1},"PaidLate":{"first":10,"second":2}},{}],"100":[{"Open":{"first":100,"second":1},"PaidLate":{"first":100,"second":2}},{}],"9":[{"Open":{"first":9,"second":1},"PaidLate":{"first":9,"second":2}},{}]},"aa":{"-1":[{"Open":{"first":-1,"second":1},"PaidLate":{"first":-1,"second":2}},{}],"10":[{"Open":{"first":10,"second":1},"PaidLate":{"first":10,"second":2}},{}],"100":[{"Open":{"first":100,"second":1},"PaidLate":{"first":100,"second":2}},{}],"9":[{"Open":{"first":9,"second":1},"PaidLate":{"first":9,"second":2}},{}]},"b":{"-1":[{"Open":{"first":-1,"second":1},"PaidLate":{"first":-1,"second":2}},{}],"10":[{"Open":{"first":10,"second":1},"PaidLate":{"first":10,"second":2}},{}],"100":[{"Open":{"first":100,"second":1},"PaidLate":{"first":100,"second":2}},{}],"9":[{"Open":{"first":9,"second":1},"PaidLate":{"first":9,"second":2}},{}]},"é":{"-1":[{"Open":{"first":-1,"second":1},"PaidLate":{"first":-1,"second":2}},{}],"10":[{"Open":{"first":10,"second":1},"PaidLate":{"first":10,"second":2}},{}],"100":[{"Open":{"first":100,"second":1},"PaidLate":{"first":100,"second":2}},{}],"9":[{"Open":{"first":9,"second":1},"PaidLate":{"first":9,"second":2}},{}]}}
+{"":{"-1":[{"open":{"first":-1,"second":1},"paid_late":{"first":-1,"second":2}},{}],"10":[{"open":{"first":10,"second":1},"paid_late":{"first":10,"second":2}},{}],"100":[{"open":{"first":100,"second":1},"paid_late":{"first":100,"second":2}},{}],"9":[{"open":{"first":9,"second":1},"paid_late":{"first":9,"second":2}},{}]},"<":{"-1":[{"open":{"first":-1,"second":1},"paid_late":{"first":-1,"second":2}},{}],"10":[{"open":{"first":10,"second":1},"paid_late":{"first":10,"second":2}},{}],"100":[{"open":{"first":100,"second":1},"paid_late":{"first":100,"second":2}},{}],"9":[{"open":{"first":9,"second":1},"paid_late":{"first":9,"second":2}},{}]},"B":{"-1":[{"open":{"first":-1,"second":1},"paid_late":{"first":-1,"second":2}},{}],"10":[{"open":{"first":10,"second":1},"paid_late":{"first":10,"second":2}},{}],"100":[{"open":{"first":100,"second":1},"paid_late":{"first":100,"second":2}},{}],"9":[{"open":{"first":9,"second":1},"paid_late":{"first":9,"second":2}},{}]},"a":{"-1":[{"open":{"first":-1,"second":1},"paid_late":{"first":-1,"second":2}},{}],"10":[{"open":{"first":10,"second":1},"paid_late":{"first":10,"second":2}},{}],"100":[{"open":{"first":100,"second":1},"paid_late":{"first":100,"second":2}},{}],"9":[{"open":{"first":9,"second":1},"paid_late":{"first":9,"second":2}},{}]},"a\"":{"-1":[{"open":{"first":-1,"second":1},"paid_late":{"first":-1,"second":2}},{}],"10":[{"open":{"first":10,"second":1},"paid_late":{"first":10,"second":2}},{}],"100":[{"open":{"first":100,"second":1},"paid_late":{"first":100,"second":2}},{}],"9":[{"open":{"first":9,"second":1},"paid_late":{"first":9,"second":2}},{}]},"aa":{"-1":[{"open":{"first":-1,"second":1},"paid_late":{"first":-1,"second":2}},{}],"10":[{"open":{"first":10,"second":1},"paid_late":{"first":10,"second":2}},{}],"100":[{"open":{"first":100,"second":1},"paid_late":{"first":100,"second":2}},{}],"9":[{"open":{"first":9,"second":1},"paid_late":{"first":9,"second":2}},{}]},"b":{"-1":[{"open":{"first":-1,"second":1},"paid_late":{"first":-1,"second":2}},{}],"10":[{"open":{"first":10,"second":1},"paid_late":{"first":10,"second":2}},{}],"100":[{"open":{"first":100,"second":1},"paid_late":{"first":100,"second":2}},{}],"9":[{"open":{"first":9,"second":1},"paid_late":{"first":9,"second":2}},{}]},"é":{"-1":[{"open":{"first":-1,"second":1},"paid_late":{"first":-1,"second":2}},{}],"10":[{"open":{"first":10,"second":1},"paid_late":{"first":10,"second":2}},{}],"100":[{"open":{"first":100,"second":1},"paid_late":{"first":100,"second":2}},{}],"9":[{"open":{"first":9,"second":1},"paid_late":{"first":9,"second":2}},{}]}}
+{
+  "y": {
+    "11": false,
+    "2": true
+  },
+  "z": {
+    "11": false,
+    "2": true
+  }
+}
+{"kind":"k","body":{"z":1,"a":null,"m":{"m":true,"b":0.5}},"maybe":null,"rest":[{"z":1,"a":null,"m":{"m":true,"b":0.5}},"s"]}
+{"kind":"k","body":{"a":null,"m":{"b":0.5,"m":true},"z":1},"maybe":null,"rest":[{"a":null,"m":{"b":0.5,"m":true},"z":1},"s"]}
+{
+  "kind": "k",
+  "body": {
+    "a": null,
+    "m": {
+      "b": 0.5,
+      "m": true
+    },
+    "z": 1
+  },
+  "rest": [
+    {
+      "a": null,
+      "m": {
+        "b": 0.5,
+        "m": true
+      },
+      "z": 1
+    },
+    "s"
+  ]
+}
+{"a":null,"m":{"b":0.5,"m":true},"z":1}
+the same text twice: true, the same value in any order: true
+-- written by hand
+{"name":"ada"}
+{
+  "Name": "ada"
+}
+"21.5 C"
+{"room":"21.5 C"}
+[
+  "-3 C"
+]
+{"-5":true,"18446744073709551615":null,"PaidLate":[],"a \u003cb\u003e":0.5}
+{"-5":true,"18446744073709551615":null,"a <b>":0.5,"paid_late":[]}
+{
+  "-5": true,
+  "18446744073709551615": null,
+  "PaidLate": [],
+  "a \u003cb\u003e": 0.5
+}
+{"kind":"order","body":{"id":7,"tags":["new",null],"at":{"x":1.5}},"maybe":null,"rest":[1,{"id":7,"tags":["new",null],"at":{"x":1.5}}]}
+{
+  "KIND": "order",
+  "BODY": {
+    "id": 7,
+    "tags": [
+      "new",
+      null
+    ],
+    "at": {
+      "x": 1.5
+    }
+  },
+  "MAYBE": null,
+  "REST": [
+    1,
+    {
+      "id": 7,
+      "tags": [
+        "new",
+        null
+      ],
+      "at": {
+        "x": 1.5
+      }
+    }
+  ]
+}
+{"kind":"order","body":{"id":7,"tags":["new",null],"at":{"x":1.5}},"rest":[1,{"id":7,"tags":["new",null],"at":{"x":1.5}}]}
+-- among tokens
+{"order":{"id":7,"customer":"Ada","lines":[{"item":"pen","count":2,"price":1.5}],"note":null},"shapes":[{"type":"rect","width":1.0,"height":2.0},"paid_late","text",5,null],"value":[null]}
+{
+  "order": {
+    "id": 7,
+    "customer": "Ada",
+    "lines": [
+      {
+        "item": "pen",
+        "count": 2,
+        "price": 1.5
+      }
+    ],
+    "note": null
+  },
+  "shapes": [
+    {
+      "type": "rect",
+      "width": 1.0,
+      "height": 2.0
+    },
+    "paid_late",
+    "text",
+    5,
+    null
+  ],
+  "value": [
+    null
+  ]
+}
+stopped: true
+error: a number that is NaN or an infinity, which JSON cannot write
+-- what JSON cannot write
+error: a number that is NaN or an infinity, which JSON cannot write (line 0, column 0)
+error: a number that is NaN or an infinity, which JSON cannot write (line 0, column 0)
+error: a number that is NaN or an infinity, which JSON cannot write (line 0, column 0)
+error: a number that is NaN or an infinity, which JSON cannot write (line 0, column 0)
+error: a number that is NaN or an infinity, which JSON cannot write (line 0, column 0)
+[[[[[1]]]]]
+error: nested deeper than 5 (line 0, column 0)
+{"value":1,"next":{"value":2,"next":{"value":3,"next":null}}}
+error: nested deeper than 2 (line 0, column 0)
+{"type":"Empty"}
+error: nested deeper than 1 (line 0, column 0)
+128 deep: 2582 bytes, 27862 on lines, the same value: true
+error: nested deeper than 128 (line 0, column 0)
+error: nested deeper than 128 (line 0, column 0)
+error: nested deeper than 3 (line 0, column 0)
+-- to a stream
+363841 bytes in 6 calls, none past 64 KB + a value: true, the same text: true
+a map of 111781 bytes in 1 calls, the same text: true
+582842 bytes in 9 calls, none past 64 KB + a value: true, the same text: true
+a map of 173782 bytes in 1 calls, the same text: true
+363841 bytes in 6 calls, none past 64 KB + a value: true, the same text: true
+a map of 111781 bytes in 1 calls, the same text: true
+error: cannot write: no space left (line 0, column 0), after 1 call
+error: cannot write: no space left
+error: a number that is NaN or an infinity, which JSON cannot write, after 5 calls
+{"Type":"Rect","Width":1.0,"Height":2.0}"text"[null]{"kind":"k","body":1,"rest":[]} in 4 calls

@@ -1,0 +1,11 @@
+// The member that names the variant of a union follows the case of the names (choice 3258), so a
+// field that is `type` in one of the cases is refused as one named `type` is: `Type` is `type` in
+// snake_case.
+
+union Event : IDecodable {
+    Began(long at)
+    Ended(long at, int Type)
+}
+
+void main() {
+}

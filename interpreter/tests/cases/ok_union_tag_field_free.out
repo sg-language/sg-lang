@@ -1,0 +1,6 @@
+Kind("free", 1)
+{"type":"Kind","typeOf":"t","types":2,"isType":true}
+{"type":"kind","type_of":"t","types":2,"is_type":true}
+{"type":"kind","type-of":"t","types":2,"is-type":true}
+{"Type":"Kind","TypeOf":"t","Types":2,"IsType":true}
+{"TYPE":"KIND","TYPE_OF":"t","TYPES":2,"IS_TYPE":true}

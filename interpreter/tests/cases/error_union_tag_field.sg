@@ -1,0 +1,12 @@
+// A format of text writes a union as an object whose first member names the variant, `"type"` in
+// the case its options ask for (choices 3088 and 3258): what a variant carries has no field of
+// that name, in a union that is written or read.
+
+union Shape : IEncodable {
+    Circle(double radius, string type)
+    Empty
+}
+
+void main() {
+    print(Json.encode(read Shape.Empty) ?? "-")
+}

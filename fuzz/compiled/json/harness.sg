@@ -1,10 +1,13 @@
 // The module `std.json` fuzzed compiled (choices 2679 and 3240): any bytes are read by a `JsonReader`
 // to their end or its first error, each token asked for what it lends; bytes that are a text are
 // read by `Json.parse` too, with the default depth and with a depth of 4. Each ends with a value, the
-// tokens or a `JsonError`, never a panic. A value read is written by `toJson`, on one line and
-// indented, and each reads back as the same value; `Json.encode` writes the text `toJson` does,
-// `Json.encodeTo` passes the same text on to a stream, and a `JsonWriter` given the tokens of the
-// text writes a text that reads back as the value (choices 3252 and 3253). The two readers are held to each other: what
+// tokens or a `JsonError`, never a panic. A value read is written as `$"{value}"` writes it and by
+// `Json.encode` indented, and each reads back as the same value; `Json.encode` writes the text
+// `$"{value}"` does, `Json.encodeTo` passes the same text on to a stream, and a `JsonWriter` given
+// the tokens of the text writes a text that reads back as the value (choices 3252 and 3253). The
+// value is written among the fields of a type too, by the `encode` the compiler writes, with its
+// keys in order, its nulls left out and its names in another case, to a text and to a stream
+// (choices 3257 to 3260). The two readers are held to each other: what
 // `Json.parse` reads is one value to the reader, and one value to the reader is read by `Json.parse`
 // but for a name given twice and a number out of range, which the tokens leave to the program;
 // bytes that are not a text are never read to their end; and each number among the tokens is the
@@ -128,16 +131,16 @@ bool leftToTheProgram(read JsonError e) {
     }
 }
 
-// A value read from `text` is written every other way too: by `Json.encode`, as `toJson` writes
-// it and with what closes a tag of HTML left as it is; passed on to a stream; and token by token,
+// A value read from `text` is written every other way too: by `Json.encode`, as `$"{value}"`
+// writes it and with what closes a tag of HTML left as it is; passed on to a stream; and token by token,
 // by a `JsonWriter` given what a `JsonReader` reads of the text, a number as the `long` or the
 // `double` `Json.parse` makes of it.
 void writesBack(read string text, read JsonValue value) {
-    string line = value.toJson()
+    string line = $"{value}".toString()
     match Json.encode(read value) {
         Ok(whole) => {
             if whole != line {
-                panic($"Json.encode writes {whole}, and toJson {line}")
+                panic($"Json.encode writes {whole}, and the value as a text is {line}")
             }
         }
         Error(e) => panic($"Json.encode refuses a value that was read ({e}): {line}")
@@ -154,7 +157,7 @@ void writesBack(read string text, read JsonValue value) {
     match string.fromUtf8(read sent) {
         Ok(passed) => {
             if passed != line {
-                panic($"Json.encodeTo passes on {passed}, and toJson writes {line}")
+                panic($"Json.encodeTo passes on {passed}, and the value as a text is {line}")
             }
         }
         Error(_) => panic($"Json.encodeTo passes on bytes that are not a text: {line}")
@@ -200,15 +203,116 @@ void writesBack(read string text, read JsonValue value) {
     }
 }
 
+// A value whose shape is not known among the fields of a type, alone, where it may not be, in a
+// list and under the keys of a map.
+struct Held : IEncodable {
+    JsonValue value
+    JsonValue? maybe
+    List<JsonValue> items
+    HashMap<string, JsonValue> byName
+}
+
+// `value` among the fields of a type, written by the `encode` of the type with each of the options
+// of writing: each text reads back, its members the value, and a stream is passed the same text.
+// The type is two levels around the value.
+void amongFields(read JsonValue value) {
+    var byName = HashMap<string, JsonValue>()
+    byName.add("b <&>", value.clone())
+    byName.add("a", JsonValue.Null)
+    byName.add("", value.clone())
+    var held = Held { value = value.clone(), maybe = value.clone(), items = List<JsonValue> { value.clone(), JsonValue.Null, value.clone() }, byName = byName }
+    int around = 130
+    var each = List<JsonOptions> {
+        JsonOptions { maxDepth = around },
+        JsonOptions { maxDepth = around, sortKeys = true },
+        JsonOptions { maxDepth = around, writeNulls = false, names = NameCase.UpperSnake },
+        JsonOptions { maxDepth = around, sortKeys = true, writeNulls = false, indent = 1, escapeHtml = false }
+    }
+    for options in each {
+        string written = ""
+        match Json.encode(read held, options) {
+            Ok(text) => written = text
+            Error(e) => panic($"Json.encode refuses a value that was read, among the fields of a type: {e}")
+        }
+        if options.sortKeys {
+            // In order, the same value gives the same text.
+            match Json.encode(read held, options) {
+                Ok(again) => {
+                    if again != written {
+                        panic($"with its keys in order a value is written as {written} and then as {again}")
+                    }
+                }
+                Error(e) => panic($"Json.encode refuses the second time what it wrote the first: {e}")
+            }
+        }
+        var stream = MemoryWriter.create()
+        if Json.encodeTo(ref stream, read held, options) is Error(e) {
+            panic($"Json.encodeTo refuses a value that was read, among the fields of a type: {e}")
+        }
+        var sent = stream.take()
+        match string.fromUtf8(read sent) {
+            Ok(passed) => {
+                // Without an order asked for, a map gives its keys in the order of each walk.
+                if options.sortKeys && passed != written {
+                    panic($"Json.encodeTo passes on {passed}, and Json.encode writes {written}")
+                }
+                sameFields(read value, read passed, options)
+            }
+            Error(_) => panic($"Json.encodeTo passes on bytes that are not a text: {written}")
+        }
+        sameFields(read value, read written, options)
+    }
+}
+
+// The text of a `Held` reads back with `value` in each of its places; a member that is `null` is
+// left out where the options say so.
+void sameFields(read JsonValue value, read string written, JsonOptions options) {
+    match Json.parse(read written, JsonOptions { maxDepth = options.maxDepth }) {
+        Ok(back) => {
+            bool upper = options.names == NameCase.UpperSnake
+            bool left = !options.writeNulls && value.isNull()
+            for name in (List<string> { upper ? "VALUE" : "value", upper ? "MAYBE" : "maybe" }) {
+                var member = back.get(read name)
+                if member is not null {
+                    if left || member != value {
+                        panic($"the member {name} is another value than the one written: {written}")
+                    }
+                } else if !left {
+                    panic($"the member {name} is not written: {written}")
+                }
+            }
+            var items = back.get(read upper ? "ITEMS" : "items") ?? panic($"no items: {written}")
+            var first = items.at(0) ?? panic($"no first item: {written}")
+            var second = items.at(1) ?? panic($"no second item: {written}")
+            var third = items.at(2) ?? panic($"no third item: {written}")
+            if first != value || !second.isNull() || third != value {
+                panic($"the items are other values than those written: {written}")
+            }
+            var byName = back.get(read upper ? "BY_NAME" : "byName") ?? panic($"no map: {written}")
+            var under = byName.get("b <&>") ?? panic($"no key with what HTML escapes: {written}")
+            var empty = byName.get("") ?? panic($"no empty key: {written}")
+            var none = byName.get("a") ?? panic($"no key of null: {written}")
+            if under != value || empty != value || !none.isNull() {
+                panic($"the values of the keys are other values than those written: {written}")
+            }
+        }
+        Error(e) => panic($"a type written with a value among its fields does not read back ({e}): {written}")
+    }
+}
+
 void readAll(read string text, long values) {
     match Json.parse(read text) {
         Ok(value) => {
             if values != 1 {
                 panic($"Json.parse reads what the tokens do not take as one value ({values})")
             }
-            readsBack(read value, read value.toJson(), "toJson")
-            readsBack(read value, read value.toJson(JsonOptions { indent = 2 }), "toJson with an indent")
+            readsBack(read value, read $"{value}".toString(), "the value as a text")
+            match Json.encode(read value, JsonOptions { indent = 2 }) {
+                Ok(lines) => readsBack(read value, read lines, "Json.encode with an indent")
+                Error(e) => panic($"Json.encode with an indent refuses a value that was read: {e}")
+            }
             writesBack(read text, read value)
+            amongFields(read value)
         }
         Error(e) => {
             if values == 1 && !leftToTheProgram(read e) {

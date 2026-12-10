@@ -4,12 +4,14 @@
 // have its other half, and nesting stops at 128, in writing too, unless `JsonOptions` says another
 // depth (choices 1600, 1617-1619, 1623). A number written as a whole number is an `Integer`, so that
 // an id above 2^53 survives, and an error when no `long` holds it (choice 3233); one with a fraction
-// or an exponent is a `Number`. Nothing maps a struct of the program on its own: the program writes
-// its `toJson` and `fromJson` by hand. Beneath all reading is `JsonReader`, which is given bytes and
-// lends its tokens (choices 3240, 3248 to 3251): `Json.parse` puts what its steps find into values.
+// or an exponent is a `Number`. Beneath all reading is `JsonReader`, which is given bytes and lends
+// its tokens (choices 3240, 3248 to 3251): `Json.parse` puts what its steps find into values. No
+// type of the program is read from JSON yet: the program takes what it needs out of a `JsonValue`.
 // All writing goes into the text of a `JsonWriter` (choices 3252 to 3256), which writes the tokens a
-// program gives it and holds them to the structure of JSON; `Json.encode` and `Json.encodeTo` write
-// a `JsonValue` into it, and give back what JSON cannot write as an error where `toJson` panics.
+// program gives it and holds them to the structure of JSON. It is an `IEncoder` of `std.encoding`
+// (choices 3257 to 3260), so `Json.encode` and `Json.encodeTo` write a value of any type that names
+// `IEncodable` into it, a `JsonValue` among them, and give back what JSON cannot write as an error,
+// where `print(value)` and `$"{value}"` panic.
 
 const char[16] JsonHexDigits = { '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f' }
 
@@ -22,7 +24,7 @@ const int JsonDepthLimit = 128
 const nint JsonIndexAfter = 16
 
 // A value of JSON.
-public union JsonValue : IEquatable, IFormattable {
+public union JsonValue : IEquatable, IFormattable, IEncodable {
     Null
     Bool(bool value)
     // A number written without a fraction or an exponent: a `long`, and an error of reading
@@ -111,20 +113,44 @@ public union JsonValue : IEquatable, IFormattable {
         }
     }
 
-    // The value as JSON, as `Json.encode` writes it. What JSON cannot write is a panic here, a
-    // `NaN`, an infinity, and arrays and objects nested deeper than `maxDepth`, 128 unless said, as
-    // `Json.parse` with the same options reads no deeper; `Json.encode` gives it back as an error.
-    public string toJson(read this, JsonOptions options = JsonOptions {}) {
-        match Json.encode(this, options) {
-            Ok(text) => return text
-            Error(e) => jsonWritePanic(read e.kind)
+    // `$"{value}"` and `print(value)` write the text `Json.encode` gives with the options left
+    // out. What JSON cannot write is a panic here, a `NaN`, an infinity, and arrays and objects
+    // nested deeper than 128, having no way to give an error: `Json.encode` gives it back.
+    public void format(read this, ref Formatter f) {
+        var w = JsonWriter.create()
+        jsonWriteValue(ref w, this)
+        if w.fault != JsonWroteWell {
+            jsonWritePanic(read w.kept().kind)
         }
-        return ""
+        f.write(read w.buffer)
     }
 
-    // `$"{value}"` writes what `toJson` gives.
-    public void format(read this, ref Formatter f) {
-        f.write(this.toJson())
+    // The value told to an encoder (choice 3232): what `Json.encode` writes it through, and what
+    // makes a `JsonValue` a field of a type that is written. An array is a list and an object a
+    // map, its names the keys, in the order the object holds them.
+    public void encode<E>(read this, ref E to) where E : IEncoder {
+        if this.isNull() {
+            to.writeNull()
+            return
+        }
+        // Into the writer of JSON it is written as `jsonWriteValue` writes it, with no call of
+        // the model between its values (choice 3260); where the keys of a map are put in order,
+        // through the model, which puts the names of an object in order with them.
+        if System.typeIs<E, JsonWriter>() {
+            if to.sorted {
+                jsonEncodeInside(this, ref to, 0)
+            } else {
+                jsonWriteValue(ref to, this)
+            }
+        } else if System.typeIs<E, JsonStream>() {
+            if to.w.sorted {
+                jsonEncodeInside(this, ref to, 0)
+            } else {
+                to.whole(this)
+            }
+        } else {
+            jsonEncodeInside(this, ref to, 0)
+        }
     }
 
     // The same value: an array item by item in order, an object member by member in any order,
@@ -470,6 +496,18 @@ public struct JsonOptions : ICopyable {
     // that JSON put into a page of HTML never closes a `<script>`; a reader of JSON reads the same
     // text (choice 3086).
     public bool escapeHtml = true
+    // The case the names of the fields and of the variants of a type are written in, and the
+    // member that names the variant of a union with them: `NameCase.Snake` writes the field
+    // `accessToken` as `access_token` and the variant `PaidLate` as `paid_late`. A name given
+    // with `as` keeps its own in every case.
+    public NameCase names = NameCase.AsWritten
+    // When `false`, a field that holds `null` is left out, of a struct and of what a variant
+    // carries; an item of a list and the value of a key of a map are written still.
+    public bool writeNulls = true
+    // The keys of each map are written in the order of their bytes, so that a value gives the
+    // same text on every run: a `HashMap` gives its keys in an order of its own, and the members
+    // of a `JsonObject` are sorted with them. It costs a sort and a copy of the keys for each map.
+    public bool sortKeys = false
 
     void check(read this) {
         if this.maxDepth < 1 {
@@ -495,40 +533,32 @@ public struct Json {
         }
     }
 
-    // The text of `value`: on one line with no spaces, `{"name":"Ada","tags":[1,2]}`, or with
-    // the `indent` of `options` on lines, each level that many spaces further in, `"name": value`
-    // in an object, an empty array or object staying `[]` or `{}`. What JSON cannot write is given
-    // back: `NotFinite` for a `NaN` or an infinity, `TooDeep` for arrays and objects nested deeper
-    // than `maxDepth` (choices 3238 and 3253).
-    public Result<string, JsonError> encode(read JsonValue value, JsonOptions options = JsonOptions {}) {
+    // The text of `value`, of any type that names `IEncodable` (choice 3232), a `JsonValue` among
+    // them: on one line with no spaces, `{"name":"Ada","tags":[1,2]}`, or with the `indent` of
+    // `options` on lines, each level that many spaces further in, `"name": value` in an object,
+    // an empty array or object staying `[]` or `{}`. What JSON cannot write is given back:
+    // `NotFinite` for a `NaN` or an infinity, `TooDeep` for arrays and objects nested deeper than
+    // `maxDepth`, which is how a value that holds itself through `shared` values ends (choices
+    // 3238, 3253 and 3259).
+    public Result<string, JsonError> encode<T>(read T value, JsonOptions options = JsonOptions {}) where T : IEncodable {
         var w = JsonWriter.create(options)
-        jsonWriteValue(ref w, value)
+        value.encode(ref w)
+        w.whole("Json.encode")
         return w.take()
     }
 
     // The same text, passed on to `writer` each time 64 KB of it are written, so a value of any
     // size is written with a buffer of one: no text of the whole value is made. An error of the
     // stream is `Write`. After an error the stream holds the part of the text written before it;
-    // the stream itself is not flushed.
-    public Result<void, JsonError> encodeTo(ref IWriter writer, read JsonValue value, JsonOptions options = JsonOptions {}) {
-        var w = JsonWriter.create(options)
-        _ = w.ready()
-        match jsonWriteDeep(ref w, value, 0, ref writer, JsonBlock) {
-            Ok => {}
-            Error(cause) => return Error(JsonError { line = 0, column = 0, kind = JsonErrorKind.Write(cause) })
-        }
-        if w.fault != JsonWroteWell {
-            return Error(w.kept())
-        }
-        match w.flushTo(ref writer) {
-            Ok => {}
-            Error(cause) => return Error(JsonError { line = 0, column = 0, kind = JsonErrorKind.Write(cause) })
-        }
-        return Ok()
+    // the stream itself is not flushed. A map whose keys are put in order (`sortKeys`) is passed
+    // on when it has ended.
+    public Result<void, JsonError> encodeTo<T>(ref IWriter writer, read T value, JsonOptions options = JsonOptions {}) where T : IEncodable {
+        var to = JsonStream { w = JsonWriter.create(options), stream = ref writer, failed = null }
+        value.encode(ref to)
+        return to.end()
     }
 }
 
-// `toJson` and `$"{value}"` have no way to give an error back.
 void jsonWritePanic(read JsonErrorKind kind) {
     match kind {
         TooDeep(limit) => panic($"JSON nested deeper than {limit} cannot be written: `JsonOptions {{ maxDepth = ... }}` writes deeper, and `Json.encode` gives the error back")
@@ -1186,11 +1216,18 @@ const int JsonWriteValue = 3
 const int JsonWriteDone = 4
 // Nothing: an error is kept.
 const int JsonWriteFailed = 5
+// The value of a field whose name is kept until it comes, where a `null` is left out.
+const int JsonWriteHeld = 6
+// A value of the array open that is not its first, on one line, or its end: a comma, and the
+// value.
+const int JsonWriteNext = 7
 
 // The error a `JsonWriter` keeps.
 const int JsonWroteWell = 0
 const int JsonWroteNotFinite = 1
 const int JsonWroteTooDeep = 2
+// The stream the text is passed on to failed: who passes it on keeps the cause.
+const int JsonWroteNowhere = 3
 
 // How much text `Json.encodeTo` gathers before it passes it on.
 const nint JsonBlock = 65536
@@ -1418,11 +1455,19 @@ void jsonWriteDouble(ref string target, double value) {
 // panic, since it may come from what a program was sent: a `NaN` or an infinity (`NotFinite`), and
 // arrays and objects nested deeper than the `maxDepth` of the options (`TooDeep`). The writer keeps
 // the first, writes nothing after it, and gives it to `take` and to `error`.
-public struct JsonWriter {
+public struct JsonWriter : IEncoder {
     string buffer
     // Whether each of the arrays and objects open is an array, the innermost in the lowest bit,
-    // for the 64 outermost; those opened inside them are on `deep`, a `[` or a `{` each.
+    // for the 64 outermost; those opened inside them are on `deep`, a `[`, a `{` or, for a map,
+    // an `m` each.
     ulong kinds
+    // Whether each of the objects open is a map, whose names come as the values a key is, as
+    // `kinds` keeps them, and whether the innermost is one.
+    ulong maps
+    bool map
+    // The innermost is a map whose keys are written where they come: on one line, and not put in
+    // order.
+    bool keyed
     nint levels
     List<byte> deep
     int expect
@@ -1432,13 +1477,32 @@ public struct JsonWriter {
     // How many spaces a level is further in; -1 for one line with no spaces.
     int spaces
     bool html
-    // The first error, one of `JsonWroteNotFinite` and `JsonWroteTooDeep`, or `JsonWroteWell`.
+    // The first error, one of `JsonWroteNotFinite`, `JsonWroteTooDeep` and `JsonWroteNowhere`, or
+    // `JsonWroteWell`.
     int fault
+    // The case the names of a type are written in.
+    NameCase case
+    // The text is on one line and every field is written: the name of a field is one copy.
+    bool plain
+    // Whether a field that holds `null` is written; where it is not, the name of a field waits
+    // in `held` for its value.
+    bool nulls
+    string held
+    // Whether the keys of a map are put in order, how many maps open are being put in order, and
+    // what is kept of them until each ends.
+    bool sorted
+    nint apart
+    JsonSorting*? sorting
 
-    // A writer of one value, with the `maxDepth`, the `indent` and the `escapeHtml` of `options`.
+    // A writer of one value, with the `maxDepth`, the `indent`, the `escapeHtml`, the `names`, the
+    // `writeNulls` and the `sortKeys` of `options`.
     public JsonWriter create(JsonOptions options = JsonOptions {}) {
         options.check()
-        return JsonWriter { buffer = string.withCapacity(64), kinds = 0, levels = 0, deep = List<byte>(), expect = JsonWriteTop, first = true, limit = (nint)options.maxDepth, spaces = options.indent ?? -1, html = options.escapeHtml, fault = JsonWroteWell }
+        JsonSorting*? sorting = null
+        if options.sortKeys {
+            sorting = new JsonSorting { around = List<string>(), keys = List<string>(), starts = List<nint>(), frames = List<nint>() }
+        }
+        return JsonWriter { buffer = string.withCapacity(64), kinds = 0, maps = 0, map = false, keyed = false, levels = 0, deep = List<byte>(), expect = JsonWriteTop, first = true, limit = (nint)options.maxDepth, spaces = options.indent ?? -1, html = options.escapeHtml, fault = JsonWroteWell, case = options.names, plain = options.writeNulls && options.indent is null, nulls = options.writeNulls, held = "", sorted = options.sortKeys, apart = 0, sorting = sorting }
     }
 
     // `{`: an object begins, whose members follow, each a `name` and its value, up to `endObject`.
@@ -1447,15 +1511,15 @@ public struct JsonWriter {
             this.fail(JsonWroteTooDeep)
             return
         }
-        if this.ready() {
-            this.enter('{')
+        if this.expect == JsonWriteValue || (this.expect == JsonWriteNext && this.comma()) || this.valueElse() {
+            this.enter('{', false)
             this.expect = JsonWriteName
         }
     }
 
     // `}`: the object open ends.
     public void endObject(ref this) {
-        if this.expect != JsonWriteName {
+        if this.expect != JsonWriteName || this.map {
             this.wrongEnd("endObject", "object")
             return
         }
@@ -1469,33 +1533,31 @@ public struct JsonWriter {
             this.fail(JsonWroteTooDeep)
             return
         }
-        if this.ready() {
-            this.enter('[')
+        if this.expect == JsonWriteValue || (this.expect == JsonWriteNext && this.comma()) || this.valueElse() {
+            this.enter('[', false)
             this.expect = JsonWriteItem
         }
     }
 
     // `]`: the array open ends.
     public void endArray(ref this) {
-        if this.expect != JsonWriteItem {
+        if this.expect != JsonWriteItem && this.expect != JsonWriteNext {
             this.wrongEnd("endArray", "array")
             return
         }
         this.leave(']')
     }
 
-    // The name of a member of the object open, before its value.
+    // The name of a member of the object open, before its value; of a map, the key of an entry.
     public void name(ref this, read string name) {
         if this.expect != JsonWriteName {
             this.wrongName(name)
             return
         }
-        if !this.first {
-            this.buffer.write(',')
-        }
-        this.first = false
-        if this.spaces >= 0 {
-            this.line(this.levels)
+        if this.sorted && this.map {
+            this.entry(name)
+        } else {
+            this.member()
         }
         jsonWriteText(ref this.buffer, name, this.html)
         this.buffer.write(':')
@@ -1505,17 +1567,21 @@ public struct JsonWriter {
         this.expect = JsonWriteValue
     }
 
-    // A text, in quotes and escaped.
+    // A text, in quotes and escaped. Where the key of a map is waited for, it is the key.
     public void writeString(ref this, read string value) {
-        if this.ready() {
+        if this.expect == JsonWriteName {
+            this.key(value)
+        } else if this.ready() {
             jsonWriteText(ref this.buffer, value, this.html)
         }
     }
 
-    // A whole number.
+    // A whole number. Where the key of a map is waited for, it is the key, in quotes: `"12"`.
     public void writeLong(ref this, long value) {
         if this.ready() {
             this.buffer.write(value)
+        } else {
+            this.keyLong(value)
         }
     }
 
@@ -1524,37 +1590,212 @@ public struct JsonWriter {
     public void writeUlong(ref this, ulong value) {
         if this.ready() {
             this.buffer.write(value)
+        } else {
+            this.keyUlong(value)
         }
     }
 
     // A number with a fraction, in the fewest digits that read back as the same `double`, always
     // with a `.` or an exponent: `2.0`. A `NaN` or an infinity is the error `NotFinite`.
     public void writeDouble(ref this, double value) {
-        if !value.isFinite() && this.waits() {
-            this.fail(JsonWroteNotFinite)
-            return
-        }
-        if this.ready() {
+        if !value.isFinite() {
+            this.unwritten(JsonWroteNotFinite)
+        } else if this.value() {
             jsonWriteDouble(ref this.buffer, value)
         }
     }
 
     // `true` or `false`.
     public void writeBool(ref this, bool value) {
-        if this.ready() {
-            if value {
-                this.buffer.write("true")
-            } else {
-                this.buffer.write("false")
+        if !this.value() {
+            return
+        }
+        if value {
+            this.buffer.write("true")
+        } else {
+            this.buffer.write("false")
+        }
+    }
+
+    // `null`. As the value of a field named by `field`, where `writeNulls` is `false`, nothing:
+    // the field is left out.
+    public void writeNull(ref this) {
+        if this.expect == JsonWriteHeld {
+            this.expect = JsonWriteName
+        } else if this.value() {
+            this.buffer.write("null")
+        }
+    }
+
+    // The calls of `IEncoder` (choice 3198), by which a value of a type writes itself: with those
+    // above, of the same names, what `Json.encode` writes a type through, and what a program
+    // writes one through in the middle of its own tokens, `order.encode(ref writer)`.
+
+    // JSON is read by people: a `Duration` is written as its text.
+    public bool readable(read this) {
+        return true
+    }
+
+    // Whether an error is kept, and nothing more is written.
+    public bool stopped(read this) {
+        return this.expect == JsonWriteFailed
+    }
+
+    // Nothing: JSON says what a value is, and a `T?` that holds one is the value.
+    public void writeNotNull(ref this) {
+    }
+
+    public void writeSbyte(ref this, sbyte value) {
+        this.writeLong(value)
+    }
+
+    public void writeByte(ref this, byte value) {
+        this.writeLong(value)
+    }
+
+    public void writeShort(ref this, short value) {
+        this.writeLong(value)
+    }
+
+    public void writeUshort(ref this, ushort value) {
+        this.writeLong(value)
+    }
+
+    public void writeInt(ref this, int value) {
+        this.writeLong(value)
+    }
+
+    public void writeUint(ref this, uint value) {
+        this.writeLong(value)
+    }
+
+    // A `float`, in the fewest digits that read back as the same `float`.
+    public void writeFloat(ref this, float value) {
+        if !value.isFinite() {
+            this.unwritten(JsonWroteNotFinite)
+        } else if this.value() {
+            jsonWriteFloat(ref this.buffer, value)
+        }
+    }
+
+    // A text of one character.
+    public void writeChar(ref this, char value) {
+        var text = ""
+        text.write(value)
+        this.writeString(read text)
+    }
+
+    // Bytes, as a text in Base64 with its padding (RFC 4648).
+    public void writeBytes(ref this, read byte[] value) {
+        if this.value() {
+            this.buffer.write('"')
+            Base64.encodeInto(ref this.buffer, value)
+            this.buffer.write('"')
+        }
+    }
+
+    // A moment, as a text in RFC 3339; a kind that comes later, as the text it has.
+    public void writeSpecial(ref this, read SpecialValue value) {
+        this.writeString(read $"{value}".toString())
+    }
+
+    // A list is an array.
+    public void beginList(ref this, nint count) {
+        this.beginArray()
+    }
+
+    public void endList(ref this) {
+        this.endArray()
+    }
+
+    // A map is an object whose names are its keys, each written as a value: a text, a whole
+    // number or a variant of an enum, the last two in quotes.
+    public void beginMap(ref this, nint count) {
+        if this.levels >= this.limit && this.waits() {
+            this.fail(JsonWroteTooDeep)
+            return
+        }
+        if this.expect == JsonWriteValue || (this.expect == JsonWriteNext && this.comma()) || this.valueElse() {
+            this.enter('{', true)
+            this.expect = JsonWriteName
+            if this.sorted {
+                this.begun()
             }
         }
     }
 
-    // `null`.
-    public void writeNull(ref this) {
-        if this.ready() {
-            this.buffer.write("null")
+    public void endMap(ref this) {
+        if this.expect != JsonWriteName || !this.map {
+            this.wrongEnd("endMap", "map")
+            return
         }
+        if this.sorted {
+            this.ordered()
+        }
+        this.leave('}')
+    }
+
+    // A struct is an object.
+    public void beginStruct(ref this, read TypeNames names) {
+        this.beginObject()
+    }
+
+    // The name of the field that comes, in the case of the options, copied as the table of the
+    // type holds it: no name of a field needs an escape (choice 3227).
+    public void field(ref this, read TypeNames names, nint index) {
+        if this.expect == JsonWriteName && this.plain && !this.first {
+            this.buffer.write(names.label(index, this.case))
+            this.expect = JsonWriteValue
+        } else {
+            this.fieldElse(names, index)
+        }
+    }
+
+    public void endStruct(ref this) {
+        this.endObject()
+    }
+
+    // A variant of an enum is its name, a text. Where the key of a map is waited for, the key.
+    public void writeVariant(ref this, read TypeNames names, nint index) {
+        if this.expect == JsonWriteName {
+            this.key(names.name(index, this.case))
+        } else if this.ready() {
+            this.buffer.write('"')
+            this.buffer.write(names.name(index, this.case))
+            this.buffer.write('"')
+        }
+    }
+
+    // A variant of a union is an object whose first member names it, `"type"` in the case of the
+    // options (choices 3088 and 3258), before what it carries: `{"type":"Circle","radius":3}`.
+    public void beginVariant(ref this, read TypeNames names, nint index) {
+        if this.levels >= this.limit && this.waits() {
+            this.fail(JsonWroteTooDeep)
+            return
+        }
+        if this.expect == JsonWriteValue || (this.expect == JsonWriteNext && this.comma()) || this.valueElse() {
+            this.enter('{', false)
+            this.first = false
+            if this.spaces >= 0 {
+                this.line(this.levels)
+            }
+            match this.case {
+                Pascal => this.buffer.write("\"Type\":")
+                UpperSnake => this.buffer.write("\"TYPE\":")
+                _ => this.buffer.write("\"type\":")
+            }
+            if this.spaces >= 0 {
+                this.buffer.write(' ')
+            }
+            this.buffer.write('"')
+            this.buffer.write(names.name(index, this.case))
+            this.buffer.write('"')
+            this.expect = JsonWriteName
+        }
+    }
+
+    public void endVariant(ref this) {
+        this.endObject()
     }
 
     // The error that stopped the writing, if one did: nothing was written after it, so what the
@@ -1578,14 +1819,18 @@ public struct JsonWriter {
             return Error(this.kept())
         }
         if this.expect != JsonWriteDone {
-            this.unfinished()
+            this.unfinished("JsonWriter.take")
         }
         return Ok(this.buffer)
     }
 
     // Passes what is written on to `writer` and holds none of it after, at any place of the value;
-    // the stream itself is not flushed.
+    // the stream itself is not flushed. While a map whose keys are put in order is open, nothing
+    // is passed on: its entries wait for its end.
     public Result<void, IoError> flushTo(ref this, ref IWriter writer) {
+        if this.apart > 0 {
+            return Ok()
+        }
         try writer.writeBytes(this.buffer.asBytes())
         this.buffer.clear()
         return Ok()
@@ -1593,30 +1838,66 @@ public struct JsonWriter {
 
     // The same, without holding the thread while the bytes go.
     public async Result<void, IoError> flushToAsync(ref this, ref IAsyncWriter writer, read CancellationToken token = CancellationToken.None) {
+        if this.apart > 0 {
+            return Ok()
+        }
         try await writer.writeBytesAsync(this.buffer.asBytes(), token)
         this.buffer.clear()
         return Ok()
     }
 
-    // Before a value: the comma and the line it goes on. `false` when nothing is to be written.
+    // Before a whole number: the comma and the line it goes on. `false` when nothing is to be
+    // written here: an error is kept, or the key of a map is waited for, which the number then
+    // is. The value of a name is the way taken most, and is written here.
     bool ready(ref this) {
-        if this.expect == JsonWriteItem {
-            if !this.first {
-                this.buffer.write(',')
-            }
-            this.first = false
-            if this.spaces >= 0 {
-                this.line(this.levels)
-            }
-            return true
-        }
         if this.expect == JsonWriteValue {
             this.expect = JsonWriteName
+            return true
+        }
+        return (this.expect == JsonWriteNext && this.comma()) || this.readyElse()
+    }
+
+    // The same before a value that is the key of no map: where one is waited for, it is the
+    // program's mistake. `false` when an error is kept.
+    bool value(ref this) {
+        if this.expect == JsonWriteValue {
+            this.expect = JsonWriteName
+            return true
+        }
+        return (this.expect == JsonWriteNext && this.comma()) || this.valueElse()
+    }
+
+    bool valueElse(ref this) {
+        return this.readyElse() || this.refuse()
+    }
+
+    bool comma(ref this) {
+        this.buffer.write(',')
+        return true
+    }
+
+    bool readyElse(ref this) {
+        if this.expect == JsonWriteItem {
+            this.memberElse()
+            if this.spaces < 0 {
+                this.expect = JsonWriteNext
+            }
             return true
         }
         if this.expect == JsonWriteTop {
             this.expect = JsonWriteDone
             return true
+        }
+        if this.expect == JsonWriteHeld {
+            this.member()
+            this.buffer.write('"')
+            this.buffer.write(read this.held)
+            this.colon()
+            this.expect = JsonWriteName
+            return true
+        }
+        if this.expect == JsonWriteName && this.map {
+            return false
         }
         return this.refuse()
     }
@@ -1624,7 +1905,7 @@ public struct JsonWriter {
     // Whether a value may come here, asked before an error is kept in its place: a value where
     // none may come is the program's mistake first.
     bool waits(read this) {
-        if this.expect == JsonWriteItem || this.expect == JsonWriteValue || this.expect == JsonWriteTop {
+        if this.expect == JsonWriteItem || this.expect == JsonWriteNext || this.expect == JsonWriteValue || this.expect == JsonWriteTop || this.expect == JsonWriteHeld {
             return true
         }
         return this.refuse()
@@ -1632,6 +1913,9 @@ public struct JsonWriter {
 
     // A value where none is waited for: the program's mistake, unless an error is kept.
     bool refuse(read this) {
+        if this.expect == JsonWriteName && this.map {
+            panic("JsonWriter: the key of a map is a text, a whole number or a variant of an enum")
+        }
         if this.expect == JsonWriteName {
             panic("JsonWriter: a value of an object is written after its name: `name` comes first")
         }
@@ -1641,18 +1925,138 @@ public struct JsonWriter {
         return false
     }
 
+    // A value JSON cannot write, where one may come: the error is kept.
+    void unwritten(ref this, int fault) {
+        if this.waits() {
+            this.fail(fault)
+        }
+    }
+
+    // A text where a name is waited for: the key of an entry of the map open. After another
+    // entry, on one line, it is written here.
+    void key(ref this, read string name) {
+        if this.keyed && !this.first && this.comma() {
+            jsonWriteText(ref this.buffer, name, this.html)
+            this.keyEnd()
+        } else {
+            this.keyElse(name)
+        }
+    }
+
+    void keyEnd(ref this) {
+        this.buffer.write(':')
+        this.expect = JsonWriteValue
+    }
+
+    void keyElse(ref this, read string name) {
+        if !this.map {
+            _ = this.refuse()
+            return
+        }
+        this.name(name)
+    }
+
+    // A whole number where no value is written: the key of an entry of the map open, in quotes,
+    // or nothing after an error.
+    void keyLong(ref this, long value) {
+        if this.expect != JsonWriteName {
+            return
+        }
+        if this.sorted {
+            this.keyElse(read $"{value}".toString())
+            return
+        }
+        this.member()
+        this.buffer.write('"')
+        this.buffer.write(value)
+        this.colon()
+        this.expect = JsonWriteValue
+    }
+
+    void keyUlong(ref this, ulong value) {
+        if this.expect != JsonWriteName {
+            return
+        }
+        if this.sorted {
+            this.keyElse(read $"{value}".toString())
+            return
+        }
+        this.member()
+        this.buffer.write('"')
+        this.buffer.write(value)
+        this.colon()
+        this.expect = JsonWriteValue
+    }
+
+    // The name of a field where it is not one copy: the first of its struct, on a line of its
+    // own, kept until its value comes, or a mistake.
+    void fieldElse(ref this, read TypeNames names, nint index) {
+        if this.expect != JsonWriteName {
+            this.wrongField()
+            return
+        }
+        if !this.nulls {
+            this.held.clear()
+            this.held.write(names.name(index, this.case))
+            this.expect = JsonWriteHeld
+            return
+        }
+        this.member()
+        this.buffer.write(names.label(index, this.case)[1..])
+        if this.spaces >= 0 {
+            this.buffer.write(' ')
+        }
+        this.expect = JsonWriteValue
+    }
+
+    // Before a member of the object open or an item of the array open: its comma and the line it
+    // goes on.
+    void member(ref this) {
+        if this.first || this.spaces >= 0 {
+            this.memberElse()
+        } else {
+            this.buffer.write(',')
+        }
+    }
+
+    void memberElse(ref this) {
+        if !this.first {
+            this.buffer.write(',')
+        }
+        this.first = false
+        if this.spaces >= 0 {
+            this.line(this.levels)
+        }
+    }
+
+    // After a name written as it is: the quote that ends it and its colon.
+    void colon(ref this) {
+        this.buffer.write("\":")
+        if this.spaces >= 0 {
+            this.buffer.write(' ')
+        }
+    }
+
     // An array or an object begins, with its mark.
-    void enter(ref this, char mark) {
+    void enter(ref this, char mark, bool map) {
         if this.levels < 64 {
             this.kinds = this.kinds << 1
+            this.maps = this.maps << 1
             if mark == '[' {
                 this.kinds |= 1
             }
+            if map {
+                this.maps |= 1
+            }
+        } else if map {
+            this.deep.add((byte)'m')
         } else {
             this.deep.add((byte)mark)
         }
         this.levels += 1
         this.first = true
+        this.map = map
+        this.keyed = map && this.spaces < 0 && !this.sorted
         this.buffer.write(mark)
     }
 
@@ -1662,6 +2066,7 @@ public struct JsonWriter {
             _ = this.deep.removeLast()
         } else {
             this.kinds = this.kinds >> 1
+            this.maps = this.maps >> 1
         }
         this.levels -= 1
         if this.spaces >= 0 && !this.first {
@@ -1669,18 +2074,92 @@ public struct JsonWriter {
         }
         this.buffer.write(mark)
         this.first = false
+        this.map = false
+        this.keyed = false
         if this.levels == 0 {
             this.expect = JsonWriteDone
         } else if this.levels > 64 {
-            if this.deep[this.deep.length() - 1] == '[' {
-                this.expect = JsonWriteItem
+            byte around = this.deep[this.deep.length() - 1]
+            if around == '[' {
+                this.expect = this.item()
             } else {
                 this.expect = JsonWriteName
+                this.map = around == 'm'
             }
         } else if (this.kinds & 1) != 0 {
-            this.expect = JsonWriteItem
+            this.expect = this.item()
         } else {
             this.expect = JsonWriteName
+            this.map = (this.maps & 1) != 0
+        }
+        this.keyed = this.map && this.spaces < 0 && !this.sorted
+    }
+
+    // What an array waits for after a value of it: on one line, a comma and the next.
+    int item(read this) {
+        if this.spaces < 0 {
+            return JsonWriteNext
+        }
+        return JsonWriteItem
+    }
+
+    // A map whose keys are put in order begins: its entries are written into a text of their
+    // own, and the text around it waits.
+    void begun(ref this) {
+        var sorting = this.sorting.take()
+        if sorting is not null {
+            sorting.frames.add(sorting.starts.length())
+            var entries = string.withCapacity(64)
+            swap(ref this.buffer, ref entries)
+            sorting.around.add(entries)
+            this.apart += 1
+            this.sorting = sorting
+        }
+    }
+
+    // An entry of a map whose keys are put in order begins: where, and its key.
+    void entry(ref this, read string key) {
+        var sorting = this.sorting.take()
+        if sorting is not null {
+            sorting.starts.add(this.buffer.length())
+            sorting.keys.add(key.clone())
+            this.sorting = sorting
+        }
+    }
+
+    // The map that ends has its entries put into the text around it in the order of the bytes of
+    // their keys, each with its comma and its line.
+    void ordered(ref this) {
+        var sorting = this.sorting.take()
+        if sorting is not null {
+            nint from = sorting.frames.removeLast() ?? 0
+            nint count = sorting.starts.length() - from
+            var entries = sorting.around.removeLast() ?? ""
+            swap(ref this.buffer, ref entries)
+            var order = List<nint>.withCapacity(count)
+            for i in 0..count {
+                order.add(i)
+            }
+            order.sortBy((a, b) => sorting.keys[from + a].compare(sorting.keys[from + b]))
+            // What the values of the entries left of `first` is theirs: no entry is written yet.
+            this.first = true
+            for place in 0..count {
+                nint at = order[place]
+                nint start = sorting.starts[from + at]
+                nint end = entries.length()
+                if at + 1 < count {
+                    end = sorting.starts[from + at + 1]
+                }
+                this.member()
+                this.buffer.write(entries[start..end])
+            }
+            while sorting.starts.length() > from {
+                _ = sorting.starts.removeLast()
+                _ = sorting.keys.removeLast()
+            }
+            this.first = count == 0
+            this.apart -= 1
+            this.sorting = sorting
         }
     }
 
@@ -1709,26 +2188,38 @@ public struct JsonWriter {
         return JsonError { line = 0, column = 0, kind = JsonErrorKind.NotFinite }
     }
 
-    // The text is asked for before the value has ended.
-    void unfinished(read this) {
+    // The text is asked for before the value has ended: by `take`, or by a call of `Json` after
+    // the `encode` of a type that left its value open.
+    void unfinished(read this, read string call) {
         if this.expect == JsonWriteTop {
-            panic("JsonWriter.take: no value is written yet")
+            panic($"{call}: no value is written yet")
         }
-        if this.expect == JsonWriteValue {
-            panic("JsonWriter.take: the last name has no value yet")
+        if this.expect == JsonWriteValue || this.expect == JsonWriteHeld {
+            panic($"{call}: the last name has no value yet")
         }
-        panic($"JsonWriter.take: the value has not ended: {this.levels} of its arrays and objects are open")
+        panic($"{call}: the value has not ended: {this.levels} of its arrays and objects are open")
+    }
+
+    // The value has ended, or an error is kept: else the `encode` that wrote it left it open, which
+    // is the mistake of the type, said of the `call` that wrote it.
+    void whole(read this, read string call) {
+        if this.fault == JsonWroteWell && this.expect != JsonWriteDone {
+            this.unfinished(call)
+        }
     }
 
     void wrongEnd(read this, read string call, read string kind) {
         if this.expect == JsonWriteFailed {
             return
         }
-        if this.expect == JsonWriteValue {
+        if this.expect == JsonWriteValue || this.expect == JsonWriteHeld {
             panic($"JsonWriter.{call}: the last name has no value yet")
         }
-        if this.expect == JsonWriteItem {
+        if this.expect == JsonWriteItem || this.expect == JsonWriteNext {
             panic($"JsonWriter.{call}: an array is open, which `endArray` ends")
+        }
+        if this.expect == JsonWriteName && this.map {
+            panic($"JsonWriter.{call}: a map is open, which `endMap` ends")
         }
         if this.expect == JsonWriteName {
             panic($"JsonWriter.{call}: an object is open, which `endObject` ends")
@@ -1740,10 +2231,20 @@ public struct JsonWriter {
         if this.expect == JsonWriteFailed {
             return
         }
-        if this.expect == JsonWriteValue {
+        if this.expect == JsonWriteValue || this.expect == JsonWriteHeld {
             panic($"JsonWriter.name({jsonQuoted(name)}): the name before it has no value yet")
         }
         panic($"JsonWriter.name({jsonQuoted(name)}): a name is written in an object, before each of its values")
+    }
+
+    void wrongField(read this) {
+        if this.expect == JsonWriteFailed {
+            return
+        }
+        if this.expect == JsonWriteValue || this.expect == JsonWriteHeld {
+            panic("JsonWriter.field: the field before it has no value yet")
+        }
+        panic("JsonWriter.field: a field is named in a struct or a variant, before each of its values")
     }
 
     bool failed(read this) {
@@ -1751,10 +2252,35 @@ public struct JsonWriter {
     }
 }
 
+// What a `JsonWriter` keeps of the maps whose keys it puts in order (`JsonOptions.sortKeys`), the
+// innermost last: the text around each, where each entry of each begins in the text they are
+// written into, the key of each as it is before its escapes, and where the entries of each map
+// begin among those of all.
+struct JsonSorting {
+    List<string> around
+    List<string> keys
+    List<nint> starts
+    List<nint> frames
+}
+
+// A `float` in the fewest digits that read back as the same `float`, always with a `.` or an
+// exponent.
+void jsonWriteFloat(ref string target, float value) {
+    nint start = target.length()
+    target.write(value)
+    var bytes = target[start..].asBytes()
+    for b in bytes {
+        if b == '.' || b == 'e' {
+            return
+        }
+    }
+    target.write(".0")
+}
+
 // `value` written through `w`, where the writer waits for a value: the one value of the writer, the
 // value of a name, or a value of an array.
 void jsonWriteValue(ref JsonWriter w, read JsonValue value) {
-    if w.ready() {
+    if w.value() {
         jsonWriteInside(ref w, value, w.levels)
     }
 }
@@ -1995,6 +2521,334 @@ Result<void, IoError> jsonWriteDeep(ref JsonWriter w, read JsonValue value, nint
         }
     }
     return Ok()
+}
+
+// `value` told to an encoder, at `level` of the values of JSON around it that this walk went
+// into. What is in an array or an object is told by calling this again; where the stack runs low,
+// which is looked at every 16 levels, the rest is told by `jsonEncodeDeep` with lists of its own,
+// so that a value however deep is told up to the limit of the encoder. An encoder that has stopped
+// is told nothing more.
+void jsonEncodeInside<E>(read JsonValue value, ref E to, nint level) where E : IEncoder {
+    match value {
+        Null => to.writeNull()
+        Bool(b) => to.writeBool(b)
+        Integer(n) => to.writeLong(n)
+        Number(d) => to.writeDouble(d)
+        String(s) => to.writeString(s)
+        Array(items) => {
+            if to.stopped() {
+                return
+            }
+            if (level & 15) == 15 && System.stackLow() {
+                jsonEncodeDeep(value, ref to)
+                return
+            }
+            to.beginList(items.length())
+            for item in items {
+                jsonEncodeInside(item, ref to, level + 1)
+            }
+            to.endList()
+        }
+        Object(members) => {
+            if to.stopped() {
+                return
+            }
+            if (level & 15) == 15 && System.stackLow() {
+                jsonEncodeDeep(value, ref to)
+                return
+            }
+            to.beginMap(members.length())
+            // The members read here, not through `names()`: see `JsonObject.equals`. An empty
+            // object has none.
+            var inner = read members.inner
+            if inner is not null {
+                for i in 0..inner.keys.length() {
+                    to.writeString(inner.keys[i])
+                    jsonEncodeInside(inner.values[i], ref to, level + 1)
+                }
+            }
+            to.endMap()
+        }
+    }
+}
+
+// Tells the encoder that an array or an object begins, and gives `true`; any other value is told
+// whole, and `false` given.
+bool jsonEncodeOpens<E>(read JsonValue value, ref E to) where E : IEncoder {
+    match value {
+        Array(items) => {
+            to.beginList(items.length())
+            return true
+        }
+        Object(members) => {
+            to.beginMap(members.length())
+            return true
+        }
+        _ => jsonEncodeInside(value, ref to, 0)
+    }
+    return false
+}
+
+// `value`, an array or an object, told to an encoder with the arrays and objects open kept on
+// lists, not in a recursion, so it asks nothing of the stack: what `jsonEncodeInside` goes on with
+// where the stack runs low.
+void jsonEncodeDeep<E>(read JsonValue value, ref E to) where E : IEncoder {
+    if !jsonEncodeOpens(value, ref to) {
+        return
+    }
+    // The arrays and objects open, the innermost last, and the place of the item each tells next.
+    var open = List<read JsonValue>()
+    var next = List<nint>()
+    open.add(value)
+    next.add(0)
+    while open.length() > 0 {
+        nint last = open.length() - 1
+        nint at = next[last]
+        bool inside = false
+        match open[last] {
+            Array(items) => {
+                while at < items.length() && !to.stopped() {
+                    var item = items[at]
+                    at += 1
+                    if jsonEncodeOpens(item, ref to) {
+                        next[last] = at
+                        open.add(item)
+                        next.add(0)
+                        inside = true
+                        break
+                    }
+                }
+                if !inside {
+                    to.endList()
+                }
+            }
+            Object(members) => {
+                var inner = read members.inner
+                if inner is not null {
+                    while at < inner.keys.length() && !to.stopped() {
+                        to.writeString(inner.keys[at])
+                        var item = inner.values[at]
+                        at += 1
+                        if jsonEncodeOpens(item, ref to) {
+                            next[last] = at
+                            open.add(item)
+                            next.add(0)
+                            inside = true
+                            break
+                        }
+                    }
+                }
+                if !inside {
+                    to.endMap()
+                }
+            }
+            _ => {}
+        }
+        if !inside {
+            _ = open.removeLast()
+            _ = next.removeLast()
+        }
+    }
+}
+
+// The encoder `Json.encodeTo` writes a value through: a `JsonWriter`, and the stream its text is
+// passed on to each time it holds a block, so that a value of any size is written with a buffer of
+// one (choice 3238). An error of the stream is kept, the first, and the writer stops.
+struct JsonStream<from stream> : IEncoder {
+    JsonWriter w
+    ref IWriter stream
+    IoError? failed
+
+    // Passes the text on once it is a block, unless a map whose keys are put in order is open.
+    void pass(ref this) {
+        if this.w.buffer.length() >= JsonBlock && this.w.apart == 0 {
+            this.send()
+        }
+    }
+
+    void send(ref this) {
+        match this.stream.writeBytes(this.w.buffer.asBytes()) {
+            Ok => this.w.buffer.clear()
+            Error(cause) => {
+                this.failed = cause
+                this.w.fail(JsonWroteNowhere)
+            }
+        }
+    }
+
+    // A `JsonValue`, written as `jsonWriteDeep` writes it, in blocks, with no call of the model
+    // between its values.
+    void whole(ref this, read JsonValue value) {
+        if !this.w.value() {
+            return
+        }
+        match jsonWriteDeep(ref this.w, value, this.w.levels, ref this.stream, JsonBlock) {
+            Ok => {}
+            Error(cause) => {
+                this.failed = cause
+                this.w.fail(JsonWroteNowhere)
+            }
+        }
+    }
+
+    // What the call that started the writing gives: the error of the stream, what JSON could not
+    // write, or nothing once the rest of the text is passed on.
+    Result<void, JsonError> end(ref this) {
+        var failed = this.failed.take()
+        if failed is not null {
+            return Error(JsonError { line = 0, column = 0, kind = JsonErrorKind.Write(failed) })
+        }
+        if this.w.fault != JsonWroteWell {
+            return Error(this.w.kept())
+        }
+        if this.w.expect != JsonWriteDone {
+            this.w.unfinished("Json.encodeTo")
+        }
+        // Nothing is left when the last block ended with the value.
+        if this.w.buffer.length() == 0 {
+            return Ok()
+        }
+        match this.stream.writeBytes(this.w.buffer.asBytes()) {
+            Ok => return Ok()
+            Error(cause) => return Error(JsonError { line = 0, column = 0, kind = JsonErrorKind.Write(cause) })
+        }
+    }
+
+    public bool readable(read this) {
+        return true
+    }
+
+    public bool stopped(read this) {
+        return this.w.stopped()
+    }
+
+    public void writeNull(ref this) {
+        this.w.writeNull()
+        this.pass()
+    }
+
+    public void writeNotNull(ref this) {
+    }
+
+    public void writeBool(ref this, bool value) {
+        this.w.writeBool(value)
+        this.pass()
+    }
+
+    public void writeSbyte(ref this, sbyte value) {
+        this.w.writeLong(value)
+        this.pass()
+    }
+
+    public void writeByte(ref this, byte value) {
+        this.w.writeLong(value)
+        this.pass()
+    }
+
+    public void writeShort(ref this, short value) {
+        this.w.writeLong(value)
+        this.pass()
+    }
+
+    public void writeUshort(ref this, ushort value) {
+        this.w.writeLong(value)
+        this.pass()
+    }
+
+    public void writeInt(ref this, int value) {
+        this.w.writeLong(value)
+        this.pass()
+    }
+
+    public void writeUint(ref this, uint value) {
+        this.w.writeLong(value)
+        this.pass()
+    }
+
+    public void writeLong(ref this, long value) {
+        this.w.writeLong(value)
+        this.pass()
+    }
+
+    public void writeUlong(ref this, ulong value) {
+        this.w.writeUlong(value)
+        this.pass()
+    }
+
+    public void writeFloat(ref this, float value) {
+        this.w.writeFloat(value)
+        this.pass()
+    }
+
+    public void writeDouble(ref this, double value) {
+        this.w.writeDouble(value)
+        this.pass()
+    }
+
+    public void writeChar(ref this, char value) {
+        this.w.writeChar(value)
+        this.pass()
+    }
+
+    public void writeString(ref this, read string value) {
+        this.w.writeString(value)
+        this.pass()
+    }
+
+    public void writeBytes(ref this, read byte[] value) {
+        this.w.writeBytes(value)
+        this.pass()
+    }
+
+    public void writeSpecial(ref this, read SpecialValue value) {
+        this.w.writeSpecial(value)
+        this.pass()
+    }
+
+    public void beginList(ref this, nint count) {
+        this.w.beginArray()
+    }
+
+    public void endList(ref this) {
+        this.w.endArray()
+        this.pass()
+    }
+
+    public void beginMap(ref this, nint count) {
+        this.w.beginMap(count)
+    }
+
+    public void endMap(ref this) {
+        this.w.endMap()
+        this.pass()
+    }
+
+    public void beginStruct(ref this, read TypeNames names) {
+        this.w.beginObject()
+    }
+
+    public void field(ref this, read TypeNames names, nint index) {
+        this.w.field(names, index)
+    }
+
+    public void endStruct(ref this) {
+        this.w.endObject()
+        this.pass()
+    }
+
+    public void writeVariant(ref this, read TypeNames names, nint index) {
+        this.w.writeVariant(names, index)
+        this.pass()
+    }
+
+    public void beginVariant(ref this, read TypeNames names, nint index) {
+        this.w.beginVariant(names, index)
+    }
+
+    public void endVariant(ref this) {
+        this.w.endObject()
+        this.pass()
+    }
 }
 
 // A name or a string of a text of JSON as a `JsonReader` lends it (choice 3248): the text between

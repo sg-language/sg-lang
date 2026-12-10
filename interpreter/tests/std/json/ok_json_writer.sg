@@ -106,8 +106,7 @@ void shapes() {
     var page = JsonValue.String("</script> & more")
     print(page)
     print($"in a text: {page}")
-    print(page.toJson())
-    print(page.toJson(JsonOptions { escapeHtml = false }))
+    print(Json.encode(read page) ?? "-")
     print(Json.encode(read page, JsonOptions { escapeHtml = false }) ?? "-")
 }
 

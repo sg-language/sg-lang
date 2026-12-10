@@ -16,6 +16,10 @@ struct Lines : IEncoder {
         return this.human
     }
 
+    public bool stopped(read this) {
+        return false
+    }
+
     void put(ref this, read string text) {
         var line = ""
         for _ in 0..this.depth {

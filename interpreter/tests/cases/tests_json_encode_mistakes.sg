@@ -1,0 +1,256 @@
+// An `encode` written by hand is held to the structure of JSON by the writer it writes into
+// (choices 3240 and 3257), through `Json.encode` and through `Json.encodeTo` alike: each of its
+// mistakes is a panic, shown where it is made, and none a text that is not JSON.
+
+struct Mistake : IEncodable {
+    int which
+
+    public void encode<E>(read this, ref E to) where E : IEncoder {
+        match this.which {
+            // The key of a map is a text, a whole number or a variant of an enum.
+            0 => {
+                to.beginMap(1)
+                to.writeDouble(1.5)
+            }
+            1 => {
+                to.beginMap(1)
+                to.writeBool(true)
+            }
+            2 => {
+                to.beginMap(1)
+                to.writeNull()
+            }
+            3 => {
+                to.beginMap(1)
+                to.beginList(0)
+            }
+            4 => {
+                to.beginMap(1)
+                to.beginStruct(read Names)
+            }
+            5 => {
+                to.beginMap(1)
+                to.writeBytes("ab".asBytes())
+            }
+            6 => {
+                to.beginMap(1)
+                JsonValue.String("a value of JSON").encode(ref to)
+            }
+            // What begins ends as what it is.
+            7 => {
+                to.beginMap(0)
+                to.endStruct()
+            }
+            8 => {
+                to.beginStruct(read Names)
+                to.endMap()
+            }
+            9 => {
+                to.beginList(0)
+                to.endMap()
+            }
+            10 => {
+                to.beginStruct(read Names)
+                to.endList()
+            }
+            // A key with no value.
+            11 => {
+                to.beginMap(1)
+                to.writeString(read "key")
+                to.endMap()
+            }
+            // A field is named in a struct, once before its value.
+            12 => to.field(read Names, 0)
+            13 => {
+                to.beginList(1)
+                to.field(read Names, 0)
+            }
+            14 => {
+                to.beginStruct(read Names)
+                to.field(read Names, 0)
+                to.field(read Names, 1)
+            }
+            15 => {
+                to.beginStruct(read Names)
+                to.writeLong(1)
+            }
+            16 => {
+                to.beginStruct(read Names)
+                to.field(read Names, 0)
+                to.endStruct()
+            }
+            // One value, whole.
+            17 => {
+                to.writeLong(1)
+                to.writeLong(2)
+            }
+            18 => to.beginStruct(read Names)
+            19 => {
+                to.beginStruct(read Names)
+                to.field(read Names, 0)
+            }
+            _ => {}
+        }
+    }
+}
+
+static TypeNames Names = TypeNames.of("Mistake", "first\nfirst\nfirst\nFirst\nFIRST\nsecond\nsecond\nsecond\nSecond\nSECOND\n")
+
+// A stream that takes everything.
+struct Taken : IWriter {
+    nint bytes
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        this.bytes += bytes.length()
+        return Ok()
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    public Result<void, IoError> close(this) {
+        return Ok()
+    }
+}
+
+void written(int which) {
+    print(Json.encode(read Mistake { which = which }) ?? "an error")
+}
+
+void passedOn(int which) {
+    var stream = Taken { bytes = 0 }
+    match Json.encodeTo(ref stream, read Mistake { which = which }) {
+        Ok => print($"{stream.bytes} bytes")
+        Error(e) => print(e)
+    }
+    _ = stream.close()
+}
+
+test "a fraction as the key of a map" {
+    written(0)
+}
+
+test "a fraction as the key of a map, to a stream" {
+    passedOn(0)
+}
+
+test "a truth as the key" {
+    written(1)
+}
+
+test "null as the key" {
+    written(2)
+}
+
+test "null as the key, to a stream" {
+    passedOn(2)
+}
+
+test "a list as the key" {
+    written(3)
+}
+
+test "a struct as the key" {
+    written(4)
+}
+
+test "bytes as the key" {
+    written(5)
+}
+
+test "a value of JSON as the key" {
+    written(6)
+}
+
+test "a value of JSON as the key, to a stream" {
+    passedOn(6)
+}
+
+test "a map ended as a struct" {
+    written(7)
+}
+
+test "a struct ended as a map" {
+    written(8)
+}
+
+test "a struct ended as a map, to a stream" {
+    passedOn(8)
+}
+
+test "a list ended as a map" {
+    written(9)
+}
+
+test "a struct ended as a list" {
+    written(10)
+}
+
+test "a key with no value" {
+    written(11)
+}
+
+test "a field named outside a struct" {
+    written(12)
+}
+
+test "a field named in a list" {
+    written(13)
+}
+
+test "a field named twice" {
+    written(14)
+}
+
+test "a value of a struct with no field named" {
+    written(15)
+}
+
+test "a field with no value" {
+    written(16)
+}
+
+test "two values" {
+    written(17)
+}
+
+test "two values, to a stream" {
+    passedOn(17)
+}
+
+test "a struct left open" {
+    written(18)
+}
+
+test "a struct left open, to a stream" {
+    passedOn(18)
+}
+
+test "a field left with no value" {
+    written(19)
+}
+
+test "no value at all" {
+    written(20)
+}
+
+test "no value at all, to a stream" {
+    passedOn(20)
+}
+
+// A mistake inside a value: the writer that a type writes itself into among a program's own tokens
+// holds both to the structure.
+test "a type written where a name is waited for" {
+    var w = JsonWriter.create()
+    w.beginObject()
+    Mistake { which = 17 }.encode(ref w)
+}
+
+test "a name written where a type left a field with no value" {
+    var w = JsonWriter.create()
+    w.beginObject()
+    w.name("first")
+    Mistake { which = 19 }.encode(ref w)
+    w.name("second")
+}

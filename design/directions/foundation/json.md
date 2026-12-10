@@ -14,7 +14,10 @@ started (choices
 [3085 to 3088](../../decisions/2026-12-07.md#four-choices-of-json-before-its-part)): `Json.parse` stays and `toJson` goes ([proposal 2](#the-calls)), a union is named by
 `"type"` ([proposal 5](#reading-into-a-type)), and JSON is escaped for HTML by default and a value from a stream
 stops at 1 MiB ([proposal 9](#the-options)). Its first slice, the reader of bytes, was built the day the part
-started ([choices 3248 to 3251](../../decisions/2026-12-09.md#the-first-slice-of-json)).*
+started ([choices 3248 to 3251](../../decisions/2026-12-09.md#the-first-slice-of-json)); its second, the writer, and
+the first of the three parts of its third, a type written, the day after ([choices 3252 to
+3256](../../decisions/2026-12-10.md#the-second-slice-of-json) and [3257 to
+3260](../../decisions/2026-12-10.md#a-type-written-as-json)).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The calls](#the-calls) · [Reading into a type](#reading-into-a-type) ·
@@ -39,22 +42,24 @@ every rival.
 
 ## Where SG stands
 
-- `std.json` reads a text into a `JsonValue` (`Json.parse`) and writes one back (`toJson`), strictly as RFC 8259
-  writes it: a name given twice in one object is an error, nesting stops at 128 unless `JsonOptions.maxDepth`
+- `std.json` reads a text into a `JsonValue` (`Json.parse`) and writes one back (`toJson` when the part started,
+  `Json.encode` since its second slice), strictly as RFC 8259 writes it: a name given twice in one object is an error, nesting stops at 128 unless `JsonOptions.maxDepth`
   says another depth, and a value however deep is read and written without running out of stack. A number
   written as a whole number is an `Integer`, a `long` or an error since the first slice, and one with a fraction
   or an exponent a `Number` ([JSON](../../../website/docs/library/json.md)).
 - `JsonReader` gives the tokens of values written one after another, over bytes that may grow between two
   calls (`more`, `rebase`); the jq trial is built on it (choice 1814). Since the first slice a token lends from
   the bytes and owns nothing; before it, a name or a string was a new `string`, and a number a copy of its text.
-- Nothing reads into a struct or writes one: a program writes its `toJson` and `fromJson` by hand, some sixty
-  lines each way for twenty fields.
+- Nothing reads into a struct: a program writes its `fromJson` by hand, some sixty lines for twenty fields. When
+  the part started nothing wrote one either, and its `toJson` was as long; since the first part of the third
+  slice `Json.encode` writes any type that names `IEncodable`.
 - `Json.parse` takes a `string`, which was checked to be UTF-8 when it was made, so the bytes of a body are
   looked at once to become a text and again to become a value; the reader of tokens takes bytes since the first
   slice.
-- `toJson` makes the whole text before it is written: writing 100 MB of records back to a file holds 95 MB more
-  than reading them ([library](../../../benchmarks/library.md#json)). A `NaN` or an infinity is a panic when it
-  is written.
+- When the part started `toJson` made the whole text before it was written, so writing 100 MB of records back to
+  a file held 95 MB more than reading them ([library](../../../benchmarks/library.md#json)), and a `NaN` or an
+  infinity was a panic when it was written. Since the second slice `Json.encodeTo` passes the text on in blocks,
+  and what JSON cannot write is an error of the call.
 - A number with a fraction was read by Clinger's fast path and, past it, by the C library's `strtod` after a
   copy of its text; since the first slice Eisel and Lemire's way comes between the two. It is written by
   Dragonbox, with the fewest digits that read back as the same number.
@@ -131,6 +136,15 @@ are for, the memory, as one budget.
    given back as an error, it is `Json.encode(read doc, options)`; `$"{doc}"` has no way to give an error, so a
    `NaN`, an infinity or a value nested too deep is a panic there, as today.
 
+   *Built for writing in the first part of the third slice ([choices 3257 and
+   3260](../../decisions/2026-12-10.md#a-type-written-as-json)).* `JsonValue` names `IEncodable` with an `encode`
+   written by hand, so it is the `T` of `Json.encode` and `Json.encodeTo` as any type is, and a field, an item of a
+   list or the value of a key of a type. `Null` is `writeNull`, so a field that holds it is left out with
+   `writeNulls = false`, as any `null` is. Told to the writer call by call, a `JsonValue` took 16% longer than in
+   the second slice; a module of `std` may ask whether a type parameter is one type
+   (`System.typeIs<E, JsonWriter>()`, answered when the copy is compiled), and where the encoder is the writer of
+   JSON a `JsonValue` walks itself into its text, as before. `toJson` is gone. Reading waits for the third part.
+
    For a `JsonValue` the decoder says the kind of the next value, which a type that takes any value asks first
    (serde's `deserialize_any`; `nextKind` in [the model as built](fields.md#formats)), and tells a number written
    without a fraction or an exponent, an `Integer`, from any other, a `Number`, as `JsonValue` does today.
@@ -189,6 +203,15 @@ are for, the memory, as one budget.
    are those of [the table of names](fields.md#reading)
    (proposal 7), in the case the options ask for (proposal 9), and `as "name"` wins over every case.
 
+   *Written since the first part of the third slice ([choice
+   3257](../../decisions/2026-12-10.md#a-type-written-as-json)),* every row but those of `decimal` and `Uuid`, which
+   wait for their types. A `float` is written in the fewest digits that read back as the same `float`, a `ulong`
+   with all its digits, and a `double` always with a `.` or an exponent. The key of a map is a text, a `char`, a
+   whole number, a variant of an enum or a distinct type of one of them; the compiler takes no other for a map that
+   is written, and an `encode` written by hand that gives another is a panic. A `JsonValue` is the value it is. A
+   window of an array, being a borrow, is the `T` of no call: it writes itself through a writer,
+   `items.encode(ref writer)`. Reading comes with the second part.
+
 5. **A union carries its tag inside:** `{"type":"Circle","radius":3}`, and `{"type":"Empty"}` for a variant that
    carries nothing. *Decided when the part started ([choice
    3236](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)).*
@@ -216,6 +239,14 @@ are for, the memory, as one budget.
    field ([what is deferred](../../deferred.md)), since an option of the format would name the tag of every union
    in a value at once and could not be checked when the program is compiled.
 
+   *Written since the first part of the third slice ([choice
+   3258](../../decisions/2026-12-10.md#a-type-written-as-json)).* The member follows the case of the names, so that
+   an object has its names in one case: `"type"` as written, in snake_case and in kebab-case, `"Type"` in
+   PascalCase and `"TYPE"` in UPPER_SNAKE_CASE; the name of the variant is in that case too, `{"type":"paid_late"}`.
+   The error of a field of that name is for `type`, `Type` and `TYPE` alike, in a union that names `IEncodable` or
+   `IDecodable`, since any of the three is the member in one of the cases; what a variant carries takes no
+   `as "name"`, so no other spelling reaches it. The tag read wherever it comes is the second part.
+
 6. **An error of reading is a `JsonError`.** *Decided when the part started ([choice
    3237](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)).* It holds, for an error of the text (its
    syntax, a limit), its kind, its line and its column, as today; for the errors of a value
@@ -242,6 +273,15 @@ are for, the memory, as one budget.
    names `IEncodable` from the third, with the same spelling. `encodeTo` passes the text on each time 64 KB of it
    are written, and the 95 MB of `copy` are gone: 799 MB where `toJson` and `print` hold 896.
 
+   *Built for a type in the first part of the third slice ([choice
+   3257](../../decisions/2026-12-10.md#a-type-written-as-json)).* The name of a field is one copy from the table
+   of the type, with its comma, its quotes and its colon, `,"id":`, in the case the options ask for:
+   `TypeNames.label(index, case)` gives it, a call of the table beside `name`. On lines, or with
+   `writeNulls = false`, a name is written in its parts. `encodeTo` writes through an encoder of its own, which
+   holds the stream and passes each 64 KB on; a map whose keys are put in order is passed on when it has ended.
+   Records of 2 MB held in types are written in 2.34 ms where the same records in a `JsonValue` take 2.70 ms, and a
+   record of 458 bytes in 537 ns where it takes 598.
+
 8. **An error of writing is a value, not a panic:** a `NaN` or an infinity, which JSON cannot write (serde writes
    `null` in its place, which changes the value without a word; .NET and Go refuse it); a value nested deeper than
    `maxDepth`, which is how a circle through `shared` values ends; and an error of the stream. *Decided when the
@@ -252,8 +292,16 @@ are for, the memory, as one budget.
 
    *Built in the second slice ([choices 3253 and 3255](../../decisions/2026-12-10.md#the-second-slice-of-json)).* The kinds are `NotFinite`, `TooDeep(limit)`,
    which reading had, and `Write(IoError cause)`. An error of writing has no place in a text, so the `line` and the
-   `column` of its `JsonError` are 0 until the third slice gives a `JsonError` its path. `toJson`, `print(doc)` and
-   `$"{doc}"` stay panics, having no way to give an error.
+   `column` of its `JsonError` are 0 until the second part of the third slice gives a `JsonError` its path.
+   `print(doc)` and `$"{doc}"` stay panics, having no way to give an error.
+
+   *For a type, in the first part of the third slice ([choice
+   3259](../../decisions/2026-12-10.md#a-type-written-as-json)).* A value that holds itself through `shared checked`
+   values ends as `TooDeep` at the limit, and the walk of it ends there too: `IEncoder` has `stopped()`, which the
+   `encode` the compiler writes asks where a struct and a union begin. Before it the writer kept the error and
+   wrote nothing more, but was told the value until the stack ended. What an `encode` written by hand does wrong
+   to the structure (a value where the key of a map is waited for, an end that closes another kind, a value left
+   open) is the program's mistake and a panic, which names `Json.encode` or `Json.encodeTo`.
 
 ## The options
 
@@ -280,7 +328,15 @@ are for, the memory, as one budget.
    each is the strict way from the start.
 
    *`escapeHtml` built in the second slice ([choice 3254](../../decisions/2026-12-10.md#the-second-slice-of-json)),* with the writer of strings, which applies
-   it: `maxDepth`, `indent` and `escapeHtml` are the options of today, and the rest come with the third slice.
+   it. *`names`, `writeNulls` and `sortKeys` built in the first part of the third ([choices 3257 and
+   3258](../../decisions/2026-12-10.md#a-type-written-as-json)),* the options of writing: `NameCase` has
+   `AsWritten`, `Snake`, `Kebab`, `Pascal` and `UpperSnake`, and the member that names the variant of a union
+   follows it (proposal 5). With `writeNulls = false` a field that holds `null` is left out, of a struct and of
+   what a variant carries; an item of a list and the value of a key are written still. `sortKeys` puts the members
+   of a `JsonObject` in order as it does the keys of a `HashMap`; it does not put the items of a `HashSet` in
+   order, since an encoder is told a list and cannot tell a set from one, and it stays so ([choice
+   3262](../../decisions/2026-12-10.md#a-type-written-as-json)). `refuseUnknown` and `maxErrors` come
+   with the second part, which reads a type, `maxMemory` with the third, and `maxBytes` with the streams.
 
 ## A reader and a writer of tokens
 
@@ -324,6 +380,17 @@ are for, the memory, as one budget.
     check cost 4% on the records when a `JsonValue` was written through it, so a `JsonValue`, right by what it is,
     is written into the writer's text without it, as the `encode` the compiler writes will be. A decimal waits for
     its type, and naming `IEncoder` for the third slice.
+
+    *It names `IEncoder` since the first part of the third slice ([choices 3257 and
+    3260](../../decisions/2026-12-10.md#a-type-written-as-json)).* The calls of the second slice are those of the
+    interface where the two name the same thing, and the rest of its 29 are beside them: a list is an array, a
+    struct and what a variant carries an object, and a map an object whose keys come as values, so
+    `order.encode(ref writer)` writes a type in the middle of a program's own tokens. The `encode` the compiler
+    writes is held to the structure as one written by hand is, and is not spared the look as this proposal first
+    said: the two write through the same calls, and a type the compiler wrote the `encode` of may hold a field
+    whose type wrote its own, so the writer keeps what it waits for through both. What the look costs a type was
+    not measured apart; a type is written 10% to 14% sooner than the same value walked as a `JsonValue`, which is
+    spared it.
 
 ## Streams
 
@@ -483,8 +550,12 @@ the type, one pass, no text copied that need not be, and names found by the tabl
   its text, as today, and `Json.encode(read value, options)` writes it indented or gives an error back
   (proposals 2 and 8). `<`, `>` and `&` are written escaped, unless `escapeHtml` is turned off (choice 3086).
   Since the second slice `Json.encode` and `Json.encodeTo` write a `JsonValue`, what closes a tag of HTML is
-  escaped, and the panics of `toJson` say that `Json.encode` gives the error back; `toJson` itself goes with the
-  third.
+  escaped, and the panics of `toJson` say that `Json.encode` gives the error back; `toJson` itself went with the
+  first part of the third: a program writes `$"{value}"`, or `Json.encode(read value)`, where it wrote
+  `value.toJson()`.
+- A type that names `IEncoder` has one call more to write, `stopped()` (choice 3259), since the first part of the
+  third slice, and a union that names `IEncodable` or `IDecodable` no field `Type` or `TYPE` among what a variant
+  carries (choice 3258), as it had none named `type`.
 - A whole number past a `long` is an error of `Json.parse`, `NumberOutOfRange`, where it was the nearest `double`
   (proposal 2).
 - A token of `JsonReader` lends its bytes, and its text and number are read when asked (proposal 10): since
@@ -608,7 +679,24 @@ is what the first three slices of the fields were built for.
    `encodeTo` writes 100 MB in the time of `toJson` and `print` with 95 MB less held.
 3. **A type read and written,** once [`fields.md`](fields.md#the-slices) has its first two slices: the encoder
    and the decoder of JSON, the table of types, unions, the options, the errors, the budget of memory;
-   `JsonValue` through the interfaces, `Json.parse` read through `decode`, and `toJson` gone.
+   `JsonValue` through the interfaces, `Json.parse` read through `decode`, and `toJson` gone. *Cut in three
+   before it was started ([choice 3257](../../decisions/2026-12-10.md#a-type-written-as-json)), the largest of the
+   five:*
+   - **A type written.** *Built on 10 December 2026 ([choices 3257 to
+     3260](../../decisions/2026-12-10.md#a-type-written-as-json)).* `JsonWriter` names `IEncoder`, and
+     `Json.encode<T>` and `Json.encodeTo<T>` write any type that names `IEncodable`: the table of types, a union
+     with its tag in the case of the names, `names`, `writeNulls` and `sortKeys`; `JsonValue` names `IEncodable`,
+     and `toJson` is gone. `IEncoder` has `stopped()`, which ends the walk of a value that holds itself. Records of
+     2 MB held in types are written in 2.34 ms and a record of 458 bytes in 537 ns, 14% and 10% sooner than the
+     same in a `JsonValue`, which is written in the time it took before (2.72 ms and 2.70 ms, 597 ns and 598 ns;
+     100 MB read and written back in 0.623 s and 0.618 s). A program that uses `std.json` is compiled with the
+     model of the formats, as one that names `IEncodable` is: 9 ms more before the C compiler starts (27 ms and
+     36 ms), and a program that writes a `JsonValue` has 1,500 more lines of C, the calls of the writer that
+     `sortKeys` walks it through, and is built for release in 0.706 s where it took 0.652 s, 1.6 KB larger.
+   - **A type read:** `Json.decode<T>` and `decodeBytes<T>`, the rules of reading, the tag of a union wherever it
+     comes, `refuseUnknown`, `maxErrors`, and a `JsonError` with its path and its list.
+   - **`JsonValue` read through `decode`:** `JsonValue : IDecodable`, `Json.parse` and `decode` one code,
+     `maxMemory`, the tests of time, the fuzzing of a type, and the new cases of the measurements.
 4. **Streams:** a value gathered from a stream, in both ways of waiting; values one after another; a value
    written to a stream.
 5. **Reading in place,** with the fourth slice of `fields.md`: the reader that lends, which writes a text without

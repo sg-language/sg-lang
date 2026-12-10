@@ -1,5 +1,5 @@
 [1]
 panic: JsonOptions.maxDepth is 0: it is at least 1
   --> json/panic_json_options.sg:6:11
- 6 |     print(value.toJson(JsonOptions { maxDepth = 0 }))
-   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 6 |     print(Json.encode(read value, JsonOptions { maxDepth = 0 }) ?? "")
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

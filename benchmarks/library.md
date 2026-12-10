@@ -54,11 +54,11 @@ of seventeen digits, as `canada.json`. Apple M3 Max, 10 December 2026:
 
 | Case | SG | SG, checked | Rust | Zig | Zig, safe |
 |---|---|---|---|---|---|
-| Records, read and summed | 0.493 s, 799 MB | 0.511 s, 799 MB | 0.682 s, 1286 MB | 0.545 s, 1074 MB | 0.700 s, 1191 MB |
-| Records, read and written back | 0.623 s, 799 MB | 0.638 s, 799 MB | 0.759 s, 1286 MB | 0.717 s, 1074 MB | 0.877 s, 1191 MB |
-| A document a line, each read and summed | 0.397 s, 2.4 MB | 0.418 s, 2.4 MB | 0.540 s, 2.9 MB | 0.463 s, 2.2 MB | 0.589 s, 2.3 MB |
-| Coordinates, read and summed | 0.283 s, 518 MB | 0.288 s, 518 MB | 0.406 s, 1117 MB | 0.448 s, 942 MB | 0.580 s, 1066 MB |
-| Size, stripped | 132 KB | 132 KB | 485 KB | 426 KB | 522 KB |
+| Records, read and summed | 0.487 s, 799 MB | 0.506 s, 799 MB | 0.679 s, 1286 MB | 0.557 s, 1074 MB | 0.706 s, 1191 MB |
+| Records, read and written back | 0.620 s, 799 MB | 0.636 s, 799 MB | 0.783 s, 1286 MB | 0.725 s, 1074 MB | 0.897 s, 1191 MB |
+| A document a line, each read and summed | 0.399 s, 2.4 MB | 0.415 s, 2.4 MB | 0.549 s, 2.8 MB | 0.462 s, 2.2 MB | 0.584 s, 2.3 MB |
+| Coordinates, read and summed | 0.288 s, 518 MB | 0.294 s, 518 MB | 0.417 s, 1117 MB | 0.459 s, 942 MB | 0.593 s, 1066 MB |
+| Size, stripped | 132 KB | 148 KB | 485 KB | 426 KB | 522 KB |
 | Lines | 136 | 136 | 111 | 110 | 110 |
 
 <!-- site: leave out -->
@@ -90,6 +90,21 @@ once and written ten times, the reading taken away: records of 100 MB written in
 in 0.2330 s and 0.2333 s; records of 2 MB in 3.12 ms and 2.87 ms; a record of 61 bytes in 90.8 ns and 91.6 ns, an
 order of 408 bytes in 631 ns and 620 ns. Read and written back, records take 0.626 s and 0.613 s with `toJson`
 and 0.615 s with `Json.encodeTo`, which holds 799 MB where `toJson` holds 896.
+
+Since the first part of the third slice (10 December 2026, choices
+[3257 to 3260](../design/decisions/2026-12-10.md#a-type-written-as-json)) `Json.encode` and `Json.encodeTo` write
+any type that names `IEncodable`, a `JsonValue` being one, which still walks itself into the text of the writer of
+JSON. The times above are of that. Before and after in turns, ten runs each, the best of each: a `JsonValue` of 2
+MB of records written in 2.724 ms and 2.701 ms, a record of 458 bytes in 597 ns and 598 ns, one of 294 bytes in
+421 ns and 423 ns; 100 MB read and written back in 0.623 s and 0.618 s, read and summed in 0.489 s and 0.487 s.
+The same records held in types of the program, three structs with lists, a `string?` and a struct inside, are
+written in 2.343 ms, 537 ns and 377 ns, 14%, 10% and 10% sooner than as a `JsonValue`. What it costs is paid when
+a program is compiled: one that uses `std.json` is read with the model of the formats, as one that names
+`IEncodable` is, 9 ms more before the C compiler starts (27.4 ms and 36.4 ms for one that only reads, 27.6 ms
+and 38.0 ms for one that writes a `JsonValue`). The one that reads is built for release in 0.463 s and 0.473 s and
+is as large as it was; the one that writes has 1,534 more lines of C, the calls of the writer that `sortKeys`
+walks a `JsonValue` through, is built in 0.652 s and 0.706 s (0.196 s and 0.220 s without `--release`), and is 1.6
+KB larger. The build with its arithmetic checked is a page larger, 148 KB.
 
 <!-- site: end -->
 

@@ -8438,9 +8438,33 @@ fn names_apart(prog: &Program) -> Res<()> {
         for variant in &decl.variants {
             apart(variant.fields.iter().map(|field| (field.name.as_str(), None, field.span)).collect())?;
         }
+        if decl.word() != "union" {
+            continue;
+        }
+        // The member that names the variant is written beside what the variant carries, in the
+        // case the names are written in (choices 3088 and 3258).
+        let tag = crate::encodable::cases(crate::encodable::TAG);
+        for variant in &decl.variants {
+            for field in &variant.fields {
+                let names = crate::encodable::cases(&field.name);
+                let Some(case) = (0..NAME_CASES.len()).find(|&case| names[case] == tag[case]) else { continue };
+                let said = match case {
+                    0 => format!("`{}` of `{}` has the name of the member that names the variant of a union, `{}`", field.name, variant.name, tag[case]),
+                    _ => format!("`{}` of `{}` is `{}` in {}, the name of the member that names the variant of a union", field.name, variant.name, tag[case], NAME_CASES[case]),
+                };
+                let note = "a format of text writes a union as an object whose first member names the variant, `{\"type\":\"Circle\",\"radius\":3}`: the two would be one member";
+                return Err(Diag::error(field.span, said).note(note).hint("give the field another name"));
+            }
+        }
     }
     Ok(())
 }
+
+/// The question `std` asks of a type when a function is compiled (choice 3260).
+const TYPE_IS: &str = "typeIs";
+
+/// The cases of `NameCase`, as an error names them.
+const NAME_CASES: [&str; 5] = ["as written", "snake_case", "kebab-case", "PascalCase", "UPPER_SNAKE_CASE"];
 
 /// A member of a table of names: its name, its name outside and where that is written, and
 /// where the member is.
@@ -8449,15 +8473,14 @@ type TableMember<'a> = (&'a str, Option<(&'a str, Span)>, Span);
 /// The members of one table told apart in every case; the error is at the second of two that a
 /// case does not tell apart.
 fn apart(members: Vec<TableMember>) -> Res<()> {
-    const CASES: [&str; 5] = ["as written", "snake_case", "kebab-case", "PascalCase", "UPPER_SNAKE_CASE"];
     let names: Vec<[String; 5]> = members.iter().map(|(name, outside, _)| crate::encodable::member_cases(name, outside.map(|(outside, _)| outside))).collect();
     for (second, (name, outside, span)) in members.iter().enumerate() {
         for (first, (other, ..)) in members.iter().enumerate().take(second) {
-            let Some(case) = (0..CASES.len()).find(|&case| names[first][case] == names[second][case]) else { continue };
+            let Some(case) = (0..NAME_CASES.len()).find(|&case| names[first][case] == names[second][case]) else { continue };
             let clash = &names[second][case];
             let said = match case {
                 0 => format!("`{name}` and `{other}` both have the name `{clash}` outside"),
-                _ => format!("`{name}` and `{other}` are both `{clash}` in {}", CASES[case]),
+                _ => format!("`{name}` and `{other}` are both `{clash}` in {}", NAME_CASES[case]),
             };
             let at = outside.map_or(*span, |(_, span)| span);
             return Err(Diag::error(at, said).note("a format that writes that case would write two members of one name, and read both into the first"));
@@ -12960,8 +12983,60 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
+    /// `if System.typeIs<E, JsonWriter>() { ... } else { ... }`, which only `std` and the modules
+    /// inside it write (choice 3260): whether a type, a type parameter of the function among
+    /// them, is another. It is answered when the function is compiled, in each copy of a generic
+    /// function with the types of that copy, and the branch not taken is no part of the copy: it
+    /// is not read, so it may say what only the other type allows. Where the function is read as
+    /// it is written, a type parameter being any type, the `else` is the one read.
+    fn type_asked(&mut self, stmt: &mut Stmt) -> Res<()> {
+        let StmtKind::If { cond, then, els, .. } = &mut stmt.kind else { return Ok(()) };
+        let ExprKind::Method { recv, name, args, callee, .. } = &mut cond.kind else { return Ok(()) };
+        if name != TYPE_IS || !matches!(&recv.kind, ExprKind::Var(owner) if owner == "System") || !crate::source::names_std(self.names.module(cond.span)) {
+            return Ok(());
+        }
+        let (asked, other) = match (callee, args.is_empty()) {
+            (Callee::Typed(types), true) if types.len() == 2 => (resolve_type(&types[0], self.names, false)?, resolve_type(&types[1], self.names, false)?),
+            _ => return Err(Diag::error(cond.span, format!("`System.{TYPE_IS}` asks whether one type is another: `System.{TYPE_IS}<E, JsonWriter>()`"))),
+        };
+        let is = !asked.has_param() && !other.has_param() && asked == other;
+        // Read as written, the function has no branch for the type asked, and an editor would
+        // know none of the names in it: when one asks, the branch is read for what it notes.
+        if let (false, Ty::Param(param, _), false, true) = (is, &asked, other.has_param(), self.names.record.is_some()) {
+            self.branch_noted(then, param, &other);
+        }
+        *then = if is { std::mem::take(then) } else { els.take().unwrap_or_default() };
+        *els = None;
+        cond.kind = ExprKind::Bool(true);
+        Ok(())
+    }
+
+    /// The branch of `if System.typeIs<E, JsonWriter>()` in the function as it is written, read
+    /// for an editor: a copy of it, with `E` written in it and in the types of the variables
+    /// around it being the type asked, as in the copy of the function made for that type. Only
+    /// what the reading notes is kept, the names and their types: the checker is put back as it
+    /// was, and a mistake in the branch is told where a copy of the function is read.
+    fn branch_noted(&mut self, branch: &Block, param: &str, is: &Ty) {
+        let mut copy = branch.clone();
+        let saved = self.save();
+        let place = TYPE_ARGS.with(|types| {
+            let mut types = types.borrow_mut();
+            types.push(is.clone());
+            types.len() - 1
+        });
+        crate::generic::in_block(&mut copy, &[param.to_string()], place);
+        let given = |name: &str| (name == param).then(|| is.clone());
+        for var in self.scopes.iter_mut().flat_map(|scope| &mut scope.vars) {
+            var.declared = var.declared.with_params(&given);
+            var.current = var.current.with_params(&given);
+        }
+        let _ = self.block(&mut copy, &[]);
+        self.restore(saved);
+    }
+
     fn stmt(&mut self, stmt: &mut Stmt) -> Res<()> {
         self.guard_log(stmt);
+        self.type_asked(stmt)?;
         let stmt_span = stmt.span;
         match &mut stmt.kind {
             StmtKind::Let { ty, name, name_span, init, unpack } => {
@@ -24028,6 +24103,9 @@ impl<'a> Checker<'a> {
             "logToStandardError" => (SystemCall::LogToStandardError, Vec::new(), Ty::Void),
             "logWrite" => (SystemCall::LogWrite, vec![text(), Ty::Int(IntTy::Nint), Ty::Int(IntTy::Nint), text(), Ty::Bool], io(Ty::Void)),
             "stackLow" => (SystemCall::StackLow, Vec::new(), Ty::Bool),
+            // Answered when the function is compiled, as the whole condition of an `if`, which
+            // `type_asked` takes away before the condition is read.
+            TYPE_IS => return Err(Diag::error(span, format!("`System.{TYPE_IS}` is the whole condition of an `if`: `if System.{TYPE_IS}<E, JsonWriter>() {{ ... }}`"))),
             "charCategory" => (SystemCall::CharCategory, vec![Ty::Char], Ty::Int(IntTy::Int)),
             "nameBytes" => (SystemCall::NameBytes, vec![text(), Ty::Ref(Box::new(Ty::List(Box::new(Ty::Int(IntTy::Byte)))))], Ty::Void),
             "nameText" => (SystemCall::NameText, vec![bytes()], Ty::Str),

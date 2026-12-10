@@ -1,0 +1,6 @@
+error: `type` of `Circle` has the name of the member that names the variant of a union, `type`
+  a format of text writes a union as an object whose first member names the variant, `{"type":"Circle","radius":3}`: the two would be one member
+  --> error_union_tag_field.sg:6:34
+ 6 |     Circle(double radius, string type)
+   |                                  ^^^^
+  hint: give the field another name

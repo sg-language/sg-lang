@@ -113,6 +113,12 @@ pub(crate) fn in_expr(value: &mut Expr, names: &[String], first: usize) {
     expr(value, &mut Visit { ty: &mut |ty| placed(ty, names, first), expr: &mut |_| {} });
 }
 
+/// Every type written in a block, the name of a type parameter as its place in the list of
+/// types: a branch of a function read for one type (`System.typeIs`, choice 3260).
+pub(crate) fn in_block(body: &mut Block, names: &[String], first: usize) {
+    block(body, &mut Visit { ty: &mut |ty| placed(ty, names, first), expr: &mut |_| {} });
+}
+
 /// Whether a type written in an expression is the name of one of these type parameters.
 pub(crate) fn names_one(value: &mut Expr, names: &[String]) -> bool {
     let mut found = false;
