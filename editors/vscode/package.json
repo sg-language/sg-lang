@@ -107,6 +107,7 @@
     "configurationDefaults": {
       "[sg]": {
         "editor.defaultFormatter": "sg-lang.sg-lang",
+        "editor.formatOnType": true,
         "editor.insertSpaces": true,
         "editor.tabSize": 4
       }

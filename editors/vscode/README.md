@@ -136,6 +136,13 @@ when the last check found it. An
 `sg` cannot take is shown as a warning. A name written against the naming rule, `read_line` where
 SG writes `readLine`, is a warning on the name, as `sg fmt` tells of it.
 
+As the code is written, a `}` typed lays out the statement it closes (the block of an `if`, a
+function, a struct), and Enter lays out the statement that ends on the line above; SG has no `;`,
+so the line end is what ends one. Only the characters that change are touched, the line the cursor
+went to is left as it is, and a text that does not parse yet is left alone. No `use` goes and none
+moves while you type. The extension turns this on for `.sg` files;
+`"[sg]": { "editor.formatOnType": false }` in your settings turns it off.
+
 A new line in a `.sg` file is indented with four spaces, the `indent` that `sg fmt` starts from,
 unless VS Code finds another step in the file or your settings for `[sg]` say otherwise. A
 project whose `sg.format` sets another `indent` gets it at the next layout.

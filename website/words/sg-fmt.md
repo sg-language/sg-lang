@@ -91,7 +91,8 @@ either. The exit code is 0 when everything was laid out; 1 when a file could not
 parsed or written, or with `--check` when a file would change or a name is against the rule; and 2 for a word
 `fmt` does not take.
 
-The editor lays a file out through `sg lsp`, with the same settings: the whole file, or the lines picked. The
+The editor lays a file out through `sg lsp`, with the same settings: the whole file, the lines picked, or, as
+the code is written, the statement that a `}` or a line end just ended. The
 extension for VS Code makes `sg` the formatter of `.sg` files, so formatting on save works once the editor's
 `editor.formatOnSave` is on. The extension for Zed lays out through `sg lsp` too, on each save once Zed's
 `format_on_save` is on for the language `SG`.

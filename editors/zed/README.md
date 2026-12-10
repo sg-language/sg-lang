@@ -64,6 +64,13 @@ It is not in Zed's registry yet. It is installed from this folder, as a dev exte
   "languages": { "SG": { "format_on_save": "on" } }
   ```
 
+  As the code is written, a `}` typed lays out the statement it closes, and a line end the
+  statement that ends on the line above (SG has no `;`). Zed asks for it unless told not to:
+
+  ```json
+  "languages": { "SG": { "use_on_type_format": false } }
+  ```
+
 - **`sg.format`**, the file of layout settings: its `//` comments, and each line of it that `sg`
   cannot take shown as a warning. It has no colours: Zed colours by a tree-sitter grammar, and
   this small file has none.

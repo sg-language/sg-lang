@@ -219,7 +219,20 @@ what `sg fmt` would write, with the settings of the `sg.format` above the file: 
 that changes, whole lines, and none for a line that stays, so the cursor and what the editor marks on the other
 lines stay where they are. With `removeUnusedUses yes`, a `use` that brings no name goes when the last check
 of the text found it, and stays when the text changed since; laying out checks nothing again. A text that does not parse is answered with an
-error, and nothing changes. An `sg.format` open in the editor is read as it is written, and each line of it that
+error, and nothing changes.
+
+The editor can ask as the code is written too (`textDocument/onTypeFormatting`), since SG has no `;` to end a
+statement with, for a `}` and for a line end. A `}` typed lays out the statement it closes, from the line that
+statement starts on: the block of an `if`, a loop or a `match`, a function, a struct. A line end typed lays out
+the statement that ends on the line above, with its block when that line ends with `}`; a line that ends none
+(an empty one, a comment alone, one that goes on to the next) lays out nothing. Each edit is of the characters
+that change and no other, the line the cursor went to is left as it is, and each line keeps the line end it
+has, so the cursor stays where it was. No `use` goes while the code is written and no run of `use` lines is put
+in order, and a text that does not parse gets no edit and no error: it is one being written. Whether the editor
+asks is its own setting: `editor.formatOnType` in VS Code, which the extension turns on for `.sg` files, and
+`use_on_type_format` in Zed, which is on unless said.
+
+An `sg.format` open in the editor is read as it is written, and each line of it that
 cannot be taken is shown as a warning on that line, up to 100 of them and one that says the rest is not read;
 one of more than 64 KB is a single warning, as `sg fmt` reads none of it. A name written against the naming rule is a warning on the
 name, with the name it would be, as `sg fmt` tells of it. Each `notImplemented()` of an open file is
@@ -281,7 +294,8 @@ the same three things: the command `sg lsp`, the files `*.sg`, and the language 
 
 The extension for Zed starts `sg lsp` from the `sg` on the `PATH` of the project too. With a `path` in its
 settings Zed starts that program itself, with the arguments written beside it and no other, so `lsp` is written
-there. Zed lays a file out through the server (`editor: format`); `format_on_save` does it on each save.
+there. Zed lays a file out through the server (`editor: format`); `format_on_save` does it on each save, and a `}` or a
+line end typed lays out the statement it ends unless `use_on_type_format` is `false`.
 
 ### A session, as an editor holds it
 
@@ -314,7 +328,7 @@ $ cd talk
 $ sh frame.sh session.txt | sg lsp > replies.txt; echo $?
 0
 $ grep -o '"capabilities":.*},"serverInfo"' replies.txt | sed 's/,"serverInfo"$//'
-"capabilities":{"positionEncoding":"utf-16","textDocumentSync":{"openClose":true,"change":1,"save":true},"codeActionProvider":{"codeActionKinds":["quickfix"],"resolveProvider":true},"documentFormattingProvider":true,"documentRangeFormattingProvider":true,"hoverProvider":true,"definitionProvider":true,"declarationProvider":true,"implementationProvider":true,"callHierarchyProvider":true,"typeDefinitionProvider":true,"documentSymbolProvider":true,"referencesProvider":true,"documentHighlightProvider":true,"renameProvider":{"prepareProvider":true},"completionProvider":{"triggerCharacters":["."],"resolveProvider":false},"signatureHelpProvider":{"triggerCharacters":["(",","],"retriggerCharacters":[")"]},"semanticTokensProvider":{"legend":{"tokenTypes":["namespace","type","struct","enum","enumMember","property","function","method","parameter","variable","typeParameter","interface"],"tokenModifiers":["declaration","readonly","static","defaultLibrary"]},"full":true,"range":false},"foldingRangeProvider":true,"inlayHintProvider":true,"codeLensProvider":{"resolveProvider":false},"workspaceSymbolProvider":true}
+"capabilities":{"positionEncoding":"utf-16","textDocumentSync":{"openClose":true,"change":1,"save":true},"codeActionProvider":{"codeActionKinds":["quickfix"],"resolveProvider":true},"documentFormattingProvider":true,"documentRangeFormattingProvider":true,"documentOnTypeFormattingProvider":{"firstTriggerCharacter":"}","moreTriggerCharacter":["\n"]},"hoverProvider":true,"definitionProvider":true,"declarationProvider":true,"implementationProvider":true,"callHierarchyProvider":true,"typeDefinitionProvider":true,"documentSymbolProvider":true,"referencesProvider":true,"documentHighlightProvider":true,"renameProvider":{"prepareProvider":true},"completionProvider":{"triggerCharacters":["."],"resolveProvider":false},"signatureHelpProvider":{"triggerCharacters":["(",","],"retriggerCharacters":[")"]},"semanticTokensProvider":{"legend":{"tokenTypes":["namespace","type","struct","enum","enumMember","property","function","method","parameter","variable","typeParameter","interface"],"tokenModifiers":["declaration","readonly","static","defaultLibrary"]},"full":true,"range":false},"foldingRangeProvider":true,"inlayHintProvider":true,"codeLensProvider":{"resolveProvider":false},"workspaceSymbolProvider":true}
 $ tr -d '\r' < replies.txt | sed 's/Content-Length: [0-9]*$//' | grep . | grep -v '"id":1,'
 {"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":"file:///home/ada/seats/main.sg","diagnostics":[{"range":{"start":{"line":6,"character":15},"end":{"line":6,"character":20}},"severity":1,"source":"sg","message":"expected `int`, found `long`\nhint: convert with `(int)seats`; a value that does not fit panics, or is cut to size in a release build"}]}}
 {"jsonrpc":"2.0","id":2,"result":[{"title":"sg: convert with `(int)seats`; a value that does not fit panics, or is cut to size in a release build","kind":"quickfix","diagnostics":[{"range":{"start":{"line":6,"character":15},"end":{"line":6,"character":20}},"severity":1,"source":"sg","message":"expected `int`, found `long`\nhint: convert with `(int)seats`; a value that does not fit panics, or is cut to size in a release build"}],"isPreferred":true,"edit":{"changes":{"file:///home/ada/seats/main.sg":[{"range":{"start":{"line":6,"character":15},"end":{"line":6,"character":20}},"newText":"(int)seats"}]}}}]}

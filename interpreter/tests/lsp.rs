@@ -538,6 +538,99 @@ fn formats_a_file_with_edits_of_whole_lines() {
     assert_eq!(client.finish(), 0);
 }
 
+/// Asks for the layout of what `ch`, just typed, ended, the cursor at `line` and `character`.
+fn typed_request(client: &mut Client, uri: &str, ch: &str, line: u64, character: u64) -> Json {
+    let position = Json::obj(vec![("line", Json::num(line as f64)), ("character", Json::num(character as f64))]);
+    let options = Json::obj(vec![("tabSize", Json::num(4)), ("insertSpaces", Json::Bool(true))]);
+    client.request("textDocument/onTypeFormatting", Json::obj(vec![("textDocument", Json::obj(vec![("uri", Json::str(uri))])), ("position", position), ("ch", Json::str(ch)), ("options", options)]))
+}
+
+#[test]
+fn lays_out_the_statement_that_was_just_ended() {
+    // Choices 3283 to 3285: a `}` typed lays out the statement it closes, a line end the one that
+    // ends on the line above, each edit of the characters that change and no other.
+    let dir = folder("format_typed");
+    let main = dir.join("main.sg");
+    let text = "void main() {\n        var x=1\n    if (x>0){\n            print(x)\n\n\n        }\n    print( x )\n}\n";
+    std::fs::write(&main, text).unwrap();
+    let uri = sg::lsp::path_to_uri(&main);
+    let mut client = Client::start();
+    client.open(&uri, text);
+    // The `}` of the `if`: its lines, and neither the one above nor the one below.
+    let reply = typed_request(&mut client, &uri, "}", 6, 9);
+    let edits = reply.get("result").as_array().to_vec();
+    assert_eq!(apply_all(text, &edits), "void main() {\n        var x=1\n    if (x > 0) {\n        print(x)\n    }\n    print( x )\n}\n");
+    // The line of the `}` loses four spaces before it: the cursor after it is in no edit.
+    let on_close: Vec<&Json> = edits.iter().filter(|edit| edit.get("range").get("start").get("line").as_u64() == Some(6)).collect();
+    assert_eq!(on_close.len(), 1, "{edits:?}");
+    assert!(on_close[0].get("range").get("end").get("character").as_u64() < Some(9), "{edits:?}");
+    // The `}` of the function: the whole of it.
+    let reply = typed_request(&mut client, &uri, "}", 8, 1);
+    assert_eq!(apply_all(text, reply.get("result").as_array()), "void main() {\n    var x = 1\n    if (x > 0) {\n        print(x)\n    }\n    print(x)\n}\n");
+    // A line end after `var x=1`: that line, by the three characters that change.
+    let reply = typed_request(&mut client, &uri, "\n", 2, 4);
+    let edits = reply.get("result").as_array().to_vec();
+    assert_eq!(apply_all(text, &edits), text.replace("        var x=1", "    var x = 1"));
+    assert!(edits.iter().all(|edit| edit.get("range").get("start").get("line").as_u64() == Some(1) && edit.get("range").get("end").get("line").as_u64() == Some(1)), "{edits:?}");
+    // A line end after the line that opens a block lays out that line alone, and the line the
+    // cursor is on, which holds its spaces, is left as it is.
+    let opened = "void main() {\n    if (1>0){\n        \n    }\n}\n";
+    client.change(&uri, opened);
+    let reply = typed_request(&mut client, &uri, "\n", 2, 8);
+    assert_eq!(apply_all(opened, reply.get("result").as_array()), "void main() {\n    if (1 > 0) {\n        \n    }\n}\n");
+    // A line that goes on ends no statement, and another character asks for nothing.
+    let going_on = "void main() {\n    print(1+\n        2)\n}\n";
+    client.change(&uri, going_on);
+    assert!(typed_request(&mut client, &uri, "\n", 2, 8).get("result").is_null());
+    assert!(typed_request(&mut client, &uri, ")", 2, 10).get("result").is_null());
+    assert_eq!(apply_all(going_on, typed_request(&mut client, &uri, "\n", 3, 0).get("result").as_array()), "void main() {\n    print(1 +\n        2)\n}\n");
+    // A text that does not parse is one being written: no edit and no error.
+    client.change(&uri, "void main() {\n    if (1>0){\n    print(\n}\n");
+    let reply = typed_request(&mut client, &uri, "\n", 2, 0);
+    assert!(reply.get("error").is_null() && reply.get("result").is_null(), "{reply:?}");
+    // A last line with no end gets none, so the cursor after its `}` stays there.
+    let no_end = "void main() {\n  print(1)\n}";
+    client.change(&uri, no_end);
+    assert_eq!(apply_all(no_end, typed_request(&mut client, &uri, "}", 2, 1).get("result").as_array()), "void main() {\n    print(1)\n}");
+    // The line ends of the text stay, where laying the whole file out writes what `lineEnd` says.
+    let returns = "void main() {\r\n    var x=1\r\n    \r\n}\r\n";
+    client.change(&uri, returns);
+    assert_eq!(apply_all(returns, typed_request(&mut client, &uri, "\n", 2, 4).get("result").as_array()), returns.replace("x=1", "x = 1"));
+    assert_eq!(apply_all(returns, format_request(&mut client, &uri, None).get("result").as_array()), "void main() {\n    var x = 1\n}\n");
+    // A character of two units before the cursor is counted as the protocol counts it.
+    let wide = "void main() {\n    var s=\"\u{1F600}\"\n    if (s.length>0){ print(s) }\n}\n";
+    client.change(&uri, wide);
+    assert_eq!(apply_all(wide, typed_request(&mut client, &uri, "\n", 2, 0).get("result").as_array()), wide.replace("s=", "s = "));
+    assert_eq!(apply_all(wide, typed_request(&mut client, &uri, "}", 2, 31).get("result").as_array()), wide.replace("length>0){", "length > 0) {"));
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn takes_no_use_out_and_moves_none_while_typing() {
+    // Choice 3285: what is typed never takes a `use` out, and a run of `use` lines that reaches
+    // out of the statement that ended is not put in order.
+    let dir = folder("format_typed_use");
+    for (module, name) in [("tools", "twice"), ("other", "thrice")] {
+        std::fs::create_dir_all(dir.join(module)).unwrap();
+        std::fs::write(dir.join(module).join(format!("{module}.sg")), format!("public int {name}(int x) {{\n    return x\n}}\n")).unwrap();
+    }
+    std::fs::write(dir.join("sg.format"), "removeUnusedUses yes\n").unwrap();
+    let main = dir.join("main.sg");
+    let text = "use tools\nuse  other\n\nvoid main() {\n    print(twice(2))\n}\n";
+    std::fs::write(&main, text).unwrap();
+    let uri = sg::lsp::path_to_uri(&main);
+    let mut client = Client::start();
+    client.open(&uri, text);
+    // The check, which finds that `other` brings nothing.
+    assert_eq!(client.diagnostics(&uri).len(), 1);
+    let reply = typed_request(&mut client, &uri, "\n", 2, 0);
+    assert_eq!(reply.get("result").as_array().len(), 0, "{reply:?}");
+    // Asked for the whole file, the `use` goes and the run is in order.
+    let reply = format_request(&mut client, &uri, None);
+    assert_eq!(apply_all(text, reply.get("result").as_array()), "use tools\n\nvoid main() {\n    print(twice(2))\n}\n");
+    assert_eq!(client.finish(), 0);
+}
+
 #[test]
 fn shows_a_name_against_the_rule_as_a_warning() {
     // Choice 2471: a name written against the naming rule is a warning of `sg fmt` on the name,

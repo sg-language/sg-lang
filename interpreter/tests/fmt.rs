@@ -174,3 +174,73 @@ fn tells_of_each_name_against_the_rule() {
     let wanted: Vec<(String, &str, String)> = [("shape_thing", "interface", "IShapeThing"), ("Count_Of", "method", "countOf"), ("how_many", "parameter", "howMany"), ("i_reader", "interface", "IReader")].into_iter().map(|(written, what, wanted)| (written.to_string(), what, wanted.to_string())).collect();
     assert_eq!(found, wanted);
 }
+
+/// The byte after the `nth` `}` of `text`, counted from 1.
+fn after_close(text: &str, nth: usize) -> usize {
+    text.match_indices('}').nth(nth - 1).unwrap().0 + 1
+}
+
+#[test]
+fn finds_the_lines_of_the_statement_a_close_ends() {
+    // Choice 3283: a `}` typed lays out the statement it closes a block of, from the line that
+    // statement starts on.
+    use sg::fmt::{typed_lines, Typed};
+    let text = "void main() {\n    var x = 1\n    if (x > 0) {\n        print(x)\n    } else {\n        print(0)\n    }\n    print(2)\n}\n";
+    // The `}` of `if`, with the `else` still to come: the `if` alone.
+    assert_eq!(typed_lines(text, Typed::Close(after_close(text, 1))), Some((2, 4)));
+    // The `}` of `else`: the whole `if`, which it ends.
+    assert_eq!(typed_lines(text, Typed::Close(after_close(text, 2))), Some((2, 6)));
+    // The `}` of the function.
+    assert_eq!(typed_lines(text, Typed::Close(after_close(text, 3))), Some((0, 8)));
+    // A place where no `}` ends: nothing.
+    assert_eq!(typed_lines(text, Typed::Close(3)), None);
+    // A head over several lines, and a `where` on a line of its own, are of the statement.
+    let text = "int add(\n    int a,\n    int b) {\n    return a + b\n}\n\nT most<T>(T a, T b)\n    where T : IComparable {\n    return a\n}\n";
+    assert_eq!(typed_lines(text, Typed::Close(after_close(text, 1))), Some((0, 4)));
+    assert_eq!(typed_lines(text, Typed::Close(after_close(text, 2))), Some((6, 9)));
+    // A block written inside `(`: from where it starts there, not from the line of the call.
+    let text = "void main() {\n    run(\n        1,\n        x => {\n            print(x)\n        })\n}\n";
+    assert_eq!(typed_lines(text, Typed::Close(after_close(text, 1))), Some((3, 5)));
+    // A list between braces is laid out with the statement that holds it.
+    let text = "void main() {\n    int[4] a = {1, 2,\n        3, 4}\n}\n";
+    assert_eq!(typed_lines(text, Typed::Close(after_close(text, 1))), Some((1, 2)));
+    // A `}` inside a text is no token, and one with no `{` closes nothing.
+    let text = "void main() {\n    print($\"{1}\")\n}\n}\n";
+    assert_eq!(typed_lines(text, Typed::Close(after_close(text, 1))), None);
+    assert_eq!(typed_lines(text, Typed::Close(after_close(text, 3))), None);
+}
+
+#[test]
+fn finds_the_lines_of_the_statement_a_line_end_ends() {
+    // Choice 3283: a line end typed lays out the statement that ends on the line above, and
+    // nothing when that line ends none.
+    use sg::fmt::{typed_lines, Typed};
+    let text = "use tools\n\nvoid main() {\n    var x = twice(\n        2)\n    // A comment.\n    var y = x +\n        1\n    var z = list\n        .count()\n    if (y > 0) {\n        print(y)\n    }\n}\n";
+    let found = |line: usize| typed_lines(text, Typed::LineEnd(line));
+    // The first line has none above it.
+    assert_eq!(found(0), None);
+    assert_eq!(found(1), Some((0, 0)));
+    // Above is an empty line, then the line that opens a block.
+    assert_eq!(found(2), None);
+    assert_eq!(found(3), Some((2, 2)));
+    // Inside `(` no statement ends; at its `)` the one of both lines does.
+    assert_eq!(found(4), None);
+    assert_eq!(found(5), Some((3, 4)));
+    // A comment alone ends none, nor a line that ends with an operator, nor one before a `.`.
+    assert_eq!(found(6), None);
+    assert_eq!(found(7), None);
+    assert_eq!(found(8), Some((6, 7)));
+    assert_eq!(found(9), None);
+    assert_eq!(found(10), Some((8, 9)));
+    assert_eq!(found(11), Some((10, 10)));
+    assert_eq!(found(12), Some((11, 11)));
+    // A line that ends with `}` ends the statement of that block, and the last one the function.
+    assert_eq!(found(13), Some((10, 12)));
+    assert_eq!(found(14), Some((2, 13)));
+    assert_eq!(found(15), None);
+    // Inside a text of several lines nothing ends.
+    let text = "void main() {\n    var t = \"\"\"\n        one\n        \"\"\"\n}\n";
+    assert_eq!(typed_lines(text, Typed::LineEnd(2)), None);
+    assert_eq!(typed_lines(text, Typed::LineEnd(3)), None);
+    assert_eq!(typed_lines(text, Typed::LineEnd(4)), Some((1, 3)));
+}

@@ -384,7 +384,7 @@ pub fn serve(mut input: impl BufRead, output: impl Write + Send + 'static) -> i3
             }
             // The parts that fold are found by the tokens of the text, with no check (choice 2549).
             // Answered of the text as it is now: one changed before the answer is refused.
-            "textDocument/foldingRange" | "textDocument/formatting" | "textDocument/rangeFormatting" if is_request || method != "textDocument/foldingRange" => {
+            "textDocument/foldingRange" | "textDocument/formatting" | "textDocument/rangeFormatting" | "textDocument/onTypeFormatting" if is_request || method != "textDocument/foldingRange" => {
                 let path = params.get("textDocument").get("uri").as_str().and_then(uri_to_path);
                 let revision = path.and_then(|path| lock(&state).docs.get(&path).map(|doc| doc.revision));
                 let _ = asked.send((id, method, params.clone(), revision));
@@ -415,6 +415,10 @@ fn answer_from_text(state: &Arc<Mutex<State>>, id: Json, method: &str, params: &
     }
     if method == "textDocument/foldingRange" {
         let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| folding_ranges(state, params)));
+        return reply(id, found.ok().flatten().unwrap_or(Json::Null));
+    }
+    if method == "textDocument/onTypeFormatting" {
+        let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| typed_edits(state, params)));
         return reply(id, found.ok().flatten().unwrap_or(Json::Null));
     }
     let lines = (method == "textDocument/rangeFormatting").then(|| {
@@ -552,6 +556,8 @@ fn capabilities() -> Json {
                 ("codeActionProvider", Json::obj(vec![("codeActionKinds", Json::Arr(vec![Json::str("quickfix")])), ("resolveProvider", Json::Bool(true))])),
                 ("documentFormattingProvider", Json::Bool(true)),
                 ("documentRangeFormattingProvider", Json::Bool(true)),
+                // A `}` and a line end lay out the statement they end (choice 3283).
+                ("documentOnTypeFormattingProvider", Json::obj(vec![("firstTriggerCharacter", Json::str("}")), ("moreTriggerCharacter", Json::Arr(vec![Json::str("\n")]))])),
                 ("hoverProvider", Json::Bool(true)),
                 ("definitionProvider", Json::Bool(true)),
                 ("declarationProvider", Json::Bool(true)),
@@ -626,9 +632,7 @@ fn format_edits(state: &Arc<Mutex<State>>, params: &Json, lines: Option<(usize, 
         let unused = state.unused.get(&path).filter(|(checked, _)| *checked == text).map(|(_, spans)| spans.clone()).unwrap_or_default();
         (text, unused)
     };
-    let folder = path.parent().map(Path::to_path_buf).unwrap_or_default();
-    let settings = crate::fmt::find_settings(&folder).map_or_else(crate::fmt::Settings::default, |file| crate::fmt::read_settings(&file).0);
-    let pieces = crate::fmt::changed(&text, &settings, &unused).map_err(|diag| diag.shown_msg())?;
+    let pieces = crate::fmt::changed(&text, &layout_settings(&path), &unused).map_err(|diag| diag.shown_msg())?;
     let starts: Vec<usize> = std::iter::once(0).chain(text.match_indices('\n').map(|(at, _)| at + 1)).collect();
     let line_count = if text.ends_with('\n') || text.is_empty() { starts.len() - 1 } else { starts.len() };
     let edits = pieces
@@ -647,6 +651,65 @@ fn format_edits(state: &Arc<Mutex<State>>, params: &Json, lines: Option<(usize, 
         })
         .collect();
     Ok(Json::Arr(edits))
+}
+
+/// The settings a file is laid out with: those of the `sg.format` above it, or the defaults.
+fn layout_settings(path: &Path) -> crate::fmt::Settings {
+    let folder = path.parent().map(Path::to_path_buf).unwrap_or_default();
+    crate::fmt::find_settings(&folder).map_or_else(crate::fmt::Settings::default, |file| crate::fmt::read_settings(&file).0)
+}
+
+/// How many bytes two texts start with alike, in whole characters.
+fn same(a: impl Iterator<Item = char>, b: impl Iterator<Item = char>) -> usize {
+    a.zip(b).take_while(|(a, b)| a == b).map(|(a, _)| a.len_utf8()).sum()
+}
+
+/// The edits that lay out the statement a `}` or a line end just typed ended
+/// (`textDocument/onTypeFormatting`, choices 3283 to 3285), or nothing: for another character,
+/// for a line end that ends no statement, and for a text that does not parse, which is one
+/// being written. Each edit is of the characters that change and no other, so that the cursor
+/// stays where the writer left it; no `use` goes and no run of `use` lines that reaches out of
+/// the statement is put in order; a line end stays the one the text has, and a last line with
+/// no end gets none.
+fn typed_edits(state: &Arc<Mutex<State>>, params: &Json) -> Option<Json> {
+    let path = params.get("textDocument").get("uri").as_str().and_then(uri_to_path)?;
+    let text = lock(state).docs.get(&path)?.text.clone();
+    let position = params.get("position");
+    let (line, column) = (position.get("line").as_u64()?, position.get("character").as_u64()?);
+    let lines = Lines::of(&text);
+    let typed = match params.get("ch").as_str()? {
+        "}" => crate::fmt::Typed::Close(lines.offset(&text, line, column)),
+        "\n" => crate::fmt::Typed::LineEnd(usize::try_from(line).ok()?),
+        _ => return None,
+    };
+    let (first, last) = crate::fmt::typed_lines(&text, typed)?;
+    // The lines keep the line end the text has, whatever `lineEnd` says: that is for the whole
+    // file, and an editor holds one line end for a text.
+    let settings = crate::fmt::Settings { crlf: text.contains("\r\n"), ..layout_settings(&path) };
+    let pieces = crate::fmt::changed(&text, &settings, &[]).ok()?;
+    let start_of = |line: usize| lines.offset(&text, line as u64, 0);
+    let edits = pieces
+        .into_iter()
+        .filter(|piece| piece.first >= first && piece.last <= last + 1)
+        .filter_map(|piece| {
+            let (start, end) = (start_of(piece.first), start_of(piece.last));
+            let old = &text[start..end];
+            // The line end a last line lacks is not added under the cursor.
+            let new = match old.ends_with('\n') {
+                true => piece.text.as_str(),
+                false => piece.text.trim_end_matches(['\r', '\n']),
+            };
+            let head = same(old.chars(), new.chars());
+            let mut tail = same(old[head..].chars().rev(), new[head..].chars().rev());
+            // A `\r\n` that becomes `\n` goes whole: no place is between its two bytes.
+            if tail > 0 && old[..old.len() - tail].ends_with('\r') {
+                tail -= 1;
+            }
+            let (from, to) = (lines.position(&text, start + head), lines.position(&text, end - tail));
+            (old != new).then(|| Json::obj(vec![("range", range_json((from.0, from.1, to.0, to.1))), ("newText", Json::str(&new[head..new.len() - tail]))]))
+        })
+        .collect();
+    Some(Json::Arr(edits))
 }
 
 /// What a file is checked as part of: the folder of the program it belongs to, the nearest

@@ -113,6 +113,29 @@ check("a file is laid out as sg fmt lays it out", async () => {
     return `${edits.length} edit(s)`;
 });
 
+check("a statement is laid out when it is ended", async () => {
+    const document = await open(broken);
+    // The extension turns it on for `.sg` files; VS Code asks for nothing unless it is on.
+    assert.equal(vscode.workspace.getConfiguration("editor", document).get("formatOnType"), true);
+    const edit = new vscode.WorkspaceEdit();
+    edit.insert(document.uri, at(document, "print"), "     ");
+    assert.ok(await vscode.workspace.applyEdit(edit));
+    const options = { tabSize: 4, insertSpaces: true };
+    // A line end after the line of `print`, which puts the cursor at the start of the next.
+    const edits = await until("edits of what was typed", () => vscode.commands.executeCommand("vscode.executeFormatOnTypeProvider", document.uri, new vscode.Position(2, 0), "\n", options), (all) => all?.length > 0);
+    // The spaces that go, and not the line.
+    assert.ok(edits.every((each) => each.range.isSingleLine && each.range.start.line === 1), show(edits));
+    const apply = new vscode.WorkspaceEdit();
+    apply.set(document.uri, edits);
+    assert.ok(await vscode.workspace.applyEdit(apply));
+    assert.equal(document.getText(), 'void main() {\n    print("abc".toUpper())\n}\n');
+    // The `}` of the function, laid out as it is: nothing to change.
+    const none = await vscode.commands.executeCommand("vscode.executeFormatOnTypeProvider", document.uri, new vscode.Position(2, 1), "}", options);
+    assert.equal(none?.length ?? 0, 0, show(none));
+    await document.save();
+    return `${edits.length} edit(s)`;
+});
+
 check("a setting of sg.format it does not know is said", async () => {
     const document = await open(layout);
     assert.equal(document.languageId, "sg-format");

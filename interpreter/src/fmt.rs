@@ -516,6 +516,12 @@ impl<'a> Tokens<'a> {
     }
 }
 
+/// Whether the tokens start with `where T :`: on a line of its own, `where T : IComparable` goes
+/// on with the head of its function.
+fn asks(toks: &[Token]) -> bool {
+    toks.len() >= 3 && matches!(&toks[0].tok, Tok::Ident(word) if word == "where") && matches!(toks[1].tok, Tok::Ident(_)) && toks[2].tok == Tok::Colon
+}
+
 /// A level of brackets open at the end of a line: what is inside it is written `inside` steps
 /// in, the line that closes it `close` steps.
 struct Level {
@@ -579,11 +585,7 @@ fn laid_out(src: &str, settings: &Settings, unused: &[Span]) -> Result<(Vec<Piec
             continue;
         }
         let first = &toks[row.toks.start].tok;
-        // `where T : IComparable` on a line of its own goes on with the head of its function.
-        let asks = row.toks.len() >= 3
-            && matches!(first, Tok::Ident(word) if word == "where")
-            && matches!(toks[row.toks.start + 1].tok, Tok::Ident(_))
-            && toks[row.toks.start + 2].tok == Tok::Colon;
+        let asks = asks(&toks[row.toks.clone()]);
         let step = if is_close(first) && !levels.is_empty() {
             levels.last().map_or(0, |level| level.close)
         } else if continuing || *first == Tok::Dot || asks {
@@ -826,6 +828,65 @@ pub fn changed(src: &str, settings: &Settings, unused: &[Span]) -> Result<Vec<Pi
     let starts: Vec<usize> = std::iter::once(0).chain(src.match_indices('\n').map(|(at, _)| at + 1)).collect();
     let offset = |line: usize| starts.get(line).copied().unwrap_or(src.len()).min(src.len());
     Ok(pieces.into_iter().filter(|piece| src[offset(piece.first)..offset(piece.last)] != piece.text).collect())
+}
+
+/// What was typed in an editor that ends a statement (3283).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Typed {
+    /// A `}`: the byte after it.
+    Close(usize),
+    /// A line end: the line the cursor went to, counted from 0.
+    LineEnd(usize),
+}
+
+/// The lines of the statement that what was typed ended, the first and the last (3283): for a
+/// `}`, the statement it closes a block of, from where that statement starts; for a line end,
+/// the statement that ends on the line above, and nothing when that line ends none (it is
+/// empty, holds a comment alone, or goes on). Found by the tokens alone: whether the text
+/// parses is for the layout to say.
+pub fn typed_lines(src: &str, typed: Typed) -> Option<(usize, usize)> {
+    let toks = lex(src, Span::new(0, src.len()), false).ok()?;
+    let lines = lines_of(src);
+    // The token the statement ends with.
+    let last = match typed {
+        Typed::Close(after) => toks.iter().position(|token| token.tok == Tok::RBrace && token.span.end == after)?,
+        Typed::LineEnd(line) => {
+            let (start, end) = *lines.get(line.checked_sub(1)?)?;
+            // The last token that ends on the line above: a text of several lines ends where
+            // its last line does.
+            let last = toks.iter().rposition(|token| !matches!(token.tok, Tok::Newline | Tok::Eof) && token.span.end <= end)?;
+            // The statement ends with it, or opens its block with it; else it goes on.
+            if toks[last].span.end <= start || (toks[last].tok != Tok::LBrace && toks.get(last + 1).is_none_or(|next| next.tok != Tok::Newline)) {
+                return None;
+            }
+            last
+        }
+    };
+    let mut opener = vec![usize::MAX; toks.len()];
+    let mut open: Vec<usize> = Vec::new();
+    for (at, token) in toks.iter().enumerate() {
+        if is_open(&token.tok) {
+            open.push(at);
+        } else if is_close(&token.tok) {
+            opener[at] = open.pop()?;
+        }
+    }
+    // Back to where the statement starts: over what brackets hold, as far as the line end that
+    // ended the statement before, or the bracket or the `,` this one is written after.
+    let mut first = last;
+    loop {
+        if is_close(&toks[first].tok) {
+            first = opener[first];
+        }
+        let Some(before) = first.checked_sub(1) else { break };
+        match &toks[before].tok {
+            Tok::Newline if before > 0 && asks(&toks[first..]) => first = before - 1,
+            Tok::Newline => break,
+            tok if is_open(tok) || *tok == Tok::Comma => break,
+            _ => first = before,
+        }
+    }
+    Some((line_at(&lines, toks[first].span.start), line_at(&lines, toks[last].span.end.saturating_sub(1).max(toks[last].span.start))))
 }
 
 /// The file written in the layout of `settings`, the `use` lines at `unused` gone.

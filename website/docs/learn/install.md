@@ -47,7 +47,8 @@ pointer over it and where it is declared (Go to Definition, Go to Declaration), 
 and renaming it (Rename Symbol), the outline of a file, a lens above `main` and each test that runs it, one
 beside it that debugs it in the debugger for C that is installed, and one above each declaration that counts the places of its name, who calls a function and what it calls (Show Call
 Hierarchy), the types that say an interface (Go to Implementations), a file laid out as
-`sg fmt` lays it out (Format Document, or on each save with `"editor.formatOnSave": true`), and snippets for
+`sg fmt` lays it out (Format Document, or on each save with `"editor.formatOnSave": true`), a statement laid
+out when the `}` or the line end that ends it is typed, and snippets for
 the forms you write most: type `main`, `fn`, `struct`, `enum`, `match`, `for` or `test` and pick the form. It
 starts `sg lsp`, the language server built into `sg`. It is not on the Marketplace yet; until then:
 
@@ -68,7 +69,8 @@ Either way, set `sg.path` to the `sg` you built if it is not on the `PATH`.
 
 The extension for Zed is in the repository too (`editors/zed`): colours, the outline, brackets and indentation,
 the mistakes of the program as you type with their fixes, and a file laid out as `sg fmt` lays it out
-(`editor: format`, or on each save once `"format_on_save": "on"` is set for the language `SG`). It starts
+(`editor: format`, or on each save once `"format_on_save": "on"` is set for the language `SG`), and a statement
+laid out when the `}` or the line end that ends it is typed. It starts
 `sg lsp` as well. It is not in Zed's registry yet; until then, with Rust installed by
 [rustup](https://rustup.rs), which Zed needs to build it, open the command palette, run `zed: install dev
 extension` and pick the folder `editors/zed`. It starts the `sg` on the `PATH`; one you built is named in
