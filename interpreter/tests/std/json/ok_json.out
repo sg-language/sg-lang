@@ -74,17 +74,17 @@ empty = []
 nothing = {}
 exp is a Number: 1000
 [0,-1,9223372036854775807,-9223372036854775808,1.5,-0.0025,100.0,0.0,5e-324]
-error: line 1, column 1: number out of range
-error: line 1, column 1: number out of range
-error: line 1, column 5: number out of range
-error: line 1, column 1: number out of range
+error: $: must be from -9223372036854775808 to 9223372036854775807 (line 1, column 1)
+error: $: must be from -9223372036854775808 to 9223372036854775807 (line 1, column 1)
+error: $[1]: must be from -9223372036854775808 to 9223372036854775807 (line 1, column 5)
+error: $: must be from -9223372036854775808 to 9223372036854775807 (line 1, column 1)
 [9223372036854776000.0,9223372036854776000.0,-9223372036854776000.0,10000000000000000000.0,-0.0]
 [1.0,100.0,1e+21,1e+300,0.30000000000000004]
 [false,null] true
 {"b":2,"c":"line\nbreak and \u001b[31m","d":0.5}
 48
 20 0 19 20 true true k1
-line 1, column 162: duplicate key "k17"
+$.k17: is given twice (line 1, column 162)
 {"x":1.5,"y":-2.0}
 1.5 -2
 true
@@ -104,13 +104,13 @@ line 1, column 4: invalid number
 line 1, column 3: invalid number
 line 1, column 3: invalid number
 line 1, column 2: unexpected character '+'
-line 1, column 2: number out of range
-line 1, column 2: number out of range
+$[0]: is out of the range of its type (line 1, column 2)
+$[0]: is out of the range of its type (line 1, column 2)
 line 1, column 2: unexpected character 'N'
 line 1, column 2: unexpected character 'I'
 line 1, column 6: unexpected character '1'
 line 1, column 2: unexpected character 'a'
-line 3, column 3: duplicate key "id"
+$.id: is given twice (line 3, column 3)
 line 1, column 3: invalid escape
 line 1, column 3: invalid escape
 line 1, column 3: half of a surrogate pair without the other
@@ -127,7 +127,14 @@ line 1, column 1: unexpected character U+FEFF
 line 1, column 7: unexpected character 'x'
 line 1, column 22: unexpected character 'é'
 line 1, column 1: unexpected character U+0001
-1 8 true false
+1 4 true false
+line 1, column 66: unexpected character '}'
+1 8 $.a: is given twice (line 1, column 8), and 4 more
+Twice $.a 1 8: $.a: is given twice (line 1, column 8)
+OutOfRange $.big[0] 1 31: $.big[0]: must be from -9223372036854775808 to 9223372036854775807 (line 1, column 31)
+OutOfRange $.big[1] 1 52: $.big[1]: is out of the range of its type (line 1, column 52)
+OutOfRange $.big[2] 1 58: $.big[2]: is out of the range of its type (line 1, column 58)
+Twice $.in.b 1 78: $.in.b: is given twice (line 1, column 78)
 256
 line 1, column 129: nested deeper than 128
 510

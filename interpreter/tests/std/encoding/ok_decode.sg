@@ -556,6 +556,10 @@ struct LineReader : IDecoder {
         return Ok(index)
     }
 
+    public Result<void, DecodeError> reserve(ref this, nint bytes) {
+        return Ok()
+    }
+
     public Result<void, DecodeError> skipValue(ref this) {
         this.pass()
         return Ok()

@@ -1,0 +1,266 @@
+// The time of a reading follows the length of its input, whatever the input holds (choice 3243):
+// each case makes a text of JSON of about the bytes asked and one eight times as long, and reads
+// each five times. A line a case: its name, then for the short text and for the long one its
+// bytes, the least nanoseconds a reading took, the value let go with it, and how it ended:
+// `read`, `value` for a text that is JSON and no value of the type, `text` for any other error.
+// The test that runs this (`json_reads_in_the_time_of_its_length`) compares the two times.
+
+struct Small : IDecodable {
+    int id = 0
+}
+
+union Shape : IDecodable {
+    Circle(double radius)
+    Square(double side)
+}
+
+// A union inside itself, whose member that names the variant is written last at every level.
+union Nest : IDecodable {
+    Leaf(int value)
+    Node(Nest* inner)
+}
+
+// Reads `text` into a `T` five times: how the last reading ended, and in `least` the fewest
+// nanoseconds one took.
+string once<T>(read string text, JsonOptions options, ref long least) where T : IDecodable {
+    string how = "read"
+    for _ in 0..5 {
+        var start = Instant.now()
+        match Json.decode<T>(read text, options) {
+            Ok(_) => how = "read"
+            Error(e) => {
+                match read e.kind {
+                    InvalidValue(_) => how = "value"
+                    _ => how = "text"
+                }
+            }
+        }
+        long took = start.elapsed().nanoseconds()
+        if took < least {
+            least = took
+        }
+    }
+    return how
+}
+
+void timed<T>(read string name, read string small, read string large, JsonOptions options = JsonOptions {}) where T : IDecodable {
+    long first = long.MaxValue
+    long second = long.MaxValue
+    string how = once<T>(read small, options, ref first)
+    string again = once<T>(read large, options, ref second)
+    print($"{name} {small.length()} {first} {how} {large.length()} {second} {again}")
+}
+
+// A number of `n` digits, after `0.` or alone.
+string digits(nint n, bool fraction) {
+    var text = string.withCapacity(n + 2)
+    if fraction {
+        text.write("0.")
+    }
+    for _ in 0..n {
+        text.write('7')
+    }
+    return text
+}
+
+// A string of escapes: one of a letter, one of four digits, and the two halves of a pair.
+string escapes(nint n) {
+    var text = string.withCapacity(n + 32)
+    text.write('"')
+    while text.length() < n {
+        text.write("\\n\\u00e9\\ud83d\\ude00")
+    }
+    text.write('"')
+    return text
+}
+
+// An object whose first member has a name of `n` bytes, of letters or of escapes.
+string longName(nint n, bool escaped) {
+    var text = string.withCapacity(n + 32)
+    text.write("{\"")
+    while text.length() < n {
+        if escaped {
+            text.write("\\u00e9")
+        } else {
+            text.write("abcdefgh")
+        }
+    }
+    text.write("\":1,\"id\":2}")
+    return text
+}
+
+// An object of members, each with a name of its own, or all `id`.
+string members(nint n, bool same) {
+    var text = string.withCapacity(n + 32)
+    text.write('{')
+    long i = 0
+    while text.length() < n {
+        if i > 0 {
+            text.write(',')
+        }
+        if same {
+            text.write("\"id\":1")
+        } else {
+            text.write($"\"m{i}\":{i}")
+        }
+        i += 1
+    }
+    text.write('}')
+    return text
+}
+
+// An array of zeros.
+string zeros(nint n) {
+    var text = string.withCapacity(n + 8)
+    text.write('[')
+    while text.length() < n {
+        text.write("0,")
+    }
+    text.write("0]")
+    return text
+}
+
+// A union whose member that names its variant comes after a member the variant does not have,
+// which is long, and after what the variant carries.
+string tagLast(nint n) {
+    return $"{{\"pad\":{zeros(n)},\"radius\":1.5,\"type\":\"Circle\"}}".toString()
+}
+
+// The same `depth` unions deep: every one of them is known by its last member.
+string nested(nint depth, nint n) {
+    var text = string.withCapacity(n + depth * 32 + 64)
+    for _ in 0..depth {
+        text.write("{\"inner\":")
+    }
+    text.write($"{{\"pad\":{zeros(n)},\"value\":1,\"type\":\"Leaf\"}}")
+    for _ in 0..depth {
+        text.write(",\"type\":\"Node\"}")
+    }
+    return text
+}
+
+// Arrays in arrays, `depth` of them inside the one around all, over and over.
+string deep(nint n, nint depth) {
+    var text = string.withCapacity(n + 300)
+    text.write('[')
+    bool first = true
+    while text.length() < n {
+        if !first {
+            text.write(',')
+        }
+        first = false
+        for _ in 0..depth {
+            text.write('[')
+        }
+        for _ in 0..depth {
+            text.write(']')
+        }
+    }
+    text.write(']')
+    return text
+}
+
+// A list of whole numbers that ends in a hundred items that are none: as many errors as a
+// reading keeps, each placed in the text.
+string errorsAtEnd(nint n) {
+    var text = string.withCapacity(n + 600)
+    text.write('[')
+    while text.length() < n {
+        text.write("1,")
+    }
+    for _ in 0..99 {
+        text.write("\"x\",")
+    }
+    text.write("\"x\"]")
+    return text
+}
+
+// An array of short strings.
+string strings(nint n) {
+    var text = string.withCapacity(n + 8)
+    text.write('[')
+    while text.length() < n {
+        text.write("\"ab\",")
+    }
+    text.write("\"\"]")
+    return text
+}
+
+void main(List<string> args) {
+    nint n = nint.parse(read args[0]) ?? panic("the bytes of the short text")
+    nint m = n * 8
+    var refuse = JsonOptions { refuseUnknown = true }
+
+    // A number of very many digits: a fraction a `double` holds, and a whole number nothing holds.
+    string small = digits(n, true)
+    string large = digits(m, true)
+    timed<double>("fraction", read small, read large)
+    timed<JsonValue>("fraction-value", read small, read large)
+    small = digits(n, false)
+    large = digits(m, false)
+    timed<long>("whole", read small, read large)
+    timed<double>("whole-double", read small, read large)
+    timed<JsonValue>("whole-value", read small, read large)
+
+    // A string of escapes.
+    small = escapes(n)
+    large = escapes(m)
+    timed<string>("escapes", read small, read large)
+    timed<JsonValue>("escapes-value", read small, read large)
+
+    // A name of very many bytes: passed over, refused, and kept.
+    small = longName(n, false)
+    large = longName(m, false)
+    timed<Small>("name", read small, read large)
+    timed<Small>("name-refused", read small, read large, refuse)
+    timed<JsonValue>("name-value", read small, read large)
+    small = longName(n, true)
+    large = longName(m, true)
+    timed<Small>("name-escaped", read small, read large)
+    timed<JsonValue>("name-escaped-value", read small, read large)
+
+    // Very many members the type does not have, and very many names in one object and one map.
+    small = members(n, false)
+    large = members(m, false)
+    timed<Small>("members", read small, read large)
+    timed<Small>("members-refused", read small, read large, refuse)
+    timed<JsonValue>("members-value", read small, read large)
+    timed<HashMap<string, long>>("members-map", read small, read large)
+    // One name over and over.
+    small = members(n, true)
+    large = members(m, true)
+    timed<Small>("same-member", read small, read large)
+    timed<JsonValue>("same-member-value", read small, read large)
+    timed<HashMap<string, long>>("same-member-map", read small, read large)
+
+    // A union known by its last member: after a long member, and inside unions known the same
+    // way, where the text is looked ahead in once for each level and no more.
+    small = tagLast(n)
+    large = tagLast(m)
+    timed<Shape>("tag-last", read small, read large)
+    small = nested(100, n)
+    large = nested(100, m)
+    timed<Nest>("tags-last-nested", read small, read large)
+    small = nested(12, n)
+    large = nested(96, n)
+    timed<Nest>("tags-last-deeper", read small, read large)
+
+    // Arrays to the depth allowed, kept and passed over.
+    small = deep(n, 127)
+    large = deep(m, 127)
+    timed<JsonValue>("deep-value", read small, read large)
+    small = $"{{\"other\":{deep(n, 126)},\"id\":1}}".toString()
+    large = $"{{\"other\":{deep(m, 126)},\"id\":1}}".toString()
+    timed<Small>("deep-passed", read small, read large)
+    timed<JsonValue>("deep-inside-value", read small, read large)
+
+    // As many errors as are kept, at the end of a long text.
+    small = errorsAtEnd(n)
+    large = errorsAtEnd(m)
+    timed<List<int>>("errors-at-end", read small, read large)
+
+    small = strings(n)
+    large = strings(m)
+    timed<JsonValue>("strings-value", read small, read large)
+    timed<List<string>>("strings", read small, read large)
+}

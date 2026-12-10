@@ -35,6 +35,7 @@ struct Whole<from source> : ILendingDecoder {
     public Result<nint, DecodeError> readVariant(ref this, read TypeNames names) { return Error(DecodeError.WrongKind) }
     public Result<nint, DecodeError> beginVariant(ref this, read TypeNames names) { return Error(DecodeError.WrongKind) }
     public Result<void, DecodeError> skipValue(ref this) { return Ok() }
+    public Result<void, DecodeError> reserve(ref this, nint bytes) { return Ok() }
     public DecodeError fail(ref this, DecodeError code) { return code }
     public DecodeError missing(ref this, read TypeNames names, nint index) { return DecodeError.Missing }
     public Result<read string, DecodeError> readLentString(ref this) from source { return Ok(this.input) }

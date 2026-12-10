@@ -24,7 +24,7 @@ const int JsonDepthLimit = 128
 const nint JsonIndexAfter = 16
 
 // A value of JSON.
-public union JsonValue : IEquatable, IFormattable, IEncodable {
+public union JsonValue : IEquatable, IFormattable, IEncodable, IDecodable {
     Null
     Bool(bool value)
     // A number written without a fraction or an exponent: a `long`, and an error of reading
@@ -151,6 +151,23 @@ public union JsonValue : IEquatable, IFormattable, IEncodable {
         } else {
             jsonEncodeInside(this, ref to, 0)
         }
+    }
+
+    // A value of any kind read from a decoder (choices 3233 and 3268): what `Json.parse` and
+    // `Json.decode` read it through, and what makes a `JsonValue` a field of a type that is read,
+    // for a part whose shape is not known. A list is an array and a map an object, its keys the
+    // names; a whole number is an `Integer`, and `OutOfRange` when no `long` holds it; a name
+    // given twice in one object is `Twice`. From the decoder of JSON it is read as that decoder
+    // reads a value of any kind (`JsonDecoder.any`), with no call of the model between its
+    // values, as it is written (choice 3260); from another, kind by kind.
+    public Result<JsonValue, DecodeError> decode<D>(ref D from) where D : IDecoder {
+        Result<JsonValue, DecodeError> value = Error(DecodeError.InvalidInput)
+        if System.typeIs<D, JsonDecoder>() {
+            value = from.any()
+        } else {
+            value = jsonDecodeAny(ref from)
+        }
+        return value
     }
 
     // The same value: an array item by item in order, an object member by member in any order,
@@ -417,16 +434,12 @@ public open union JsonErrorKind : IEquatable, IFormattable {
     UnexpectedCharacter(char found)
     // A number not written as JSON writes one: `01`, `1.`, `.5`, `1e`, `-`.
     InvalidNumber
-    // A number beyond what a `double` holds: `1e400`.
-    NumberOutOfRange
     // A `\` in a string followed by something other than `" \ / b f n r t` or `u` and four hex digits.
     InvalidEscape
     // A `\u` escape of one half of a surrogate pair without the other.
     LoneSurrogate
     // A control character (below U+0020) in a string, which JSON writes only escaped.
     ControlCharacter
-    // A name given twice in one object.
-    DuplicateKey(string name)
     // Arrays and objects nested deeper than `limit`: 128, or the `maxDepth` of `JsonOptions`.
     TooDeep(int limit)
     // Something other than spaces after the value.
@@ -434,6 +447,10 @@ public open union JsonErrorKind : IEquatable, IFormattable {
     // Bytes that are not UTF-8, in a name or a string or where a character is looked for; only
     // from bytes: a `string` holds none.
     InvalidUtf8
+    // In reading: the texts, the lists, the maps and the boxes of the value would take more
+    // memory than `limit` bytes: the `maxMemory` of `JsonOptions`, or what the options leave
+    // it at for a text of that length (choice 3269).
+    TooLarge(long limit)
     // In writing: a `NaN` or an infinity, which JSON has no way to write.
     NotFinite
     // In writing: the stream the text is passed on to failed.
@@ -456,14 +473,13 @@ public open union JsonErrorKind : IEquatable, IFormattable {
                 }
             }
             InvalidNumber => f.write("invalid number")
-            NumberOutOfRange => f.write("number out of range")
             InvalidEscape => f.write("invalid escape")
             LoneSurrogate => f.write("half of a surrogate pair without the other")
             ControlCharacter => f.write("control character in a string, which is written escaped")
-            DuplicateKey(name) => f.write($"duplicate key {jsonQuoted(name)}")
             TooDeep(limit) => f.write($"nested deeper than {limit}")
             TrailingText => f.write("text after the value")
             InvalidUtf8 => f.write("bytes that are not UTF-8")
+            TooLarge(limit) => f.write($"the value takes more memory than {limit} bytes")
             NotFinite => f.write("a number that is NaN or an infinity, which JSON cannot write")
             Write(cause) => f.write($"cannot write: {cause}")
             InvalidValue(errors) => {
@@ -605,7 +621,7 @@ void jsonTell(ref Formatter f, DecodeError code, int wanted) {
     }
 }
 
-// Where a text stops being JSON, and why: `line 3, column 14: duplicate key "id"`. The line and the
+// Where a text stops being JSON, and why: `line 3, column 14: unexpected character '}'`. The line and the
 // column count from 1, the column in characters. An error of writing has no place in a text: its
 // line and its column are 0, and it is written as its kind alone, `nested deeper than 128`. A
 // text that is JSON and whose value is not one of the type read is `InvalidValue`, which holds
@@ -666,6 +682,15 @@ public struct JsonOptions : ICopyable {
     // In reading a type: how many errors of one value are kept before the reading stops. With 1
     // it stops at the first. At least 1.
     public int maxErrors = 100
+    // In reading: how many bytes of memory the value read may take for its texts, its lists,
+    // its maps and its boxes, each counted as it is read (choice 3269), an item by the bytes it
+    // is held in and a text by its length; one that takes more is `TooLarge`. The room a list
+    // keeps for the items to come is not counted, so what the allocator takes is more, up to 4
+    // times what is counted (choice 3271). `null` for 32 times the bytes of the text, and no
+    // less than 1 MiB (choice 3270): no text makes a `JsonValue` of more than 32 times its
+    // bytes, so `Json.parse` reads every text unless a limit is set, and a type is held to what
+    // a `JsonValue` may take. At least 0.
+    public long? maxMemory = null
 
     void check(read this) {
         if this.maxDepth < 1 {
@@ -673,6 +698,10 @@ public struct JsonOptions : ICopyable {
         }
         if this.maxErrors < 1 {
             panic($"JsonOptions.maxErrors is {this.maxErrors}: it is at least 1")
+        }
+        long memory = this.maxMemory ?? 0
+        if memory < 0 {
+            panic($"JsonOptions.maxMemory is {memory}: it is at least 0")
         }
         int spaces = this.indent ?? 0
         if spaces < 0 {
@@ -682,16 +711,14 @@ public struct JsonOptions : ICopyable {
 }
 
 public struct Json {
-    // The value a JSON text holds, spaces allowed around it, nested to the `maxDepth` of
-    // `options`, 128 unless said; their `indent` is not looked at. It is read through a
-    // `JsonReader`, token by token.
+    // The value a JSON text holds, spaces allowed around it: the short name of
+    // `Json.decode<JsonValue>(text, options)`, the same code (choice 3085), for a value whose
+    // shape is not known. It is nested to the `maxDepth` of `options`, 128 unless said, and
+    // takes no more memory than their `maxMemory`. A name given twice in one object and a whole
+    // number no `long` holds are errors of the value, `InvalidValue`, each with its path
+    // (choice 3268).
     public Result<JsonValue, JsonError> parse(read string text, JsonOptions options = JsonOptions {}) {
-        options.check()
-        var bytes = text.asBytes()
-        match jsonRead(text, bytes, options.maxDepth) {
-            Ok(value) => return Ok(value)
-            Error(fault) => return Error(jsonErrorAt(bytes, fault.position, fault.kind))
-        }
+        return Json.decode<JsonValue>(text, options)
     }
 
     // A value of `T`, any type that names `IDecodable`, read from a text of JSON (choice 3232),
@@ -716,6 +743,8 @@ public struct Json {
             case = options.names,
             refuse = options.refuseUnknown,
             most = options.maxErrors,
+            memory = 0,
+            room = 0,
             kept = List<JsonKept>(),
             faulted = false,
             faultAt = 0,
@@ -725,6 +754,7 @@ public struct Json {
             variants = List<JsonTagged>(),
             hints = nint[32]
         }
+        from.limited(options.maxMemory)
         match T.decode(ref from) {
             Ok(value) => {
                 JsonError? wrong = from.end(null)
@@ -754,6 +784,8 @@ public struct Json {
             case = options.names,
             refuse = options.refuseUnknown,
             most = options.maxErrors,
+            memory = 0,
+            room = 0,
             kept = List<JsonKept>(),
             faulted = false,
             faultAt = 0,
@@ -763,6 +795,7 @@ public struct Json {
             variants = List<JsonTagged>(),
             hints = nint[32]
         }
+        from.limited(options.maxMemory)
         match T.decode(ref from) {
             Ok(value) => {
                 JsonError? wrong = from.end(null)
@@ -905,116 +938,26 @@ void jsonSkipSpaces(read byte[] bytes, ref nint position) {
 }
 
 // An array or an object open around the one being read, and, when it is an object, the name of
-// the member being read in it and where that name is.
+// the member being read in it.
 struct JsonOpen {
     JsonValue container
     string name
-    nint nameAt
 }
 
-// The value of `text`, whose bytes are `bytes`, read through a `JsonReader` (choice 3240), token
-// by token: what a step finds is put into the array or the object open, and those open around it
-// wait on a list, not in a recursion, so that a text however deep is read up to `limit` (choice
-// 1820). The reader is stepped from one place, so that the C compiler puts the step there and
-// keeps where the reader is in registers. A name given twice is found when its value has been
-// read, as an error inside that value comes first.
-Result<JsonValue, JsonFault> jsonRead(read string text, read byte[] bytes, int limit) {
-    var reader = JsonReader { kinds = 0, levels = 0, deep = List<byte>(), expect = JsonReadTop, at = 0, limit = limit, single = true }
-    var s = JsonScan { from = 0, to = 0, escaped = false, whole = false, exact = false, wrong = false, digits = 0, value = 0, scale = 0, faultAt = 0, fault = JsonErrorKind.UnexpectedEnd }
-    var outer = List<JsonOpen>()
-    // The array or the object being filled, once one is open; at the end, the value of the text.
-    var current = JsonValue.Null
-    string name = ""
-    nint nameAt = 0
-    while true {
-        var found = reader.step<JsonValues>(bytes, false, ref s)
-        if found == JsonFound.Name {
-            name = jsonTextOf(text, read s)
-            nameAt = s.from - 1
-            continue
-        }
-        if found == JsonFound.BeginArray || found == JsonFound.BeginObject {
-            if reader.depth() > 1 {
-                outer.add(JsonOpen { container = current, name = name, nameAt = nameAt })
-                name = ""
-            }
-            current = jsonOpened(found)
-            continue
-        }
-        if found == JsonFound.EndArray || found == JsonFound.EndObject {
-            // `current` is whole: it goes into the one around it, or is the value of the text.
-            var around = outer.removeLast()
-            if around is null {
-                break
-            }
-            var whole = current
-            current = around.container
-            match ref current {
-                Array(items) => items.add(whole)
-                Object(members) => {
-                    if members.find(read around.name) is not null {
-                        return Error(jsonFault(around.nameAt, JsonErrorKind.DuplicateKey(around.name)))
-                    }
-                    members.append(around.name, whole)
-                }
-                _ => {}
-            }
-            continue
-        }
-        if found == JsonFound.Fault {
-            return Error(jsonFault(s.faultAt, s.fault))
-        }
-        if found == JsonFound.End {
-            return Error(jsonFault(reader.position(), JsonErrorKind.UnexpectedEnd))
-        }
-        var value = jsonScalarOf(found, text, bytes, ref s)
-        if s.wrong {
-            return Error(jsonFault(s.faultAt, s.fault))
-        }
-        if reader.depth() == 0 {
-            // A value alone.
-            current = value
-            break
-        }
-        match ref current {
-            Array(items) => items.add(value)
-            Object(members) => {
-                if members.find(read name) is not null {
-                    return Error(jsonFault(nameAt, JsonErrorKind.DuplicateKey(name)))
-                }
-                members.append(name, value)
-                name = ""
-            }
-            _ => {}
-        }
-    }
-    nint position = reader.position()
-    jsonSkipSpaces(bytes, ref position)
-    if position < bytes.length() {
-        return Error(jsonFault(position, JsonErrorKind.TrailingText))
-    }
-    return Ok(current)
-}
+// What one reading may hold when the options do not say (choice 3270): this many times the
+// bytes of its input, and never less than `JsonMemoryLeast`, so that a short text is read into
+// a type whose values are large. 32 is the most a `JsonValue` takes of a byte of its text: an
+// object of one member around another, `{"":` and `}`, is 5 bytes and counts 160, the value,
+// what keeps its members and the name.
+const long JsonMemoryTimes = 32
+const long JsonMemoryLeast = 1048576
 
-// An empty array for `BeginArray`, an empty object for `BeginObject`.
-JsonValue jsonOpened(JsonFound found) {
-    if found == JsonFound.BeginArray {
+// An empty array, or an empty object.
+JsonValue jsonOpened(bool array) {
+    if array {
         return JsonValue.Array(List<JsonValue>())
     }
     return JsonValue.Object(JsonObject())
-}
-
-// The value of what a step found in `text` when it is not an array or an object: a string, a
-// number, `true`, `false` or `null`. A number no `long` or `double` holds is a fault in `s`,
-// marked `wrong`.
-JsonValue jsonScalarOf(JsonFound found, read string text, read byte[] bytes, ref JsonScan s) {
-    match found {
-        String => return JsonValue.String(jsonTextOf(text, read s))
-        Number => return jsonNumberOf(text, bytes, ref s)
-        True => return JsonValue.Bool(true)
-        False => return JsonValue.Bool(false)
-        _ => return JsonValue.Null
-    }
 }
 
 // The text of the name or the string `s` found in `text`, its escapes read.
@@ -1027,17 +970,32 @@ string jsonTextOf(read string text, read JsonScan s) {
     return value
 }
 
+// The same from bytes that are no text yet, from `from` to `to`, checked to be UTF-8: where they
+// are not, otherwise. It is given where the bytes are and not the scan, which the reader of a
+// value keeps in registers.
+Result<string, nint> jsonTextOfBytes(read byte[] bytes, nint from, nint to, bool escaped) {
+    match string.fromUtf8(bytes[from..to]) {
+        Ok(written) => {
+            if !escaped {
+                return Ok(written.clone())
+            }
+            var value = string.withCapacity(to - from)
+            jsonUnescapeTo(ref value, written)
+            return Ok(value)
+        }
+        Error(e) => return Error(from + e.position)
+    }
+}
+
 // Ten to the 0 up to the 22, each a `double` that holds it exactly.
 const double[23] JsonTens = { 1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22 }
 
-// The value of the number `s` found in `text`: an `Integer` when it is written as a whole number,
-// which is then a `long` or an error (choice 3233), and the nearest `double` when it has a
-// fraction or an exponent. `-0` is a `Number`, so that its sign is kept. The digits were read as
-// the number was gone over, so a `double` is made of them with no second look at the text
-// (choice 3244): few digits and a small exponent are one multiplication or division, both held
-// exactly (Clinger's fast path); others go to Eisel and Lemire's way; and what that leaves, or a
-// number of more digits than were kept, is read from its text.
-JsonValue jsonNumberOf(read string text, read byte[] bytes, ref JsonScan s) {
+// The value of the number `s` found in `bytes`: an `Integer` when it is written as a whole
+// number, which is then a `long` (choice 3233), and the nearest `double` when it has a fraction
+// or an exponent. `-0` is a `Number`, so that its sign is kept. A number that neither holds
+// leaves what was read for in `wrong`, `JsonWantLong` or `JsonWantDouble`, and is `Null`.
+// `Caller` names who asks, as it does for a step: each has a copy, put where it is called.
+JsonValue jsonNumberOf<Caller>(read byte[] bytes, read JsonScan s, ref int wrong) {
     bool negative = bytes[s.from] == '-'
     if s.whole && !(negative && s.value == 0) {
         // Up to 19 digits are held as they were read; past them the number is past a `long`.
@@ -1053,11 +1011,23 @@ JsonValue jsonNumberOf(read string text, read byte[] bytes, ref JsonScan s) {
                 return JsonValue.Integer(long.MinValue)
             }
         }
-        s.wrong = true
-        s.faultAt = s.from
-        s.fault = JsonErrorKind.NumberOutOfRange
+        wrong = JsonWantLong
         return JsonValue.Null
     }
+    double value = jsonDoubleOf<Caller>(bytes, s)
+    if value.isNaN() {
+        wrong = JsonWantDouble
+        return JsonValue.Null
+    }
+    return JsonValue.Number(value)
+}
+
+// The number `s` found in `bytes` as the nearest `double`, `NaN` when none holds it (`1e400`).
+// The digits were read as the number was gone over, so a `double` is made of them with no
+// second look at the text (choice 3244): few digits and a small exponent are one multiplication
+// or division, both held exactly (Clinger's fast path); others go to Eisel and Lemire's way; and
+// what that leaves, or a number of more digits than were kept, is read from its text.
+double jsonDoubleOf<Caller>(read byte[] bytes, read JsonScan s) {
     double value = double.NaN
     if s.exact {
         if s.value <= 9007199254740992 && s.scale >= -22 && s.scale <= 22 {
@@ -1070,23 +1040,18 @@ JsonValue jsonNumberOf(read string text, read byte[] bytes, ref JsonScan s) {
         } else {
             value = System.nearestDouble(s.value, s.scale)
         }
-        if negative {
+        if bytes[s.from] == '-' {
             value = -value
         }
     }
     if value.isNaN() {
-        value = double.parse(text[s.from..s.to]) ?? double.NaN
+        // A number is digits, a sign, a `.` and an `e`: its bytes are a text.
+        value = double.parse(string.fromUtf8(bytes[s.from..s.to]) ?? "") ?? double.NaN
     }
-    if value.isNaN() || value.isInfinite() {
-        s.wrong = true
-        s.faultAt = s.from
-        s.fault = JsonErrorKind.NumberOutOfRange
-        if value.isNaN() {
-            s.fault = JsonErrorKind.InvalidNumber
-        }
-        return JsonValue.Null
+    if value.isInfinite() {
+        return double.NaN
     }
-    return JsonValue.Number(value)
+    return value
 }
 
 // `true`, `false` or `null`, byte for byte.
@@ -3278,8 +3243,6 @@ struct JsonScan {
     bool escaped
     bool whole
     bool exact
-    // A number the reader went past that no `long` or `double` holds: the fault says so.
-    bool wrong
     nint digits
     ulong value
     long scale
@@ -3356,7 +3319,7 @@ public struct JsonReader {
     // `UnexpectedEnd` and nothing is changed. An error is placed in `bytes`, and the reader stays
     // where it was.
     public Result<JsonToken, JsonError> next(ref this, read byte[] bytes, bool more = false) from bytes {
-        var s = JsonScan { from = 0, to = 0, escaped = false, whole = false, exact = false, wrong = false, digits = 0, value = 0, scale = 0, faultAt = 0, fault = JsonErrorKind.UnexpectedEnd }
+        var s = JsonScan { from = 0, to = 0, escaped = false, whole = false, exact = false, digits = 0, value = 0, scale = 0, faultAt = 0, fault = JsonErrorKind.UnexpectedEnd }
         nint was = this.at
         int expected = this.expect
         match this.step<JsonTokens>(bytes, more, ref s) {

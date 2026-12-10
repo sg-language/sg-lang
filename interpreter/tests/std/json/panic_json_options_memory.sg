@@ -1,0 +1,17 @@
+// A `maxMemory` below 0 is a panic: 0 is a limit, under which nothing outside the value is kept,
+// and `null` is what leaves the limit to the length of the text.
+
+void main() {
+    match Json.parse("[1]", JsonOptions { maxMemory = 32 }) {
+        Ok(value) => print(value)
+        Error(e) => print(e)
+    }
+    match Json.parse("[1]", JsonOptions { maxMemory = 0 }) {
+        Ok(value) => print(value)
+        Error(e) => print(e)
+    }
+    match Json.parse("[1]", JsonOptions { maxMemory = -1 }) {
+        Ok(value) => print(value)
+        Error(e) => print(e)
+    }
+}

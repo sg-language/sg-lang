@@ -56,7 +56,7 @@ void sameNumber(read string written) {
         }
         Error(e) => {
             // Refused only when no `long` holds a whole number, or no `double` the others.
-            if e.kind != JsonErrorKind.NumberOutOfRange {
+            if !pastRange(read e) {
                 panic($"{written} is a number among the tokens, and Json.parse says {e}")
             }
             bool past = long.parse(written) is Error(_)
@@ -128,11 +128,26 @@ long tokens(read byte[] bytes) {
     }
 }
 
+// Whether a reading refused its number alone: the text is JSON, and the one error of its value
+// is `OutOfRange` (choice 3268).
+bool pastRange(read JsonError e) {
+    match read e.kind {
+        InvalidValue(errors) => return errors.length() == 1 && errors[0].code == DecodeError.OutOfRange
+        _ => return false
+    }
+}
+
 // Whether the tokens leave to the program what `Json.parse` refuses here.
 bool leftToTheProgram(read JsonError e) {
     match read e.kind {
-        DuplicateKey(_) => return true
-        NumberOutOfRange => return true
+        InvalidValue(errors) => {
+            for one in read errors {
+                if one.code != DecodeError.Twice && one.code != DecodeError.OutOfRange {
+                    return false
+                }
+            }
+            return true
+        }
         _ => return false
     }
 }
@@ -355,6 +370,10 @@ struct Every : IEncodable, IDecodable {
     List<Every> z = List<Every>()
     Duration? wait = null
     DateTime? at = null
+    // A value of any kind inside a type (choice 3268): alone, as an item and under a name.
+    JsonValue? any = null
+    List<JsonValue> every = List<JsonValue>()
+    HashMap<string, JsonValue> named = HashMap<string, JsonValue>()
 }
 
 // A type that reads any value by passing over it, as a decoder passes over a member no type has.
@@ -393,7 +412,11 @@ void readsType(read byte[] bytes, long values, read string? text, JsonOptions op
                 Ok(whole) => written = whole
                 Error(e) => panic($"Json.encode refuses a value Json.decodeBytes read: {e}")
             }
-            match Json.decode<Every>(read written, options) {
+            // It is read back without the limit of memory of `options`: a text written out may
+            // count more than the one read (a `Duration` in another form).
+            var unheld = options
+            unheld.maxMemory = null
+            match Json.decode<Every>(read written, unheld) {
                 Ok(again) => {
                     match Json.encode(read again, options) {
                         Ok(second) => {
@@ -435,7 +458,20 @@ void readsType(read byte[] bytes, long values, read string? text, JsonOptions op
                     if e.line < 1 || e.column < 1 {
                         panic($"an error of the text with no place: {e}")
                     }
-                    if values == 1 && options.maxDepth >= 128 {
+                    // Too large is said with the limit of the options, or with 32 times the
+                    // bytes and no less than 1 MiB (choice 3270), and of a value alone.
+                    long limit = options.maxMemory ?? ((long)bytes.length() * 32).max(1048576)
+                    bool large = false
+                    match read e.kind {
+                        TooLarge(said) => {
+                            if said != limit {
+                                panic($"too large with the limit {said}, and the options and the text give {limit}")
+                            }
+                            large = true
+                        }
+                        _ => {}
+                    }
+                    if !large && values == 1 && options.maxDepth >= 128 {
                         panic($"the tokens are one value, and Json.decodeBytes says {e}")
                     }
                 }
@@ -466,6 +502,47 @@ void readsTypes(read byte[] bytes, long values, read string? text) {
     readsType(read bytes, values, read text, JsonOptions {})
     readsType(read bytes, values, read text, JsonOptions { names = NameCase.Snake, refuseUnknown = true, maxErrors = 3 })
     readsType(read bytes, values, read text, JsonOptions { maxDepth = 4, maxErrors = 1 })
+    // With as much memory as twice the bytes, and with none: the value, or too large, and what
+    // was half made is let go.
+    readsType(read bytes, values, read text, JsonOptions { maxMemory = (long)bytes.length() * 2 })
+    readsType(read bytes, values, read text, JsonOptions { maxMemory = 0, maxErrors = 2 })
+}
+
+// A text read into a `JsonValue` with as much memory as it has bytes, and with four times as
+// much: the value or the error it is without a limit, or too large with that limit; never
+// another value, and what was half made is let go.
+void heldToMemory(read string text) {
+    string whole = ""
+    match Json.parse(read text) {
+        Ok(value) => whole = $"{value}".toString()
+        Error(e) => {
+            // Without a limit said no text is too large for a `JsonValue`: it takes at most 32
+            // times its bytes (choice 3270).
+            match read e.kind {
+                TooLarge(limit) => panic($"a text of {text.length()} bytes is too large for a JsonValue, with the limit {limit}")
+                _ => {}
+            }
+            whole = $"error {e}".toString()
+        }
+    }
+    for times in 1..5 {
+        if times == 2 || times == 3 {
+            continue
+        }
+        long most = (long)text.length() * times
+        match Json.parse(read text, JsonOptions { maxMemory = most }) {
+            Ok(value) => {
+                if $"{value}".toString() != whole {
+                    panic($"with {most} bytes of memory {value} is read, and without a limit {whole}")
+                }
+            }
+            Error(e) => {
+                if e.kind != JsonErrorKind.TooLarge(most) && $"error {e}".toString() != whole {
+                    panic($"with {most} bytes of memory the error is {e}, and without a limit {whole}")
+                }
+            }
+        }
+    }
 }
 
 void readAll(read string text, long values) {
@@ -489,6 +566,7 @@ void readAll(read string text, long values) {
             _ = $"{e}".toString()
         }
     }
+    heldToMemory(read text)
     match Json.parse(read text, JsonOptions { maxDepth = 4 }) {
         Ok(value) => {
             if Json.encode(read value, JsonOptions { maxDepth = 4 }) is Error(e) {

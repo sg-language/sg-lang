@@ -1,0 +1,8 @@
+// The bytes a value of a type takes where it is held, as a reading counts them against its limit
+// of memory (choices 3269 and 3272), are asked by the modules inside `std` alone: a program has
+// no `System`. A decoder a program writes counts in its `reserve` what it is given.
+
+void main() {
+    nint held = System.countedSize<List<long>>()
+    print(held)
+}

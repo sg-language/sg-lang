@@ -343,6 +343,10 @@ struct LentLines<from source> : ILendingDecoder {
         return Ok()
     }
 
+    public Result<void, DecodeError> reserve(ref this, nint bytes) {
+        return Ok()
+    }
+
     public DecodeError fail(ref this, DecodeError code) {
         this.errors.add($"{code} at line {this.at + 1}".toString())
         return code

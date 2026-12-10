@@ -8462,6 +8462,9 @@ fn names_apart(prog: &Program) -> Res<()> {
 
 /// The question `std` asks of a type when a function is compiled (choice 3260).
 const TYPE_IS: &str = "typeIs";
+/// `System.countedSize<T>()`: the bytes a value of `T` takes where it is held, which a reading
+/// counts against its limit of memory (choice 3269).
+const COUNTED_SIZE: &str = "countedSize";
 
 /// The cases of `NameCase`, as an error names them.
 const NAME_CASES: [&str; 5] = ["as written", "snake_case", "kebab-case", "PascalCase", "UPPER_SNAKE_CASE"];
@@ -13011,6 +13014,26 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
+    /// `System.countedSize<T>()`, which only `std` and the modules inside it write (choice 3269):
+    /// the bytes a value of `T` takes where it is held, an item of a list or what a box owns, as
+    /// a reading counts them against its limit of memory. It is answered when the function is
+    /// compiled, in each copy of a generic function with the types of that copy, and is a number
+    /// written there from then on, the same for a program interpreted and one compiled. Where
+    /// the function is read as it is written, a type parameter being any type, it is a word.
+    fn size_asked(&mut self, expr: &mut Expr) -> Res<()> {
+        let ExprKind::Method { recv, name, args, callee, .. } = &expr.kind else { return Ok(()) };
+        if name != COUNTED_SIZE || !matches!(&recv.kind, ExprKind::Var(owner) if owner == "System") || !crate::source::names_std(self.names.module(expr.span)) {
+            return Ok(());
+        }
+        let asked = match (callee, args.is_empty()) {
+            (Callee::Typed(types), true) if types.len() == 1 => resolve_type(&types[0], self.names, false)?,
+            _ => return Err(Diag::error(expr.span, format!("`System.{COUNTED_SIZE}` names the type it measures: `System.{COUNTED_SIZE}<T>()`"))),
+        };
+        let (size, _) = counted_size(&asked, self.structs, self.enums);
+        expr.kind = ExprKind::Int(size as i128, IntTy::Nint);
+        Ok(())
+    }
+
     /// The branch of `if System.typeIs<E, JsonWriter>()` in the function as it is written, read
     /// for an editor: a copy of it, with `E` written in it and in the types of the variables
     /// around it being the type asked, as in the copy of the function made for that type. Only
@@ -17009,6 +17032,7 @@ impl<'a> Checker<'a> {
     }
 
     fn expr(&mut self, expr: &mut Expr, expected: Option<&Ty>) -> Res<Ty> {
+        self.size_asked(expr)?;
         if matches!(&expr.kind, ExprKind::Method { name, .. } if name == "compare" || name == "equals") {
             Self::named_of_param(expr);
         }
@@ -27974,6 +27998,64 @@ fn packed_word(pack: usize) -> String {
     match pack {
         1 => "`packed`".to_string(),
         pack => format!("`packed({pack})`"),
+    }
+}
+
+/// The bytes a value of `ty` takes where it is held and how it is aligned, as a reading counts
+/// them against its limit of memory (`System.countedSize`, choice 3269): the layout the C back
+/// end gives a value on a machine of 64 bits, found here so that a program interpreted counts
+/// what the same program compiled does. A text, a list, a map and a set are counted by what
+/// they are held in (three words, and seven for a map or a set): what they own is counted when
+/// it is read. A type not yet known, a type parameter of a function as it is written, is a word.
+fn counted_size(ty: &Ty, structs: &Structs, enums: &Enums) -> (usize, usize) {
+    // Fields one after another, each where its alignment allows, as C lays out a struct.
+    fn laid(parts: impl Iterator<Item = (usize, usize)>) -> (usize, usize) {
+        let (mut size, mut align) = (0usize, 1usize);
+        for (bytes, at) in parts {
+            size = size.next_multiple_of(at) + bytes;
+            align = align.max(at);
+        }
+        (size.next_multiple_of(align).max(1), align)
+    }
+    let of = |ty: &Ty| counted_size(ty, structs, enums);
+    match ty {
+        Ty::Int(int) => ((int.bits() / 8) as usize, (int.bits() / 8) as usize),
+        Ty::Distinct(_, num) => of(&num.ty()),
+        Ty::Float(FloatTy::Float) | Ty::Char => (4, 4),
+        Ty::Float(FloatTy::Double) => (8, 8),
+        Ty::Bool => (1, 1),
+        Ty::Str | Ty::List(_) => (24, 8),
+        Ty::Map(..) | Ty::Set(_) => (56, 8),
+        Ty::Interface(_) | Ty::Slice(_) => (16, 8),
+        // A `T*?` is the pointer, which is null when it holds nothing; any other `T?` says
+        // whether it holds a value before the value.
+        Ty::Nullable(inner) if matches!(**inner, Ty::Ptr(_) | Ty::Shared(..) | Ty::Weak(..)) => (8, 8),
+        Ty::Nullable(inner) => laid([(1, 1), of(inner)].into_iter()),
+        Ty::Result(ok, error) => {
+            let (ok, error) = (of(ok), of(error));
+            laid([(1, 1), (ok.0.max(error.0), ok.1.max(error.1))].into_iter())
+        }
+        Ty::Array(item, length) | Ty::Vector(item, length) => {
+            let (size, align) = of(item);
+            (size * length, align)
+        }
+        Ty::Tuple(items, _) => laid(items.iter().map(of)),
+        Ty::Struct(name) => match structs.get(name) {
+            Some(info) => laid(info.fields.iter().map(|(_, field)| of(field))),
+            None => (8, 8),
+        },
+        // An enum is its tag, a byte or the type of its numbers; a union the tag and then the
+        // largest of what its variants carry.
+        Ty::Enum(name) => match enums.get(name) {
+            Some(info) => {
+                let tag = info.numbers.map_or(1, |int| (int.bits() / 8) as usize);
+                let carried = info.variants.iter().map(|(_, fields)| laid(fields.iter().map(|(_, field)| of(field)))).filter(|_| info.variants.iter().any(|(_, fields)| !fields.is_empty()));
+                let largest = carried.fold((0, 1), |most: (usize, usize), one| (most.0.max(one.0), most.1.max(one.1)));
+                laid([(tag, tag), largest].into_iter().filter(|part| part.0 > 0))
+            }
+            None => (8, 8),
+        },
+        _ => (8, 8),
     }
 }
 

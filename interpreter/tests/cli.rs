@@ -2002,6 +2002,81 @@ fn a_json_suite() {
     }
 }
 
+/// The time of a reading of JSON follows the length of its input, whatever the input holds (choice
+/// 3243): `tests/std/json/time/reading.sg` makes each of its texts at one length and at eight times
+/// it (a number of two million digits, a string of escapes, a name of two megabytes, members the
+/// type does not have, one name over and over, a union known by its last member inside a hundred
+/// unions known the same way, arrays to the depth allowed, a hundred errors at the end of a long
+/// text) and reads both, into a type and into a `JsonValue`. No long text takes more than 32 times
+/// its short one: a reading that took the square of the length would take 64. A case past the limit
+/// is measured again, twice, and held to its best: the machine runs other tests meanwhile.
+#[test]
+fn json_reads_in_the_time_of_its_length() {
+    if !has_compiler() {
+        return;
+    }
+    // Each case and how its readings end: `read`, or `value` for a text that is no value of the type.
+    const CASES: &[(&str, &str)] = &[
+        ("fraction", "read"),
+        ("fraction-value", "read"),
+        ("whole", "value"),
+        ("whole-double", "value"),
+        ("whole-value", "value"),
+        ("escapes", "read"),
+        ("escapes-value", "read"),
+        ("name", "read"),
+        ("name-refused", "value"),
+        ("name-value", "read"),
+        ("name-escaped", "read"),
+        ("name-escaped-value", "read"),
+        ("members", "read"),
+        ("members-refused", "value"),
+        ("members-value", "read"),
+        ("members-map", "read"),
+        ("same-member", "value"),
+        ("same-member-value", "value"),
+        ("same-member-map", "value"),
+        ("tag-last", "read"),
+        ("tags-last-nested", "read"),
+        ("tags-last-deeper", "read"),
+        ("deep-value", "read"),
+        ("deep-passed", "read"),
+        ("deep-inside-value", "read"),
+        ("errors-at-end", "value"),
+        ("strings-value", "read"),
+        ("strings", "read"),
+    ];
+    const TIMES: f64 = 32.0;
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/std/json/time/reading.sg").to_string_lossy().into_owned();
+    let dir = work("json_reads_in_the_time_of_its_length");
+    let out = program(&dir, "reading").to_string_lossy().into_owned();
+    assert_eq!(ran(&sg(&dir, &["build", "--release", &source, "-o", &out])), (0, String::new(), String::new()));
+    // The least a long text took over its short one, in the runs so far.
+    let mut least = vec![f64::MAX; CASES.len()];
+    let mut last = String::new();
+    for _ in 0..3 {
+        let run = Command::new(&out).arg("250000").current_dir(&dir).stdin(Stdio::null()).finished();
+        let (code, written, errors) = ran(&run);
+        assert_eq!((code, errors.as_str()), (0, ""), "{written}");
+        let lines: Vec<&str> = written.lines().collect();
+        assert_eq!(lines.len(), CASES.len(), "{written}");
+        for (at, (line, (name, end))) in lines.iter().zip(CASES).enumerate() {
+            let words: Vec<&str> = line.split(' ').collect();
+            assert_eq!(words.len(), 7, "{line}");
+            assert_eq!((words[0], words[3], words[6]), (*name, *end, *end), "{line}");
+            let short: f64 = words[2].parse().unwrap();
+            let long: f64 = words[5].parse().unwrap();
+            least[at] = least[at].min(long / short.max(1.0));
+        }
+        last = written;
+        if least.iter().all(|times| *times <= TIMES) {
+            return;
+        }
+    }
+    let slow: Vec<String> = CASES.iter().zip(&least).filter(|(_, times)| **times > TIMES).map(|((name, _), times)| format!("{name}: {times:.1} times")).collect();
+    panic!("a text eight times as long takes more than {TIMES} times as long to read: {}\n{last}", slow.join(", "));
+}
+
 /// RE2's search tests (`tests/std/regex/regex-suite`, choice 1468), run by `Regex` interpreted and
 /// compiled: the leftmost match and the match of the whole text, with the groups.
 #[test]

@@ -177,6 +177,10 @@ struct Words : IDecoder {
         }
     }
 
+    public Result<void, DecodeError> reserve(ref this, nint bytes) {
+        return Ok()
+    }
+
     public Result<void, DecodeError> skipValue(ref this) {
         nint depth = 0
         var word = this.next()

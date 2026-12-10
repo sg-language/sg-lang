@@ -7473,6 +7473,8 @@ impl<'a> Emitter<'a> {
         let (mut members, mut cases) = (String::new(), String::new());
         // The drop that counts how deep it is and the step, for an enum that holds itself (`deep`).
         let (mut deep_cases, mut step_cases) = (String::new(), String::new());
+        // The variants that own something, as the labels of a `switch`.
+        let mut owning = String::new();
         for (index, variant) in decl.variants.iter().enumerate() {
             let (mut fields, mut drops) = (String::new(), String::new());
             let (mut deep_drops, mut steps) = (String::new(), Vec::new());
@@ -7495,6 +7497,7 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(members, "        struct {{ {fields}}} v{index};");
             }
             if !drops.is_empty() {
+                let _ = write!(owning, " case {index}:");
                 let _ = writeln!(cases, "    case {index}: {drops}break;");
                 let _ = writeln!(deep_cases, "    case {index}: {deep_drops}break;");
                 let _ = writeln!(step_cases, "    case {index}: {{ {} }} break;", staged(&format!("sg_step_E_{name}"), &steps));
@@ -7522,7 +7525,12 @@ impl<'a> Emitter<'a> {
         // the place is left with a tag that is no variant.
         if !io && self.deep(&Ty::Enum(decl.name.clone())) {
             self.deep_protos(&format!("E_{name}"), &format!("E_{name}"), false, "SG_DEEP_PART");
-            let _ = writeln!(self.glue, "SG_DEEP_PART void sg_dropd_E_{name}(E_{name}* v, int d) {{\n    switch (v->tag) {{\n{deep_cases}    default: break;\n    }}\n}}");
+            // The drop is in two: which variant it is is looked at where the value is dropped, and
+            // only one that owns something is a call. A value that was moved from, or one just
+            // made of a variant that owns nothing, is then dropped by no code at all, as the C
+            // compiler sees its tag there.
+            let _ = writeln!(self.glue, "__attribute__((noinline)) static void sg_dropd_own_E_{name}(E_{name}* v, int d) {{\n    switch (v->tag) {{\n{deep_cases}    default: break;\n    }}\n}}");
+            let _ = writeln!(self.glue, "SG_DEEP_PART void sg_dropd_E_{name}(E_{name}* v, int d) {{\n    switch (v->tag) {{\n   {owning} sg_dropd_own_E_{name}(v, d); break;\n    default: break;\n    }}\n}}");
             let _ = writeln!(self.glue, "static sg_deep_next sg_step_E_{name}(sg_deep* s, void* p, int64_t i) {{\n    (void)s;\n    E_{name}* v = p;\n    switch (v->tag) {{\n{step_cases}    default: break;\n    }}\n    return SG_DEEP_DONE;\n}}");
             let _ = writeln!(self.glue_protos, "static void sg_drop_E_{name}(E_{name}* v);\nstatic inline E_{name} sg_move_E_{name}(E_{name}* v);");
             let _ = writeln!(self.glue, "static void sg_drop_E_{name}(E_{name}* v) {{ sg_dropd_E_{name}(v, 0); }}");

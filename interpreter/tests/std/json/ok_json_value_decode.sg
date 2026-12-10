@@ -1,0 +1,545 @@
+// A `JsonValue` read as every type is, through `decode` (choices 3233, 3268 to 3272): as the
+// value of a text, `Json.parse`, and as a field, an item or a `JsonValue?` of a type. A name
+// given twice and a number no `long` or `double` holds are errors of the value, each with its
+// path. The memory a reading counts: an item by the bytes it is held in and a text by its
+// length, the same to the byte from the decoder of JSON and from another decoder; with as many
+// the value is read, with one less it is `TooLarge`; without a limit said, 32 times the bytes of
+// the text and no less than 1 MiB, which a `JsonValue` never passes and a type may.
+
+const int TokArray = 0
+const int TokObject = 1
+const int TokEnd = 2
+const int TokText = 3
+const int TokNumber = 4
+const int TokTrue = 5
+const int TokFalse = 6
+const int TokNull = 7
+
+// A token of a text of JSON, kept: its kind, and the text of a name, a string or a number.
+struct Tok {
+    int kind
+    string text
+}
+
+// A decoder that is not the one of JSON, over the tokens of a text, so that a `JsonValue` is read
+// from it kind by kind through the calls of the model. It counts the room it is asked for and the
+// texts it gives, and keeps the errors it is told, in order.
+struct Tokens : IDecoder {
+    List<Tok> all
+    nint at
+    long used
+    List<DecodeError> kept
+
+    public bool readable(read this) {
+        return true
+    }
+
+    int kind(read this) {
+        return this.all[this.at].kind
+    }
+
+    public Result<ValueKind, DecodeError> nextKind(ref this) {
+        int kind = this.kind()
+        if kind == TokArray {
+            return Ok(ValueKind.List)
+        }
+        if kind == TokObject {
+            return Ok(ValueKind.Map)
+        }
+        if kind == TokText {
+            return Ok(ValueKind.Text)
+        }
+        if kind == TokNumber {
+            string written = this.all[this.at].text.clone()
+            // `-0` is a number no whole number holds, as the decoder of JSON has it.
+            if written.contains('.') || written.contains('e') || written.contains('E') || written == "-0" {
+                return Ok(ValueKind.Number)
+            }
+            return Ok(ValueKind.Integer)
+        }
+        if kind == TokTrue || kind == TokFalse {
+            return Ok(ValueKind.Bool)
+        }
+        if kind == TokNull {
+            return Ok(ValueKind.Null)
+        }
+        return Error(DecodeError.InvalidInput)
+    }
+
+    public Result<bool, DecodeError> readNull(ref this) {
+        if this.kind() != TokNull {
+            return Ok(false)
+        }
+        this.at += 1
+        return Ok(true)
+    }
+
+    public Result<bool, DecodeError> readBool(ref this) {
+        int kind = this.kind()
+        this.at += 1
+        return Ok(kind == TokTrue)
+    }
+
+    public Result<sbyte, DecodeError> readSbyte(ref this) {
+        return Error(this.fail(DecodeError.WrongKind))
+    }
+
+    public Result<byte, DecodeError> readByte(ref this) {
+        return Error(this.fail(DecodeError.WrongKind))
+    }
+
+    public Result<short, DecodeError> readShort(ref this) {
+        return Error(this.fail(DecodeError.WrongKind))
+    }
+
+    public Result<ushort, DecodeError> readUshort(ref this) {
+        return Error(this.fail(DecodeError.WrongKind))
+    }
+
+    public Result<int, DecodeError> readInt(ref this) {
+        return Error(this.fail(DecodeError.WrongKind))
+    }
+
+    public Result<uint, DecodeError> readUint(ref this) {
+        return Error(this.fail(DecodeError.WrongKind))
+    }
+
+    public Result<long, DecodeError> readLong(ref this) {
+        string written = this.all[this.at].text.clone()
+        this.at += 1
+        match long.parse(read written) {
+            Ok(whole) => return Ok(whole)
+            Error(_) => return Error(this.fail(DecodeError.OutOfRange))
+        }
+    }
+
+    public Result<ulong, DecodeError> readUlong(ref this) {
+        return Error(this.fail(DecodeError.WrongKind))
+    }
+
+    public Result<float, DecodeError> readFloat(ref this) {
+        return Error(this.fail(DecodeError.WrongKind))
+    }
+
+    public Result<double, DecodeError> readDouble(ref this) {
+        string written = this.all[this.at].text.clone()
+        this.at += 1
+        double number = double.parse(read written) ?? panic($"{written} is no double")
+        if number.isInfinite() {
+            return Error(this.fail(DecodeError.OutOfRange))
+        }
+        return Ok(number)
+    }
+
+    public Result<char, DecodeError> readChar(ref this) {
+        return Error(this.fail(DecodeError.WrongKind))
+    }
+
+    public Result<string, DecodeError> readString(ref this) {
+        string text = this.all[this.at].text.clone()
+        this.at += 1
+        this.used += text.length()
+        return Ok(text)
+    }
+
+    public Result<List<byte>, DecodeError> readBytes(ref this) {
+        return Error(this.fail(DecodeError.WrongKind))
+    }
+
+    public Result<SpecialValue?, DecodeError> readSpecial(ref this, SpecialKind kind) {
+        return Ok(null)
+    }
+
+    public Result<nint, DecodeError> beginList(ref this) {
+        this.at += 1
+        return Ok(0)
+    }
+
+    public Result<bool, DecodeError> nextItem(ref this) {
+        if this.kind() != TokEnd {
+            return Ok(true)
+        }
+        this.at += 1
+        return Ok(false)
+    }
+
+    public Result<nint, DecodeError> beginMap(ref this) {
+        this.at += 1
+        return Ok(0)
+    }
+
+    public Result<bool, DecodeError> nextEntry(ref this) {
+        return this.nextItem()
+    }
+
+    public Result<void, DecodeError> beginStruct(ref this, read TypeNames names) {
+        return Error(this.fail(DecodeError.WrongKind))
+    }
+
+    public Result<nint?, DecodeError> nextField(ref this, read TypeNames names) {
+        return Error(this.fail(DecodeError.WrongKind))
+    }
+
+    public Result<nint, DecodeError> readVariant(ref this, read TypeNames names) {
+        return Error(this.fail(DecodeError.WrongKind))
+    }
+
+    public Result<nint, DecodeError> beginVariant(ref this, read TypeNames names) {
+        return Error(this.fail(DecodeError.WrongKind))
+    }
+
+    public Result<void, DecodeError> skipValue(ref this) {
+        nint depth = 0
+        while true {
+            int kind = this.kind()
+            this.at += 1
+            if kind == TokArray || kind == TokObject {
+                depth += 1
+            } else if kind == TokEnd {
+                depth -= 1
+            }
+            if depth == 0 {
+                return Ok()
+            }
+        }
+    }
+
+    public Result<void, DecodeError> reserve(ref this, nint bytes) {
+        this.used += bytes
+        return Ok()
+    }
+
+    public DecodeError fail(ref this, DecodeError code) {
+        this.kept.add(code)
+        return code
+    }
+
+    public DecodeError missing(ref this, read TypeNames names, nint index) {
+        this.kept.add(DecodeError.Missing)
+        return DecodeError.Missing
+    }
+}
+
+// The tokens of `text`, which is JSON, by the reader of tokens.
+List<Tok> tokensOf(read string text) {
+    var all = List<Tok>()
+    var bytes = text.asBytes()
+    var reader = JsonReader.create()
+    while true {
+        match reader.next(bytes) {
+            Ok(token) => {
+                match token {
+                    BeginArray => all.add(Tok { kind = TokArray, text = "" })
+                    BeginObject => all.add(Tok { kind = TokObject, text = "" })
+                    EndArray or EndObject => all.add(Tok { kind = TokEnd, text = "" })
+                    Name(name) => all.add(Tok { kind = TokText, text = name.toString() })
+                    String(held) => all.add(Tok { kind = TokText, text = held.toString() })
+                    Number(written) => all.add(Tok { kind = TokNumber, text = written.clone() })
+                    True => all.add(Tok { kind = TokTrue, text = "" })
+                    False => all.add(Tok { kind = TokFalse, text = "" })
+                    Null => all.add(Tok { kind = TokNull, text = "" })
+                    End => return all
+                }
+            }
+            Error(e) => panic($"{e}")
+        }
+    }
+}
+
+// The codes of the errors of a value, in order, or how the text was refused.
+string codesOf(read JsonError e) {
+    var codes = string.withCapacity(32)
+    match read e.kind {
+        InvalidValue(errors) => {
+            for one in read errors {
+                codes.write($" {one.code}")
+            }
+        }
+        _ => codes.write($" not a value: {e}")
+    }
+    return codes
+}
+
+// `text` read into a `JsonValue` by the decoder of JSON, which reads it in one place, and kind by
+// kind from `Tokens`: the same value or the same errors, and the same bytes counted, to the byte.
+void bothWays(read string text) {
+    var tokens = Tokens { all = tokensOf(read text), at = 0, used = 0, kept = List<DecodeError>() }
+    var slow = JsonValue.decode(ref tokens)
+    var codes = string.withCapacity(32)
+    for code in read tokens.kept {
+        codes.write($" {code}")
+    }
+    long used = tokens.used
+    string same = "DIFFERENT"
+    match Json.parse(read text) {
+        Ok(fast) => {
+            match slow {
+                Ok(value) => {
+                    if value == fast && codes.length() == 0 {
+                        same = "the same value"
+                    }
+                }
+                Error(_) => {}
+            }
+        }
+        Error(e) => {
+            if slow is Error(_) && codesOf(read e) == codes {
+                same = $"the same errors,{codes}".toString()
+            }
+        }
+    }
+    // With as many bytes as were counted the text is read, and with one less it is not.
+    bool fits = true
+    match Json.parse(read text, JsonOptions { maxMemory = used }) {
+        Ok(_) => {}
+        Error(e) => {
+            match read e.kind {
+                TooLarge(_) => fits = false
+                _ => {}
+            }
+        }
+    }
+    string less = "nothing to take away"
+    if used > 0 {
+        less = "one less is read: DIFFERENT"
+        match Json.parse(read text, JsonOptions { maxMemory = used - 1 }) {
+            Ok(_) => {}
+            Error(e) => {
+                if e.kind == JsonErrorKind.TooLarge(used - 1) {
+                    less = $"one less: {e}".toString()
+                }
+            }
+        }
+    }
+    print($"{text}: {same}; {used} bytes, read with them {fits}; {less}")
+}
+
+// What a `JsonValue` is inside a type.
+struct Event : IEncodable, IDecodable {
+    string name
+    JsonValue data
+    JsonValue? more
+    List<JsonValue> items
+    HashMap<string, JsonValue> named
+}
+
+// Sixteen numbers, 128 bytes where an item of a list is held, which `{}` reads: 42 times the 3
+// bytes of `{},`.
+struct Wide : IEncodable, IDecodable {
+    long a = 0
+    long b = 0
+    long c = 0
+    long d = 0
+    long e = 0
+    long f = 0
+    long g = 0
+    long h = 0
+    long i = 0
+    long j = 0
+    long k = 0
+    long l = 0
+    long m = 0
+    long n = 0
+    long o = 0
+    long p = 0
+}
+
+void wrong(read JsonError e) {
+    match read e.kind {
+        InvalidValue(errors) => {
+            print($"error of the value, {errors.length()}, at line {e.line}, column {e.column}: {e}")
+            for one in read errors {
+                print($"  {one.code}: {one}")
+            }
+        }
+        _ => print($"error of the text: {e}")
+    }
+}
+
+void event(read string text, JsonOptions options = JsonOptions {}) {
+    match Json.decode<Event>(read text, options) {
+        Ok(value) => {
+            string more = "null"
+            if value.more is not null {
+                more = "held"
+            }
+            print($"ok {Json.encode(read value) ?? "not written"} (more is {more})")
+        }
+        Error(e) => wrong(read e)
+    }
+}
+
+// How many items of `Wide` a text of `count` times `{}` is read into, or why not.
+void wide(nint count, JsonOptions options = JsonOptions {}) {
+    var text = string.withCapacity(count * 3 + 2)
+    text.write('[')
+    for i in 0..count {
+        if i > 0 {
+            text.write(',')
+        }
+        text.write("{}")
+    }
+    text.write(']')
+    match Json.decode<List<Wide>>(read text, options) {
+        Ok(items) => print($"{count} of Wide in {text.length()} bytes: read, {items.length()}")
+        Error(e) => print($"{count} of Wide in {text.length()} bytes: {e}")
+    }
+}
+
+void main() {
+    // The two ways give the same, and count the same.
+    bothWays("null")
+    bothWays("true")
+    bothWays("12")
+    bothWays("-0")
+    bothWays("1.5e3")
+    bothWays("\"\"")
+    bothWays("\"text\"")
+    bothWays("\"\\u00e9\\n\"")
+    bothWays("[]")
+    bothWays("{}")
+    bothWays("[[]]")
+    bothWays("[{}]")
+    bothWays("[1]")
+    bothWays("[1,2.5,\"three\",true,false,null,[],{}]")
+    bothWays("{\"\":0}")
+    bothWays("{\"a\":1}")
+    bothWays("{\"\":{\"\":{\"\":0}}}")
+    bothWays("{\"name\":\"Ada\",\"tags\":[\"x\",\"yz\"],\"at\":{\"line\":3,\"column\":-0}}")
+    bothWays("{\"é\":\"é\",\"\\u00e9é\":\"\\ud83d\\ude00\"}")
+    // A name given twice: its text is counted, its value is not, and is not looked into.
+    bothWays("{\"a\":1,\"a\":2}")
+    bothWays("{\"long name\":1,\"b\":2,\"long name\":[1,2,{\"long name\":3,\"long name\":4}]}")
+    bothWays("{\"a\":{\"b\":1,\"b\":2},\"a\":3,\"c\":[{\"d\":1,\"d\":[]}]}")
+    // A number no `long` and no `double` holds: an error, and counted as the value it would be.
+    bothWays("99999999999999999999")
+    bothWays("[9223372036854775807,9223372036854775808,-9223372036854775808,-9223372036854775809]")
+    bothWays("[1e308,1e309,-1e309,1e-400]")
+    bothWays("{\"a\":1e999,\"a\":1,\"b\":[123456789012345678901234567890]}")
+
+    // `-0` keeps its sign in a `JsonValue`, and is 0 in a whole number.
+    match Json.parse("[-0,-0.0,0,-0e0]") {
+        Ok(value) => print($"{value} {(value.at(0) ?? panic("no item")).asLong() is null} {(value.at(2) ?? panic("no item")).asLong() is null}")
+        Error(e) => print(e)
+    }
+    match Json.decode<List<int>>("[-0,0]") {
+        Ok(items) => print(items)
+        Error(e) => print(e)
+    }
+
+    // Inside a type: a field, a `JsonValue?`, the items of a list, the values of a map.
+    event("""{"name":"made","data":{"id":1,"tags":["a",null,-0]},"more":[1],"items":[1,"two",[3],{"four":4},null],"named":{"a":true,"b":{"c":[]}}}""")
+    // `null` is a value of a `JsonValue`, and no value of a `JsonValue?`.
+    event("""{"name":"nulls","data":null,"more":null,"items":[null],"named":{"a":null}}""")
+    // Left out: a `JsonValue` is missing, a `JsonValue?` holds nothing.
+    event("""{"name":"left out","items":[],"named":{}}""")
+    // The errors of a `JsonValue` inside a type have the path from the value of the text, with
+    // those of the type, in the order of the text.
+    event("""{"name":7,"data":{"id":1,"id":2,"big":[1,99999999999999999999]},"more":{"x":1e400,"x":0},"items":[{"a":1,"a":2},3,{"b":{"c":1,"c":2}}],"named":{"k":{"z":1,"z":2},"k":1}}""")
+    event("""{"name":"stops","data":{"a":1,"a":2,"a":3,"b":[18446744073709551616]},"items":[],"named":{}}""", JsonOptions { maxErrors = 2 })
+    // A text that is not JSON inside the value: the error of the text, and no list.
+    event("""{"name":"broken","data":{"a":1,"a":2,"b":[1,]},"items":[],"named":{}}""")
+
+    // The depth is counted from the value of the text, inside a type too: the array or the
+    // object of `data` is the second level, as an item of `items` and a value of `named` is.
+    event("""{"name":"deep","data":[[[[1]]]],"items":[[[[]]]],"named":{"a":[[[]]]}}""", JsonOptions { maxDepth = 5 })
+    event("""{"name":"deep","data":[[[[[1]]]]],"items":[],"named":{}}""", JsonOptions { maxDepth = 5 })
+    event("""{"name":"deep","data":{"a":{"b":{"c":{}}}},"items":[],"named":{}}""", JsonOptions { maxDepth = 5 })
+    event("""{"name":"deep","data":{"a":{"b":{"c":{"d":{}}}}},"items":[],"named":{}}""", JsonOptions { maxDepth = 5 })
+    event("""{"name":"deep","data":1,"items":[[[[[]]]]],"named":{}}""", JsonOptions { maxDepth = 5 })
+    event("""{"name":"deep","data":1,"items":[],"named":{"a":[[[[]]]]}}""", JsonOptions { maxDepth = 5 })
+    // A name given twice is passed over to the same depth.
+    event("""{"name":"deep","data":{"a":1,"a":[[[]]]},"items":[],"named":{}}""", JsonOptions { maxDepth = 5 })
+    event("""{"name":"deep","data":{"a":1,"a":[[[[]]]]},"items":[],"named":{}}""", JsonOptions { maxDepth = 5 })
+
+    // From bytes: a name or a string that is not UTF-8 is an error of the text, where it is.
+    var bad = List<byte>()
+    bad.addAll("{\"name\":\"bytes\",\"data\":{\"ok\":[\"é\"],\"k".asBytes())
+    bad.add(0xFF)
+    bad.addAll("\":1},\"items\":[],\"named\":{}}".asBytes())
+    match Json.decodeBytes<Event>(read bad) {
+        Ok(_) => print("read")
+        Error(e) => wrong(read e)
+    }
+    var badText = List<byte>()
+    badText.addAll("[\"a\",\"".asBytes())
+    badText.add(0xC3)
+    badText.addAll("\"]".asBytes())
+    match Json.decodeBytes<JsonValue>(read badText) {
+        Ok(_) => print("read")
+        Error(e) => wrong(read e)
+    }
+    var goodBytes = """{"é":["é",-0,{"é":null}]}""".asBytes()
+    match Json.decodeBytes<JsonValue>(read goodBytes) {
+        Ok(value) => print($"read {value}")
+        Error(e) => wrong(read e)
+    }
+
+    // The limit of memory inside a type: the text of `name` 4, an item of `items` 32 and its
+    // text 3, an entry of `named` 24 and 32 and the text of its name 1; `data` is held in the
+    // value, and counts what it holds.
+    string counted = """{"name":"four","data":[1,"ab"],"items":["abc"],"named":{"k":null}}"""
+    event(read counted, JsonOptions { maxMemory = 162 })
+    event(read counted, JsonOptions { maxMemory = 161 })
+    event(read counted, JsonOptions { maxMemory = 0 })
+    // With 0 a value that holds nothing outside itself is read.
+    match Json.parse("12", JsonOptions { maxMemory = 0 }) {
+        Ok(value) => print($"read {value}")
+        Error(e) => print(e)
+    }
+    match Json.parse("[]", JsonOptions { maxMemory = 0 }) {
+        Ok(value) => print($"read {value}")
+        Error(e) => print(e)
+    }
+    match Json.parse("\"\"", JsonOptions { maxMemory = 0 }) {
+        Ok(value) => print($"read {value}")
+        Error(e) => print(e)
+    }
+    match Json.parse("\"a\"", JsonOptions { maxMemory = 0 }) {
+        Ok(value) => print($"read {value}")
+        Error(e) => print($"{e.line} {e.column} {e} {e.kind == JsonErrorKind.TooLarge(0)}")
+    }
+    match Json.parse("[1,\n 2]", JsonOptions { maxMemory = 63 }) {
+        Ok(value) => print($"read {value}")
+        Error(e) => print($"{e.line} {e.column} {e}")
+    }
+    match Json.decodeBytes<JsonValue>("[1,\n 2]".asBytes(), JsonOptions { maxMemory = 63 }) {
+        Ok(value) => print($"read {value}")
+        Error(e) => print($"{e.line} {e.column} {e}")
+    }
+
+    // Without a limit said: 32 times the bytes of the text, and no less than 1 MiB. No text
+    // makes a `JsonValue` of more: the one that makes the most of its bytes, an object of one
+    // member in another to the depth of 128, over and over, is read.
+    var dense = string.withCapacity(2100000)
+    dense.write('[')
+    for i in 0..3200 {
+        if i > 0 {
+            dense.write(',')
+        }
+        for _ in 0..127 {
+            dense.write("{\"\":")
+        }
+        dense.write('0')
+        for _ in 0..127 {
+            dense.write('}')
+        }
+    }
+    dense.write(']')
+    match Json.parse(read dense) {
+        Ok(value) => print($"{dense.length()} bytes of objects in objects: read, {(value.asArray() ?? panic("no array")).length()} items")
+        Error(e) => print($"{dense.length()} bytes of objects in objects: {e}")
+    }
+    // With 31 times its bytes the same text is too large.
+    match Json.parse(read dense, JsonOptions { maxMemory = (long)dense.length() * 31 }) {
+        Ok(_) => print("read with 31 times its bytes")
+        Error(e) => print(e)
+    }
+    // A type may pass it: an item of 128 bytes from every 3. Under 1 MiB it is read whatever the
+    // text; past it, the text has to be a 32nd of what is counted.
+    wide(8192)
+    wide(8193)
+    wide(30000)
+    wide(30000, JsonOptions { maxMemory = 3840000 })
+    wide(30000, JsonOptions { maxMemory = 3839999 })
+}

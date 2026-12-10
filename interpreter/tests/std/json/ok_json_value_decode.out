@@ -1,0 +1,73 @@
+null: the same value; 0 bytes, read with them true; nothing to take away
+true: the same value; 0 bytes, read with them true; nothing to take away
+12: the same value; 0 bytes, read with them true; nothing to take away
+-0: the same value; 0 bytes, read with them true; nothing to take away
+1.5e3: the same value; 0 bytes, read with them true; nothing to take away
+"": the same value; 0 bytes, read with them true; nothing to take away
+"text": the same value; 4 bytes, read with them true; one less: line 1, column 7: the value takes more memory than 3 bytes
+"\u00e9\n": the same value; 3 bytes, read with them true; one less: line 1, column 11: the value takes more memory than 2 bytes
+[]: the same value; 0 bytes, read with them true; nothing to take away
+{}: the same value; 0 bytes, read with them true; nothing to take away
+[[]]: the same value; 32 bytes, read with them true; one less: line 1, column 3: the value takes more memory than 31 bytes
+[{}]: the same value; 32 bytes, read with them true; one less: line 1, column 3: the value takes more memory than 31 bytes
+[1]: the same value; 32 bytes, read with them true; one less: line 1, column 3: the value takes more memory than 31 bytes
+[1,2.5,"three",true,false,null,[],{}]: the same value; 261 bytes, read with them true; one less: line 1, column 36: the value takes more memory than 260 bytes
+{"":0}: the same value; 160 bytes, read with them true; one less: line 1, column 6: the value takes more memory than 159 bytes
+{"a":1}: the same value; 161 bytes, read with them true; one less: line 1, column 7: the value takes more memory than 160 bytes
+{"":{"":{"":0}}}: the same value; 480 bytes, read with them true; one less: line 1, column 14: the value takes more memory than 479 bytes
+{"name":"Ada","tags":["x","yz"],"at":{"line":3,"column":-0}}: the same value; 578 bytes, read with them true; one less: line 1, column 59: the value takes more memory than 577 bytes
+{"é":"é","\u00e9é":"\ud83d\ude00"}: the same value; 228 bytes, read with them true; one less: line 1, column 34: the value takes more memory than 227 bytes
+{"a":1,"a":2}: the same errors, Twice; 162 bytes, read with them true; one less: line 1, column 12: the value takes more memory than 161 bytes
+{"long name":1,"b":2,"long name":[1,2,{"long name":3,"long name":4}]}: the same errors, Twice; 235 bytes, read with them true; one less: line 1, column 34: the value takes more memory than 234 bytes
+{"a":{"b":1,"b":2},"a":3,"c":[{"d":1,"d":[]}]}: the same errors, Twice Twice Twice; 575 bytes, read with them true; one less: line 1, column 42: the value takes more memory than 574 bytes
+99999999999999999999: the same errors, OutOfRange; 0 bytes, read with them true; nothing to take away
+[9223372036854775807,9223372036854775808,-9223372036854775808,-9223372036854775809]: the same errors, OutOfRange OutOfRange; 128 bytes, read with them true; one less: line 1, column 83: the value takes more memory than 127 bytes
+[1e308,1e309,-1e309,1e-400]: the same errors, OutOfRange OutOfRange; 128 bytes, read with them true; one less: line 1, column 27: the value takes more memory than 127 bytes
+{"a":1e999,"a":1,"b":[123456789012345678901234567890]}: the same errors, OutOfRange Twice OutOfRange; 251 bytes, read with them true; one less: line 1, column 53: the value takes more memory than 250 bytes
+[-0.0,-0.0,0,-0.0] true false
+[0, 0]
+ok {"name":"made","data":{"id":1,"tags":["a",null,-0.0]},"more":[1],"items":[1,"two",[3],{"four":4},null],"named":{"a":true,"b":{"c":[]}}} (more is held)
+ok {"name":"nulls","data":null,"more":null,"items":[null],"named":{"a":null}} (more is null)
+error of the value, 1, at line 1, column 41: $.data: is missing (line 1, column 41)
+  Missing: $.data: is missing (line 1, column 41)
+error of the value, 8, at line 1, column 9: $.name: must be a string (line 1, column 9), and 7 more
+  WrongKind: $.name: must be a string (line 1, column 9)
+  Twice: $.data.id: is given twice (line 1, column 26)
+  OutOfRange: $.data.big[1]: must be from -9223372036854775808 to 9223372036854775807 (line 1, column 42)
+  OutOfRange: $.more.x: is out of the range of its type (line 1, column 77)
+  Twice: $.more.x: is given twice (line 1, column 83)
+  Twice: $.items[0].a: is given twice (line 1, column 106)
+  Twice: $.items[2].b.c: is given twice (line 1, column 127)
+  Twice: $.named.k.z: is given twice (line 1, column 156)
+error of the value, 2, at line 1, column 31: $.data.a: is given twice (line 1, column 31), and 1 more
+  Twice: $.data.a: is given twice (line 1, column 31)
+  Twice: $.data.a: is given twice (line 1, column 37)
+error of the text: line 1, column 45: unexpected character ']'
+ok {"name":"deep","data":[[[[1]]]],"more":null,"items":[[[[]]]],"named":{"a":[[[]]]}} (more is null)
+error of the text: line 1, column 27: nested deeper than 5
+ok {"name":"deep","data":{"a":{"b":{"c":{}}}},"more":null,"items":[],"named":{}} (more is null)
+error of the text: line 1, column 43: nested deeper than 5
+error of the text: line 1, column 37: nested deeper than 5
+error of the text: line 1, column 52: nested deeper than 5
+error of the value, 1, at line 1, column 30: $.data.a: is given twice (line 1, column 30)
+  Twice: $.data.a: is given twice (line 1, column 30)
+error of the text: line 1, column 37: nested deeper than 5
+error of the text: line 1, column 38: bytes that are not UTF-8
+error of the text: line 1, column 7: bytes that are not UTF-8
+read {"é":["é",-0.0,{"é":null}]}
+ok {"name":"four","data":[1,"ab"],"more":null,"items":["abc"],"named":{"k":null}} (more is null)
+error of the text: line 1, column 65: the value takes more memory than 161 bytes
+error of the text: line 1, column 15: the value takes more memory than 0 bytes
+read 12
+read []
+read ""
+1 4 line 1, column 4: the value takes more memory than 0 bytes true
+2 3 line 2, column 3: the value takes more memory than 63 bytes
+2 3 line 2, column 3: the value takes more memory than 63 bytes
+2038401 bytes of objects in objects: read, 3200 items
+line 1, column 1977699: the value takes more memory than 63190431 bytes
+8192 of Wide in 24577 bytes: read, 8192
+8193 of Wide in 24580 bytes: line 1, column 24580: the value takes more memory than 1048576 bytes
+30000 of Wide in 90001 bytes: line 1, column 67504: the value takes more memory than 2880032 bytes
+30000 of Wide in 90001 bytes: read, 30000
+30000 of Wide in 90001 bytes: line 1, column 90001: the value takes more memory than 3839999 bytes

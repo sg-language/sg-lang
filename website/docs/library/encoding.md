@@ -379,7 +379,7 @@ fields.
 
 A struct, a union or an enum that names [`IDecodable`](../../words/interface.md) is read back from a format the same
 way: the compiler writes its `decode`, a function of the type that asks a decoder for each part of the value in the
-order the input holds it. A format is a type that names [`IDecoder`](#idecoder) and writes its 29 calls. `decode` is
+order the input holds it. A format is a type that names [`IDecoder`](#idecoder) and writes its 30 calls. `decode` is
 called on the type, since there is no value before it is read, and gives the value or the first error:
 
 ```sg nocheck
@@ -551,6 +551,7 @@ the reading, never a value read wrong.
 | | `Result<nint, DecodeError> readVariant(ref this, read TypeNames names)` | The place among `names` of the variant of an enum |
 | | `Result<nint, DecodeError> beginVariant(ref this, read TypeNames names)` | The place of the variant of a union; what it carries comes as the members of a struct, after `nextField` with `names.carried(index)` |
 | | `Result<void, DecodeError> skipValue(ref this)` | Passes over the next value, whatever it holds |
+| | `Result<void, DecodeError> reserve(ref this, nint bytes)` | Asks for room in what the reading may hold: `bytes` more, for an item of a list, an entry of a map or what a box owns, said before it is kept. `TooLarge` when the limit of the format has less left; a format with no limit gives `Ok()`. The texts and the bytes a decoder gives it counts itself. The `decode` the compiler writes, and a list, a set, a map or a box read inside one written by hand, ask it |
 | | `DecodeError fail(ref this, DecodeError code)` | Keeps an error a `decode` found itself, at the value being read, and gives the code to give back: `TooManyErrors` once the format's limit of errors is reached |
 | | `DecodeError missing(ref this, read TypeNames names, nint index)` | Keeps the error of the member `index` of `names` that the input left out, and gives the code to give back, as `fail` does |
 
@@ -584,7 +585,7 @@ Why a value could not be read. The enum is `open`: a code added later goes to th
 | `InvalidText` | A text its type does not read: a `Duration`, a moment, an address |
 | `InvalidInput` | An input that is not of its format: a mistake of syntax |
 | `TooDeep` | Values inside one another deeper than the format's limit |
-| `TooLarge` | An input larger than the format's limit |
+| `TooLarge` | An input larger than the format's limit, or a value that takes more memory than it ([JSON's `maxMemory`](json.md#the-memory-of-a-reading)) |
 | `TooManyErrors` | More errors than the format keeps |
 | `ReadFailed` | An error of the stream the input comes from |
 

@@ -219,9 +219,29 @@ void main() {
         }
     }
     // The kind of the error, compared as a value.
-    match Json.parse("{\"a\":1,\"a\":2}") {
+    match Json.parse("[1,]") {
         Ok(_) => print("read")
-        Error(e) => print($"{e.line} {e.column} {e.kind == JsonErrorKind.DuplicateKey("a")} {e.kind == JsonErrorKind.TooDeep(128)}")
+        Error(e) => print($"{e.line} {e.column} {e.kind == JsonErrorKind.UnexpectedCharacter(']')} {e.kind == JsonErrorKind.TooDeep(128)}")
+    }
+    // A name given twice and a number no `long` or `double` holds are errors of the value (choice
+    // 3268): the text is JSON, and every one of them is told, with its path and its place.
+    match Json.parse("{\"a\":1,\"a\":2,\"big\":[99999999999999999999,1e400,-1e400],\"a\":{\"b\":[}}") {
+        Ok(_) => print("read")
+        Error(e) => print(e)
+    }
+    match Json.parse("{\"a\":1,\"a\":[2,{\"a\":3}],\"big\":[99999999999999999999,1e400,-1e400],\"in\":{\"b\":4,\"b\":5}}") {
+        Ok(_) => print("read")
+        Error(e) => {
+            print($"{e.line} {e.column} {e}")
+            match read e.kind {
+                InvalidValue(errors) => {
+                    for one in read errors {
+                        print($"{one.code} {one.path} {one.line} {one.column}: {one}")
+                    }
+                }
+                _ => print("another kind")
+            }
+        }
     }
 
     // Nesting: 128 levels are read, 129 are not.
