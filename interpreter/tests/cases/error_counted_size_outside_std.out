@@ -1,0 +1,4 @@
+error: there is no variable or type named `System`
+  --> error_counted_size_outside_std.sg:6:17
+ 6 |     nint held = System.countedSize<List<long>>()
+   |                 ^^^^^^
