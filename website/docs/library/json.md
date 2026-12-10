@@ -550,7 +550,7 @@ with spaces, line ends or nothing between them (JSON Lines, what `jq` writes), o
 
 | Signature | What it does |
 |---|---|
-| `Result<T, JsonError> Json.decodeFrom<T>(ref IReader reader, JsonOptions options = JsonOptions {}) where T : IDecodable` | The one value of the stream: the stream is read to its end, and the value is read from its bytes as `Json.decodeBytes` reads it, with the same errors. Only spaces may come around the value. No more than `maxBytes` bytes are read |
+| `Result<T, JsonError> Json.decodeFrom<T>(ref IReader reader, JsonOptions options = JsonOptions {}) where T : IDecodable` | The one value of the stream, read as `Json.decodeBytes` reads it from the same bytes, with the same errors. Only spaces may come around the value, so the stream is read to its end. The value has no more than `maxBytes` bytes |
 | `async Result<T, JsonError> Json.decodeFromAsync<T>(ref IAsyncReader reader, JsonOptions options = JsonOptions {}, read CancellationToken token = CancellationToken.None) where T : IDecodable, ISendable` | The same, awaited: the thread is not held while the bytes come |
 | `JsonValues<T> JsonValues<T>.create(JsonOptions options = JsonOptions {}) where T : IDecodable` | The values of a stream, before any of it is read. It keeps the bytes read and not yet given, and lets go of those given |
 | `Result<T?, JsonError> values.next(ref IReader reader)` | The next value of the stream, read from `reader` as far as the value needs; `null` once the stream has ended |
@@ -590,7 +590,7 @@ void main() {
     show("{\"id\":1,\"item\":\"pen\"}\n{\"id\":\"two\",\"item\":\"ink\"}\n{\"id\":3,\"item\":\"cap\"}\n")
     // One array, with what is not JSON after its second item.
     show("[{\"id\":4,\"item\":\"nib\"},\n {\"id\":5},\n oops, {\"id\":6,\"item\":\"pad\"}]")
-    // The one value of a stream, and a stream that has more bytes than it may.
+    // The one value of a stream, and a value that has more bytes than it may.
     var one = streamOf("  {\"id\":7,\"item\":\"clip\"}\n")
     match Json.decodeFrom<Order>(ref one) {
         Ok(order) => print($"{order.id}: {order.item}")
@@ -616,7 +616,7 @@ $[1].item: is missing (line 2, column 9)
 line 3, column 2: unexpected character 'o'
 the end
 7: clip
-the value is longer than 32 bytes
+line 1, column 1: the value is longer than 32 bytes
 ```
 
 The first byte of a stream says what it is. A stream that starts with `[` is one array, and each of its items
@@ -638,11 +638,16 @@ Each value has the limits of the [options](#the-options-of-reading) on its own: 
 for ever is stopped there and not when the memory runs out; the spaces between values are not counted. A
 program that reads larger values says so: `JsonOptions { maxBytes = 200000000 }`.
 
-`Json.decodeFrom` reads its stream to the end before it reads the value, since only spaces may follow the value,
-and `maxBytes` is there the most bytes of the stream. It holds the bytes of the stream beside the value, in a
-block up to twice as long. A stream that stays open after a value, as a connection kept for the next request
-does, is read with `JsonValues<T>`, which reads no further than the value it gives; and a large array is read an
-item at a time with it, in the time `Json.decodeBytes` takes and the memory of one item. A file is a stream:
+`Json.decodeFrom` reads its stream to the end, since only spaces may follow the one value of a stream: what
+comes after the value is read and not kept, and anything but a space there is `TrailingText`, as it is in a
+text. So the value and the errors are those `Json.decodeBytes` gives of the same bytes. `maxBytes` is the most
+bytes of the value, the spaces around it not counted, and a value that is too long is told where it starts.
+With no `maxMemory`, the value may count 32 times its own bytes, as each value of a `JsonValues<T>` may, where
+a text may count 32 times all its bytes. While it reads, it holds the bytes of the value beside the value. A stream that stays open after a value, as a
+connection kept for the next message does, is not read with it, since it waits for the stream to end: such a
+stream is read with `JsonValues<T>`, which reads no further than the value it gives. A large array is read an
+item at a time with `JsonValues<T>` too, in the time `Json.decodeBytes` takes and the memory of one item. A file
+is a stream:
 
 ```sg nocheck
 var file = try File.open(read path)

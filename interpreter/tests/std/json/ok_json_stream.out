@@ -21,11 +21,72 @@ line 1, column 7: control character in a string, which is written escaped
 line 2, column 3: the text ends before the value
 {"a":[1,{"b":null}],"c":"é"}
 line 1, column 3: nested deeper than 2
+line 1, column 3: text after the value
+line 1, column 3: text after the value
+line 1, column 2: text after the value
+line 1, column 2: text after the value
+line 1, column 5: text after the value
+line 1, column 4: text after the value
+line 1, column 20: text after the value
+line 1, column 3: unexpected character '}'
+line 1, column 4: text after the value
+line 1, column 8: unexpected character '}'
+line 1, column 1: unexpected character ']'
+--- the one value of a stream that goes on
+{"id":2,"name":"a\"}b","price":2.5}
+line 1, column 21: text after the value
+line 1, column 20: text after the value
+$.name: must be a string (line 2, column 8)
+line 3, column 2: text after the value
+line 3, column 2: text after the value
+12345
+line 2, column 3: text after the value
+line 1, column 3: text after the value
+line 1, column 3: text after the value
+line 1, column 5: text after the value
+"şehir 日本"
+line 1, column 11: text after the value
+line 1, column 7: control character in a string, which is written escaped
+[1,2,3]
+line 2, column 4: text after the value
+line 1, column 3: unexpected character '}'
+line 1, column 8: unexpected character '}'
+{"a":[1,{"b":null}],"c":"é"}
+$: must be an object (line 1, column 1)
+$.name: must be a string (line 1, column 16)
+$.name: must be a string (line 1, column 16)
+$.id: must be a whole number (line 1, column 7), and 1 more
+line 1, column 21: text after the value
+$[1]: must be a whole number (line 1, column 4)
+line 6, column 2: text after the value
+line 4, column 11: unexpected character '}'
+--- long streams of one value
+an array: 210003 bytes, [123456,123456,123456,123456,123456,123456,123456,123456,123
+an array: 210003 bytes, [123456,123456,123456,123456,123456,123456,123456,123456,123
+an array: 210003 bytes, [123456,123456,123456,123456,123456,123456,123456,123456,123
+an array: 210003 bytes, [123456,123456,123456,123456,123456,123456,123456,123456,123
+an array, looked for: 210003 bytes, [123456,123456,123456,123456,123456,123456,123456,123456,123
+an array cut short: 53 bytes, line 1, column 210003: the text ends before the value
+an array with a wrong item: 46 bytes, line 30001, column 4: unexpected character ']'
+an array with an item of another type: 55 bytes, $[30000]: must be a whole number (line 30001, column 1)
+spaces after: 5 bytes, 12345
+spaces after, looked for: 5 bytes, 12345
+spaces before: 5 bytes, 12345
+a letter after the spaces: 43 bytes, line 100001, column 2: text after the value
+a letter after the spaces, looked for: 43 bytes, line 100001, column 2: text after the value
+a value after an array: 43 bytes, line 100001, column 2: text after the value
+a wrong item before the spaces: 47 bytes, $[1]: must be a whole number (line 1, column 4)
+a wrong item and a letter after the spaces: 43 bytes, line 100001, column 1: text after the value
 --- maxBytes of the one value
 [1,2]
-the value is longer than 5 bytes
-the value is longer than 0 bytes
+[1,2]
+line 2, column 2: the value is longer than 4 bytes
+line 1, column 1: the value is longer than 4 bytes
+line 1, column 2: the value is longer than 0 bytes
 line 1, column 1: the text ends before the value
+a string of 1048574 bytes
+line 1, column 1001: the value is longer than 1048576 bytes, true
+line 1, column 1: the value is longer than 100000 bytes, true
 --- a stream that fails
 cannot read: connection reset
 cannot read: connection reset, line 0, column 0, true
@@ -174,7 +235,9 @@ line 2, column 3: unexpected character 'x'
 -1
 -1
 cannot read: connection reset
-the value is longer than 4 bytes
+line 1, column 1: the value is longer than 4 bytes
+read 2
+line 2, column 2: text after the value
 {
  "id": 1,
  "name": "Ada",

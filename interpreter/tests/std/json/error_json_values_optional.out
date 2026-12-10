@@ -3,6 +3,6 @@ error: `JsonValues` cannot be written with `T` as `int?`: `??` is not a type: a 
  13 |     var values = JsonValues<int?>.create()
     |                  ^^^^^^^^^^^^^^^^
   in `next` of `JsonValues`, here:
-  --> <built-in>/std/json/stream.sg:610:19
- 610 |     public Result<T?, JsonError> next(ref this, ref IReader reader) {
+  --> <built-in>/std/json/stream.sg:690:19
+ 690 |     public Result<T?, JsonError> next(ref this, ref IReader reader) {
      |                   ^^
