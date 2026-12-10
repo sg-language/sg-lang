@@ -100,6 +100,12 @@ struct JsonDecoder<from source> : IDecoder {
     // Where the member after the one found last is among the names of its type, for each depth
     // of 32: members mostly come in the order they are written (choice 3218).
     nint[32] hints
+    // Where the value ends: the length of the bytes of a text; of a value gathered from a
+    // stream, where it was found to end, which the byte after it may lie behind.
+    nint ends
+    // The value is one of several written one after another: what follows it where it should
+    // have ended is a character that is not of it, not a text after the one value.
+    bool apart
 
     public bool readable(read this) {
         return true
@@ -108,7 +114,7 @@ struct JsonDecoder<from source> : IDecoder {
     // Sets how much memory the value may take: what the options say, or `JsonMemoryTimes` times
     // the bytes of the input and no less than `JsonMemoryLeast`.
     void limited(ref this, long? most) {
-        this.memory = most ?? (this.bytes.length() * JsonMemoryTimes).max(JsonMemoryLeast)
+        this.memory = most ?? (this.ends * JsonMemoryTimes).max(JsonMemoryLeast)
         this.room = this.memory
     }
 
@@ -945,7 +951,7 @@ struct JsonDecoder<from source> : IDecoder {
         // The first error of a value in it.
         DecodeError? wrong = null
         while true {
-            var found = reader.step<JsonValues>(bytes, false, ref s)
+            var found = reader.step<JsonParsed>(bytes, false, ref s)
             if found == JsonFound.Name {
                 if trusted {
                     name = jsonTextOf(text, read s)
@@ -1019,7 +1025,7 @@ struct JsonDecoder<from source> : IDecoder {
             // in, is copied once more, which was 2 to 3 in a hundred of the reading.
             if found == JsonFound.Number {
                 int unheld = 0
-                var number = jsonNumberOf<JsonValues>(bytes, read s, ref unheld)
+                var number = jsonNumberOf<JsonParsed>(bytes, read s, ref unheld)
                 if unheld != 0 {
                     DecodeError code = this.keepAt(DecodeError.OutOfRange, unheld, reader.at)
                     if code.stops() {
@@ -1165,8 +1171,12 @@ struct JsonDecoder<from source> : IDecoder {
         }
         nint position = this.reader.at
         jsonSkipSpaces(this.bytes, ref position)
-        if position < this.bytes.length() {
-            _ = this.stopAt(position, JsonErrorKind.TrailingText)
+        if position < this.ends {
+            if this.apart {
+                _ = this.stopAt(position, jsonStray(this.bytes, position))
+            } else {
+                _ = this.stopAt(position, JsonErrorKind.TrailingText)
+            }
         }
     }
 }

@@ -162,7 +162,7 @@ pub struct StdModule {
 /// `os`, `net`, `hash` and the category of `unicode` were files of `std` itself. A file names their
 /// types with no line (choice 2965).
 pub static STD_MODULES: &[StdModule] = &[
-    StdModule { name: "json", module: "std.json", files: &[("json/json.sg", include_str!("std/json/json.sg"), JSON), ("json/decode.sg", include_str!("std/json/decode.sg"), JSON)], types: JSON },
+    StdModule { name: "json", module: "std.json", files: &[("json/json.sg", include_str!("std/json/json.sg"), JSON), ("json/decode.sg", include_str!("std/json/decode.sg"), JSON), ("json/stream.sg", include_str!("std/json/stream.sg"), JSON)], types: JSON },
     StdModule { name: "regex", module: "std.regex", files: &[("regex/regex.sg", include_str!("std/regex/regex.sg"), REGEX)], types: REGEX },
     StdModule {
         name: "compression",
@@ -233,7 +233,7 @@ pub static STD_MODULES: &[StdModule] = &[
     },
 ];
 
-const JSON: &[&str] = &["Json", "JsonValue", "JsonObject", "JsonOptions", "JsonError", "JsonErrorKind", "JsonReader", "JsonToken", "JsonText", "JsonWriter", "JsonValueError"];
+const JSON: &[&str] = &["Json", "JsonValue", "JsonObject", "JsonOptions", "JsonError", "JsonErrorKind", "JsonReader", "JsonToken", "JsonText", "JsonWriter", "JsonValueError", "JsonValues"];
 const REGEX: &[&str] = &["Regex", "RegexError", "RegexErrorKind", "RegexMatch", "RegexCaptures"];
 const HTTP: &[&str] = &["HttpConnection", "HttpRequest", "HttpOptions"];
 const ENCODING: &[&str] = &["Hex", "Base64", "Percent", "EncodingError"];
