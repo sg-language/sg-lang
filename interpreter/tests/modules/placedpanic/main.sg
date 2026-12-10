@@ -1,0 +1,192 @@
+// Where a panic inside a method the runtime calls on its own is shown (choice 3261). The
+// `format` of a type of a package is told where the program wrote the value: `print`, a hole
+// of `$"..."`, `write`, alone or inside a list, a struct, a tuple, an option or a box, and the
+// place is the value written. `equals`, `compare` and `dispose` are given no place: a panic in
+// one is shown at its line in the package, and under a call written there at that call.
+use places
+
+struct Row : IFormattable {
+    int number
+    Label label
+}
+
+// The program's own `format`: what it writes is written here.
+struct Framed : IFormattable {
+    Label label
+
+    void format(read this, ref Formatter f) {
+        f.write("[")
+        f.write(this.label)
+        f.write("]")
+    }
+}
+
+Result<int, Label> failing() {
+    return Error(Label { id = -21 })
+}
+
+async void later(Label label) {
+    await Task.delay(1)
+    print($"later: {label}")
+}
+
+// One that calls the `format` of what it holds by its name.
+struct Named : IFormattable {
+    Label label
+
+    void format(read this, ref Formatter f) {
+        this.label.format(ref f)
+    }
+}
+
+test "format: print" {
+    var label = Label { id = -1 }
+    print(Label { id = 1 })
+    print(label)
+}
+
+test "format: a hole" {
+    var label = Label { id = -2 }
+    print($"it is {label} here")
+}
+
+test "format: a hole with a width" {
+    var label = Label { id = -3 }
+    print($"it is {label,12} here")
+}
+
+test "format: write into a text" {
+    var label = Label { id = -4 }
+    var text = string.withCapacity(16)
+    text.write(label)
+}
+
+test "format: inside a list" {
+    var labels = List<Label> { Label { id = 5 }, Label { id = -5 } }
+    print(labels)
+}
+
+test "format: inside a struct of the program" {
+    var row = Row { number = 6, label = Label { id = -6 } }
+    print(row)
+}
+
+test "format: inside a tuple, an option and a box" {
+    Label? maybe = Label { id = 7 }
+    Label* boxed = new Label { id = -7 }
+    print((1, maybe, boxed))
+}
+
+test "format: inside a map" {
+    var byName = HashMap<string, Label> {}
+    byName.add("a", Label { id = -8 })
+    print(byName)
+}
+
+test "format: inside the program's own format" {
+    var framed = Framed { label = Label { id = -9 } }
+    print(framed)
+}
+
+test "format: inside the package's own format" {
+    var tagged = Tagged { label = Label { id = -10 } }
+    print(tagged)
+}
+
+test "format: called by its name" {
+    var named = Named { label = Label { id = -26 } }
+    print(named)
+}
+
+test "format: of a type written once for any type" {
+    var counted = Counted<Label> { item = Label { id = 27 }, count = -27 }
+    print(counted)
+}
+
+test "format: inside one written once for any type" {
+    var inside = Counted<Label> { item = Label { id = -28 }, count = 28 }
+    print($"{inside}")
+}
+
+test "format: through a function of the package" {
+    var label = Label { id = -11 }
+    places.show(read label)
+}
+
+test "format: written to a stream" {
+    var label = Label { id = -12 }
+    _ = Stdout.writeLine(label)
+}
+
+test "format: the sides of an assert" {
+    var labels = List<Label> { Label { id = -13 } }
+    var others = List<Label> {}
+    assert(labels == others)
+}
+
+test "format: the error of a try in a test" {
+    _ = try failing()
+}
+
+test "format: a key that is not in the map" {
+    var counts = HashMap<Label, int> {}
+    print(counts[read Label { id = -22 }])
+}
+
+test "format: in an async function" {
+    later(Label { id = -23 }).wait()
+}
+
+test "format: in a lambda" {
+    var labels = List<Label> { Label { id = 24 }, Label { id = -24 } }
+    print(labels.count(label => $"{label}".toString().length() > 3))
+}
+
+test "format: a window and a shared value" {
+    var labels = List<Label> { Label { id = 25 }, Label { id = 26 } }
+    print(labels[0..1])
+    shared Label held = new shared Label { id = -25 }
+    print(held)
+}
+
+test "equals: written with ==" {
+    var a = Key { id = -14 }
+    var b = Key { id = 14 }
+    print(a == b)
+}
+
+test "equals: in a list" {
+    var keys = List<Key> { Key { id = -15 } }
+    print(keys.contains(read Key { id = 15 }))
+}
+
+test "equals: through a function of the package" {
+    var a = Key { id = -16 }
+    var b = Key { id = 16 }
+    print(places.alike(read a, read b))
+}
+
+test "compare: written with <" {
+    var a = Key { id = -17 }
+    var b = Key { id = 0 }
+    print(a < b)
+}
+
+test "compare: in a sort" {
+    var keys = List<Key> { Key { id = 0 }, Key { id = -18 } }
+    keys.sort()
+    print(keys.length())
+}
+
+test "dispose: where the value ends" {
+    var handle = Handle { id = -19 }
+    print(handle.id)
+}
+
+void main() {
+    var good = Label { id = 20 }
+    print(good)
+    places.show(read good)
+    var labels = List<Label> { good, Label { id = -20 } }
+    print($"all: {labels}")
+}

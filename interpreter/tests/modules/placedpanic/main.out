@@ -1,0 +1,6 @@
+label 20
+shown: label 20
+panic: -20 is below zero
+  --> placedpanic/main.sg:191:19
+ 191 |     print($"all: {labels}")
+     |                   ^^^^^^

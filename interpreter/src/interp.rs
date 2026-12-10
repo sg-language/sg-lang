@@ -3965,7 +3965,16 @@ fn run_each_test<'a>(interp: &mut Interp<'a, '_>, prog: &'a Program, sources: &c
                 let cause = fields[0].borrow().clone();
                 match interp.show(&cause, false, test.name_span) {
                     Ok(text) => Some(crate::failed_line(&text)),
-                    Err(Unwind::Stop(stop)) => return Err(*stop),
+                    // The `format` of its type panicked: the test fails with that, as a
+                    // compiled test does, which is a process of its own.
+                    Err(Unwind::Stop(stop)) => match *stop {
+                        Stop::Diag(diag) if diag.kind == crate::diag::Kind::Panic => {
+                            interp.started.clear();
+                            interp.end_fibers();
+                            Some(diag.render_in(sources))
+                        }
+                        stop => return Err(stop),
+                    },
                     Err(_) => unreachable!("writing a value does not leave a loop or a function"),
                 }
             }
@@ -4404,9 +4413,40 @@ const ATOMICS_PER_TURN: u64 = 64;
 const BUILT_IN_CALLS: [&str; 8] = ["print", "printError", "panic", "notImplemented", "exit", "assert", "same", "swap"];
 
 /// Where each file of the language's own module and of the packages is in the text: the code of
-/// a library, which the program calls (choice 2285).
+/// a library, which the program calls (choice 2285). The bodies of the methods the runtime runs
+/// with no place to give (`unplaced`) are left out: a panic in one is shown at its own line, and
+/// a call written in one is where a panic under that call is shown, as in compiled code, where
+/// such a method is not told where it was called from (choice 3261).
 fn libraries(prog: &Program) -> Vec<(usize, usize)> {
-    prog.files.iter().filter(|file| file.module == crate::source::STD_MODULE || !file.map.prefix.is_empty()).map(|file| (file.start, file.end)).collect()
+    let apart = unplaced(prog);
+    let mut found = Vec::new();
+    for file in prog.files.iter().filter(|file| file.module == crate::source::STD_MODULE || !file.map.prefix.is_empty()) {
+        let mut from = file.start;
+        for &(start, end) in apart.iter().filter(|(start, _)| (file.start..file.end).contains(start)) {
+            if start > from {
+                found.push((from, start));
+            }
+            from = from.max(end);
+        }
+        if from < file.end {
+            found.push((from, file.end));
+        }
+    }
+    found
+}
+
+/// Where the body of each `equals`, `compare`, `hash` and `dispose` a type wrote is in the text,
+/// from its name to the end of its last statement, in the order of the text: the methods the
+/// runtime calls with no place to give (`emit_c::UNPLACED_METHODS`).
+fn unplaced(prog: &Program) -> Vec<(usize, usize)> {
+    let methods = prog.structs.iter().flat_map(|decl| &decl.methods).chain(prog.enums.iter().flat_map(|decl| &decl.methods));
+    let mut found: Vec<(usize, usize)> = methods
+        .filter(|method| method.this.is_some() && crate::emit_c::UNPLACED_METHODS.contains(&method.name.as_str()))
+        .map(|method| (method.name_span.start, method.body.last().map_or(method.name_span.end, |last| last.span.end)))
+        .collect();
+    found.sort_unstable();
+    found.dedup();
+    found
 }
 
 /// Whether the place `at` is in the code of a library (see `libraries`).
@@ -6094,7 +6134,6 @@ impl<'a, 'e> Interp<'a, 'e> {
         // as it will be below.
         if matches!(&result, Err(Unwind::Stop(stop)) if matches!(&**stop, Stop::Diag(diag) if diag.kind == crate::diag::Kind::Panic && in_library(self.libraries, diag.span.start)))
             && !in_library(self.libraries, call_span.start)
-            && !(func.this.is_some() && crate::emit_c::RUNTIME_METHODS.contains(&func.name.as_str()))
         {
             UNTOLD.with(|untold| {
                 if let Some(diag) = untold.borrow_mut().as_mut() {
@@ -6124,11 +6163,13 @@ impl<'a, 'e> Interp<'a, 'e> {
             Ok(_) => Ok(Value::Void),
             // A panic inside the language's own module or a package is shown at the call of the
             // program that led there, as `#[track_caller]` does in Rust: the line in the library
-            // says nothing to the one who called it (choice 2285).
+            // says nothing to the one who called it (choice 2285). The `format` of a type of a
+            // library is called where a value is written, and that is the place (choice 3261);
+            // the other methods the runtime calls on its own have none, and their bodies count
+            // as the program's here (see `libraries`).
             Err(Unwind::Stop(mut stop))
                 if matches!(&*stop, Stop::Diag(diag) if diag.kind == crate::diag::Kind::Panic && in_library(self.libraries, diag.span.start))
-                    && !in_library(self.libraries, call_span.start)
-                    && !(func.this.is_some() && crate::emit_c::RUNTIME_METHODS.contains(&func.name.as_str())) =>
+                    && !in_library(self.libraries, call_span.start) =>
             {
                 // A hint there would name code the caller cannot see.
                 let Stop::Diag(diag) = &mut *stop else { unreachable!() };

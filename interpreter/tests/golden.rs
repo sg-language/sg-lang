@@ -532,7 +532,17 @@ fn run_program(path: &Path, tests: bool, within: &Path) -> String {
         Err(other) => text.push_str(&format!("{other:?}\n")),
     }
     let text = log_times(&with_slashes(&text));
-    text.replace(&format!("{}/", within.display()), "").replace(&format!("{}/", within.display()).replace('\\', "/"), "")
+    under_tests(&text.replace(&format!("{}/", within.display()), "").replace(&format!("{}/", within.display()).replace('\\', "/"), ""))
+}
+
+/// What a program printed, with a file of the folder of the tests that is outside the program's
+/// own folder named from `tests` on (`packages/lib/places/places.sg:33:16`): a program of
+/// `tests/modules` that takes a package of `tests/packages/lib` shows a panic inside a method
+/// the runtime calls on its own at the line of the package (choice 3261), and the path of that
+/// file would be this machine's otherwise.
+fn under_tests(text: &str) -> String {
+    let tests = format!("{}/", Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").display());
+    text.replace(&tests, "").replace(&tests.replace('\\', "/"), "")
 }
 
 /// On Windows the place of an error is written with `\` (`--> stock\items.sg:3:5`); the
@@ -1030,7 +1040,7 @@ fn compiled() {
             let text = format!("{}{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr), exit_line(run.status.code()));
             let text = text.replace(&given.dir.display().to_string(), "{dir}");
             let text = log_times(&with_slashes(&text));
-            if within.is_empty() { text } else { text.replace(&within, "").replace(&within.replace('\\', "/"), "") }
+            under_tests(&if within.is_empty() { text } else { text.replace(&within, "").replace(&within.replace('\\', "/"), "") })
         };
         let actual = shown(&run);
         if release && std::env::var_os("UPDATE_GOLDEN").is_some() {
@@ -1723,7 +1733,7 @@ fn compiled_tests() {
             let run = output_within(&mut std::process::Command::new(binary), &name);
             let actual = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
             let actual = with_slashes(&actual);
-            let actual = if within.is_empty() { actual } else { actual.replace(within.as_str(), "").replace(&within.replace('\\', "/"), "") };
+            let actual = under_tests(&if within.is_empty() { actual } else { actual.replace(within.as_str(), "").replace(&within.replace('\\', "/"), "") });
             if actual != expected {
                 let which = if *binary == &checked { ", under the sanitizers" } else { "" };
                 failures.push(format!("--- {name}{which}\nexpected:\n{expected}\nactual:\n{actual}"));

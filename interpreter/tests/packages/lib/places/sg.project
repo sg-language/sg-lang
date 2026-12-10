@@ -1,0 +1,3 @@
+// A package whose types write the methods the runtime calls on its own, each with a panic
+// inside it, for the programs that test where such a panic is shown (choice 3261).
+package example.com/ada/places
