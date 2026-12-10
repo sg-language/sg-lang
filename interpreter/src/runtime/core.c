@@ -1819,6 +1819,9 @@ SG_COLD static _Noreturn void sg_panic(const char* text, const char* loc) {
     fprintf(stderr, "panic: %s\n", text);
     sg_die(loc);
 }
+/* An `assert` that failed. `text` is the condition as the compiler made it for a terminal, with
+   the part of a chain of `&&` that was false on a line of its own under it: every function here
+   writes it as it is given, and the values after it as text from the program is written. */
 SG_COLD static _Noreturn void sg_assert_fail(const char* text, const char* loc) {
     SG_PANIC_START();
     fprintf(stderr, "panic: assert failed: %s\n", text);
@@ -3615,7 +3618,8 @@ SG_COLD static _Noreturn void sg_assert_fail_c(const char* text, uint32_t l, uin
     char a[16], b[16];
     int an = sg_quote_char(a, l), bn = sg_quote_char(b, r);
     SG_PANIC_START();
-    sg_etold("panic: assert failed: %s\n  left:  %.*s\n  right: %.*s\n", text, (int64_t)an, a, (int64_t)bn, b);
+    fprintf(stderr, "panic: assert failed: %s\n", text);
+    sg_etold("  left:  %.*s\n  right: %.*s\n", (int64_t)an, a, (int64_t)bn, b);
     sg_die(loc);
 }
 SG_COLD static _Noreturn void sg_char_fail(__int128 v, const char* loc) {
@@ -3977,7 +3981,15 @@ static inline uint32_t sg_ascii_upper(uint32_t c) { return c >= 'a' && c <= 'z' 
 static inline uint32_t sg_ascii_lower(uint32_t c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
 SG_COLD static _Noreturn void sg_assert_fail_t(const char* text, sg_str l, sg_str r, const char* loc) {
     SG_PANIC_START();
-    sg_etold("panic: assert failed: %s\n  left:  %.*s\n  right: %.*s\n", text, l.len, (const char*)l.ptr, r.len, (const char*)r.ptr);
+    fprintf(stderr, "panic: assert failed: %s\n", text);
+    sg_etold("  left:  %.*s\n  right: %.*s\n", l.len, (const char*)l.ptr, r.len, (const char*)r.ptr);
+    sg_die(loc);
+}
+/* An `is` that failed: the value it looked at, written as `print` writes it. */
+SG_COLD static _Noreturn void sg_assert_fail_v(const char* text, sg_str value, const char* loc) {
+    SG_PANIC_START();
+    fprintf(stderr, "panic: assert failed: %s\n", text);
+    sg_etold("  value: %.*s\n", value.len, (const char*)value.ptr);
     sg_die(loc);
 }
 /* Puts the items in order and keeps equal items in the order they had: a merge sort of the runs

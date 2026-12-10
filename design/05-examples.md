@@ -1540,7 +1540,8 @@ failed: "invoice total and stock change together"   billing/tests:14
     right: 90
 ```
 
-If an `assert` is false it panics; the message prints the expression itself and both sides of the comparison. An error
+If an `assert` is false it panics; the message prints the expression itself and both sides of the comparison (for an
+`is` the value on its left, for a chain of `&&` the part that was false with its values). An error
 that exits through `try` also fails the test and is printed:
 
 ```
@@ -1580,7 +1581,7 @@ chosen: one keyword, one function. The block notation is from Zig.
 |---|---|---|---|
 | `test "name" { }`: a block written at the top level of a file. Only the test command compiles and runs it | `#[test] fn name()`; its usual place is `#[cfg(test)] mod tests { use super::*; }` | A separate project, `[Fact] public void Name()`, a library (xUnit) | One keyword. It is a keyword only at the top level and when followed by a string, so parameters and variables named `test` (the examples have them) stay valid |
 | A test belongs to the module of the folder it is written in: it sees every name of the module, and other modules through `use` and only by their `public` names | The same result, with `use super::*` | A test project sees only `public`, `InternalsVisibleTo` for the inside | No new rule, it follows from the module rule |
-| `assert(condition)`: panics if false. The message prints the text of the expression and, for a comparison, the values of both sides (if they are `IFormattable`). Also valid outside tests, and enabled in release too | `assert!`, `assert_eq!` (a separate macro that prints the values), `debug_assert!` (removed in release) | `Assert.Equal(expected, actual)` in a library; `Debug.Assert` is removed in release | Since there are no macros, the compiler knows `assert`, like `$"..."`. In return there is a single form, `assertEqual` is not needed |
+| `assert(condition)`: panics if false. The message prints the text of the expression and, for a comparison, the values of both sides, `IFormattable` or not; for an `is`, the value on its left; for a chain of `&&`, the part that was false and its values. Also valid outside tests, and enabled in release too | `assert!`, `assert_eq!` (a separate macro that prints the values), `debug_assert!` (removed in release) | `Assert.Equal(expected, actual)` in a library; `Debug.Assert` is removed in release | Since there are no macros, the compiler knows `assert`, like `$"..."`. In return there is a single form, `assertEqual` is not needed |
 | In a `test` block `try` works with every error type; the error fails the test and is printed (it must be `IFormattable`, as in `main`) | A test can return `Result`; most code writes `.unwrap()` | Exception | The only place where `try` works without a target error type being written |
 | A failed test is a panic. The test command runs each test in a separate process | A panic is caught per thread (unwinding) | The exception is caught | Process start-up time per test. Not a language rule, a tool decision |
 

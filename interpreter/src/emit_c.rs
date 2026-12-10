@@ -10278,7 +10278,7 @@ impl<'a> Emitter<'a> {
                 self.late = Some((Vec::new(), Vec::new()));
             }
             let value = match (named, position) {
-                (true, _) => self.named_test(part),
+                (true, _) => self.named_test(part).map(|(value, decls, _)| (value, decls)),
                 (false, 0) => self.first(part, head).map(|value| (value, Vec::new())),
                 (false, _) => self.value(part).map(|value| (value, Vec::new())),
             };
@@ -10310,13 +10310,13 @@ impl<'a> Emitter<'a> {
     /// lines that declare them. The names are put in the innermost scope. `x is not
     /// Circle(r)` and `!(x is Circle(r))` set them where the test of `x is Circle(r)` holds,
     /// which is where they fail.
-    fn named_test(&mut self, expr: &'a Expr) -> Res<(String, Vec<String>)> {
+    fn named_test(&mut self, expr: &'a Expr) -> Res<(String, Vec<String>, String)> {
         let (test, flip) = match &expr.kind {
             ExprKind::Unary(UnOp::Not, inner) => (&**inner, true),
             _ => (expr, false),
         };
         let ExprKind::IsVariant { negated, .. } = &test.kind else { unreachable!("only called for an `is` test") };
-        let (test, names) = self.positive_test(test)?;
+        let (test, names, place) = self.positive_test(test)?;
         let (mut decls, mut sets, mut plain) = (Vec::new(), Vec::new(), true);
         for (local, line) in names {
             let cname = &local.cname;
@@ -10347,19 +10347,20 @@ impl<'a> Emitter<'a> {
             }
         };
         let test = format!("({test} && {set})");
-        Ok((if *negated != flip { format!("(!{test})") } else { test }, decls))
+        Ok((if *negated != flip { format!("(!{test})") } else { test }, decls, place))
     }
 
     /// `x is Circle(r)`: a test on the tag, and on what the variant carries where patterns
     /// are written inside. The names are borrows of what the variant carries.
     fn variant_test(&mut self, expr: &'a Expr) -> Res<(String, Vec<(Local, String)>)> {
         let ExprKind::IsVariant { negated, .. } = &expr.kind else { unreachable!("only called for an `is` test") };
-        let (test, names) = self.positive_test(expr)?;
+        let (test, names, _) = self.positive_test(expr)?;
         Ok((if *negated { format!("(!{test})") } else { test }, names))
     }
 
-    /// The test of `x is Circle(r)` also for `x is not Circle(r)`, and the names.
-    fn positive_test(&mut self, expr: &'a Expr) -> Res<(String, Vec<(Local, String)>)> {
+    /// The test of `x is Circle(r)` also for `x is not Circle(r)`, the names, and the place
+    /// of the value the test looks at.
+    fn positive_test(&mut self, expr: &'a Expr) -> Res<(String, Names, String)> {
         let ExprKind::IsVariant { expr: subject, pattern, by_ref, .. } = &expr.kind else {
             unreachable!("only called for an `is` test");
         };
@@ -10376,7 +10377,7 @@ impl<'a> Emitter<'a> {
             true => names = self.take_apart_choices(pattern, &place, ty, Some(mode), subject.span)?.0,
             false => self.take_apart(pattern, &place, ty, Some(mode), &mut names, &mut Vec::new())?,
         }
-        Ok((test, names))
+        Ok((test, names, place))
     }
 
     /// The C test that the value at `place`, of type `ty`, matches the pattern; `None` when
@@ -14249,11 +14250,88 @@ impl<'a> Emitter<'a> {
         Ok(())
     }
 
-    /// `assert(cond)`: on failure the text of the condition and, for a comparison, both sides.
+    /// `assert(cond)`: on failure the text of the condition and what was looked at: both sides
+    /// of a comparison, the value on the left of an `is`, and, where the condition is a chain
+    /// of `&&`, the part of it that was false with the values of that part.
     fn assert(&mut self, call: &'a Expr, cond: &'a Expr, pad: &str, out: &mut String) -> Res<()> {
         // The text of the condition is the file's: written as a mistake's line is (`plain`).
-        let text = c_string(&crate::plain::message(self.text(cond.span)));
+        let text = crate::plain::message(self.text(cond.span));
         let loc = self.loc(call.span);
+        let parts = links(cond, BinOp::And);
+        let lines = match parts.len() {
+            1 => vec![self.assert_part(cond, &c_string(&text), &loc, true, false)?.0],
+            _ => {
+                // The names of an `is` in the chain last until it ends.
+                self.scopes.push(Vec::new());
+                let lines = self.assert_chain(parts, &text, &loc);
+                self.scopes.pop();
+                lines?
+            }
+        };
+        self.flush_pre(pad, out);
+        for line in lines {
+            let _ = writeln!(out, "{pad}{{ {line} }}");
+        }
+        self.flush_post(pad, out);
+        Ok(())
+    }
+
+    /// `assert(a && b && ...)`: each part is a statement of its own that fails where it stands,
+    /// so the part that was false is named and its values are written while they are still
+    /// there. The parts run as `&&` runs them (see `chain`): what a part after the first made
+    /// with no name ends with that part, and a name of an `is` is declared before the
+    /// statement and set where its test holds.
+    fn assert_chain(&mut self, parts: Vec<&'a Expr>, text: &str, loc: &str) -> Res<Vec<String>> {
+        let names = parts.iter().any(|part| names_tested(part));
+        let (mut lines, mut all_decls) = (Vec::new(), Vec::new());
+        for (position, part) in parts.into_iter().enumerate() {
+            let named = names_tested(part);
+            let failed = c_string(&format!("{text}\n  failed: {}", crate::plain::message(self.text(part.span))));
+            // What comes after the first part runs only sometimes.
+            let before = (self.pre.len(), self.post.len());
+            self.maybe += usize::from(position > 0);
+            if named && position > 0 {
+                self.late = Some((Vec::new(), Vec::new()));
+            }
+            // A part that can leave the function or wait stands where that is possible, as the
+            // right side of a `&&` without names does.
+            let head = position == 0 || (!names && may_leave_or_wait(part));
+            let test = self.assert_part(part, &failed, loc, head, true);
+            self.maybe -= usize::from(position > 0);
+            let (mut line, decls) = test?;
+            if let Some((made, sets)) = self.late.take() {
+                all_decls.extend(made);
+                if !sets.is_empty() {
+                    line = format!("{}; {line}", sets.join(", "));
+                }
+            }
+            if position > 0 {
+                // The value the names point into is made in the test and dropped with the
+                // statement (see `look`): what it adds after the statement stays there.
+                if named && before.0 != self.pre.len() {
+                    return Err(not_yet(part.span, "an `is` with names on a value made after the first `&&`"));
+                }
+                if !named {
+                    let pre: String = self.pre.drain(before.0..).map(|line| format!("{line} ")).collect();
+                    // A borrow made in the part is let go with the statement (see `enclosed`).
+                    let (lets_go, post): (Vec<String>, Vec<String>) = self.post.drain(before.1..).partition(|line| lets_go_of_borrow(line));
+                    self.post.extend(lets_go);
+                    let post: String = post.into_iter().rev().map(|line| format!(" {line}")).collect();
+                    line = format!("{pre}{line}{post}");
+                }
+            }
+            all_decls.extend(decls);
+            lines.push(line);
+        }
+        self.pre.extend(all_decls);
+        Ok(lines)
+    }
+
+    /// The statements that test one condition of an `assert`, or one part of its chain, and
+    /// fail where they stand with `text` (a C text) and the values looked at; and the lines
+    /// that declare the names of an `is` of a chain (`chained`). `head`: the condition stands
+    /// where leaving the function is possible (see `Emitter::head`).
+    fn assert_part(&mut self, cond: &'a Expr, text: &str, loc: &str, head: bool, chained: bool) -> Res<(String, Vec<String>)> {
         if let ExprKind::Binary(op, left, right) = &cond.kind {
             // A `T?` on a side (choice 2131): both are lent as a `read T?`, and on failure each
             // is written as its value or `null`.
@@ -14274,14 +14352,11 @@ impl<'a> Emitter<'a> {
                     true => format!("const char* at = {}; ", self.called_loc(cond.span)),
                     false => String::new(),
                 };
-                self.flush_pre(pad, out);
-                let _ = writeln!(
-                    out,
-                    "{pad}{{ {ctype} {l} = {left}; {ctype} {r} = {right}; if (!({not}({same}))) {{ {at}sg_string {l}s = SG_LIT(\"\", 0), {r}s = SG_LIT(\"\", 0); \
-                     {{ sg_string* out = &{l}s; {show_l} }} {{ sg_string* out = &{r}s; {show_r} }} sg_assert_fail_t({text}, sg_view(&{l}s), sg_view(&{r}s), {loc}); }} }}"
+                let line = format!(
+                    "{ctype} {l} = {left}; {ctype} {r} = {right}; if (!({not}({same}))) {{ {at}sg_string {l}s = SG_LIT(\"\", 0), {r}s = SG_LIT(\"\", 0); \
+                     {{ sg_string* out = &{l}s; {show_l} }} {{ sg_string* out = &{r}s; {show_r} }} sg_assert_fail_t({text}, sg_view(&{l}s), sg_view(&{r}s), {loc}); }}"
                 );
-                self.flush_post(pad, out);
-                return Ok(());
+                return Ok((line, Vec::new()));
             }
             // Two structs, enums or lists: on failure each is written as `print` would write it.
             let ty = left.ty.strip_borrow().clone();
@@ -14289,18 +14364,15 @@ impl<'a> Emitter<'a> {
                 let (l, r, ctype) = (self.temp(), self.temp(), self.ctype(&ty, left.span)?);
                 // Each side is kept under a name before the next is computed, so a `try` can
                 // leave from either (`assert(try load() == expected)`).
-                let left = self.at_head(|emitter| emitter.pointer(left))?;
-                let right = self.at_head(|emitter| emitter.pointer(right))?;
+                let left = if head { self.at_head(|emitter| emitter.pointer(left))? } else { self.pointer(left)? };
+                let right = if head { self.at_head(|emitter| emitter.pointer(right))? } else { self.pointer(right)? };
                 let (test, shower) = (self.compared(*op, &ty, &l, &r, cond.span)?, self.shower(&ty, cond.span)?);
                 let at = self.show_place(&ty, cond.span)?;
-                self.flush_pre(pad, out);
-                let _ = writeln!(
-                    out,
-                    "{pad}{{ {ctype} const* {l} = {left}; {ctype} const* {r} = {right}; if (!({test})) {{ sg_string {l}s = SG_LIT(\"\", 0), {r}s = SG_LIT(\"\", 0); \
-                     {shower}(&{l}s, {l}{at}); {shower}(&{r}s, {r}{at}); sg_assert_fail_t({text}, sg_view(&{l}s), sg_view(&{r}s), {loc}); }} }}"
+                let line = format!(
+                    "{ctype} const* {l} = {left}; {ctype} const* {r} = {right}; if (!({test})) {{ sg_string {l}s = SG_LIT(\"\", 0), {r}s = SG_LIT(\"\", 0); \
+                     {shower}(&{l}s, {l}{at}); {shower}(&{r}s, {r}{at}); sg_assert_fail_t({text}, sg_view(&{l}s), sg_view(&{r}s), {loc}); }}"
                 );
-                self.flush_post(pad, out);
-                return Ok(());
+                return Ok((line, Vec::new()));
             }
             let sides = match left.ty.strip_borrow() {
                 Ty::Int(_) => Some(("sg_assert_fail_i", "__int128")),
@@ -14314,32 +14386,74 @@ impl<'a> Emitter<'a> {
             if let (true, Some((fail, shown))) = (op.is_comparison(), sides) {
                 let (l, r) = (self.temp(), self.temp());
                 let line = if shown.is_empty() {
-                    let left = self.at_head(|emitter| emitter.view(left))?;
-                    let right = self.at_head(|emitter| emitter.view(right))?;
+                    let left = if head { self.at_head(|emitter| emitter.view(left))? } else { self.view(left)? };
+                    let right = if head { self.at_head(|emitter| emitter.view(right))? } else { self.view(right)? };
                     let test = match op {
                         BinOp::Eq => format!("sg_eq({l}, {r})"),
                         BinOp::Ne => format!("!sg_eq({l}, {r})"),
                         _ => format!("sg_cmp({l}, {r}) {} 0", op.symbol()),
                     };
-                    format!("{{ sg_str {l} = {left}; sg_str {r} = {right}; if (!({test})) {fail}({text}, {l}, {r}, {loc}); }}")
+                    format!("sg_str {l} = {left}; sg_str {r} = {right}; if (!({test})) {fail}({text}, {l}, {r}, {loc});")
                 } else {
                     let ty = self.ctype(left.ty.strip_borrow(), left.span)?;
                     // Each side is a line of its own and a number or a `bool`, which owns
                     // nothing: a `try` can leave from either (`assert(try load() == 42)`).
-                    let (left, right) = (self.first(left, true)?, self.first(right, true)?);
-                    format!("{{ {ty} {l} = {left}; {ty} {r} = {right}; if (!({l} {} {r})) {fail}({text}, ({shown}){l}, ({shown}){r}, {loc}); }}", op.symbol())
+                    let (left, right) = (self.first(left, head)?, self.first(right, head)?);
+                    format!("{ty} {l} = {left}; {ty} {r} = {right}; if (!({l} {} {r})) {fail}({text}, ({shown}){l}, ({shown}){r}, {loc});", op.symbol())
                 };
-                self.flush_pre(pad, out);
-                let _ = writeln!(out, "{pad}{line}");
-                self.flush_post(pad, out);
-                return Ok(());
+                return Ok((line, Vec::new()));
             }
         }
-        let cond = self.first(cond, true)?;
-        self.flush_pre(pad, out);
-        let _ = writeln!(out, "{pad}if (!({cond})) sg_assert_fail({text}, {loc});");
-        self.flush_post(pad, out);
-        Ok(())
+        // `x is Circle(r)`, `x is not Circle(_)`: on failure the value looked at is written as
+        // `print` would write it, from where the test looked at it. One that cannot be
+        // written whole (the checker's `shown`) is tested as any other condition.
+        if let ExprKind::IsVariant { expr: subject, negated, shown: true, .. } = &cond.kind {
+            let (test, decls, place) = match chained && names_tested(cond) {
+                true => self.named_test(cond)?,
+                false => {
+                    let (test, _, place) = self.positive_test(cond)?;
+                    (if *negated { format!("(!{test})") } else { test }, Vec::new(), place)
+                }
+            };
+            let (at, ty) = behind(&place, subject.ty.strip_borrow());
+            let ty = ty.clone();
+            let (shower, shown, placed) = (self.shower(&ty, cond.span)?, self.temp(), self.show_place(&ty, cond.span)?);
+            let line = format!("if (!({test})) {{ sg_string {shown} = SG_LIT(\"\", 0); {shower}(&{shown}, &{at}{placed}); sg_assert_fail_v({text}, sg_view(&{shown}), {loc}); }}");
+            return Ok((line, decls));
+        }
+        // `x is null`: on failure the value it holds, lent as a side of `==` is (choice 2131).
+        if let ExprKind::IsNull { expr: inner, negated: false, shown: true } = &cond.kind {
+            // A `read T?` is looked at where it is; a copy of it is not made.
+            let inner = match &inner.kind {
+                ExprKind::Load(lent) if lent_option(&lent.ty).is_some() => lent,
+                _ => inner,
+            };
+            if let Ty::Nullable(held) = inner.ty.strip_borrow() {
+                let option = Ty::Nullable(Box::new(held.strip_borrow().clone()));
+                let lent = Ty::Read(Box::new(option.clone()));
+                let (value, ctype) = (self.temp(), self.ctype(&lent, cond.span)?);
+                let side = self.lent_option_side(inner, &option)?;
+                let (holds, show) = (self.lent_holds(&option, &value), self.show_at(&lent, &value, cond.span)?);
+                let at = match self.show_placed(&lent)? {
+                    true => format!("const char* at = {}; ", self.called_loc(cond.span)),
+                    false => String::new(),
+                };
+                let line = format!(
+                    "{ctype} {value} = {side}; if ({holds}) {{ {at}sg_string {value}s = SG_LIT(\"\", 0); {{ sg_string* out = &{value}s; {show} }} \
+                     sg_assert_fail_v({text}, sg_view(&{value}s), {loc}); }}"
+                );
+                return Ok((line, Vec::new()));
+            }
+        }
+        // Any other condition: an `is` with names under `!` still sets them in a chain.
+        let (test, decls) = match chained && names_tested(cond) {
+            true => {
+                let (test, decls, _) = self.named_test(cond)?;
+                (test, decls)
+            }
+            false => (self.first(cond, head)?, Vec::new()),
+        };
+        Ok((format!("if (!({test})) sg_assert_fail({text}, {loc});"), decls))
     }
 
     // ---- expressions ----
@@ -15183,7 +15297,7 @@ impl<'a> Emitter<'a> {
                 let value = self.first_as(inner, target, head)?;
                 Ok(format!("sg_new_{}({value})", mangle(&expr.ty).expect("it has a C type")))
             }
-            ExprKind::IsNull { expr: inner, negated } => {
+            ExprKind::IsNull { expr: inner, negated, .. } => {
                 // A `read T?` is asked whether it points at something; a copy of it is not made.
                 let inner = match &inner.kind {
                     ExprKind::Load(lent) if lent_option(&lent.ty).is_some() => lent,

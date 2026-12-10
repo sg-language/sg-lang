@@ -1,0 +1,194 @@
+union Fault : IFormattable {
+    Statement(string message)
+    Closed
+}
+
+enum Light : IFormattable {
+    Red
+    Green
+}
+
+struct Money : ICopyable, IEquatable, IFormattable {
+    long cents
+    char currency
+}
+
+union Shape : IFormattable {
+    Circle(double radius)
+    Priced(Money price, string label)
+}
+
+Result<int, Fault> run(int n) {
+    if n == 0 {
+        return Error(Fault.Statement("expected create, found drop"))
+    }
+    if n < 0 {
+        return Error(Fault.Closed)
+    }
+    return Ok(n)
+}
+
+Result<string, Fault> named(int n) {
+    if n == 0 {
+        return Error(Fault.Statement($"no name for {n}".toString()))
+    }
+    return Ok($"name {n}".toString())
+}
+
+string? homeOf(int n) {
+    if n == 1 {
+        return "/home/ada"
+    }
+    return null
+}
+
+int? portOf(int n) {
+    if n == 1 {
+        return 8080
+    }
+    return null
+}
+
+bool told(read string what, bool answer) {
+    print($"asked {what}")
+    return answer
+}
+
+Shape priced(long cents) {
+    return Shape.Priced(Money { cents = cents, currency = 'E' }, "tea".clone())
+}
+
+// Every part holds: each is asked once, left to right, and a name of an `is` is seen by the
+// parts after it.
+test "a chain that holds asks each part once" {
+    assert(told("one", true) && told("two", true) && told("three", true))
+    assert(run(7) is Ok(n) && n == 7 && named(n) is Ok(text) && text == "name 7")
+    for round in 1..4 {
+        assert(named(round) is Ok(text) && text.length() == 6 && run(round) is not Error(_))
+    }
+    assert(homeOf(2) is null && portOf(1) is not null && homeOf(1) is not null)
+}
+
+test "an is that failed writes the value" {
+    assert(run(0) is Ok(_))
+}
+
+test "an is with a number in it" {
+    assert(run(7) is Ok(8))
+}
+
+test "an is not that failed writes the value" {
+    assert(run(-1) is not Error(Closed))
+}
+
+test "an is on an enum" {
+    var light = Light.Red
+    assert(light is Green)
+}
+
+test "an is on a value with a struct in it" {
+    assert(priced(450) is Circle(_))
+}
+
+test "an is on a variable with a name" {
+    var shape = priced(900)
+    assert(shape is Priced(price, _) && price.cents == 450)
+}
+
+test "an is null that failed writes the text" {
+    assert(homeOf(1) is null)
+}
+
+test "an is null that failed writes the number" {
+    var port = portOf(1)
+    assert(port is null)
+}
+
+test "an is not null that failed has nothing to write" {
+    assert(homeOf(2) is not null)
+}
+
+test "the first part of a chain" {
+    assert(told("first", false) && told("second", true))
+}
+
+test "the middle part of a chain" {
+    assert(told("first", true) && told("middle", false) && told("last", true))
+}
+
+test "a name and its text" {
+    assert(run(0) is Error(Statement(message)) && message == "expected create, found update")
+}
+
+test "a name and its number" {
+    assert(run(7) is Ok(n) && n > 0 && n == 8)
+}
+
+test "the is of a chain" {
+    var count = 3
+    assert(count > 0 && run(0) is Ok(_))
+}
+
+test "a struct in a chain" {
+    var shape = priced(900)
+    assert(shape is Priced(price, label) && label == "tea" && price == Money { cents = 950, currency = 'E' })
+}
+
+test "a list in a chain" {
+    var list = List<int> { 1, 2, 3 }
+    assert(list.length() == 3 && list == List<int> { 1, 2, 4 })
+}
+
+test "a missing value in a chain" {
+    int? none = null
+    assert(portOf(1) is not null && portOf(1) == none)
+}
+
+test "a fraction in a chain" {
+    var half = 0.5
+    assert(half < 1.0 && half * 2.0 == 1.5)
+}
+
+test "a character in a chain" {
+    var letter = 'a'
+    assert(letter != 'b' && letter == 'c')
+}
+
+test "a bool in a chain" {
+    var ready = true
+    assert(ready && ready == false)
+}
+
+test "an or is written as it was" {
+    var count = 3
+    assert(count > 5 || count < 2)
+}
+
+test "an or inside a chain is one part" {
+    var count = 3
+    assert(count > 0 && (count > 5 || count < 2))
+}
+
+test "a chain under not is written as it was" {
+    var count = 3
+    assert(!(count > 0 && count < 5))
+}
+
+test "what is not seen is written by its code" {
+    assert(named(0) is Ok(_) && true)
+}
+
+test "a try in a part leaves" {
+    assert(try run(3) == 3 && try run(0) == 1)
+}
+
+test "a condition on several lines" {
+    var count = 3
+    assert(count > 0 &&
+        run(0) is Ok(_))
+}
+
+test "a text that is not seen in a part" {
+    var text = "a\u{1b}[2Jb"
+    assert(text.length() > 0 && text == "\u{1b}[2J")
+}

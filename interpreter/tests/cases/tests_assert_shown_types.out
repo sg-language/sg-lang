@@ -1,0 +1,128 @@
+FAIL  a struct that names no interface
+panic: assert failed: found(0) is Nothing
+  value: One(Plain { count = 1, label = "one" })
+  --> tests_assert_shown_types.sg:69:5
+ 69 |     assert(found(0) is Nothing)
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  a tuple
+panic: assert failed: found(1) is Nothing
+  value: Pair((2, "two"))
+  --> tests_assert_shown_types.sg:73:5
+ 73 |     assert(found(1) is Nothing)
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  a shared value
+panic: assert failed: found(2) is Nothing
+  value: Kept(Plain { count = 3, label = "three" })
+  --> tests_assert_shown_types.sg:77:5
+ 77 |     assert(found(2) is Nothing)
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  a boxed value
+panic: assert failed: found(3) is Nothing
+  value: Boxed(Plain { count = 4, label = "four" })
+  --> tests_assert_shown_types.sg:81:5
+ 81 |     assert(found(3) is Nothing)
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  a list and a map
+panic: assert failed: found(4) is Nothing
+  value: Many([Plain { count = 5, label = "five" }], {"six": 6})
+  --> tests_assert_shown_types.sg:85:5
+ 85 |     assert(found(4) is Nothing)
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  a distinct number and a format of its own
+panic: assert failed: found(5) is Nothing
+  value: Priced(700, own 7)
+  --> tests_assert_shown_types.sg:89:5
+ 89 |     assert(found(5) is Nothing)
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  a tuple on the left
+panic: assert failed: pair is (2, _)
+  value: (1, "one")
+  --> tests_assert_shown_types.sg:94:5
+ 94 |     assert(pair is (2, _))
+    |     ^^^^^^^^^^^^^^^^^^^^^^
+FAIL  a missing struct
+panic: assert failed: plain is null
+  value: Plain { count = 1, label = "one" }
+  --> tests_assert_shown_types.sg:99:5
+ 99 |     assert(plain is null)
+    |     ^^^^^^^^^^^^^^^^^^^^^
+FAIL  a value behind an interface is not written
+panic: assert failed: petOf(true) is Error(_)
+  --> tests_assert_shown_types.sg:103:5
+ 103 |     assert(petOf(true) is Error(_))
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  nor is its error, the type cannot be written whole
+panic: assert failed: petOf(false) is Ok(_)
+  --> tests_assert_shown_types.sg:107:5
+ 107 |     assert(petOf(false) is Ok(_))
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  a union that holds a function is not written
+panic: assert failed: odd is Pet(_)
+  --> tests_assert_shown_types.sg:112:5
+ 112 |     assert(odd is Pet(_))
+     |     ^^^^^^^^^^^^^^^^^^^^^
+FAIL  a struct that holds an interface is not written
+panic: assert failed: holder is null
+  --> tests_assert_shown_types.sg:117:5
+ 117 |     assert(holder is null)
+     |     ^^^^^^^^^^^^^^^^^^^^^^
+FAIL  an error of a file
+panic: assert failed: File.open("/no/such/file/here") is Ok(_)
+  --> tests_assert_shown_types.sg:121:5
+ 121 |     assert(File.open("/no/such/file/here") is Ok(_))
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  a result with no value
+panic: assert failed: done(false) is Ok
+  value: Error("not done")
+  --> tests_assert_shown_types.sg:141:5
+ 141 |     assert(done(false) is Ok)
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  a result with no value that holds
+panic: assert failed: done(true) is Error(_)
+  value: Ok
+  --> tests_assert_shown_types.sg:145:5
+ 145 |     assert(done(true) is Error(_))
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  a type parameter that is a number
+panic: assert failed: result is Error(_)
+  value: Ok(3)
+  --> tests_assert_shown_types.sg:133:5
+ 133 |     assert(result is Error(_))
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  a type parameter that is behind an interface
+panic: assert failed: result is Error(_)
+  --> tests_assert_shown_types.sg:133:5
+ 133 |     assert(result is Error(_))
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  a list of a type parameter
+panic: assert failed: items.length() == count && items.get(0) is null
+  failed: items.get(0) is null
+  value: "one"
+  --> tests_assert_shown_types.sg:137:5
+ 137 |     assert(items.length() == count && items.get(0) is null)
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  a boxed value that may be missing
+panic: assert failed: boxed is null
+  value: Plain { count = 1, label = "one" }
+  --> tests_assert_shown_types.sg:163:5
+ 163 |     assert(boxed is null)
+     |     ^^^^^^^^^^^^^^^^^^^^^
+FAIL  a shared value that may be missing
+panic: assert failed: held is null
+  value: Plain { count = 2, label = "two" }
+  --> tests_assert_shown_types.sg:168:5
+ 168 |     assert(held is null)
+     |     ^^^^^^^^^^^^^^^^^^^^
+FAIL  a text that may be missing, lent
+panic: assert failed: names.get(0) is null
+  value: "ada"
+  --> tests_assert_shown_types.sg:173:5
+ 173 |     assert(names.get(0) is null)
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  a number of a map
+panic: assert failed: ages.get("ada") is null
+  value: 36
+  --> tests_assert_shown_types.sg:178:5
+ 178 |     assert(ages.get("ada") is null)
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+22 of 22 test(s) failed
