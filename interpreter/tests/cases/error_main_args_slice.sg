@@ -1,0 +1,4 @@
+// The command line as C# and Java write it: one error that says how it is written here.
+void main(string[] args) {
+    print(args)
+}

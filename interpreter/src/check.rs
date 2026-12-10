@@ -3485,6 +3485,14 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
         if names.kinds.contains_key(func.name.as_str()) {
             return Err(Diag::error(func.name_span, format!("`{}` is already the name of a type", func.name)));
         }
+        // `string[] args`, as C# and Java write it, with `read` in front or without: one error
+        // that says how the command line is written here (choice 3282).
+        if let ("main", [param]) = (func.name.as_str(), func.params.as_slice()) {
+            if let Some(written) = slice_of_text(&param.ty) {
+                return Err(Diag::error(param.ty.span, format!("the command line comes to `main` as a `List<string>`, not as `{written}`"))
+                    .hint(format!("`List<string> {}`: the list is the program's own", param.name)));
+            }
+        }
         if sigs.insert(func.name.clone(), func_sig(func, names, None)?).is_some() {
             let diag = Diag::error(func.name_span, format!("function `{}` is defined twice", func.name));
             // One of the two is a function of C (#45): both places are named.
@@ -7750,6 +7758,20 @@ fn why_it_stays(part: &Ty, names: &Names) -> String {
         Ty::Struct(name) | Ty::Enum(name) if names.carriers.contains_key(base_name(name)) => format!("a `{part}` carries a borrow, and the task could outlive what it borrows from"),
         _ => format!("a `{part}` is a borrow, and the task could outlive what it borrows from"),
     }
+}
+
+/// `string[]`, `read string[]` or `ref string[]` as it is written, when a type is one of them:
+/// what a parameter of `main` is in C# and in Java.
+fn slice_of_text(ty: &TypeExpr) -> Option<&'static str> {
+    let plain = ty.holder.is_none() && ty.atomic.is_none() && ty.raw == 0 && !ty.vector && ty.args.is_empty();
+    if !plain || ty.name != "string" || ty.suffixes != [Suffix::Slice] {
+        return None;
+    }
+    Some(match ty.mode {
+        None => "string[]",
+        Some(Mode::Read) => "read string[]",
+        Some(Mode::Ref) => "ref string[]",
+    })
 }
 
 /// `byte[]` written without `read` or `ref`: a slice owns nothing, so it is not a type alone.
