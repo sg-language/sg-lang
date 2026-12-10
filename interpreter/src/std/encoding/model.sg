@@ -139,6 +139,11 @@ public interface IDecoder {
     Result<nint, DecodeError> beginVariant(ref this, read TypeNames names)
     // Passes over the next value, whatever it holds.
     Result<void, DecodeError> skipValue(ref this)
+    // Asks for room in what the reading may hold (choice 3269): `bytes` more of memory, for an item
+    // of a list, an entry of a map or what a box owns, said before it is kept. `TooLarge`, which stops
+    // the reading, when the limit of the format has less left; a format with no limit gives `Ok()`.
+    // The texts and the bytes a decoder gives it counts itself.
+    Result<void, DecodeError> reserve(ref this, nint bytes)
 
     // Keeps the error a `decode` found itself, at the value being read (a member twice), and gives the
     // code to give back: `TooManyErrors` once the format's limit of errors is reached.
@@ -544,7 +549,10 @@ Result<List<T>, DecodeError> decodeList<T, D>(ref D from) where T : IDecodable w
     DecodeError? kept = null
     while try from.nextItem() {
         match T.decode(ref from) {
-            Ok(item) => items.add(item)
+            Ok(item) => {
+                try from.reserve(System.countedSize<T>())
+                items.add(item)
+            }
             Error(code) => try keep(ref kept, code)
         }
     }
@@ -562,6 +570,7 @@ Result<HashSet<T>, DecodeError> decodeSet<T, D>(ref D from) where T : IDecodable
     while try from.nextItem() {
         match T.decode(ref from) {
             Ok(item) => {
+                try from.reserve(System.countedSize<T>())
                 if !items.add(item) {
                     try keep(ref kept, from.fail(DecodeError.Twice))
                 }
@@ -589,6 +598,7 @@ Result<HashMap<K, V>, DecodeError> decodeMap<K, V, D>(ref D from) where K : IDec
                         if entries.contains(read key) {
                             try keep(ref kept, from.fail(DecodeError.Twice))
                         } else {
+                            try from.reserve(System.countedSize<K>() + System.countedSize<V>())
                             entries.add(key, value)
                         }
                     }
@@ -707,18 +717,21 @@ Result<T?, DecodeError> decodeNullable<T, D>(ref D from) where T : IDecodable wh
 // What a `T*` owns.
 Result<T*, DecodeError> decodeOwned<T, D>(ref D from) where T : IDecodable where D : IDecoder {
     T value = try T.decode(ref from)
+    try from.reserve(System.countedSize<T>())
     return Ok(new value)
 }
 
 // What a `shared T` points to, with one owner.
 Result<shared T, DecodeError> decodeShared<T, D>(ref D from) where T : IDecodable where D : IDecoder {
     T value = try T.decode(ref from)
+    try from.reserve(System.countedSize<T>())
     return Ok(new shared value)
 }
 
 // What a `shared checked T` points to, with one owner.
 Result<shared checked T, DecodeError> decodeSharedChecked<T, D>(ref D from) where T : IDecodable where D : IDecoder {
     T value = try T.decode(ref from)
+    try from.reserve(System.countedSize<T>())
     return Ok(new shared checked value)
 }
 
