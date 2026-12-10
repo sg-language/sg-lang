@@ -56,7 +56,7 @@ void sameNumber(read string written) {
         }
         Error(e) => {
             // Refused only when no `long` holds a whole number, or no `double` the others.
-            if e.kind != JsonErrorKind.NumberOutOfRange {
+            if !pastRange(read e) {
                 panic($"{written} is a number among the tokens, and Json.parse says {e}")
             }
             bool past = long.parse(written) is Error(_)
@@ -128,11 +128,26 @@ long tokens(read byte[] bytes) {
     }
 }
 
+// Whether a reading refused its number alone: the text is JSON, and the one error of its value
+// is `OutOfRange` (choice 3268).
+bool pastRange(read JsonError e) {
+    match read e.kind {
+        InvalidValue(errors) => return errors.length() == 1 && errors[0].code == DecodeError.OutOfRange
+        _ => return false
+    }
+}
+
 // Whether the tokens leave to the program what `Json.parse` refuses here.
 bool leftToTheProgram(read JsonError e) {
     match read e.kind {
-        DuplicateKey(_) => return true
-        NumberOutOfRange => return true
+        InvalidValue(errors) => {
+            for one in read errors {
+                if one.code != DecodeError.Twice && one.code != DecodeError.OutOfRange {
+                    return false
+                }
+            }
+            return true
+        }
         _ => return false
     }
 }

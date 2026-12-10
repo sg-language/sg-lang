@@ -263,7 +263,16 @@ ulong roll(ref ulong state) {
 
 // Numbers as JSON writes them, made from a seed: `Json.parse` gives each the `double` that
 // `double.parse` gives its text, though it reads the digits its own way (choice 3244), and a
-// whole number the `long` of `long.parse`, or `NumberOutOfRange`.
+// whole number the `long` of `long.parse`, or the error of a value `OutOfRange` (choice 3268).
+// Whether a reading refused its number alone: the text is JSON, and the one error of its value
+// is `OutOfRange`.
+bool pastRange(read JsonError e) {
+    match read e.kind {
+        InvalidValue(errors) => return errors.length() == 1 && errors[0].code == DecodeError.OutOfRange
+        _ => return false
+    }
+}
+
 void numbers() {
     ulong state = 0x2545F4914F6CDD1D
     long wrong = 0
@@ -352,7 +361,7 @@ void numbers() {
                 } else {
                     past = (double.parse(read text) ?? 0.0).isInfinite()
                 }
-                if !past || e.kind != JsonErrorKind.NumberOutOfRange {
+                if !past || !pastRange(read e) {
                     wrong += 1
                     print($"WRONG: {text}: {e}")
                 }
@@ -427,7 +436,7 @@ void digits() {
                 }
                 Error(e) => {
                     bool past = form < 2 && long.parse(read text) is Error(_)
-                    if !past || e.kind != JsonErrorKind.NumberOutOfRange {
+                    if !past || !pastRange(read e) {
                         wrong += 1
                         print($"WRONG: {text}: {e}")
                     }

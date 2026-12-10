@@ -71,8 +71,14 @@ bool passedOver(read byte[] bytes) {
 // What the tokens leave to the program, which `Json.parse` refuses.
 bool leftToTheProgram(read JsonError e) {
     match read e.kind {
-        DuplicateKey(_) => return true
-        NumberOutOfRange => return true
+        InvalidValue(errors) => {
+            for one in read errors {
+                if one.code != DecodeError.Twice && one.code != DecodeError.OutOfRange {
+                    return false
+                }
+            }
+            return true
+        }
         _ => return false
     }
 }

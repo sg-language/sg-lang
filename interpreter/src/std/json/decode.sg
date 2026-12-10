@@ -966,7 +966,12 @@ struct JsonDecoder<from source> : IDecoder {
                     _ => {}
                 }
                 if twice {
-                    // The name is given twice: an error of the value, and its value is passed over.
+                    // The name is given twice: an error of the value, and its value is passed
+                    // over. Its text was made, and is counted as every text the decoder gives.
+                    room -= name.length()
+                    if room < 0 {
+                        return Error(this.stopAt(reader.at, JsonErrorKind.TooLarge(this.memory)))
+                    }
                     DecodeError code = this.keepAt(DecodeError.Twice, JsonWantNothing, reader.at)
                     if code.stops() {
                         return Error(code)

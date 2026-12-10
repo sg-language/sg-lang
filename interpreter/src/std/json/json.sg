@@ -683,9 +683,13 @@ public struct JsonOptions : ICopyable {
     // it stops at the first. At least 1.
     public int maxErrors = 100
     // In reading: how many bytes of memory the value read may take for its texts, its lists,
-    // its maps and its boxes, each counted as it is read; one that takes more is `TooLarge`.
-    // `null` for 64 times the bytes of the text, and no less than 1 MiB: what a text of JSON
-    // makes of its bytes is bounded by them (choice 3269). At least 0.
+    // its maps and its boxes, each counted as it is read (choice 3269), an item by the bytes it
+    // is held in and a text by its length; one that takes more is `TooLarge`. The room a list
+    // keeps for the items to come is not counted, so what the allocator takes is more, up to 4
+    // times what is counted (choice 3271). `null` for 32 times the bytes of the text, and no
+    // less than 1 MiB (choice 3270): no text makes a `JsonValue` of more than 32 times its
+    // bytes, so `Json.parse` reads every text unless a limit is set, and a type is held to what
+    // a `JsonValue` may take. At least 0.
     public long? maxMemory = null
 
     void check(read this) {
@@ -940,10 +944,12 @@ struct JsonOpen {
     string name
 }
 
-// What one reading may hold when the options do not say (choice 3269): this many times the
+// What one reading may hold when the options do not say (choice 3270): this many times the
 // bytes of its input, and never less than `JsonMemoryLeast`, so that a short text is read into
-// a type whose values are large.
-const long JsonMemoryTimes = 64
+// a type whose values are large. 32 is the most a `JsonValue` takes of a byte of its text: an
+// object of one member around another, `{"":` and `}`, is 5 bytes and counts 160, the value,
+// what keeps its members and the name.
+const long JsonMemoryTimes = 32
 const long JsonMemoryLeast = 1048576
 
 // An empty array, or an empty object.

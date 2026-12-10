@@ -1,0 +1,6 @@
+[1]
+line 1, column 3: the value takes more memory than 0 bytes
+panic: JsonOptions.maxMemory is -1: it is at least 0
+  --> json/panic_json_options_memory.sg:13:11
+ 13 |     match Json.parse("[1]", JsonOptions { maxMemory = -1 }) {
+    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
