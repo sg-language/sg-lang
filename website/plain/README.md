@@ -56,7 +56,10 @@ What it makes, and from what:
   no example on a word's page is left unchecked.
 - **Names in programs.** In every program on every page, each word of the language and each type of the library
   is a link to its page (or to its line of the index), with what it is in one line; so is a name written alone
-  in `code` in the text, and a command written alone (`sg build`) is a link to its page. A type the program
+  in `code` in the text, and a command written alone (`sg build`) is a link to its page. A word that is a name
+  everywhere else (`select`, `ended`, `cancelled`, `from`) is a link in a program only where it stands as the
+  word, `from` after the `)` of the parameters or in the `<>` of a type that names a source; and `from` alone in
+  the text is no link, being as often the name of a parameter (`decode(ref from)`). A type the program
   itself declares has no page, and is no link: its name has the colour of a type wherever the program names it,
   and the name of a struct a colour of its own (`--struct` in `assets/style.css`, for the light theme and the
   dark), so that a reader sees which of the types is a struct.

@@ -21,6 +21,7 @@ export	keyword	Keywords	makes a function of SG that C calls by its name, or thro
 extern	keyword	Keywords	declares the functions of a C library, or of a C file beside the program, to call inside unsafe	extern	https://sg-lang.org/reference/extern
 flags	keyword	Keywords	makes an enum whose value is a set of its variants, each a bit of an unsigned integer	flags	https://sg-lang.org/reference/flags
 for	keyword	Keywords	goes over the numbers of a range or the items of a collection, one round for each	for	https://sg-lang.org/reference/for
+from	keyword	Keywords	names where a borrow comes from: after the parameters of a function, the ones its result can come from, from a, b; in the <> of a type that carries a borrow, its source, struct Cursor<from source>		https://sg-lang.org/reference/#n-from
 if	keyword	Keywords	runs a block when a condition holds	if	https://sg-lang.org/reference/if
 in	keyword	Keywords	stands between the name and the items in a for	in	https://sg-lang.org/reference/in
 interface	keyword	Keywords	what a type can do: nine of the language, named after the colon of a type, and those a program declares itself, which are types of values too	interface	https://sg-lang.org/reference/interface

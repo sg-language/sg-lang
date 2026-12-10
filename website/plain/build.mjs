@@ -365,12 +365,15 @@ function declaredTypes(code) {
   return declared;
 }
 
-// The words of a `select` are words only where they stand, and names everywhere else (`var select = 0`): what
-// follows one tells, and for the `cancelled` of a `lock`, the `}` before it.
+// The words of a `select` and `from` are words only where they stand, and names everywhere else
+// (`var select = 0`, `decode(ref from)`): what follows one tells, for the `cancelled` of a `lock` the `}` before
+// it, and for `from` what is before it too: the `)` of the parameters with a name after it (`) from a, b`), or
+// the `<` or `,` of the sources of a type with one name after it (`<from source>`).
 const WORD_WHERE = {
   select: (after) => /^\s*[({]/.test(after),
   ended: (after) => /^\s*=>/.test(after),
   cancelled: (after, last) => /^\s*=>/.test(after) || (last === '}' && /^\s*\{/.test(after)),
+  from: (after, last) => (last === ')' && /^\s+[A-Za-z_]/.test(after)) || ((last === '<' || last === ',') && /^\s+[A-Za-z_]\w*\s*[,>]/.test(after)),
 };
 
 function colour(code, from) {
@@ -460,7 +463,8 @@ marked.use({
       const key = raw.replace(/<.*>$/, '');
       const entry = nameOf.get(key) ?? commandOf.get(raw);
       const self = current.kind === 'word' && entry && entry.page === current;
-      if (inLink === 0 && entry && !self && (raw === key || /^[A-Z]/.test(key))) {
+      // `from` alone in a sentence is as often the name of a parameter as the word, so it is no link there.
+      if (inLink === 0 && entry && !self && key !== 'from' && (raw === key || /^[A-Z]/.test(key))) {
         return `<a class="code-link" href="${escape(link(current.url, entry.url))}" title="${escape(entry.summary)}"><code>${escape(raw)}</code></a>`;
       }
       return `<code>${escape(raw)}</code>`;
