@@ -1,0 +1,8 @@
+limit 1: stopped true, 2 begun and 2 ended, 0 begun after it stopped, 2 values of what was open told after
+limit 128: stopped true, 129 begun and 129 ended, 0 begun after it stopped, 129 values of what was open told after
+limit 128: stopped false, 1 begun and 1 ended, 0 begun after it stopped, 0 values of what was open told after
+limit 10: stopped true, 11 begun and 11 ended, 0 begun after it stopped, 11 values of what was open told after
+limit 11: stopped true, 12 begun and 12 ended, 0 begun after it stopped, 12 values of what was open told after
+limit 10: stopped true, 11 begun and 11 ended, 0 begun after it stopped, 11 values of what was open told after
+limit 11: stopped true, 12 begun and 12 ended, 0 begun after it stopped, 12 values of what was open told after
+limit 10: stopped false, 2 begun and 2 ended, 0 begun after it stopped, 0 values of what was open told after

@@ -13372,7 +13372,7 @@ mod stack_low_tests {
     use std::sync::atomic::Ordering::Relaxed;
 
     /// `ok_json_small_stack` on a stack of 16 MB in a debug build and 3 MB in a release build,
-    /// where `toJson` goes on with a list of its own 450 to 700 levels down (choices 1832, 1833,
+    /// where a value written goes on with a list of its own 450 to 700 levels down (choices 1832, 1833,
     /// 2970): the output is the one the recursion gives on the stack of 1 GB, byte for byte, and
     /// each of the 6 texts written past that depth was taken over by the list. `Json.parse` keeps
     /// what is open on a list from the first level, read through the steps of `JsonReader`

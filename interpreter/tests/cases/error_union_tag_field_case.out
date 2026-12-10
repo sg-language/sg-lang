@@ -1,0 +1,6 @@
+error: `Type` of `Ended` is `type` in snake_case, the name of the member that names the variant of a union
+  a format of text writes a union as an object whose first member names the variant, `{"type":"Circle","radius":3}`: the two would be one member
+  --> error_union_tag_field_case.sg:7:24
+ 7 |     Ended(long at, int Type)
+   |                        ^^^^
+  hint: give the field another name

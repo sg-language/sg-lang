@@ -92,7 +92,7 @@ void record(ref string out, ref Random random, long id, read List<string> words,
     if random.nextInt(0, 4) == 0 {
         out.write("null")
     } else {
-        out.write(JsonValue.String(note(ref random, read words)).toJson())
+        out.write($"{JsonValue.String(note(ref random, read words))}")
     }
     out.write(",\"history\":[")
     int history = random.nextInt(0, 4)

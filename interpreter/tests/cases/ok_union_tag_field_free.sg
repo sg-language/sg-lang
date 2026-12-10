@@ -1,0 +1,18 @@
+// The name of the member that names the variant of a union (choice 3088) is kept from the unions a
+// format sees alone: one that names neither `IEncodable` nor `IDecodable` names its fields as it
+// likes, and a name that only begins as `type` is free in every union.
+
+union Plain : IFormattable {
+    Kind(string type, int Type)
+}
+
+union Tagged : IEncodable {
+    Kind(string typeOf, int types, bool isType)
+}
+
+void main() {
+    print(Plain.Kind("free", 1))
+    for case in (List<NameCase> { NameCase.AsWritten, NameCase.Snake, NameCase.Kebab, NameCase.Pascal, NameCase.UpperSnake }) {
+        print(Json.encode(read Tagged.Kind("t", 2, true), JsonOptions { names = case }) ?? "-")
+    }
+}

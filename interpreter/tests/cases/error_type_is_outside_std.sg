@@ -1,0 +1,15 @@
+// The question whether two types are the same (choice 3260) is asked by the modules inside `std`
+// alone: a program has no `System`.
+
+void told<E>(ref E to) where E : IEncoder {
+    if System.typeIs<E, JsonWriter>() {
+        print("a writer of JSON")
+    } else {
+        print("another")
+    }
+}
+
+void main() {
+    var w = JsonWriter.create()
+    told(ref w)
+}

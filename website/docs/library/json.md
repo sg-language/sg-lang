@@ -1,12 +1,13 @@
 ---
 title: JSON
-description: Json, JsonValue and JsonObject, JSON read strictly into values, looked into, built, changed and written back, whole, to a stream, or token by token.
+description: Json, JsonValue and JsonObject, JSON read strictly into values, looked into, built and changed, and a value of any type written as JSON, whole, to a stream, or token by token.
 sidebar_position: 16
 ---
 
 # JSON
 
-`Json.parse` reads a JSON text (RFC 8259) into a `JsonValue`, and `Json.encode` writes one back. It is written in
+`Json.parse` reads a JSON text (RFC 8259) into a `JsonValue`, and `Json.encode` writes a value as one: a
+`JsonValue`, or a value of any [type of the program](#types-of-the-program) that names `IEncodable`. It is written in
 SG in `std.json`, inside the module `std`: a program names its types with no `use` line. Reading is strict: what the RFC does not allow is an error with its line and column,
 and so is a name given twice in one object, which the RFC leaves to the reader. Two programs that read one
 text never get two different values.
@@ -33,8 +34,7 @@ no `long` holds reads the [tokens](#tokens-one-after-another), which keep them.
 | Signature | What it does |
 |---|---|
 | `Result<JsonValue, JsonError> Json.parse(read string text, JsonOptions options = JsonOptions {})` | The value the text holds, spaces allowed around it, nested to 128 levels unless `options` says more |
-| `string v.toJson(JsonOptions options = JsonOptions {})` | The text of the value, as `Json.encode` gives it ([Writing](#writing)), and a panic where that gives an error; `print(v)` and `$"{v}"` write the same, with the default options, and their panic is shown where `v` is written |
-| `JsonOptions { maxDepth = 128, indent = null, escapeHtml = true }` | How deep arrays and objects may be nested, in writing and in reading; the spaces of each level (`null`: one line); and whether `<`, `>`, `&`, U+2028 and U+2029 are written as `\u` escapes. A `maxDepth` below 1 or a negative `indent` is a panic |
+| `JsonOptions { maxDepth = 128, indent = null, escapeHtml = true, names = NameCase.AsWritten, writeNulls = true, sortKeys = false }` | How deep arrays and objects may be nested, in writing and in reading; the spaces of each level (`null`: one line); whether `<`, `>`, `&`, U+2028 and U+2029 are written as `\u` escapes; and three [options of writing](#the-options-of-writing): the case of the names of a type, whether a field that holds `null` is written, and whether the keys of a map are put in order. A `maxDepth` below 1 or a negative `indent` is a panic |
 | `read JsonValue? v.get(read string name)` | The member of an object, `null` when there is none or `v` is not an object |
 | `read JsonValue? v.at(nint index)` | The item of an array, `null` when there is none or `v` is not an array |
 | `read string? v.asString()` | The text of a string, `null` for anything else |
@@ -45,6 +45,9 @@ no `long` holds reads the [tokens](#tokens-one-after-another), which keep them.
 | `read JsonObject? v.asObject()` | The members of an object |
 | `bool v.isNull()` | Whether it is `null` |
 | `JsonValue v.clone()` | A copy of the value and of everything in it |
+
+`print(v)` and `$"{v}"` write the text of a value as [`Json.encode`](#writing) gives it with the default options,
+and panic where that gives an error; their panic is shown where `v` is written.
 
 Nothing that looks into a value panics: the data comes from outside, and a missing member is an ordinary
 thing. `?.` goes down a path and stops at the first `null`, and `??` gives what to use instead:
@@ -111,22 +114,120 @@ each name while there are 16 or fewer, through a table past that.
 Two values are `==` when they are the same JSON: arrays item by item in order, objects member by member in
 any order, since the RFC gives an object no order. `Integer(1)` and `Number(1.0)` are not the same.
 
-## Structs of the program
+## Types of the program
 
-Nothing turns a struct into JSON on its own: SG has no reflection and no macros. A program writes the two
-functions it needs, and decides there what a missing or wrong member means:
+A struct, a union or an enum that names [`IEncodable`](encoding.md#writing-a-value-into-a-format) is written as
+JSON by `Json.encode` and `Json.encodeTo`, with no code of the program for it. The compiler writes the `encode` of
+the type from its fields, and the writer of JSON is the format it is written into: nothing is looked up as the
+program runs.
 
 ```sg
-struct Point : ICopyable {
-    double x
-    double y
+enum Status : IEncodable {
+    Open
+    PaidLate
 }
 
-JsonValue toJson(Point p) {
-    var o = JsonObject()
-    o.add("x", JsonValue.Number(p.x))
-    o.add("y", JsonValue.Number(p.y))
-    return JsonValue.Object(o)
+union Payment : IEncodable {
+    Card(string lastDigits)
+    Cash
+}
+
+struct Line : IEncodable {
+    string product
+    int count
+    double price
+}
+
+struct Order : IEncodable {
+    long id
+    string customerName as "customer"
+    List<Line> lines
+    Status status
+    Payment payment
+    string? note
+    skip bool draft = false
+}
+
+void main() {
+    var order = Order {
+        id = 7,
+        customerName = "Ada",
+        lines = List<Line> { Line { product = "tea", count = 2, price = 4.5 } },
+        status = Status.PaidLate,
+        payment = Payment.Card("4242"),
+        note = null,
+        draft = true
+    }
+    print(Json.encode(read order) ?? "not written")
+    print(Json.encode(read order, JsonOptions { names = NameCase.Snake, writeNulls = false, indent = 2 }) ?? "not written")
+    print(Json.encode(read List<Payment> { Payment.Cash }) ?? "not written")
+}
+```
+
+It prints:
+
+```text
+{"id":7,"customer":"Ada","lines":[{"product":"tea","count":2,"price":4.5}],"status":"PaidLate","payment":{"type":"Card","lastDigits":"4242"},"note":null}
+{
+  "id": 7,
+  "customer": "Ada",
+  "lines": [
+    {
+      "product": "tea",
+      "count": 2,
+      "price": 4.5
+    }
+  ],
+  "status": "paid_late",
+  "payment": {
+    "type": "card",
+    "last_digits": "4242"
+  }
+}
+[{"type":"Cash"}]
+```
+
+`customerName` is written as `customer`, the name [`as`](../../words/as.md) gives it, in every case, and `draft`,
+a field with [`skip`](../../words/skip.md), is not written. What each type is in JSON:
+
+| Type | In JSON |
+|---|---|
+| `bool` | `true`, `false` |
+| A whole number of any width | A number with no fraction and no exponent, a `ulong` with all its digits |
+| `float`, `double` | A number, in the fewest digits that read back as the same number, always with a `.` or an exponent (`2.0`) |
+| `char`, `string` | A string; a `char` is one character |
+| `List<byte>`, `byte[]`, `byte[N]` | A string in Base64 with its padding (RFC 4648) |
+| `T?` | `null`, or what `T` is |
+| `T*`, `shared T` | What it owns |
+| `List<T>`, `T[]`, `T[N]`, `HashSet<T>`, a tuple of 2 to 8 items | An array |
+| `HashMap<K, V>` | An object. A key that is a whole number, an enum or a distinct type of one is written as a string: `"12"`, `"Open"` |
+| A struct | An object, its members in the order of its fields |
+| An enum | The name of its variant, as a string; a `flags enum`, an array of the names it holds |
+| A union | An object whose first member, `"type"`, names the variant, then what the variant carries: `{"type":"Card","lastDigits":"4242"}`, and `{"type":"Cash"}` for one that carries nothing |
+| `DateTime`, `DateTimeOffset` | A string in RFC 3339 |
+| `Duration`, `SocketAddress` | A string, the text each prints: `"1.5s"`, `"127.0.0.1:8080"` |
+| `JsonValue` | The value it is, for a part whose shape is not known when the program is written |
+
+A distinct type is what its type is. A union that is written has no field named `type` among what a variant
+carries, in any case of the names: it would be the member that names the variant, and is an error when the
+program is compiled. A type that writes something else writes [its own
+`encode`](encoding.md#writing-a-value-into-a-format).
+
+### The options of writing
+
+| Option | Default | What it does |
+|---|---|---|
+| `names` | `NameCase.AsWritten` | The case of every name of a type: its fields, its variants, and the member that names the variant of a union. `NameCase.Snake` writes `customerName` as `customer_name` and `PaidLate` as `paid_late`, `Kebab` as `customer-name` and `paid-late`, `Pascal` as `CustomerName`, with `"Type"` naming the variant, and `UpperSnake` as `CUSTOMER_NAME`, with `"TYPE"`. A name given with `as` keeps its own in every case |
+| `writeNulls` | `true` | When `false`, a field that holds `null` is left out, of a struct and of what a variant carries. An item of a list and the value of a key of a map are written still, as `null` |
+| `sortKeys` | `false` | The keys of each `HashMap`, and the members of each `JsonObject`, are written in the order of their bytes, so that a value gives the same text on every run, for a test, a hash or a cache. It costs a sort and a copy of the keys for each map. Without it a `HashMap` gives its keys in an order of its own, which is another on each run. A `HashSet` is written in the order it gives its items with either |
+
+No call reads a type from JSON yet. A program reads a `JsonValue`, takes what it needs out of it, and decides
+there what a missing or wrong member means:
+
+```sg
+struct Point : ICopyable, IEncodable {
+    double x
+    double y
 }
 
 Point? fromJson(read JsonValue value) {
@@ -139,10 +240,8 @@ Point? fromJson(read JsonValue value) {
 }
 
 void main() {
-    var points = List<JsonValue>()
-    points.add(toJson(Point { x = 1.5, y = -2.0 }))
-    points.add(toJson(Point { x = 0.0, y = 3.0 }))
-    var text = JsonValue.Array(points).toJson()
+    var points = List<Point> { Point { x = 1.5, y = -2.0 }, Point { x = 0.0, y = 3.0 } }
+    var text = Json.encode(read points) ?? "[]"
     print(text)
 
     match Json.parse(read text) {
@@ -292,14 +391,15 @@ EndArray
 
 ## Writing
 
-`Json.encode` gives the text of a value, and `Json.encodeTo` passes the same text on to an `IWriter`, a file,
-a connection or the standard output, in blocks of 64 KB: a value of any size is written with a buffer of one
-size. `print(doc)` and `$"{doc}"` write the text too.
+`Json.encode` gives the text of a value, a `JsonValue` or a value of a [type that names
+`IEncodable`](#types-of-the-program), and `Json.encodeTo` passes the same text on to an `IWriter`, a file, a
+connection or the standard output, in blocks of 64 KB: a value of any size is written with a buffer of one size.
+`print(doc)` and `$"{doc}"` write the text of a `JsonValue` too.
 
 | Signature | What it does |
 |---|---|
-| `Result<string, JsonError> Json.encode(read JsonValue value, JsonOptions options = JsonOptions {})` | The text of the value: on one line with no spaces, or on lines with `JsonOptions { indent = 2 }`, each level that many spaces further in |
-| `Result<void, JsonError> Json.encodeTo(ref IWriter writer, read JsonValue value, JsonOptions options = JsonOptions {})` | The same text passed on to the stream each time 64 KB of it are written, so no text of the whole value is made |
+| `Result<string, JsonError> Json.encode<T>(read T value, JsonOptions options = JsonOptions {}) where T : IEncodable` | The text of the value: on one line with no spaces, or on lines with `JsonOptions { indent = 2 }`, each level that many spaces further in |
+| `Result<void, JsonError> Json.encodeTo<T>(ref IWriter writer, read T value, JsonOptions options = JsonOptions {}) where T : IEncodable` | The same text passed on to the stream each time 64 KB of it are written, so no text of the whole value is made. A map whose keys are put in order (`sortKeys`) is passed on when it has ended |
 
 ```sg
 void main() {
@@ -344,10 +444,12 @@ into a page of HTML never closes a `<script>`; a reader of JSON reads the same t
 `JsonOptions { escapeHtml = false }` writes them as they are. Every other character stays as it is, in UTF-8.
 
 What JSON cannot write is an error of the call, not a panic, since it may come from what a program was sent:
-`NotFinite` for a `Number` that is NaN or an infinity, which no reader of JSON would take, `TooDeep(limit)`
+`NotFinite` for a number that is NaN or an infinity, which no reader of JSON would take, `TooDeep(limit)`
 for arrays and objects nested deeper than `maxDepth`, and `Write(cause)` when the stream of `encodeTo` fails,
-with its `IoError`. After an error `encodeTo` has passed on the part of the text written before it. The
-stream is not flushed: that is its owner's to do.
+with its `IoError`. A value that holds itself through [`shared`](../../words/shared.md) values is nested without
+an end, and ends as `TooDeep`. An error of writing has no place in a text: its `line` and its `column` are 0.
+After an error `encodeTo` has passed on the part of the text written before it. The stream is not flushed: that
+is its owner's to do.
 
 ## Tokens written one by one
 
@@ -357,7 +459,7 @@ come from a database, a value too large to hold. It writes into a text of its ow
 
 | Signature | What it does |
 |---|---|
-| `JsonWriter JsonWriter.create(JsonOptions options = JsonOptions {})` | A writer of one value, with the `maxDepth`, the `indent` and the `escapeHtml` of the options |
+| `JsonWriter JsonWriter.create(JsonOptions options = JsonOptions {})` | A writer of one value, with the options of writing |
 | `void w.beginObject()` | `{`: the members follow, each a `name` and its value |
 | `void w.endObject()` | `}` |
 | `void w.beginArray()` | `[`: the values follow |
@@ -467,6 +569,39 @@ with `flushTo` asks `error()` at the end, since the stream then holds only the p
 
 A writer writes one value. A `ulong` past 2^53 is written with all its digits, which a reader that keeps
 every number in a `double`, as JavaScript does, does not hold exactly.
+
+`JsonWriter` is an [`IEncoder`](encoding.md#iencoder), the format `Json.encode` writes a type into, so a value of
+a [type that names `IEncodable`](#types-of-the-program) is written in the middle of the program's own tokens,
+wherever a value may come, by its `encode`:
+
+```sg
+struct Line : IEncodable {
+    string product
+    int count
+}
+
+void main() {
+    var lines = List<Line> { Line { product = "tea", count = 2 }, Line { product = "ink", count = 1 } }
+    var w = JsonWriter.create()
+    w.beginObject()
+    w.name("page")
+    w.writeLong(1)
+    w.name("lines")
+    lines.encode(ref w)
+    w.endObject()
+    print(w.take() ?? "not written")
+}
+```
+
+It prints:
+
+```text
+{"page":1,"lines":[{"product":"tea","count":2},{"product":"ink","count":1}]}
+```
+
+The writer holds an `encode` written by hand to the structure as it holds the program: a field named outside
+a struct, a map ended as a struct, a key of a map that is no text, whole number or variant of an enum, each is
+a panic where it is made.
 
 ## When the text is not JSON
 

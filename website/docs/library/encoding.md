@@ -178,8 +178,8 @@ A struct, a union or an enum that names [`IEncodable`](../../words/interface.md)
 field. The value tells an encoder what it holds, a struct its fields by name, an enum its variant, a list its
 items, and the encoder writes that its own way. The compiler writes the `encode` of such a type from its fields:
 nothing is looked up as the program runs, and the copy of `encode` made for a format calls that format's methods
-straight. A format is a type that names [`IEncoder`](#iencoder) and writes its 28 calls; JSON is built on it in a
-part to come. Here a format of the program shows what a value tells it:
+straight. A format is a type that names [`IEncoder`](#iencoder) and writes its 29 calls; the writer of
+[JSON](json.md#types-of-the-program) is one. Here a format of the program shows what a value tells it:
 
 ```sg
 // A format of the program's own: each value on a line, one step in for what is begun.
@@ -483,6 +483,7 @@ encoder, which writes nothing after it and tells it when its work is asked for, 
 | Interface | Its methods | What they do |
 |---|---|---|
 | `IEncoder` | `bool readable(read this)` | Whether people read the format: a type with a text of its own writes the text there, and a number in a format of bytes |
+| | `bool stopped(read this)` | Whether the encoder keeps an error and writes nothing more. The `encode` the compiler writes asks it where a struct and a union begin, and tells the encoder nothing of them then: a value nested deeper than the format takes, one that holds itself through `shared` values among them, ends at the limit of the format |
 | | `void writeNull(ref this)` | A `T?` that holds nothing |
 | | `void writeNotNull(ref this)` | A `T?` that holds a value, before the value: a format of bytes marks it, one of text writes nothing |
 | | `void writeBool(ref this, bool value)` | A truth value |
@@ -619,6 +620,7 @@ case added later breaks no `match` outside `std`.
 | `read string typeName(read this)` | The name of the type as it is written, `Order`; of a variant of a union, the variant's |
 | `nint count(read this)` | How many fields or variants it names |
 | `read string name(read this, nint index, NameCase case)` | The name of the member `index` in `case` |
+| `read string label(read this, nint index, NameCase case)` | The same name as a format of text writes it after another member, with its comma, its quotes and its colon, `,"customer_name":`, so that a name is written as one copy; `label(index, case)[1..]` is the first member's, without the comma. No name of a member holds a character a text escapes |
 | `long number(read this, nint index)` | The number of the variant `index` of an enum: the one written for it, its bit in a flags enum, or its place in an enum without numbers. Of an enum whose numbers are `unsigned`, its 64 bits: `wrappingToUlong()` gives the number |
 | `bool unsigned(read this)` | Whether the numbers of the enum are of an unsigned type: a `ulong` one may pass `long.MaxValue`, and a format writes it as a `ulong` |
 | `read TypeNames carried(read this, nint index)` | The names of the fields the variant `index` of a union carries |

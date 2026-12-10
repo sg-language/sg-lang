@@ -1,0 +1,151 @@
+FAIL  a fraction as the key of a map
+panic: JsonWriter: the key of a map is a text, a whole number or a variant of an enum
+  --> tests_json_encode_mistakes.sg:13:17
+ 13 |                 to.writeDouble(1.5)
+    |                 ^^^^^^^^^^^^^^^^^^^
+FAIL  a fraction as the key of a map, to a stream
+panic: JsonWriter: the key of a map is a text, a whole number or a variant of an enum
+  --> tests_json_encode_mistakes.sg:13:17
+ 13 |                 to.writeDouble(1.5)
+    |                 ^^^^^^^^^^^^^^^^^^^
+FAIL  a truth as the key
+panic: JsonWriter: the key of a map is a text, a whole number or a variant of an enum
+  --> tests_json_encode_mistakes.sg:17:17
+ 17 |                 to.writeBool(true)
+    |                 ^^^^^^^^^^^^^^^^^^
+FAIL  null as the key
+panic: JsonWriter: the key of a map is a text, a whole number or a variant of an enum
+  --> tests_json_encode_mistakes.sg:21:17
+ 21 |                 to.writeNull()
+    |                 ^^^^^^^^^^^^^^
+FAIL  null as the key, to a stream
+panic: JsonWriter: the key of a map is a text, a whole number or a variant of an enum
+  --> tests_json_encode_mistakes.sg:21:17
+ 21 |                 to.writeNull()
+    |                 ^^^^^^^^^^^^^^
+FAIL  a list as the key
+panic: JsonWriter: the key of a map is a text, a whole number or a variant of an enum
+  --> tests_json_encode_mistakes.sg:25:17
+ 25 |                 to.beginList(0)
+    |                 ^^^^^^^^^^^^^^^
+FAIL  a struct as the key
+panic: JsonWriter: the key of a map is a text, a whole number or a variant of an enum
+  --> tests_json_encode_mistakes.sg:29:17
+ 29 |                 to.beginStruct(read Names)
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  bytes as the key
+panic: JsonWriter: the key of a map is a text, a whole number or a variant of an enum
+  --> tests_json_encode_mistakes.sg:33:17
+ 33 |                 to.writeBytes("ab".asBytes())
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  a value of JSON as the key
+panic: JsonWriter: the key of a map is a text, a whole number or a variant of an enum
+  --> tests_json_encode_mistakes.sg:37:17
+ 37 |                 JsonValue.String("a value of JSON").encode(ref to)
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  a value of JSON as the key, to a stream
+panic: JsonWriter: the key of a map is a text, a whole number or a variant of an enum
+  --> tests_json_encode_mistakes.sg:37:17
+ 37 |                 JsonValue.String("a value of JSON").encode(ref to)
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  a map ended as a struct
+panic: JsonWriter.endObject: a map is open, which `endMap` ends
+  --> tests_json_encode_mistakes.sg:42:17
+ 42 |                 to.endStruct()
+    |                 ^^^^^^^^^^^^^^
+FAIL  a struct ended as a map
+panic: JsonWriter.endMap: an object is open, which `endObject` ends
+  --> tests_json_encode_mistakes.sg:46:17
+ 46 |                 to.endMap()
+    |                 ^^^^^^^^^^^
+FAIL  a struct ended as a map, to a stream
+panic: JsonWriter.endMap: an object is open, which `endObject` ends
+  --> tests_json_encode_mistakes.sg:46:17
+ 46 |                 to.endMap()
+    |                 ^^^^^^^^^^^
+FAIL  a list ended as a map
+panic: JsonWriter.endMap: an array is open, which `endArray` ends
+  --> tests_json_encode_mistakes.sg:50:17
+ 50 |                 to.endMap()
+    |                 ^^^^^^^^^^^
+FAIL  a struct ended as a list
+panic: JsonWriter.endArray: an object is open, which `endObject` ends
+  --> tests_json_encode_mistakes.sg:54:17
+ 54 |                 to.endList()
+    |                 ^^^^^^^^^^^^
+FAIL  a key with no value
+panic: JsonWriter.endMap: the last name has no value yet
+  --> tests_json_encode_mistakes.sg:60:17
+ 60 |                 to.endMap()
+    |                 ^^^^^^^^^^^
+FAIL  a field named outside a struct
+panic: JsonWriter.field: a field is named in a struct or a variant, before each of its values
+  --> tests_json_encode_mistakes.sg:63:19
+ 63 |             12 => to.field(read Names, 0)
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  a field named in a list
+panic: JsonWriter.field: a field is named in a struct or a variant, before each of its values
+  --> tests_json_encode_mistakes.sg:66:17
+ 66 |                 to.field(read Names, 0)
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  a field named twice
+panic: JsonWriter.field: the field before it has no value yet
+  --> tests_json_encode_mistakes.sg:71:17
+ 71 |                 to.field(read Names, 1)
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  a value of a struct with no field named
+panic: JsonWriter: a value of an object is written after its name: `name` comes first
+  --> tests_json_encode_mistakes.sg:75:17
+ 75 |                 to.writeLong(1)
+    |                 ^^^^^^^^^^^^^^^
+FAIL  a field with no value
+panic: JsonWriter.endObject: the last name has no value yet
+  --> tests_json_encode_mistakes.sg:80:17
+ 80 |                 to.endStruct()
+    |                 ^^^^^^^^^^^^^^
+FAIL  two values
+panic: JsonWriter: the value has ended, and nothing is written after it
+  --> tests_json_encode_mistakes.sg:85:17
+ 85 |                 to.writeLong(2)
+    |                 ^^^^^^^^^^^^^^^
+FAIL  two values, to a stream
+panic: JsonWriter: the value has ended, and nothing is written after it
+  --> tests_json_encode_mistakes.sg:85:17
+ 85 |                 to.writeLong(2)
+    |                 ^^^^^^^^^^^^^^^
+FAIL  a struct left open
+panic: Json.encode: the value has not ended: 1 of its arrays and objects are open
+  --> tests_json_encode_mistakes.sg:118:11
+ 118 |     print(Json.encode(read Mistake { which = which }) ?? "an error")
+     |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  a struct left open, to a stream
+panic: Json.encodeTo: the value has not ended: 1 of its arrays and objects are open
+  --> tests_json_encode_mistakes.sg:123:11
+ 123 |     match Json.encodeTo(ref stream, read Mistake { which = which }) {
+     |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  a field left with no value
+panic: Json.encode: the last name has no value yet
+  --> tests_json_encode_mistakes.sg:118:11
+ 118 |     print(Json.encode(read Mistake { which = which }) ?? "an error")
+     |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  no value at all
+panic: Json.encode: no value is written yet
+  --> tests_json_encode_mistakes.sg:118:11
+ 118 |     print(Json.encode(read Mistake { which = which }) ?? "an error")
+     |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  no value at all, to a stream
+panic: Json.encodeTo: no value is written yet
+  --> tests_json_encode_mistakes.sg:123:11
+ 123 |     match Json.encodeTo(ref stream, read Mistake { which = which }) {
+     |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FAIL  a type written where a name is waited for
+panic: JsonWriter: a value of an object is written after its name: `name` comes first
+  --> tests_json_encode_mistakes.sg:84:17
+ 84 |                 to.writeLong(1)
+    |                 ^^^^^^^^^^^^^^^
+FAIL  a name written where a type left a field with no value
+panic: JsonWriter.name("second"): the name before it has no value yet
+  --> tests_json_encode_mistakes.sg:255:5
+ 255 |     w.name("second")
+     |     ^^^^^^^^^^^^^^^^
+30 of 30 test(s) failed

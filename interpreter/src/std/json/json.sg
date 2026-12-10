@@ -4,12 +4,14 @@
 // have its other half, and nesting stops at 128, in writing too, unless `JsonOptions` says another
 // depth (choices 1600, 1617-1619, 1623). A number written as a whole number is an `Integer`, so that
 // an id above 2^53 survives, and an error when no `long` holds it (choice 3233); one with a fraction
-// or an exponent is a `Number`. Nothing maps a struct of the program on its own: the program writes
-// its `toJson` and `fromJson` by hand. Beneath all reading is `JsonReader`, which is given bytes and
-// lends its tokens (choices 3240, 3248 to 3251): `Json.parse` puts what its steps find into values.
+// or an exponent is a `Number`. Beneath all reading is `JsonReader`, which is given bytes and lends
+// its tokens (choices 3240, 3248 to 3251): `Json.parse` puts what its steps find into values. No
+// type of the program is read from JSON yet: the program takes what it needs out of a `JsonValue`.
 // All writing goes into the text of a `JsonWriter` (choices 3252 to 3256), which writes the tokens a
-// program gives it and holds them to the structure of JSON; `Json.encode` and `Json.encodeTo` write
-// a `JsonValue` into it, and give back what JSON cannot write as an error where `toJson` panics.
+// program gives it and holds them to the structure of JSON. It is an `IEncoder` of `std.encoding`
+// (choices 3257 to 3260), so `Json.encode` and `Json.encodeTo` write a value of any type that names
+// `IEncodable` into it, a `JsonValue` among them, and give back what JSON cannot write as an error,
+// where `print(value)` and `$"{value}"` panic.
 
 const char[16] JsonHexDigits = { '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f' }
 
@@ -541,6 +543,7 @@ public struct Json {
     public Result<string, JsonError> encode<T>(read T value, JsonOptions options = JsonOptions {}) where T : IEncodable {
         var w = JsonWriter.create(options)
         value.encode(ref w)
+        w.whole("Json.encode")
         return w.take()
     }
 
@@ -1508,7 +1511,7 @@ public struct JsonWriter : IEncoder {
             this.fail(JsonWroteTooDeep)
             return
         }
-        if this.expect == JsonWriteValue || (this.expect == JsonWriteNext && this.comma()) || this.readyElse() {
+        if this.expect == JsonWriteValue || (this.expect == JsonWriteNext && this.comma()) || this.valueElse() {
             this.enter('{', false)
             this.expect = JsonWriteName
         }
@@ -1530,7 +1533,7 @@ public struct JsonWriter : IEncoder {
             this.fail(JsonWroteTooDeep)
             return
         }
-        if this.expect == JsonWriteValue || (this.expect == JsonWriteNext && this.comma()) || this.readyElse() {
+        if this.expect == JsonWriteValue || (this.expect == JsonWriteNext && this.comma()) || this.valueElse() {
             this.enter('[', false)
             this.expect = JsonWriteItem
         }
@@ -1597,14 +1600,14 @@ public struct JsonWriter : IEncoder {
     public void writeDouble(ref this, double value) {
         if !value.isFinite() {
             this.unwritten(JsonWroteNotFinite)
-        } else if this.ready() {
+        } else if this.value() {
             jsonWriteDouble(ref this.buffer, value)
         }
     }
 
     // `true` or `false`.
     public void writeBool(ref this, bool value) {
-        if !this.ready() {
+        if !this.value() {
             return
         }
         if value {
@@ -1619,7 +1622,7 @@ public struct JsonWriter : IEncoder {
     public void writeNull(ref this) {
         if this.expect == JsonWriteHeld {
             this.expect = JsonWriteName
-        } else if this.ready() {
+        } else if this.value() {
             this.buffer.write("null")
         }
     }
@@ -1670,7 +1673,7 @@ public struct JsonWriter : IEncoder {
     public void writeFloat(ref this, float value) {
         if !value.isFinite() {
             this.unwritten(JsonWroteNotFinite)
-        } else if this.ready() {
+        } else if this.value() {
             jsonWriteFloat(ref this.buffer, value)
         }
     }
@@ -1684,7 +1687,7 @@ public struct JsonWriter : IEncoder {
 
     // Bytes, as a text in Base64 with its padding (RFC 4648).
     public void writeBytes(ref this, read byte[] value) {
-        if this.ready() {
+        if this.value() {
             this.buffer.write('"')
             Base64.encodeInto(ref this.buffer, value)
             this.buffer.write('"')
@@ -1712,7 +1715,7 @@ public struct JsonWriter : IEncoder {
             this.fail(JsonWroteTooDeep)
             return
         }
-        if this.expect == JsonWriteValue || (this.expect == JsonWriteNext && this.comma()) || this.readyElse() {
+        if this.expect == JsonWriteValue || (this.expect == JsonWriteNext && this.comma()) || this.valueElse() {
             this.enter('{', true)
             this.expect = JsonWriteName
             if this.sorted {
@@ -1770,7 +1773,7 @@ public struct JsonWriter : IEncoder {
             this.fail(JsonWroteTooDeep)
             return
         }
-        if this.expect == JsonWriteValue || (this.expect == JsonWriteNext && this.comma()) || this.readyElse() {
+        if this.expect == JsonWriteValue || (this.expect == JsonWriteNext && this.comma()) || this.valueElse() {
             this.enter('{', false)
             this.first = false
             if this.spaces >= 0 {
@@ -1816,7 +1819,7 @@ public struct JsonWriter : IEncoder {
             return Error(this.kept())
         }
         if this.expect != JsonWriteDone {
-            this.unfinished()
+            this.unfinished("JsonWriter.take")
         }
         return Ok(this.buffer)
     }
@@ -1843,15 +1846,29 @@ public struct JsonWriter : IEncoder {
         return Ok()
     }
 
-    // Before a value: the comma and the line it goes on. `false` when nothing is to be written:
-    // an error is kept, or the key of a map is waited for, which the calls of a text, a whole
-    // number and a variant write. The value of a name is the way taken most, and is written here.
+    // Before a whole number: the comma and the line it goes on. `false` when nothing is to be
+    // written here: an error is kept, or the key of a map is waited for, which the number then
+    // is. The value of a name is the way taken most, and is written here.
     bool ready(ref this) {
         if this.expect == JsonWriteValue {
             this.expect = JsonWriteName
             return true
         }
         return (this.expect == JsonWriteNext && this.comma()) || this.readyElse()
+    }
+
+    // The same before a value that is the key of no map: where one is waited for, it is the
+    // program's mistake. `false` when an error is kept.
+    bool value(ref this) {
+        if this.expect == JsonWriteValue {
+            this.expect = JsonWriteName
+            return true
+        }
+        return (this.expect == JsonWriteNext && this.comma()) || this.valueElse()
+    }
+
+    bool valueElse(ref this) {
+        return this.readyElse() || this.refuse()
     }
 
     bool comma(ref this) {
@@ -2124,6 +2141,8 @@ public struct JsonWriter : IEncoder {
                 order.add(i)
             }
             order.sortBy((a, b) => sorting.keys[from + a].compare(sorting.keys[from + b]))
+            // What the values of the entries left of `first` is theirs: no entry is written yet.
+            this.first = true
             for place in 0..count {
                 nint at = order[place]
                 nint start = sorting.starts[from + at]
@@ -2169,15 +2188,24 @@ public struct JsonWriter : IEncoder {
         return JsonError { line = 0, column = 0, kind = JsonErrorKind.NotFinite }
     }
 
-    // The text is asked for before the value has ended.
-    void unfinished(read this) {
+    // The text is asked for before the value has ended: by `take`, or by a call of `Json` after
+    // the `encode` of a type that left its value open.
+    void unfinished(read this, read string call) {
         if this.expect == JsonWriteTop {
-            panic("JsonWriter.take: no value is written yet")
+            panic($"{call}: no value is written yet")
         }
         if this.expect == JsonWriteValue || this.expect == JsonWriteHeld {
-            panic("JsonWriter.take: the last name has no value yet")
+            panic($"{call}: the last name has no value yet")
         }
-        panic($"JsonWriter.take: the value has not ended: {this.levels} of its arrays and objects are open")
+        panic($"{call}: the value has not ended: {this.levels} of its arrays and objects are open")
+    }
+
+    // The value has ended, or an error is kept: else the `encode` that wrote it left it open, which
+    // is the mistake of the type, said of the `call` that wrote it.
+    void whole(read this, read string call) {
+        if this.fault == JsonWroteWell && this.expect != JsonWriteDone {
+            this.unfinished(call)
+        }
     }
 
     void wrongEnd(read this, read string call, read string kind) {
@@ -2252,7 +2280,7 @@ void jsonWriteFloat(ref string target, float value) {
 // `value` written through `w`, where the writer waits for a value: the one value of the writer, the
 // value of a name, or a value of an array.
 void jsonWriteValue(ref JsonWriter w, read JsonValue value) {
-    if w.ready() {
+    if w.value() {
         jsonWriteInside(ref w, value, w.levels)
     }
 }
@@ -2651,7 +2679,7 @@ struct JsonStream<from stream> : IEncoder {
     // A `JsonValue`, written as `jsonWriteDeep` writes it, in blocks, with no call of the model
     // between its values.
     void whole(ref this, read JsonValue value) {
-        if !this.w.ready() {
+        if !this.w.value() {
             return
         }
         match jsonWriteDeep(ref this.w, value, this.w.levels, ref this.stream, JsonBlock) {
@@ -2674,7 +2702,11 @@ struct JsonStream<from stream> : IEncoder {
             return Error(this.w.kept())
         }
         if this.w.expect != JsonWriteDone {
-            this.w.unfinished()
+            this.w.unfinished("Json.encodeTo")
+        }
+        // Nothing is left when the last block ended with the value.
+        if this.w.buffer.length() == 0 {
+            return Ok()
         }
         match this.stream.writeBytes(this.w.buffer.asBytes()) {
             Ok => return Ok()

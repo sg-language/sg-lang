@@ -1,0 +1,195 @@
+// An encoder that keeps an error says so with `stopped`, and the `encode` the compiler writes asks
+// it where a struct and a union begin (choice 3259): a value that holds itself through `shared`
+// values is told to the encoder until it stops, and no further. What was begun before is ended, and
+// the rest of its fields are told, which an encoder that stopped passes over.
+
+struct Depth : IEncoder {
+    // How deep the encoder takes a value before it stops.
+    nint limit
+    nint depth
+    bool failed
+    // What began and ended, before it stopped and after.
+    int begun
+    int ended
+    int begunAfter
+    int valuesAfter
+
+    public bool readable(read this) {
+        return true
+    }
+
+    public bool stopped(read this) {
+        return this.failed
+    }
+
+    void begin(ref this) {
+        if this.failed {
+            this.begunAfter += 1
+            return
+        }
+        this.begun += 1
+        this.depth += 1
+        if this.depth > this.limit {
+            this.failed = true
+        }
+    }
+
+    void end(ref this) {
+        this.ended += 1
+        this.depth -= 1
+    }
+
+    void one(ref this) {
+        if this.failed {
+            this.valuesAfter += 1
+        }
+    }
+
+    public void writeNull(ref this) {
+        this.one()
+    }
+
+    public void writeNotNull(ref this) {
+    }
+
+    public void writeBool(ref this, bool value) {
+        this.one()
+    }
+
+    public void writeSbyte(ref this, sbyte value) {
+        this.one()
+    }
+
+    public void writeByte(ref this, byte value) {
+        this.one()
+    }
+
+    public void writeShort(ref this, short value) {
+        this.one()
+    }
+
+    public void writeUshort(ref this, ushort value) {
+        this.one()
+    }
+
+    public void writeInt(ref this, int value) {
+        this.one()
+    }
+
+    public void writeUint(ref this, uint value) {
+        this.one()
+    }
+
+    public void writeLong(ref this, long value) {
+        this.one()
+    }
+
+    public void writeUlong(ref this, ulong value) {
+        this.one()
+    }
+
+    public void writeFloat(ref this, float value) {
+        this.one()
+    }
+
+    public void writeDouble(ref this, double value) {
+        this.one()
+    }
+
+    public void writeChar(ref this, char value) {
+        this.one()
+    }
+
+    public void writeString(ref this, read string value) {
+        this.one()
+    }
+
+    public void writeBytes(ref this, read byte[] value) {
+        this.one()
+    }
+
+    public void writeSpecial(ref this, read SpecialValue value) {
+        this.one()
+    }
+
+    public void beginList(ref this, nint count) {
+    }
+
+    public void endList(ref this) {
+    }
+
+    public void beginMap(ref this, nint count) {
+    }
+
+    public void endMap(ref this) {
+    }
+
+    public void beginStruct(ref this, read TypeNames names) {
+        this.begin()
+    }
+
+    public void field(ref this, read TypeNames names, nint index) {
+    }
+
+    public void endStruct(ref this) {
+        this.end()
+    }
+
+    public void writeVariant(ref this, read TypeNames names, nint index) {
+        this.one()
+    }
+
+    public void beginVariant(ref this, read TypeNames names, nint index) {
+        this.begin()
+    }
+
+    public void endVariant(ref this) {
+        this.end()
+    }
+}
+
+// A struct that holds itself.
+struct Ring : IEncodable {
+    shared checked Ring? next
+    int value
+}
+
+// A struct and a union that hold each other: the value is a struct at every other level, and a
+// union at the levels between.
+struct Holder : IEncodable {
+    Link link
+    int value
+}
+
+union Link : IEncodable {
+    More(shared checked Holder? next, int value)
+    End
+}
+
+void told<T>(read T value, nint limit) where T : IEncodable {
+    var to = Depth { limit = limit, depth = 0, failed = false, begun = 0, ended = 0, begunAfter = 0, valuesAfter = 0 }
+    value.encode(ref to)
+    print($"limit {limit}: stopped {to.stopped()}, {to.begun} begun and {to.ended} ended, {to.begunAfter} begun after it stopped, {to.valuesAfter} values of what was open told after")
+}
+
+void main() {
+    var a = new shared checked Ring { next = null, value = 1 }
+    var b = new shared checked Ring { next = share a, value = 2 }
+    a.next = share b
+    told(read a, 1)
+    told(read a, 128)
+    a.next = null
+    // Not held by itself, a value is told whole, and nothing stops.
+    told(read a, 128)
+
+    var first = new shared checked Holder { link = Link.End, value = 1 }
+    var second = new shared checked Holder { link = Link.More(share first, 2), value = 2 }
+    first.link = Link.More(share second, 1)
+    // The level past the limit is a struct for one limit and a union for the next.
+    told(read first, 10)
+    told(read first, 11)
+    told(read first.link, 10)
+    told(read first.link, 11)
+    first.link = Link.End
+    told(read first, 10)
+}

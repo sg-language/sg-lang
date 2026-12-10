@@ -1,0 +1,10 @@
+// The same of a union with a type parameter, and of a name in capitals: `TYPE` is the member that
+// names the variant in UPPER_SNAKE_CASE, and `type` in snake_case.
+
+union Token<T> : IEncodable, IDecodable {
+    Word(T text, bool TYPE)
+    End
+}
+
+void main() {
+}

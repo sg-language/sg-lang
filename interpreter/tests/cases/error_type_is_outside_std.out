@@ -1,0 +1,4 @@
+error: there is no variable or type named `System`
+  --> error_type_is_outside_std.sg:5:8
+ 5 |     if System.typeIs<E, JsonWriter>() {
+   |        ^^^^^^

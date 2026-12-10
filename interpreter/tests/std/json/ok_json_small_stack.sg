@@ -1,10 +1,10 @@
-// `toJson` calls itself for what is inside an array or an object, and goes on with a list of its
-// own where the stack runs low (choices 1832, 1833, 2970); `Json.parse` keeps what is open on a list
-// from the first level (choice 3251). So a deep text needs no deep stack: `interp.rs` runs this on a
-// small stack and `cli.rs` compiled on one of 1 MB, and the output is the same bytes. Arrays and
-// objects 1,000 deep, whole and broken far down: one level too deep, cut, followed by more text, a
-// wrong byte, a wrong closer, a name given twice with a number and with an object; and arrays
-// alone written with an indent, each line as far in as it is deep.
+// A `JsonValue` written as a text calls itself for what is inside an array or an object, and goes on
+// with a list of its own where the stack runs low (choices 1832, 1833, 2970); `Json.parse` keeps
+// what is open on a list from the first level (choice 3251). So a deep text needs no deep stack:
+// `interp.rs` runs this on a small stack and `cli.rs` compiled on one of 1 MB, and the output is the
+// same bytes. Arrays and objects 1,000 deep, whole and broken far down: one level too deep, cut,
+// followed by more text, a wrong byte, a wrong closer, a name given twice with a number and with an
+// object; and arrays alone written with an indent, each line as far in as it is deep.
 
 string nested(nint depth, bool objects) {
     var text = string.withCapacity(depth * 40)
