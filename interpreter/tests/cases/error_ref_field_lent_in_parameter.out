@@ -1,0 +1,9 @@
+error: `w` cannot be changed here: `a` borrows from it and is used again later
+  --> error_ref_field_lent_in_parameter.sg:14:5
+ 14 |     w.fill(0)
+    |     ^
+  `a` borrowed it here:
+  --> error_ref_field_lent_in_parameter.sg:13:13
+ 13 |     var a = w.first()
+    |             ^
+  hint: finish with `a` before this line: a borrow ends at its last use

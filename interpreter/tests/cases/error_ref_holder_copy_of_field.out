@@ -1,0 +1,9 @@
+error: `h.inner.items` cannot be changed here: `v` borrows from it and is used again later
+  --> error_ref_holder_copy_of_field.sg:11:5
+ 11 |     h.inner.items.clear()
+    |     ^^^^^^^^^^^^^
+  `v` borrowed it here:
+  --> error_ref_holder_copy_of_field.sg:9:16
+ 9 |     Copied b = h.inner
+   |                ^^^^^^^
+  hint: finish with `v` before this line: a borrow ends at its last use

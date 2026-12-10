@@ -1,0 +1,14 @@
+// The value a method is called on is a part of the call: a `read` of the place it holds a `ref`
+// borrow of is not given to the method (choice 3295).
+struct Window<from source> {
+    ref List<byte> bytes
+    void see(ref this, read byte[] other) {
+        this.bytes[0] = 0
+        print(other[0])
+    }
+}
+void main() {
+    var body = List<byte> { 104, 105 }
+    var w = Window { bytes = ref body }
+    w.see(read body)
+}

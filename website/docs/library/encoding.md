@@ -560,8 +560,9 @@ the reading, never a value read wrong.
 A decoder that lends from its input: a format that holds its whole input names `ILendingDecoder` and writes, besides
 the calls of `IDecoder`, two that give a text or bytes the input holds without a copy. The type that has it borrows the
 input, from a source named `source` (`struct Reader<from source> : ILendingDecoder`), and what the two calls give
-borrows from there, not from the decoder, so it outlives the call and the decoder reads on. A format that reads a
-stream keeps no input, and lends nothing.
+borrows from there, not from the decoder, so it outlives the call and the decoder reads on. The decoder holds the
+input with `read`: what is behind a `ref` field is lent as a borrow of the decoder itself, and cannot be given
+`from source`. A format that reads a stream keeps no input, and lends nothing.
 
 | Interface | Its methods | What they do |
 |---|---|---|

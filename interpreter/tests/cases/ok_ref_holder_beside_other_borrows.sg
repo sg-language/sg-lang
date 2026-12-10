@@ -1,0 +1,27 @@
+// A value that holds a `ref` is the only borrow of the place it holds in a call or a value
+// (choice 3295); beside it go a borrow of another place, a number copied out of the value, and
+// a copy of what it holds.
+struct Window<from source> {
+    ref List<byte> bytes
+    nint at
+}
+
+void put(ref Window w, read byte[] from, nint at) {
+    w.bytes[at] = from[0]
+}
+
+struct Both<from source> {
+    Window window
+    read byte[] other
+}
+
+void main() {
+    var body = List<byte> { 1, 2, 3 }
+    var other = List<byte> { 9 }
+    var w = Window { bytes = ref body, at = 2 }
+    put(ref w, read other, w.at)
+    put(ref w, w.bytes.clone()[1..2], 0)
+    var both = Both { window = Window { bytes = ref body, at = 0 }, other = read other }
+    both.window.bytes[1] = both.other[0]
+    print(body)
+}

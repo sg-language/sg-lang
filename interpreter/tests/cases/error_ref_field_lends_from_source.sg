@@ -1,0 +1,13 @@
+// What is behind a `ref` field is lent as a borrow of the value that has the field: a method does
+// not give it `from source` (choice 3294).
+struct Window<from source> {
+    ref List<byte> bytes
+    read byte[] first(ref this) from source {
+        return this.bytes[0..1]
+    }
+}
+void main() {
+    var body = List<byte> { 104, 105 }
+    var w = Window { bytes = ref body }
+    print(w.first()[0])
+}

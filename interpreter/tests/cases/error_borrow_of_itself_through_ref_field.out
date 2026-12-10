@@ -1,0 +1,10 @@
+error: `Inner { bytes = o.bytes[..] }` borrows from `o`, and this would keep the borrow in `o` itself
+  a value holds no borrow of itself: nothing would stop it from changing the part the borrow looks at
+  --> error_borrow_of_itself_through_ref_field.sg:14:15
+ 14 |     o.inner = Inner { bytes = o.bytes[..] }
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  it is borrowed here:
+  --> error_borrow_of_itself_through_ref_field.sg:14:31
+ 14 |     o.inner = Inner { bytes = o.bytes[..] }
+    |                               ^^^^^^^^^^^
+  hint: keep the borrow in a variable of its own, or keep where the part is as numbers (an index, a range) and lend it when it is read

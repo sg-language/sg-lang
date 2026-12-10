@@ -1,0 +1,17 @@
+// What the value's own `ref` field borrows is the value's too: a view of it is not kept in the
+// value (choice 3296).
+struct Inner<from source> {
+    read byte[] bytes
+}
+struct Over<from source> {
+    ref List<byte> bytes
+    Inner inner
+}
+void main() {
+    var body = List<byte> { 104, 105 }
+    var empty = List<byte>()
+    var o = Over { bytes = ref body, inner = Inner { bytes = empty[..] } }
+    o.inner = Inner { bytes = o.bytes[..] }
+    o.bytes[0] = 0
+    print(o.inner.bytes[0])
+}

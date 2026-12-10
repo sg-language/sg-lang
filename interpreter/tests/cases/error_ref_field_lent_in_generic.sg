@@ -1,0 +1,24 @@
+// A function of any type that has the interface holds the same: what the method lends borrows the
+// value it is called on (choice 3294).
+interface IWindow {
+    read byte[] next(ref this)
+}
+struct Window<from source> : IWindow {
+    ref List<byte> bytes
+    nint at
+    public read byte[] next(ref this) {
+        this.at += 1
+        this.bytes[this.at - 1] += 1
+        return this.bytes[this.at - 1..this.at]
+    }
+}
+void both<W>(ref W w) where W : IWindow {
+    var a = w.next()
+    var b = w.next()
+    print(a[0] + b[0])
+}
+void main() {
+    var body = List<byte> { 104, 105 }
+    var w = Window { bytes = ref body, at = 0 }
+    both(ref w)
+}

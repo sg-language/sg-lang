@@ -1,0 +1,30 @@
+// A value holds no borrow of itself (choice 3296): the borrow is kept in a variable of its own,
+// or the value keeps where the part is as numbers and lends it when it is read.
+struct Own {
+    List<byte> buffer
+    nint from
+    nint to
+
+    read byte[] view(read this) {
+        return this.buffer[this.from..this.to]
+    }
+}
+
+struct Seen<from source> {
+    read byte[] view
+}
+
+void main() {
+    var o = Own { buffer = List<byte> { 104, 105, 106 }, from = 0, to = 0 }
+    o.to = 2
+    print(o.view().length())
+    o.buffer.add(107)
+    o.from = 1
+    o.to = 4
+    var seen = Seen { view = o.view() }
+    print(seen.view[0])
+    var other = List<byte> { 1 }
+    seen.view = other[..]
+    seen = Seen { view = seen.view }
+    print(seen.view[0])
+}

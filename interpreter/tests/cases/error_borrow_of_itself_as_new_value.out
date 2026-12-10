@@ -1,0 +1,10 @@
+error: `Own { buffer = List<byte>(), view = o.buffer[0..1] }` borrows from `o`, and `o` is given this as its new value: the value it borrows from is gone then
+  a value holds no borrow of itself: nothing would stop it from changing the part the borrow looks at
+  --> error_borrow_of_itself_as_new_value.sg:11:9
+ 11 |     o = Own { buffer = List<byte>(), view = o.buffer[0..1] }
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  it is borrowed here:
+  --> error_borrow_of_itself_as_new_value.sg:11:45
+ 11 |     o = Own { buffer = List<byte>(), view = o.buffer[0..1] }
+    |                                             ^^^^^^^^^^^^^^
+  hint: keep the borrow in a variable of its own, or keep where the part is as numbers (an index, a range) and lend it when it is read

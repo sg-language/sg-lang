@@ -139,9 +139,10 @@ with, and each call is a plain call of that type's method.
 
 An interface may name a source, `interface ILender<from source>`, as a type that carries a borrow does. Its
 methods lend from it with `from source`: what they give borrows what the type that has the interface borrows, not
-the value they are called on, so the value goes on while what it gave is in use. A type that names it carries a
-borrow and names its source the same, `struct Cursor<from source> : ILender`, and an interface over it names the
-source too. It is asked of a type parameter and is not the type of a value: outside the type, what its methods give
+the value they are called on, so the value goes on while what it gave is in use. That is what a `read` field of
+the type holds: what is behind a `ref` field is lent as a borrow of the value itself, by a method that writes no
+`from`. A type that names it carries a borrow and names its source the same, `struct Cursor<from source> :
+ILender`, and an interface over it names the source too. It is asked of a type parameter and is not the type of a value: outside the type, what its methods give
 borrows from where the type in its place borrows, `from lender.source`, which a value of the interface, whose type
 is not known, could not say. `ILendingDecoder` of [`std.encoding`](../docs/library/encoding.md#ilendingdecoder) is
 one.

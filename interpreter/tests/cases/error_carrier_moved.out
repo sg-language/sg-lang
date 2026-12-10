@@ -3,7 +3,7 @@ error: `w` cannot be moved here: `v` borrows from it and is used again later
  13 |     wipe(w)
     |          ^
   `v` borrowed it here:
-  --> error_carrier_moved.sg:11:25
- 11 |     var w = W { items = ref xs }
-    |                         ^^^^^^
+  --> error_carrier_moved.sg:12:13
+ 12 |     var v = read w.items[0]
+    |             ^^^^^^^^^^^^^^^
   hint: finish with `v` before this line: a borrow ends at its last use

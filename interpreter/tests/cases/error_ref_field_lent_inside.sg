@@ -1,0 +1,21 @@
+// The value that has the `ref` field may be a field itself: what is lent borrows the path to it
+// (choice 3294).
+struct Window<from source> {
+    ref List<byte> bytes
+    read byte[] first(ref this) {
+        return this.bytes[0..1]
+    }
+}
+struct Outer<from source> {
+    Window inner
+    byte twice(ref this) {
+        var a = this.inner.first()
+        var b = this.inner.first()
+        return a[0] + b[0]
+    }
+}
+void main() {
+    var body = List<byte> { 104, 105 }
+    var outer = Outer { inner = Window { bytes = ref body } }
+    print(outer.twice())
+}

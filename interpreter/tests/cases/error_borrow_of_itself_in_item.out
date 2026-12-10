@@ -1,0 +1,6 @@
+error: `o.buffer[0..1]` borrows from `o`, and this would keep the borrow in `o` itself
+  a value holds no borrow of itself: nothing would stop it from changing the part the borrow looks at
+  --> error_borrow_of_itself_in_item.sg:10:17
+ 10 |     o.views.add(o.buffer[0..1])
+    |                 ^^^^^^^^^^^^^^
+  hint: keep the borrow in a variable of its own, or keep where the part is as numbers (an index, a range) and lend it when it is read

@@ -1,0 +1,21 @@
+// What a method lends from behind a `ref` field borrows the value it is called on, in a parameter
+// too: the value may write there as soon as the borrow is over (choice 3294).
+struct Window<from source> {
+    ref List<byte> bytes
+    read byte[] first(ref this) {
+        return this.bytes[0..1]
+    }
+    void fill(ref this, byte with) {
+        this.bytes[0] = with
+    }
+}
+void both(ref Window w) {
+    var a = w.first()
+    w.fill(0)
+    print(a[0])
+}
+void main() {
+    var body = List<byte> { 104, 105 }
+    var w = Window { bytes = ref body }
+    both(ref w)
+}

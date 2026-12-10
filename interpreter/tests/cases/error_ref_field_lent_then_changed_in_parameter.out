@@ -1,0 +1,9 @@
+error: `w.items` cannot be changed here: `v` borrows from it and is used again later
+  --> error_ref_field_lent_then_changed_in_parameter.sg:8:5
+ 8 |     w.items.clear()
+   |     ^^^^^^^
+  `v` borrowed it here:
+  --> error_ref_field_lent_then_changed_in_parameter.sg:7:13
+ 7 |     var v = read w.items[0]
+   |             ^^^^^^^^^^^^^^^
+  hint: finish with `v` before this line: a borrow ends at its last use

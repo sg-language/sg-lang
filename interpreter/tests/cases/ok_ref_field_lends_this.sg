@@ -1,0 +1,55 @@
+// What is behind a `ref` field is lent as a borrow of the value that has the field (choice 3294):
+// each borrow is finished before the value is used again, on a variable, through a parameter and
+// through a type parameter; and a number copied out of it borrows nothing.
+interface IWindow {
+    read byte[] next(ref this)
+}
+
+struct Window<from source> : IWindow {
+    ref List<byte> bytes
+    nint at
+
+    public read byte[] next(ref this) {
+        this.at += 1
+        this.bytes[this.at - 1] += 1
+        return this.bytes[this.at - 1..this.at]
+    }
+
+    read byte[] seen(read this) from this {
+        return this.bytes[0..this.at]
+    }
+
+    void fill(ref this, byte with) {
+        for i in 0..this.at {
+            this.bytes[i] = with
+        }
+    }
+}
+
+int two(ref Window w) {
+    var first = (int)w.next()[0]
+    var second = w.next()
+    return first + second[0]
+}
+
+int any<W>(ref W w) where W : IWindow {
+    var first = (int)w.next()[0]
+    return first + w.next()[0]
+}
+
+void main() {
+    var body = List<byte> { 10, 20, 30, 40, 50, 60 }
+    var w = Window { bytes = ref body, at = 0 }
+    var a = w.next()
+    print(a[0])
+    var b = w.next()
+    print(b[0])
+    print(two(ref w))
+    print(any(ref w))
+    print(w.seen().length())
+    var at = w.at
+    w.fill(7)
+    print(at)
+    print(w.seen()[0])
+    print(body)
+}

@@ -1,0 +1,15 @@
+// One value does not hold a part with a `ref` borrow of a place and a `read` of the same place
+// (choice 3295).
+struct Window<from source> {
+    ref List<byte> bytes
+}
+struct Both<from source> {
+    Window window
+    read byte[] seen
+}
+void main() {
+    var body = List<byte> { 104, 105 }
+    var both = Both { window = Window { bytes = ref body }, seen = read body }
+    both.window.bytes[0] = 0
+    print(both.seen[0])
+}

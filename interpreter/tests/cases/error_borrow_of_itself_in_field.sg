@@ -1,0 +1,14 @@
+// A value holds no borrow of itself: nothing would stop it from changing the part the borrow looks
+// at (choice 3296).
+struct Own<from source> {
+    List<byte> buffer
+    read byte[] view
+}
+void main() {
+    var empty = List<byte>()
+    var o = Own { buffer = List<byte>(), view = empty[..] }
+    o.buffer.add(104)
+    o.view = o.buffer[0..1]
+    o.buffer.clear()
+    print(o.view.length())
+}

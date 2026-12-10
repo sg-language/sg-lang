@@ -1,0 +1,10 @@
+error: `read body` borrows from a place that `w` holds a `ref` borrow of, and one call is not given both
+  a `ref` borrow is the only one of its place: what is changed through it would change under the other
+  --> error_ref_holder_beside_read_in_method_call.sg:13:11
+ 13 |     w.see(read body)
+    |           ^^^^^^^^^
+  the `ref` borrow:
+  --> error_ref_holder_beside_read_in_method_call.sg:13:5
+ 13 |     w.see(read body)
+    |     ^
+  hint: give a copy (`.clone()`), or use the two one after the other

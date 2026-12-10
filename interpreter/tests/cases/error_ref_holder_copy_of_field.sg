@@ -1,0 +1,18 @@
+// A copy of a field that holds a `ref` borrows the field it was copied from (choice 3294).
+struct Copied<from source> : ICopyable {
+    ref List<string> items
+}
+struct Holder<from source> {
+    Copied inner
+}
+void field(ref Holder h) {
+    Copied b = h.inner
+    var v = read b.items[0]
+    h.inner.items.clear()
+    print(v)
+}
+void main() {
+    var xs = List<string> { "a long text that lives on the heap one".clone() }
+    var h = Holder { inner = Copied { items = ref xs } }
+    field(ref h)
+}

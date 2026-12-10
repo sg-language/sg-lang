@@ -1,0 +1,14 @@
+// A parameter taken by value that holds a `ref` is copied the same way (choice 3294).
+struct Copied<from source> : ICopyable {
+    ref List<string> items
+}
+void value(Copied a) {
+    Copied b = a
+    var v = read b.items[0]
+    a.items.clear()
+    print(v)
+}
+void main() {
+    var xs = List<string> { "a long text that lives on the heap one".clone() }
+    value(Copied { items = ref xs })
+}

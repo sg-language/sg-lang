@@ -1,0 +1,13 @@
+// One more item of a list of the value is the same: the value would keep a borrow of itself
+// (choice 3296).
+struct Own<from source> {
+    List<byte> buffer
+    List<read byte[]> views
+}
+void main() {
+    var o = Own { buffer = List<byte>(), views = List<read byte[]>() }
+    o.buffer.add(104)
+    o.views.add(o.buffer[0..1])
+    o.buffer.clear()
+    print(o.views.length())
+}
