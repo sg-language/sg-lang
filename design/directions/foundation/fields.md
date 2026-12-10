@@ -387,6 +387,13 @@ Not taken, each with its reason:
     (choices 3212 and 3213):* the model holds the limits as calls and codes of the decoder: `beginList` and `beginMap`
     give the count the input says, never more than the rest of it can hold, and `TooDeep`, `TooLarge` and
     `TooManyErrors` stop the reading. A format keeps them; the first that reads input from outside is JSON's.
+    *Since 10 December 2026 ([choices 3269 and 3272](../../decisions/2026-12-10.md#a-jsonvalue-read-through-decode)),* the limit of memory is a call too:
+    `reserve(nint bytes)` asks the decoder for room before an item of a list, an entry of a map or what a box owns
+    is kept, and is `TooLarge` when the limit of the format has less left; the texts and the bytes a decoder gives
+    it counts itself, and a format with no limit gives `Ok()`. The `decode` the compiler writes and the functions
+    of the model that read a list, a set, a map and a box ask it, with the bytes the item is held in
+    (`System.countedSize<T>()`, which the modules inside `std` alone may ask), so a `decode` written by hand that
+    reads through them is counted with them.
 
 ## Reading without a copy
 
@@ -440,7 +447,10 @@ Not taken, each with its reason:
     the struct it began, also when it gives an error, as the one the compiler writes does. A decoder passes over a
     value that was given and not read, an item, the value of a key or of a member; it cannot pass over a list left
     open inside another, since `nextItem` does not say which list it asks of, and gives an error for one, never a
-    value read wrong. Choice 3212 had said the decoder passes over all that such a `decode` left.
+    value read wrong. Choice 3212 had said the decoder passes over all that such a `decode` left. *The limit of
+    memory of JSON gave `IDecoder` its thirtieth call the same day ([choice 3269](../../decisions/2026-12-10.md#a-jsonvalue-read-through-decode)):*
+    `Result<void, DecodeError> reserve(ref this, nint bytes)`, room asked of the limit of the format before a
+    value is kept (proposal 11).
 
 ## A description of a type
 

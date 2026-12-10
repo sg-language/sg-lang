@@ -26,8 +26,8 @@ union JsonValue {
 ```
 
 A number written as a whole number is an `Integer`, so an id above 2^53, which a `double` cannot hold
-exactly, comes through as it was written; one that no `long` holds (`18446744073709551615`) is an error,
-`NumberOutOfRange`, and never another number without a word. A number written with a fraction or an exponent
+exactly, comes through as it was written; one that no `long` holds (`18446744073709551615`) is an error of
+the value, [`OutOfRange`](#what-a-jsonvalue-does-not-hold), and never another number without a word. A number written with a fraction or an exponent
 (`1.0`, `1e3`), and `-0`, is a `Number`, the nearest `double`, and is written back with a `.` or an exponent
 (`2.0`), so that reading what was written gives the same kind. A program that needs the digits of a number
 no `long` holds reads the [tokens](#tokens-one-after-another), which keep them.
@@ -329,6 +329,10 @@ A type that is read as something else than its fields writes [its own
 | `refuseUnknown` | `false` | A member the type does not have is an error, `UnknownMember`, and is not passed over |
 | `maxErrors` | 100 | How many errors of one value are kept before the reading stops. With 1 it stops at the first. A list of as many errors as `maxErrors` says that the reading stopped there, and the text may hold more |
 | `maxDepth` | 128 | As for `Json.parse`: how deep arrays and objects may be nested, also inside a member that is passed over |
+| `maxMemory` | `null` | How many bytes the value read may count, see [the memory of a reading](#the-memory-of-a-reading). `null` for 32 times the bytes of the text, and no less than 1 MiB |
+
+`Json.parse(text, options)` is `Json.decode<JsonValue>(text, options)`: the options and the errors of the two are
+the same.
 
 ### When the value is not of the type
 
@@ -418,6 +422,122 @@ line 1, column 10: the text ends before the value
 
 A value of 100 MB of records is read into types in a little over half the time `Json.parse` takes to read it into
 a `JsonValue`, and holds a third of the memory.
+
+### What a `JsonValue` does not hold
+
+A `JsonValue` is read as every type is, alone by `Json.parse` or as a field, an item or the value of a key of a
+type, for a part whose shape is not known. Two things JSON allows are errors of its value, each with its path as
+the others: a name given twice in one object is `Twice`, and its second value is passed over; a whole number
+no `long` holds and a number no `double` holds (`1e400`) are `OutOfRange`.
+
+```sg
+struct Event : IDecodable {
+    string name
+    JsonValue data
+}
+
+void main() {
+    match Json.parse("{\"id\": 1,\n \"id\": 2, \"sizes\": [1e400, 18446744073709551615]}") {
+        Ok(value) => print(value)
+        Error(e) => {
+            print(e)
+            match read e.kind {
+                InvalidValue(errors) => {
+                    for error in errors {
+                        print($"{error.code} at {error.path}, line {error.line}")
+                    }
+                }
+                _ => print("the text is not JSON")
+            }
+        }
+    }
+    match Json.decode<Event>("{\"name\": \"made\", \"data\": {\"tags\": [\"a\", \"b\"], \"at\": {\"line\": 3}}}") {
+        Ok(event) => print($"{event.name}: {event.data}")
+        Error(e) => print(e)
+    }
+    match Json.decode<Event>("{\"name\": \"made\", \"data\": {\"id\": 1, \"id\": 2}}") {
+        Ok(event) => print($"{event.name}: {event.data}")
+        Error(e) => print(e)
+    }
+}
+```
+
+It prints:
+
+```text
+$.id: is given twice (line 2, column 2), and 2 more
+Twice at $.id, line 2
+OutOfRange at $.sizes[0], line 2
+OutOfRange at $.sizes[1], line 2
+made: {"tags":["a","b"],"at":{"line":3}}
+$.data.id: is given twice (line 1, column 36)
+```
+
+A program that needs the digits of such a number reads into a type (a `ulong`, a `decimal`) or reads the
+[tokens](#tokens-one-after-another).
+
+### The memory of a reading
+
+A reading counts what its value holds as it is read: an item of a list, an entry of a map and what a box owns by
+the bytes they are held in, and a text by its length. Past the `maxMemory` of the options the reading stops, and
+the error is `TooLarge(limit)`, placed where it stopped. A `JsonValue` counts 32 bytes for each value inside an
+array or an object, the length of each string, 24 bytes and its length for each name, and 104 bytes for an object
+that has members.
+
+With no `maxMemory`, a reading may count 32 times the bytes of its text, and no less than 1 MiB. No text makes a
+`JsonValue` count more than 32 times its bytes, so `Json.parse` refuses no text for its memory unless a limit is
+said; documents count 2 to 5 times their bytes. A type may count more: a list of large items, each read from
+`{}`, takes as many times its text as an item is large, and is held to the same limit. A `maxMemory` below 0 is a
+panic; with 0 nothing outside the value itself is kept.
+
+What is counted is what the value holds, the same on every machine. The memory the program takes is more, by the
+room a list keeps for the items to come: mostly one and a half to two and a half times what is counted, and up
+to 4 times.
+
+```sg
+struct Point : IDecodable {
+    long x = 0
+    long y = 0
+}
+
+void main() {
+    var text = "[{\"x\": 1, \"y\": 2}, {\"x\": 3}, {}]"
+    // Three items of 16 bytes each.
+    match Json.decode<List<Point>>(read text, JsonOptions { maxMemory = 48 }) {
+        Ok(points) => print($"read {points.length()}")
+        Error(e) => print(e)
+    }
+    match Json.decode<List<Point>>(read text, JsonOptions { maxMemory = 47 }) {
+        Ok(points) => print($"read {points.length()}")
+        Error(e) => print($"{e}: {e.kind == JsonErrorKind.TooLarge(47)}")
+    }
+    // Four values inside the array, 32 bytes each, and a string of 3 bytes.
+    var mixed = "[1, \"two\", [3]]"
+    match Json.parse(read mixed, JsonOptions { maxMemory = 131 }) {
+        Ok(value) => print(value)
+        Error(e) => print(e)
+    }
+    match Json.parse(read mixed, JsonOptions { maxMemory = 130 }) {
+        Ok(value) => print(value)
+        Error(e) => print(e)
+    }
+    // With no limit said: 32 times the bytes of the text, and no less than 1 MiB.
+    match Json.parse(read mixed) {
+        Ok(value) => print(value)
+        Error(e) => print(e)
+    }
+}
+```
+
+It prints:
+
+```text
+read 3
+line 1, column 32: the value takes more memory than 47 bytes: true
+[1,"two",[3]]
+line 1, column 14: the value takes more memory than 130 bytes
+[1,"two",[3]]
+```
 
 ## Tokens one after another
 
@@ -757,10 +877,11 @@ a panic where it is made.
 
 `Json.parse` gives a `JsonError`: `e.line` and `e.column`, counted from 1, the column in characters, and
 `e.kind`, a `JsonErrorKind`: `UnexpectedEnd`, `UnexpectedCharacter(found)`, `InvalidNumber`,
-`NumberOutOfRange`, `InvalidEscape`, `LoneSurrogate`, `ControlCharacter`, `DuplicateKey(name)`, `TooDeep(limit)`,
-`TrailingText` or, from bytes that are not a text, given to a `JsonReader` or to `Json.decodeBytes`,
-`InvalidUtf8`. `{e}` writes them on one line. `Json.decode` gives the same for a text that is not JSON, and
-[`InvalidValue(errors)`](#when-the-value-is-not-of-the-type) for one whose value is not of the type read. The
+`InvalidEscape`, `LoneSurrogate`, `ControlCharacter`, `TooDeep(limit)`, `TrailingText`,
+[`TooLarge(limit)`](#the-memory-of-a-reading) or, from bytes that are not a text, given to a `JsonReader` or to
+`Json.decodeBytes`, `InvalidUtf8`. `{e}` writes them on one line. `Json.decode` gives the same for a text that is
+not JSON, and both give [`InvalidValue(errors)`](#when-the-value-is-not-of-the-type) for one whose value is not
+of the type read, a [`JsonValue`](#what-a-jsonvalue-does-not-hold) among them. The
 `JsonError` of a call that [writes](#writing) has one of `TooDeep(limit)`, `NotFinite` and
 `Write(cause)`, and no place in a text: the `line` and the `column` of such a `JsonError` are 0, and `{e}`
 writes its kind alone. `JsonErrorKind` is `open`: a `match` on it has a `_`.
@@ -769,10 +890,8 @@ writes its kind alone. `JsonErrorKind` is `open`: a `match` on it has a `_`.
 void main() {
     var texts = List<string> {
         "[1, 2,]",
-        "{\"id\": 1,\n \"id\": 2}",
         "{\"note\": 'single'}",
         "[01]",
-        "[1e400]",
         "[\"\\ud800\"]",
         "[1] [2]"
     }
@@ -789,10 +908,8 @@ It prints:
 
 ```text
 line 1, column 7: unexpected character ']'
-line 2, column 2: duplicate key "id"
 line 1, column 10: unexpected character '''
 line 1, column 3: invalid number
-line 1, column 2: number out of range
 line 1, column 3: half of a surrogate pair without the other
 line 1, column 5: text after the value
 ```
@@ -801,22 +918,27 @@ What is refused:
 
 - comments, a comma before `]` or `}`, single quotes, names without quotes, `NaN` and `Infinity`;
 - a byte order mark before the value, and spaces other than the space, tab, `\n` and `\r`;
-- a number with a leading zero (`01`), a lone `.` (`1.`, `.5`), beyond a `double` (`1e400`), or written as a
-  whole number beyond a `long` (`9223372036854775808`); one below what a `double` holds (`1e-400`) is 0;
+- a number with a leading zero (`01`) or a lone `.` (`1.`, `.5`); one below what a `double` holds (`1e-400`)
+  is 0;
 - a control character in a string that is not escaped, an escape JSON does not have, and half of a surrogate
   pair (`\ud800` alone);
-- a name twice in one object;
 - arrays and objects nested deeper than 128 (or the `maxDepth` of `JsonOptions`), so that a text cannot
-  make a value deeper than the program expects.
+  make a value deeper than the program expects;
+- a value that counts more memory than the [`maxMemory`](#the-memory-of-a-reading) of `JsonOptions`.
+
+A name twice in one object, a number beyond a `double` (`1e400`) and one written as a whole number beyond a
+`long` (`9223372036854775808`) are JSON, and are refused as [errors of the
+value](#what-a-jsonvalue-does-not-hold).
 
 The reader takes about the time of cJSON on a document of 34 MB, 0.96 of it
 ([against C](../benchmarks/against-c.md)). `Json.parse` reads the whole text first, and the
-values take more room than the text (`JsonReader`, above, reads a stream): about 10 to 30 bytes for each byte of it (a
-`JsonValue` takes 32 bytes, and each array and each object with members is a block of its own), so 10 MB of
-zeros in an array take about 170 MB, as a tree of values does in Go or Rust too. A program that reads JSON from outside bounds
-the length of the text before it reads it.
+values take more room than the text (`JsonReader`, above, reads a stream): 3 to 8 bytes for each byte of a
+document, and many more for a text of short values (a `JsonValue` takes 32 bytes, and each array and each object
+with members is a block of its own), so 10 MB of zeros in an array take about 170 MB, as a tree of values does in
+Go or Rust too. A program that reads JSON from outside bounds the length of the text before it reads it, and
+[the memory of the reading](#the-memory-of-a-reading) with `maxMemory` where the default is too much.
 
-A key in an error is shown with the characters a reader does not see escaped (`duplicate key "a\u202eb"`).
+A key in an error is shown with the characters a reader does not see escaped (`$["a\u202eb"]: is given twice`).
 `remove` keeps the order of the others, so it takes a time that grows with the members after the one taken
 out, as `shift_remove` of Rust's `IndexMap` does.
 

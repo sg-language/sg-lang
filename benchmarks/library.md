@@ -54,11 +54,11 @@ of seventeen digits, as `canada.json`. Apple M3 Max, 10 December 2026:
 
 | Case | SG | SG, checked | Rust | Zig | Zig, safe |
 |---|---|---|---|---|---|
-| Records, read and summed | 0.487 s, 799 MB | 0.506 s, 799 MB | 0.679 s, 1286 MB | 0.557 s, 1074 MB | 0.706 s, 1191 MB |
-| Records, read and written back | 0.620 s, 799 MB | 0.636 s, 799 MB | 0.783 s, 1286 MB | 0.725 s, 1074 MB | 0.897 s, 1191 MB |
-| A document a line, each read and summed | 0.399 s, 2.4 MB | 0.415 s, 2.4 MB | 0.549 s, 2.8 MB | 0.462 s, 2.2 MB | 0.584 s, 2.3 MB |
-| Coordinates, read and summed | 0.288 s, 518 MB | 0.294 s, 518 MB | 0.417 s, 1117 MB | 0.459 s, 942 MB | 0.593 s, 1066 MB |
-| Size, stripped | 132 KB | 148 KB | 485 KB | 426 KB | 522 KB |
+| Records, read and summed | 0.490 s, 799 MB | 0.508 s, 799 MB | 0.679 s, 1286 MB | 0.557 s, 1074 MB | 0.706 s, 1191 MB |
+| Records, read and written back | 0.622 s, 799 MB | 0.638 s, 799 MB | 0.783 s, 1286 MB | 0.725 s, 1074 MB | 0.897 s, 1191 MB |
+| A document a line, each read and summed | 0.396 s, 2.4 MB | 0.417 s, 2.4 MB | 0.549 s, 2.8 MB | 0.462 s, 2.2 MB | 0.584 s, 2.3 MB |
+| Coordinates, read and summed | 0.280 s, 518 MB | 0.296 s, 518 MB | 0.417 s, 1117 MB | 0.459 s, 942 MB | 0.593 s, 1066 MB |
+| Size, stripped | 165 KB | 165 KB | 485 KB | 426 KB | 522 KB |
 | Lines | 136 | 136 | 111 | 110 | 110 |
 
 <!-- site: leave out -->
@@ -131,6 +131,38 @@ bytes larger. A program that uses `std.json` is read with the decoder, 6.5 ms mo
 of three fields and no `JsonValue` is 107 KB where the one that reads a `JsonValue` is 125 KB. Reading into types
 is measured against `serde_json` with its derive and Zig's `std.json` at the end of the part of JSON; until then
 the file of the decoder, `decode`, is among those not measured yet.
+
+Since the third part of the third slice (10 December 2026, choices
+[3268 to 3272](../design/decisions/2026-12-10.md#a-jsonvalue-read-through-decode)) `Json.parse` is
+`Json.decode<JsonValue>`: a `JsonValue` is read through the decoder of JSON, which counts what the value holds
+against a limit of memory, 32 times the bytes of the text and no less than 1 MiB unless the options say another.
+The times above are of that. Before and after in turns, the best of five after one to warm up: records read and
+summed in 0.500 s and 0.490 s, written back in 0.631 s and 0.622 s, a document a line in 0.404 s and 0.396 s,
+coordinates in 0.292 s and 0.280 s; with the arithmetic checked 0.515 s and 0.508 s, 0.648 s and 0.638 s, 0.418 s
+and 0.417 s, 0.296 s and 0.296 s. The memory held is what it was. The program is 33 KB larger, 165 KB where it
+was 132 (148 with its arithmetic checked): the decoder is in it, with what places the errors of a value. The
+reading alone, with the letting go of the value, twelve runs each in turns:
+
+| Case | Before | Now |
+|---|---|---|
+| a `JsonValue`, a record of 295 bytes | 893 ns | 886 ns |
+| a `JsonValue`, records of 2 MB | 7.52 ms | 7.39 ms |
+| a `JsonValue`, coordinates of 2 MB | 4.20 ms | 4.00 ms |
+| a `JsonValue`, records of 100 MB | 445 ms | 440 ms |
+| a `JsonValue`, coordinates of 100 MB | 245 ms | 235 ms |
+| types, a record of 296 bytes | 590 ns | 600 ns |
+| types, records of 2 MB | 4.71 ms | 4.90 ms |
+| types, coordinates of 2 MB | 3.90 ms | 4.04 ms |
+| types, records of 100 MB | 258 ms | 262 ms |
+| types, coordinates of 100 MB | 224 ms | 228 ms |
+
+A `JsonValue` is read 1% to 5% sooner: the value of an enum that holds itself is let go without a call where it
+owns nothing, which an array of numbers shows most (let go in 32 µs where it took 53), and the decoder costs it
+from nothing to 3% of that. A type is read 2% later, the limit counted before each item kept and after each
+text: 1.0% to 1.2% more instructions and 2.1% to 2.4% more cycles. What a `JsonValue` counts, for each byte of
+its text: citm_catalog 1.8, twitter 2.0, canada 2.4, the coordinates above 2.5, the records 4.9, and never more
+than 32. A program that calls `Json.parse` alone is read 4.6 ms later before the C compiler starts (45.3 ms and
+49.9 ms), is built for release in 0.78 s where it took 0.57, and is 34 KB larger (106,064 and 140,560 bytes).
 
 <!-- site: end -->
 

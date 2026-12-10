@@ -81,11 +81,20 @@ errors. When programs show the need, the rule is widened for a result that borro
 names, and the call comes beside the reader; no program changes.
 
 *Deferred on 9 December 2026: a whole number past a `long` read into a `JsonValue`* ([choice
-3233](decisions/2026-12-09.md#the-start-of-the-part-of-json)). It is an error, `NumberOutOfRange`, and no longer the
-nearest `double`, which changed the number without a word. A program that needs it reads into a type (a `ulong`, a
+3233](decisions/2026-12-09.md#the-start-of-the-part-of-json)). It is an error of the value, `OutOfRange` ([choice
+3268](decisions/2026-12-10.md#a-jsonvalue-read-through-decode)), and no longer the nearest `double`, which changed
+the number without a word. A program that needs it reads into a type (a `ulong`, a
 `decimal`) or reads tokens. A document read whole into a `JsonValue` that holds such a number is refused; when a
 program needs it read, it comes as an option of `JsonOptions` that asks for the nearest `double`, off unless asked.
 A variant that keeps the digits cannot come: `JsonValue` is not `open`.
+
+*Deferred on 10 December 2026: the variants of unions inside unions found in one look ahead* ([a `JsonValue` read
+through `decode`](decisions/2026-12-10.md#a-jsonvalue-read-through-decode)). A union whose member that names its
+variant is not the first is looked ahead for, once for each union around it: a hundred unions inside each other,
+each named last, are read at 316 ns a byte where one is read at 6, as many times the text as it is deep and never
+more than `maxDepth` times. Only a type that holds itself through a union can be sent such a text, and a lower
+`maxDepth` bounds it. When a program shows the need, the look ahead of the outermost keeps where the member of
+each union inside it is, and the text is gone over twice whatever its depth; nothing a program writes changes.
 
 *Deferred on 12 November 2026: generics of your own.* They cost nothing at run time, but they are the largest source of
 concepts in the design (type parameters, `where`, your own `interface`, associated types, conditional `ICopyable`), and

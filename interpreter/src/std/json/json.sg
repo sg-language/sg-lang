@@ -621,7 +621,7 @@ void jsonTell(ref Formatter f, DecodeError code, int wanted) {
     }
 }
 
-// Where a text stops being JSON, and why: `line 3, column 14: duplicate key "id"`. The line and the
+// Where a text stops being JSON, and why: `line 3, column 14: unexpected character '}'`. The line and the
 // column count from 1, the column in characters. An error of writing has no place in a text: its
 // line and its column are 0, and it is written as its kind alone, `nested deeper than 128`. A
 // text that is JSON and whose value is not one of the type read is `InvalidValue`, which holds

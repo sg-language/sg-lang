@@ -153,8 +153,17 @@ are for, the memory, as one budget.
    `writeNulls = false`, as any `null` is. Told to the writer call by call, a `JsonValue` took 16% longer than in
    the second slice; a module of `std` may ask whether a type parameter is one type
    (`System.typeIs<E, JsonWriter>()`, answered when the copy is compiled), and where the encoder is the writer of
-   JSON a `JsonValue` walks itself into its text, as before. `toJson` is gone. Reading waits for the third part
-   of the slice: the second reads every other type.
+   JSON a `JsonValue` walks itself into its text, as before. `toJson` is gone.
+
+   *Read through `decode` in the third part ([choices 3268 and 3269](../../decisions/2026-12-10.md#a-jsonvalue-read-through-decode)).* `JsonValue` names
+   `IDecodable`, and `Json.parse(text, options)` is `Json.decode<JsonValue>(text, options)`: one code for the
+   value of a text and for a `JsonValue` that is a field, an item of a list or the value of a key of a type. From
+   the decoder of JSON an array or an object is read to its end in one place, with no call of the model between
+   its values (`System.typeIs<D, JsonDecoder>()`), as fast as the reader it replaces; from any other decoder it
+   is read kind by kind, and gives the same value. A name given twice in one object and a number nothing holds
+   are errors of the value, `Twice` and `OutOfRange`, each with its path, as in a type (proposal 6): the kinds
+   `DuplicateKey` and `NumberOutOfRange` of an error of the text are gone. `-0` is a `Number`, which keeps its
+   sign.
 
    For a `JsonValue` the decoder says the kind of the next value, which a type that takes any value asks first
    (serde's `deserialize_any`; `nextKind` in [the model as built](fields.md#formats)), and tells a number written
@@ -163,8 +172,9 @@ are for, the memory, as one budget.
    **A number written as a whole number is a `long`, or an error.** Before this part a whole number past a `long`
    became the nearest `double` without a word: `18446744073709551615` was read as `18446744073709552000.0`, so a
    `ulong` that SG wrote as a number ([choice 3210](../../decisions/2026-12-09.md#the-first-slice-of-the-fields))
-   came back from a `JsonValue` as another number. It is `NumberOutOfRange`, as `1e400` already is, and as a number
-   that does not fit its field is in a type (proposal 3). A number with a fraction or an exponent stays the nearest
+   came back from a `JsonValue` as another number. It is an error, as `1e400` already is, and as a number
+   that does not fit its field is in a type (proposal 3): `OutOfRange`, an error of the value, since the third
+   part of the third slice. A number with a fraction or an exponent stays the nearest
    `double`, the range and the precision RFC 8259 tells a writer to expect of a reader. A program that needs the
    digits reads into a type (a `ulong`, a [`decimal`](decimal.md#read-from-outside)) or reads tokens (proposal 10),
    which keep them. Go's first version read every number of a value of any shape as a `float64` and added
@@ -306,6 +316,12 @@ are for, the memory, as one budget.
    is not written as an identifier is, the key of a map among them, is in brackets, `$.counts["two words"]`,
    escaped as the errors of the text escape a name, and cut after 64 bytes.
 
+   *Since the third part ([choice 3268](../../decisions/2026-12-10.md#a-jsonvalue-read-through-decode)),* the errors of a `JsonValue` are among them: a name
+   given twice is `$.id: is given twice (line 3, column 3)` and a whole number past a `long`
+   `$.big[1]: must be from -9223372036854775808 to 9223372036854775807 (line 1, column 42)`, from `Json.parse`
+   and from a `JsonValue` inside a type alike, every one of them up to `maxErrors`. A limit of memory passed is
+   an error of the text, `TooLarge(limit)`, placed where the reading stopped.
+
 ## Writing from a type
 
 7. **A value is written as it goes, into a buffer that is used again.** *Decided when the part started ([choice
@@ -366,7 +382,7 @@ are for, the memory, as one budget.
    | `sortKeys` | `false` | The keys of a `HashMap` written in the order of their bytes, so that a value gives the same text on every run, for a test, a hash or a cache; Go's first version always sorted, its second sorts when asked. It costs a sort for each map |
    | `escapeHtml` | `true` | `<`, `>`, `&`, U+2028 and U+2029 written as `\u` escapes in every text of JSON, `$"{doc}"` included, so JSON put into a page of HTML never closes a `<script>`; a reader of JSON reads the same value. Go's first version and .NET escape by default; Go's second and serde do not, and leave it to templates of HTML, which SG does not have ([choice 3086](../../decisions/2026-12-07.md#four-choices-of-json-before-its-part)) |
    | `maxErrors` | 100 | How many errors of one value are kept before the reading stops with `TooManyErrors` ([`fields.md`](fields.md#reading), choice 3194). It is the number a request is given ([choice 3093](../../decisions/2026-12-08.md#checks-of-what-a-request-sent)), so a text and a body are read alike; each error holds its path, so the limit bounds what a wrong input makes a program keep. With `1` the reading stops at the first. At least 1 |
-   | `maxMemory` | a multiple of the input | What one reading may allocate (proposal 16) |
+   | `maxMemory` | `null`: 32 times the bytes of the text, and no less than 1 MiB | How many bytes one reading may count for what its value holds: its texts, the items of its lists, the entries of its maps, its boxes (proposal 16). At least 0 |
    | `maxBytes` | 1 MiB | The most bytes one value read from a stream may take (proposal 12, [choice 3087](../../decisions/2026-12-07.md#four-choices-of-json-before-its-part)) |
 
    The names of the options are a proposal; each is a field of the struct, as today, and a call that leaves the
@@ -385,8 +401,10 @@ are for, the memory, as one budget.
    3262](../../decisions/2026-12-10.md#a-type-written-as-json)). *`refuseUnknown` and `maxErrors` built in the
    second part ([a type read from JSON](../../decisions/2026-12-10.md#a-type-read-from-json)),* with `names` read as it is written. With as
    many errors kept as `maxErrors` says the reading stops, and the list of that length says so: no kind of its
-   own tells it. A `maxErrors` below 1 is a panic, as a `maxDepth` below 1 is. `maxMemory` comes with the third
-   part, and `maxBytes` with the streams.
+   own tells it. A `maxErrors` below 1 is a panic, as a `maxDepth` below 1 is. *`maxMemory` built in the third
+   part ([choices 3269 to 3271](../../decisions/2026-12-10.md#a-jsonvalue-read-through-decode)),* a `long?`: `null` leaves the limit to the length of the text, 0
+   lets nothing be kept outside the value itself, and a limit below 0 is a panic. `maxBytes` comes with the
+   streams.
 
 ## A reader and a writer of tokens
 
@@ -526,6 +544,21 @@ are for, the memory, as one budget.
     comparison for each allocation, not for each value. Jackson limits the tokens since 2.15 (a number of 1,000
     characters, a string of 20 million, 1,000 levels); SG limits what they are for, with one number.
 
+    *Built in the third part of the third slice ([choices 3269 to 3272](../../decisions/2026-12-10.md#a-jsonvalue-read-through-decode)).* A decoder is asked for
+    room before an item of a list, an entry of a map or what a box owns is kept (`IDecoder.reserve`,
+    [`fields.md`](fields.md#formats)), and counts the texts it gives itself; past `maxMemory` the reading stops
+    with `TooLarge(limit)`. Without a limit said a reading may count 32 times the bytes of its text, and no less
+    than 1 MiB. Documents count 2 to 5 times their bytes read into a `JsonValue` (citm_catalog 1.8, twitter 2.0,
+    canada 2.4, the records of the trials 4.9), and no text makes a `JsonValue` count more than 32 times: an
+    object of one member around another, `{"":` and `}`, is 5 bytes and counts 160. So `Json.parse` refuses no
+    text for its memory unless a limit is said, and a type is held to what a `JsonValue` of the same text could
+    take; the 1 MiB lets a short text be read into a type whose values are large. What is counted is what the
+    value holds, an item by the bytes it is held in and a text by its length, so that a text is read or refused
+    the same on every machine: the room a list keeps for the items to come is not counted, and the memory held
+    is 1.4 to 2.6 times what is counted, 4 times at the worst. It costs a subtraction and a comparison for each
+    item and each text, as it turned out, and not for each allocation: 2% of the time of reading into a type,
+    and nothing a `JsonValue` shows.
+
 17. **The time of a reading follows the length of its input, whatever the input holds,** each a test that CI runs: a
     number of a million digits, a string of a million escapes, a name of a megabyte, a hundred thousand members not
     known, a union whose tag comes last in a large object (a union inside unions looks ahead at most once for each
@@ -536,11 +569,24 @@ are for, the memory, as one budget.
     cannot all collide. Depth stays as it is (128, the stack looked at so a value however deep is an error and never
     a crash).
 
+    *The test is built in the third part ([a `JsonValue` read through `decode`](../../decisions/2026-12-10.md#a-jsonvalue-read-through-decode)):*
+    `json_reads_in_the_time_of_its_length` of `tests/cli.rs` reads 28 texts at 250 KB and at 2 MB, into a type
+    and into a `JsonValue`: a number of two million digits, a string of escapes, a name of two megabytes kept,
+    passed over and refused, members the type does not have, one name over and over, a union known by its last
+    member, the same inside a hundred unions known the same way, arrays to the depth allowed, a hundred errors at
+    the end of a long list. Each takes 7 to 10 times as long for 8 times the bytes, and the test fails past 32.
+    The unions inside unions are read at 316 ns a byte where one is read at 6, the bound above reached: only a
+    type that holds itself through a union can be sent it, and a lower `maxDepth` bounds it.
+
 18. **Every way in is fuzzed.** *Decided when the part started ([choice
     3243](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)).* The `json` target of `fuzz/` reads into a
     type that holds every kind of field, a union and a map, reads in place, gathers values from a stream given a
     byte at a time, and writes back what it read; what `Json.decode<JsonValue>` reads is held to what `Json.parse`
     read before this part, but for a whole number past a `long` (proposal 2), and the cases of JSONTestSuite stay.
+    *Since the third part of the third slice* the type of the harness holds a `JsonValue?`, a list and a map of
+    `JsonValue`, is read with a limit of memory of twice the bytes and of none, and a `JsonValue` is read with as
+    much memory as the text has bytes: the value or the error it is without a limit, or `TooLarge` with that
+    limit. Reading in place and the streams wait for their slices.
 
 ## Speed
 
@@ -606,8 +652,12 @@ the type, one pass, no text copied that need not be, and names found by the tabl
 - A type that names `IEncoder` has one call more to write, `stopped()` (choice 3259), since the first part of the
   third slice, and a union that names `IEncodable` or `IDecodable` no field `Type` or `TYPE` among what a variant
   carries (choice 3258), as it had none named `type`.
-- A whole number past a `long` is an error of `Json.parse`, `NumberOutOfRange`, where it was the nearest `double`
-  (proposal 2).
+- A whole number past a `long` is an error of `Json.parse`, where it was the nearest `double` (proposal 2).
+- A name given twice and a number nothing holds are errors of the value since the third part of the third slice
+  (choice 3268): a program matches `InvalidValue(errors)` and the `code` of each, `Twice` or `OutOfRange`, where
+  it matched `DuplicateKey(name)` and `NumberOutOfRange`.
+- A type that names `IDecoder` has one call more to write, `reserve(bytes)` (choice 3269): a format with no limit
+  of memory gives `Ok()`.
 - A token of `JsonReader` lends its bytes, and its text and number are read when asked (proposal 10): since
   the first slice `reader.next(read text.asBytes())` in place of `reader.next(read text)`, a `Name(name)` and a
   `String(text)` whose text is `name.toString()`, and a `Number(text)` that is lent. A program that changes the
@@ -755,7 +805,17 @@ is what the first three slices of the fields were built for.
      From bytes records take 9% longer, each name and string checked. A program that uses `std.json` is
      compiled 6.5 ms later (40.8 ms and 47.3 ms before the C compiler starts), the decoder read with it.
    - **`JsonValue` read through `decode`:** `JsonValue : IDecodable`, `Json.parse` and `decode` one code,
-     `maxMemory`, the tests of time, the fuzzing of a type, and the new cases of the measurements.
+     `maxMemory`, the tests of time, the fuzzing of a type, and the new cases of the measurements. *Built on 10
+     December 2026 ([choices 3268 to 3272](../../decisions/2026-12-10.md#a-jsonvalue-read-through-decode)).* A name given twice and a number nothing holds are
+     errors of the value, with their paths. A reading counts what its value holds through `IDecoder.reserve`,
+     32 times the bytes of its text and no less than 1 MiB unless `maxMemory` says another. A `JsonValue` is
+     read 1% to 5% sooner than before the part (records of 100 MB in 440 ms where they took 445, coordinates in
+     235 ms where they took 245), the drop of an enum that holds itself looking at its tag where the value is
+     dropped; a type is read 2% later, the count of each item and text (records of 100 MB in 262 ms where they
+     took 258). A program that calls `Json.parse` alone has the decoder in it: 34 KB larger (140,560 bytes where
+     it was 106,064) and built for release in 0.78 s where it took 0.57. A test holds 28 texts made to be slow
+     to the time of their length. The new cases of the measurements, the files other libraries are measured
+     with read into types, small values of an API and fifty types compiled, are measured after the slice.
 4. **Streams:** a value gathered from a stream, in both ways of waiting; values one after another; a value
    written to a stream.
 5. **Reading in place,** with the fourth slice of `fields.md`: the reader that lends, which writes a text without
