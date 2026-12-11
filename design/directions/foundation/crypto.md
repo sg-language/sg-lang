@@ -241,6 +241,10 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
 10. **`ISigner`, for a key that is not in memory:** TLS and JWT sign through an interface that `PrivateKey`
     implements, so that a key kept by a cloud's key service or a hardware module signs without leaving it.
 
+    *Moved to the server of TLS, its first caller ([choice
+    3351](../../decisions/2026-12-11.md#keys-in-files-pem-pkcs-8-sec-1-and-spki)):* a key in a cloud's service
+    signs over the network, so whether `sign` waits (`async`) is decided where it is called.
+
 11. **RSA keys are read, never made.** *Decided before the part started ([choice
     3117](../../decisions/2026-12-08.md#where-the-arithmetic-of-secrets-comes-from)).* A modulus has 2,048 to 8,192
     bits, the largest Go's TLS takes since 2023, since checking a larger one costs a server its time. Signing uses
@@ -265,6 +269,17 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
     reader of DER reads the certificates of [part 12](tls.md#checking-the-other-side). A PKCS #8 file sealed with a
     password is not taken: a secret reaches a program through its settings or a `_FILE` of
     [part 6](http-framework.md#settings).
+
+    *Built with the first half of the fourth slice ([choices 3347 to
+    3353](../../decisions/2026-12-11.md#keys-in-files-pem-pkcs-8-sec-1-and-spki)):* `PrivateKey.fromPem(read
+    string pem)` reads PKCS #8 (`PRIVATE KEY`) and SEC 1 (`EC PRIVATE KEY`, as `openssl ecparam -genkey` and
+    certbot write it), and `PublicKey.fromPem` SPKI (`PUBLIC KEY`), each the first block of its kind in the
+    text, the blocks of other labels passed over and a second key an error (choices 3348 and 3349).
+    `fromDer(read byte[] der)` reads the same, the form known by its shape (choice 3353), and `toPem()` and
+    `toDer()` write a private key as PKCS #8 and a public key as SPKI, as OpenSSL writes them (choice 3352). The
+    reader of DER and the reader and writer of PEM are `std.internal`, a module inside `std` that only its other
+    modules see (choice 3350); its Base64 has no branch and no table that depends on the bytes. PKCS #1
+    (`RSA PRIVATE KEY`) comes with RSA, in the other half.
 
 ## Passwords
 
@@ -306,7 +321,10 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
     `CryptoError` starts with `Invalid` alone, which the third slice gives for a signature, a key or a value of the
     other side that is wrong, and for a key asked to sign or check by an algorithm not of its kind. The lengths of a key and of a nonce are in their types and the
     length of a place is the program's own, a panic, so nothing gives `Length`; it comes if something does.
-    `Key` comes with the fourth slice.
+    *Built with the fourth slice ([choice
+    3347](../../decisions/2026-12-11.md#keys-in-files-pem-pkcs-8-sec-1-and-spki)):* `Key(string message)`, for
+    a key in PEM or DER that is not read, says what is wrong and where, never a byte of the key; with it
+    `CryptoError` is a `union`, and no longer `ICopyable`.
 
 ## What grows without breaking
 
@@ -399,8 +417,11 @@ The first four are built before the preview, the fifth after it (choices
    P-256, over the C of HACL\*. The second, *built on 11 December 2026 ([choices 3343 to
    3346](../../decisions/2026-12-11.md#signatures-ecdsa-over-p-384)):* ECDSA over P-384, its field and its scalars
    from fiat-crypto and its points in SG.
-4. **Keys in files and RSA:** the reader of DER, PEM, PKCS #8, SPKI, `ISigner`, and RSA's signatures, whose keys
-   are read from files.
+4. **Keys in files and RSA,** in two halves ([choice
+   3347](../../decisions/2026-12-11.md#keys-in-files-pem-pkcs-8-sec-1-and-spki)). The first, *built on 11 December
+   2026 (choices 3347 to 3353):* the reader of DER, PEM, PKCS #8, SEC 1 and SPKI for the keys of the third
+   slice, read and written. The other: RSA's signatures, its arithmetic and its own files of keys. `ISigner`
+   moved to the server of TLS (choice 3351).
 5. **Passwords,** after the preview: Argon2id on its threads, PBKDF2 verified, a verification against nothing.
 
 With the part that needs each: SHA-1, PBKDF2, JWK, and ML-KEM-768 with the hybrid.

@@ -4,11 +4,22 @@
 // on a secret (choice 3115): its files are compiled into a program that uses these types, and
 // nothing outside this file reaches them.
 
-// What goes wrong with a secret. `Invalid` holds nothing: a tag, a signature or a value of the
-// other side that is wrong, with no word of which byte failed. More kinds come, so a `match`
-// outside `std` ends in `_`.
-public open enum CryptoError : ICopyable, IEquatable, IFormattable {
+// What goes wrong with a secret. More kinds come, so a `match` outside `std` ends in `_`.
+public open union CryptoError : IEquatable, IFormattable {
+    // A tag, a signature or a value of the other side that is wrong, with no word of which byte
+    // failed.
     Invalid
+    // A key in PEM or DER that cannot be read (choice 3347): what is wrong with it, which is not a
+    // secret, and never a byte of the key.
+    Key(string message)
+
+    // `Invalid`, or `the key cannot be read: ` and what is wrong with it.
+    public void format(read this, ref Formatter f) {
+        match this {
+            Invalid => f.write("Invalid")
+            Key(message) => f.write($"the key cannot be read: {message}")
+        }
+    }
 }
 
 // How many bytes the tag of a sealed message is: what `seal` writes is the text and its tag.

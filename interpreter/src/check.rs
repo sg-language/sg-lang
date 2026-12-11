@@ -928,7 +928,7 @@ impl Names {
         // So are the types of the modules inside `std`, which come with the language (choice
         // 2965): what such a module keeps to itself is not seen.
         if found.is_empty() {
-            if let Some(full) = crate::source::std_module_of_type(written).map(|module| format!("{module}.{written}")) {
+            if let Some(full) = crate::source::std_module_of_type_from(module, written).map(|module| format!("{module}.{written}")) {
                 if self.known(&full) && self.public.contains(&full) {
                     return Ok(Some(full));
                 }
@@ -1106,8 +1106,8 @@ fn std_makers(short: &str) -> &'static str {
         "Aes256Gcm" => "`Aes256Gcm(read secret)`, from 32 secret bytes (a `byte[32]`)",
         "X25519" => "`X25519(read secret)`, from 32 secret bytes (a `byte[32]`)",
         "P256" => "`P256(read secret)`, from 32 secret bytes (a `byte[32]`), which gives a `Result`",
-        "PublicKey" => "`PublicKey.ed25519(read key)`, `PublicKey.ecdsaP256(read point)`, `PublicKey.ecdsaP384(read point)`, or `signer.publicKey()`",
-        "PrivateKey" => "`PrivateKey.ed25519(read seed)`, or `PrivateKey.ecdsaP256(read secret)` or `PrivateKey.ecdsaP384(read secret)`, which give a `Result`",
+        "PublicKey" => "`PublicKey.fromPem(read pem)`, `PublicKey.ed25519(read key)`, `PublicKey.ecdsaP256(read point)`, `PublicKey.ecdsaP384(read point)`, or `signer.publicKey()`",
+        "PrivateKey" => "`PrivateKey.fromPem(read pem)`, `PrivateKey.ed25519(read seed)`, or `PrivateKey.ecdsaP256(read secret)` or `PrivateKey.ecdsaP384(read secret)`, which give a `Result`",
         "Adler32" => "`Adler32()`, then `a.update(read bytes)` and `a.value()`; or `Adler32.of(read bytes)` at once",
         "DateTime" => "`DateTime.utc(year, month, day, hour, minute, second)`, `DateTime.fromUnixSeconds(n)`",
         _ => STD_MADE_ON_THE_TYPE,
@@ -3074,7 +3074,7 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
             let diag = Diag::error(*span, format!("there is no module named `{written}`"));
             // `use json`, as it was written while the module was a package (choice 2967): its
             // types are seen with no line.
-            if let Some(inner) = crate::source::STD_MODULES.iter().find(|inner| inner.name == written) {
+            if let Some(inner) = crate::source::STD_MODULES.iter().find(|inner| inner.name == written && !crate::source::kept_for_std(inner)) {
                 return Err(diag.hint(crate::source::no_line_for(inner)));
             }
             let seen = || names.modules.iter().filter(|other| map.reaches(other) && crate::ast::internal_to(&file.module, other).is_none());

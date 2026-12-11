@@ -1,0 +1,477 @@
+// Keys in files (choices 3347 to 3353): a key read from PEM (RFC 7468) or from DER, and written to
+// them. A private key is read from PKCS #8 (RFC 5958, `PRIVATE KEY`) or from SEC 1 (RFC 5915,
+// `EC PRIVATE KEY`), as `openssl ecparam -genkey` and certbot write it; a public key from SPKI (RFC
+// 5280, `PUBLIC KEY`). Their DER is read by the reader of `std.internal`, which takes DER and
+// nothing looser. A key is written as OpenSSL writes it: a private key as PKCS #8, a public key as
+// SPKI. The bytes of a private key read are wiped when the key is made of them.
+
+// The OBJECT IDENTIFIERs a key names, as DER writes them: Ed25519 (1.3.101.112, RFC 8410), a key
+// of an elliptic curve (1.2.840.10045.2.1, RFC 5480), P-256 (1.2.840.10045.3.1.7), P-384
+// (1.3.132.0.34) and RSA (1.2.840.113549.1.1.1).
+const byte[3] Ed25519Id = { 0x2b, 0x65, 0x70 }
+const byte[7] EcId = { 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01 }
+const byte[8] P256Id = { 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07 }
+const byte[5] P384Id = { 0x2b, 0x81, 0x04, 0x00, 0x22 }
+const byte[9] RsaId = { 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01 }
+
+// The tags of DER a key is made of; the INTEGERs and BIT STRINGs are read by `DerReader`.
+const byte DerSequence = 0x30
+const byte DerOctets = 0x04
+const byte DerObjectId = 0x06
+// `[0]` and `[1]` of SEC 1 (the curve, the public key), and `[0]` and `[1]` of PKCS #8 (its
+// attributes, its public key, written in place of the BIT STRING's tag).
+const byte DerFirst = 0xa0
+const byte DerSecond = 0xa1
+const byte DerSecondBits = 0x81
+
+// What comes before the bytes of a key in the DER a key is written as, the lengths filled in:
+// PKCS #8 of Ed25519 (the seed follows); PKCS #8 of P-256 and P-384 holding SEC 1 (the scalar
+// follows, then `PublicPrefix256` or `PublicPrefix384` and the point); SPKI of each (the key or
+// the point follows).
+const byte[16] Ed25519Private = { 0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20 }
+const byte[36] P256Private = { 0x30, 0x81, 0x87, 0x02, 0x01, 0x00, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x04, 0x6d, 0x30, 0x6b, 0x02, 0x01, 0x01, 0x04, 0x20 }
+const byte[35] P384Private = { 0x30, 0x81, 0xb6, 0x02, 0x01, 0x00, 0x30, 0x10, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x22, 0x04, 0x81, 0x9e, 0x30, 0x81, 0x9b, 0x02, 0x01, 0x01, 0x04, 0x30 }
+const byte[6] PublicPrefix256 = { 0xa1, 0x44, 0x03, 0x42, 0x00, 0x04 }
+const byte[6] PublicPrefix384 = { 0xa1, 0x64, 0x03, 0x62, 0x00, 0x04 }
+const byte[12] Ed25519Public = { 0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00 }
+const byte[27] P256Public = { 0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00, 0x04 }
+const byte[24] P384Public = { 0x30, 0x76, 0x30, 0x10, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x22, 0x03, 0x62, 0x00, 0x04 }
+
+// The private key of the first block of `pem` that holds one, a block whose label ends in
+// `PRIVATE KEY` (choice 3349): the blocks before and after it of other labels are passed over; a
+// second private key is an error, since which one was meant is not known.
+Result<PrivateKey, CryptoError> privateFromPem(read string pem) {
+    var held = List<byte>()
+    string kind = ""
+    string others = ""
+    nint at = 0
+    while true {
+        var bytes = List<byte>()
+        string label = ""
+        bool more = false
+        match Pem.next(pem, ref at, ref label, ref bytes) {
+            Ok(found) => more = found
+            Error(message) => {
+                Memory.zeroSecurely(ref held)
+                return Error(CryptoError.Key(message))
+            }
+        }
+        if !more {
+            break
+        }
+        if !label.endsWith("PRIVATE KEY") {
+            if others.length() > 0 {
+                others.write(", ")
+            }
+            others.write($"`{label}`")
+            continue
+        }
+        if kind.length() > 0 {
+            Memory.zeroSecurely(ref held)
+            Memory.zeroSecurely(ref bytes)
+            return Error(CryptoError.Key("the PEM holds two private keys, and which one is meant is not known"))
+        }
+        kind = label
+        held = bytes
+    }
+    if kind.length() == 0 {
+        if others.length() == 0 {
+            return Error(CryptoError.Key("the text is not PEM: it has no line `-----BEGIN <label>-----`"))
+        }
+        return Error(CryptoError.Key($"the PEM holds no private key, only {others}".toString()))
+    }
+    Result<PrivateKey, CryptoError> key = Error(CryptoError.Key($"a `{kind}` is not read: SG reads a `PRIVATE KEY` (PKCS #8) and an `EC PRIVATE KEY` (SEC 1)".toString()))
+    if kind == "PRIVATE KEY" {
+        key = fromPkcs8(held[..])
+    } else if kind == "EC PRIVATE KEY" {
+        key = fromSec1(held[..], DerReader.over(held[..]), null)
+    } else if kind == "RSA PRIVATE KEY" {
+        key = Error(CryptoError.Key(RsaNotRead))
+    } else if kind == "ENCRYPTED PRIVATE KEY" {
+        key = Error(CryptoError.Key("the key is sealed with a password, and SG reads keys without one: a program's secrets reach it through its settings"))
+    } else if kind == "OPENSSH PRIVATE KEY" {
+        key = Error(CryptoError.Key("the key is in OpenSSH's own format, and SG reads a `PRIVATE KEY` (PKCS #8) and an `EC PRIVATE KEY` (SEC 1)"))
+    }
+    Memory.zeroSecurely(ref held)
+    return key
+}
+
+const string RsaNotRead = "the key is RSA's, which this version of SG does not read"
+
+// The public key of the first block of `pem` that holds one, a block whose label ends in `PUBLIC
+// KEY`, the others passed over as for a private key.
+Result<PublicKey, CryptoError> publicFromPem(read string pem) {
+    var held = List<byte>()
+    string kind = ""
+    string others = ""
+    nint at = 0
+    while true {
+        var bytes = List<byte>()
+        string label = ""
+        bool more = false
+        match Pem.next(pem, ref at, ref label, ref bytes) {
+            Ok(found) => more = found
+            Error(message) => return Error(CryptoError.Key(message))
+        }
+        if !more {
+            break
+        }
+        if !label.endsWith("PUBLIC KEY") {
+            if others.length() > 0 {
+                others.write(", ")
+            }
+            others.write($"`{label}`")
+            continue
+        }
+        if kind.length() > 0 {
+            return Error(CryptoError.Key("the PEM holds two public keys, and which one is meant is not known"))
+        }
+        kind = label
+        held = bytes
+    }
+    if kind.length() == 0 {
+        if others.length() == 0 {
+            return Error(CryptoError.Key("the text is not PEM: it has no line `-----BEGIN <label>-----`"))
+        }
+        if others.contains("PRIVATE KEY") {
+            return Error(CryptoError.Key($"the PEM holds no public key, only {others}: the public key of a private key is its `publicKey()`".toString()))
+        }
+        return Error(CryptoError.Key($"the PEM holds no public key, only {others}".toString()))
+    }
+    if kind == "PUBLIC KEY" {
+        return fromSpki(held[..])
+    }
+    if kind == "RSA PUBLIC KEY" {
+        return Error(CryptoError.Key(RsaNotRead))
+    }
+    return Error(CryptoError.Key($"a `{kind}` is not read: SG reads a `PUBLIC KEY` (SPKI)".toString()))
+}
+
+// A private key from DER, by its form: PKCS #8 (a SEQUENCE after its version) or SEC 1 (an OCTET
+// STRING after it).
+Result<PrivateKey, CryptoError> privateFromDer(read byte[] der) {
+    var top = DerReader.over(der)
+    var outer = top
+    int version = 0
+    if top.next(der, DerSequence, ref outer) && outer.peek(der, DerSequence) {
+        return Error(CryptoError.Key("the bytes are a public key, which `PublicKey.fromDer` reads"))
+    }
+    if !outer.small(der, ref version) {
+        return Error(CryptoError.Key("the bytes are not a private key in DER"))
+    }
+    if outer.peek(der, DerSequence) {
+        return fromPkcs8(der)
+    }
+    if outer.peek(der, DerOctets) {
+        return fromSec1(der, DerReader.over(der), null)
+    }
+    if outer.peek(der, 0x02) {
+        return Error(CryptoError.Key(RsaNotRead))
+    }
+    return Error(CryptoError.Key("the bytes are not a private key of PKCS #8 or SEC 1"))
+}
+
+// A private key from PKCS #8 (RFC 5958): its version (0, or 1 with the public key after it), the
+// algorithm, the key in an OCTET STRING, its attributes (passed over), and the public key, which
+// must be the one of the private key.
+Result<PrivateKey, CryptoError> fromPkcs8(read byte[] der) {
+    var top = DerReader.over(der)
+    var key = top
+    var algorithm = top
+    var secret = top
+    var published = top
+    int version = 0
+    if !top.next(der, DerSequence, ref key) || !top.isEmpty() {
+        return Error(CryptoError.Key("the bytes are not one SEQUENCE of DER"))
+    }
+    if !key.small(der, ref version) || version > 1 {
+        return Error(CryptoError.Key("the version of PKCS #8 is not 0 or 1"))
+    }
+    if !key.next(der, DerSequence, ref algorithm) {
+        return Error(CryptoError.Key("the PKCS #8 names no algorithm"))
+    }
+    KeyKind kind = try kindOf(der, algorithm)
+    if !key.next(der, DerOctets, ref secret) {
+        return Error(CryptoError.Key("the PKCS #8 holds no key"))
+    }
+    if key.peek(der, DerFirst) && !key.skip(der) {
+        return Error(CryptoError.Key("the attributes of the PKCS #8 are not DER"))
+    }
+    bool hasPublic = version == 1 && key.peek(der, DerSecondBits)
+    if hasPublic && !key.wholeBits(der, DerSecondBits, ref published) {
+        return Error(CryptoError.Key("the public key of the PKCS #8 is not a BIT STRING of whole bytes"))
+    }
+    if !key.isEmpty() {
+        return Error(CryptoError.Key("the PKCS #8 has more after its key"))
+    }
+    if kind != KeyKind.Ed25519 {
+        return fromSec1(der, secret, kind)
+    }
+    // Ed25519's key is an OCTET STRING of its 32 bytes inside the OCTET STRING (RFC 8410).
+    var seed = secret
+    if !secret.next(der, DerOctets, ref seed) || !secret.isEmpty() || seed.length() != 32 {
+        return Error(CryptoError.Key("the private key of Ed25519 is not 32 bytes"))
+    }
+    var bytes = byte[32]
+    bytes.copyFrom(der[seed.start()..seed.start() + 32])
+    var made = PrivateKey.ed25519(read bytes)
+    Memory.zeroSecurely(ref bytes)
+    if hasPublic {
+        if !published.holds(der, made.held[..32]) {
+            return Error(CryptoError.Key(NotItsPublicKey))
+        }
+    }
+    return Ok(made)
+}
+
+const string NotItsPublicKey = "the public key the file holds is not the one of its private key"
+
+// A private key of an elliptic curve from SEC 1 (RFC 5915), whose SEQUENCE is what `reader` holds:
+// its version (1), the scalar, the curve (which must be `expected` where the algorithm of PKCS #8
+// named one), and the public key, which must be the one of the scalar.
+Result<PrivateKey, CryptoError> fromSec1(read byte[] der, DerReader reader, KeyKind? expected) {
+    var top = reader
+    var key = reader
+    var scalar = reader
+    var named = reader
+    var curve = reader
+    var wrapper = reader
+    var point = reader
+    int version = 0
+    if !top.next(der, DerSequence, ref key) || !top.isEmpty() {
+        return Error(CryptoError.Key("the key of SEC 1 is not one SEQUENCE of DER"))
+    }
+    if !key.small(der, ref version) || version != 1 {
+        return Error(CryptoError.Key("the version of the key of SEC 1 is not 1"))
+    }
+    if !key.next(der, DerOctets, ref scalar) {
+        return Error(CryptoError.Key("the key of SEC 1 holds no private key"))
+    }
+    KeyKind? kind = expected
+    if key.next(der, DerFirst, ref named) {
+        if !named.next(der, DerObjectId, ref curve) || !named.isEmpty() {
+            return Error(CryptoError.Key(CurveByNumbers))
+        }
+        KeyKind found = try curveOf(der, curve)
+        if expected is not null && expected != found {
+            return Error(CryptoError.Key("the curve of the key of SEC 1 is not the one its algorithm names"))
+        }
+        kind = found
+    }
+    bool hasPublic = key.next(der, DerSecond, ref wrapper)
+    if hasPublic && (!wrapper.wholeBits(der, 0x03, ref point) || !wrapper.isEmpty()) {
+        return Error(CryptoError.Key("the public key of the key of SEC 1 is not a BIT STRING of whole bytes"))
+    }
+    if !key.isEmpty() {
+        return Error(CryptoError.Key("the key of SEC 1 has more after its public key"))
+    }
+    if kind is null {
+        return Error(CryptoError.Key("the key of SEC 1 does not name its curve"))
+    }
+    nint size = kind == KeyKind.EcdsaP256 ? 32 : 48
+    if scalar.length() > size {
+        return Error(CryptoError.Key($"the private key has {scalar.length()} bytes, more than the {size} of its curve".toString()))
+    }
+    // A scalar written in fewer bytes than its curve's is taken with zeros before it.
+    nint pad = size - scalar.length()
+    Result<PrivateKey, CryptoError> made = Error(CryptoError.Invalid)
+    if kind == KeyKind.EcdsaP256 {
+        var bytes = byte[32]
+        bytes[pad..].copyFrom(der[scalar.start()..scalar.start() + scalar.length()])
+        made = PrivateKey.ecdsaP256(read bytes)
+        Memory.zeroSecurely(ref bytes)
+    } else {
+        var bytes = byte[48]
+        bytes[pad..].copyFrom(der[scalar.start()..scalar.start() + scalar.length()])
+        made = PrivateKey.ecdsaP384(read bytes)
+        Memory.zeroSecurely(ref bytes)
+    }
+    match made {
+        Ok(signer) => {
+            if hasPublic {
+                var whole = List<byte> { 0x04 }
+                whole.addAll(signer.publicKey().held[..])
+                if !point.holds(der, whole[..]) {
+                    return Error(CryptoError.Key(NotItsPublicKey))
+                }
+            }
+            return Ok(signer)
+        }
+        Error(_) => return Error(CryptoError.Key("the private key is zero, or not below the order of its curve"))
+    }
+}
+
+const string CurveByNumbers = "the key gives its curve by its numbers, and SG reads P-256 and P-384 by their names"
+
+// The kind of key an AlgorithmIdentifier names, whose SEQUENCE is what `algorithm` holds: Ed25519
+// with no parameters (RFC 8410), or a key of an elliptic curve with the name of its curve (RFC
+// 5480).
+Result<KeyKind, CryptoError> kindOf(read byte[] der, DerReader algorithm) {
+    var id = algorithm
+    var curve = algorithm
+    var rest = algorithm
+    if !rest.next(der, DerObjectId, ref id) {
+        return Error(CryptoError.Key("the algorithm of the key is not an OBJECT IDENTIFIER"))
+    }
+    if id.holds(der, Ed25519Id) {
+        if !rest.isEmpty() {
+            return Error(CryptoError.Key("the algorithm Ed25519 has parameters, which RFC 8410 leaves out"))
+        }
+        return Ok(KeyKind.Ed25519)
+    }
+    if id.holds(der, EcId) {
+        if !rest.next(der, DerObjectId, ref curve) || !rest.isEmpty() {
+            return Error(CryptoError.Key(CurveByNumbers))
+        }
+        return curveOf(der, curve)
+    }
+    if id.holds(der, RsaId) {
+        return Error(CryptoError.Key(RsaNotRead))
+    }
+    return Error(CryptoError.Key($"the key's algorithm {named(der, id)} is not one SG reads: it reads Ed25519, and ECDSA over P-256 and P-384".toString()))
+}
+
+// The kind of key of the curve named by the OBJECT IDENTIFIER `curve` holds.
+Result<KeyKind, CryptoError> curveOf(read byte[] der, DerReader curve) {
+    if curve.holds(der, P256Id) {
+        return Ok(KeyKind.EcdsaP256)
+    }
+    if curve.holds(der, P384Id) {
+        return Ok(KeyKind.EcdsaP384)
+    }
+    return Error(CryptoError.Key($"the key is of the curve {named(der, curve)}, and SG reads P-256 and P-384".toString()))
+}
+
+// A public key from SPKI (RFC 5280): the algorithm, and the key in a BIT STRING.
+Result<PublicKey, CryptoError> fromSpki(read byte[] der) {
+    var top = DerReader.over(der)
+    var info = top
+    var algorithm = top
+    var bits = top
+    if !top.next(der, DerSequence, ref info) || !top.isEmpty() {
+        return Error(CryptoError.Key("the bytes are not one SEQUENCE of DER"))
+    }
+    if !info.next(der, DerSequence, ref algorithm) {
+        return Error(CryptoError.Key("the SPKI names no algorithm"))
+    }
+    KeyKind kind = try kindOf(der, algorithm)
+    if !info.wholeBits(der, 0x03, ref bits) || !info.isEmpty() {
+        return Error(CryptoError.Key("the key of the SPKI is not a BIT STRING of whole bytes"))
+    }
+    nint at = bits.start()
+    match kind {
+        Ed25519 => {
+            if bits.length() != 32 {
+                return Error(CryptoError.Key($"a public key of Ed25519 is 32 bytes, and this one is {bits.length()}".toString()))
+            }
+            var key = byte[32]
+            key.copyFrom(der[at..at + 32])
+            return onCurve(PublicKey.ed25519(read key), "the public key is not a point of Ed25519")
+        }
+        EcdsaP256 => {
+            if bits.length() > 0 && (der[at] == 0x02 || der[at] == 0x03) {
+                return Error(CryptoError.Key(Compressed))
+            }
+            if bits.length() != 65 {
+                return Error(CryptoError.Key($"a public key of P-256 is 65 bytes, and this one is {bits.length()}".toString()))
+            }
+            var point = byte[65]
+            point.copyFrom(der[at..at + 65])
+            return onCurve(PublicKey.ecdsaP256(read point), "the public key is not a point of P-256")
+        }
+        EcdsaP384 => {
+            if bits.length() > 0 && (der[at] == 0x02 || der[at] == 0x03) {
+                return Error(CryptoError.Key(Compressed))
+            }
+            if bits.length() != 97 {
+                return Error(CryptoError.Key($"a public key of P-384 is 97 bytes, and this one is {bits.length()}".toString()))
+            }
+            var point = byte[97]
+            point.copyFrom(der[at..at + 97])
+            return onCurve(PublicKey.ecdsaP384(read point), "the public key is not a point of P-384")
+        }
+    }
+}
+
+// `made`, or the error `Key` with `message` where it is not a point of its curve.
+Result<PublicKey, CryptoError> onCurve(Result<PublicKey, CryptoError> made, string message) {
+    match made {
+        Ok(key) => return Ok(key)
+        Error(_) => return Error(CryptoError.Key(message))
+    }
+}
+
+const string Compressed = "the point of the public key is compressed, and SG reads one written whole (`0x04`, x and y)"
+
+// A public key from DER: SPKI, or RSA's own (PKCS #1), which a SEQUENCE of two INTEGERs is. A
+// SEQUENCE whose INTEGER is followed by a SEQUENCE is a private key of PKCS #8.
+Result<PublicKey, CryptoError> publicFromDer(read byte[] der) {
+    var top = DerReader.over(der)
+    var outer = top
+    var number = top
+    if top.next(der, DerSequence, ref outer) && outer.unsigned(der, ref number) {
+        if outer.peek(der, 0x02) {
+            return Error(CryptoError.Key(RsaNotRead))
+        }
+        return Error(CryptoError.Key("the bytes are a private key, whose public key is its `publicKey()`"))
+    }
+    return fromSpki(der)
+}
+
+// The OBJECT IDENTIFIER `id` holds as its numbers with dots, with the name of one a key is often
+// of: `P-521 (1.3.132.0.35)`.
+string named(read byte[] der, DerReader id) {
+    string numbers = dotted(der, id)
+    string name = ""
+    if numbers == "1.3.132.0.35" {
+        name = "P-521"
+    } else if numbers == "1.3.132.0.10" {
+        name = "secp256k1"
+    } else if numbers == "1.3.101.110" {
+        name = "X25519"
+    } else if numbers == "1.3.101.111" {
+        name = "X448"
+    } else if numbers == "1.3.101.113" {
+        name = "Ed448"
+    } else if numbers == "1.2.840.10040.4.1" {
+        name = "DSA"
+    } else if numbers == "1.2.840.113549.1.1.10" {
+        name = "RSASSA-PSS"
+    } else {
+        return numbers
+    }
+    return $"{name} ({numbers})".toString()
+}
+
+// The OBJECT IDENTIFIER `id` holds as its numbers with dots, `1.3.132.0.35`; one whose bytes are not
+// such numbers, or a number of more than 56 bits, as its bytes in hex.
+string dotted(read byte[] der, DerReader id) {
+    var out = ""
+    ulong number = 0
+    nint bits = 0
+    bool first = true
+    nint end = id.start() + id.length()
+    for i in id.start()..end {
+        byte b = der[i]
+        if bits == 0 && b == 0x80 || bits > 49 {
+            return $"{Hex.encode(der[id.start()..end])} (in hex)".toString()
+        }
+        number = number << 7 | b & 0x7f
+        bits += 7
+        if b < 0x80 {
+            if first {
+                ulong top = number < 80 ? number / 40 : 2
+                out.write($"{top}.{number - top * 40}")
+                first = false
+            } else {
+                out.write($".{number}")
+            }
+            number = 0
+            bits = 0
+        }
+    }
+    if bits > 0 || first {
+        return $"{Hex.encode(der[id.start()..end])} (in hex)".toString()
+    }
+    return out
+}

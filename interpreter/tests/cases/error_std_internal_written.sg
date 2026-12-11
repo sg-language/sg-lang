@@ -1,0 +1,6 @@
+// Nor `std.Pem`: written after `std.`, a type of the module `internal` inside `std` is not seen
+// either (choices 1561 and 3350).
+
+void main() {
+    print(std.Pem.write("PUBLIC KEY", "ab".asBytes()))
+}

@@ -108,7 +108,8 @@ The first half of its third is built: X25519 and the exchange over P-256, and Ed
 to 3342](../../decisions/2026-12-11.md#signatures-and-key-exchange-x25519-p-256-ed25519-and-ecdsa)), and so is
 its other half, ECDSA over P-384, over fiat-crypto with points of SG's own ([3343 to
 3346](../../decisions/2026-12-11.md#signatures-ecdsa-over-p-384)); RSA moved to the fourth slice, with the files
-of keys.
+of keys. The first half of the fourth is built, the files of keys of the kinds already there, read and written
+([3347 to 3353](../../decisions/2026-12-11.md#keys-in-files-pem-pkcs-8-sec-1-and-spki)).
 No other part is decided yet; some of their proposals were decided before their parts start, on 8 December 2026
 (choices [3092 to 3158](../../decisions/2026-12-08.md)) and on 9 December 2026 (choice
 [3186](../../decisions/2026-12-09.md#a-decimal-number-of-the-language)), each marked where it stands on its page.

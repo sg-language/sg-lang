@@ -1,0 +1,4 @@
+error: there is no variable or type named `DerReader`
+  --> error_std_internal_type.sg:6:18
+ 6 |     var reader = DerReader.over("ab".asBytes())
+   |                  ^^^^^^^^^

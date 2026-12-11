@@ -85,6 +85,37 @@ public struct PublicKey {
         return Ok(PublicKey { kind = KeyKind.EcdsaP384, held = held })
     }
 
+    // The public key of the first block of PEM in `pem` that holds one, `-----BEGIN PUBLIC
+    // KEY-----` (SPKI, RFC 5280), blocks of other labels before and after it passed over (choices
+    // 3348 and 3349). A text with no such block or two of them, a block that is not PEM, a key of
+    // a kind SG does not read, and bytes that are not a point of its curve are
+    // `CryptoError.Key`, with what is wrong.
+    public Result<PublicKey, CryptoError> fromPem(read string pem) {
+        return publicFromPem(pem)
+    }
+
+    // The public key of SPKI in DER (choice 3353), as `fromPem` reads it.
+    public Result<PublicKey, CryptoError> fromDer(read byte[] der) {
+        return publicFromDer(der)
+    }
+
+    // This key as SPKI in PEM, `-----BEGIN PUBLIC KEY-----`, as OpenSSL writes it (choice 3352).
+    public string toPem(read this) {
+        return Pem.write("PUBLIC KEY", this.toDer()[..])
+    }
+
+    // This key as SPKI in DER.
+    public List<byte> toDer(read this) {
+        var out = List<byte>()
+        match this.kind {
+            Ed25519 => out.addAll(Ed25519Public[..])
+            EcdsaP256 => out.addAll(P256Public[..])
+            EcdsaP384 => out.addAll(P384Public[..])
+        }
+        out.addAll(this.held[..])
+        return out
+    }
+
     // Checks that `signature` is one this key's private key made over `message` by `algorithm`.
     // A signature that is wrong, or not of the form of the algorithm, or an algorithm this key
     // does not check by, is `CryptoError.Invalid`.
@@ -136,16 +167,70 @@ public struct PublicKey {
 // ```
 public struct PrivateKey : IDisposable, IFormattable {
     KeyKind kind
-    // Ed25519: the 96 bytes HACL* makes of a seed (the public key, the scalar, the prefix);
-    // P-256 and P-384: the scalar, 32 or 48 bytes big-endian. In memory of their own, as a key's
-    // are (choice 3329).
+    // Ed25519: the 96 bytes HACL* makes of a seed (the public key, the scalar, the prefix), then
+    // the seed, which a file holds; P-256 and P-384: the scalar, 32 or 48 bytes big-endian. In
+    // memory of their own, as a key's are (choice 3329).
     List<byte> held
 
     // A key of Ed25519, from its seed of 32 bytes (RFC 8032): every 32 bytes are one.
     public PrivateKey ed25519(read byte[32] seed) {
-        var held = List<byte>.repeat(0, 96)
+        var held = List<byte>.repeat(0, 128)
         unsafe Hacl_Ed25519_expand_keys(held.pointer(), seed.pointer())
+        held[96..].copyFrom(read seed)
         return PrivateKey { kind = KeyKind.Ed25519, held = held }
+    }
+
+    // The private key of the first block of PEM in `pem` that holds one (choices 3348 and 3349):
+    // `-----BEGIN PRIVATE KEY-----` (PKCS #8, RFC 5958) or `-----BEGIN EC PRIVATE KEY-----` (SEC
+    // 1, RFC 5915, as `openssl ecparam -genkey` and certbot write it), blocks of other labels
+    // before and after it passed over (the `EC PARAMETERS` of `openssl ecparam`, certificates). A
+    // text with no private key or two of them, a block that is not PEM, a key sealed with a
+    // password, a key of a kind SG does not read, and a public key in the file that is not the
+    // one of its private key are `CryptoError.Key`, with what is wrong and no byte of the key. The
+    // bytes read are wiped; `pem` is the program's own.
+    public Result<PrivateKey, CryptoError> fromPem(read string pem) {
+        return privateFromPem(pem)
+    }
+
+    // The private key of PKCS #8 or SEC 1 in DER (choice 3353), told apart by what follows the
+    // version, as `fromPem` reads it.
+    public Result<PrivateKey, CryptoError> fromDer(read byte[] der) {
+        return privateFromDer(der)
+    }
+
+    // This key as PKCS #8 in PEM, `-----BEGIN PRIVATE KEY-----`, as OpenSSL writes it (choice
+    // 3352). The text holds the key, and no text is wiped: it is the program's to keep where only
+    // it can read it.
+    public string toPem(read this) {
+        var der = this.toDer()
+        var pem = Pem.write("PRIVATE KEY", der[..])
+        Memory.zeroSecurely(ref der)
+        return pem
+    }
+
+    // This key as PKCS #8 in DER; over P-256 and P-384 its SEC 1 holds the public key, as
+    // OpenSSL's does. The bytes are the program's to wipe.
+    public List<byte> toDer(read this) {
+        var out = List<byte>.withCapacity(185)
+        match this.kind {
+            Ed25519 => {
+                out.addAll(Ed25519Private[..])
+                out.addAll(this.held[96..])
+            }
+            EcdsaP256 => {
+                out.addAll(P256Private[..])
+                out.addAll(this.held[..])
+                out.addAll(PublicPrefix256[..])
+                out.addAll(this.publicKey().held[..])
+            }
+            EcdsaP384 => {
+                out.addAll(P384Private[..])
+                out.addAll(this.held[..])
+                out.addAll(PublicPrefix384[..])
+                out.addAll(this.publicKey().held[..])
+            }
+        }
+        return out
     }
 
     // A key of ECDSA over P-256, from its scalar of 32 bytes, big-endian. A scalar that is zero

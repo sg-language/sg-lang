@@ -22,7 +22,7 @@ error: a `PrivateKey` is made by its functions, not field by field
   --> crypto/error_signature_use.sg:28:18
  28 |     var signer = PrivateKey { held = List<byte>() }
     |                  ^^^^^^^^^^
-  hint: `PrivateKey.ed25519(read seed)`, or `PrivateKey.ecdsaP256(read secret)` or `PrivateKey.ecdsaP384(read secret)`, which give a `Result`
+  hint: `PrivateKey.fromPem(read pem)`, `PrivateKey.ed25519(read seed)`, or `PrivateKey.ecdsaP256(read secret)` or `PrivateKey.ecdsaP384(read secret)`, which give a `Result`
 
 error: `==` compares the values, and `PrivateKey` is not `IEquatable`
   `PrivateKey` is a built-in type, and it is not `IEquatable`

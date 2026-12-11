@@ -1,0 +1,250 @@
+// The blocks of PEM (RFC 7468) that `std` reads keys from and writes them to, and the certificates
+// of TLS later (choice 3350). A block is a line `-----BEGIN <label>-----`, its bytes in Base64, and
+// a line `-----END <label>-----`; text between blocks is passed over, as the RFC asks. Base64 is
+// read and written without a branch or a table that depends on the bytes, which are a key's: it
+// is how the bytes of a private key are first read.
+
+// The blocks of a text of PEM, read one after another, and a block written.
+public struct Pem {
+    // The next block of `text` from `at`: its label into `label`, its bytes added at the end of
+    // `bytes`, and `at` moved past its END line; false when no block is left. A line `-----BEGIN`
+    // starts a block only at the start of a line; a line may end in a carriage return, and spaces
+    // and tabs around the Base64 are passed over. A block that cannot be read is an error that
+    // says what is wrong and where, with no byte of the block in it: a label that is not RFC
+    // 7468's, a header (`Proc-Type`, which OpenSSL writes into a key sealed with a password in its
+    // old way), a line that is not Base64, Base64 that is not padded or has bits set past its end,
+    // or no END line with the same label. `bytes` is then as it was.
+    public Result<bool, string> next(read string text, ref nint at, ref string label, ref List<byte> bytes) {
+        var t = text.asBytes()
+        nint n = t.length()
+        nint line = 1
+        for i in 0..at {
+            if t[i] == '\n' {
+                line += 1
+            }
+        }
+        // The BEGIN line.
+        nint start = at
+        while start < n && !startsWith(t, start, "-----BEGIN ".asBytes()) {
+            nint end = lineEnd(t, start)
+            start = end < n ? end + 1 : n
+            line += 1
+        }
+        if start >= n {
+            at = n
+            return Ok(false)
+        }
+        nint begin = start + 11
+        nint close = labelEnd(t, begin)
+        if close < 0 || !blank(t, close + 5, lineEnd(t, close)) {
+            return Error($"line {line} of the PEM is not a line `-----BEGIN <label>-----`".toString())
+        }
+        var name = text[begin..close].clone()
+        // The bytes, in a list of their own that is wiped: none goes into `bytes` before the
+        // whole block is read.
+        var got = List<byte>.withCapacity((n - start) / 4 * 3 + 3)
+        // Six bits of each character of Base64, gathered four at a time into three bytes.
+        ulong group = 0
+        nint values = 0
+        nint padding = 0
+        nint row = lineEnd(t, start) + 1
+        string? wrong = null
+        while wrong is null {
+            line += 1
+            if row >= n {
+                wrong = $"the block `{name}` of the PEM has no line `-----END {name}-----`".toString()
+                break
+            }
+            nint end = lineEnd(t, row)
+            if startsWith(t, row, "-----END ".asBytes()) {
+                nint after = row + 9 + name.length()
+                if !startsWith(t, row + 9, name.asBytes()) || !startsWith(t, after, "-----".asBytes()) || !blank(t, after + 5, end) {
+                    wrong = $"the block `{name}` of the PEM ends on line {line}, which is not `-----END {name}-----`".toString()
+                    break
+                }
+                at = end < n ? end + 1 : n
+                break
+            }
+            // A header, `Proc-Type: 4,ENCRYPTED`, has a colon, which Base64 has not.
+            if has(t, row, end, 0x3a) {
+                wrong = $"line {line} of the block `{name}` of the PEM is a header, as OpenSSL's old way of sealing a key with a password writes".toString()
+                break
+            }
+            for i in row..end {
+                ulong c = t[i]
+                if c == 0x20 || c == 0x09 || c == 0x0d {
+                    continue
+                }
+                if c == 0x3d && values % 4 >= 2 && padding < 2 {
+                    padding += 1
+                    continue
+                }
+                ulong valid = within(c, 0x41, 0x5a) | within(c, 0x61, 0x7a) | within(c, 0x30, 0x39) | within(c, 0x2b, 0x2b) | within(c, 0x2f, 0x2f)
+                if padding > 0 || valid == 0 {
+                    wrong = $"line {line} of the block `{name}` of the PEM is not Base64".toString()
+                    break
+                }
+                group = group << 6 | value(c)
+                values += 1
+                if values % 4 == 0 {
+                    got.add((byte)(group >> 16 & 0xff))
+                    got.add((byte)(group >> 8 & 0xff))
+                    got.add((byte)(group & 0xff))
+                    group = 0
+                }
+            }
+            row = end + 1
+        }
+        if wrong is null {
+            // What is left: two characters (padded with two `=`) give a byte, three (with one) two.
+            nint left = values % 4
+            bool padded = left == 0 && padding == 0 || left == 2 && padding == 2 || left == 3 && padding == 1
+            ulong unused = left == 2 ? group & 0xf : group & 0x3
+            if !padded || System.barrier(unused) != 0 {
+                wrong = $"the Base64 of the block `{name}` of the PEM does not end as Base64 ends".toString()
+            } else if left == 2 {
+                got.add((byte)(group >> 4 & 0xff))
+            } else if left == 3 {
+                got.add((byte)(group >> 10 & 0xff))
+                got.add((byte)(group >> 2 & 0xff))
+            }
+        }
+        group = 0
+        if wrong is not null {
+            Memory.zeroSecurely(ref got)
+            return Error(wrong)
+        }
+        bytes.addAll(got[..])
+        Memory.zeroSecurely(ref got)
+        label = name
+        return Ok(true)
+    }
+
+    // `bytes` as a block of PEM labelled `label`: the BEGIN line, Base64 in lines of 64
+    // characters, and the END line, each ending in a line feed, as OpenSSL writes it.
+    public string write(read string label, read byte[] bytes) {
+        var text = string.withCapacity(label.length() * 2 + 40 + bytes.length() / 48 * 65 + 70)
+        text.write($"-----BEGIN {label}-----\n")
+        var row = byte[65]
+        nint at = 0
+        while at < bytes.length() {
+            nint take = (bytes.length() - at).min(48)
+            nint out = 0
+            nint i = 0
+            while i < take {
+                nint count = (take - i).min(3)
+                ulong group = (ulong)bytes[at + i] << 16
+                if count > 1 {
+                    group |= (ulong)bytes[at + i + 1] << 8
+                }
+                if count > 2 {
+                    group |= bytes[at + i + 2]
+                }
+                row[out] = digit(group >> 18 & 63)
+                row[out + 1] = digit(group >> 12 & 63)
+                // `=` where a byte is not there.
+                row[out + 2] = count > 1 ? digit(group >> 6 & 63) : 0x3d
+                row[out + 3] = count > 2 ? digit(group & 63) : 0x3d
+                out += 4
+                i += 3
+            }
+            row[out] = 0x0a
+            text.write(string.fromUtf8(row[..out + 1]) ?? "")
+            at += take
+        }
+        Memory.zeroSecurely(ref row)
+        text.write($"-----END {label}-----\n")
+        return text
+    }
+}
+
+// Whether the bytes of `t` from `at` are those of `prefix`.
+bool startsWith(read byte[] t, nint at, read byte[] prefix) {
+    if at + prefix.length() > t.length() {
+        return false
+    }
+    for i in 0..prefix.length() {
+        if t[at + i] != prefix[i] {
+            return false
+        }
+    }
+    return true
+}
+
+// Whether the bytes of `t` from `from` up to `to` have `b` among them.
+bool has(read byte[] t, nint from, nint to, byte b) {
+    for i in from..to {
+        if t[i] == b {
+            return true
+        }
+    }
+    return false
+}
+
+// Where the line of `t` that `at` is on ends: at its line feed, or at the end of `t`.
+nint lineEnd(read byte[] t, nint at) {
+    nint i = at
+    while i < t.length() && t[i] != 0x0a {
+        i += 1
+    }
+    return i
+}
+
+// Whether the bytes from `from` up to `to` are only spaces, tabs and a carriage return.
+bool blank(read byte[] t, nint from, nint to) {
+    if from > to {
+        return false
+    }
+    for i in from..to {
+        if t[i] != 0x20 && t[i] != 0x09 && t[i] != 0x0d {
+            return false
+        }
+    }
+    return true
+}
+
+// Where the label that starts at `at` ends, at the first `-----` after it on its line; -1 where
+// there is none, or the label is not one of RFC 7468: printable characters but `-`, with one
+// hyphen or space between two of them. It may be empty.
+nint labelEnd(read byte[] t, nint at) {
+    nint end = lineEnd(t, at)
+    nint i = at
+    while i < end && !startsWith(t, i, "-----".asBytes()) {
+        i += 1
+    }
+    if i >= end {
+        return -1
+    }
+    // A hyphen or a space may not start the label, follow another, or end it.
+    bool apart = true
+    for j in at..i {
+        bool between = t[j] == 0x2d || t[j] == 0x20
+        if between && apart || t[j] < 0x20 || t[j] > 0x7e {
+            return -1
+        }
+        apart = between
+    }
+    if i > at && apart {
+        return -1
+    }
+    return i
+}
+
+// Every bit set where `low <= c <= high`, none elsewhere, with no branch: `c - low` and `high - c`
+// wrap around to a number with its top bit set where `c` is out of the range.
+ulong within(ulong c, ulong low, ulong high) {
+    ulong out = (c.wrappingSubtract(low) | high.wrappingSubtract(c)) >> 63
+    return System.barrier(out).wrappingSubtract(1)
+}
+
+// The six bits of a character of Base64, which is one (`A` to `Z`, `a` to `z`, `0` to `9`, `+`,
+// `/`), with no branch and no table.
+ulong value(ulong c) {
+    return within(c, 0x41, 0x5a) & c.wrappingSubtract(65) | within(c, 0x61, 0x7a) & c.wrappingSubtract(71) | within(c, 0x30, 0x39) & c + 4 | within(c, 0x2b, 0x2b) & 62 | within(c, 0x2f, 0x2f) & 63
+}
+
+// The character of Base64 for six bits, with no branch and no table: 65 (`A`) and on for 0 to 25,
+// 6 more for `a` to `z`, 75 fewer for `0` to `9`, then `+` (43) and `/` (47).
+byte digit(ulong v) {
+    return (byte)(65 + v + (within(v, 26, 63) & 6) - (within(v, 52, 63) & 75) - (within(v, 62, 62) & 15) - (within(v, 63, 63) & 12))
+}

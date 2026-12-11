@@ -1,0 +1,4 @@
+error: there is no variable or type named `Pem`
+  --> error_std_internal_written.sg:5:11
+ 5 |     print(std.Pem.write("PUBLIC KEY", "ab".asBytes()))
+   |           ^^^^^^^

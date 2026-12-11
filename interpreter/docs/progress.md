@@ -1256,4 +1256,7 @@ mixed in, and its DER written and read in SG. The other half is built too ([choi
 3346](../../design/decisions/2026-12-11.md#signatures-ecdsa-over-p-384)): ECDSA over P-384, its field and its
 scalars the C of fiat-crypto in `src/runtime/fiat/`, its points SG's own by complete formulas, with the multiples
 of the generator found once; the test of time measures its signature and the public key of a key. RSA moved to
-the fourth slice.
+the fourth slice. The first half of the fourth is built ([choices 3347 to
+3353](../../design/decisions/2026-12-11.md#keys-in-files-pem-pkcs-8-sec-1-and-spki)): `PrivateKey` and
+`PublicKey` read from PEM and from DER (PKCS #8, SEC 1, SPKI) and written as OpenSSL writes them, by a reader of
+DER and of PEM in `std.internal`, a module inside `std` that a program does not see; RSA is the other half.

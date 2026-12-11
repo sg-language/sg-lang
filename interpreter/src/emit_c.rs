@@ -4793,7 +4793,7 @@ impl<'a> Emitter<'a> {
             }
         }
         // And those of the modules inside `std`, written alone or as `std.Json` (choice 2965).
-        crate::source::std_module_of_type(name.strip_prefix("std.").unwrap_or(name)).map(|module| format!("{module}.{}", short_name(name))).filter(|full| public(full))
+        crate::source::std_module_of_type_from(&file.module, name.strip_prefix("std.").unwrap_or(name)).map(|module| format!("{module}.{}", short_name(name))).filter(|full| public(full))
     }
 
     /// A type as it is written in a signature or a field.
