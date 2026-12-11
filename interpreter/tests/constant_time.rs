@@ -13,10 +13,11 @@
 //! goes through memory, and a processor is faster there over bytes that are zero whatever the
 //! source says (on an M3, 1% over a loop of `^` alone, with no branch in the C).
 //!
-//! The program measures a comparison that stops at the first byte that differs before anything
-//! else, and fails where it sees no difference in it; a difference it finds is measured twice
-//! more, with twice the measurements each time, before it is called a leak. The builds are
-//! measured one after the other: nothing else of this file runs beside a measurement.
+//! The program measures a leak that is there before anything else, a sum of bytes that stops at
+//! the first one that differs, and fails where it sees no difference in it; a difference it
+//! finds is measured twice more, with twice the measurements each time, before it is called a
+//! leak. The builds are measured one after the other: nothing else of this file runs beside a
+//! measurement.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

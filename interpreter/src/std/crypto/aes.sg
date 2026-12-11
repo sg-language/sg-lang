@@ -429,7 +429,7 @@ void aesRoundKeys(read byte[] secret, ref byte[] rounds) {
         uint before = uint.fromLittleEndian(rounds[(i - 1) * 4..i * 4])
         uint back = uint.fromLittleEndian(rounds[(i - inKey) * 4..(i - inKey) * 4 + 4])
         if i % inKey == 0 {
-            before = aesSubWord(before.rotateRight(8)) ^ (uint)AesRoundConstants[i / inKey - 1]
+            before = aesSubWord(before.rotateRight(8)) ^ AesRoundConstants[i / inKey - 1]
         } else if inKey > 6 && i % inKey == 4 {
             before = aesSubWord(before)
         }
@@ -443,7 +443,7 @@ const byte[10] AesRoundConstants = { 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0
 // The four bytes of a word through the S-box.
 uint aesSubWord(uint word) {
     var q = ulong[8]
-    q[0] = (ulong)word
+    q[0] = word
     aesAcross(ref q)
     aesSbox(ref q)
     aesAcross(ref q)
@@ -454,7 +454,7 @@ uint aesSubWord(uint word) {
 
 // The four bytes of a word on the even bytes of 64 bits.
 ulong aesSpread(uint word) {
-    ulong x = (ulong)word
+    ulong x = word
     x |= x << 16
     x &= 0x0000_FFFF_0000_FFFF
     x |= x << 8

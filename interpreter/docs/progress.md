@@ -1244,4 +1244,8 @@ what they make from a key with `Memory.zeroSecurely`. The first half of its seco
 ([choices 3322 to 3329](../../design/decisions/2026-12-11.md#encryption-chacha20-poly1305)): the files of HACL\*
 are in `src/runtime/hacl/`, each held to its hash, and `ChaCha20Poly1305` of the new module `std.crypto` seals
 and opens over them, compiled and interpreted, its key in memory of its own and wiped where it ends. The other
-half is AES-GCM and the test of time that does not depend on a secret.
+half is built too ([choices 3330 to 3334](../../design/decisions/2026-12-11.md#encryption-aes-gcm)): `Aes128Gcm`
+and `Aes256Gcm` seal and open the same way, over the proven assembly of HACL\* on x86-64, the AES instructions
+of ARM64 in compiled code, and an AES without tables written in SG elsewhere; and
+`tests/timing/constant_time.sg` holds the time of what SG wrote to not depending on a secret, in a release
+build. The third slice is the signatures and the key exchange.
