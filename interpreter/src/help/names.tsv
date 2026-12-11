@@ -108,7 +108,7 @@ xs[^1]	sign	Signs	an index counted from the end: xs[^1] is the last item, xs[^n]
 Adler32	library type	Types of the library	a type of the library, in CRC-32 and Adler-32		https://sg-lang.org/library/checksum#adler-32
 Atomic	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#atomic-t
 Base64	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#base64
-Bytes	library type	Types of the library	a type of the library, in SHA-256 and HMAC		https://sg-lang.org/library/hash#checking-a-tag
+Bytes	library type	Types of the library	a type of the library, in SHA-2, HMAC and HKDF		https://sg-lang.org/library/hash#checking-a-tag
 C	library type	Types of the library	a type of the library, in Memory and C		https://sg-lang.org/library/memory#c
 CancellationSource	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#cancellationsource-and-cancellationtoken
 CancellationToken	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#cancellationsource-and-cancellationtoken
@@ -150,7 +150,8 @@ Gzip	library type	Types of the library	a type of the library, in Compression		ht
 HashMap	library type	Types of the library	a type of the library, in Collections		https://sg-lang.org/library/collections#hashmapk-v
 HashSet	library type	Types of the library	a type of the library, in Collections		https://sg-lang.org/library/collections#hashsett
 Hex	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#hex
-Hmac	library type	Types of the library	a type of the library, in SHA-256 and HMAC		https://sg-lang.org/library/hash#checking-a-tag
+Hkdf	library type	Types of the library	a type of the library, in SHA-2, HMAC and HKDF		https://sg-lang.org/library/hash#keys-made-from-a-secret
+Hmac	library type	Types of the library	a type of the library, in SHA-2, HMAC and HKDF		https://sg-lang.org/library/hash
 HttpConnection	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpconnection
 HttpOptions	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpoptions
 HttpRequest	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httprequest
@@ -211,7 +212,9 @@ Result	library type	Types of the library	a type of the library, in What every ty
 SecureRandom	library type	Types of the library	a type of the library, in Random numbers		https://sg-lang.org/library/random#securerandom
 SeekFrom	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#one-file-read-and-written
 Sender	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#channelt-and-sendert
-Sha256	library type	Types of the library	a type of the library, in SHA-256 and HMAC		https://sg-lang.org/library/hash
+Sha256	library type	Types of the library	a type of the library, in SHA-2, HMAC and HKDF		https://sg-lang.org/library/hash
+Sha384	library type	Types of the library	a type of the library, in SHA-2, HMAC and HKDF		https://sg-lang.org/library/hash
+Sha512	library type	Types of the library	a type of the library, in SHA-2, HMAC and HKDF		https://sg-lang.org/library/hash
 Signal	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#signals
 SignalListener	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#signals
 Signals	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#signals
@@ -258,7 +261,7 @@ Numbers	module	Modules of the library	the integer and fractional types, their co
 Programs and the system	module	Modules of the library	Command, Process, Pipeline and ExitStatus to run other programs, a raw terminal, OperatingSystem, Environment, and Signals		https://sg-lang.org/library/process
 Random numbers	module	Modules of the library	Random, a fast generator that a seed sets, and SecureRandom, the random bytes of the system		https://sg-lang.org/library/random
 Regular expressions	module	Modules of the library	Regex, RegexMatch and RegexCaptures, patterns matched in a time that grows with the text and no more		https://sg-lang.org/library/regex
-SHA-256 and HMAC	module	Modules of the library	Sha256, Hmac.sha256 and Bytes.equalInConstantTime, the hash and the keyed tag of the standards		https://sg-lang.org/library/hash
+SHA-2, HMAC and HKDF	module	Modules of the library	Sha256, Sha384 and Sha512, Hmac, Hkdf and Bytes.equalInConstantTime, the hashes, the keyed tag and the keys made from a secret of the standards		https://sg-lang.org/library/hash
 Shells and terminals	module	Modules of the library	groups and sessions, a job put in front at the terminal, what became of a program with waitChange, and a program started at a pseudo terminal of its own		https://sg-lang.org/library/shells
 Socket options	module	Modules of the library	UdpOptions and Multicast, broadcast, the time to live, the buffers, a shared port and multicast of a datagram socket		https://sg-lang.org/library/netoptions
 Tasks	module	Modules of the library	Task, TaskGroup, Channel and Sender, shared locked values, atomics and cancellation, with their signatures		https://sg-lang.org/library/tasks

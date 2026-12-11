@@ -1461,6 +1461,14 @@ pub enum SystemCall {
     /// eight words of a SHA-256 by the processor's SHA instructions (choice 1657); `false`, with
     /// nothing done, where there are none (and always when interpreted).
     Sha256Hardware,
+    /// `System.sha512Hardware(ref state, read blocks)`: whole blocks of 128 bytes taken into the
+    /// eight words of a SHA-512 or a SHA-384 by the processor's SHA-512 instructions (ARMv8.2;
+    /// choice 3317); `false`, with nothing done, where there are none (and always when interpreted).
+    Sha512Hardware,
+    /// `System.barrier(value)`: the value as it is, which the C compiler knows nothing of after
+    /// the call (choice 3316): what it would make of a mask (a branch, an early end of a loop)
+    /// it cannot make of a value it does not know.
+    Barrier,
     /// `System.executable(path)`: 1 for a file this program may run, 2 for a file it may not, 0
     /// for no file.
     Executable,

@@ -1,0 +1,10 @@
+// HKDF numbers its blocks in one byte, so it makes 255 hashes and no more: a target one byte longer
+// is a mistake of the program, and a panic that says how many bytes there are (choice 3320).
+void main() {
+    var most = List<byte>.repeat(0, 255 * 32)
+    Hkdf.sha256("a secret".asBytes(), "a salt".asBytes(), "a text".asBytes(), ref most)
+    print(most.length())
+    var more = List<byte>.repeat(0, 255 * 32 + 1)
+    Hkdf.sha256("a secret".asBytes(), "a salt".asBytes(), "a text".asBytes(), ref more)
+    print("not reached")
+}

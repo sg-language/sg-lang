@@ -761,7 +761,11 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 | `let mut h = Sha256::new(); h.update(bytes); h.finalize()` | `var h = Sha256(); h.update(read bytes); h.finish()` | built | `finish()` does not end it: more may be taken in after it |
 | `Hmac::<Sha256>::new_from_slice(key)?.chain_update(data).finalize()` | `Hmac.sha256(read key, read data)` | built | One call; a key of any length |
 | `mac.verify_slice(tag)` / `subtle::ConstantTimeEq` | `Bytes.equalInConstantTime(read a, read b)` | built | Never `==` for a tag |
-| `sha2` with the processor's SHA instructions | `Sha256`, `Hmac` | built | Compiled, through ARMv8's SHA2 or x86-64's SHA-NI where the processor has them, plain SG elsewhere (1657) |
+| `sha2::Sha384::digest(bytes)`, `sha2::Sha512::digest(bytes)` | `Sha384.of(read bytes)`, `Sha512.of(read bytes)` | built | A `byte[48]` and a `byte[64]`; `Sha384()` and `Sha512()` take the bytes piece by piece, as `Sha256()` does (3317) |
+| `Hmac::<Sha384>`, `Hmac::<Sha512>` | `Hmac.sha384(read key, read data)`, `Hmac.sha512(read key, read data)` | built | Named by the hash, so no generic is written (3318) |
+| `Hkdf::<Sha256>::new(Some(salt), secret).expand(info, &mut okm)?` (the `hkdf` crate) | `Hkdf.sha256(read secret, read salt, read info, ref target)` | built | Fills `target`; also `Hkdf.sha384` and `Hkdf.sha512`. A target longer than 255 hashes is a panic, where the crate gives `InvalidLength` (3319, 3320) |
+| `Hkdf::<Sha256>::extract(Some(salt), secret)`, `Hkdf::from_prk(prk)?.expand(info, &mut okm)?` | `Hkdf.sha256Extract(read salt, read secret)`, `Hkdf.sha256Expand(read key, read info, ref target)` | built | The two steps, for a protocol that names them (TLS 1.3) |
+| `sha2` with the processor's SHA instructions | `Sha256`, `Sha384`, `Sha512`, `Hmac`, `Hkdf` | built | Compiled, through ARMv8's SHA2 and SHA512 or x86-64's SHA-NI where the processor has them, plain SG elsewhere (1657, 3317) |
 
 ## The command line
 

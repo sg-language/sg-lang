@@ -1,0 +1,23 @@
+error: a `Sha512` is made by its functions, not field by field
+  --> error_sha512_fields.sg:4:13
+ 4 |     var h = Sha512 { filled = 0 }
+   |             ^^^^^^
+  hint: `Sha512()`, then `h.update(read bytes)` and `h.finish()`; or `Sha512.of(read bytes)` at once
+
+error: a `Sha384` is made by its functions, not field by field
+  --> error_sha512_fields.sg:9:13
+ 9 |     var h = Sha384 { filled = 0 }
+   |             ^^^^^^
+  hint: `Sha384()`, then `h.update(read bytes)` and `h.finish()`; or `Sha384.of(read bytes)` at once
+
+error: a `Hkdf` is made by its functions, not field by field
+  --> error_sha512_fields.sg:14:13
+ 14 |     var k = Hkdf {}
+    |             ^^^^
+  hint: nothing is made: the functions are called on the type, `Hkdf.sha256(read secret, read salt, read info, ref target)`
+
+error: a `Hmac` is made by its functions, not field by field
+  --> error_sha512_fields.sg:18:13
+ 18 |     var m = Hmac {}
+    |             ^^^^
+  hint: nothing is made: the functions are called on the type, `Hmac.sha256(read key, read data)`

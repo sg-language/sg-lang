@@ -1,33 +1,49 @@
 # hash
 
-The module `std.hash`, inside the language's own module (see [`std`](../README.md)). SHA-256 (FIPS 180-4),
-HMAC-SHA-256 (RFC 2104) and a comparison of bytes whose time does not tell where they differ; CRC-32 as zlib,
-gzip, PNG and ZIP compute it, and Adler-32. A compiled program hands the blocks to the processor's own
-instructions where it has them (ARMv8 SHA2 and CRC32, x86-64 SHA-NI and PCLMUL), and works them out in SG
-where it has not. No other hash and no cipher comes with the language (choice 1406).
+The module `std.hash`, inside the language's own module (see [`std`](../README.md)). SHA-256, SHA-384 and
+SHA-512 (FIPS 180-4), HMAC (RFC 2104) and HKDF (RFC 5869) over the three, and a comparison of bytes whose time
+does not tell where they differ; CRC-32 as zlib, gzip, PNG and ZIP compute it, and Adler-32. A compiled program
+hands the blocks to the processor's own instructions where it has them (ARMv8 SHA2, SHA512 and CRC32, x86-64
+SHA-NI and PCLMUL), and works them out in SG where it has not. No cipher comes with the language yet; the
+ciphers, the signatures and the key exchange are the next slices of
+[the part of cryptography](../../../../design/directions/foundation/crypto.md).
 
-Types: `Sha256`, `Hmac`, `Bytes`, `Crc32`, `Adler32`. Every function, with programs that run:
-[SHA-256 and HMAC](https://sg-lang.org/library/hash) and [CRC-32 and Adler-32](https://sg-lang.org/library/checksum)
-on the site.
+Types: `Sha256`, `Sha384`, `Sha512`, `Hmac`, `Hkdf`, `Bytes`, `Crc32`, `Adler32`. Every function, with programs
+that run: [SHA-2, HMAC and HKDF](https://sg-lang.org/library/hash) and
+[CRC-32 and Adler-32](https://sg-lang.org/library/checksum) on the site.
 
 ## Naming its types
 
 The types are seen from every file of a program, with no `require` line and no `use` line
 (see [`std`](../README.md#naming-a-type)).
 
-The processor's instructions are reached through `System.sha256Hardware` and `System.crc32Hardware`. They
-ask nothing of an operating system, so a freestanding program may call `Crc32` and `Sha256` too; there the
-work is done in SG (choice 2971).
+The processor's instructions are reached through `System.sha256Hardware`, `System.sha512Hardware` and
+`System.crc32Hardware`. They ask nothing of an operating system, so a freestanding program may call the hashes,
+`Hmac`, `Hkdf` and `Crc32` too; there the work is done in SG (choice 2971).
+
+## Secrets
+
+`Hmac` and `Hkdf` wipe what they make from a key before they return, with `Memory.zeroSecurely` (choice 3321):
+the key padded to a block, the words of the hashes that took it in, the inner hash, the key of HKDF's first
+step inside the one call, and the blocks of its second step. The words a hash works with while it runs are not
+wiped: a hash does not know whether what it hashes is a secret.
+
+`Bytes.equalInConstantTime` gives its answer through `System.barrier` (choice 3316), a call only `std` makes: the
+value it is given, as one the C compiler knows nothing of, so the loop over the bytes is not ended at the first
+that differs.
 
 ## What is here
 
 Each file is read for a program that names one of its types.
 
-- `hash.sg`: `Sha256`, `Hmac`, `Bytes`.
+- `hash.sg`: `Sha256`, `Sha384`, `Sha512`, `Bytes`. The three hashes are in one file: a file of a module is read
+  when one of its types is named, so `hmac.sg` reaches the blocks of a hash through the type beside them.
+- `hmac.sg`: `Hmac`, `Hkdf`, each written once over SHA-256 and once over SHA-384 and SHA-512, which share
+  everything but their first words and how many bytes are kept.
 - `checksum.sg`: `Crc32`, `Adler32`; its tables are made by `interpreter/tools/std_tables.py` (do not edit
   them; run the tool).
 - The tests are in `interpreter/tests/cases`, where they were while these were files at the top of `std`
-  (until choice 2974): `ok_sha256`, `ok_hmac`, `ok_crc32`, `ok_checksum_hardware`, `error_sha256_fields`,
+  (until choice 2974): `ok_sha256`, `ok_sha512`, `ok_hmac`, `ok_hmac_sha512`, `ok_hkdf`, `panic_hkdf_length`, `ok_crc32`, `ok_checksum_hardware`, `error_sha256_fields`, `error_sha512_fields`,
   `error_crc32_fields`; and `interpreter/tests/freestanding/ok_core_types`. `cargo test` in `interpreter/` runs
   each interpreted and compiled, under the sanitizers.
 

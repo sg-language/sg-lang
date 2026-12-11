@@ -10394,8 +10394,12 @@ impl<'a, 'e> Interp<'a, 'e> {
         if call == SystemCall::Crc32Hardware {
             return Ok(Value::Int(IntTy::Long, -1));
         }
-        if call == SystemCall::Sha256Hardware {
+        if matches!(call, SystemCall::Sha256Hardware | SystemCall::Sha512Hardware) {
             return Ok(Value::Bool(false));
+        }
+        // Interpreted, the barrier is the value itself: nothing turns a mask into a branch here.
+        if call == SystemCall::Barrier {
+            return Ok(values[0].clone());
         }
         // Names of the system as text and back (choices 1950 and 1952).
         if call == SystemCall::NameBytes {
@@ -10742,6 +10746,8 @@ impl<'a, 'e> Interp<'a, 'e> {
             | SystemCall::NameText
             | SystemCall::Crc32Hardware
             | SystemCall::Sha256Hardware
+            | SystemCall::Sha512Hardware
+            | SystemCall::Barrier
             | SystemCall::NearestDouble
             | SystemCall::ErrorAt => unreachable!("done above"),
             SystemCall::Variable => {

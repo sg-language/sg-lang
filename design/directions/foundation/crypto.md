@@ -83,14 +83,17 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
 
    AES-GCM on x86-64 is not C: HACL\* publishes it as assembly, one file for each system
    (`aesgcm-x86_64-linux.S`, `-darwin.S`, `-mingw.S`, `-msvc.asm`), found when the page was gone over. The first
-   slice finds whether such a file is compiled into a program on the three systems as a file of C is; what follows
-   where it is not is asked then.
+   slice found that it is compiled into a program on the three systems: its text goes into the one file of C of
+   the program as assembly at the level of the file, with its names hidden ([choice
+   3312](../../decisions/2026-12-11.md#the-ground-of-cryptography)). It asks for AVX and MOVBE besides AES-NI and
+   PCLMULQDQ; an x86-64 processor without them gets the AES without tables of item 3 ([choice
+   3313](../../decisions/2026-12-11.md#the-ground-of-cryptography)).
 
    SHA-2 is not taken: it is SG's own, as SHA-256 is today, handed to the processor's instructions (choices
    [1409](../../decisions/2026-11-19.md#126-the-library-sha-256-and-hmac) and
    [1657](../../decisions/2026-11-21.md#151-sha-256-hmac-crc-32-and-adler-32-measured-against-rust-and-zig));
    SHA-384 and SHA-512 by the SHA-512 instructions of ARMv8.2, and by a portable path on a processor without
-   them. A hash of SHA-2 is additions, rotations and logic on words, with no branch and no table that depends on
+   them and on x86-64 ([choice 3317](../../decisions/2026-12-11.md#the-ground-of-cryptography), built). A hash of SHA-2 is additions, rotations and logic on words, with no branch and no table that depends on
    what it hashes.
 
    If P-256, RSA or Ed25519 lose to aws-lc at the last measurement, the arithmetic of s2n-bignum, assembly for
@@ -140,9 +143,16 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
 ## Hashes and keys made from keys
 
 6. **Hashes as today's SHA-256:** `Sha384.of(read data)`, a `Sha512` fed piece by piece, `Sha1` for WebSocket.
-   `Hmac.sha256`, `sha384` and `sha512`, `Hkdf` and `Pbkdf2` are written once in `std` over an interface its
-   hashes implement, and named by the hash, so a program writes no generic. `Sha1` and `Pbkdf2` come with the
-   parts that need them.
+   `Hmac.sha256`, `sha384` and `sha512`, `Hkdf` and `Pbkdf2` are written in `std` over its hashes, and named by
+   the hash, so a program writes no generic. `Sha1` and `Pbkdf2` come with the parts that need them.
+
+   *Built with the first slice ([choices 3317 to
+   3321](../../decisions/2026-12-11.md#the-ground-of-cryptography)):* `Sha384` and `Sha512`; `Hmac.sha384` and
+   `Hmac.sha512`, each one call; `Hkdf.sha256(read secret, read salt, read info, ref target)` with its two steps
+   `Hkdf.sha256Extract(read salt, read secret)` and `Hkdf.sha256Expand(read key, read info, ref target)`, and the
+   same for the other two hashes. A target longer than 255 hashes is a panic. `Hmac` and `Hkdf` wipe what they
+   make from a key before they return. They are written twice, over SHA-256 and over SHA-384 and SHA-512, not
+   once over an interface: an interface holds no constant, and the lengths differ.
 
 ## Encryption
 
@@ -266,11 +276,14 @@ What cannot change: the bytes an algorithm gives, the formats of keys, and that 
 
 ## What the language gains
 
-- **A wipe the compiler keeps:** `Bytes.wipe(ref byte[])`, a call only `std` makes, compiled to a write the C
-  compiler cannot remove as dead (`explicit_bzero`, `SecureZeroMemory`), which a plain loop over bytes about to end
-  is not. `dispose` of a key calls it. A panic ends the program without `dispose`, and the memory with it.
-- **A barrier for constant time:** a call only `std` makes, which stops the C compiler from turning the masks of
-  `equalInConstantTime` and of the code of item 3 into branches; today their machine code is looked at by hand.
+- **The wipe the compiler keeps is there already:** [`Memory.zeroSecurely(ref buffer)`](../../rules/c-and-the-machine.md#zeroing-a-secret)
+  (choice 1240), compiled to a write the C compiler cannot remove as dead, which a plain loop over bytes about to
+  end is not. `Hmac` and `Hkdf` wipe with it, and `dispose` of a key calls it. A panic ends the program without
+  `dispose`, and the memory with it. No second name for it comes ([choice 3315, taken
+  back](../../decisions/2026-12-11.md#the-ground-of-cryptography)).
+- **A barrier for constant time:** `System.barrier(value)`, a call only `std` makes, which stops the C compiler
+  from turning the masks of `equalInConstantTime` and of the code of item 3 into branches. *Built with the first
+  slice ([choice 3316](../../decisions/2026-12-11.md#the-ground-of-cryptography)).*
 - **The processor's AES, its polynomial multiplication and its SHA-512**, calls only `std` makes, as CRC-32's and
   SHA-256's are (1656, 1657).
 - No feature of the language that a program writes.
@@ -296,9 +309,12 @@ The first four are built before the preview, the fifth after it (choices
 [3304](../../decisions/2026-12-11.md#what-is-built-before-the-preview) and
 [3308](../../decisions/2026-12-11.md#the-start-of-the-part-of-cryptography)).
 
-1. **The ground:** the wipe and the barrier in the compiler, the files of HACL\* taken in as files of the runtime,
-   SHA-384 and SHA-512 in SG with the instructions of ARM64, HMAC, HKDF.
-2. **Encryption:** ChaCha20-Poly1305 and AES-GCM, with the code of ARM64.
+1. **The ground,** *built on 11 December 2026 ([choices 3312 to
+   3321](../../decisions/2026-12-11.md#the-ground-of-cryptography)):* the barrier in the compiler, SHA-384 and
+   SHA-512 in SG with the instructions of ARM64, HMAC, HKDF.
+2. **Encryption:** the files of HACL\* taken in as files of the runtime ([choice
+   3314](../../decisions/2026-12-11.md#the-ground-of-cryptography)), ChaCha20-Poly1305 and AES-GCM, with the code
+   of ARM64.
 3. **Signatures and key exchange:** Ed25519, ECDSA over P-256 and P-384, RSA, X25519, P-256.
 4. **Keys in files:** the reader of DER, PEM, PKCS #8, SPKI, `ISigner`.
 5. **Passwords,** after the preview: Argon2id on its threads, PBKDF2 verified, a verification against nothing.

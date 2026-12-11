@@ -7,7 +7,7 @@ its arithmetic checked, Zig with `ReleaseFast` and `ReleaseSafe`. The machine, t
 are in [How it is measured](method.md), and so are the rules of fairness (1554). `python3 trials/measure.py std/json`
 measures one module again.
 
-Not measured yet: `address`, `atomic`, `decode`, `files`, `inplace`, `model`, `options`, `process`, `regex`, `signals`, `stream`, `terminal`.
+Not measured yet: `address`, `atomic`, `decode`, `files`, `hmac`, `inplace`, `model`, `options`, `process`, `regex`, `signals`, `stream`, `terminal`.
 
 <!-- site: leave out -->
 
@@ -304,6 +304,10 @@ Rust is `sha2` 0.11.1 and `hmac` 0.13.0 with their default features, Zig `std.cr
 `std.crypto.auth.hmac`; all three use the SHA instructions of the processor<!-- site: leave out -->, SG since 1657<!-- site: end -->. A line is signed
 without its end, `\n` or `\r\n`, by each. `Bytes.equalInConstantTime` is not measured: alone it takes too
 little time to tell. <!-- site: leave out -->Before 1657, SG took 0.303 s, 2.018 s and 1.001 s, six to nine times the others.<!-- site: end -->
+
+Since 11 December 2026 `Hmac.sha256` wipes what it makes from the key before it returns, and `Sha384`, `Sha512`,
+`Hmac.sha384`, `Hmac.sha512` and `Hkdf` are in the module. The table is from before that: the line of HMAC is
+measured again, and the new ones for the first time, when the module is measured before the preview.
 
 ## checksum
 

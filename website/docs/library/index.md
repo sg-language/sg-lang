@@ -24,7 +24,7 @@ a stream (`IReader`, `IWriter`). The rest is kept by subject in modules inside i
 | `std.files` | Folders and paths: `Directory`, `DirectoryWatcher`, `Path`, `FileInfo`, `MappedFile` |
 | `std.os` | Other programs (`Command`, `Process`, `Pipeline`), `Terminal`, `Environment`, `Signals` |
 | `std.net` | The network beyond a TCP connection: `SocketAddress`, `UdpSocket`, `UdpOptions`, `Multicast` |
-| `std.hash` | SHA-256 and HMAC (`Sha256`, `Hmac`), CRC-32 and Adler-32 (`Crc32`, `Adler32`) |
+| `std.hash` | SHA-2, HMAC and HKDF (`Sha256`, `Sha384`, `Sha512`, `Hmac`, `Hkdf`), CRC-32 and Adler-32 (`Crc32`, `Adler32`) |
 | `std.unicode` | The general category of a character (`UnicodeCategory`) and the normal forms (`Unicode`) |
 | `std.json` | JSON: `Json`, `JsonValue`, `JsonObject`, `JsonReader` |
 | `std.regex` | Regular expressions: `Regex`, `RegexMatch`, `RegexCaptures` |
@@ -121,7 +121,7 @@ with neither is called on the type (`Duration.fromSeconds(1)`). A `Result<T, E>`
 - [Programs and the system](./process.md): `Command`, `Process`, `Pipeline`, `ExitStatus`, `Terminal`, `RawMode`, `TerminalSize`, `OperatingSystem`, `Environment` and `Signals`.
 - [Shells and terminals](./shells.md): groups and sessions, a job in front at the terminal, `ProcessChange`, and a program at a pseudo terminal of its own.
 - [CRC-32 and Adler-32](./checksum.md): `Crc32`, the checksum of gzip, PNG and ZIP, and `Adler32`, that of zlib.
-- [SHA-256 and HMAC](./hash.md): `Sha256`, `Hmac.sha256` and `Bytes.equalInConstantTime`.
+- [SHA-2, HMAC and HKDF](./hash.md): `Sha256`, `Sha384`, `Sha512`, `Hmac`, `Hkdf` and `Bytes.equalInConstantTime`.
 - [Log](./log.md): `Log` and `LogLevel`, lines of a log to the standard error, never read for anything in them.
 - [The network](./network.md): `TcpListener` and `TcpStream`, `UnixListener` and `UnixStream` for sockets of
   the machine, `UdpSocket` and `Received` for datagrams, and `SocketAddress`.

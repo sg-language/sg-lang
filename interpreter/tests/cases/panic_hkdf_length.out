@@ -1,0 +1,5 @@
+8160
+panic: HKDF makes at most 8160 bytes with this hash (255 hashes of 32 bytes): 8161 were asked for
+  --> panic_hkdf_length.sg:8:5
+ 8 |     Hkdf.sha256("a secret".asBytes(), "a salt".asBytes(), "a text".asBytes(), ref more)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
