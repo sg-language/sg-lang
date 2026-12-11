@@ -1025,9 +1025,10 @@ fn name_a_source(diag: Diag, src: &str, kind: &str, name_span: Span) -> Diag {
     diag.hint(format!("`{kind} {written}`")).fix(name_span, written)
 }
 
-/// The interface a type of the program lacks, added to its definition: the hint shows what the
-/// definition says then, and its fix writes it there (choice 2526).
-fn add_to_definition(diag: Diag, names: &Names, src: &str, name: &str, interface: &str) -> Diag {
+/// What to say about a type that lacks an interface. A type of the program can have it added to
+/// its definition: the hint shows what the definition says then, and its fix writes it there
+/// (choice 2526). A type of the language's own module, or of a module inside it, cannot.
+fn lacks(diag: Diag, names: &Names, src: &str, name: &str, interface: &str) -> Diag {
     // A generic struct written with the interface has it for the types that have it (2825):
     // the one that lacks it is told.
     let said = Bounds::NAMES.iter().find(|known| **known == interface).map(|known| names.keys.other(known));
@@ -1049,6 +1050,14 @@ fn add_to_definition(diag: Diag, names: &Names, src: &str, name: &str, interface
             _ => diag.note(format!("`{short}` is a `flags enum`, which takes no interface")),
         };
     }
+    if crate::source::names_std(module_of(name)) {
+        return match (short_name(name), interface) {
+            ("Instant", "IFormattable") => diag
+                .note("an `Instant` means something only next to another one")
+                .hint("the time between two is a `Duration`, which is written: `start.elapsed()`, `later.since(earlier)`"),
+            (short, _) => diag.note(format!("`{short}` is a built-in type, and it is not `{interface}`")),
+        };
+    }
     let Some(&(head, listed)) = names.heads.get(base_name(name)) else {
         return diag.hint(format!("add it to the definition: `{name} : {interface}`"));
     };
@@ -1058,20 +1067,6 @@ fn add_to_definition(diag: Diag, names: &Names, src: &str, name: &str, interface
         false => format!("{written} : {interface}"),
     };
     diag.hint(format!("add it to the definition: `{code}`")).fix(head, code)
-}
-
-/// What to say about a type that lacks an interface: a type of the program can have it added, a
-/// type of the language's own module cannot.
-fn lacks(diag: Diag, names: &Names, src: &str, name: &str, interface: &str) -> Diag {
-    if module_of(name) != STD_MODULE {
-        return add_to_definition(diag, names, src, name, interface);
-    }
-    match (short_name(name), interface) {
-        ("Instant", "IFormattable") => diag
-            .note("an `Instant` means something only next to another one")
-            .hint("the time between two is a `Duration`, which is written: `start.elapsed()`, `later.since(earlier)`"),
-        (short, _) => diag.note(format!("`{short}` is a built-in type, and it is not `{interface}`")),
-    }
 }
 
 /// What `std_makers` says of a type it does not name.
@@ -3821,7 +3816,7 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
                 if !written {
                     let diag = Diag::error(main.ret.args[1].span, format!("the error `main` ends with is printed, so `{error}` must be `IFormattable`"));
                     return Err(match &**error {
-                        Ty::Struct(name) | Ty::Enum(name) => add_to_definition(diag, names, src, name, "IFormattable"),
+                        Ty::Struct(name) | Ty::Enum(name) => lacks(diag, names, src, name, "IFormattable"),
                         _ => diag,
                     });
                 }
@@ -8719,7 +8714,7 @@ where
     if sets.keys.contains(name) {
         if !sets.equatable.contains(name) {
             let diag = Diag::error(name_span, format!("`{name}` is `IHashable`, so it must be `IEquatable` too: a key is found by its hash and then compared"));
-            return Err(add_to_definition(diag, sets.names, sets.src, name, "IEquatable"));
+            return Err(lacks(diag, sets.names, sets.src, name, "IEquatable"));
         }
         if let Some(func) = own("hash").or_else(|| own("equals")) {
             return Err(Diag::error(func.name_span, "an `IHashable` type with its own `equals` or `hash` is not in the interpreter yet")
@@ -19385,7 +19380,7 @@ impl<'a> Checker<'a> {
                 if !written {
                     let diag = Diag::error(span, format!("an error that fails a test is printed, so `{error}` must be `IFormattable`"));
                     return Err(match &*error {
-                        Ty::Struct(name) | Ty::Enum(name) => add_to_definition(diag, self.names, self.src, name, "IFormattable"),
+                        Ty::Struct(name) | Ty::Enum(name) => lacks(diag, self.names, self.src, name, "IFormattable"),
                         _ => diag,
                     });
                 }
@@ -20978,7 +20973,7 @@ impl<'a> Checker<'a> {
             if !has(&inner, self.equatable, true) {
                 let diag = Diag::error(span, format!("`{}` compares the values, and `{inner}` is not `IEquatable`", op.symbol()));
                 return Err(match lacking(&inner, self.equatable) {
-                    Some(name) => add_to_definition(diag, self.names, self.src, name, "IEquatable"),
+                    Some(name) => lacks(diag, self.names, self.src, name, "IEquatable"),
                     None => diag,
                 });
             }
@@ -21016,13 +21011,13 @@ impl<'a> Checker<'a> {
                 if self.structs.get(name).is_some_and(|info| info.shape.union) {
                     return Err(diag.note("a union does not know which of its fields it holds, so it is not compared by them").hint("read the field it holds inside `unsafe` and compare that"));
                 }
-                return Err(add_to_definition(diag, self.names, self.src, name, "IEquatable"));
+                return Err(lacks(diag, self.names, self.src, name, "IEquatable"));
             }
             if self.comparable.contains(name) {
                 return Ok(Ty::Bool);
             }
             let diag = Diag::error(span, format!("`{symbol}` puts the values in order, and `{name}` is not `IComparable`"));
-            if module_of(name) == STD_MODULE {
+            if crate::source::names_std(module_of(name)) {
                 return Err(lacks(diag, self.names, self.src, name, "IComparable"));
             }
             return Err(diag.hint(format!("add `: IComparable` to the definition and write `int compare(read this, read {name} other)`")));
@@ -21039,7 +21034,7 @@ impl<'a> Checker<'a> {
             }
             let diag = Diag::error(span, format!("`{symbol}` compares what the collections hold, and a `{collection}` is not `IEquatable`"));
             return Err(match lacking(collection, self.equatable) {
-                Some(inner) => add_to_definition(diag, self.names, self.src, inner, "IEquatable"),
+                Some(inner) => lacks(diag, self.names, self.src, inner, "IEquatable"),
                 None => diag,
             });
         }
@@ -21056,7 +21051,7 @@ impl<'a> Checker<'a> {
             }
             let diag = Diag::error(span, format!("`{symbol}` compares the items of the tuples, and a `{tuple}` is not `IEquatable`"));
             return Err(match lacking(tuple, self.equatable) {
-                Some(inner) => add_to_definition(diag, self.names, self.src, inner, "IEquatable"),
+                Some(inner) => lacks(diag, self.names, self.src, inner, "IEquatable"),
                 None => diag,
             });
         }
