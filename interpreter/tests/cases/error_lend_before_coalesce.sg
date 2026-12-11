@@ -1,6 +1,7 @@
 // `read` binds more tightly than `??`: `read Hex.decode(hex) ?? b` lends the `Result` alone, and
-// `??` cannot take the value out of a borrow. Where a borrow is wanted the hint lends the value
-// `??` gives, `read (a ?? b)`; elsewhere it keeps that value as it is, `a ?? b`.
+// `??` cannot take the value out of a borrow; `read maybe() ?? b` lends the `T?` alone, and the
+// value with no name on the right would end with that side. Where a borrow is wanted the hint
+// lends the value `??` gives, `read (a ?? b)`; elsewhere it keeps that value as it is, `a ?? b`.
 
 void show(read List<byte> bytes) {
     print(bytes.length())
@@ -19,6 +20,30 @@ void kept(read string hex) {
 void named(read string hex) {
     var decoded = Hex.decode(read hex)
     show(read decoded ?? List<byte>())
+}
+
+List<byte>? maybe() {
+    return null
+}
+
+void lentNullable() {
+    show(read maybe() ?? List<byte>())
+}
+
+void keptNullable() {
+    var bytes = read maybe() ?? List<byte>()
+    print(bytes.length())
+}
+
+// A name on either side is lent as it is told: `read m ?? read empty`.
+void namedNullable() {
+    var m = maybe()
+    show(read m ?? List<byte>())
+}
+
+void namedFallback() {
+    var empty = List<byte>()
+    show(read maybe() ?? empty)
 }
 
 void main() {

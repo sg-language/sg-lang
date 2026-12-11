@@ -15660,6 +15660,23 @@ impl<'a> Checker<'a> {
             .hint(format!("to {} the value, write `({} ?? {}) {} {}`", if op.is_comparison() { "compare" } else { "test" }, text(left), text(first), op.symbol(), text(rest)))
     }
 
+    /// `read Hex.decode(hex) ?? b`: `read` binds more tightly than `??` and lends the left side
+    /// alone, where the value `??` gives was meant. The hint and the code it writes: that value
+    /// lent where a borrow is wanted, and kept as it is elsewhere. A name is left as it is:
+    /// `read (r ?? b)` would take the value out of `r`.
+    fn lent_alone(&self, left: &Expr, right: &Expr, expected: Option<&Ty>) -> Option<(String, String)> {
+        let ExprKind::Borrow { mutable: false, expr: inner } = &peel_widen(left).kind else { return None };
+        if inner.is_place() {
+            return None;
+        }
+        let (a, b) = (&self.src[inner.span.start..inner.span.end], &self.src[right.span.start..right.span.end]);
+        let (written, what) = match expected.is_some_and(Ty::is_borrow) {
+            true => (format!("read ({a} ?? {b})"), "to lend the value `??` gives"),
+            false => (format!("{a} ?? {b}"), "`??` takes the value out of it as it is"),
+        };
+        Some((format!("`read` lends `{a}` alone; {what}: `{written}`"), written))
+    }
+
     /// The right side of `??`. When it always leaves (`?? return list`, `?? panic(...)`), the
     /// code after it runs only if the right side did not, so what it moved is still there.
     fn fallback(&mut self, right: &mut Expr, expected: &Ty) -> Res<()> {
@@ -18988,21 +19005,10 @@ impl<'a> Checker<'a> {
                 }
                 if matches!(found.strip_borrow(), Ty::Result(..)) {
                     let diag = Diag::error(left.span, format!("`??` takes the value out of the `Result`, and this `{found}` is only borrowed"));
-                    // `read Hex.decode(hex) ?? b`: `read` binds more tightly than `??` and lends
-                    // the `Result` alone, where the value `??` gives was meant: lent where a
-                    // borrow is wanted, and kept as it is elsewhere. A name is left as it is:
-                    // `read (r ?? b)` would take the value out of `r`.
-                    if let ExprKind::Borrow { mutable: false, expr: inner } = &peel_widen(left).kind {
-                        if !inner.is_place() {
-                            let (a, b) = (&self.src[inner.span.start..inner.span.end], &self.src[right.span.start..right.span.end]);
-                            let (written, what) = match expected.is_some_and(Ty::is_borrow) {
-                                true => (format!("read ({a} ?? {b})"), "to lend the value `??` gives"),
-                                false => (format!("{a} ?? {b}"), "`??` takes the value out of it as it is"),
-                            };
-                            return Err(diag.hint(format!("`read` lends `{a}` alone; {what}: `{written}`")).fix(span, written));
-                        }
-                    }
-                    return Err(diag.hint("look at it with `match` or `is`"));
+                    return Err(match self.lent_alone(left, right, expected) {
+                        Some((hint, written)) => diag.hint(hint).fix(span, written),
+                        None => diag.hint("look at it with `match` or `is`"),
+                    });
                 }
                 // A raw pointer and a `CFunc` can be `null`, and are compared with it: `get` of a
                 // list of them gives one as it is (choice 3179).
@@ -19026,7 +19032,16 @@ impl<'a> Checker<'a> {
                         _ => diag,
                     });
                 };
-                self.fallback(right, &inner).map_err(|diag| self.loosely(left, right, diag))?;
+                self.fallback(right, &inner).map_err(|diag| {
+                    // `read maybe() ?? List<byte>()`: the `T?` alone is lent, and the value with
+                    // no name on the right, lent too, would end with that side. A name on the
+                    // right is lent as it is told: `read maybe() ?? read empty`.
+                    let unlent = matches!(&inner, Ty::Read(owned) if **owned == right.ty) && diag.span == right.span && !right.is_place();
+                    match self.lent_alone(left, right, expected).filter(|_| unlent) {
+                        Some((hint, written)) => diag.hint(hint).fix(span, written),
+                        None => self.loosely(left, right, diag),
+                    }
+                })?;
                 Ok(inner)
             }
             ExprKind::Try { expr: inner, kind } => self.try_expr(inner, kind, span),
