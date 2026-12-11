@@ -11,11 +11,19 @@ where it stands: where the arithmetic comes from (proposals 1 to 4, choice 3115)
 (proposal 11, choice 3117), the hash of a password (proposals 14 and 16, choice 3116), and SHA-1 for WebSocket
 alone (proposal 5, choice 3118).*
 
+*Gone over on 11 December 2026, when the part started (choices [3308 to
+3311](../../decisions/2026-12-11.md#the-start-of-the-part-of-cryptography)). The first four slices are built before
+the preview ([choice 3304](../../decisions/2026-12-11.md#what-is-built-before-the-preview)), with what TLS and a
+client of HTTP need and no more; what only a part after the preview needs comes with that part, marked in [the
+table](#what-is-offered) and in [the slices](#the-slices). The other proposals stand as written and take their
+numbers with the slice that builds them.*
+
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [Where the arithmetic comes from](#where-the-arithmetic-comes-from) ·
 [What is offered](#what-is-offered) · [Hashes and keys made from keys](#hashes-and-keys-made-from-keys) ·
 [Encryption](#encryption) · [Signatures and key exchange](#signatures-and-key-exchange) ·
-[Keys in files](#keys-in-files) · [Passwords](#passwords) · [Errors](#errors) · [Not taken](#not-taken) ·
+[Keys in files](#keys-in-files) · [Passwords](#passwords) · [Errors](#errors) ·
+[What grows without breaking](#what-grows-without-breaking) · [Not taken](#not-taken) ·
 [What the language gains](#what-the-language-gains) · [What it costs](#what-it-costs-and-how-it-is-measured) ·
 [The slices](#the-slices)
 
@@ -68,6 +76,16 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
    Go takes it. The files are compiled into a program as the files of the runtime are, each only
    when the program uses it, and none of them is reached by a program but through the types of `std`.
 
+   The files are those of one commit of HACL\*, named in the repository beside them with the hash of each file;
+   they change by hand, in a change of their own that says what moved. Their licence, the MIT licence of
+   `dist/LICENSE.txt`, goes with the compiler, and the page of the library says that a program which uses these
+   types carries code under it ([choice 3311](../../decisions/2026-12-11.md#the-start-of-the-part-of-cryptography)).
+
+   AES-GCM on x86-64 is not C: HACL\* publishes it as assembly, one file for each system
+   (`aesgcm-x86_64-linux.S`, `-darwin.S`, `-mingw.S`, `-msvc.asm`), found when the page was gone over. The first
+   slice finds whether such a file is compiled into a program on the three systems as a file of C is; what follows
+   where it is not is asked then.
+
    SHA-2 is not taken: it is SG's own, as SHA-256 is today, handed to the processor's instructions (choices
    [1409](../../decisions/2026-11-19.md#126-the-library-sha-256-and-hmac) and
    [1657](../../decisions/2026-11-21.md#151-sha-256-hmac-crc-32-and-adler-32-measured-against-rust-and-zig));
@@ -101,24 +119,30 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
 
 5. **Only what a part or a protocol of today needs:**
 
-   | Algorithm | Who needs it |
-   |---|---|
-   | SHA-256, SHA-384, SHA-512 | TLS, JWT, HMAC, HKDF |
-   | SHA-1 | The handshake of WebSocket alone; its page says it is not for security. *Decided before the part started ([choice 3118](../../decisions/2026-12-08.md#where-the-arithmetic-of-secrets-comes-from)).* |
-   | HMAC, HKDF | JWT (`HS256`), the key ring of cookies, TLS 1.3, SCRAM |
-   | PBKDF2-HMAC-SHA-256 | SCRAM of PostgreSQL, and hashes of passwords made by other programs |
-   | Argon2id | The hash of a password |
-   | ChaCha20-Poly1305 | TLS, and SG's own sealing: the key ring, sessions |
-   | AES-128-GCM, AES-256-GCM | TLS |
-   | X25519, P-256, X25519MLKEM768 | The key exchange of TLS; the last joins X25519 to ML-KEM-768 against a future quantum computer, the default of Chrome and of Go 1.24 |
-   | Ed25519, ECDSA over P-256 and P-384 | TLS certificates, JWT (`EdDSA`, `ES256`, `ES384`) |
-   | RSA: PKCS #1 v1.5 and PSS signatures | Most chains of certificates, TLS, JWT (`RS256`, `PS256`) |
+   | Algorithm | Who needs it | When |
+   |---|---|---|
+   | SHA-256, SHA-384, SHA-512 | TLS, JWT, HMAC, HKDF | Before the preview |
+   | HMAC, HKDF | JWT (`HS256`), the key ring of cookies, TLS 1.3, SCRAM | Before the preview |
+   | ChaCha20-Poly1305 | TLS, and SG's own sealing: the key ring, sessions | Before the preview |
+   | AES-128-GCM, AES-256-GCM | TLS | Before the preview |
+   | X25519, P-256 | The key exchange of TLS | Before the preview |
+   | Ed25519, ECDSA over P-256 and P-384 | TLS certificates, JWT (`EdDSA`, `ES256`, `ES384`) | Before the preview |
+   | RSA: PKCS #1 v1.5 and PSS signatures | Most chains of certificates, TLS, JWT (`RS256`, `PS256`) | Before the preview |
+   | X25519MLKEM768 | The key exchange of TLS, X25519 joined to ML-KEM-768 against a future quantum computer, the default of Chrome and of Go 1.24 | After the preview: no server asks for it, and a group TLS offers is added without a program changing |
+   | SHA-1 | The handshake of WebSocket alone; its page says it is not for security. *Decided before the part started ([choice 3118](../../decisions/2026-12-08.md#where-the-arithmetic-of-secrets-comes-from)).* | With [part 15](websockets.md) |
+   | PBKDF2-HMAC-SHA-256 | SCRAM of PostgreSQL, and hashes of passwords made by other programs | With [part 13](postgres.md) |
+   | Argon2id | The hash of a password | With the fifth slice, after the preview |
+
+   What is built before the preview is what TLS and a client of HTTP need ([choice
+   3308](../../decisions/2026-12-11.md#the-start-of-the-part-of-cryptography)); the rest comes with the part that
+   needs it, and nothing built before it changes.
 
 ## Hashes and keys made from keys
 
 6. **Hashes as today's SHA-256:** `Sha384.of(read data)`, a `Sha512` fed piece by piece, `Sha1` for WebSocket.
    `Hmac.sha256`, `sha384` and `sha512`, `Hkdf` and `Pbkdf2` are written once in `std` over an interface its
-   hashes implement, and named by the hash, so a program writes no generic.
+   hashes implement, and named by the hash, so a program writes no generic. `Sha1` and `Pbkdf2` come with the
+   parts that need them.
 
 ## Encryption
 
@@ -143,7 +167,7 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
 
 ## Signatures and key exchange
 
-9. **A key knows its algorithm.** `PublicKey` is a union of the kinds (`Ed25519`, `EcdsaP256`, `EcdsaP384`,
+9. **A key knows its algorithm.** `PublicKey` is an `open` union of the kinds (`Ed25519`, `EcdsaP256`, `EcdsaP384`,
    `Rsa`), read from a file or a JWK, and it verifies only by the algorithms of its kind: an RSA key never checks a
    tag of HMAC, which is how a token that names its own algorithm (`alg: none`, or `HS256` with a public key used
    as the secret) has been forged elsewhere. `PrivateKey` is the same union, for signing.
@@ -162,15 +186,16 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
     bits, the largest Go's TLS takes since 2023, since checking a larger one costs a server its time. Signing uses
     the constant-time exponentiation of HACL\* with the key blinded.
 
-12. **Key exchange:** `X25519`, `P256` and the hybrid `X25519MlKem768`, each a key made for one exchange and wiped
-    after it; a public value from the other side that is not on its curve, or is the point of no value, is
-    `Invalid`.
+12. **Key exchange:** `X25519` and `P256`, each a key made for one exchange and wiped after it; a public value
+    from the other side that is not on its curve, or is the point of no value, is `Invalid`. The hybrid
+    `X25519MlKem768` comes after the preview, a third type beside them.
 
 ## Keys in files
 
 13. **The formats a program meets:** PEM (RFC 7468) holding PKCS #8 private keys and SPKI public keys, their DER
     read by a reader of ASN.1 written in SG that takes DER and nothing looser (the shortest length only, a depth of
-    32, a length that fits in what is left), and JWK (RFC 7517) for the keys a token's issuer publishes. The same
+    32, a length that fits in what is left). JWK (RFC 7517), for the keys a token's issuer publishes, comes with
+    the tokens of [part 8](http-middleware.md#who-asks-and-may-they). The same
     reader of DER reads the certificates of [part 12](tls.md#checking-the-other-side). A PKCS #8 file sealed with a
     password is not taken: a secret reaches a program through its settings or a `_FILE` of
     [part 6](http-framework.md#settings).
@@ -206,10 +231,25 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
 
 ## Errors
 
-17. **`CryptoError`:** `Invalid`, with nothing in it, for a tag, a signature or a public value that is wrong, so
+17. **`CryptoError`,** an `open` union: `Invalid`, with nothing in it, for a tag, a signature or a public value that is wrong, so
     that an error never tells which byte failed; `Key(string message)` for a file of a key that cannot be read,
     which is not a secret; `Length` for a nonce, a key or a place of the wrong size. A key's bytes are never in an
     error.
+
+## What grows without breaking
+
+What the part adds later, with no program changed ([choices 3146 to
+3152](../../decisions/2026-12-08.md#growing-without-breaking), [choice
+3309](../../decisions/2026-12-11.md#the-start-of-the-part-of-cryptography)):
+
+- **A kind of key or of signature.** `PublicKey`, `PrivateKey` and `Signature` are `open`: a `match` on them
+  outside `std` ends with `_`, so P-521 or a signature that stands against a quantum computer is one more variant.
+- **An error.** `CryptoError` is `open`.
+- **An algorithm.** A cipher, a hash or a key exchange is a type of its own beside the others
+  (`X25519MlKem768`, `Sha1`, `Pbkdf2`, `Password`), so each comes with the part that needs it.
+- **A faster arithmetic** takes the place of a file, as item 1 says; no interface changes.
+
+What cannot change: the bytes an algorithm gives, the formats of keys, and that a key is never a `byte[]`.
 
 ## Not taken
 
@@ -237,9 +277,14 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
 
 ## What it costs, and how it is measured
 
+The speed and the size are measured before the preview, when each module of the library is measured, and not
+slice by slice ([choice 3310](../../decisions/2026-12-11.md#the-start-of-the-part-of-cryptography)); the test of
+time that does not depend on a secret is a test of safety, and runs from the slice that writes the code it tests.
+
 - **Against Go's `crypto`, aws-lc as rustls uses it, .NET on Linux, and Zig's `std.crypto`:** AES-128-GCM and
   ChaCha20-Poly1305 for 16 bytes, 1 KB and 16 KB on one core; X25519, X25519MLKEM768, Ed25519 and ECDSA over P-256,
-  signed and verified, each a second; RSA-2048 signed and verified; Argon2id at the setting of item 14. A loss
+  signed and verified, each a second; RSA-2048 signed and verified; Argon2id at the setting of item 14, once it
+  is built. A loss
   in P-256, RSA or Ed25519 is mended by s2n-bignum, as item 1 says.
 - **Size:** a program that uses TLS's set against one that uses none, which must be the same as before.
 - **Time that does not depend on a secret:** the code SG writes itself (item 3, the padding of RSA, the comparison)
@@ -247,12 +292,18 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
 
 ## The slices
 
+The first four are built before the preview, the fifth after it (choices
+[3304](../../decisions/2026-12-11.md#what-is-built-before-the-preview) and
+[3308](../../decisions/2026-12-11.md#the-start-of-the-part-of-cryptography)).
+
 1. **The ground:** the wipe and the barrier in the compiler, the files of HACL\* taken in as files of the runtime,
-   SHA-384 and SHA-512 in SG with the instructions of ARM64, SHA-1, HMAC, HKDF, PBKDF2.
+   SHA-384 and SHA-512 in SG with the instructions of ARM64, HMAC, HKDF.
 2. **Encryption:** ChaCha20-Poly1305 and AES-GCM, with the code of ARM64.
-3. **Signatures and key exchange:** Ed25519, ECDSA over P-256 and P-384, RSA, X25519, ML-KEM-768 and the hybrid.
-4. **Keys in files:** the reader of DER, PEM, PKCS #8, SPKI, JWK, `ISigner`.
-5. **Passwords:** Argon2id on its threads, PBKDF2 verified, a verification against nothing.
+3. **Signatures and key exchange:** Ed25519, ECDSA over P-256 and P-384, RSA, X25519, P-256.
+4. **Keys in files:** the reader of DER, PEM, PKCS #8, SPKI, `ISigner`.
+5. **Passwords,** after the preview: Argon2id on its threads, PBKDF2 verified, a verification against nothing.
+
+With the part that needs each: SHA-1, PBKDF2, JWK, and ML-KEM-768 with the hybrid.
 
 Each slice is tested interpreted and compiled, under the sanitizers, with the vectors of NIST, the RFCs and
-Wycheproof; the readers of keys are fuzzed; each is measured before and after, the two taken in turns.
+Wycheproof; the readers of keys are fuzzed.

@@ -123,6 +123,8 @@ Nothing. Frames, HPACK and windows are code of `std`.
 
 ## The slices
 
+*The whole part comes after the preview ([choices 3304 and 3305](../../decisions/2026-12-11.md#what-is-built-before-the-preview)).*
+
 1. **Frames, HPACK, streams** on the server over TLS.
 2. **Windows, priorities, the bounds of proposal 7,** stopping.
 3. **The client,** and the server without TLS.
