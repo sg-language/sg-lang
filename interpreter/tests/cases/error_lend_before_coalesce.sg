@@ -1,0 +1,25 @@
+// `read` binds more tightly than `??`: `read Hex.decode(hex) ?? b` lends the `Result` alone, and
+// `??` cannot take the value out of a borrow. Where a borrow is wanted the hint lends the value
+// `??` gives, `read (a ?? b)`; elsewhere it keeps that value as it is, `a ?? b`.
+
+void show(read List<byte> bytes) {
+    print(bytes.length())
+}
+
+void lent(read string hex) {
+    show(read Hex.decode(read hex) ?? List<byte>())
+}
+
+void kept(read string hex) {
+    var bytes = read Hex.decode(read hex) ?? List<byte>()
+    print(bytes.length())
+}
+
+// A name is not put inside the parentheses: `read (r ?? b)` would take the value out of `r`.
+void named(read string hex) {
+    var decoded = Hex.decode(read hex)
+    show(read decoded ?? List<byte>())
+}
+
+void main() {
+}
