@@ -15,11 +15,15 @@
 //! `#include <...>`. A file of assembly (`.S`) is written as assembly at the level of the file
 //! (choice 3312), and a C file inside a guard, so that two C files of `std` made of it give it
 //! once.
+//!
+//! The files of fiat-crypto in `src/runtime/fiat/` (choice 3345) are taken in the same way, named
+//! `fiat/p384_64.c` from a C file of `std`. Their names carry the name of the file they are in, so
+//! none of them is given another, and a C file of `std` calls them by their own.
 
 include!(concat!(env!("OUT_DIR"), "/hacl_files.rs"));
 
 /// The C files of `std`, each by its path from `src/std/` and its text.
-static UNITS: &[(&str, &str)] = &[("crypto/hacl/chacha20poly1305.c", include_str!("std/crypto/hacl/chacha20poly1305.c")), ("crypto/hacl/aesgcm.c", include_str!("std/crypto/hacl/aesgcm.c")), ("crypto/hacl/x25519.c", include_str!("std/crypto/hacl/x25519.c")), ("crypto/hacl/p256.c", include_str!("std/crypto/hacl/p256.c")), ("crypto/hacl/ed25519.c", include_str!("std/crypto/hacl/ed25519.c"))];
+static UNITS: &[(&str, &str)] = &[("crypto/hacl/chacha20poly1305.c", include_str!("std/crypto/hacl/chacha20poly1305.c")), ("crypto/hacl/aesgcm.c", include_str!("std/crypto/hacl/aesgcm.c")), ("crypto/hacl/x25519.c", include_str!("std/crypto/hacl/x25519.c")), ("crypto/hacl/p256.c", include_str!("std/crypto/hacl/p256.c")), ("crypto/hacl/ed25519.c", include_str!("std/crypto/hacl/ed25519.c")), ("crypto/fiat/p384.c", include_str!("std/crypto/fiat/p384.c"))];
 
 /// The files HACL\* names that are `std`'s own to write: `config.h`, which its `configure` writes
 /// for the machine it runs on, and which says here on which processors the proven assembly is
@@ -39,6 +43,11 @@ const FOLDERS: [&str; 3] = ["gcc-compatible", "karamel/include", "karamel/krmlli
 
 /// The licence of the files (`dist/LICENSE.txt`), which goes with the compiler (choice 3311).
 pub const LICENSE: &str = include_str!("runtime/hacl/LICENSE.txt");
+
+/// The licence of the files of fiat-crypto, the MIT licence of the three it is under, which goes
+/// with the compiler (choice 3345), and the list of authors it names.
+pub const FIAT_LICENSE: &str = include_str!("runtime/fiat/LICENSE-MIT");
+pub const FIAT_AUTHORS: &str = include_str!("runtime/fiat/AUTHORS");
 
 /// The path of the C file `written` (`./hacl/chacha20poly1305.c`) names in a file of the module
 /// of `std` whose folder is `folder` (`crypto`), if `std` has it.
@@ -72,10 +81,14 @@ fn plain(path: &str) -> String {
 }
 
 /// The file an `#include "name"` in a file of `folder` names: beside that file, then in the
-/// folders HACL\* is compiled with.
+/// folders HACL\* is compiled with; `fiat/...` is a file of fiat-crypto.
 fn find(folder: &str, name: &str) -> Option<&'static (&'static str, &'static str)> {
     let places = std::iter::once(folder).chain(FOLDERS).map(|base| plain(&format!("{base}/{name}")));
-    places.filter_map(|place| FILES.iter().find(|(path, _)| *path == place)).next().or_else(|| OURS.iter().find(|(ours, _)| *ours == name))
+    places
+        .filter_map(|place| FILES.iter().find(|(path, _)| *path == place))
+        .next()
+        .or_else(|| FIAT.iter().find(|(path, _)| *path == name))
+        .or_else(|| OURS.iter().find(|(ours, _)| *ours == name))
 }
 
 /// A file of assembly as C: assembly at the level of the file, a line a line (choice 3312). A
@@ -210,8 +223,9 @@ fn expand(path: &'static str, text: &'static str, certain: bool, written: &mut W
     let own = isize::from(guarded(text));
     let mut depth = 0;
     // A C file of HACL\* gives its own names to what it keeps to itself, from after the files it
-    // includes (all at its top) to its end.
-    let kept = if path.ends_with(".c") { statics(text) } else { Vec::new() };
+    // includes (all at its top) to its end. One of fiat-crypto keeps its names, which carry the
+    // name of its file, so that the C file of `std` that includes it calls them.
+    let kept = if path.ends_with(".c") && !path.starts_with("fiat/") { statics(text) } else { Vec::new() };
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
     let start = lines.iter().rposition(|line| included(line).is_some()).map_or(0, |at| at + 1);
     let guard = once_only(text).then(|| once(path));
@@ -236,7 +250,7 @@ fn expand(path: &'static str, text: &'static str, certain: bool, written: &mut W
         if ABSENT.contains(&name) {
             continue;
         }
-        let (inner, file) = *find(folder, name).unwrap_or_else(|| panic!("`{name}`, which `{path}` includes, is not in `src/runtime/hacl/`"));
+        let (inner, file) = *find(folder, name).unwrap_or_else(|| panic!("`{name}`, which `{path}` includes, is not in `src/runtime/hacl/` or `src/runtime/fiat/`"));
         if inner.ends_with(".S") {
             assembly(inner, file, out);
             continue;
@@ -307,8 +321,30 @@ mod tests {
         }
     }
 
+    /// The files of fiat-crypto are those of its commit in the same way (choice 3345).
+    #[test]
+    fn the_files_of_fiat_are_those_of_the_commit() {
+        let sums = include_str!("runtime/fiat/SHA256SUMS");
+        let listed: Vec<(&str, &str)> = sums.lines().map(|line| line.split_once("  ").expect("a hash, two spaces, a path")).collect();
+        let hash = |text: &str| {
+            let mut sum = crate::sha256::Sha256::default();
+            sum.update(text.as_bytes());
+            crate::sha256::hex(&sum.finish())
+        };
+        let mut files: Vec<(&str, &str)> = FIAT.iter().map(|(path, text)| (path.strip_prefix("fiat/").unwrap(), *text)).collect();
+        files.push(("AUTHORS", FIAT_AUTHORS));
+        files.push(("LICENSE-MIT", FIAT_LICENSE));
+        files.sort();
+        assert_eq!(listed.iter().map(|(_, path)| *path).collect::<Vec<_>>(), files.iter().map(|(path, _)| *path).collect::<Vec<_>>(), "`SHA256SUMS` names the files of `src/runtime/fiat/`, in order");
+        for ((sum, path), (_, text)) in listed.iter().zip(&files) {
+            assert_eq!(*sum, hash(text), "{path} is not the file `SHA256SUMS` names");
+            assert!(!text.contains('\r'), "{path} has a line that ends in \\r\\n");
+        }
+    }
+
     /// Every C file of `std` is written out whole: no `#include "..."` is left for the C compiler
-    /// to look for, and every file of `src/runtime/hacl/` is in one of them.
+    /// to look for, and every file of `src/runtime/hacl/` and `src/runtime/fiat/` is in one of
+    /// them.
     #[test]
     fn every_c_file_of_std_is_whole() {
         let mut all = String::new();
@@ -319,7 +355,7 @@ mod tests {
             assert!(text.lines().all(|line| included(line).is_none()), "{unit} still includes a file by its name");
             all.push_str(&text);
         }
-        for (path, file) in FILES {
+        for (path, file) in FILES.iter().chain(FIAT) {
             let line = file.lines().find(|line| line.len() > 24 && !line.trim_start().starts_with(['#', '/', '*'])).unwrap_or_else(|| panic!("{path} has no line of its own"));
             assert!(all.contains(line), "{path} is in no C file of `std`: nothing uses it");
         }

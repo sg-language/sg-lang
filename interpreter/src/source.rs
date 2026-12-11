@@ -244,6 +244,7 @@ pub static STD_MODULES: &[StdModule] = &[
             ("crypto/x25519.sg", include_str!("std/crypto/x25519.sg"), &["X25519"]),
             ("crypto/p256.sg", include_str!("std/crypto/p256.sg"), &["P256", "Signature", "PublicKey", "PrivateKey"]),
             ("crypto/signature.sg", include_str!("std/crypto/signature.sg"), &["Signature", "PublicKey", "PrivateKey"]),
+            ("crypto/p384.sg", include_str!("std/crypto/p384.sg"), &["Signature", "PublicKey", "PrivateKey"]),
         ],
         types: &["ChaCha20Poly1305", "CryptoError", "Aes128Gcm", "Aes256Gcm", "X25519", "P256", "Signature", "PublicKey", "PrivateKey"],
     },
@@ -1216,11 +1217,11 @@ test \"written before it\" {
         assert!(said.contains("panic: bytes read in place are written at 3, before 4, where what was lent ends: a mistake of std, not of the program\n"), "{said}");
     }
 
-    /// The nonce of ECDSA over P-256 is RFC 6979's, and with its random bytes that of
+    /// The nonce of ECDSA over P-256 and P-384 is RFC 6979's, and with its random bytes that of
     /// draft-irtf-cfrg-det-sigs-with-noise (choice 3338). No program reaches it without the
     /// random bytes `sign` draws, so a file of tests is added to `std.crypto` here: the RFC's
-    /// vectors (appendix A.2.5), a hash that is not below the order of the curve, and fixed bytes
-    /// in place of the random ones, whose signature was worked out apart from SG.
+    /// vectors (appendices A.2.5 and A.2.6), a hash that is not below the order of the curve, and
+    /// fixed bytes in place of the random ones, whose signature was worked out apart from SG.
     #[test]
     fn the_nonce_of_ecdsa_is_that_of_rfc_6979() {
         let probe = "List<byte> signed(read string message, read string hash, read string noise) {
@@ -1236,6 +1237,19 @@ test \"written before it\" {
     return signP256(read secret, read digest, read random)
 }
 
+List<byte> signed384(read string message, read string hash, read string noise) {
+    var secret = Hex.decode(\"6b9d3dad2e1b8c1c05b19875b6659f4de23c3b667bf297ba9aa47740787137d896d5724e4c70a825f872c9ea60d2edf5\") ?? List<byte>()
+    var digest = byte[48]
+    if message == \"\" {
+        var bytes = Hex.decode(hash) ?? List<byte>()
+        digest.copyFrom(read bytes)
+    } else {
+        digest = Sha384.of(message.asBytes())
+    }
+    var random = Hex.decode(noise) ?? List<byte>()
+    return signP384(read secret, read digest, read random)
+}
+
 test \"the vectors of RFC 6979\" {
     assert(Hex.encode(read signed(\"sample\", \"\", \"\")) == \"3046022100efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716022100f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8\")
     assert(Hex.encode(read signed(\"test\", \"\", \"\")) == \"3045022100f1abb023518351cd71d881567b1ea663ed3efcf6c5132b354f28d3b0b7d383670220019f4113742a2b14bd25926b49c649155f267e60d3814b4c0cc84250e46f0083\")
@@ -1247,6 +1261,19 @@ test \"a hash not below the order\" {
 
 test \"random bytes as the draft puts them\" {
     assert(Hex.encode(read signed(\"sample\", \"\", \"0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20\")) == \"30460221008f921763c1baa901677fce6df8f6459a7e4d16d80ebd445ef9777c2f1e0517a402210081d38968695b0309dfe50026d2456411d823e07e22e536d67236d5d5d08444dd\")
+}
+
+test \"the vectors of RFC 6979 over P-384\" {
+    assert(Hex.encode(read signed384(\"sample\", \"\", \"\")) == \"306602310094edbb92a5ecb8aad4736e56c691916b3f88140666ce9fa73d64c4ea95ad133c81a648152e44acf96e36dd1e80fabe4602310099ef4aeb15f178cea1fe40db2603138f130e740a19624526203b6351d0a3a94fa329c145786e679e7b82c71a38628ac8\")
+    assert(Hex.encode(read signed384(\"test\", \"\", \"\")) == \"30660231008203b63d3c853e8d77227fb377bcf7b7b772e97892a80f36ab775d509d7a5feb0542a7f0812998da8f1dd3ca3cf023db023100ddd0760448d42d8a43af45af836fce4de8be06b485e9b61b827c2f13173923e06a739f040649a667bf3b828246baa5a5\")
+}
+
+test \"a hash not below the order of P-384\" {
+    assert(Hex.encode(read signed384(\"\", \"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\", \"\")) == \"3066023100d80ff7df60149e5cedb63fac36c3f0c16c47fbf93d40090804dbbaa45249ba8c11475f1b5844cdad9e2dd9528077dab8023100d3e3b8ed8c6bef24339475f39c4223a498647c34f90a5ef26f6f6739bd81a8f9b9acf711f6c2a887a18c64ca2bda854e\")
+}
+
+test \"random bytes as the draft puts them, over P-384\" {
+    assert(Hex.encode(read signed384(\"sample\", \"\", \"0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30\")) == \"306502305ba4031e9f055551e5a3857b61f2d425f9a0d5356ef2c5fdc01c0d77a0e2daed5a96988dd6ee3c94187e59c7c4a16b86023100b756a0b1e1b1c6c38818fafb24b1f276b55cb0ac8ca9379a08bcbc00389dbcdf075f2340889a176dc5c96df01b2e7e98\")
 }
 ";
         let mut sources = Sources::single("void main() {\n    _ = PrivateKey.ed25519(read byte[32])\n    _ = Hex.encode(read byte[1])\n}\n", "probe.sg");
@@ -1260,7 +1287,7 @@ test \"random bytes as the draft puts them\" {
         };
         let said = String::from_utf8(out).expect("text");
         assert!(passed, "{said}");
-        assert_eq!(said.lines().filter(|line| line.starts_with("ok    std.crypto: ")).count(), 3, "{said}");
+        assert_eq!(said.lines().filter(|line| line.starts_with("ok    std.crypto: ")).count(), 6, "{said}");
     }
 
     /// The names `build.rs` keeps for the language's own module (choice 2636) are those its files
