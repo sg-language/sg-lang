@@ -17,6 +17,7 @@ of `std`; all are modules inside `std` since choices 2964 and 2972 to 2976
 | [`os/`](os/README.md) | Other programs, the environment, signals and the terminal | `Command`, `Process`, `Pipeline`, `ExitStatus`, `ProcessError`, `ProcessChange`, `Environment`, `VariableError`, `Signal`, `Signals`, `SignalListener`, `Terminal`, `TerminalSize`, `RawMode` | [Programs and the system](https://sg-lang.org/library/process) |
 | [`net/`](net/README.md) | Addresses and datagram sockets, and the options of a datagram socket: broadcast, the time to live, the buffers, a shared port and multicast | `SocketAddress`, `UdpSocket`, `Received`, `UdpOptions`, `Multicast` | [Network](https://sg-lang.org/library/network), [Socket options](https://sg-lang.org/library/netoptions) |
 | [`hash/`](hash/README.md) | SHA-256, SHA-384 and SHA-512, HMAC and HKDF over them, a comparison in constant time, CRC-32 and Adler-32 | `Sha256`, `Sha384`, `Sha512`, `Hmac`, `Hkdf`, `Bytes`, `Crc32`, `Adler32` | [SHA-2, HMAC and HKDF](https://sg-lang.org/library/hash), [CRC-32 and Adler-32](https://sg-lang.org/library/checksum) |
+| [`crypto/`](crypto/README.md) | A message sealed under a key both sides hold and opened only when nothing of it was changed (ChaCha20-Poly1305), over the C of HACL\* | `ChaCha20Poly1305`, `CryptoError` | [Encryption](https://sg-lang.org/library/crypto) |
 | [`unicode/`](unicode/README.md) | The general category of a character, and the normal forms of Unicode (NFC, NFD, NFKC, NFKD) | `UnicodeCategory`, `Unicode`, `NormalizationForm` | [Normal forms of Unicode](https://sg-lang.org/library/unicode) |
 | [`json/`](json/README.md) | JSON read strictly, looked into, built and written back; a reader of tokens | `Json`, `JsonValue`, `JsonObject`, `JsonOptions`, `JsonError`, `JsonErrorKind`, `JsonReader`, `JsonToken`, `JsonText`, `JsonWriter` | [JSON](https://sg-lang.org/library/json) |
 | [`regex/`](regex/README.md) | Regular expressions matched in a time that grows with the text and no more | `Regex`, `RegexMatch`, `RegexCaptures`, `RegexError`, `RegexErrorKind` | [Regular expressions](https://sg-lang.org/library/regex) |
@@ -75,7 +76,7 @@ archive are one when they differ only in their normal form).
 ## Tests
 
 - `interpreter/tests/std/<name>/` holds the tests of `std.json`, `std.regex`, `std.compression`, `std.http`,
-  `std.encoding`, `std.commandline`, `std.unicode`, `std.net` and `std.sql`: programs of one file, each with
+  `std.encoding`, `std.commandline`, `std.unicode`, `std.net`, `std.sql` and `std.crypto`: programs of one file, each with
   the `.out` file of what it prints, as `interpreter/tests/cases` does. The tests of `std.files`, `std.os`
   and `std.hash`, and of the files at the top, are in `interpreter/tests/cases`, where they were before they
   had folders (`ok_files`, `ok_path`, `ok_process_run`, `ok_signals_next`, `ok_sha256`, `ok_crc32` and the

@@ -258,8 +258,12 @@ pub fn links<'p>(prog: &'p Program, used: &[String]) -> (Vec<&'p crate::ast::For
     (libs, files)
 }
 
-/// The text a C file is taken into a unit with: as a string of C.
+/// The text a C file is taken into a unit with: as a string of C. A C file of `std` is on no
+/// disk, and is written out whole (`hacl::text`, choice 3314).
 pub fn include_line(path: &str) -> String {
+    if let Some(text) = crate::hacl::text(path) {
+        return text;
+    }
     format!("#include \"{}\"\n", path.replace('\\', "\\\\").replace('"', "\\\""))
 }
 

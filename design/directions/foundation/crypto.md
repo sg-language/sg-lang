@@ -171,9 +171,21 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
    for 2³² messages under one key; `std`'s own users (the key ring) count what a key has sealed and move to the
    next key well before that, as ASP.NET Core's data protection moves its keys every 90 days.
 
+   *Built with the second slice ([choices 3322 to
+   3329](../../decisions/2026-12-11.md#encryption-chacha20-poly1305)):* `ChaCha20Poly1305` in the new module
+   `std.crypto`. The lengths of the key and of the nonce are in their types (`read byte[32]`, `read byte[12]`),
+   so another length does not compile and `seal` gives no error. `sealed` has exactly 16 bytes more than the
+   text, and another length is a panic; a `sealed` shorter than a tag is `Invalid`, since it comes from
+   outside. An interpreted program runs the same C, built before it starts.
+
 8. **Keys are their own types,** never a `byte[]` passed about: not `ICopyable`, with no `==`, written as `***`
    when formatted, wiped by `dispose`. A key is made from bytes the program has (a setting, a file) or from
    `SecureRandom`.
+
+   *Built with the second slice:* the bytes of a key lie in memory of their own, so a key that moves copies
+   none of them and `dispose` wipes the one place they are in ([choice
+   3329](../../decisions/2026-12-11.md#encryption-chacha20-poly1305)). The bytes a key is made from are the
+   program's own to wipe.
 
 ## Signatures and key exchange
 
@@ -246,6 +258,11 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
     which is not a secret; `Length` for a nonce, a key or a place of the wrong size. A key's bytes are never in an
     error.
 
+    *Built with the second slice ([choice 3326](../../decisions/2026-12-11.md#encryption-chacha20-poly1305)):*
+    `CryptoError` starts with `Invalid` alone. The lengths of a key and of a nonce are in their types and the
+    length of a place is the program's own, a panic, so nothing gives `Length`; it comes if something does.
+    `Key` comes with the fourth slice.
+
 ## What grows without breaking
 
 What the part adds later, with no program changed ([choices 3146 to
@@ -314,7 +331,9 @@ The first four are built before the preview, the fifth after it (choices
    SHA-512 in SG with the instructions of ARM64, HMAC, HKDF.
 2. **Encryption:** the files of HACL\* taken in as files of the runtime ([choice
    3314](../../decisions/2026-12-11.md#the-ground-of-cryptography)), ChaCha20-Poly1305 and AES-GCM, with the code
-   of ARM64.
+   of ARM64. *The first half was built on 11 December 2026 ([choices 3322 to
+   3329](../../decisions/2026-12-11.md#encryption-chacha20-poly1305)):* the files of HACL\*, and
+   ChaCha20-Poly1305. AES-GCM and the test of time that does not depend on a secret are the other half.
 3. **Signatures and key exchange:** Ed25519, ECDSA over P-256 and P-384, RSA, X25519, P-256.
 4. **Keys in files:** the reader of DER, PEM, PKCS #8, SPKI, `ISigner`.
 5. **Passwords,** after the preview: Argon2id on its threads, PBKDF2 verified, a verification against nothing.

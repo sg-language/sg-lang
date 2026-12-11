@@ -100,6 +100,10 @@ fn needs(expr: &Expr) -> Option<(Span, String)> {
                     "a fractional number is read with C's library (`strtod`)".to_string()
                 }
                 _ => match &expr.kind {
+                    // The C of HACL* that `std` carries reads the headers of C's library (choice 3314).
+                    ExprKind::Call { name, callee: Callee::Extern, .. } if crate::ast::short_name(name).starts_with("Hacl_") && crate::source::std_module(crate::ast::module_of(name)).is_some() => {
+                        "its arithmetic is the C of HACL*, which is written over C's library".to_string()
+                    }
                     ExprKind::Method { recv, name, callee: Callee::Plain, .. } if matches!(recv.ty, Ty::Float(_)) && (MATH.contains(&name.as_str()) || MATH_EXACT.contains(&name.as_str())) => {
                         format!("`{name}` is a function of C's library (`<math.h>`)")
                     }

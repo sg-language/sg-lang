@@ -114,6 +114,7 @@ CancellationSource	library type	Types of the library	a type of the library, in T
 CancellationToken	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#cancellationsource-and-cancellationtoken
 Cancelled	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#cancellationsource-and-cancellationtoken
 CFunc	library type	Types of the library	a pointer to a function as C calls it: an export function of SG or a function of C, called inside unsafe, and null where C has none	cfunc	https://sg-lang.org/reference/cfunc
+ChaCha20Poly1305	library type	Types of the library	a type of the library, in Encryption		https://sg-lang.org/library/crypto
 Channel	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#channelt-and-sendert
 Clock	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#clock
 Command	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#command
@@ -123,6 +124,7 @@ CommandLineError	library type	Types of the library	a type of the library, in The
 CompressError	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression#streams
 Compressor	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression#streams
 Crc32	library type	Types of the library	a type of the library, in CRC-32 and Adler-32		https://sg-lang.org/library/checksum
+CryptoError	library type	Types of the library	a type of the library, in Encryption		https://sg-lang.org/library/crypto
 CString	library type	Types of the library	a type of the library, in Memory and C		https://sg-lang.org/library/memory#cstring
 DateError	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#dateerror
 DateTime	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#datetime
@@ -250,6 +252,7 @@ Collections	module	Modules of the library	arrays, slices, List, HashMap and Hash
 Compression	module	Modules of the library	Deflate, Zlib and Gzip, both ways, at once or as a stream; zlib's bytes at every level, and a limit on what is opened		https://sg-lang.org/library/compression
 CRC-32 and Adler-32	module	Modules of the library	Crc32, the checksum of gzip, PNG and ZIP, and Adler32, the checksum of zlib, at once or piece by piece		https://sg-lang.org/library/checksum
 Databases	module	Modules of the library	Sql, DbValue, DbError and the three interfaces of a database, IDriver, IConnection and IRows; code written against them runs on every driver, chosen by an address		https://sg-lang.org/library/sql
+Encryption	module	Modules of the library	ChaCha20Poly1305 and CryptoError, a message sealed under a key both sides hold and opened only when nothing of it was changed		https://sg-lang.org/library/crypto
 Files and folders	module	Modules of the library	File, StreamReader and StreamWriter, the standard streams, Directory and watching a folder, Path, FileInfo and IoError		https://sg-lang.org/library/files
 Hex, Base64 and percent	module	Modules of the library	Hex, Base64 and the percent-encoding of URLs, bytes written as text and read back, strictly; and the model every format implements		https://sg-lang.org/library/encoding
 HTTP	module	Modules of the library	HttpConnection, the server's side of HTTP/1.1, a request pulled and answered at a time, read where it lies, with the limits a server on the internet needs on from the start		https://sg-lang.org/library/http

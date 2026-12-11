@@ -1,0 +1,14 @@
+// `seal` writes the text and a tag of 16 bytes: the place for them has exactly that many bytes,
+// and any other length is a mistake of the program, a panic that says both (choice 3325).
+void main() {
+    var secret = byte[32]
+    var key = ChaCha20Poly1305(read secret)
+    var nonce = byte[12]
+    var text = "nine bytes".asBytes()
+    var sealed = List<byte>.repeat(0, text.length() + 16)
+    key.seal(read nonce, text, "".asBytes(), ref sealed)
+    print(sealed.length())
+    var short = List<byte>.repeat(0, text.length())
+    key.seal(read nonce, text, "".asBytes(), ref short)
+    print("not reached")
+}

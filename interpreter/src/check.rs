@@ -1106,6 +1106,7 @@ fn std_makers(short: &str) -> &'static str {
         "Hmac" => "nothing is made: the functions are called on the type, `Hmac.sha256(read key, read data)`",
         "Hkdf" => "nothing is made: the functions are called on the type, `Hkdf.sha256(read secret, read salt, read info, ref target)`",
         "Bytes" => "nothing is made: the function is called on the type, `Bytes.equalInConstantTime(read a, read b)`",
+        "ChaCha20Poly1305" => "`ChaCha20Poly1305(read secret)`, from 32 secret bytes (a `byte[32]`)",
         "Adler32" => "`Adler32()`, then `a.update(read bytes)` and `a.value()`; or `Adler32.of(read bytes)` at once",
         "DateTime" => "`DateTime.utc(year, month, day, hour, minute, second)`, `DateTime.fromUnixSeconds(n)`",
         _ => STD_MADE_ON_THE_TYPE,

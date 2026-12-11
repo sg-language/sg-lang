@@ -48,6 +48,35 @@ fn main() {
     std::fs::write(Path::new(&std::env::var("OUT_DIR").unwrap()).join("help.rs"), code).unwrap();
     std_names(&root);
     system_names(&root);
+    hacl_files(&root);
+}
+
+/// The files of HACL\* in `src/runtime/hacl/` (choice 3311), each by its path from there and its
+/// text, for `src/hacl.rs`: a file taken in needs no line of Rust. `README.md`, `SHA256SUMS` and
+/// `LICENSE.txt` at the top are not C.
+fn hacl_files(root: &str) {
+    println!("cargo:rerun-if-changed=src/runtime/hacl");
+    let top = Path::new(root).join("src").join("runtime").join("hacl");
+    let mut files: Vec<(String, String)> = Vec::new();
+    let mut folders = vec![(top.clone(), String::new())];
+    while let Some((folder, prefix)) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            let name = format!("{prefix}{}", path.file_name().unwrap().to_str().unwrap());
+            if path.is_dir() {
+                folders.push((path, format!("{name}/")));
+            } else if !prefix.is_empty() {
+                files.push((name, path.to_str().unwrap().to_string()));
+            }
+        }
+    }
+    files.sort();
+    let mut code = String::from("/// The files of HACL* `std` carries, by their paths in `src/runtime/hacl/`.\npub(crate) static FILES: &[(&str, &str)] = &[\n");
+    for (name, path) in &files {
+        code.push_str(&format!("    ({name:?}, include_str!({path:?})),\n"));
+    }
+    code.push_str("];\n");
+    std::fs::write(Path::new(&std::env::var("OUT_DIR").unwrap()).join("hacl_files.rs"), code).unwrap();
 }
 
 /// `src/c_system_names.txt`, a name a line in the order of their bytes, written as a byte for

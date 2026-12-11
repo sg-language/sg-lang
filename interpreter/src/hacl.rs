@@ -1,0 +1,188 @@
+//! The C of HACL\* that `std` carries (choices 3115, 3311 and 3314).
+//!
+//! The files of `src/runtime/hacl/` are those of one commit of HACL\*, byte for byte, in the
+//! folders its `dist/` has them in; `SHA256SUMS` there holds the hash of each, and the tests of
+//! this file hold them to it. A file of `std` reaches them as a program reaches a C file of its
+//! own: `extern "./hacl/chacha20poly1305.c" { ... }` names a C file beside it (`UNITS`), a few
+//! `#include` lines that say which files of HACL\* it is made of.
+//!
+//! A program is one file of C, and the interpreter builds one for the functions of C a program
+//! calls, so no file of HACL\* is given to the C compiler by its path: `text` writes a C file of
+//! `std` out whole, each `#include "..."` in it replaced by the text of the file it names, found
+//! as the C compiler finds it (beside the file that names it, then in the three folders HACL\*
+//! is compiled with). Every such line is replaced where it stands, inside a condition too, so the
+//! C compiler takes what it would have taken from the files; the headers of the system stay as
+//! `#include <...>`.
+
+include!(concat!(env!("OUT_DIR"), "/hacl_files.rs"));
+
+/// The C files of `std`, each by its path from `src/std/` and its text.
+static UNITS: &[(&str, &str)] = &[("crypto/hacl/chacha20poly1305.c", include_str!("std/crypto/hacl/chacha20poly1305.c"))];
+
+/// What the path of a C file of `std` starts with, where a C file of a program has the place it
+/// lies at.
+pub const BUILT_IN: &str = "<built-in>/std/";
+
+/// The folders HACL\* is compiled with (`-I`), from `src/runtime/hacl/`.
+const FOLDERS: [&str; 3] = ["gcc-compatible", "karamel/include", "karamel/krmllib/dist/minimal"];
+
+/// The licence of the files (`dist/LICENSE.txt`), which goes with the compiler (choice 3311).
+pub const LICENSE: &str = include_str!("runtime/hacl/LICENSE.txt");
+
+/// The path of the C file `written` (`./hacl/chacha20poly1305.c`) names in a file of the module
+/// of `std` whose folder is `folder` (`crypto`), if `std` has it.
+pub fn path(folder: &str, written: &str) -> Option<String> {
+    let name = format!("{folder}/{}", written.strip_prefix("./")?);
+    UNITS.iter().any(|(unit, _)| *unit == name).then(|| format!("{BUILT_IN}{name}"))
+}
+
+/// The C file of `std` at `path` (one `path` gave), written out whole.
+pub fn text(path: &str) -> Option<String> {
+    let name = path.strip_prefix(BUILT_IN)?;
+    let (_, unit) = *UNITS.iter().find(|(unit, _)| *unit == name)?;
+    let mut out = String::new();
+    expand("", unit, true, &mut Written::default(), &mut out);
+    Some(out)
+}
+
+/// `path` without its `.` and `..`, as the table of the files names it.
+fn plain(path: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            _ => parts.push(part),
+        }
+    }
+    parts.join("/")
+}
+
+/// The file an `#include "name"` in a file of `folder` names: beside that file, then in the
+/// folders HACL\* is compiled with.
+fn find(folder: &str, name: &str) -> Option<&'static (&'static str, &'static str)> {
+    let places = std::iter::once(folder).chain(FOLDERS).map(|base| plain(&format!("{base}/{name}")));
+    places.filter_map(|place| FILES.iter().find(|(path, _)| *path == place)).next()
+}
+
+/// The name between the quotes of an `#include "..."` line.
+fn included(line: &str) -> Option<&str> {
+    let rest = line.trim_start().strip_prefix('#')?.trim_start().strip_prefix("include")?.trim_start();
+    rest.strip_prefix('"')?.split('"').next()
+}
+
+/// Whether a header keeps itself from being read twice: its first line that is not a comment
+/// asks whether a name is defined, and the next defines it.
+fn guarded(text: &str) -> bool {
+    let mut lines = text.lines().map(str::trim).filter(|line| line.starts_with('#'));
+    match (lines.next().and_then(|line| line.strip_prefix("#ifndef ")), lines.next().and_then(|line| line.strip_prefix("#define "))) {
+        (Some(asked), Some(defined)) => asked.trim() == defined.trim(),
+        _ => false,
+    }
+}
+
+/// What a line of the preprocessor does to how deep in conditions the lines after it are.
+fn deeper(line: &str) -> isize {
+    let Some(word) = line.trim_start().strip_prefix('#').map(str::trim_start) else { return 0 };
+    match word {
+        _ if word.starts_with("if") => 1,
+        _ if word.starts_with("endif") => -1,
+        _ => 0,
+    }
+}
+
+/// What is being written out, and what has been.
+#[derive(Default)]
+struct Written {
+    /// The files being written out, the innermost last.
+    open: Vec<&'static str>,
+    /// The headers with a guard that were written out where the C compiler reads them whatever
+    /// is defined: their guards are defined from there on.
+    read: Vec<&'static str>,
+}
+
+/// Writes `text`, the file at `path`, with each `#include "..."` line replaced by its file.
+///
+/// A header is written out once where that changes nothing for the C compiler: one with a guard
+/// that was read for certain (named outside every condition but the guards of the files that
+/// lead to it) has its guard defined, so a later line that names it gives nothing. The headers
+/// also include each other in rings, which their guards end the same way: a file named again
+/// while it is being written out gives nothing. A file named inside a condition is written out
+/// there each time, since only the C compiler knows whether it is read. `certain` says whether
+/// this file is read for certain.
+fn expand(path: &'static str, text: &'static str, certain: bool, written: &mut Written, out: &mut String) {
+    let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+    let own = isize::from(guarded(text));
+    let mut depth = 0;
+    written.open.push(path);
+    for line in text.split_inclusive('\n') {
+        let Some(name) = included(line) else {
+            depth += deeper(line);
+            out.push_str(line);
+            continue;
+        };
+        let (inner, file) = *find(folder, name).unwrap_or_else(|| panic!("`{name}`, which `{path}` includes, is not in `src/runtime/hacl/`"));
+        if written.read.contains(&inner) {
+            continue;
+        }
+        if written.open.contains(&inner) {
+            assert!(guarded(file), "`{inner}` includes itself and has no guard");
+            continue;
+        }
+        let sure = certain && depth <= own;
+        expand(inner, file, sure, written, out);
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+        if sure && guarded(file) {
+            written.read.push(inner);
+        }
+    }
+    written.open.pop();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every file is the one `SHA256SUMS` names, byte for byte, and it names no other: a file
+    /// of HACL\* changes only with its line there (choice 3311).
+    #[test]
+    fn the_files_are_those_of_the_commit() {
+        let sums = include_str!("runtime/hacl/SHA256SUMS");
+        let listed: Vec<(&str, &str)> = sums.lines().map(|line| line.split_once("  ").expect("a hash, two spaces, a path")).collect();
+        let hash = |text: &str| {
+            let mut sum = crate::sha256::Sha256::default();
+            sum.update(text.as_bytes());
+            crate::sha256::hex(&sum.finish())
+        };
+        let mut files: Vec<(&str, &str)> = FILES.to_vec();
+        files.push(("LICENSE.txt", LICENSE));
+        files.sort();
+        assert_eq!(listed.iter().map(|(_, path)| *path).collect::<Vec<_>>(), files.iter().map(|(path, _)| *path).collect::<Vec<_>>(), "`SHA256SUMS` names the files of `src/runtime/hacl/`, in order");
+        for ((sum, path), (_, text)) in listed.iter().zip(&files) {
+            assert_eq!(*sum, hash(text), "{path} is not the file `SHA256SUMS` names");
+            assert!(!text.contains('\r'), "{path} has a line that ends in \\r\\n");
+        }
+    }
+
+    /// Every C file of `std` is written out whole: no `#include "..."` is left for the C compiler
+    /// to look for, and every file of `src/runtime/hacl/` is in one of them.
+    #[test]
+    fn every_c_file_of_std_is_whole() {
+        let mut all = String::new();
+        for (unit, _) in UNITS {
+            let (folder, name) = unit.split_once('/').unwrap();
+            let path = path(folder, &format!("./{name}")).expect("a C file of `std`");
+            let text = text(&path).unwrap();
+            assert!(text.lines().all(|line| included(line).is_none()), "{unit} still includes a file by its name");
+            all.push_str(&text);
+        }
+        for (path, file) in FILES {
+            let line = file.lines().find(|line| line.len() > 24 && !line.trim_start().starts_with(['#', '/', '*'])).unwrap_or_else(|| panic!("{path} has no line of its own"));
+            assert!(all.contains(line), "{path} is in no C file of `std`: nothing uses it");
+        }
+    }
+}

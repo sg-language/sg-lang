@@ -20,6 +20,7 @@ pub mod help;
 pub mod index;
 pub mod ffi;
 pub mod freestanding;
+pub mod hacl;
 pub mod interp;
 pub mod input;
 pub mod lent;
@@ -142,6 +143,16 @@ fn c_files(prog: &mut ast::Program, sources: &Sources) -> Result<(), Diag> {
             return Ok(());
         }
         let file = sources.file_at(foreign.span.start);
+        // A file of a module inside `std` names a C file `std` carries (choice 3314), which is on
+        // no disk: read from its sources in a folder too, it is the one built into `sg`.
+        if let Some(inner) = source::std_module(&file.module) {
+            let Some(path) = hacl::path(inner.name, written) else {
+                return Err(Diag::error(foreign.span, format!("`std` carries no C file `{written}` for its module `{}`", inner.name)));
+            };
+            found.insert(foreign.span.start, path.clone());
+            foreign.path = Some(path);
+            return Ok(());
+        }
         // A package brings SG and no C: `sg` compiles no C a package gives (choice 1560).
         if !file.map.prefix.is_empty() {
             return Err(Diag::error(foreign.span, format!("a package does not bring C of its own: `{written}` is in the package `{}`", file.map.prefix))

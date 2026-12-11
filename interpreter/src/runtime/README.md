@@ -54,6 +54,12 @@ carries it, byte for byte, comments too. So a note about a whole file goes into 
 | `table.c` | `TABLE` | The hash table of a `HashMap` or a `HashSet`: a template, written once for each type of table, whose `@` marks `emit_c.rs` fills in | a program with a map or a set, where its types are written |
 | `test_runner.c` | `TEST_RUNNER` | Each `test` block run in a process of its own | a program of tests, last |
 
+The folder [`hacl/`](hacl/README.md) is not of this table: it holds the C of HACL\*, the arithmetic of the
+ciphers of `std.crypto`, as the files of one commit, byte for byte. That C is no part `emit_c.rs` puts in by a
+name: a file of `std` names it as a program names a C file of its own (`extern "./hacl/chacha20poly1305.c"`),
+and `src/hacl.rs` writes it out whole at the end of the C of a program that uses it
+([choice 3314](../../../design/decisions/2026-12-11.md#the-ground-of-cryptography)).
+
 Changing a file changes what every program that carries it is built from: the tests of the
 interpreter (`cargo test`) build and run programs of each kind on every system.
 `a_small_program_carries_a_small_runtime` in `tests/cli.rs` holds the smallest program to `core.c`

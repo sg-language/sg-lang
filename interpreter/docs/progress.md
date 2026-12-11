@@ -1240,5 +1240,8 @@ cryptography has started: its page is gone over (3308 to 3311), and its first sl
 3321](../../design/decisions/2026-12-11.md#the-ground-of-cryptography)): `Sha384` and `Sha512`, with the SHA-512
 instructions of ARM64 in compiled code, `Hmac.sha384` and `Hmac.sha512`, `Hkdf` over the three hashes with its
 two steps, and `System.barrier`, which `Bytes.equalInConstantTime` gives its answer through. `Hmac` and `Hkdf` wipe
-what they make from a key with `Memory.zeroSecurely`. Its next slice takes in the files of HACL\* and builds
-ChaCha20-Poly1305 and AES-GCM.
+what they make from a key with `Memory.zeroSecurely`. The first half of its second slice is built
+([choices 3322 to 3329](../../design/decisions/2026-12-11.md#encryption-chacha20-poly1305)): the files of HACL\*
+are in `src/runtime/hacl/`, each held to its hash, and `ChaCha20Poly1305` of the new module `std.crypto` seals
+and opens over them, compiled and interpreted, its key in memory of its own and wiped where it ends. The other
+half is AES-GCM and the test of time that does not depend on a secret.

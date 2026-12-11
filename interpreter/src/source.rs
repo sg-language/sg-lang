@@ -235,6 +235,12 @@ pub static STD_MODULES: &[StdModule] = &[
         ],
         types: &["Crc32", "Adler32", "Sha256", "Sha384", "Sha512", "Hmac", "Hkdf", "Bytes"],
     },
+    StdModule {
+        name: "crypto",
+        module: "std.crypto",
+        files: &[("crypto/crypto.sg", include_str!("std/crypto/crypto.sg"), &["ChaCha20Poly1305", "CryptoError"])],
+        types: &["ChaCha20Poly1305", "CryptoError"],
+    },
 ];
 
 const JSON: &[&str] = &["Json", "JsonValue", "JsonObject", "JsonOptions", "JsonError", "JsonErrorKind", "JsonReader", "JsonToken", "JsonText", "JsonWriter", "JsonValueError", "JsonValues", "JsonInPlace"];
