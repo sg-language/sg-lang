@@ -1129,6 +1129,13 @@ struct JsonDecoder<from source> : IDecoder {
     // A mistake of the text is the error alone (choice 3263); otherwise the errors of the value
     // are, each with its path and its place.
     JsonError? end(ref this, DecodeError? given) {
+        this.settle(given)
+        return this.placed(this.bytes)
+    }
+
+    // The first half of `end`: the rest of the text is read, and a code a `decode` written by
+    // hand gave while it kept no error is kept.
+    void settle(ref this, DecodeError? given) {
         bool stopped = this.faulted
         if given is not null && given.stops() {
             stopped = true
@@ -1136,20 +1143,32 @@ struct JsonDecoder<from source> : IDecoder {
         if !stopped {
             this.finish(given is null)
         }
-        if this.faulted {
-            return jsonErrorAt(this.bytes, this.faultAt, jsonSameKind(read this.fault))
-        }
-        if given is not null && this.kept.length() == 0 {
+        if !this.faulted && given is not null && this.kept.length() == 0 {
             // A `decode` written by hand gave a code and kept no error.
             this.kept.add(JsonKept { code = given, wanted = JsonWantNothing, at = this.reader.at, holder = false, name = "" })
+        }
+    }
+
+    // The second half: the error of what was kept, placed in `bytes`, the text as it was given,
+    // which a reading in place has written over since and gives a copy of.
+    JsonError? placed(read this, read byte[] bytes) {
+        if this.faulted {
+            return jsonErrorAt(bytes, this.faultAt, jsonSameKind(read this.fault))
         }
         if this.kept.length() == 0 {
             return null
         }
-        var errors = jsonPlaced(this.bytes, read this.kept, this.reader.limit)
+        var errors = jsonPlaced(bytes, read this.kept, this.reader.limit)
         long line = errors[0].line
         long column = errors[0].column
         return JsonError { line = line, column = column, kind = JsonErrorKind.InvalidValue(errors) }
+    }
+
+    // Whether anything but spaces follows where the reading is.
+    bool followed(read this) {
+        nint position = this.reader.at
+        jsonSkipSpaces(this.bytes, ref position)
+        return position < this.ends
     }
 
     // The rest of the text once the type has read itself: what its `decode` left of the value

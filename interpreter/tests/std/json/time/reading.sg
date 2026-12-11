@@ -4,7 +4,8 @@
 // bytes, the least nanoseconds a reading took, the value let go with it, and how it ended:
 // `read`, `value` for a text that is JSON and no value of the type, `text` for any other error.
 // The test that runs this (`json_reads_in_the_time_of_its_length`) compares the two times. The last
-// cases read from a stream that gives a thousand bytes at a read.
+// cases read from a stream that gives a thousand bytes at a read, and the ones after them in
+// place (choice 3298), a copy of the text made before the time is taken.
 
 struct Small : IDecodable {
     int id = 0
@@ -272,6 +273,156 @@ string strings(nint n) {
     return text
 }
 
+// A list of texts lent from the input, in place: the first is held, and the bytes of all counted.
+struct Words<from input> : IDecodable {
+    read string first
+    nint bytes
+
+    public Result<Words, DecodeError> decode<D>(ref D from) from from.source where D : ILendingDecoder {
+        _ = try from.beginList()
+        if !(try from.nextItem()) {
+            return Error(from.fail(DecodeError.WrongLength))
+        }
+        var first = try from.readLentString()
+        nint bytes = first.length()
+        DecodeError? kept = null
+        while try from.nextItem() {
+            match from.readLentString() {
+                Ok(text) => bytes += text.length()
+                Error(code) => {
+                    if code.stops() {
+                        return Error(code)
+                    }
+                    kept = code
+                }
+            }
+        }
+        if kept is not null {
+            return Error(kept)
+        }
+        return Ok(Words { first = first, bytes = bytes })
+    }
+}
+
+// The same of bytes, each read over its Base64.
+struct Blobs<from input> : IDecodable {
+    read byte[] first
+    nint bytes
+
+    public Result<Blobs, DecodeError> decode<D>(ref D from) from from.source where D : ILendingDecoder {
+        _ = try from.beginList()
+        if !(try from.nextItem()) {
+            return Error(from.fail(DecodeError.WrongLength))
+        }
+        var first = try from.readLentBytes()
+        nint bytes = first.length()
+        DecodeError? kept = null
+        while try from.nextItem() {
+            match from.readLentBytes() {
+                Ok(data) => bytes += data.length()
+                Error(code) => {
+                    if code.stops() {
+                        return Error(code)
+                    }
+                    kept = code
+                }
+            }
+        }
+        if kept is not null {
+            return Error(kept)
+        }
+        return Ok(Blobs { first = first, bytes = bytes })
+    }
+}
+
+const int PlacedWords = 0
+const int PlacedBlobs = 1
+const int PlacedText = 2
+const int PlacedBytes = 3
+
+// Reads `body` in place as `kind` says, and gives the code of an error.
+DecodeError? placed(ref List<byte> body, int kind, ref string how) {
+    var reader = Json.inPlace(ref body)
+    DecodeError? code = null
+    if kind == PlacedWords {
+        match Words.decode(ref reader) {
+            Ok(_) => {}
+            Error(given) => code = given
+        }
+    } else if kind == PlacedBlobs {
+        match Blobs.decode(ref reader) {
+            Ok(_) => {}
+            Error(given) => code = given
+        }
+    } else if kind == PlacedText {
+        match reader.readLentString() {
+            Ok(_) => {}
+            Error(given) => code = given
+        }
+    } else {
+        match reader.readLentBytes() {
+            Ok(_) => {}
+            Error(given) => code = given
+        }
+    }
+    how = "read"
+    if code is not null {
+        // The error is found in the text as it was, each text written over put back.
+        match read reader.error(code).kind {
+            InvalidValue(_) => how = "value"
+            _ => how = "text"
+        }
+    }
+    return code
+}
+
+// Reads `text` in place five times, a copy each time, made before the time is taken.
+string oncePlaced(read string text, int kind, ref long least) {
+    string how = "read"
+    for _ in 0..5 {
+        var body = List<byte>.withCapacity(text.length())
+        body.addAll(text.asBytes())
+        var start = Instant.now()
+        _ = placed(ref body, kind, ref how)
+        long took = start.elapsed().nanoseconds()
+        if took < least {
+            least = took
+        }
+    }
+    return how
+}
+
+void timedPlaced(read string name, read string small, read string large, int kind) {
+    long first = long.MaxValue
+    long second = long.MaxValue
+    string how = oncePlaced(read small, kind, ref first)
+    string again = oncePlaced(read large, kind, ref second)
+    print($"{name} {small.length()} {first} {how} {large.length()} {second} {again}")
+}
+
+// An array of `item` over and over, then `last`.
+string repeated(nint n, read string item, read string last) {
+    var text = string.withCapacity(n + 32)
+    text.write('[')
+    while text.length() < n {
+        text.write(item)
+        text.write(',')
+    }
+    text.write(last)
+    return text
+}
+
+// A string of Base64.
+string base64(nint n) {
+    var text = string.withCapacity(n + 8)
+    text.write('"')
+    while text.length() < n {
+        text.write("QUJD")
+    }
+    text.write('"')
+    return text
+}
+
 void main(List<string> args) {
     nint n = nint.parse(read args[0]) ?? panic("the bytes of the short text")
     nint m = n * 8
@@ -367,4 +518,27 @@ void main(List<string> args) {
     small = lines(n, true)
     large = lines(m, true)
     timedStreamed<long>("stream-lines-wrong", read small, read large, false)
+
+    // In place (choice 3298): very many texts lent where they lie; very many written over, each
+    // kept as it was for an error; one long text of escapes; very many bytes read over their
+    // Base64, with an escape and without; and after very many texts written over, an error of
+    // a value and a mistake of the text, found in the text as it was.
+    timedPlaced("in-place-strings", read strings(n), read strings(m), PlacedWords)
+    small = repeated(n, "\"a\\nb\\u00e9\"", "\"\"]")
+    large = repeated(m, "\"a\\nb\\u00e9\"", "\"\"]")
+    timedPlaced("in-place-escaped", read small, read large, PlacedWords)
+    timedPlaced("in-place-escapes", read escapes(n), read escapes(m), PlacedText)
+    small = repeated(n, "\"aGVsbG8=\",\"\\u0061GVsbG8=\"", "\"\"]")
+    large = repeated(m, "\"aGVsbG8=\",\"\\u0061GVsbG8=\"", "\"\"]")
+    timedPlaced("in-place-bytes", read small, read large, PlacedBlobs)
+    timedPlaced("in-place-long-bytes", read base64(n), read base64(m), PlacedBytes)
+    small = repeated(n, "\"a\\nb\\u00e9\"", "5,\"\"]")
+    large = repeated(m, "\"a\\nb\\u00e9\"", "5,\"\"]")
+    timedPlaced("in-place-wrong", read small, read large, PlacedWords)
+    small = repeated(n, "\"aGVsbG8=\",\"\\u0061GVsbG8=\"", "5,\"\"]")
+    large = repeated(m, "\"aGVsbG8=\",\"\\u0061GVsbG8=\"", "5,\"\"]")
+    timedPlaced("in-place-bytes-wrong", read small, read large, PlacedBlobs)
+    small = repeated(n, "\"a\\nb\\u00e9\"", "\"\"")
+    large = repeated(m, "\"a\\nb\\u00e9\"", "\"\"")
+    timedPlaced("in-place-not-json", read small, read large, PlacedWords)
 }

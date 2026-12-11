@@ -20,7 +20,8 @@ its third in three parts, a type written, a type read and a `JsonValue` read as 
 3260](../../decisions/2026-12-10.md#a-type-written-as-json), [3263 to
 3267](../../decisions/2026-12-10.md#a-type-read-from-json) and [3268 to
 3272](../../decisions/2026-12-10.md#a-jsonvalue-read-through-decode)), and its fourth, the streams, that day
-too ([choices 3289 to 3292](../../decisions/2026-12-10.md#json-from-a-stream)).*
+too ([choices 3289 to 3292](../../decisions/2026-12-10.md#json-from-a-stream)); its fifth and last, reading in
+place, on 11 December ([choices 3297 to 3303](../../decisions/2026-12-11.md#a-value-of-json-read-in-place)).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The calls](#the-calls) · [Reading into a type](#reading-into-a-type) ·
@@ -538,7 +539,7 @@ are for, the memory, as one budget.
     var reader = Json.inPlace(ref body)
     match Login.decode(ref reader) {
         Ok(login) => check(read login.user, read login.password)
-        Error(_) => return Error(reader.error())
+        Error(code) => return Error(reader.error(code))
     }
     ```
 
@@ -547,8 +548,18 @@ are for, the memory, as one budget.
     A field that owns its text (`string`) is copied, as anywhere. The bytes are not JSON after it, and stay
     borrowed while the value lives, which ownership checks. The reader reads one value: when the value ends it looks
     at what follows, and anything but spaces is an error of that `decode`, so `Ok` says the bytes held one value and
-    nothing more, with no second call to forget. `decode` gives a code, as every `decode` does, and `reader.error()`
-    the `JsonError`, with every path and place. The names `inPlace` and `error` are a proposal, set by the slice.
+    nothing more, with no second call to forget. `decode` gives a code, as every `decode` does, and
+    `reader.error(code)` the `JsonError` of it, with every path and place.
+
+    *Built in the fifth slice ([choices 3297 to
+    3303](../../decisions/2026-12-11.md#a-value-of-json-read-in-place)).* The reader is a `JsonInPlace`, over the
+    decoder of `Json.decodeBytes`, so the two accept the same texts and give the same errors. It writes bytes it
+    also lends, which [a value that holds a `ref`](../../rules/ownership.md#borrows-that-do-not-go-together) may
+    not: the checker lets two types of `std` do it, by their names, and they check when the program runs that
+    nothing lent is written. Bytes in Base64 are lent the same way, read over their own string. What is written
+    over is kept until the reader ends, so an error says its place in the text as it was sent. Text after the
+    value is `WrongLength` to the `decode`, and an error the decoder kept on the way is given by the call that
+    reads the end of the value.
 
     The page first wrote one call, `Json.decodeInPlace<Login>(ref body)`, which cannot be written: a type parameter
     that the result of a function names is not a type that carries a borrow ([the slice that reads a value that
@@ -620,7 +631,9 @@ are for, the memory, as one budget.
     reads of it, and `decodeFrom` gives what `decodeBytes` does, with a `maxBytes` of the bytes between the
     spaces around the value, of one less and of half of them too, where it is `TooLong` of a value that is
     longer and of no other; the limit of the memory, where the options set none, is of the bytes of the value
-    in the one and of the text in the other. Reading in place waits for its slice.
+    in the one and of the text in the other. *Since the fifth slice* any bytes are read in place into the same
+    type and give the value or the error `Json.decodeBytes` gives; a type that borrows its texts is read in
+    place and held to its twin that owns them; and a text and bytes are lent at the top.
 
 ## Speed
 
@@ -863,7 +876,13 @@ is what the first three slices of the fields were built for.
    stream costs 1.3% of the instructions where each value has a line and 11% for an array written indented.
    What was there before reads as it did. The test of time reads six streams at two lengths.
 5. **Reading in place,** with the fourth slice of `fields.md`: the reader that lends, which writes a text without
-   its escapes over the bytes it reads (proposal 15).
+   its escapes over the bytes it reads (proposal 15). *Built on 11 December 2026 ([choices 3297 to
+   3303](../../decisions/2026-12-11.md#a-value-of-json-read-in-place)).* `Json.inPlace(ref bytes)` and
+   `JsonInPlace`, with `readLentString`, `readLentBytes` and `error(code)`. Records of 100 MB read an item at a
+   time into a type that borrows its texts take 247 ms where the same type owning them takes 273 ms, 10% less;
+   277 ms and 291 ms where every letter past ASCII is an escape; 304 ms and 302 ms where every string has one, a
+   string written over being copied twice. What is kept for the place of an error is 11 MB to 27 MB of them.
+   The test of time reads eight more texts at two lengths.
 
 Each slice is tested interpreted and compiled, under the sanitizers, with the inputs of proposals 16 and 17,
 and fuzzed; then the HTTP server and its framework, the fifth and sixth parts, read their bodies through it.

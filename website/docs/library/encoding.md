@@ -547,7 +547,7 @@ the reading, never a value read wrong.
 | | `Result<nint, DecodeError> beginMap(ref this)` | A map, as a list: each entry its key, then its value |
 | | `Result<bool, DecodeError> nextEntry(ref this)` | Whether an entry comes next; `false` reads the end of the map |
 | | `Result<void, DecodeError> beginStruct(ref this, read TypeNames names)` | A struct, whose members come after `nextField` |
-| | `Result<nint?, DecodeError> nextField(ref this, read TypeNames names)` | The place among `names` of the member that comes next, or `null` when the struct ends, read then; a format of bytes, which writes no names, gives the fields in their order |
+| | `Result<nint?, DecodeError> nextField(ref this, read TypeNames names)` | The place among `names` of the member that comes next, or `null` when the struct ends, read then; a format of bytes, which writes no names, gives the fields in their order. An error of it that does not stop the reading ends the members: the `decode` the compiler writes keeps it, and still tells the members the input left out |
 | | `Result<nint, DecodeError> readVariant(ref this, read TypeNames names)` | The place among `names` of the variant of an enum |
 | | `Result<nint, DecodeError> beginVariant(ref this, read TypeNames names)` | The place of the variant of a union; what it carries comes as the members of a struct, after `nextField` with `names.carried(index)` |
 | | `Result<void, DecodeError> skipValue(ref this)` | Passes over the next value, whatever it holds |
@@ -562,7 +562,8 @@ the calls of `IDecoder`, two that give a text or bytes the input holds without a
 input, from a source named `source` (`struct Reader<from source> : ILendingDecoder`), and what the two calls give
 borrows from there, not from the decoder, so it outlives the call and the decoder reads on. The decoder holds the
 input with `read`: what is behind a `ref` field is lent as a borrow of the decoder itself, and cannot be given
-`from source`. A format that reads a stream keeps no input, and lends nothing.
+`from source`. A format that reads a stream keeps no input, and lends nothing. The decoder of JSON that lends is
+[`JsonInPlace`](json.md#in-place).
 
 | Interface | Its methods | What they do |
 |---|---|---|

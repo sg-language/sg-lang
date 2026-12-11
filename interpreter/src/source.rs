@@ -162,7 +162,7 @@ pub struct StdModule {
 /// `os`, `net`, `hash` and the category of `unicode` were files of `std` itself. A file names their
 /// types with no line (choice 2965).
 pub static STD_MODULES: &[StdModule] = &[
-    StdModule { name: "json", module: "std.json", files: &[("json/json.sg", include_str!("std/json/json.sg"), JSON), ("json/decode.sg", include_str!("std/json/decode.sg"), JSON), ("json/stream.sg", include_str!("std/json/stream.sg"), JSON)], types: JSON },
+    StdModule { name: "json", module: "std.json", files: &[("json/json.sg", include_str!("std/json/json.sg"), JSON), ("json/decode.sg", include_str!("std/json/decode.sg"), JSON), ("json/stream.sg", include_str!("std/json/stream.sg"), JSON), ("json/inplace.sg", include_str!("std/json/inplace.sg"), JSON)], types: JSON },
     StdModule { name: "regex", module: "std.regex", files: &[("regex/regex.sg", include_str!("std/regex/regex.sg"), REGEX)], types: REGEX },
     StdModule {
         name: "compression",
@@ -233,7 +233,7 @@ pub static STD_MODULES: &[StdModule] = &[
     },
 ];
 
-const JSON: &[&str] = &["Json", "JsonValue", "JsonObject", "JsonOptions", "JsonError", "JsonErrorKind", "JsonReader", "JsonToken", "JsonText", "JsonWriter", "JsonValueError", "JsonValues"];
+const JSON: &[&str] = &["Json", "JsonValue", "JsonObject", "JsonOptions", "JsonError", "JsonErrorKind", "JsonReader", "JsonToken", "JsonText", "JsonWriter", "JsonValueError", "JsonValues", "JsonInPlace"];
 const REGEX: &[&str] = &["Regex", "RegexError", "RegexErrorKind", "RegexMatch", "RegexCaptures"];
 const HTTP: &[&str] = &["HttpConnection", "HttpRequest", "HttpOptions"];
 const ENCODING: &[&str] = &["Hex", "Base64", "Percent", "EncodingError"];
@@ -1160,6 +1160,45 @@ pub(crate) fn cleaned(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The bytes a text of JSON is read in place from refuse a write before what they have lent
+    /// (choice 3299). No program reaches the check, since the type has no name outside `std` and
+    /// the decoder over it never writes there, so a file of tests is added to `std.json` here.
+    #[test]
+    fn bytes_read_in_place_are_not_written_where_they_were_lent() {
+        let probe = "test \"written from where what was lent ends\" {
+    var body = List<byte> { 1, 2, 3, 4, 5, 6 }
+    var data = List<byte> { 9, 9 }
+    var front = InPlaceBytes { bytes = ref body, view = body[..], lent = 0 }
+    front.write(0, read data)
+    assert(front.lend(1, 4).length() == 3)
+    front.write(4, read data)
+    var now = front.all()
+    assert(now[0] == 9 && now[3] == 4 && now[4] == 9 && now[5] == 9)
+}
+
+test \"written before it\" {
+    var body = List<byte> { 1, 2, 3, 4, 5, 6 }
+    var data = List<byte> { 9, 9 }
+    var front = InPlaceBytes { bytes = ref body, view = body[..], lent = 0 }
+    assert(front.lend(1, 4).length() == 3)
+    front.write(3, read data)
+}
+";
+        let mut sources = Sources::single("void main() {\n    _ = Json.parse(\"1\")\n}\n", "probe.sg");
+        let json = STD_MODULES.iter().find(|inner| inner.name == "json").expect("std has json");
+        sources.add("<built-in>/std/json/probe.sg".to_string(), json.module, probe, true, std_module_map(json));
+        let mut out = Vec::new();
+        let passed = match crate::test_sources(&sources, &mut out) {
+            Ok(passed) => passed,
+            Err(crate::Stop::Errors(found)) => panic!("{}", found.render_in(&sources)),
+            Err(_) => panic!("the tests stop"),
+        };
+        let said = String::from_utf8(out).expect("text");
+        assert!(!passed, "{said}");
+        assert!(said.starts_with("ok    std.json: written from where what was lent ends\nFAIL  std.json: written before it\n"), "{said}");
+        assert!(said.contains("panic: bytes read in place are written at 3, before 4, where what was lent ends: a mistake of std, not of the program\n"), "{said}");
+    }
 
     /// The names `build.rs` keeps for the language's own module (choice 2636) are those its files
     /// declare at the top that start with a capital, as the parser reads them.

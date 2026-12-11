@@ -7,7 +7,7 @@ its arithmetic checked, Zig with `ReleaseFast` and `ReleaseSafe`. The machine, t
 are in [How it is measured](method.md), and so are the rules of fairness (1554). `python3 trials/measure.py std/json`
 measures one module again.
 
-Not measured yet: `address`, `atomic`, `decode`, `files`, `model`, `options`, `process`, `regex`, `signals`, `stream`, `terminal`.
+Not measured yet: `address`, `atomic`, `decode`, `files`, `inplace`, `model`, `options`, `process`, `regex`, `signals`, `stream`, `terminal`.
 
 <!-- site: leave out -->
 
@@ -192,9 +192,40 @@ and 2.75 ms for 1 MB (2.73 ms and 2.72 ms). An error says its line and its colum
 against the same code without the count, a value a line takes 1.3% more instructions, an array with an item a
 line 1.3%, an array on one line 5.0% (2.7% more cycles), and an array written indented 11% (12% more cycles).
 The four cases above take what they took, before and after in turns: 483 ms and 485 ms, 627 ms and 628 ms,
-400 ms and 395 ms, 275 ms and 283 ms, the medians within 1% and the instructions 0.1% to 0.2% fewer. The
-streams are measured against `serde_json` and Zig's `std.json` at the end of the part of JSON; until then the
-file of the streams, `stream`, is among those not measured yet.
+400 ms and 395 ms, 275 ms and 283 ms, the medians within 1% and the instructions 0.1% to 0.2% fewer.
+
+Since the fifth slice (11 December 2026, choices
+[3297 to 3303](../design/decisions/2026-12-11.md#a-value-of-json-read-in-place)) a type that borrows from its
+input is read in place: `Json.inPlace(ref bytes)` gives a reader that lends each `read string` of the type from
+the bytes, a string with escapes written without them over where it lay. The same records in one array, read by
+`Json.decodeBytes<List<T>>`; in place an item at a time into the same types, which own their texts; and in place
+into types whose own texts are lent (those inside their lists are owned). Three files: the records as they are,
+1.5% of their strings with an escape; every letter past ASCII written as `\u`, 8%; and the first letter of every
+string of a value written as `\u`, 25%. Ten runs each in turns, the best of each, with the instructions and the
+memory of one run of 100 MB, the memory with the file and the copy of it that is read, 200 MB:
+
+| File | Read by | 2 MB | 100 MB | Instructions | Memory held |
+|---|---|---|---|---|---|
+| as they are | `Json.decodeBytes` | 5.55 ms | 282 ms | 5.53 G | 289 MB |
+| as they are | in place, texts owned | 5.46 ms | 273 ms | 5.41 G | 202 MB |
+| as they are | in place, texts lent | 4.91 ms | 247 ms | 4.90 G | 213 MB |
+| letters past ASCII escaped | `Json.decodeBytes` | 5.91 ms | 300 ms | 5.87 G | 296 MB |
+| letters past ASCII escaped | in place, texts owned | 5.80 ms | 291 ms | 5.71 G | 210 MB |
+| letters past ASCII escaped | in place, texts lent | 5.47 ms | 277 ms | 5.34 G | 225 MB |
+| every string escaped | `Json.decodeBytes` | 6.23 ms | 309 ms | 6.25 G | 302 MB |
+| every string escaped | in place, texts owned | 6.07 ms | 302 ms | 6.10 G | 220 MB |
+| every string escaped | in place, texts lent | 6.05 ms | 304 ms | 5.97 G | 247 MB |
+
+Lending the texts takes 10% off where few strings have an escape, 5% where the letters past ASCII do, and
+nothing where every string has one: a string written over is copied into the reader's text and back, where an
+owned one is copied once. What is kept so that an error says its place in the text as it was sent is 11 MB,
+15 MB and 27 MB of the three files, held until the reader ends. `Json.decodeBytes` reads 1.6% to 3.3% later
+than in the build before the slice, with 0.2% fewer instructions: the program of before with its code moved 4,
+12 or 20 bytes on reads 1.4% to 2.6% later too, and moved 8, 16, 32 or 48 bytes as it did, so it is where the
+code lies and not what it is.
+
+The streams and reading in place are measured against `serde_json` and Zig's `std.json` at the end of the part
+of JSON; until then their files, `stream` and `inplace`, are among those not measured yet.
 
 <!-- site: end -->
 

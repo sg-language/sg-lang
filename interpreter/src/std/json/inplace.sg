@@ -1,0 +1,362 @@
+// A value read in place (choices 3242 and 3297 to 3303): `Json.inPlace(ref bytes)` gives a
+// `JsonInPlace` over bytes the program owns and may write over, and a type that borrows from its
+// input reads itself from it, `Login.decode(ref reader)`. A string with no escape is lent where it
+// lies; one with escapes is written without them over its own bytes, which it never makes longer,
+// and lent from there; bytes are read out of their Base64 the same way. Nothing is copied for a
+// text that is lent, and the bytes are not JSON once a value has been read from them.
+
+// Bytes that are read, written over and lent, front first: the one place of `std` where a value
+// holds a `ref` of bytes beside a view of the same bytes, which the checker lets these two types
+// alone do (choice 3297, `WRITES_BESIDE_ITS_VIEW` of the checker). What that rule keeps apart
+// elsewhere is checked here when the program runs: every byte before `lent` has been lent to the
+// program, as a text or as bytes that live as long as the source, and is written no more.
+struct InPlaceBytes<from source> {
+    ref byte[] bytes
+    // The same bytes, to read and to lend.
+    read byte[] view
+    nint lent
+
+    // The bytes as they are now, for whoever reads them: what is at `lent` or past it may still
+    // be written over.
+    read byte[] all(read this) from source {
+        return this.view
+    }
+
+    // Lends the bytes from `start` up to `end`, and nothing before `end` is written from then
+    // on.
+    read byte[] lend(ref this, nint start, nint end) from source {
+        if end > this.lent {
+            this.lent = end
+        }
+        return this.view[start..end]
+    }
+
+    // Writes `data` over the bytes from `at` on, none of which has been lent (choice 3299).
+    void write(ref this, nint at, read byte[] data) {
+        if at < this.lent {
+            panic($"bytes read in place are written at {at}, before {this.lent}, where what was lent ends: a mistake of std, not of the program")
+        }
+        this.bytes[at..at + data.length()].copyFrom(data)
+    }
+}
+
+// A string written over in place: where it was between its quotes and how long. `count` is -1
+// for a text whose bytes as they were are kept, in the order they were written over, and
+// otherwise how many bytes its Base64 was read into, which written as Base64 are the string
+// again (choice 3265: one text for each set of bytes).
+struct JsonRewritten {
+    nint at
+    nint length
+    nint count
+}
+
+// The `ILendingDecoder` of JSON: a `JsonDecoder` over the bytes, each of whose calls it passes
+// on, and the two that lend. It reads one value. The call that reads the end of the value
+// gives an error when the reading has one to tell: an error the decoder kept on the way, one
+// that no call gave too (a member no type has that the options refuse), or text after the
+// value. So an `Ok` of `decode` says the bytes held one value, nothing more, and no error.
+// The code of that call does not stop the reading, so a type goes on to tell the members it
+// was left without; `decode` gives a code, as every `decode` does, and `error(code)` the
+// `JsonError` of it, the one `Json.decodeBytes` gives of the same bytes (choice 3301), found
+// as `Json.decodeBytes` finds it: after the `decode`, by the same steps.
+public struct JsonInPlace<from source> : ILendingDecoder {
+    InPlaceBytes front
+    JsonDecoder decoder
+    // What was written over, for the place and the path of an error, which are found in the
+    // text as it was (choice 3300).
+    List<JsonRewritten> rewritten
+    List<byte> originals
+    // A string without its escapes and bytes out of their Base64, before they are written over
+    // where they were read.
+    string text
+    List<byte> data
+    // What follows the value has been looked at.
+    bool closed
+
+    public bool readable(read this) {
+        return true
+    }
+
+    // After a call that read: once the value of the bytes has ended, the call gives the first
+    // error the decoder kept, or `WrongLength` when anything but spaces follows the value: the
+    // bytes hold more than the one value read, and the code does not stop the reading (choice
+    // 3303). Nothing is looked for here; `error` does that.
+    Result<void, DecodeError> after(ref this) {
+        if this.decoder.reader.levels > 0 || this.closed || this.decoder.have || !this.decoder.begun {
+            return Ok()
+        }
+        this.closed = true
+        if this.decoder.kept.length() > 0 {
+            return Error(this.decoder.kept[0].code)
+        }
+        if this.decoder.followed() {
+            return Error(DecodeError.WrongLength)
+        }
+        return Ok()
+    }
+
+    // A value of any kind, as the decoder of JSON reads one for a `JsonValue`, with no call of
+    // the model between its values (choice 3260).
+    Result<JsonValue, DecodeError> any(ref this) {
+        var value = try this.decoder.any()
+        try this.after()
+        return Ok(value)
+    }
+
+    public Result<ValueKind, DecodeError> nextKind(ref this) {
+        return this.decoder.nextKind()
+    }
+
+    public Result<bool, DecodeError> readNull(ref this) {
+        bool value = try this.decoder.readNull()
+        try this.after()
+        return Ok(value)
+    }
+
+    public Result<bool, DecodeError> readBool(ref this) {
+        bool value = try this.decoder.readBool()
+        try this.after()
+        return Ok(value)
+    }
+
+    public Result<sbyte, DecodeError> readSbyte(ref this) {
+        sbyte value = try this.decoder.readSbyte()
+        try this.after()
+        return Ok(value)
+    }
+
+    public Result<byte, DecodeError> readByte(ref this) {
+        byte value = try this.decoder.readByte()
+        try this.after()
+        return Ok(value)
+    }
+
+    public Result<short, DecodeError> readShort(ref this) {
+        short value = try this.decoder.readShort()
+        try this.after()
+        return Ok(value)
+    }
+
+    public Result<ushort, DecodeError> readUshort(ref this) {
+        ushort value = try this.decoder.readUshort()
+        try this.after()
+        return Ok(value)
+    }
+
+    public Result<int, DecodeError> readInt(ref this) {
+        int value = try this.decoder.readInt()
+        try this.after()
+        return Ok(value)
+    }
+
+    public Result<uint, DecodeError> readUint(ref this) {
+        uint value = try this.decoder.readUint()
+        try this.after()
+        return Ok(value)
+    }
+
+    public Result<long, DecodeError> readLong(ref this) {
+        long value = try this.decoder.readLong()
+        try this.after()
+        return Ok(value)
+    }
+
+    public Result<ulong, DecodeError> readUlong(ref this) {
+        ulong value = try this.decoder.readUlong()
+        try this.after()
+        return Ok(value)
+    }
+
+    public Result<float, DecodeError> readFloat(ref this) {
+        float value = try this.decoder.readFloat()
+        try this.after()
+        return Ok(value)
+    }
+
+    public Result<double, DecodeError> readDouble(ref this) {
+        double value = try this.decoder.readDouble()
+        try this.after()
+        return Ok(value)
+    }
+
+    public Result<char, DecodeError> readChar(ref this) {
+        char value = try this.decoder.readChar()
+        try this.after()
+        return Ok(value)
+    }
+
+    public Result<string, DecodeError> readString(ref this) {
+        var value = try this.decoder.readString()
+        try this.after()
+        return Ok(value)
+    }
+
+    public Result<List<byte>, DecodeError> readBytes(ref this) {
+        var value = try this.decoder.readBytes()
+        try this.after()
+        return Ok(value)
+    }
+
+    public Result<SpecialValue?, DecodeError> readSpecial(ref this, SpecialKind kind) {
+        return this.decoder.readSpecial(kind)
+    }
+
+    public Result<nint, DecodeError> beginList(ref this) {
+        return this.decoder.beginList()
+    }
+
+    public Result<bool, DecodeError> nextItem(ref this) {
+        bool more = try this.decoder.nextItem()
+        try this.after()
+        return Ok(more)
+    }
+
+    public Result<nint, DecodeError> beginMap(ref this) {
+        return this.decoder.beginMap()
+    }
+
+    public Result<bool, DecodeError> nextEntry(ref this) {
+        bool more = try this.decoder.nextEntry()
+        try this.after()
+        return Ok(more)
+    }
+
+    public Result<void, DecodeError> beginStruct(ref this, read TypeNames names) {
+        return this.decoder.beginStruct(names)
+    }
+
+    public Result<nint?, DecodeError> nextField(ref this, read TypeNames names) {
+        nint? field = try this.decoder.nextField(names)
+        try this.after()
+        return Ok(field)
+    }
+
+    public Result<nint, DecodeError> readVariant(ref this, read TypeNames names) {
+        nint variant = try this.decoder.readVariant(names)
+        try this.after()
+        return Ok(variant)
+    }
+
+    public Result<nint, DecodeError> beginVariant(ref this, read TypeNames names) {
+        return this.decoder.beginVariant(names)
+    }
+
+    public Result<void, DecodeError> skipValue(ref this) {
+        try this.decoder.skipValue()
+        return this.after()
+    }
+
+    public Result<void, DecodeError> reserve(ref this, nint bytes) {
+        return this.decoder.reserve(bytes)
+    }
+
+    public DecodeError fail(ref this, DecodeError code) {
+        return this.decoder.fail(code)
+    }
+
+    public DecodeError missing(ref this, read TypeNames names, nint index) {
+        return this.decoder.missing(names, index)
+    }
+
+    // A string, lent from the bytes: where it lies when it has no escape, and otherwise written
+    // without its escapes over where it lay, its bytes as they were kept for an error.
+    public Result<read string, DecodeError> readLentString(ref this) from source {
+        var found = this.decoder.take()
+        if found != JsonFound.String && found != JsonFound.Name {
+            return Error(this.decoder.other(found, JsonWantText))
+        }
+        nint start = this.decoder.s.from
+        nint end = this.decoder.s.to
+        if this.decoder.s.escaped {
+            var written = try this.decoder.written()
+            this.text.clear()
+            jsonUnescapeTo(ref this.text, written)
+            try this.decoder.reserve(System.countedSize<JsonRewritten>() + end - start)
+            this.rewritten.add(JsonRewritten { at = start, length = end - start, count = -1 })
+            var now = this.front.all()
+            this.originals.addAll(now[start..end])
+            this.front.write(start, this.text.asBytes())
+            end = start + this.text.length()
+        }
+        // The text is looked at before what follows it is: bytes that are not UTF-8 are the
+        // error of a text that ends the value too.
+        var ended = this.after()
+        match string.fromUtf8(this.front.lend(start, end)) {
+            Ok(text) => {
+                try ended
+                return Ok(text)
+            }
+            Error(e) => return Error(this.decoder.stopAt(start + e.position, JsonErrorKind.InvalidUtf8))
+        }
+    }
+
+    // Bytes, lent from the bytes of the text: a string in Base64 as `readBytes` reads it, read
+    // over where it lay, which three bytes for four digits always fit.
+    public Result<read byte[], DecodeError> readLentBytes(ref this) from source {
+        var found = this.decoder.take()
+        if found != JsonFound.String {
+            return Error(this.decoder.other(found, JsonWantBytes))
+        }
+        nint start = this.decoder.s.from
+        nint length = this.decoder.s.to - start
+        bool escaped = this.decoder.s.escaped
+        this.data.clear()
+        bool fits = false
+        if escaped {
+            string text = try this.decoder.owned()
+            fits = Base64.decodeInto(ref this.data, read text) is Ok
+        } else {
+            var written = try this.decoder.written()
+            fits = Base64.decodeInto(ref this.data, written) is Ok
+        }
+        if !fits {
+            return Error(this.decoder.problem(DecodeError.InvalidText, JsonWantBytes))
+        }
+        nint count = this.data.length()
+        if length > 0 {
+            if escaped {
+                try this.decoder.reserve(System.countedSize<JsonRewritten>() + length)
+                this.rewritten.add(JsonRewritten { at = start, length = length, count = -1 })
+                var now = this.front.all()
+                this.originals.addAll(now[start..start + length])
+            } else {
+                try this.decoder.reserve(System.countedSize<JsonRewritten>())
+                this.rewritten.add(JsonRewritten { at = start, length = length, count = count })
+            }
+            this.front.write(start, read this.data)
+        }
+        try this.after()
+        return Ok(this.front.lend(start, start + count))
+    }
+
+    // The error of a `decode` that gave `code` (choice 3301): what `Json.decodeBytes` gives of
+    // the same bytes, a mistake of the text alone, or every error of the value with its path
+    // and its place. They are found in the text as it was: a copy of the bytes with what was
+    // written over put back (choice 3300), made here and nowhere else.
+    public JsonError error(ref this, DecodeError code) {
+        this.decoder.settle(code)
+        JsonError none = JsonError { line = 0, column = 0, kind = JsonErrorKind.UnexpectedEnd }
+        if this.rewritten.length() == 0 {
+            return this.decoder.placed(this.front.all()) ?? none
+        }
+        var now = this.front.all()
+        var were = List<byte>.withCapacity(now.length())
+        were.addAll(now)
+        nint kept = 0
+        string digits = ""
+        for i in 0..this.rewritten.length() {
+            nint at = this.rewritten[i].at
+            nint length = this.rewritten[i].length
+            nint count = this.rewritten[i].count
+            if count < 0 {
+                were[at..at + length].copyFrom(this.originals[kept..kept + length])
+                kept += length
+            } else {
+                digits.clear()
+                Base64.encodeInto(ref digits, now[at..at + count])
+                were[at..at + length].copyFrom(digits.asBytes())
+            }
+        }
+        return this.decoder.placed(read were) ?? none
+    }
+}

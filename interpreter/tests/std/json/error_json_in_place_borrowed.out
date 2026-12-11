@@ -1,0 +1,39 @@
+error: `body[9]` cannot be changed here: `login` borrows from it and is used again later
+  --> json/error_json_in_place_borrowed.sg:19:13
+ 19 |             body[9] = 0
+    |             ^^^^^^^
+  `login` borrowed it here:
+  --> json/error_json_in_place_borrowed.sg:16:31
+ 16 |     var reader = Json.inPlace(ref body)
+    |                               ^^^^^^^^
+  hint: finish with `login` before this line: a borrow ends at its last use
+
+error: `body` cannot be used here: `login` holds a `ref` borrow of it and is used again later
+  --> json/error_json_in_place_borrowed.sg:31:19
+ 31 |             print(body.length())
+    |                   ^^^^
+  `login` borrowed it here:
+  --> json/error_json_in_place_borrowed.sg:28:31
+ 28 |     var reader = Json.inPlace(ref body)
+    |                               ^^^^^^^^
+  hint: finish with `login` before this line: a borrow ends at its last use
+
+error: `body` cannot be used here: `reader` holds a `ref` borrow of it and is used again later
+  --> json/error_json_in_place_borrowed.sg:41:34
+ 41 |     var again = Json.inPlace(ref body)
+    |                                  ^^^^
+  `reader` borrowed it here:
+  --> json/error_json_in_place_borrowed.sg:40:31
+ 40 |     var reader = Json.inPlace(ref body)
+    |                               ^^^^^^^^
+  hint: finish with `reader` before this line: a borrow ends at its last use
+
+error: `body` cannot be used here: `found` holds a `ref` borrow of it and is used again later
+  --> json/error_json_in_place_borrowed.sg:57:5
+ 57 |     body.clear()
+    |     ^^^^
+  `found` borrowed it here:
+  --> json/error_json_in_place_borrowed.sg:56:23
+ 56 |     var found = login(ref body)
+    |                       ^^^^^^^^
+  hint: finish with `found` before this line: a borrow ends at its last use

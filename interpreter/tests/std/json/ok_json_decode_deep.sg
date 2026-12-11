@@ -1,8 +1,8 @@
 // `Json.decode` goes as deep as `maxDepth` says, with no bound of its own (choices 3196 and 3243):
 // with a `maxDepth` of 5001 a text 5000 deep is read into types that hold themselves, through a
-// list, through a `T*`, through a `decode` written by hand and through a union whose variant is
-// named last, and a text one level deeper than the limit is `TooDeep`. A text deeper than the stack
-// holds is tried by `cli.rs`, since how deep that is depends on the machine.
+// list, through a `T*`, through a `decode` written by hand, through a union whose variant is
+// named last, and in place, and a text one level deeper than the limit is `TooDeep`. A text deeper
+// than the stack holds is tried by `cli.rs`, since how deep that is depends on the machine.
 
 struct Tree : IDecodable {
     List<Tree> kids = List<Tree>()
@@ -158,5 +158,20 @@ void main() {
     match Json.decode<Box>(read boxes, JsonOptions { maxDepth = 300 }) {
         Ok(_) => print("read")
         Error(e) => told(read e)
+    }
+
+    // Read in place (choice 3298) a text goes as deep: each call is passed on to the same
+    // decoder.
+    inPlace(read trees, options)
+    inPlace(read trees, JsonOptions { maxDepth = 4999 })
+}
+
+void inPlace(read string trees, JsonOptions options) {
+    var body = List<byte>.withCapacity(trees.length())
+    body.addAll(trees.asBytes())
+    var reader = Json.inPlace(ref body, options)
+    match Tree.decode(ref reader) {
+        Ok(tree) => print($"in place, a tree {treeDepth(read tree)} deep")
+        Error(code) => told(read reader.error(code))
     }
 }
