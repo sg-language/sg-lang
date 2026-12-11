@@ -22,7 +22,7 @@ are built and tested on Linux, macOS and Windows; what is written here can still
 - **C**: calling C and being called by it, C's types laid out as C lays them out, and libraries of SG that C
   links. SQLite, libcurl and zlib are wrapped in modules whose users write no `unsafe`.
 - **A library**: files, folders and paths, other programs, the network (TCP and UDP), signals, time and time
-  zones, random numbers, Unicode, hex and Base64, CRC-32 and Adler-32, SHA-2, HMAC and HKDF, sealing with ChaCha20-Poly1305 and AES-GCM, the command line,
+  zones, random numbers, Unicode, hex and Base64, CRC-32 and Adler-32, SHA-2, HMAC and HKDF, sealing with ChaCha20-Poly1305 and AES-GCM, signatures of Ed25519 and ECDSA over P-256, key exchange over X25519 and P-256, the command line,
   JSON, a log, regular expressions, compression (DEFLATE, zlib and gzip), and zip archives.
 - **A machine without a system**: a program built for one (`--freestanding`), and a small kernel for RISC-V.
 - **Tools**: `sg test`, a debug build that counts every block of memory and reports leaks and that gdb, lldb

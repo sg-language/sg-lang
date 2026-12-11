@@ -3,8 +3,10 @@
 // drawn in a random order, and Welch's t-test says whether the two classes take the same time.
 // What is measured: `Bytes.equalInConstantTime` over bytes that differ at the first place and at
 // the last; a key of AES made from zeros and from random bytes; a text sealed under a key of
-// zeros and under a random one; zeros and a random text sealed under one key; and a sealed
-// message refused for the first byte of its tag and for the last. Built with `-DSG_NO_HARDWARE`
+// zeros and under a random one; zeros and a random text sealed under one key; a sealed
+// message refused for the first byte of its tag and for the last; and a message signed by ECDSA
+// over P-256 under the key 1 and under a random one, which times the nonce SG makes from the key
+// (RFC 6979) with the arithmetic of HACL*. Built with `-DSG_NO_HARDWARE`
 // the AES and the GHASH are the ones without tables. It is a release build that is measured
 // (choice 3334); the count of measurements may be given as the first word of the command line.
 //
@@ -220,6 +222,31 @@ void refused(nint count, ref Random random, ref List<long> times, ref List<byte>
     }
 }
 
+// Times `sign` of ECDSA over P-256: class 0 under the key 1, class 1 under a random one. A
+// signature takes thousands of times what the others do, so it is measured a tenth as often.
+void signed(nint count, ref Random random, ref List<long> times, ref List<byte> classes) {
+    var drawn = byte[32]
+    var secret = byte[32]
+    var message = "a message".asBytes()
+    for _ in 0..count {
+        byte class = random.nextBool() ? 1 : 0
+        random.fill(ref drawn)
+        byte kept = class * 255
+        for i in 0..32 {
+            secret[i] = drawn[i] & kept
+        }
+        secret[31] = secret[31] | (1 - class)
+        var key = PrivateKey.ecdsaP256(read secret) ?? panic("a random key of P-256 is one but once in 2^32 draws")
+        settle(ref random)
+        var start = Instant.now()
+        var signature = key.sign(Signature.EcdsaP256Sha256, message) ?? panic("a key of ECDSA signs by ECDSA")
+        long took = start.elapsed().nanoseconds()
+        times.add(took)
+        classes.add(class)
+        _ = read signature
+    }
+}
+
 // The largest |t| of one thing measured `count` times.
 double measured(nint what, nint count, ref Random random) {
     var times = List<long>()
@@ -239,8 +266,10 @@ double measured(nint what, nint count, ref Random random) {
             sealed(true, many, ref random, ref times, ref classes)
         } else if what == 4 {
             sealed(false, many, ref random, ref times, ref classes)
-        } else {
+        } else if what == 5 {
             refused(many, ref random, ref times, ref classes)
+        } else {
+            signed(many / 10, ref random, ref times, ref classes)
         }
     }
     return worst(read times, read classes)
@@ -252,7 +281,7 @@ void main(List<string> args) {
         measurements = nint.parse(args[0]) ?? panic("the count of measurements is a number")
     }
     var random = Random.fromSystem()
-    var names = string[6] { "a sum that stops early", "equalInConstantTime", "a key made", "seal, of the key", "seal, of the text", "open, of the tag" }
+    var names = string[7] { "a sum that stops early", "equalInConstantTime", "a key made", "seal, of the key", "seal, of the text", "open, of the tag", "an ECDSA signature, of the key" }
     bool failed = false
     double control = measured(0, measurements, ref random)
     print($"{names[0]}: |t| = {control:F1}")
@@ -260,12 +289,13 @@ void main(List<string> args) {
         print("FAILED: the test does not see a leak that is there")
         failed = true
     }
-    for what in 1..6 {
+    for what in 1..7 {
         nint count = measurements
         bool leaks = true
         for _ in 0..3 {
             double t = measured(what, count, ref random)
-            print($"{names[what]}: |t| = {t:F1} over {count} measurements")
+            nint shown = what == 6 ? count / 10 : count
+            print($"{names[what]}: |t| = {t:F1} over {shown} measurements")
             if t < Limit {
                 leaks = false
                 break

@@ -25,7 +25,7 @@ a stream (`IReader`, `IWriter`). The rest is kept by subject in modules inside i
 | `std.os` | Other programs (`Command`, `Process`, `Pipeline`), `Terminal`, `Environment`, `Signals` |
 | `std.net` | The network beyond a TCP connection: `SocketAddress`, `UdpSocket`, `UdpOptions`, `Multicast` |
 | `std.hash` | SHA-2, HMAC and HKDF (`Sha256`, `Sha384`, `Sha512`, `Hmac`, `Hkdf`), CRC-32 and Adler-32 (`Crc32`, `Adler32`) |
-| `std.crypto` | A message sealed under a key (`ChaCha20Poly1305`, `Aes128Gcm`, `Aes256Gcm`, `CryptoError`) |
+| `std.crypto` | A message sealed under a key (`ChaCha20Poly1305`, `Aes128Gcm`, `Aes256Gcm`, `CryptoError`), signed and checked (`PrivateKey`, `PublicKey`, `Signature`), and a secret two sides come to (`X25519`, `P256`) |
 | `std.unicode` | The general category of a character (`UnicodeCategory`) and the normal forms (`Unicode`) |
 | `std.json` | JSON: `Json`, `JsonValue`, `JsonObject`, `JsonReader` |
 | `std.regex` | Regular expressions: `Regex`, `RegexMatch`, `RegexCaptures` |
@@ -124,6 +124,7 @@ with neither is called on the type (`Duration.fromSeconds(1)`). A `Result<T, E>`
 - [CRC-32 and Adler-32](./checksum.md): `Crc32`, the checksum of gzip, PNG and ZIP, and `Adler32`, that of zlib.
 - [SHA-2, HMAC and HKDF](./hash.md): `Sha256`, `Sha384`, `Sha512`, `Hmac`, `Hkdf` and `Bytes.equalInConstantTime`.
 - [Encryption](./crypto.md): `ChaCha20Poly1305`, `Aes128Gcm` and `Aes256Gcm`, a message sealed under a key and opened only when nothing of it was changed, and `CryptoError`.
+- [Signatures and key exchange](./signatures.md): `PrivateKey`, `PublicKey` and `Signature`, a message signed by one key and checked by another, and `X25519` and `P256`, a secret two sides come to over the open network.
 - [Log](./log.md): `Log` and `LogLevel`, lines of a log to the standard error, never read for anything in them.
 - [The network](./network.md): `TcpListener` and `TcpStream`, `UnixListener` and `UnixStream` for sockets of
   the machine, `UdpSocket` and `Received` for datagrams, and `SocketAddress`.

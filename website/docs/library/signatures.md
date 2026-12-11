@@ -1,0 +1,212 @@
+---
+title: Signatures and key exchange
+description: PrivateKey, PublicKey and Signature, a message signed by one key and checked by another, and X25519 and P256, a secret two sides come to over the open network.
+sidebar_position: 11.7
+---
+
+# Signatures and key exchange
+
+A `PrivateKey` signs a message, and anyone with its `PublicKey` checks that the message is the one it signed
+and that no one else signed it: a certificate of TLS, a token of JWT, a file a program downloads. `X25519` and
+`P256` are the other half of a connection's security: two sides that have never met each send a public value,
+and both come to the same secret, which no one who saw the two values can make. They are in `std.crypto`,
+inside the module `std`, beside the [keys that seal messages](crypto.md).
+
+| Signature | What it does |
+|---|---|
+| `PrivateKey PrivateKey.ed25519(read byte[32] seed)` | A key of Ed25519, from its seed of 32 secret bytes |
+| `Result<PrivateKey, CryptoError> PrivateKey.ecdsaP256(read byte[32] secret)` | A key of ECDSA over P-256, from its secret number, big-endian; `Invalid` when it is zero or not below the order of the curve |
+| `PublicKey key.publicKey()` | The public key of a private key |
+| `Result<List<byte>, CryptoError> key.sign(Signature algorithm, read byte[] message)` | The signature of `message`; `Invalid` when the key does not sign by `algorithm` |
+| `Result<PublicKey, CryptoError> PublicKey.ed25519(read byte[32] key)` | A public key of Ed25519, from its 32 bytes; `Invalid` when they are not a point of the curve |
+| `Result<PublicKey, CryptoError> PublicKey.ecdsaP256(read byte[65] point)` | A public key of ECDSA over P-256, from its point uncompressed (`0x04`, then x and y); `Invalid` when it is not a point of the curve |
+| `Result<void, CryptoError> key.verify(Signature algorithm, read byte[] message, read byte[] signature)` | `Ok` when `signature` is one the private key made over `message` by `algorithm`, else `Invalid` |
+| `X25519 X25519(read byte[32] secret)` | A secret of a key exchange over Curve25519 |
+| `Result<P256, CryptoError> P256(read byte[32] secret)` | A secret of a key exchange over P-256; `Invalid` when it is zero or not below the order of the curve |
+| `byte[32] x.publicValue()`, `byte[65] p.publicValue()` | The public value sent to the other side |
+| `Result<void, CryptoError> x.agree(read byte[32] theirs, ref byte[32] agreed)` | The secret both sides share, from the other side's public value (65 bytes for `P256`); it ends the secret. `Invalid`, and zeros, when the value is not one |
+
+`Signature` is an `open` enum of the algorithms: `Ed25519`, and `EcdsaP256Sha256`. More come (ECDSA over P-384,
+RSA), so a `match` on it ends in `_`.
+
+## Signing and checking
+
+```sg
+Result<void, CryptoError> main() {
+    // A key of Ed25519 from 32 random bytes, which the program then wipes.
+    var seed = byte[32]
+    SecureRandom.fill(ref seed)
+    var signer = PrivateKey.ed25519(read seed)
+    Memory.zeroSecurely(ref seed)
+
+    var message = "pay 10 to Ada".asBytes()
+    List<byte> signature = try signer.sign(Signature.Ed25519, message)
+    print(signature.length())
+
+    // Whoever has the public key checks the signature.
+    var checker = signer.publicKey()
+    try checker.verify(Signature.Ed25519, message, read signature)
+    print("signed by the key")
+
+    // One byte of the message changed: the signature does not hold.
+    var other = "pay 90 to Ada".asBytes()
+    match checker.verify(Signature.Ed25519, other, read signature) {
+        Ok() => print("signed")
+        Error(error) => print(error)
+    }
+
+    // A private key is never written.
+    print(signer)
+    return Ok()
+}
+```
+
+It prints:
+
+```text
+64
+signed by the key
+Invalid
+***
+```
+
+`Invalid` says that a signature does not hold and nothing else: not whether the message, the signature or the
+key was the wrong one.
+
+## The two algorithms
+
+- **Ed25519** (RFC 8032) signs the message itself, the same way each time, in 64 bytes. It is the one to choose
+  where a program decides.
+- **ECDSA over P-256 with SHA-256** (FIPS 186-5), `EcdsaP256Sha256`, is what most certificates of TLS hold and
+  what JWT calls `ES256`. Its signature is DER, as TLS and a certificate write it: a SEQUENCE of the two numbers
+  r and s, 70 to 72 bytes, seldom fewer. A check takes DER and nothing looser.
+
+ECDSA needs a number of its own for each signature, which must never be used twice nor be guessed: one that is
+lets anyone work the key out. Here it is made as RFC 6979 makes it, from the key and the message, and 32 random
+bytes of `SecureRandom` are mixed in, as [draft-irtf-cfrg-det-sigs-with-noise](https://datatracker.ietf.org/doc/draft-irtf-cfrg-det-sigs-with-noise/)
+says. So a poor source of random bytes cannot give the key away, and neither can a fault that makes the same
+number twice; and two signatures of one message differ:
+
+```sg
+Result<void, CryptoError> main() {
+    var secret = byte[32]
+    SecureRandom.fill(ref secret)
+    var signer = try PrivateKey.ecdsaP256(read secret)
+    Memory.zeroSecurely(ref secret)
+
+    var message = "a token".asBytes()
+    var first = try signer.sign(Signature.EcdsaP256Sha256, message)
+    var second = try signer.sign(Signature.EcdsaP256Sha256, message)
+    print(Hex.encode(read first) == Hex.encode(read second))
+
+    var checker = signer.publicKey()
+    try checker.verify(Signature.EcdsaP256Sha256, message, read first)
+    try checker.verify(Signature.EcdsaP256Sha256, message, read second)
+    print("both hold")
+
+    // A key checks by the algorithm of its kind only.
+    match checker.verify(Signature.Ed25519, message, read first) {
+        Ok() => print("checked")
+        Error(error) => print(error)
+    }
+    return Ok()
+}
+```
+
+It prints:
+
+```text
+false
+both hold
+Invalid
+```
+
+## A key knows its kind
+
+A key is of one kind, the one it was made as, and signs and checks by the algorithms of that kind alone: a
+key of Ed25519 asked for an ECDSA signature, or checked by one, gives `Invalid`. A token or a message that names
+its own algorithm cannot turn a key into another kind, which is how tokens have been forged elsewhere (`alg:
+none`, or a public key of RSA taken as the secret of HMAC).
+
+The keys are types with nothing of their own to show: a program makes one from bytes and asks it to sign or
+to check, and does not take it apart. They are made from bytes the program has: 32 random bytes from
+`SecureRandom`, or a key it was given. A number of P-256 drawn at random is not below the order of the curve
+about once in 2³² draws: `Invalid`, and the program draws again.
+
+## Key exchange
+
+```sg
+Result<void, CryptoError> main() {
+    // Each side draws a secret of its own and sends its public value.
+    var a = byte[32]
+    var b = byte[32]
+    SecureRandom.fill(ref a)
+    SecureRandom.fill(ref b)
+    var alice = X25519(read a)
+    var bob = X25519(read b)
+    Memory.zeroSecurely(ref a)
+    Memory.zeroSecurely(ref b)
+    var fromAlice = alice.publicValue()
+    var fromBob = bob.publicValue()
+
+    // Each comes to the same 32 bytes from the other's value; `agree` ends the secret.
+    var hers = byte[32]
+    var his = byte[32]
+    try alice.agree(read fromBob, ref hers)
+    try bob.agree(read fromAlice, ref his)
+    print(Bytes.equalInConstantTime(read hers, read his))
+
+    // The shared bytes are not a key yet: HKDF makes keys of them.
+    var secret = byte[32]
+    Hkdf.sha256(read hers, "".asBytes(), "messages".asBytes(), ref secret)
+    var key = ChaCha20Poly1305(read secret)
+    Memory.zeroSecurely(ref secret)
+    Memory.zeroSecurely(ref hers)
+    Memory.zeroSecurely(ref his)
+    print(key)
+    return Ok()
+}
+```
+
+It prints:
+
+```text
+true
+***
+```
+
+A secret of an exchange is used once: `agree` takes it, so it cannot be used again, and wipes it. `P256` is the
+same over the curve of NIST, which some servers ask for: its public value is a point, 65 bytes uncompressed, and
+the secret both sides share is the x of the point they agree on, 32 bytes, as TLS takes it.
+
+A public value that comes from the other side is checked before it is used. One of `P256` that is not a point
+of the curve gives `Invalid`, so a value made to lie on another curve learns nothing of the secret. Every 32
+bytes are a public value of `X25519`, but a few have a small order and would give the same shared bytes for every
+secret, all zeros: those are `Invalid` too.
+
+## The keys
+
+A private key and a secret of an exchange are not copied and not compared, are written as `***`, and are wiped
+where they end. Their bytes lie in one place in memory, which the key takes with it when it moves. The bytes
+a key is made from are the program's own to wipe, with `Memory.zeroSecurely`, as the examples do. A public key
+is not compared or written either: it is used to check.
+
+A message of Ed25519 holds at most 4,294,967,295 bytes; a longer one is a panic. ECDSA hashes the message first
+and takes any length.
+
+## Time that does not depend on a secret
+
+How long signing, an exchange and making a key take says nothing of a key, in a program built with
+`--release`. A build without optimisation does not promise it.
+
+## Where the arithmetic comes from
+
+The arithmetic of the curves is the C of [HACL\*](https://hacl-star.github.io), proven to be memory safe, to
+compute what the standards say, and to take a time that does not depend on a secret: Curve25519 for `X25519`
+and for Ed25519, P-256 for ECDSA and for `P256`, and its SHA-512 inside Ed25519. The hash of ECDSA, the number
+of each signature, the DER and every check of a length are SG's own. As with [encryption](crypto.md), a program
+that uses a key of this page carries that C, under the MIT licence of HACL\*; one that does not carries none of
+it, and a program built with `--freestanding` has none of these keys.
+
+An Ed25519 key of small or mixed order, which RFC 8032 lets a verifier take or refuse, is taken, as by a verifier
+that does not multiply by the cofactor.

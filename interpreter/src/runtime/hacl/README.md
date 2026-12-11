@@ -45,12 +45,22 @@ the note of the stack is left to the C compiler ([choice
 inside a guard of `src/hacl.rs`'s own (`SG_HACL_...`): the C of AES-GCM is made of that of ChaCha20-Poly1305
 too, and a program that takes both C files of `std` in gets each file once.
 
+The C files of HACL\* give the same names to functions and tables each keeps to itself (`static`): `fmul0` and
+`point_double` are in those of P-256, Ed25519 and Curve25519, each its own. In the one file of C of a program
+they would be one name defined twice, so `src/hacl.rs` gives each such name of a C file a name of that file's
+own, from after the files it includes to its end (`#define fmul0 SG_HACL_..._HACL_P256_C_fmul0`, and `#undef`
+after it). A header that keeps itself from being read twice with `#pragma once` (`lib_intrinsics.h`) is written
+inside a guard of its own: in one file that line keeps nothing.
+
 `build.rs` lists the files for `src/hacl.rs`, so a file added here needs no line of Rust.
 
 | Files | Algorithm | Who uses it |
 |---|---|---|
 | `Hacl_Chacha20.c`, `Hacl_MAC_Poly1305.c`, `Hacl_AEAD_Chacha20Poly1305.c`, and the headers they include | ChaCha20-Poly1305 (RFC 8439), the portable code of 32 bits ([choice 3328](../../../../design/decisions/2026-12-11.md#encryption-chacha20-poly1305)) | `ChaCha20Poly1305` |
 | `aesgcm-x86_64-*.S`, `cpuid-x86_64-*.S`, `EverCrypt_AEAD.c`, `EverCrypt_AutoConfig2.c`, `EverCrypt_Chacha20Poly1305.c`, the three files above, and the headers they include | AES-128-GCM and AES-256-GCM on x86-64 with AES-NI, PCLMULQDQ, AVX and MOVBE: the proven assembly, and the C of EverCrypt that calls it, as it is ([choice 3331](../../../../design/decisions/2026-12-11.md#encryption-aes-gcm)). `std` asks once whether the processor runs it, and seals with its own code where it does not | `Aes128Gcm`, `Aes256Gcm` |
+| `Hacl_Curve25519_51.c` and the headers it includes | X25519 (RFC 7748), the portable code of 51-bit limbs on every processor ([choice 3340](../../../../design/decisions/2026-12-11.md#signatures-and-key-exchange-x25519-p-256-ed25519-and-ecdsa)) | `X25519` |
+| `Hacl_P256.c`, `Hacl_Hash_SHA2.c`, and the headers they include | ECDSA and ECDH over P-256 (FIPS 186-5, SP 800-56A), with the check of a point and of a scalar; SG hashes the message and gives the number of each signature | `P256`, `PrivateKey`, `PublicKey` |
+| `Hacl_Ed25519.c`, `Hacl_Curve25519_51.c`, `Hacl_Hash_SHA2.c`, and the headers they include | Ed25519 (RFC 8032), whose SHA-512 is HACL\*'s; a public key is checked to be a point with `Hacl_Impl_Ed25519_PointDecompress_point_decompress`, the function its verification calls | `PrivateKey`, `PublicKey` |
 
 ## Taking in a file, or another commit
 

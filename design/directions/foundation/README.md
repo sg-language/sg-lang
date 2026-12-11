@@ -104,6 +104,9 @@ SHA-384 and SHA-512, HMAC and HKDF over the three hashes, and the barrier for co
 Its second slice is built too: the files of HACL\* taken in and ChaCha20-Poly1305 in `std.crypto` ([3322 to
 3329](../../decisions/2026-12-11.md#encryption-chacha20-poly1305)), then AES-GCM and the test of time that does
 not depend on a secret ([3330 to 3334](../../decisions/2026-12-11.md#encryption-aes-gcm)).
+The first half of its third is built: X25519 and the exchange over P-256, and Ed25519 and ECDSA over P-256 ([3335
+to 3342](../../decisions/2026-12-11.md#signatures-and-key-exchange-x25519-p-256-ed25519-and-ecdsa)); ECDSA over
+P-384 is the other half, and RSA moved to the fourth slice, with the files of keys.
 No other part is decided yet; some of their proposals were decided before their parts start, on 8 December 2026
 (choices [3092 to 3158](../../decisions/2026-12-08.md)) and on 9 December 2026 (choice
 [3186](../../decisions/2026-12-09.md#a-decimal-number-of-the-language)), each marked where it stands on its page.

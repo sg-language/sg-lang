@@ -1,0 +1,62 @@
+// What cannot be written with the keys of signatures and of exchanges (choices 3336, 3339 and
+// 3341): a key of bytes whose count is known only when the program runs, or of another length;
+// a key made field by field, so never one that was not checked; a key compared or printed when it
+// is public; a secret of an exchange used after `agree`, which ends it; and a key used after it
+// was given away.
+void counted(read byte[] bytes) {
+    var signer = PrivateKey.ed25519(bytes[0..32])
+    print(signer)
+}
+
+void longer() {
+    var point = byte[64]
+    var checker = PublicKey.ecdsaP256(read point)
+}
+
+void fields() {
+    var signer = PrivateKey { held = List<byte>() }
+    print(signer)
+}
+
+void compared() {
+    var seed = byte[32]
+    var a = PrivateKey.ed25519(read seed)
+    var b = PrivateKey.ed25519(read seed)
+    print(a == b)
+}
+
+void printed() {
+    var seed = byte[32]
+    var signer = PrivateKey.ed25519(read seed)
+    print(signer.publicKey())
+}
+
+Result<void, CryptoError> again() {
+    var secret = byte[32]
+    var mine = X25519(read secret)
+    var agreed = byte[32]
+    try mine.agree(read secret, ref agreed)
+    try mine.agree(read secret, ref agreed)
+    return Ok()
+}
+
+void taken(PrivateKey key) {
+    print(key)
+}
+
+void twice() {
+    var seed = byte[32]
+    var a = PrivateKey.ed25519(read seed)
+    taken(a)
+    print(a)
+}
+
+void main() {
+    counted("some bytes, more than thirty-two of them".asBytes())
+    longer()
+    fields()
+    compared()
+    printed()
+    _ = again()
+    twice()
+}
