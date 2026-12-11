@@ -1,0 +1,76 @@
+// What cannot be written with a key of AES-GCM (choice 3330), which is what cannot be written
+// with one of ChaCha20-Poly1305: a key or a nonce of bytes whose count is known only when the
+// program runs, a key of another length (the one of 24 bytes is not there), a nonce of another
+// length, a key made field by field, a key compared, and a key used after it was given away.
+void key(read byte[] bytes) {
+    var key = Aes128Gcm(bytes[0..16])
+    print(key)
+}
+
+void long() {
+    var secret = byte[32]
+    var key = Aes128Gcm(read secret)
+    print(key)
+}
+
+void short() {
+    var secret = byte[16]
+    var key = Aes256Gcm(read secret)
+    print(key)
+}
+
+void middle() {
+    var secret = byte[24]
+    var key = Aes256Gcm(read secret)
+    print(key)
+}
+
+void nonce(read byte[] bytes) {
+    var secret = byte[32]
+    var key = Aes256Gcm(read secret)
+    var sealed = List<byte>.repeat(0, 16)
+    key.seal(bytes[0..12], "".asBytes(), "".asBytes(), ref sealed)
+}
+
+void eight() {
+    var secret = byte[32]
+    var key = Aes256Gcm(read secret)
+    var sealed = List<byte>.repeat(0, 16)
+    var nonce = byte[8]
+    key.seal(read nonce, "".asBytes(), "".asBytes(), ref sealed)
+}
+
+void fields() {
+    var key = Aes256Gcm { secret = byte[32] }
+    print(key)
+}
+
+void compared() {
+    var secret = byte[32]
+    var a = Aes256Gcm(read secret)
+    var b = Aes256Gcm(read secret)
+    print(a == b)
+}
+
+void taken(Aes256Gcm key) {
+    print(key)
+}
+
+void twice() {
+    var secret = byte[32]
+    var a = Aes256Gcm(read secret)
+    taken(a)
+    print(a)
+}
+
+void main() {
+    key("some bytes".asBytes())
+    long()
+    short()
+    middle()
+    nonce("some bytes".asBytes())
+    eight()
+    fields()
+    compared()
+    twice()
+}
