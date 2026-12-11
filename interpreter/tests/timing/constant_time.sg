@@ -12,6 +12,11 @@
 // measured is a sum of bytes that stops at the first one that differs, and the program fails
 // where it finds no difference in it.
 //
+// What is done before a measurement is the same instructions for both classes: the class is
+// multiplied in, never branched on. A processor reads its clock while what came before is still
+// under way, so a branch on the class there, guessed wrong for one class more than for the
+// other, is time counted to what is measured.
+//
 // The machine is not quiet, and what disturbs it falls on both classes alike: a difference found
 // is measured again, twice, with twice the measurements each time, and only one found three
 // times is a leak. A real one grows with the count.
@@ -92,10 +97,11 @@ void compared(bool leaking, nint count, ref Random random, ref List<long> times,
     var a = byte[256]
     random.fill(ref a)
     var b = byte[256]
+    nint last = leaking ? 15 : 255
     for _ in 0..count {
         byte class = random.nextBool() ? 1 : 0
         b.copyFrom(read a)
-        nint at = class == 0 ? 0 : (leaking ? 15 : 255)
+        nint at = last * class
         b[at] = b[at] ^ 1
         bool same = false
         ulong sums = 0
@@ -126,8 +132,9 @@ void keyMade(nint count, ref Random random, ref List<long> times, ref List<byte>
     for _ in 0..count {
         byte class = random.nextBool() ? 1 : 0
         random.fill(ref drawn)
+        byte kept = class * 255
         for i in 0..32 {
-            secret[i] = class == 0 ? 0 : drawn[i]
+            secret[i] = drawn[i] & kept
         }
         var start = Instant.now()
         var key = Aes256Gcm(read secret)
@@ -151,13 +158,14 @@ void sealed(bool ofKey, nint count, ref Random random, ref List<long> times, ref
     for _ in 0..count {
         byte class = random.nextBool() ? 1 : 0
         random.fill(ref drawn)
+        byte kept = class * 255
         if ofKey {
             for i in 0..32 {
-                secret[i] = class == 0 ? 0 : drawn[i]
+                secret[i] = drawn[i] & kept
             }
         } else {
             for i in 0..64 {
-                plain[i] = class == 0 ? 0 : drawn[i]
+                plain[i] = drawn[i] & kept
             }
         }
         var key = Aes256Gcm(read secret)
@@ -184,7 +192,7 @@ void refused(nint count, ref Random random, ref List<long> times, ref List<byte>
     for _ in 0..count {
         byte class = random.nextBool() ? 1 : 0
         changed.copyFrom(read whole)
-        nint at = class == 0 ? 0 : 15
+        nint at = 15 * class
         changed[at] = changed[at] ^ 1
         var start = Instant.now()
         bool invalid = key.open(read nonce, read changed, "".asBytes(), ref opened) is Error(Invalid)
