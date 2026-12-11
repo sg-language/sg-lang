@@ -1248,4 +1248,8 @@ half is built too ([choices 3330 to 3334](../../design/decisions/2026-12-11.md#e
 and `Aes256Gcm` seal and open the same way, over the proven assembly of HACL\* on x86-64, the AES instructions
 of ARM64 in compiled code, and an AES without tables written in SG elsewhere; and
 `tests/timing/constant_time.sg` holds the time of what SG wrote to not depending on a secret, in a release
-build. The third slice is the signatures and the key exchange.
+build. The first half of the third slice is built ([choices 3335 to
+3342](../../design/decisions/2026-12-11.md#signatures-and-key-exchange-x25519-p-256-ed25519-and-ecdsa)):
+`X25519` and `P256` exchange keys, and `PrivateKey` and `PublicKey` sign and check by Ed25519 and ECDSA over
+P-256, over the C of HACL\*, with the number of each ECDSA signature made as RFC 6979 makes it with random bytes
+mixed in, and its DER written and read in SG. The other half is ECDSA over P-384; RSA moved to the fourth slice.

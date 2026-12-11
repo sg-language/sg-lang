@@ -1,0 +1,126 @@
+// ECDSA over P-256 with SHA-256: the signatures of RFC 6979 (appendix A.2.5) checked by the key of
+// the RFC and by the one its private key gives; signatures made here, which differ each time
+// (choice 3338) and are DER; a message or a signature changed; a key used with an algorithm not
+// its own; scalars and points that are not keys; many keys drawn at random; and a key that is
+// never written.
+
+List<byte> bytesOf(read string hex) {
+    return Hex.decode(hex) ?? List<byte>()
+}
+
+string said(read Result<void, CryptoError> result) {
+    return match result {
+        Ok() => "Ok"
+        Error(e) => $"{e}".toString()
+    }
+}
+
+byte[32] scalarOf(read string hex) {
+    var out = byte[32]
+    out.copyFrom(read bytesOf(hex))
+    return out
+}
+
+byte[65] pointOf(read string hex) {
+    var out = byte[65]
+    out.copyFrom(read bytesOf(hex))
+    return out
+}
+
+void keyOf(read string name, read string hex) {
+    match PrivateKey.ecdsaP256(read scalarOf(hex)) {
+        Ok(_) => print($"{name}: a key")
+        Error(e) => print($"{name}: {e}")
+    }
+}
+
+void pointCalled(read string name, read string hex) {
+    match PublicKey.ecdsaP256(read pointOf(hex)) {
+        Ok(_) => print($"{name}: a key")
+        Error(e) => print($"{name}: {e}")
+    }
+}
+
+Result<void, CryptoError> main() {
+    var signer = try PrivateKey.ecdsaP256(read scalarOf("c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721"))
+    var checker = try PublicKey.ecdsaP256(read pointOf("0460fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299"))
+    var derived = signer.publicKey()
+
+    // The signatures of RFC 6979, made with the nonce it fixes.
+    var sample = "sample".asBytes()
+    var test = "test".asBytes()
+    var ofSample = bytesOf("3046022100efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716022100f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8")
+    var ofTest = bytesOf("3045022100f1abb023518351cd71d881567b1ea663ed3efcf6c5132b354f28d3b0b7d383670220019f4113742a2b14bd25926b49c649155f267e60d3814b4c0cc84250e46f0083")
+    print(said(read checker.verify(Signature.EcdsaP256Sha256, read sample, read ofSample)))
+    print(said(read derived.verify(Signature.EcdsaP256Sha256, read test, read ofTest)))
+    print(said(read checker.verify(Signature.EcdsaP256Sha256, read test, read ofSample)))
+
+    // Signed here: DER, checked, and never the same twice.
+    var made = List<string>()
+    bool allChecked = true
+    bool allDer = true
+    for _ in 0..20 {
+        var signature = try signer.sign(Signature.EcdsaP256Sha256, read sample)
+        allChecked = allChecked && checker.verify(Signature.EcdsaP256Sha256, read sample, read signature) is Ok
+        allDer = allDer && signature[0] == 0x30 && signature.length() >= 8 && signature.length() <= 72 && (nint)signature[1] == signature.length() - 2
+        var hex = Hex.encode(read signature)
+        if !made.contains(read hex) {
+            made.add(hex)
+        }
+    }
+    print($"20 signatures: {made.length()} different, all checked {allChecked}, all DER {allDer}")
+
+    // A bit changed in the message or in s, a byte added, and r and s swapped.
+    var signature = try signer.sign(Signature.EcdsaP256Sha256, read sample)
+    var other = "samplf".asBytes()
+    print(said(read checker.verify(Signature.EcdsaP256Sha256, read other, read signature)))
+    signature[signature.length() - 1] ^= 1
+    print(said(read checker.verify(Signature.EcdsaP256Sha256, read sample, read signature)))
+    signature[signature.length() - 1] ^= 1
+    signature.add(0)
+    print(said(read checker.verify(Signature.EcdsaP256Sha256, read sample, read signature)))
+    var swapped = bytesOf("3046022100f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8022100efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716")
+    print(said(read checker.verify(Signature.EcdsaP256Sha256, read sample, read swapped)))
+
+    // An algorithm the key does not sign or check by.
+    match signer.sign(Signature.Ed25519, read sample) {
+        Ok(_) => print("signed")
+        Error(e) => print($"by Ed25519: {e}")
+    }
+    print(said(read checker.verify(Signature.Ed25519, ofSample[..64], read sample)))
+
+    // Scalars: zero and the order are not keys, the order less one is.
+    keyOf("zero", "0000000000000000000000000000000000000000000000000000000000000000")
+    keyOf("the order", "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551")
+    keyOf("the order less one", "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632550")
+    // Points: compressed, off the curve (y + 1), zeros, and x not below the prime.
+    pointCalled("compressed", "0260fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299")
+    pointCalled("off the curve", "0460fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d446229a")
+    pointCalled("zeros", "0400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000")
+    pointCalled("x = p", "04ffffffff00000001000000000000000000000000ffffffffffffffffffffffff7903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299")
+
+    // Keys drawn at random, each signing a message of its own.
+    int good = 0
+    for i in 0..100 {
+        var secret = byte[32]
+        SecureRandom.fill(ref secret)
+        match PrivateKey.ecdsaP256(read secret) {
+            Ok(key) => {
+                var text = $"message {i}".toString()
+                var message = text.asBytes()
+                var signed = try key.sign(Signature.EcdsaP256Sha256, read message)
+                if key.publicKey().verify(Signature.EcdsaP256Sha256, read message, read signed) is Ok {
+                    good += 1
+                }
+            }
+            Error(_) => good += 1
+        }
+        Memory.zeroSecurely(ref secret)
+    }
+    print($"{good} keys drawn at random signed and checked")
+
+    // A private key is written as `***`.
+    print(signer)
+    print($"{signer}")
+    return Ok()
+}

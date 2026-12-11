@@ -91,6 +91,12 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
    3331](../../decisions/2026-12-11.md#encryption-aes-gcm)):* the C between a program and that assembly is EverCrypt's, taken in as it is, with a
    `config.h` that `std` writes.
 
+   *Built with the third slice ([choices 3335 to
+   3342](../../decisions/2026-12-11.md#signatures-and-key-exchange-x25519-p-256-ed25519-and-ecdsa)):* the C of
+   Curve25519 (portable, of 51-bit limbs, on every processor: choice 3340), Ed25519, P-256 and the SHA-2 Ed25519
+   hashes with. The C files of HACL\* give the same names to functions each keeps to itself, so in the one file of
+   C of a program each such name is given one of its file's own.
+
    SHA-2 is not taken: it is SG's own, as SHA-256 is today, handed to the processor's instructions (choices
    [1409](../../decisions/2026-11-19.md#126-the-library-sha-256-and-hmac) and
    [1657](../../decisions/2026-11-21.md#151-sha-256-hmac-crc-32-and-adler-32-measured-against-rust-and-zig));
@@ -210,6 +216,15 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
    try issuer.verify(Signature.EcdsaP256Sha256, read message, read signature)
    ```
 
+   *Built with the third slice, otherwise ([choices 3336, 3341 and
+   3342](../../decisions/2026-12-11.md#signatures-and-key-exchange-x25519-p-256-ed25519-and-ecdsa)):* `PublicKey`
+   and `PrivateKey` are structs that keep their fields, not unions, since a variant of a union is built
+   wherever the union is seen, with any bytes in it. A key is made from bytes (`PrivateKey.ed25519(read seed)`,
+   `PrivateKey.ecdsaP256(read secret)`, `PublicKey.ed25519(read key)`, `PublicKey.ecdsaP256(read point)`, and
+   `key.publicKey()`), signs and checks by the algorithms of its kind alone, and gives `Invalid` for another.
+   `sign` gives a new list: `List<byte> signature = try signer.sign(Signature.EcdsaP256Sha256, read message)`.
+   An ECDSA signature is DER (choice 3337), and its number is RFC 6979's with random bytes mixed in (choice 3338).
+
 10. **`ISigner`, for a key that is not in memory:** TLS and JWT sign through an interface that `PrivateKey`
     implements, so that a key kept by a cloud's key service or a hardware module signs without leaving it.
 
@@ -221,6 +236,12 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
 12. **Key exchange:** `X25519` and `P256`, each a key made for one exchange and wiped after it; a public value
     from the other side that is not on its curve, or is the point of no value, is `Invalid`. The hybrid
     `X25519MlKem768` comes after the preview, a third type beside them.
+
+    *Built with the third slice ([choice
+    3339](../../decisions/2026-12-11.md#signatures-and-key-exchange-x25519-p-256-ed25519-and-ecdsa)):*
+    `X25519(read byte[32] secret)` and `P256(read byte[32] secret)`, `publicValue()`, and `agree(this, read
+    theirs, ref byte[32] agreed)`, which takes the secret, so it is used once, and wipes it. A value of X25519
+    of small order, whose shared bytes are zeros, is `Invalid` too.
 
 ## Keys in files
 
@@ -269,7 +290,8 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
     error.
 
     *Built with the second slice ([choice 3326](../../decisions/2026-12-11.md#encryption-chacha20-poly1305)):*
-    `CryptoError` starts with `Invalid` alone. The lengths of a key and of a nonce are in their types and the
+    `CryptoError` starts with `Invalid` alone, which the third slice gives for a signature, a key or a value of the
+    other side that is wrong, and for a key asked to sign or check by an algorithm not of its kind. The lengths of a key and of a nonce are in their types and the
     length of a place is the program's own, a panic, so nothing gives `Length`; it comes if something does.
     `Key` comes with the fourth slice.
 
@@ -279,8 +301,11 @@ What the part adds later, with no program changed ([choices 3146 to
 3152](../../decisions/2026-12-08.md#growing-without-breaking), [choice
 3309](../../decisions/2026-12-11.md#the-start-of-the-part-of-cryptography)):
 
-- **A kind of key or of signature.** `PublicKey`, `PrivateKey` and `Signature` are `open`: a `match` on them
-  outside `std` ends with `_`, so P-521 or a signature that stands against a quantum computer is one more variant.
+- **A kind of key or of signature.** `Signature` is `open`: a `match` on it outside `std` ends with `_`, so P-521
+  or a signature that stands against a quantum computer is one more variant. `PublicKey` and `PrivateKey` keep
+  their fields and have no `match` ([choice
+  3341](../../decisions/2026-12-11.md#signatures-and-key-exchange-x25519-p-256-ed25519-and-ecdsa)): a kind of key
+  is one more function that makes one.
 - **An error.** `CryptoError` is `open`.
 - **An algorithm.** A cipher, a hash or a key exchange is a type of its own beside the others
   (`X25519MlKem768`, `Sha1`, `Pbkdf2`, `Password`), so each comes with the part that needs it.
@@ -331,7 +356,8 @@ time that does not depend on a secret is a test of safety, and runs from the sli
 - **Time that does not depend on a secret:** the code SG writes itself (item 3, the padding of RSA, the comparison)
   is measured with secrets chosen to differ, by a test of statistics (dudect's), in the tests of every release.
   *Built with the second slice:* `tests/timing/constant_time.sg`, which `tests/constant_time.rs` builds and runs
-  with the other tests, for the comparison and for AES-GCM with and without the instructions of the processor.
+  with the other tests, for the comparison and for AES-GCM with and without the instructions of the processor;
+  *with the third slice,* for a signature of ECDSA under two keys, which times the number SG makes from the key.
   It holds for a release build: a debug build makes no such promise ([choice 3334](../../decisions/2026-12-11.md#encryption-aes-gcm)).
 - **The bit of the processor for such time** (DIT on ARM64, DOITM on x86-64), which Go since 1.24 and BoringSSL
   set around their cryptography, is not set yet: *open,* measured and decided as a piece of work of its own
@@ -352,8 +378,12 @@ The first four are built before the preview, the fifth after it (choices
    3329](../../decisions/2026-12-11.md#encryption-chacha20-poly1305)) is the files of HACL\* and
    ChaCha20-Poly1305; the other ([choices 3330 to 3334](../../decisions/2026-12-11.md#encryption-aes-gcm)) is AES-GCM and the test of time that does
    not depend on a secret.
-3. **Signatures and key exchange:** Ed25519, ECDSA over P-256 and P-384, RSA, X25519, P-256.
-4. **Keys in files:** the reader of DER, PEM, PKCS #8, SPKI, `ISigner`.
+3. **Signatures and key exchange,** in two halves ([choice
+   3335](../../decisions/2026-12-11.md#signatures-and-key-exchange-x25519-p-256-ed25519-and-ecdsa)). The first,
+   *built on 11 December 2026 (choices 3335 to 3342):* X25519, the exchange over P-256, Ed25519 and ECDSA over
+   P-256, over the C of HACL\*. The second: ECDSA over P-384, its field from fiat-crypto and its points in SG.
+4. **Keys in files and RSA:** the reader of DER, PEM, PKCS #8, SPKI, `ISigner`, and RSA's signatures, whose keys
+   are read from files.
 5. **Passwords,** after the preview: Argon2id on its threads, PBKDF2 verified, a verification against nothing.
 
 With the part that needs each: SHA-1, PBKDF2, JWK, and ML-KEM-768 with the hybrid.

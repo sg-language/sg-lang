@@ -239,10 +239,13 @@ pub static STD_MODULES: &[StdModule] = &[
         name: "crypto",
         module: "std.crypto",
         files: &[
-            ("crypto/crypto.sg", include_str!("std/crypto/crypto.sg"), &["ChaCha20Poly1305", "CryptoError", "Aes128Gcm", "Aes256Gcm"]),
+            ("crypto/crypto.sg", include_str!("std/crypto/crypto.sg"), &["ChaCha20Poly1305", "CryptoError", "Aes128Gcm", "Aes256Gcm", "X25519", "P256", "Signature", "PublicKey", "PrivateKey"]),
             ("crypto/aes.sg", include_str!("std/crypto/aes.sg"), &["Aes128Gcm", "Aes256Gcm"]),
+            ("crypto/x25519.sg", include_str!("std/crypto/x25519.sg"), &["X25519"]),
+            ("crypto/p256.sg", include_str!("std/crypto/p256.sg"), &["P256", "Signature", "PublicKey", "PrivateKey"]),
+            ("crypto/signature.sg", include_str!("std/crypto/signature.sg"), &["Signature", "PublicKey", "PrivateKey"]),
         ],
-        types: &["ChaCha20Poly1305", "CryptoError", "Aes128Gcm", "Aes256Gcm"],
+        types: &["ChaCha20Poly1305", "CryptoError", "Aes128Gcm", "Aes256Gcm", "X25519", "P256", "Signature", "PublicKey", "PrivateKey"],
     },
 ];
 
@@ -1211,6 +1214,53 @@ test \"written before it\" {
         assert!(!passed, "{said}");
         assert!(said.starts_with("ok    std.json: written from where what was lent ends\nFAIL  std.json: written before it\n"), "{said}");
         assert!(said.contains("panic: bytes read in place are written at 3, before 4, where what was lent ends: a mistake of std, not of the program\n"), "{said}");
+    }
+
+    /// The nonce of ECDSA over P-256 is RFC 6979's, and with its random bytes that of
+    /// draft-irtf-cfrg-det-sigs-with-noise (choice 3338). No program reaches it without the
+    /// random bytes `sign` draws, so a file of tests is added to `std.crypto` here: the RFC's
+    /// vectors (appendix A.2.5), a hash that is not below the order of the curve, and fixed bytes
+    /// in place of the random ones, whose signature was worked out apart from SG.
+    #[test]
+    fn the_nonce_of_ecdsa_is_that_of_rfc_6979() {
+        let probe = "List<byte> signed(read string message, read string hash, read string noise) {
+    var secret = Hex.decode(\"c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721\") ?? List<byte>()
+    var digest = byte[32]
+    if message == \"\" {
+        var bytes = Hex.decode(hash) ?? List<byte>()
+        digest.copyFrom(read bytes)
+    } else {
+        digest = Sha256.of(message.asBytes())
+    }
+    var random = Hex.decode(noise) ?? List<byte>()
+    return signP256(read secret, read digest, read random)
+}
+
+test \"the vectors of RFC 6979\" {
+    assert(Hex.encode(read signed(\"sample\", \"\", \"\")) == \"3046022100efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716022100f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8\")
+    assert(Hex.encode(read signed(\"test\", \"\", \"\")) == \"3045022100f1abb023518351cd71d881567b1ea663ed3efcf6c5132b354f28d3b0b7d383670220019f4113742a2b14bd25926b49c649155f267e60d3814b4c0cc84250e46f0083\")
+}
+
+test \"a hash not below the order\" {
+    assert(Hex.encode(read signed(\"\", \"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\", \"\")) == \"304502201f2adbc54b88764c279f689fc9505959fc9e73e80dc20889a4e0be91865de75b0221009d109b65e2fbfc0ae42ba0b2e5f03670cd458cff4882df6783f3d93d607d1755\")
+}
+
+test \"random bytes as the draft puts them\" {
+    assert(Hex.encode(read signed(\"sample\", \"\", \"0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20\")) == \"30460221008f921763c1baa901677fce6df8f6459a7e4d16d80ebd445ef9777c2f1e0517a402210081d38968695b0309dfe50026d2456411d823e07e22e536d67236d5d5d08444dd\")
+}
+";
+        let mut sources = Sources::single("void main() {\n    _ = PrivateKey.ed25519(read byte[32])\n    _ = Hex.encode(read byte[1])\n}\n", "probe.sg");
+        let crypto = STD_MODULES.iter().find(|inner| inner.name == "crypto").expect("std has crypto");
+        sources.add("<built-in>/std/crypto/probe.sg".to_string(), crypto.module, probe, true, std_module_map(crypto));
+        let mut out = Vec::new();
+        let passed = match crate::test_sources(&sources, &mut out) {
+            Ok(passed) => passed,
+            Err(crate::Stop::Errors(found)) => panic!("{}", found.render_in(&sources)),
+            Err(_) => panic!("the tests stop"),
+        };
+        let said = String::from_utf8(out).expect("text");
+        assert!(passed, "{said}");
+        assert_eq!(said.lines().filter(|line| line.starts_with("ok    std.crypto: ")).count(), 3, "{said}");
     }
 
     /// The names `build.rs` keeps for the language's own module (choice 2636) are those its files

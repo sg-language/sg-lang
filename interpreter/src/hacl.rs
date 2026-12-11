@@ -19,7 +19,7 @@
 include!(concat!(env!("OUT_DIR"), "/hacl_files.rs"));
 
 /// The C files of `std`, each by its path from `src/std/` and its text.
-static UNITS: &[(&str, &str)] = &[("crypto/hacl/chacha20poly1305.c", include_str!("std/crypto/hacl/chacha20poly1305.c")), ("crypto/hacl/aesgcm.c", include_str!("std/crypto/hacl/aesgcm.c"))];
+static UNITS: &[(&str, &str)] = &[("crypto/hacl/chacha20poly1305.c", include_str!("std/crypto/hacl/chacha20poly1305.c")), ("crypto/hacl/aesgcm.c", include_str!("std/crypto/hacl/aesgcm.c")), ("crypto/hacl/x25519.c", include_str!("std/crypto/hacl/x25519.c")), ("crypto/hacl/p256.c", include_str!("std/crypto/hacl/p256.c")), ("crypto/hacl/ed25519.c", include_str!("std/crypto/hacl/ed25519.c"))];
 
 /// The files HACL\* names that are `std`'s own to write: `config.h`, which its `configure` writes
 /// for the machine it runs on, and which says here on which processors the proven assembly is
@@ -124,6 +124,42 @@ fn once(path: &str) -> String {
     format!("SG_HACL_{name}")
 }
 
+/// The names a C file of HACL\* keeps to itself (`static`): its functions and tables that no
+/// other file sees. Two files give the same name to functions of their own (`fmul0` and
+/// `point_double` in those of P-256, Ed25519 and Curve25519), which in the one file of C of a
+/// program would be one name defined twice, so each is given a name of that file's own.
+/// KaRaMeL writes a declaration with `static` at the start of a line and its name before the
+/// first `(`, `[`, `=` or `;`, on that line or a few lines down.
+fn statics(text: &str) -> Vec<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut names = Vec::new();
+    for (at, line) in lines.iter().enumerate() {
+        if !line.starts_with("static ") && *line != "static" {
+            continue;
+        }
+        let mut head = String::new();
+        for next in &lines[at..] {
+            head.push_str(next);
+            head.push(' ');
+            if next.contains(['(', '[', '=', ';']) {
+                break;
+            }
+        }
+        let end = head.find(['(', '[', '=', ';']).unwrap_or(head.len());
+        let name = head[..end].trim_end().rsplit(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).next().unwrap_or("");
+        assert!(!name.is_empty() && name != "static", "a declaration with `static` whose name is not found: {line}");
+        names.push(name.to_string());
+    }
+    names
+}
+
+/// Whether a header keeps itself from being read twice with `#pragma once`, its first line of the
+/// preprocessor. In the one file of C of a program that line keeps nothing, so the header is
+/// written inside a guard of its own instead.
+fn once_only(text: &str) -> bool {
+    text.lines().map(str::trim).find(|line| line.starts_with('#')) == Some("#pragma once")
+}
+
 /// The name between the quotes of an `#include "..."` line.
 fn included(line: &str) -> Option<&str> {
     let rest = line.trim_start().strip_prefix('#')?.trim_start().strip_prefix("include")?.trim_start();
@@ -173,8 +209,25 @@ fn expand(path: &'static str, text: &'static str, certain: bool, written: &mut W
     let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
     let own = isize::from(guarded(text));
     let mut depth = 0;
+    // A C file of HACL\* gives its own names to what it keeps to itself, from after the files it
+    // includes (all at its top) to its end.
+    let kept = if path.ends_with(".c") { statics(text) } else { Vec::new() };
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let start = lines.iter().rposition(|line| included(line).is_some()).map_or(0, |at| at + 1);
+    let guard = once_only(text).then(|| once(path));
+    if let Some(guard) = &guard {
+        out.push_str(&format!("#ifndef {guard}\n#define {guard}\n"));
+    }
     written.open.push(path);
-    for line in text.split_inclusive('\n') {
+    for (at, line) in lines.into_iter().enumerate() {
+        if at == start {
+            for name in &kept {
+                out.push_str(&format!("#define {name} {}_{name}\n", once(path)));
+            }
+        }
+        if guard.is_some() && line.trim() == "#pragma once" {
+            continue;
+        }
         let Some(name) = included(line) else {
             depth += deeper(line);
             out.push_str(line);
@@ -205,7 +258,7 @@ fn expand(path: &'static str, text: &'static str, certain: bool, written: &mut W
             continue;
         }
         if written.open.contains(&inner) {
-            assert!(guarded(file), "`{inner}` includes itself and has no guard");
+            assert!(guarded(file) || once_only(file), "`{inner}` includes itself and has no guard");
             continue;
         }
         let sure = certain && depth <= own;
@@ -213,9 +266,18 @@ fn expand(path: &'static str, text: &'static str, certain: bool, written: &mut W
         if !out.ends_with('\n') {
             out.push('\n');
         }
-        if sure && guarded(file) {
+        if sure && (guarded(file) || once_only(file)) {
             written.read.push(inner);
         }
+    }
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    for name in &kept {
+        out.push_str(&format!("#undef {name}\n"));
+    }
+    if guard.is_some() {
+        out.push_str("#endif\n");
     }
     written.open.pop();
 }

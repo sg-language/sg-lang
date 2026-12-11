@@ -1,0 +1,77 @@
+// X25519 (RFC 7748): the vectors of its section 5.2, the function applied to its own output once
+// and a thousand times, the exchange of section 6.1, a public value that gives zeros, and a secret
+// that is never written.
+
+byte[32] fromHex(read string hex) {
+    var bytes = Hex.decode(hex) ?? List<byte>()
+    var out = byte[32]
+    out.copyFrom(read bytes)
+    return out
+}
+
+// X25519 of `scalar` and `u`, as the RFC writes the function.
+byte[32] x25519(read byte[32] scalar, read byte[32] u) {
+    var out = byte[32]
+    var key = X25519(read scalar)
+    match key.agree(read u, ref out) {
+        Ok() => {}
+        Error(e) => print($"refused: {e}")
+    }
+    return out
+}
+
+Result<void, CryptoError> main() {
+    // Section 5.2.
+    var scalar = fromHex("a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4")
+    var u = fromHex("e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c")
+    print(Hex.encode(read x25519(read scalar, read u)))
+    scalar = fromHex("4b66e9d4d1b4673c5ad22691957d6af5c11b6421e0ea01d42ca4169e7918ba0d")
+    u = fromHex("e5210f12786811d3f4b7959d0538ae2c31dbe7106fc03c3efc4cd549c715a493")
+    print(Hex.encode(read x25519(read scalar, read u)))
+
+    // The function on its own output: k and u start as 9, then k is the output and u the k before.
+    var k = fromHex("0900000000000000000000000000000000000000000000000000000000000000")
+    u = fromHex("0900000000000000000000000000000000000000000000000000000000000000")
+    for i in 1..1001 {
+        var out = x25519(read k, read u)
+        u = k
+        k = out
+        if i == 1 || i == 1000 {
+            print($"{i}: {Hex.encode(read k)}")
+        }
+    }
+
+    // Section 6.1: Alice and Bob come to the same secret.
+    var alice = X25519(read fromHex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"))
+    var bob = X25519(read fromHex("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb"))
+    var fromAlice = alice.publicValue()
+    var fromBob = bob.publicValue()
+    print(Hex.encode(read fromAlice))
+    print(Hex.encode(read fromBob))
+    var hers = byte[32]
+    var his = byte[32]
+    try alice.agree(read fromBob, ref hers)
+    try bob.agree(read fromAlice, ref his)
+    print(Hex.encode(read hers))
+    print(Bytes.equalInConstantTime(read hers, read his))
+
+    // A public value of small order (zero, and one) gives zeros: refused, and zeros written.
+    var mine = X25519(read fromHex("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb"))
+    var agreed = fromHex("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    var zero = byte[32]
+    match mine.agree(read zero, ref agreed) {
+        Ok() => print("taken")
+        Error(e) => print($"{e}: {Hex.encode(read agreed)}")
+    }
+    var other = X25519(read fromHex("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb"))
+    match other.agree(read fromHex("0100000000000000000000000000000000000000000000000000000000000000"), ref agreed) {
+        Ok() => print("taken")
+        Error(e) => print($"{e}: {Hex.encode(read agreed)}")
+    }
+
+    // A secret is written as `***`.
+    var shown = X25519(read zero)
+    print(shown)
+    print($"{shown}")
+    return Ok()
+}

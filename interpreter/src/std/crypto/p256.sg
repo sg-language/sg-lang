@@ -1,0 +1,74 @@
+// The curve P-256 of NIST (FIPS 186-5, SP 800-56A): a key exchange here, and the arithmetic of
+// ECDSA over it for `PrivateKey` and `PublicKey`. The arithmetic is HACL*'s (choice 3115), which
+// checks every point it is given (on the curve, not the point at infinity, each coordinate below
+// the prime) and every scalar (above zero, below the order of the curve).
+
+extern "./hacl/p256.c" {
+    bool Hacl_P256_ecdsa_sign_p256_without_hash(raw byte signature, uint hashLength, raw byte hash, raw byte secret, raw byte nonce)
+    bool Hacl_P256_ecdsa_verif_without_hash(uint hashLength, raw byte hash, raw byte point, raw byte r, raw byte s)
+    bool Hacl_P256_validate_public_key(raw byte point)
+    bool Hacl_P256_validate_private_key(raw byte secret)
+    bool Hacl_P256_uncompressed_to_raw(raw byte uncompressed, raw byte point)
+    void Hacl_P256_raw_to_uncompressed(raw byte point, raw byte uncompressed)
+    bool Hacl_P256_dh_initiator(raw byte point, raw byte secret)
+    bool Hacl_P256_dh_responder(raw byte agreed, raw byte theirs, raw byte secret)
+}
+
+// A secret of a key exchange over P-256 (ECDH), made for one exchange and wiped after it (choice
+// 3339). It is not copied, not compared, written as `***`, and wiped where it ends. Its public
+// value is a point, uncompressed: `0x04`, then x and y, 32 bytes each (SEC 1), as TLS sends it.
+public struct P256 : IDisposable, IFormattable {
+    // The scalar, 32 bytes big-endian, in memory of its own, as a key's are (choice 3329).
+    List<byte> secret
+
+    // The secret of these 32 bytes, which the program fills with `SecureRandom` and wipes when it
+    // has no more use for them. A scalar that is zero or not below the order of the curve is
+    // `CryptoError.Invalid`: 32 random bytes are one about once in 2³² tries, and are drawn again.
+    public Result<P256, CryptoError> create(read byte[32] secret) {
+        bool right = unsafe Hacl_P256_validate_private_key(secret.pointer())
+        if !right {
+            return Error(CryptoError.Invalid)
+        }
+        var held = List<byte>.repeat(0, 32)
+        held.copyFrom(read secret)
+        return Ok(P256 { secret = held })
+    }
+
+    // The public value sent to the other side: 65 bytes, `0x04`, x and y.
+    public byte[65] publicValue(read this) {
+        var point = byte[64]
+        _ = unsafe Hacl_P256_dh_initiator(point.pointer(), this.secret.pointer())
+        var value = byte[65]
+        unsafe Hacl_P256_raw_to_uncompressed(point.pointer(), value.pointer())
+        return value
+    }
+
+    // Comes to the secret both sides share, the x of the point they agree on (32 bytes, as TLS
+    // takes it), from the public value of the other side, and ends this one: it is wiped here. A
+    // public value that does not start with `0x04` or is not a point of the curve is
+    // `CryptoError.Invalid`, and `agreed` is zeros.
+    public Result<void, CryptoError> agree(this, read byte[65] theirs, ref byte[32] agreed) {
+        var point = byte[64]
+        var both = byte[64]
+        bool right = unsafe Hacl_P256_uncompressed_to_raw(theirs.pointer(), point.pointer())
+        if right {
+            right = unsafe Hacl_P256_dh_responder(both.pointer(), point.pointer(), this.secret.pointer())
+        }
+        if !right {
+            Memory.zeroSecurely(ref agreed)
+            return Error(CryptoError.Invalid)
+        }
+        agreed.copyFrom(both[..32])
+        Memory.zeroSecurely(ref both)
+        return Ok()
+    }
+
+    // `***`: a secret is never written.
+    public void format(read this, ref Formatter f) {
+        f.write("***")
+    }
+
+    void dispose(ref this) {
+        Memory.zeroSecurely(ref this.secret)
+    }
+}

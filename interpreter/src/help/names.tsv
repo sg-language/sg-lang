@@ -198,12 +198,15 @@ NameCase	library type	Types of the library	a type of the library, in Hex, Base64
 NormalizationForm	library type	Types of the library	a type of the library, in Normal forms of Unicode		https://sg-lang.org/library/unicode
 NumberError	library type	Types of the library	a type of the library, in Numbers		https://sg-lang.org/library/numbers#numbers-from-text
 OperatingSystem	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#operatingsystem
+P256	library type	Types of the library	a type of the library, in Signatures and key exchange		https://sg-lang.org/library/signatures
 Path	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#path
 Percent	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#percent
 Pipeline	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#pipeline
+PrivateKey	library type	Types of the library	a type of the library, in Signatures and key exchange		https://sg-lang.org/library/signatures
 Process	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#process
 ProcessChange	library type	Types of the library	a type of the library, in Shells and terminals		https://sg-lang.org/library/shells#on-command-process-and-pipeline
 ProcessError	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#exitstatus-and-processerror
+PublicKey	library type	Types of the library	a type of the library, in Signatures and key exchange		https://sg-lang.org/library/signatures
 Random	library type	Types of the library	a type of the library, in Random numbers		https://sg-lang.org/library/random#random
 RawMode	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#a-raw-terminal
 Received	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#udpsocket
@@ -222,6 +225,7 @@ Sha512	library type	Types of the library	a type of the library, in SHA-2, HMAC a
 Signal	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#signals
 SignalListener	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#signals
 Signals	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#signals
+Signature	library type	Types of the library	a type of the library, in Signatures and key exchange		https://sg-lang.org/library/signatures#the-two-algorithms
 SocketAddress	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#socketaddress
 SpecialKind	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#specialvalue-and-specialkind
 SpecialValue	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#specialvalue-and-specialkind
@@ -244,6 +248,7 @@ UnixListener	library type	Types of the library	a type of the library, in The net
 UnixStream	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#unixstream
 ValueKind	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#valuekind
 VariableError	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#environment
+X25519	library type	Types of the library	a type of the library, in Signatures and key exchange		https://sg-lang.org/library/signatures
 ZipEntry	library type	Types of the library	a type of the library, in Zip archives		https://sg-lang.org/library/zip#reading
 ZipError	library type	Types of the library	a type of the library, in Zip archives		https://sg-lang.org/library/zip#writing
 ZipMethod	library type	Types of the library	a type of the library, in Zip archives		https://sg-lang.org/library/zip#writing
@@ -268,6 +273,7 @@ Random numbers	module	Modules of the library	Random, a fast generator that a see
 Regular expressions	module	Modules of the library	Regex, RegexMatch and RegexCaptures, patterns matched in a time that grows with the text and no more		https://sg-lang.org/library/regex
 SHA-2, HMAC and HKDF	module	Modules of the library	Sha256, Sha384 and Sha512, Hmac, Hkdf and Bytes.equalInConstantTime, the hashes, the keyed tag and the keys made from a secret of the standards		https://sg-lang.org/library/hash
 Shells and terminals	module	Modules of the library	groups and sessions, a job put in front at the terminal, what became of a program with waitChange, and a program started at a pseudo terminal of its own		https://sg-lang.org/library/shells
+Signatures and key exchange	module	Modules of the library	PrivateKey, PublicKey and Signature, a message signed by one key and checked by another, and X25519 and P256, a secret two sides come to over the open network		https://sg-lang.org/library/signatures
 Socket options	module	Modules of the library	UdpOptions and Multicast, broadcast, the time to live, the buffers, a shared port and multicast of a datagram socket		https://sg-lang.org/library/netoptions
 Tasks	module	Modules of the library	Task, TaskGroup, Channel and Sender, shared locked values, atomics and cancellation, with their signatures		https://sg-lang.org/library/tasks
 Text	module	Modules of the library	string, read string and char, with every method they have		https://sg-lang.org/library/string

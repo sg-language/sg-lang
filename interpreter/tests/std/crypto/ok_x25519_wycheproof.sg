@@ -1,0 +1,57 @@
+// X25519 against the vectors of Wycheproof (`x25519_test.json` of github.com/C2SP/wycheproof,
+// under the Apache licence 2.0), a line of the input each: its number, `valid` or
+// `acceptable`, then the secret, the public value of the other side and the secret they share,
+// in hex. Every one comes to the same shared secret, but those whose shared secret is zeros (a
+// public value of small order), which `agree` refuses with zeros where the secret would be.
+
+List<byte> bytesOf(read string hex) {
+    return Hex.decode(hex) ?? List<byte>()
+}
+
+bool zeros(read byte[] bytes) {
+    for b in bytes {
+        if b != 0 {
+            return false
+        }
+    }
+    return true
+}
+
+Result<void, IoError> main() {
+    string line = ""
+    int agreed = 0
+    int refused = 0
+    int failed = 0
+    while try Stdin.readLine(ref line) {
+        var parts = List<string>()
+        for part in line.split(" ") {
+            parts.add(part.clone())
+        }
+        var secret = byte[32]
+        secret.copyFrom(read bytesOf(parts[2]))
+        var theirs = byte[32]
+        theirs.copyFrom(read bytesOf(parts[3]))
+        var expected = bytesOf(parts[4])
+        var mine = X25519(read secret)
+        var made = byte[32]
+        made.copyFrom(read List<byte>.repeat(0xAA, 32))
+        var result = mine.agree(read theirs, ref made)
+        if zeros(read expected) {
+            if result is Error(Invalid) && zeros(read made) {
+                refused += 1
+            } else {
+                failed += 1
+                print($"vector {parts[0]} shares zeros, and was not refused")
+            }
+        } else {
+            if result is Ok && Bytes.equalInConstantTime(read made, read expected) {
+                agreed += 1
+            } else {
+                failed += 1
+                print($"vector {parts[0]} did not come to its shared secret")
+            }
+        }
+    }
+    print($"{agreed} vectors came to their shared secret, {refused} that share zeros were refused, {failed} failed")
+    return Ok()
+}

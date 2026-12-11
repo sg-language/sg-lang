@@ -1,0 +1,15 @@
+// A key of a signature is made by the C of HACL* (choice 3115), which is written over C's
+// library: a program without an operating system is told so where it makes the key.
+extern {
+    void board_write(raw byte text, nuint length)
+}
+
+export void start() {
+    var seed = byte[32]
+    var signer = PrivateKey.ed25519(read seed)
+    var signature = signer.sign(Signature.Ed25519, "".asBytes()) ?? List<byte>()
+    unsafe board_write(signature.pointer(), (nuint)signature.length())
+}
+
+void onPanic(read string message) {
+}

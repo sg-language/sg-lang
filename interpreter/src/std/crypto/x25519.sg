@@ -1,0 +1,62 @@
+// Key exchange over Curve25519 (RFC 7748): two sides each send the public value of a secret of
+// their own and come to the same 32 bytes, which no one who saw only the public values can make.
+// The arithmetic is HACL*'s, the portable code of 51-bit limbs (choice 3340).
+
+extern "./hacl/x25519.c" {
+    void Hacl_Curve25519_51_secret_to_public(raw byte publicValue, raw byte secret)
+    bool Hacl_Curve25519_51_ecdh(raw byte agreed, raw byte secret, raw byte theirs)
+}
+
+// A secret of X25519, made for one exchange and wiped after it (choice 3339). It is not copied,
+// not compared, written as `***`, and wiped where it ends.
+//
+// ```sg
+// var secret = byte[32]
+// SecureRandom.fill(ref secret)
+// var mine = X25519(read secret)
+// Memory.zeroSecurely(ref secret)
+// byte[32] toSend = mine.publicValue()
+// var agreed = byte[32]
+// try mine.agree(read theirs, ref agreed)
+// ```
+public struct X25519 : IDisposable, IFormattable {
+    // The 32 bytes, in memory of their own, as a key's are (choice 3329).
+    List<byte> secret
+
+    // The secret of these 32 bytes, which the program fills with `SecureRandom` and wipes when it
+    // has no more use for them. Every 32 bytes are a secret: RFC 7748 sets and clears the bits it
+    // needs itself.
+    public X25519 create(read byte[32] secret) {
+        var held = List<byte>.repeat(0, 32)
+        held.copyFrom(read secret)
+        return X25519 { secret = held }
+    }
+
+    // The public value sent to the other side.
+    public byte[32] publicValue(read this) {
+        var value = byte[32]
+        unsafe Hacl_Curve25519_51_secret_to_public(value.pointer(), this.secret.pointer())
+        return value
+    }
+
+    // Comes to the secret both sides share from the public value of the other side, and ends
+    // this one: it is wiped here. A public value that gives no secret (a point of small order,
+    // which every side would agree on) is `CryptoError.Invalid`, and `agreed` is zeros.
+    public Result<void, CryptoError> agree(this, read byte[32] theirs, ref byte[32] agreed) {
+        bool right = unsafe Hacl_Curve25519_51_ecdh(agreed.pointer(), this.secret.pointer(), theirs.pointer())
+        if !right {
+            Memory.zeroSecurely(ref agreed)
+            return Error(CryptoError.Invalid)
+        }
+        return Ok()
+    }
+
+    // `***`: a secret is never written.
+    public void format(read this, ref Formatter f) {
+        f.write("***")
+    }
+
+    void dispose(ref this) {
+        Memory.zeroSecurely(ref this.secret)
+    }
+}

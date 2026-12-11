@@ -1,0 +1,20 @@
+Ok
+Ok
+Invalid
+20 signatures: 20 different, all checked true, all DER true
+Invalid
+Invalid
+Invalid
+Invalid
+by Ed25519: Invalid
+Invalid
+zero: Invalid
+the order: Invalid
+the order less one: a key
+compressed: Invalid
+off the curve: Invalid
+zeros: Invalid
+x = p: Invalid
+100 keys drawn at random signed and checked
+***
+***

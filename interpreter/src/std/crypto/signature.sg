@@ -1,0 +1,351 @@
+// Signatures: a private key signs a message, and its public key checks the signature (choices
+// 3335 to 3338, 3341 and 3342). A key knows its kind, and signs and checks by the algorithms of
+// its kind only: a token that names its own algorithm cannot turn a key of one kind into another.
+// The arithmetic is HACL*'s (choice 3115); the hash of ECDSA, the nonce of RFC 6979 and the DER
+// of its signature are SG's own.
+
+// `sg_ed25519_sign` and `sg_ed25519_verify` are HACL*'s `Hacl_Ed25519_sign_expanded` and
+// `Hacl_Ed25519_verify`, with an address for a message that holds nothing (see `hacl/ed25519.c`).
+extern "./hacl/ed25519.c" {
+    void Hacl_Ed25519_expand_keys(raw byte expanded, raw byte seed)
+    void sg_ed25519_sign(raw byte signature, raw byte expanded, uint messageLength, raw byte message)
+    bool sg_ed25519_verify(raw byte publicKey, uint messageLength, raw byte message, raw byte signature)
+    bool Hacl_Impl_Ed25519_PointDecompress_point_decompress(raw ulong point, raw byte encoded)
+}
+
+// An algorithm of signature. More come (ECDSA over P-384, RSA), so a `match` outside `std` ends
+// in `_`.
+public open enum Signature : ICopyable, IEquatable, IFormattable {
+    // Ed25519 (RFC 8032), pure: the message itself is signed. A signature is 64 bytes.
+    Ed25519
+    // ECDSA over P-256 with SHA-256 (FIPS 186-5), TLS's `ecdsa_secp256r1_sha256` and JWT's
+    // `ES256`. A signature is DER, a SEQUENCE of the INTEGERs r and s: 70 to 72 bytes, seldom
+    // fewer (choice 3337).
+    EcdsaP256Sha256
+}
+
+// The kind of a key, which says by which algorithms it signs.
+enum KeyKind : ICopyable, IEquatable {
+    Ed25519
+    EcdsaP256
+}
+
+// A key that checks signatures. It is made from the bytes of a public key, which are checked to
+// be a point of the curve, and is never anything but the kind it was made as (choice 3341).
+public struct PublicKey {
+    KeyKind kind
+    // Ed25519: the 32 bytes of the key; P-256: x and y, 32 bytes each.
+    List<byte> held
+
+    // A key of Ed25519, from its 32 bytes (RFC 8032). Bytes that are not a point of the curve
+    // are `CryptoError.Invalid`.
+    public Result<PublicKey, CryptoError> ed25519(read byte[32] key) {
+        var point = ulong[20]
+        bool right = unsafe Hacl_Impl_Ed25519_PointDecompress_point_decompress(point.pointer(), key.pointer())
+        if !right {
+            return Error(CryptoError.Invalid)
+        }
+        var held = List<byte>.repeat(0, 32)
+        held.copyFrom(read key)
+        return Ok(PublicKey { kind = KeyKind.Ed25519, held = held })
+    }
+
+    // A key of ECDSA over P-256, from its point uncompressed: `0x04`, then x and y, 32 bytes
+    // each (SEC 1). Bytes that do not start with `0x04` or are not a point of the curve are
+    // `CryptoError.Invalid`.
+    public Result<PublicKey, CryptoError> ecdsaP256(read byte[65] point) {
+        var held = List<byte>.repeat(0, 64)
+        bool right = unsafe Hacl_P256_uncompressed_to_raw(point.pointer(), held.pointer())
+        if right {
+            right = unsafe Hacl_P256_validate_public_key(held.pointer())
+        }
+        if !right {
+            return Error(CryptoError.Invalid)
+        }
+        return Ok(PublicKey { kind = KeyKind.EcdsaP256, held = held })
+    }
+
+    // Checks that `signature` is one this key's private key made over `message` by `algorithm`.
+    // A signature that is wrong, or not of the form of the algorithm, or an algorithm this key
+    // does not check by, is `CryptoError.Invalid`.
+    public Result<void, CryptoError> verify(read this, Signature algorithm, read byte[] message, read byte[] signature) {
+        bool right = false
+        match algorithm {
+            Ed25519 => {
+                if this.kind == KeyKind.Ed25519 && signature.length() == 64 {
+                    messageFits(message.length())
+                    right = unsafe sg_ed25519_verify(this.held.pointer(), (uint)message.length(), message.pointer(), signature.pointer())
+                }
+            }
+            EcdsaP256Sha256 => {
+                var r = byte[32]
+                var s = byte[32]
+                if this.kind == KeyKind.EcdsaP256 && fromDer(signature, ref r, ref s) {
+                    var hash = Sha256.of(message)
+                    right = unsafe Hacl_P256_ecdsa_verif_without_hash(32, hash.pointer(), this.held.pointer(), r.pointer(), s.pointer())
+                }
+            }
+        }
+        if !right {
+            return Error(CryptoError.Invalid)
+        }
+        return Ok()
+    }
+}
+
+// A key that signs. It is made from the bytes of a private key, is not copied, not compared,
+// written as `***`, and wiped where it ends (choice 3336). Its bytes come from `SecureRandom`, or
+// from a file of the program, which wipes them when it has no more use for them.
+//
+// ```sg
+// var seed = byte[32]
+// SecureRandom.fill(ref seed)
+// var signer = PrivateKey.ed25519(read seed)
+// Memory.zeroSecurely(ref seed)
+// List<byte> signature = try signer.sign(Signature.Ed25519, read message)
+// try signer.publicKey().verify(Signature.Ed25519, read message, read signature)
+// ```
+public struct PrivateKey : IDisposable, IFormattable {
+    KeyKind kind
+    // Ed25519: the 96 bytes HACL* makes of a seed (the public key, the scalar, the prefix);
+    // P-256: the scalar, 32 bytes big-endian. In memory of their own, as a key's are (choice
+    // 3329).
+    List<byte> held
+
+    // A key of Ed25519, from its seed of 32 bytes (RFC 8032): every 32 bytes are one.
+    public PrivateKey ed25519(read byte[32] seed) {
+        var held = List<byte>.repeat(0, 96)
+        unsafe Hacl_Ed25519_expand_keys(held.pointer(), seed.pointer())
+        return PrivateKey { kind = KeyKind.Ed25519, held = held }
+    }
+
+    // A key of ECDSA over P-256, from its scalar of 32 bytes, big-endian. A scalar that is zero
+    // or not below the order of the curve is `CryptoError.Invalid`: 32 random bytes are one about
+    // once in 2³² tries, and are drawn again.
+    public Result<PrivateKey, CryptoError> ecdsaP256(read byte[32] secret) {
+        bool right = unsafe Hacl_P256_validate_private_key(secret.pointer())
+        if !right {
+            return Error(CryptoError.Invalid)
+        }
+        var held = List<byte>.repeat(0, 32)
+        held.copyFrom(read secret)
+        return Ok(PrivateKey { kind = KeyKind.EcdsaP256, held = held })
+    }
+
+    // The public key that checks what this key signs.
+    public PublicKey publicKey(read this) {
+        match this.kind {
+            Ed25519 => {
+                var held = List<byte>.repeat(0, 32)
+                held.copyFrom(this.held[..32])
+                return PublicKey { kind = KeyKind.Ed25519, held = held }
+            }
+            EcdsaP256 => {
+                var held = List<byte>.repeat(0, 64)
+                _ = unsafe Hacl_P256_dh_initiator(held.pointer(), this.held.pointer())
+                return PublicKey { kind = KeyKind.EcdsaP256, held = held }
+            }
+        }
+    }
+
+    // The signature of `message` by `algorithm`. An algorithm this key does not sign by is
+    // `CryptoError.Invalid`. Ed25519 signs a message the same way each time; ECDSA draws 32 bytes
+    // from `SecureRandom` for each signature and mixes them into a nonce made from the key and
+    // the message (choice 3338), so that neither a weak source of random bytes nor a fault that
+    // makes one nonce twice gives the key away.
+    public Result<List<byte>, CryptoError> sign(read this, Signature algorithm, read byte[] message) {
+        match algorithm {
+            Ed25519 => {
+                if this.kind != KeyKind.Ed25519 {
+                    return Error(CryptoError.Invalid)
+                }
+                messageFits(message.length())
+                var signature = List<byte>.repeat(0, 64)
+                unsafe sg_ed25519_sign(signature.pointer(), this.held.pointer(), (uint)message.length(), message.pointer())
+                return Ok(signature)
+            }
+            EcdsaP256Sha256 => {
+                if this.kind != KeyKind.EcdsaP256 {
+                    return Error(CryptoError.Invalid)
+                }
+                var noise = byte[32]
+                SecureRandom.fill(ref noise)
+                var hash = Sha256.of(message)
+                var signature = signP256(read this.held, read hash, read noise)
+                Memory.zeroSecurely(ref noise)
+                return Ok(signature)
+            }
+        }
+    }
+
+    // `***`: a key is never written.
+    public void format(read this, ref Formatter f) {
+        f.write("***")
+    }
+
+    void dispose(ref this) {
+        Memory.zeroSecurely(ref this.held)
+    }
+}
+
+// HACL* counts the bytes of a message of Ed25519 in 32 bits.
+void messageFits(nint length) {
+    if length > 4294967295 {
+        panic($"Ed25519 signs a message of up to 4,294,967,295 bytes: this one has {length}")
+    }
+}
+
+// The signature of ECDSA over P-256 of `hash` (SHA-256), in DER, under the scalar `secret`. The
+// nonce is RFC 6979's (section 3.2): HMAC-SHA-256 made from the scalar and the hash. Where
+// `noise` has its 32 random bytes they go into steps d and f as draft-irtf-cfrg-det-sigs-with-noise
+// (version 5) puts them, each part padded to a block of the hash so that the scalar is hashed in
+// a block of its own; empty, the steps are the RFC's, whose vectors the tests check. A nonce
+// that is zero or not below the order of the curve, or gives an r or an s of zero, is refused by
+// HACL*, and the next is taken (step h.3). The key, the value and what they are made of are
+// wiped.
+List<byte> signP256(read List<byte> secret, read byte[32] hash, read byte[] noise) {
+    var key = byte[32]
+    var value = byte[32]
+    for i in 0..32 {
+        value[i] = 1
+    }
+    var reduced = byte[32]
+    reduced.copyFrom(read hash)
+    belowOrder(ref reduced)
+    // V, a byte, Z and its zeros, the scalar and its zeros, the hash: at most 224 bytes.
+    var data = byte[224]
+    for inner in 0..2 {
+        nint at = 0
+        data[..32].copyFrom(read value)
+        data[32] = (byte)inner
+        at = 33
+        if noise.length() > 0 {
+            data[at..at + 32].copyFrom(read noise)
+            at = 128
+        }
+        data[at..at + 32].copyFrom(secret[..])
+        at += 32
+        if noise.length() > 0 {
+            at = 192
+        }
+        data[at..at + 32].copyFrom(read reduced)
+        at += 32
+        key = Hmac.sha256(read key, data[..at])
+        value = Hmac.sha256(read key, read value)
+    }
+    var pair = byte[64]
+    while true {
+        value = Hmac.sha256(read key, read value)
+        bool right = unsafe Hacl_P256_ecdsa_sign_p256_without_hash(pair.pointer(), 32, hash.pointer(), secret.pointer(), value.pointer())
+        if right {
+            break
+        }
+        data[..32].copyFrom(read value)
+        data[32] = 0
+        key = Hmac.sha256(read key, data[..33])
+        value = Hmac.sha256(read key, read value)
+    }
+    Memory.zeroSecurely(ref key)
+    Memory.zeroSecurely(ref value)
+    Memory.zeroSecurely(ref data)
+    return der(read pair)
+}
+
+// The order of P-256, big-endian.
+byte[32] p256Order() {
+    return byte[32] { 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xbc, 0xe6, 0xfa, 0xad, 0xa7, 0x17, 0x9e, 0x84, 0xf3, 0xb9, 0xca, 0xc2, 0xfc, 0x63, 0x25, 0x51 }
+}
+
+// A hash of 32 bytes taken below the order of the curve, as bits2octets does (RFC 6979, section
+// 2.3.4): it is less than twice the order, so the order is taken away once if it is not below
+// it. The hash is not secret.
+void belowOrder(ref byte[32] number) {
+    var order = p256Order()
+    for i in 0..32 {
+        if number[i] != order[i] {
+            if number[i] < order[i] {
+                return
+            }
+            break
+        }
+    }
+    int borrow = 0
+    for j in 0..32 {
+        nint i = 31 - j
+        int difference = (int)number[i] - order[i] - borrow
+        borrow = difference < 0 ? 1 : 0
+        number[i] = (byte)(difference + 256 * borrow)
+    }
+}
+
+// The DER of a signature of ECDSA: a SEQUENCE of two INTEGERs, r and s, each the fewest bytes
+// that hold it, with a zero before a first byte of 0x80 or more. r and s are not secret.
+List<byte> der(read byte[64] pair) {
+    var out = List<byte> { 0x30, 0 }
+    derInteger(ref out, pair[..32])
+    derInteger(ref out, pair[32..])
+    out[1] = (byte)(out.length() - 2)
+    return out
+}
+
+void derInteger(ref List<byte> out, read byte[] number) {
+    nint start = 0
+    while start < number.length() - 1 && number[start] == 0 {
+        start += 1
+    }
+    nint length = number.length() - start
+    out.add(0x02)
+    if number[start] >= 0x80 {
+        out.add((byte)(length + 1))
+        out.add(0)
+    } else {
+        out.add((byte)length)
+    }
+    out.addAll(number[start..])
+}
+
+// r and s of a signature of ECDSA over P-256 in DER, each into 32 bytes, big-endian. Only DER is
+// taken: one length byte (a signature of P-256 is at most 72 bytes), the fewest bytes for each
+// INTEGER, no negative number, nothing after; and each fits in 32 bytes. Whether r and s are
+// above zero and below the order, HACL* checks.
+bool fromDer(read byte[] der, ref byte[32] r, ref byte[32] s) {
+    if der.length() < 8 || der[0] != 0x30 || der[1] >= 0x80 || der[1] != der.length() - 2 {
+        return false
+    }
+    nint at = 2
+    if !derRead(der, ref at, ref r) || !derRead(der, ref at, ref s) {
+        return false
+    }
+    return at == der.length()
+}
+
+// One INTEGER of DER at `at` into `number`, and `at` moved past it.
+bool derRead(read byte[] der, ref nint at, ref byte[32] number) {
+    if at + 2 > der.length() || der[at] != 0x02 {
+        return false
+    }
+    nint length = der[at + 1]
+    nint start = at + 2
+    if length == 0 || length > der.length() - start {
+        return false
+    }
+    if der[start] >= 0x80 {
+        return false
+    }
+    if der[start] == 0 && length > 1 {
+        if der[start + 1] < 0x80 {
+            return false
+        }
+        start += 1
+        length -= 1
+    }
+    if length > 32 {
+        return false
+    }
+    for i in 0..32 {
+        number[i] = 0
+    }
+    number[32 - length..].copyFrom(der[start..start + length])
+    at = start + length
+    return true
+}

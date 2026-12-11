@@ -2,13 +2,16 @@
 
 The module `std.crypto`, inside the language's own module (see [`std`](../README.md)). A message sealed under a
 key both sides hold, with a tag that says nothing of it was changed: ChaCha20-Poly1305 (RFC 8439) and AES-GCM
-(NIST SP 800-38D). The arithmetic is HACL\*'s where there is some, proven correct
+(NIST SP 800-38D). A message signed by a private key and checked by its public key: Ed25519 (RFC 8032) and ECDSA
+over P-256 (FIPS 186-5). A secret two sides come to over the open network: X25519 (RFC 7748) and ECDH over
+P-256. The arithmetic is HACL\*'s where there is some, proven correct
 ([choice 3115](../../../../design/decisions/2026-12-08.md#where-the-arithmetic-of-secrets-comes-from)); what is
-around it (the lengths, the key as a type, the errors) is SG. The signatures and the key exchange are the next
-slices of [the part of cryptography](../../../../design/directions/foundation/crypto.md).
+around it (the lengths, the key as a type, the errors, the DER of a signature) is SG. ECDSA over P-384, RSA and
+the files of keys are the next slices of [the part of cryptography](../../../../design/directions/foundation/crypto.md).
 
-Types: `ChaCha20Poly1305`, `Aes128Gcm`, `Aes256Gcm`, `CryptoError`. Every function, with a program that runs:
-[Encryption](https://sg-lang.org/library/crypto) on the site.
+Types: `ChaCha20Poly1305`, `Aes128Gcm`, `Aes256Gcm`, `CryptoError`, `Signature`, `PrivateKey`, `PublicKey`,
+`X25519`, `P256`. Every function, with a program that runs: [Encryption](https://sg-lang.org/library/crypto) and
+[Signatures and key exchange](https://sg-lang.org/library/signatures) on the site.
 
 ## Naming its types
 
@@ -19,13 +22,15 @@ The types are seen from every file of a program, with no `require` line and no `
 
 `crypto.sg` reaches HACL\* as a program reaches a C file of its own: an `extern "./hacl/chacha20poly1305.c"`
 block declares the two functions it calls, inside `unsafe`, and nothing outside the file sees them; `aes.sg`
-does the same with `extern "./hacl/aesgcm.c"`. The C file
+does the same with `extern "./hacl/aesgcm.c"`, `x25519.sg` with `x25519.c`, `p256.sg` with `p256.c` and
+`signature.sg` with `ed25519.c`. A C file
 is a few `#include` lines that name the files of HACL\* it is made of; those are in
 [`src/runtime/hacl/`](../../runtime/hacl/README.md), byte for byte as their commit has them. No such file is on
 a disk where a program is built: `sg` carries them, and writes the C file out whole into the one file of C of a
 compiled program, and into the wrappers the interpreter builds before a program runs
 ([choices 3314 and 3327](../../../../design/decisions/2026-12-11.md#encryption-chacha20-poly1305)). A program
-that names no type of this module carries none of it.
+that names no type of this module carries none of it, and a C file is compiled into a program only when the
+program uses one of the functions its block declares.
 
 That C reads the headers of C's library, so a program built with `--freestanding` is refused the types of this
 module at the call it wrote; the hashes, `Hmac` and `Hkdf` of [`hash`](../hash/README.md) are SG's own, and it
@@ -61,6 +66,25 @@ made from are the program's own to wipe.
 
 `open` writes zeros over the place of the text when the tag is wrong, so nothing of a forged message is read.
 
+The keys of signatures and the secrets of an exchange are held the same way ([choices 3336, 3339 and
+3341](../../../../design/decisions/2026-12-11.md#signatures-and-key-exchange-x25519-p-256-ed25519-and-ecdsa)).
+`PrivateKey` and `PublicKey` are structs whose fields no one else sees, so a key is never made but by the
+functions that check its bytes, and is never another kind than the one it was made as: each signs and checks by
+the algorithms of its kind, and gives `Invalid` for another. A private key of Ed25519 holds the 96 bytes HACL\*
+makes of a seed, so a signature does not hash the seed again. `agree` takes the secret of an exchange and wipes
+it.
+
+## Signatures
+
+`signature.sg` writes what is around HACL\*'s arithmetic of ECDSA: the hash of the message (SG's `Sha256`), the
+number of each signature, made as RFC 6979 makes it with 32 bytes of `SecureRandom` mixed into its steps d and
+f as draft-irtf-cfrg-det-sigs-with-noise has them ([choice
+3338](../../../../design/decisions/2026-12-11.md#signatures-and-key-exchange-x25519-p-256-ed25519-and-ecdsa)),
+and the DER of a signature, written with the fewest bytes and read with nothing looser. HACL\* refuses a number
+that is not below the order of the curve, or that gives an r or an s of zero, and RFC 6979 then takes the next
+one. A test of `src/source.rs` reaches the steps without the random bytes, to hold them to the vectors of the
+RFC.
+
 ## What is here
 
 Each file is read for a program that names one of its types.
@@ -71,11 +95,17 @@ Each file is read for a program that names one of its types.
   functions of `std`'s own after them: `sg_evercrypt_ready`, which asks the processor once, and
   `sg_evercrypt_seal` and `sg_evercrypt_open`, which call EverCrypt with an address for a place that holds
   nothing (EverCrypt gives such an address to `memcpy`, and a NULL is not to be given it).
+- `x25519.sg`: `X25519`. `p256.sg`: `P256`, and the functions of C over P-256 the signatures call too.
+- `signature.sg`: `Signature`, `PublicKey`, `PrivateKey`, the number of RFC 6979, and DER.
+- `hacl/x25519.c`, `hacl/p256.c`, `hacl/ed25519.c`: the files of HACL\* of Curve25519, of P-256 and of Ed25519,
+  with the SHA-2 of HACL\* that the last two hash with. `ed25519.c` has two functions of `std`'s own after
+  them, `sg_ed25519_sign` and `sg_ed25519_verify`, which give HACL\* an address for a message that holds
+  nothing, as `aesgcm.c` does for EverCrypt.
 - `hacl/config.h`: where the assembly of HACL\* is compiled.
 
-The tests are in [`tests/std/crypto/`](../../../tests/std/crypto): the examples of RFC 8439 and of the paper of
-GCM, the vectors of Wycheproof, every length of text up to 300 bytes (200 for AES-GCM, and longer ones) against
+The tests are in [`tests/std/crypto/`](../../../tests/std/crypto): the examples of RFC 8439, RFC 7748, RFC 8032
+and RFC 6979 and of the paper of GCM, the vectors of Wycheproof, every length of text up to 300 bytes (200 for AES-GCM, and longer ones) against
 a hash worked out apart from SG, every bit of a sealed message changed in turn, the first keys of a program
 made by eight tasks at once, the lengths that are a panic, and what does not compile. `tests/golden.rs` runs
 those of AES-GCM once more without the instructions of the processor, and `tests/constant_time.rs` the test of
-time.
+time, which measures a signature of ECDSA too.

@@ -1,0 +1,61 @@
+// Ed25519 against the vectors of Wycheproof (`ed25519_test.json` of github.com/C2SP/wycheproof,
+// under the Apache licence 2.0), a line of the input each: its number, `valid`, `invalid` or
+// `acceptable`, then the public key, the message and the signature, in hex, `-` for no bytes. A
+// valid signature is taken and an invalid one refused; an acceptable one (a public key of small
+// or mixed order, which RFC 8032 lets a verifier take or refuse) is counted by what was done:
+// HACL* takes them, as a verifier that does not multiply by the cofactor does.
+
+List<byte> bytesOf(read string hex) {
+    if hex == "-" {
+        return List<byte>()
+    }
+    return Hex.decode(hex) ?? List<byte>()
+}
+
+Result<void, IoError> main() {
+    string line = ""
+    int valid = 0
+    int invalid = 0
+    int failed = 0
+    int acceptableTaken = 0
+    int acceptableRefused = 0
+    while try Stdin.readLine(ref line) {
+        var parts = List<string>()
+        for part in line.split(" ") {
+            parts.add(part.clone())
+        }
+        var key = byte[32]
+        key.copyFrom(read bytesOf(parts[2]))
+        var message = bytesOf(parts[3])
+        var signature = bytesOf(parts[4])
+        bool taken = false
+        match PublicKey.ed25519(read key) {
+            Ok(checker) => taken = checker.verify(Signature.Ed25519, read message, read signature) is Ok
+            Error(_) => taken = false
+        }
+        if parts[1] == "valid" {
+            if taken {
+                valid += 1
+            } else {
+                failed += 1
+                print($"vector {parts[0]} is valid, and was refused")
+            }
+        } else if parts[1] == "invalid" {
+            if !taken {
+                invalid += 1
+            } else {
+                failed += 1
+                print($"vector {parts[0]} is invalid, and was taken")
+            }
+        } else {
+            if taken {
+                acceptableTaken += 1
+            } else {
+                acceptableRefused += 1
+            }
+        }
+    }
+    print($"{valid} valid signatures taken, {invalid} invalid ones refused, {failed} failed")
+    print($"{acceptableTaken} acceptable ones taken, {acceptableRefused} refused")
+    return Ok()
+}

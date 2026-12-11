@@ -1,0 +1,15 @@
+// The secret of a key exchange gives its public value by the C of HACL* (choice 3115), which is
+// written over C's library: a program without an operating system is told so where it asks.
+extern {
+    void board_write(raw byte text, nuint length)
+}
+
+export void start() {
+    var secret = byte[32]
+    var mine = X25519(read secret)
+    var value = mine.publicValue()
+    unsafe board_write(value.pointer(), 32)
+}
+
+void onPanic(read string message) {
+}

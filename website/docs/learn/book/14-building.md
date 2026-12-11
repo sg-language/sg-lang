@@ -142,7 +142,8 @@ start of `main` on a stack of 1 GB, with what is said when it overflows. The res
 uses. Tasks bring the pool of threads and its clock, a channel its queue, the network its sockets and, the async
 way, a loop of epoll, kqueue or an I/O completion port; files, other programs, signals and the watching of a
 folder each bring their own part. A release build then leaves out every function of them that nothing calls.
-A program that seals with [`ChaCha20Poly1305` or a key of AES-GCM](../../library/crypto.md) carries the C of
+A program that seals with [`ChaCha20Poly1305` or a key of AES-GCM](../../library/crypto.md), or signs or
+exchanges keys with [the types of signatures and key exchange](../../library/signatures.md), carries the C of
 HACL\* its arithmetic is, under the MIT licence of HACL\*; a program that does not carries none of it.
 The parts, one file of C each, are listed in
 [`interpreter/src/runtime/`](https://github.com/sg-language/sg-lang/blob/main/interpreter/src/runtime/README.md).
