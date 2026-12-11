@@ -1,9 +1,8 @@
-// SHA-256 (FIPS 180-4), HMAC-SHA-256 (RFC 2104) and a comparison of bytes whose time does not tell
-// where they differ. Written in SG and brought along by the language (choice 1409); a compiled
-// program hands the blocks to the processor's SHA instructions where it has them (ARMv8 SHA2,
-// x86-64 SHA-NI; choice 1657), and works them out here where it has not. No other hash and no
-// cipher comes with the language: those stay with vetted C libraries behind safe wrappers (choice
-// 1406).
+// SHA-256, SHA-384 and SHA-512 (FIPS 180-4) and a comparison of bytes whose time does not tell
+// where they differ. Written in SG and brought along by the language (choices 1409 and 3317); a
+// compiled program hands the blocks to the processor's SHA instructions where it has them (ARMv8
+// SHA2 and SHA512, x86-64 SHA-NI; choice 1657), and works them out here where it has not. HMAC and
+// HKDF over the three are in `hmac.sg`.
 
 const uint[64] Sha256Rounds = {
     0x428a_2f98, 0x7137_4491, 0xb5c0_fbcf, 0xe9b5_dba5, 0x3956_c25b, 0x59f1_11f1, 0x923f_82a4, 0xab1c_5ed5,
@@ -49,24 +48,8 @@ public struct Sha256 {
 
     // Takes in more bytes.
     public void update(ref this, read byte[] data) {
-        nint n = data.length()
-        nint i = 0
-        this.length += (ulong)n
-        if this.filled > 0 {
-            i = (64 - this.filled).min(n)
-            this.block[this.filled..this.filled + i].copyFrom(data[0..i])
-            this.filled += i
-            if this.filled < 64 {
-                return
-            }
-            sha256Blocks(ref this.state, read this.block)
-            this.filled = 0
-        }
-        nint whole = (n - i) / 64 * 64
-        sha256Blocks(ref this.state, data[i..i + whole])
-        i += whole
-        this.block[0..n - i].copyFrom(data[i..n])
-        this.filled = n - i
+        this.length += (ulong)data.length()
+        this.filled = sha256Update(ref this.state, ref this.block, this.filled, data)
     }
 
     // The hash of the bytes taken in so far. The hash itself does not change: more bytes may be
@@ -75,6 +58,28 @@ public struct Sha256 {
         var state = this.state
         return sha256Last(ref state, this.block[0..this.filled], this.length)
     }
+}
+
+// More bytes for a hash fed piece by piece: the whole blocks go into the words, what is left stays
+// in `block`, of which the first `filled` bytes were held before. Gives how many are held after.
+nint sha256Update(ref uint[] state, ref byte[] block, nint filled, read byte[] data) {
+    nint n = data.length()
+    nint i = 0
+    if filled > 0 {
+        i = (64 - filled).min(n)
+        block[filled..filled + i].copyFrom(data[0..i])
+        if filled + i < 64 {
+            return filled + i
+        }
+        sha256Blocks(ref state, read block)
+    }
+    nint whole = (n - i) / 64 * 64
+    if whole > 0 {
+        sha256Blocks(ref state, data[i..i + whole])
+    }
+    i += whole
+    block[0..n - i].copyFrom(data[i..n])
+    return n - i
 }
 
 // The hash, from the words after the whole blocks, the bytes after them (fewer than 64) and how
@@ -157,36 +162,236 @@ void sha256Blocks(ref uint[] state, read byte[] data) {
     }
 }
 
-public struct Hmac {
-    // The HMAC-SHA-256 of `data` under `key` (RFC 2104): a key longer than a block of 64 bytes is
-    // hashed first, as the RFC says. A tag is checked with `Bytes.equalInConstantTime`, never `==`.
-    public byte[32] sha256(read byte[] key, read byte[] data) {
-        var padded = byte[64]
-        if key.length() > 64 {
-            var hashed = Sha256.of(key)
-            padded[0..32].copyFrom(read hashed)
-        } else {
-            padded[0..key.length()].copyFrom(key)
+// SHA-512 and SHA-384 (FIPS 180-4), written as SHA-256 is. A compiled program hands the blocks to
+// the processor's SHA-512 instructions where it has them (ARMv8.2), and works them out here where
+// it has not, and on x86-64 (choice 3317). SHA-384 is SHA-512 from other first words, cut to 48
+// bytes: the blocks, the padding and the instructions are the same.
+
+const ulong[80] Sha512Rounds = {
+    0x428a_2f98_d728_ae22, 0x7137_4491_23ef_65cd, 0xb5c0_fbcf_ec4d_3b2f, 0xe9b5_dba5_8189_dbbc,
+    0x3956_c25b_f348_b538, 0x59f1_11f1_b605_d019, 0x923f_82a4_af19_4f9b, 0xab1c_5ed5_da6d_8118,
+    0xd807_aa98_a303_0242, 0x1283_5b01_4570_6fbe, 0x2431_85be_4ee4_b28c, 0x550c_7dc3_d5ff_b4e2,
+    0x72be_5d74_f27b_896f, 0x80de_b1fe_3b16_96b1, 0x9bdc_06a7_25c7_1235, 0xc19b_f174_cf69_2694,
+    0xe49b_69c1_9ef1_4ad2, 0xefbe_4786_384f_25e3, 0x0fc1_9dc6_8b8c_d5b5, 0x240c_a1cc_77ac_9c65,
+    0x2de9_2c6f_592b_0275, 0x4a74_84aa_6ea6_e483, 0x5cb0_a9dc_bd41_fbd4, 0x76f9_88da_8311_53b5,
+    0x983e_5152_ee66_dfab, 0xa831_c66d_2db4_3210, 0xb003_27c8_98fb_213f, 0xbf59_7fc7_beef_0ee4,
+    0xc6e0_0bf3_3da8_8fc2, 0xd5a7_9147_930a_a725, 0x06ca_6351_e003_826f, 0x1429_2967_0a0e_6e70,
+    0x27b7_0a85_46d2_2ffc, 0x2e1b_2138_5c26_c926, 0x4d2c_6dfc_5ac4_2aed, 0x5338_0d13_9d95_b3df,
+    0x650a_7354_8baf_63de, 0x766a_0abb_3c77_b2a8, 0x81c2_c92e_47ed_aee6, 0x9272_2c85_1482_353b,
+    0xa2bf_e8a1_4cf1_0364, 0xa81a_664b_bc42_3001, 0xc24b_8b70_d0f8_9791, 0xc76c_51a3_0654_be30,
+    0xd192_e819_d6ef_5218, 0xd699_0624_5565_a910, 0xf40e_3585_5771_202a, 0x106a_a070_32bb_d1b8,
+    0x19a4_c116_b8d2_d0c8, 0x1e37_6c08_5141_ab53, 0x2748_774c_df8e_eb99, 0x34b0_bcb5_e19b_48a8,
+    0x391c_0cb3_c5c9_5a63, 0x4ed8_aa4a_e341_8acb, 0x5b9c_ca4f_7763_e373, 0x682e_6ff3_d6b2_b8a3,
+    0x748f_82ee_5def_b2fc, 0x78a5_636f_4317_2f60, 0x84c8_7814_a1f0_ab72, 0x8cc7_0208_1a64_39ec,
+    0x90be_fffa_2363_1e28, 0xa450_6ceb_de82_bde9, 0xbef9_a3f7_b2c6_7915, 0xc671_78f2_e372_532b,
+    0xca27_3ece_ea26_619c, 0xd186_b8c7_21c0_c207, 0xeada_7dd6_cde0_eb1e, 0xf57d_4f7f_ee6e_d178,
+    0x06f0_67aa_7217_6fba, 0x0a63_7dc5_a2c8_98a6, 0x113f_9804_bef9_0dae, 0x1b71_0b35_131c_471b,
+    0x28db_77f5_2304_7d84, 0x32ca_ab7b_40c7_2493, 0x3c9e_be0a_15c9_bebc, 0x431d_67c4_9c10_0d4c,
+    0x4cc5_d4be_cb3e_42b6, 0x597f_299c_fc65_7e2a, 0x5fcb_6fab_3ad6_faec, 0x6c44_198c_4a47_5817
+}
+
+const ulong[8] Sha512Start = {
+    0x6a09_e667_f3bc_c908, 0xbb67_ae85_84ca_a73b, 0x3c6e_f372_fe94_f82b, 0xa54f_f53a_5f1d_36f1,
+    0x510e_527f_ade6_82d1, 0x9b05_688c_2b3e_6c1f, 0x1f83_d9ab_fb41_bd6b, 0x5be0_cd19_137e_2179
+}
+
+const ulong[8] Sha384Start = {
+    0xcbbb_9d5d_c105_9ed8, 0x629a_292a_367c_d507, 0x9159_015a_3070_dd17, 0x152f_ecd8_f70e_5939,
+    0x6733_2667_ffc0_0b31, 0x8eb4_4a87_6858_1511, 0xdb0c_2e0d_64f9_8fa7, 0x47b5_481d_befa_4fa4
+}
+
+// The SHA-512 of bytes given piece by piece: `var h = Sha512()`, `h.update(read piece)` for each
+// piece, `h.finish()` at the end, the same 64 bytes `Sha512.of` gives for all the bytes at once.
+public struct Sha512 {
+    // The eight words of the hash so far.
+    ulong[8] state
+    // The bytes of a block not yet full, the first `filled` of them.
+    byte[128] block
+    nint filled
+    // How many bytes were taken in.
+    ulong length
+
+    // A hash of no bytes yet.
+    public Sha512 create() {
+        return Sha512 { state = Sha512Start, block = byte[128], filled = 0, length = 0 }
+    }
+
+    // The SHA-512 of `data`: `Hex.encode(Sha512.of("abc".asBytes()))` starts `"ddaf35a193617aba"`
+    // and is 128 digits long.
+    public byte[64] of(read byte[] data) {
+        var state = Sha512Start
+        return sha512Of(ref state, data)
+    }
+
+    // Takes in more bytes.
+    public void update(ref this, read byte[] data) {
+        this.length += (ulong)data.length()
+        this.filled = sha512Update(ref this.state, ref this.block, this.filled, data)
+    }
+
+    // The hash of the bytes taken in so far. The hash itself does not change: more bytes may be
+    // taken in after it, and `finish` then gives the hash of all of them.
+    public byte[64] finish(read this) {
+        var state = this.state
+        return sha512Last(ref state, this.block[0..this.filled], this.length)
+    }
+}
+
+// The SHA-384 of bytes given piece by piece, as `Sha512` is: `var h = Sha384()`, `h.update(read
+// piece)`, `h.finish()`, the same 48 bytes `Sha384.of` gives for all the bytes at once.
+public struct Sha384 {
+    // The eight words of the hash so far.
+    ulong[8] state
+    // The bytes of a block not yet full, the first `filled` of them.
+    byte[128] block
+    nint filled
+    // How many bytes were taken in.
+    ulong length
+
+    // A hash of no bytes yet.
+    public Sha384 create() {
+        return Sha384 { state = Sha384Start, block = byte[128], filled = 0, length = 0 }
+    }
+
+    // The SHA-384 of `data`: `Hex.encode(Sha384.of("abc".asBytes()))` starts `"cb00753f45a35e8b"`
+    // and is 96 digits long.
+    public byte[48] of(read byte[] data) {
+        var state = Sha384Start
+        var whole = sha512Of(ref state, data)
+        var hash = byte[48]
+        hash.copyFrom(whole[0..48])
+        return hash
+    }
+
+    // Takes in more bytes.
+    public void update(ref this, read byte[] data) {
+        this.length += (ulong)data.length()
+        this.filled = sha512Update(ref this.state, ref this.block, this.filled, data)
+    }
+
+    // The hash of the bytes taken in so far; more bytes may be taken in after it.
+    public byte[48] finish(read this) {
+        var state = this.state
+        var whole = sha512Last(ref state, this.block[0..this.filled], this.length)
+        var hash = byte[48]
+        hash.copyFrom(whole[0..48])
+        return hash
+    }
+}
+
+// All of `data` taken into words that hold the first words of a hash, and the hash: the 64 bytes
+// of SHA-512, of which SHA-384 keeps the first 48.
+byte[64] sha512Of(ref ulong[] state, read byte[] data) {
+    nint whole = data.length() / 128 * 128
+    if whole > 0 {
+        sha512Blocks(ref state, data[0..whole])
+    }
+    return sha512Last(ref state, data[whole..data.length()], (ulong)data.length())
+}
+
+// More bytes for a hash fed piece by piece: the whole blocks go into the words, what is left stays
+// in `block`, of which the first `filled` bytes were held before. Gives how many are held after.
+nint sha512Update(ref ulong[] state, ref byte[] block, nint filled, read byte[] data) {
+    nint n = data.length()
+    nint i = 0
+    if filled > 0 {
+        i = (128 - filled).min(n)
+        block[filled..filled + i].copyFrom(data[0..i])
+        if filled + i < 128 {
+            return filled + i
         }
-        // The inner hash, of the key padded with 0x36 and then the data, and the outer one, of the
-        // key padded with 0x5c and then the inner hash, each from its first block straight into
-        // the words: no `Sha256` and its buffer is needed for either.
-        for i in 0..64 {
-            padded[i] ^= 0x36
+        sha512Blocks(ref state, read block)
+    }
+    nint whole = (n - i) / 128 * 128
+    if whole > 0 {
+        sha512Blocks(ref state, data[i..i + whole])
+    }
+    i += whole
+    block[0..n - i].copyFrom(data[i..n])
+    return n - i
+}
+
+// The hash, from the words after the whole blocks, the bytes after them (fewer than 128) and how
+// many bytes there were in all: the last bytes, a one bit, zeros and the length in bits as 16
+// bytes, in one block or two.
+byte[64] sha512Last(ref ulong[] state, read byte[] rest, ulong length) {
+    var block = byte[128]
+    nint filled = rest.length()
+    block[0..filled].copyFrom(rest)
+    block[filled] = 0x80
+    if filled >= 112 {
+        sha512Blocks(ref state, read block)
+        block = byte[128]
+    }
+    // The length in bits is a number of 128 bits: the three bits a count of bytes loses at the
+    // top when it is multiplied by eight are its higher half.
+    var high = (length >> 61).toBigEndian()
+    var low = length.wrappingMultiply(8).toBigEndian()
+    block[112..120].copyFrom(read high)
+    block[120..128].copyFrom(read low)
+    sha512Blocks(ref state, read block)
+    var hash = byte[64]
+    for k in 0..8 {
+        var word = state[k].toBigEndian()
+        hash[k * 8..k * 8 + 8].copyFrom(read word)
+    }
+    return hash
+}
+
+// Each block of 128 bytes of `data` (a whole number of them) taken into the eight words: by the
+// processor's SHA-512 instructions where it has them (choice 3317), else here.
+void sha512Blocks(ref ulong[] state, read byte[] data) {
+    if System.sha512Hardware(ref state, data) {
+        return
+    }
+    var w = ulong[80]
+    nint start = 0
+    while start < data.length() {
+        // The block as sixteen words, the highest byte of each first.
+        for t in 0..16 {
+            nint at = start + t * 8
+            w[t] = ulong.fromBigEndian(data[at..at + 8])
         }
-        var state = Sha256Start
-        sha256Blocks(ref state, read padded)
-        nint whole = data.length() / 64 * 64
-        if whole > 0 {
-            sha256Blocks(ref state, data[0..whole])
+        for t in 16..80 {
+            ulong x = w[t - 15]
+            ulong y = w[t - 2]
+            ulong s0 = x.rotateRight(1) ^ x.rotateRight(8) ^ (x >> 7)
+            ulong s1 = y.rotateRight(19) ^ y.rotateRight(61) ^ (y >> 6)
+            w[t] = w[t - 16].wrappingAdd(s0).wrappingAdd(w[t - 7]).wrappingAdd(s1)
         }
-        var inner = sha256Last(ref state, data[whole..data.length()], (ulong)data.length() + 64)
-        for i in 0..64 {
-            padded[i] ^= 0x36 ^ 0x5c
+        ulong a = state[0]
+        ulong b = state[1]
+        ulong c = state[2]
+        ulong d = state[3]
+        ulong e = state[4]
+        ulong f = state[5]
+        ulong g = state[6]
+        ulong h = state[7]
+        for t in 0..80 {
+            ulong s1 = e.rotateRight(14) ^ e.rotateRight(18) ^ e.rotateRight(41)
+            ulong choose = (e & f) ^ (~e & g)
+            ulong t1 = h.wrappingAdd(s1).wrappingAdd(choose).wrappingAdd(Sha512Rounds[t]).wrappingAdd(w[t])
+            ulong s0 = a.rotateRight(28) ^ a.rotateRight(34) ^ a.rotateRight(39)
+            ulong major = (a & b) ^ (a & c) ^ (b & c)
+            ulong t2 = s0.wrappingAdd(major)
+            h = g
+            g = f
+            f = e
+            e = d.wrappingAdd(t1)
+            d = c
+            c = b
+            b = a
+            a = t1.wrappingAdd(t2)
         }
-        state = Sha256Start
-        sha256Blocks(ref state, read padded)
-        return sha256Last(ref state, read inner, 96)
+        state[0] = state[0].wrappingAdd(a)
+        state[1] = state[1].wrappingAdd(b)
+        state[2] = state[2].wrappingAdd(c)
+        state[3] = state[3].wrappingAdd(d)
+        state[4] = state[4].wrappingAdd(e)
+        state[5] = state[5].wrappingAdd(f)
+        state[6] = state[6].wrappingAdd(g)
+        state[7] = state[7].wrappingAdd(h)
+        start += 128
     }
 }
 
@@ -203,6 +408,8 @@ public struct Bytes {
         for i in 0..a.length() {
             difference |= a[i] ^ b[i]
         }
-        return difference == 0
+        // The C compiler is not told that only whether this is zero is asked: a loop it knew that
+        // of, it could end at the first byte that differs (choice 3316).
+        return System.barrier(difference) == 0
     }
 }

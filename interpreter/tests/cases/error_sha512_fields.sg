@@ -1,0 +1,26 @@
+// The hashes and what is built from them are made by their functions: a literal is refused, and the
+// hint names the functions of each.
+void long() {
+    var h = Sha512 { filled = 0 }
+    print(h.finish().length())
+}
+
+void short() {
+    var h = Sha384 { filled = 0 }
+    print(h.finish().length())
+}
+
+void keys() {
+    var k = Hkdf {}
+}
+
+void tag() {
+    var m = Hmac {}
+}
+
+void main() {
+    long()
+    short()
+    keys()
+    tag()
+}

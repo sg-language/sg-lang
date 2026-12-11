@@ -10,10 +10,12 @@
 #define SG_HW_CRC __attribute__((target("crc")))
 #define SG_HW_PMULL __attribute__((target("crc,aes")))
 #define SG_HW_SHA __attribute__((target("sha2")))
+#define SG_HW_SHA512 __attribute__((target("sha3")))
 #else
 #define SG_HW_CRC __attribute__((target("+crc")))
 #define SG_HW_PMULL __attribute__((target("+crc+crypto")))
 #define SG_HW_SHA __attribute__((target("+crypto")))
+#define SG_HW_SHA512 __attribute__((target("+sha3")))
 #endif
 #define SG_HW_ARM 1
 #elif !SG_FREESTANDING && (defined(__x86_64__) || defined(_M_X64))
@@ -26,7 +28,8 @@
 
 #if defined(SG_HW_ARM) || defined(SG_HW_X86)
 /* What the processor has: 2 the instructions of CRC-32 (on x86-64 PCLMULQDQ), 4 those of
-   SHA-256, 8 on ARM the carry-less product (PMULL); 1 that it was asked. */
+   SHA-256, 8 on ARM the carry-less product (PMULL), 16 on ARM those of SHA-512; 1 that it was
+   asked. */
 static int sg_hw_features = 0;
 static int sg_hw_ask(void) {
     int found = 1;
@@ -40,14 +43,19 @@ static int sg_hw_ask(void) {
     has = 0;
     size = sizeof has;
     if (sysctlbyname("hw.optional.arm.FEAT_PMULL", &has, &size, NULL, 0) == 0 && has) found |= 8;
+    has = 0;
+    size = sizeof has;
+    if (sysctlbyname("hw.optional.arm.FEAT_SHA512", &has, &size, NULL, 0) == 0 && has) found |= 16;
 #elif defined(SG_HW_ARM) && defined(__linux__)
     unsigned long caps = getauxval(AT_HWCAP);
     if (caps & (1UL << 7)) found |= 2;  /* HWCAP_CRC32 */
     if (caps & (1UL << 6)) found |= 4;  /* HWCAP_SHA2 */
     if (caps & (1UL << 4)) found |= 8;  /* HWCAP_PMULL */
+    if (caps & (1UL << 21)) found |= 16;  /* HWCAP_SHA512 */
 #elif defined(SG_HW_ARM) && defined(_WIN32)
     if (IsProcessorFeaturePresent(31)) found |= 2;  /* PF_ARM_V8_CRC32_INSTRUCTIONS_AVAILABLE */
     if (IsProcessorFeaturePresent(30)) found |= 4 | 8;  /* PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE */
+    if (IsProcessorFeaturePresent(65)) found |= 16;  /* PF_ARM_SHA512_INSTRUCTIONS_AVAILABLE */
 #elif defined(SG_HW_X86)
     unsigned a, b, c, d;
     if (__get_cpuid(1, &a, &b, &c, &d)) {
@@ -187,6 +195,85 @@ SG_HW_SHA static void sg_sha256_arm(uint32_t* state, const uint8_t* p, int64_t b
     vst1q_u32(state, abcd);
     vst1q_u32(state + 4, efgh);
 }
+
+static const uint64_t sg_sha512_k[80] = {
+    0x428a2f98d728ae22ULL, 0x7137449123ef65cdULL, 0xb5c0fbcfec4d3b2fULL, 0xe9b5dba58189dbbcULL,
+    0x3956c25bf348b538ULL, 0x59f111f1b605d019ULL, 0x923f82a4af194f9bULL, 0xab1c5ed5da6d8118ULL,
+    0xd807aa98a3030242ULL, 0x12835b0145706fbeULL, 0x243185be4ee4b28cULL, 0x550c7dc3d5ffb4e2ULL,
+    0x72be5d74f27b896fULL, 0x80deb1fe3b1696b1ULL, 0x9bdc06a725c71235ULL, 0xc19bf174cf692694ULL,
+    0xe49b69c19ef14ad2ULL, 0xefbe4786384f25e3ULL, 0x0fc19dc68b8cd5b5ULL, 0x240ca1cc77ac9c65ULL,
+    0x2de92c6f592b0275ULL, 0x4a7484aa6ea6e483ULL, 0x5cb0a9dcbd41fbd4ULL, 0x76f988da831153b5ULL,
+    0x983e5152ee66dfabULL, 0xa831c66d2db43210ULL, 0xb00327c898fb213fULL, 0xbf597fc7beef0ee4ULL,
+    0xc6e00bf33da88fc2ULL, 0xd5a79147930aa725ULL, 0x06ca6351e003826fULL, 0x142929670a0e6e70ULL,
+    0x27b70a8546d22ffcULL, 0x2e1b21385c26c926ULL, 0x4d2c6dfc5ac42aedULL, 0x53380d139d95b3dfULL,
+    0x650a73548baf63deULL, 0x766a0abb3c77b2a8ULL, 0x81c2c92e47edaee6ULL, 0x92722c851482353bULL,
+    0xa2bfe8a14cf10364ULL, 0xa81a664bbc423001ULL, 0xc24b8b70d0f89791ULL, 0xc76c51a30654be30ULL,
+    0xd192e819d6ef5218ULL, 0xd69906245565a910ULL, 0xf40e35855771202aULL, 0x106aa07032bbd1b8ULL,
+    0x19a4c116b8d2d0c8ULL, 0x1e376c085141ab53ULL, 0x2748774cdf8eeb99ULL, 0x34b0bcb5e19b48a8ULL,
+    0x391c0cb3c5c95a63ULL, 0x4ed8aa4ae3418acbULL, 0x5b9cca4f7763e373ULL, 0x682e6ff3d6b2b8a3ULL,
+    0x748f82ee5defb2fcULL, 0x78a5636f43172f60ULL, 0x84c87814a1f0ab72ULL, 0x8cc702081a6439ecULL,
+    0x90befffa23631e28ULL, 0xa4506cebde82bde9ULL, 0xbef9a3f7b2c67915ULL, 0xc67178f2e372532bULL,
+    0xca273eceea26619cULL, 0xd186b8c721c0c207ULL, 0xeada7dd6cde0eb1eULL, 0xf57d4f7fee6ed178ULL,
+    0x06f067aa72176fbaULL, 0x0a637dc5a2c898a6ULL, 0x113f9804bef90daeULL, 0x1b710b35131c471bULL,
+    0x28db77f523047d84ULL, 0x32caab7b40c72493ULL, 0x3c9ebe0a15c9bebcULL, 0x431d67c49c100d4cULL,
+    0x4cc5d4becb3e42b6ULL, 0x597f299cfc657e2aULL, 0x5fcb6fab3ad6faecULL, 0x6c44198c4a475817ULL
+};
+/* Two rounds of SHA-512 from two words of the message. The state is four pairs, a b, c d, e f and
+   g h; after the two rounds the pairs stand two places on, so the next two rounds name them turned
+   by one pair, and the fourth call leaves them as the first found them. */
+#define SG_SHA512_ARM_ROUNDS(m, i, ab, cd, ef, gh) do { \
+        uint64x2_t wk = vaddq_u64(m, vld1q_u64(sg_sha512_k + 2 * (i))); \
+        uint64x2_t sum = vaddq_u64(vextq_u64(wk, wk, 1), gh); \
+        uint64x2_t mid = vsha512hq_u64(sum, vextq_u64(ef, gh, 1), vextq_u64(cd, ef, 1)); \
+        gh = vsha512h2q_u64(mid, cd, ab); \
+        cd = vaddq_u64(cd, mid); \
+    } while (0)
+#define SG_SHA512_ARM_NEXT(m0, m1, m4, m5, m7) m0 = vsha512su1q_u64(vsha512su0q_u64(m0, m1), m7, vextq_u64(m4, m5, 1))
+#define SG_SHA512_ARM_SIXTEEN(i) do { \
+        SG_SHA512_ARM_ROUNDS(m0, (i), ab, cd, ef, gh); \
+        SG_SHA512_ARM_ROUNDS(m1, (i) + 1, gh, ab, cd, ef); \
+        SG_SHA512_ARM_ROUNDS(m2, (i) + 2, ef, gh, ab, cd); \
+        SG_SHA512_ARM_ROUNDS(m3, (i) + 3, cd, ef, gh, ab); \
+        SG_SHA512_ARM_ROUNDS(m4, (i) + 4, ab, cd, ef, gh); \
+        SG_SHA512_ARM_ROUNDS(m5, (i) + 5, gh, ab, cd, ef); \
+        SG_SHA512_ARM_ROUNDS(m6, (i) + 6, ef, gh, ab, cd); \
+        SG_SHA512_ARM_ROUNDS(m7, (i) + 7, cd, ef, gh, ab); \
+    } while (0)
+SG_HW_SHA512 static void sg_sha512_arm(uint64_t* state, const uint8_t* p, int64_t blocks) {
+    uint64x2_t ab = vld1q_u64(state), cd = vld1q_u64(state + 2), ef = vld1q_u64(state + 4), gh = vld1q_u64(state + 6);
+    while (blocks-- > 0) {
+        uint64x2_t m0 = vreinterpretq_u64_u8(vrev64q_u8(vld1q_u8(p)));
+        uint64x2_t m1 = vreinterpretq_u64_u8(vrev64q_u8(vld1q_u8(p + 16)));
+        uint64x2_t m2 = vreinterpretq_u64_u8(vrev64q_u8(vld1q_u8(p + 32)));
+        uint64x2_t m3 = vreinterpretq_u64_u8(vrev64q_u8(vld1q_u8(p + 48)));
+        uint64x2_t m4 = vreinterpretq_u64_u8(vrev64q_u8(vld1q_u8(p + 64)));
+        uint64x2_t m5 = vreinterpretq_u64_u8(vrev64q_u8(vld1q_u8(p + 80)));
+        uint64x2_t m6 = vreinterpretq_u64_u8(vrev64q_u8(vld1q_u8(p + 96)));
+        uint64x2_t m7 = vreinterpretq_u64_u8(vrev64q_u8(vld1q_u8(p + 112)));
+        uint64x2_t ab0 = ab, cd0 = cd, ef0 = ef, gh0 = gh;
+        SG_SHA512_ARM_SIXTEEN(0);
+        for (int i = 8; i < 40; i += 8) {
+            SG_SHA512_ARM_NEXT(m0, m1, m4, m5, m7);
+            SG_SHA512_ARM_NEXT(m1, m2, m5, m6, m0);
+            SG_SHA512_ARM_NEXT(m2, m3, m6, m7, m1);
+            SG_SHA512_ARM_NEXT(m3, m4, m7, m0, m2);
+            SG_SHA512_ARM_NEXT(m4, m5, m0, m1, m3);
+            SG_SHA512_ARM_NEXT(m5, m6, m1, m2, m4);
+            SG_SHA512_ARM_NEXT(m6, m7, m2, m3, m5);
+            SG_SHA512_ARM_NEXT(m7, m0, m3, m4, m6);
+            SG_SHA512_ARM_SIXTEEN(i);
+        }
+        ab = vaddq_u64(ab, ab0);
+        cd = vaddq_u64(cd, cd0);
+        ef = vaddq_u64(ef, ef0);
+        gh = vaddq_u64(gh, gh0);
+        p += 128;
+    }
+    vst1q_u64(state, ab);
+    vst1q_u64(state + 2, cd);
+    vst1q_u64(state + 4, ef);
+    vst1q_u64(state + 6, gh);
+}
 #endif
 
 #if defined(SG_HW_X86)
@@ -299,5 +386,15 @@ static bool sg_sha256_hw(uint32_t* state, const uint8_t* p, int64_t blocks) {
     if (sg_hw_has(4)) { sg_sha256_x86(state, p, blocks); return true; }
 #endif
     (void)state; (void)p; (void)blocks; (void)sg_sha256_k;
+    return false;
+}
+
+/* `blocks` blocks of 128 bytes taken into the state of a SHA-512 or a SHA-384, or false where `std`
+   does it itself: a processor without the instructions of ARMv8.2, and x86-64. */
+static bool sg_sha512_hw(uint64_t* state, const uint8_t* p, int64_t blocks) {
+#if defined(SG_HW_ARM)
+    if (sg_hw_has(16)) { sg_sha512_arm(state, p, blocks); return true; }
+#endif
+    (void)state; (void)p; (void)blocks;
     return false;
 }

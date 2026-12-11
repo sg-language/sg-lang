@@ -1236,4 +1236,9 @@ Since 11 December 2026 what comes before the preview is chosen ([choices 3304 to
 client of HTTP, `HttpServer`, the server of TLS and an index of every integer type, in that order, with no feature
 of the language that a program writes; HTTP/2 and the other parts of
 [the foundation](../../design/directions/foundation/README.md#before-the-preview) come after it. The part of
-cryptography has started: its page is gone over (3308 to 3311), and nothing of it is built yet.
+cryptography has started: its page is gone over (3308 to 3311), and its first slice is built ([choices 3312 to
+3321](../../design/decisions/2026-12-11.md#the-ground-of-cryptography)): `Sha384` and `Sha512`, with the SHA-512
+instructions of ARM64 in compiled code, `Hmac.sha384` and `Hmac.sha512`, `Hkdf` over the three hashes with its
+two steps, and `System.barrier`, which `Bytes.equalInConstantTime` gives its answer through. `Hmac` and `Hkdf` wipe
+what they make from a key with `Memory.zeroSecurely`. Its next slice takes in the files of HACL\* and builds
+ChaCha20-Poly1305 and AES-GCM.

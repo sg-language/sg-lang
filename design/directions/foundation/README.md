@@ -98,7 +98,9 @@ as a type is ([3257 to 3260](../../decisions/2026-12-10.md#a-type-written-as-jso
 3293](../../decisions/2026-12-10.md#json-from-a-stream)), and a value read in place ([3297 to
 3303](../../decisions/2026-12-11.md#a-value-of-json-read-in-place)).
 The page of part 11, cryptography, was gone over on 11 December 2026 ([3308 to
-3311](../../decisions/2026-12-11.md#the-start-of-the-part-of-cryptography)); nothing of it is built yet.
+3311](../../decisions/2026-12-11.md#the-start-of-the-part-of-cryptography)), and its first slice is built:
+SHA-384 and SHA-512, HMAC and HKDF over the three hashes, and the barrier for constant time ([3312 to
+3321](../../decisions/2026-12-11.md#the-ground-of-cryptography)).
 No other part is decided yet; some of their proposals were decided before their parts start, on 8 December 2026
 (choices [3092 to 3158](../../decisions/2026-12-08.md)) and on 9 December 2026 (choice
 [3186](../../decisions/2026-12-09.md#a-decimal-number-of-the-language)), each marked where it stands on its page.
@@ -120,8 +122,8 @@ program cannot do without, to reach a service over HTTPS and to be reached over 
 The other parts, and the other slices of these four, come after the preview in the order of the table. Until the
 preview the language gains no feature that a program writes; where one of these parts cannot be written without
 one, it is asked on its own (3306). Of [what the pages ask of the language](#what-the-pages-ask-of-the-language),
-that leaves the wipe and the barrier of cryptography, which only `std` calls, and the template that `Url` takes,
-asked when the client starts.
+that leaves the barrier of cryptography, which only `std` calls and which is built (3316), and the template that
+`Url` takes, asked when the client starts. The wipe was there already (`Memory.zeroSecurely`, 1240).
 
 | | Page | What it sets out |
 |---|---|---|
@@ -158,7 +160,7 @@ once, with a page and choices of its own (3068):
 | `IValidatable` | [`http-framework.md`](http-framework.md#what-the-language-gains) | A check the decoding the compiler makes calls, once every field has read (3092) |
 | A `test` block that awaits | [`http-framework.md`](http-framework.md#what-the-language-gains) | A test with an `await` runs as an async function, as `main` does; one without runs as before (3097) |
 | A description of a type | [`fields.md`](fields.md#a-description-of-a-type), for OpenAPI, the last slice of [routing](http-routing.md#a-description-of-the-api) | `describe`, a third member made from the fields of every type that names `IEncodable` or `IDecodable`, written into a describer, and left out of a program that never calls it (3102, 3103) |
-| A wipe and a barrier for constant time | [`crypto.md`](crypto.md#what-the-language-gains) | Calls only `std` makes, which the C compiler cannot remove or turn into branches |
+| A barrier for constant time | [`crypto.md`](crypto.md#what-the-language-gains) | `System.barrier`, a call only `std` makes, which the C compiler cannot turn into a branch; built (3316). The wipe the page asked for is `Memory.zeroSecurely`, there since choice 1240 |
 | A union or an enum that will grow | [This page](#how-the-work-is-done), for the errors of `std`, [`HttpError`](http-framework.md#errors), [`DbError` and `DbValue`](sql.md#errors) | `open union`: a `match` outside the package of the type ends with `_`, so a variant a new version adds breaks no program, while inside it every variant is checked as today (3153). Built on 8 December 2026, and on the errors of `std` and its lists that grow ([3181 to 3183](../../decisions/2026-12-08.md#open-unions-and-enums-as-built)) |
 | The zero value of a type | [This page](#how-the-work-is-done), for options; [`fields.md`](fields.md#reading) | A field a literal leaves out takes the zero value of its type, `0`, `false`, `null`, `""`, an empty collection, unless its default is written; input from outside never makes one up (3154, 3155). Built for a literal and for `T[N]` alone on 8 December 2026, with the zero of each type ([3164 to 3171](../../decisions/2026-12-08.md#the-zero-value-of-each-type)); the reading of input comes with its part |
 | A decimal number | [`postgres.md`](postgres.md#what-the-language-gains), for `numeric`, and money everywhere | `decimal`, a number type held as C#'s is, 16 bytes that hold 28 or 29 digits: a number written where one is expected kept exactly, the whole numbers widening into it, operators that panic past its range, the scale kept for writing alone, rounding asked for by its way; its arithmetic written once in `std`. Decided to be a number type of the language before [its page](decimal.md) was written ([3186](../../decisions/2026-12-09.md#a-decimal-number-of-the-language)) |

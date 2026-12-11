@@ -12320,7 +12320,7 @@ impl<'a> Emitter<'a> {
     fn system_glue(&mut self, call: SystemCall, result: &Ty, span: Span) -> Res<&'static str> {
         // The sums of the processor's instructions touch no file and can fail with no error of the
         // system: a program built without an operating system has them too (choice 2971).
-        let hardware = matches!(call, SystemCall::Crc32Hardware | SystemCall::Sha256Hardware);
+        let hardware = matches!(call, SystemCall::Crc32Hardware | SystemCall::Sha256Hardware | SystemCall::Sha512Hardware | SystemCall::Barrier);
         if !hardware {
             self.made.insert("files".to_string());
             self.io_error(span)?;
@@ -12840,6 +12840,22 @@ impl<'a> Emitter<'a> {
                     "return a0.len == 8 && sg_sha256_hw(a0.ptr, a1.ptr, a1.len / 64);".to_string(),
                 )
             }
+            SystemCall::Sha512Hardware if self.written_stmts.is_some() => (
+                "sg_system_sha512_hardware",
+                vec![Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int(IntTy::Ulong))))), read_bytes()],
+                "(void)a0; (void)a1; return false;".to_string(),
+            ),
+            SystemCall::Sha512Hardware => {
+                self.made.insert("hardware hash".to_string());
+                (
+                    "sg_system_sha512_hardware",
+                    vec![Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int(IntTy::Ulong))))), read_bytes()],
+                    "return a0.len == 8 && sg_sha512_hw(a0.ptr, a1.ptr, a1.len / 128);".to_string(),
+                )
+            }
+            // The value through an empty piece of assembly that is said to change it: what comes
+            // out is a value the compiler knows nothing of (choice 3316).
+            SystemCall::Barrier => ("sg_system_barrier", vec![Ty::Int(IntTy::Ulong)], "__asm__(\"\" : \"+r\"(a0)); return a0;".to_string()),
             SystemCall::Variable => (
                 "sg_system_variable",
                 vec![text(), bytes()],

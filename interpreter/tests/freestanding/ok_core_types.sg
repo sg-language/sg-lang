@@ -1,7 +1,8 @@
 // The types that came with the compiler as packages are of the language as `Writer` is (choices 2964,
 // 2969): a program without an operating system uses those that need none, and what the rest of each
 // does (`print` in the help of `CommandLine`, the files of a zip archive) is left out of the C.
-// `Crc32` and `Sha256` work their sums out without the processor's instructions there (choice 2971).
+// `Crc32`, `Sha256` and `Sha512` work their sums out without the processor's instructions there (choice
+// 2971), and `Hmac` and `Hkdf` are built from them.
 // The machine of the test gives `board_write` and the memory.
 extern {
     void board_write(raw byte text, nuint length)
@@ -64,4 +65,17 @@ export void start() {
     var digest = Sha256.of("abc".asBytes())
     write(read Hex.encode(digest[0..32]))
     write(read "\n")
+    // SHA-512, HMAC and HKDF ask nothing of a system either: the hashes are worked out in SG, what
+    // they make from a key is wiped, and the comparison keeps its barrier (choices 3316 to 3321).
+    var long = Sha512.of("abc".asBytes())
+    write(read Hex.encode(long[0..64]))
+    write(read "\n")
+    var tag = Hmac.sha384("Jefe".asBytes(), "what do ya want for nothing?".asBytes())
+    write(read Hex.encode(tag[0..48]))
+    write(read "\n")
+    var key = byte[16]
+    Hkdf.sha256("a secret".asBytes(), "a salt".asBytes(), "a text".asBytes(), ref key)
+    write(read Hex.encode(key[0..16]))
+    write(read "\n")
+    write(read $"{Bytes.equalInConstantTime(read tag, read tag)} {Bytes.equalInConstantTime(tag[0..16], read key)}\n".toString())
 }
