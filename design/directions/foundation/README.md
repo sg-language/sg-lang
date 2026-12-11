@@ -101,6 +101,8 @@ The page of part 11, cryptography, was gone over on 11 December 2026 ([3308 to
 3311](../../decisions/2026-12-11.md#the-start-of-the-part-of-cryptography)), and its first slice is built:
 SHA-384 and SHA-512, HMAC and HKDF over the three hashes, and the barrier for constant time ([3312 to
 3321](../../decisions/2026-12-11.md#the-ground-of-cryptography)).
+The first half of its second slice is built too: the files of HACL\* taken in, and ChaCha20-Poly1305 in
+`std.crypto` ([3322 to 3329](../../decisions/2026-12-11.md#encryption-chacha20-poly1305)).
 No other part is decided yet; some of their proposals were decided before their parts start, on 8 December 2026
 (choices [3092 to 3158](../../decisions/2026-12-08.md)) and on 9 December 2026 (choice
 [3186](../../decisions/2026-12-09.md#a-decimal-number-of-the-language)), each marked where it stands on its page.

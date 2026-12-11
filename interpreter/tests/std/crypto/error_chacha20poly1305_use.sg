@@ -1,0 +1,54 @@
+// What cannot be written with a key of ChaCha20-Poly1305 (choices 3323 and 3324): a key or a
+// nonce of bytes whose count is known only when the program runs, a nonce of another length, a
+// key made field by field, a key compared, and a key used after it was given away.
+void key(read byte[] bytes) {
+    var key = ChaCha20Poly1305(bytes[0..32])
+    print(key)
+}
+
+void nonce(read byte[] bytes) {
+    var secret = byte[32]
+    var key = ChaCha20Poly1305(read secret)
+    var sealed = List<byte>.repeat(0, 16)
+    key.seal(bytes[0..12], "".asBytes(), "".asBytes(), ref sealed)
+}
+
+void eight() {
+    var secret = byte[32]
+    var key = ChaCha20Poly1305(read secret)
+    var sealed = List<byte>.repeat(0, 16)
+    var nonce = byte[8]
+    key.seal(read nonce, "".asBytes(), "".asBytes(), ref sealed)
+}
+
+void fields() {
+    var key = ChaCha20Poly1305 { secret = byte[32] }
+    print(key)
+}
+
+void compared() {
+    var secret = byte[32]
+    var a = ChaCha20Poly1305(read secret)
+    var b = ChaCha20Poly1305(read secret)
+    print(a == b)
+}
+
+void taken(ChaCha20Poly1305 key) {
+    print(key)
+}
+
+void twice() {
+    var secret = byte[32]
+    var a = ChaCha20Poly1305(read secret)
+    taken(a)
+    print(a)
+}
+
+void main() {
+    key("some bytes".asBytes())
+    nonce("some bytes".asBytes())
+    eight()
+    fields()
+    compared()
+    twice()
+}

@@ -1,0 +1,114 @@
+// ChaCha20-Poly1305 (choices 3322 to 3328): the example of RFC 8439 (section 2.8.2) sealed and
+// opened; a text of every length from nothing to 300 bytes, with what goes beside it of every
+// length up to 18, sealed, opened and found the same; a sealed message with each of its bits
+// changed in turn, and with another nonce, another key and other bytes beside it, refused with
+// zeros where the text would be; a message shorter than a tag refused; an empty text, which is a
+// tag alone; and a key written as text, which is `***`.
+
+List<byte> counted(nint from, nint count) {
+    var bytes = List<byte>()
+    for i in 0..count {
+        bytes.add((byte)((from + i) % 256))
+    }
+    return bytes
+}
+
+bool zeros(read byte[] bytes) {
+    for b in bytes {
+        if b != 0 {
+            return false
+        }
+    }
+    return true
+}
+
+// Whether `sealed` is refused as `Invalid`, with zeros in the place of its text.
+bool refused(read ChaCha20Poly1305 key, read byte[12] nonce, read byte[] sealed, read byte[] extra) {
+    nint length = sealed.length() - 16
+    if length < 0 {
+        length = 0
+    }
+    var plain = List<byte>.repeat(0xAA, length)
+    return key.open(nonce, sealed, extra, ref plain) is Error(Invalid) && zeros(read plain)
+}
+
+void main() {
+    var secret = byte[32]
+    for i in 0..32 {
+        secret[i] = (byte)(0x80 + i)
+    }
+    var key = ChaCha20Poly1305(read secret)
+    var nonce = byte[12] { 0x07, 0, 0, 0, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47 }
+    var extra = byte[12] { 0x50, 0x51, 0x52, 0x53, 0xC0, 0xC1, 0xC2, 0xC3, 0xC4, 0xC5, 0xC6, 0xC7 }
+    var text = "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it."
+    var sealed = List<byte>.repeat(0, text.length() + 16)
+    key.seal(read nonce, text.asBytes(), read extra, ref sealed)
+    print(Hex.encode(read sealed))
+    var plain = List<byte>.repeat(0xAA, text.length())
+    print(key.open(read nonce, read sealed, read extra, ref plain) is Ok)
+    print(string.fromUtf8(read plain) ?? "not a text")
+
+    // Every length: what is sealed goes into one hash, worked out apart from SG.
+    var all = Sha256()
+    int same = 0
+    for length in 0..301 {
+        var message = counted(length, length)
+        var beside = counted(7, length % 19)
+        nonce[0] = (byte)(length % 256)
+        nonce[1] = (byte)(length >> 8)
+        var made = List<byte>.repeat(0, length + 16)
+        key.seal(read nonce, read message, read beside, ref made)
+        all.update(read made)
+        var back = List<byte>.repeat(0xAA, length)
+        if key.open(read nonce, read made, read beside, ref back) is Ok && Bytes.equalInConstantTime(read back, read message) {
+            same += 1
+        }
+    }
+    print($"{same} of 301 opened to what was sealed; all of them hash to {Hex.encode(read all.finish())}")
+
+    // One bit changed, anywhere in the text or the tag.
+    var message = counted(100, 24)
+    var beside = counted(1, 5)
+    var made = List<byte>.repeat(0, 40)
+    key.seal(read nonce, read message, read beside, ref made)
+    int bits = 0
+    for bit in 0..made.length() * 8 {
+        made[bit / 8] ^= (byte)(1 << (bit % 8))
+        if refused(read key, read nonce, read made, read beside) {
+            bits += 1
+        }
+        made[bit / 8] ^= (byte)(1 << (bit % 8))
+    }
+    print($"{bits} of {made.length() * 8} changed bits refused")
+    print($"unchanged, it is refused: {refused(read key, read nonce, read made, read beside)}")
+
+    // The same bytes under another nonce, another key, with other bytes beside them, or with none.
+    var other = nonce
+    other[11] ^= 1
+    print($"another nonce: {refused(read key, read other, read made, read beside)}")
+    secret[31] ^= 1
+    var wrong = ChaCha20Poly1305(read secret)
+    print($"another key: {refused(read wrong, read nonce, read made, read beside)}")
+    print($"other bytes beside it: {refused(read key, read nonce, read made, read counted(1, 6))}")
+    print($"none beside it: {refused(read key, read nonce, read made, read counted(0, 0))}")
+
+    // Shorter than a tag: nothing to check, so it is refused, and it is not a panic.
+    int short = 0
+    for length in 0..16 {
+        if refused(read key, read nonce, made[0..length], read beside) {
+            short += 1
+        }
+    }
+    print($"{short} of 16 messages shorter than a tag refused")
+    print($"cut by one byte: {refused(read key, read nonce, made[0..39], read beside)}")
+
+    // An empty text is a tag alone, and opens to nothing.
+    var empty = List<byte>()
+    var tag = List<byte>.repeat(0, 16)
+    key.seal(read nonce, read empty, read beside, ref tag)
+    print($"{Hex.encode(read tag)} {key.open(read nonce, read tag, read beside, ref empty) is Ok}")
+
+    // A key is never written, and an error says nothing of the bytes.
+    print(key)
+    print($"[{key}] {CryptoError.Invalid}")
+}

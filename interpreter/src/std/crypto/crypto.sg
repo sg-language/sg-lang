@@ -1,0 +1,96 @@
+// Encryption with a key both sides hold (choices 3322 to 3328): a message is sealed with a tag
+// that says nothing of it was changed, and opened only when the tag is right. The arithmetic is
+// HACL*'s, C proven correct, memory safe and free of branches and of reads of memory that depend
+// on a secret (choice 3115): its files are compiled into a program that uses these types, and
+// nothing outside this file reaches them.
+
+// What goes wrong with a secret. `Invalid` holds nothing: a tag, a signature or a value of the
+// other side that is wrong, with no word of which byte failed. More kinds come, so a `match`
+// outside `std` ends in `_`.
+public open enum CryptoError : ICopyable, IEquatable, IFormattable {
+    Invalid
+}
+
+// How many bytes the tag of a sealed message is: what `seal` writes is the text and its tag.
+const nint TagLength = 16
+
+extern "./hacl/chacha20poly1305.c" {
+    void Hacl_AEAD_Chacha20Poly1305_encrypt(raw byte output, raw byte tag, raw byte input, uint inputLength, raw byte data, uint dataLength, raw byte key, raw byte nonce)
+    uint Hacl_AEAD_Chacha20Poly1305_decrypt(raw byte output, raw byte input, uint inputLength, raw byte data, uint dataLength, raw byte key, raw byte nonce, raw byte tag)
+}
+
+// A key of ChaCha20-Poly1305 (RFC 8439), made from 32 secret bytes. It is not copied, not
+// compared, written as `***`, and wiped where it ends.
+//
+// A nonce is 12 bytes that are never used twice under one key: with two messages sealed under
+// one nonce, both can be read and tags forged. Chosen with `SecureRandom`, a key is safe for
+// 2³² messages.
+public struct ChaCha20Poly1305 : IDisposable, IFormattable {
+    // The 32 bytes, in memory of their own (choice 3329): a key that moves takes the place of
+    // its bytes with it and copies none of them, so they are in one place, which `dispose` wipes.
+    List<byte> secret
+
+    // The key of these 32 bytes, which the program wipes when it has no more use for them
+    // (`Memory.zeroSecurely(ref secret)`).
+    public ChaCha20Poly1305 create(read byte[32] secret) {
+        var held = List<byte>.repeat(0, 32)
+        held.copyFrom(read secret)
+        return ChaCha20Poly1305 { secret = held }
+    }
+
+    // Seals `plain` into `sealed`: the text encrypted, then a tag of 16 bytes over it and over
+    // `extra`, which is not secret and is not written (a header, the name of what the key is
+    // for; it may be empty). `sealed` has 16 bytes more than `plain`: any other length is a
+    // mistake of the program, and a panic.
+    public void seal(read this, read byte[12] nonce, read byte[] plain, read byte[] extra, ref byte[] sealed) {
+        nint length = plain.length()
+        if sealed.length() != length + TagLength {
+            panic($"`seal` writes the text and a tag of 16 bytes: a text of {length} bytes needs a place of {length + TagLength}, and is given one of {sealed.length()}")
+        }
+        fits(length, extra.length())
+        // The tag through a place of its own: a C function is given one address of `sealed`.
+        var tag = byte[16]
+        unsafe Hacl_AEAD_Chacha20Poly1305_encrypt(sealed.pointer(), tag.pointer(), plain.pointer(), (uint)length, extra.pointer(), (uint)extra.length(), this.secret.pointer(), nonce.pointer())
+        sealed[length..].copyFrom(read tag)
+    }
+
+    // Opens what `seal` made into `plain`, which has 16 bytes fewer than `sealed`: any other
+    // length is a mistake of the program, and a panic. The tag is checked before a byte is
+    // given: where it is wrong, or `extra`, the nonce or the key is not the one of `seal`, or
+    // `sealed` is shorter than a tag, the answer is `CryptoError.Invalid` and `plain` is zeros.
+    public Result<void, CryptoError> open(read this, read byte[12] nonce, read byte[] sealed, read byte[] extra, ref byte[] plain) {
+        nint length = sealed.length() - TagLength
+        if length < 0 {
+            Memory.zeroSecurely(ref plain)
+            return Error(CryptoError.Invalid)
+        }
+        if plain.length() != length {
+            panic($"`open` gives the text without its tag of 16 bytes: {sealed.length()} sealed bytes need a place of {length}, and are given one of {plain.length()}")
+        }
+        fits(length, extra.length())
+        var tag = byte[16]
+        tag.copyFrom(sealed[length..])
+        uint wrong = unsafe Hacl_AEAD_Chacha20Poly1305_decrypt(plain.pointer(), sealed.pointer(), (uint)length, extra.pointer(), (uint)extra.length(), this.secret.pointer(), nonce.pointer(), tag.pointer())
+        if wrong != 0 {
+            Memory.zeroSecurely(ref plain)
+            return Error(CryptoError.Invalid)
+        }
+        return Ok()
+    }
+
+    // `***`: a key is never written.
+    public void format(read this, ref Formatter f) {
+        f.write("***")
+    }
+
+    void dispose(ref this) {
+        Memory.zeroSecurely(ref this.secret)
+    }
+}
+
+// HACL* counts the bytes of a text and of what goes with it in 32 bits.
+void fits(nint text, nint extra) {
+    if text > 4294967295 || extra > 4294967295 {
+        panic($"one message is sealed up to 4,294,967,295 bytes: this one has {text}, with {extra} beside it")
+    }
+}

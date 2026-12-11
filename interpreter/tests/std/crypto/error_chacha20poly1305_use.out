@@ -1,0 +1,35 @@
+error: expected `read byte[32]`, found `read byte[]`
+  --> crypto/error_chacha20poly1305_use.sg:5:32
+ 5 |     var key = ChaCha20Poly1305(bytes[0..32])
+   |                                ^^^^^^^^^^^^
+
+error: expected `read byte[12]`, found `read byte[]`
+  --> crypto/error_chacha20poly1305_use.sg:13:14
+ 13 |     key.seal(bytes[0..12], "".asBytes(), "".asBytes(), ref sealed)
+    |              ^^^^^^^^^^^^
+
+error: expected `read byte[12]`, found `read byte[8]`
+  --> crypto/error_chacha20poly1305_use.sg:21:14
+ 21 |     key.seal(read nonce, "".asBytes(), "".asBytes(), ref sealed)
+    |              ^^^^^^^^^^
+
+error: a `ChaCha20Poly1305` is made by its functions, not field by field
+  --> crypto/error_chacha20poly1305_use.sg:25:15
+ 25 |     var key = ChaCha20Poly1305 { secret = byte[32] }
+    |               ^^^^^^^^^^^^^^^^
+  hint: `ChaCha20Poly1305(read secret)`, from 32 secret bytes (a `byte[32]`)
+
+error: `==` compares the values, and `ChaCha20Poly1305` is not `IEquatable`
+  --> crypto/error_chacha20poly1305_use.sg:33:11
+ 33 |     print(a == b)
+    |           ^^^^^^
+  hint: add it to the definition: `ChaCha20Poly1305 : IDisposable, IFormattable, IEquatable`
+
+error: `a` was moved and can no longer be used
+  --> crypto/error_chacha20poly1305_use.sg:44:11
+ 44 |     print(a)
+    |           ^
+  it was moved here:
+  --> crypto/error_chacha20poly1305_use.sg:43:11
+ 43 |     taken(a)
+    |           ^

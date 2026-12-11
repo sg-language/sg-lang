@@ -1,0 +1,17 @@
+// A key of `std` that seals is the C of HACL*, which reads the headers of C's library (choice
+// 3314): a program without an operating system is told so at the call it wrote. The hashes, HMAC
+// and HKDF are SG's own, and it has those.
+extern {
+    void board_write(raw byte text, nuint length)
+}
+
+export void start() {
+    var secret = byte[32]
+    var key = ChaCha20Poly1305(read secret)
+    var nonce = byte[12]
+    var sealed = byte[16]
+    key.seal(read nonce, "".asBytes(), "".asBytes(), ref sealed)
+}
+
+void onPanic(read string message) {
+}

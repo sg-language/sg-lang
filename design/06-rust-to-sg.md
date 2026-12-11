@@ -765,6 +765,9 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 | `Hmac::<Sha384>`, `Hmac::<Sha512>` | `Hmac.sha384(read key, read data)`, `Hmac.sha512(read key, read data)` | built | Named by the hash, so no generic is written (3318) |
 | `Hkdf::<Sha256>::new(Some(salt), secret).expand(info, &mut okm)?` (the `hkdf` crate) | `Hkdf.sha256(read secret, read salt, read info, ref target)` | built | Fills `target`; also `Hkdf.sha384` and `Hkdf.sha512`. A target longer than 255 hashes is a panic, where the crate gives `InvalidLength` (3319, 3320) |
 | `Hkdf::<Sha256>::extract(Some(salt), secret)`, `Hkdf::from_prk(prk)?.expand(info, &mut okm)?` | `Hkdf.sha256Extract(read salt, read secret)`, `Hkdf.sha256Expand(read key, read info, ref target)` | built | The two steps, for a protocol that names them (TLS 1.3) |
+| `ChaCha20Poly1305::new(key)` (the `chacha20poly1305` crate), `Key` as a `GenericArray` | `ChaCha20Poly1305(read secret)`, the secret a `byte[32]` | built | The length is in the type on both sides. The key is not copied or compared, is written as `***`, and wipes itself, where the crate asks for its `zeroize` feature (3323, 3329) |
+| `cipher.encrypt(nonce, Payload { msg, aad })?`, a `Vec<u8>` | `key.seal(read nonce, read plain, read extra, ref sealed)` | built | Fills a place the program has, 16 bytes longer than the text; nothing to fail, and a place of another length is a panic (3324, 3325) |
+| `cipher.decrypt(nonce, Payload { msg, aad })`, `Err(aead::Error)` | `key.open(read nonce, read sealed, read extra, ref plain)`, `CryptoError.Invalid` | built | An error that says nothing, on both sides; `plain` is zeros after it (3325, 3326) |
 | `sha2` with the processor's SHA instructions | `Sha256`, `Sha384`, `Sha512`, `Hmac`, `Hkdf` | built | Compiled, through ARMv8's SHA2 and SHA512 or x86-64's SHA-NI where the processor has them, plain SG elsewhere (1657, 3317) |
 
 ## The command line
