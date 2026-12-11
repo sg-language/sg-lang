@@ -214,6 +214,8 @@ the kernel's TLS on Linux, are calls of C that only `std` makes, as its other ca
 
 ## The slices
 
+*Before the preview ([choices 3304 and 3305](../../decisions/2026-12-11.md#what-is-built-before-the-preview)): slices 1, 3 and 4 on the client's side first, then, once the server of [part 5](http-server.md) stands, slice 2 and the server's side of slice 3. Slices 5 and 6 come after it.*
+
 1. **The client of TLS 1.3,** SG's check with given roots, against servers of OpenSSL and Go.
 2. **The server of TLS 1.3,** certificates from files, SNI, ALPN, the limits; the listener of part 5 speaks HTTPS.
 3. **TLS 1.2** on both sides.

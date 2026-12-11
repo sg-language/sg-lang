@@ -390,6 +390,8 @@ generics as the language has them (an async method through a table, 2936 to 2942
 
 ## The slices
 
+*Before the preview ([choices 3304 and 3305](../../decisions/2026-12-11.md#what-is-built-before-the-preview)): slice 1. Slices 2 to 6 come after it.*
+
 1. **The server:** `HttpServer`, `IHttpApplication`, the server's part of `HttpContext` and the token of each
    request, TCP and Unix listeners, connections taken on every thread, the limits of proposals 9 and 10, the
    ceiling, a body as a stream, errors and panics answered, the stop; the server of the trials on it, measured

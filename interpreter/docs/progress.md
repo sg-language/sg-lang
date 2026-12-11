@@ -1230,3 +1230,10 @@ and is left to the community, not an official package (2427). After them come th
 `sg doc` (1392). The showcase is done; what it left for the language is its LZW encoder, 1.08 to 1.21 times gifsicle's
 because clang puts the lossy search inside the encoder's loop: a way for a program to keep a function apart, or
 another answer, is to be weighed as a slice ([Slower than C](../../benchmarks/slower-than-c.md)).
+
+Since 11 December 2026 what comes before the preview is chosen ([choices 3304 to
+3307](../../design/decisions/2026-12-11.md#what-is-built-before-the-preview)): cryptography, the client of TLS, a
+client of HTTP, `HttpServer`, the server of TLS and an index of every integer type, in that order, with no feature
+of the language that a program writes; HTTP/2 and the other parts of
+[the foundation](../../design/directions/foundation/README.md#before-the-preview) come after it. The part of
+cryptography has started: its page is gone over (3308 to 3311), and nothing of it is built yet.

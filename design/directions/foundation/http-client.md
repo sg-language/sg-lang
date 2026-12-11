@@ -226,6 +226,8 @@ Nothing. `Url` takes a template ([choice
 
 ## The slices
 
+*Before the preview ([choices 3304 and 3305](../../decisions/2026-12-11.md#what-is-built-before-the-preview)): slices 1 and 2. The template that `Url` takes is asked when the part starts (3306). Slices 3 to 5 come after it.*
+
 1. **`Url`** with `$"..."`, the client over HTTP/1.1, the pool, the limits, the policy of addresses, which every
    client names from the first slice on.
 2. **HTTPS** with [part 12](tls.md).

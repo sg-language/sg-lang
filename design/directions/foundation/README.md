@@ -97,9 +97,31 @@ as a type is ([3257 to 3260](../../decisions/2026-12-10.md#a-type-written-as-jso
 3272](../../decisions/2026-12-10.md#a-jsonvalue-read-through-decode)), the streams ([3289 to
 3293](../../decisions/2026-12-10.md#json-from-a-stream)), and a value read in place ([3297 to
 3303](../../decisions/2026-12-11.md#a-value-of-json-read-in-place)).
+The page of part 11, cryptography, was gone over on 11 December 2026 ([3308 to
+3311](../../decisions/2026-12-11.md#the-start-of-the-part-of-cryptography)); nothing of it is built yet.
 No other part is decided yet; some of their proposals were decided before their parts start, on 8 December 2026
 (choices [3092 to 3158](../../decisions/2026-12-08.md)) and on 9 December 2026 (choice
 [3186](../../decisions/2026-12-09.md#a-decimal-number-of-the-language)), each marked where it stands on its page.
+
+### Before the preview
+
+The parts are no longer built in the order of the table. Since 11 December 2026 ([choices 3304 to
+3307](../../decisions/2026-12-11.md#what-is-built-before-the-preview)) what comes before the preview is what a
+program cannot do without, to reach a service over HTTPS and to be reached over it, in this order:
+
+1. [Cryptography](crypto.md), slices 1 to 4.
+2. The client of [TLS](tls.md): TLS 1.3 (slice 1), the client's side of TLS 1.2 (slice 3), the system's check
+   (slice 4).
+3. The [client of HTTP](http-client.md), slices 1 and 2.
+4. The [server](http-server.md), slice 1: `HttpServer`.
+5. The server of TLS: slice 2, and the server's side of slice 3.
+6. An index of every integer type ([choice 3288](../../decisions/2026-12-10.md#a-cast-that-changes-nothing)).
+
+The other parts, and the other slices of these four, come after the preview in the order of the table. Until the
+preview the language gains no feature that a program writes; where one of these parts cannot be written without
+one, it is asked on its own (3306). Of [what the pages ask of the language](#what-the-pages-ask-of-the-language),
+that leaves the wipe and the barrier of cryptography, which only `std` calls, and the template that `Url` takes,
+asked when the client starts.
 
 | | Page | What it sets out |
 |---|---|---|
