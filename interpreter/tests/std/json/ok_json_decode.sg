@@ -3,7 +3,8 @@
 // back from what `Json.encode` writes; the rules of reading; the names in each case; a union with
 // the member that names its variant wherever it comes; the errors of a value gathered, each with
 // its path and its place; `refuseUnknown` and `maxErrors`; a text that is not JSON; bytes that are
-// not UTF-8; and a `decode` written by hand.
+// not UTF-8; and a `decode` written by hand. Each text is read in place too (choice 3298), which
+// gives the value and the errors `Json.decodeBytes` gives of the same bytes.
 
 // What reading `text` into a `T` gives: the value, or the error with each error of the value.
 void got<T>(read string text, JsonOptions options = JsonOptions {}) where T : IDecodable, IFormattable {
@@ -11,12 +12,51 @@ void got<T>(read string text, JsonOptions options = JsonOptions {}) where T : ID
         Ok(value) => print($"ok {value}")
         Error(e) => wrong(read e)
     }
+    inPlace<T>(read text.asBytes(), options)
 }
 
 void gotBytes<T>(read byte[] bytes, JsonOptions options = JsonOptions {}) where T : IDecodable, IFormattable {
     match Json.decodeBytes<T>(read bytes, options) {
         Ok(value) => print($"ok {value}")
         Error(e) => wrong(read e)
+    }
+    inPlace<T>(read bytes, options)
+}
+
+// An error in a line: its place, and each error of a value with its code.
+string told(read JsonError e) {
+    string out = ""
+    match read e.kind {
+        InvalidValue(errors) => {
+            out.write($"error of the value, {errors.length()}, at line {e.line}, column {e.column}: {e}")
+            for one in errors {
+                out.write($" | {one.code}: {one}")
+            }
+        }
+        _ => out.write($"error of the text: {e}")
+    }
+    return out
+}
+
+// A copy of `bytes` read in place gives what `Json.decodeBytes` gives of them, the value or the
+// error; a line is printed only where the two are not the same: a `decode` written by hand that
+// leaves a list open and gives no error, which no call of a reading in place finds out.
+void inPlace<T>(read byte[] bytes, JsonOptions options) where T : IDecodable, IFormattable {
+    string whole = ""
+    match Json.decodeBytes<T>(read bytes, options) {
+        Ok(value) => whole.write($"ok {value}")
+        Error(e) => whole.write(told(read e))
+    }
+    var body = List<byte>.withCapacity(bytes.length())
+    body.addAll(bytes)
+    var reader = Json.inPlace(ref body, options)
+    string here = ""
+    match T.decode(ref reader) {
+        Ok(value) => here.write($"ok {value}")
+        Error(code) => here.write(told(read reader.error(code)))
+    }
+    if here != whole {
+        print($"read in place: {here}")
     }
 }
 
@@ -667,6 +707,9 @@ void main() {
     got<HashMap<string, Point>>("""{"a":[1,2],"b":[1,2,3],"c":[null,2]}""")
     got<Careless>("[1,2]")
     got<Careless>("[1]")
+    // A list left open by a `decode` that gave no error is an error of `Json.decode`, which
+    // looks once the `decode` is back. Read in place nothing is called after the `decode`, and
+    // its `Ok` stands; so does that of the list around it, left open too.
     got<Careless>("[1,2,3]")
     got<List<Careless>>("[[1,2],[3,4]]")
     got<List<Careless>>("[[1,2,3],[4,5]]")

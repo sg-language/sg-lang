@@ -748,7 +748,16 @@ impl Reader<'_> {
         }
         // `nint? (index) = try from.nextField(read Order#names)`, until it is `null`.
         let index_ty = (self.write)(&Ty::Nullable(Box::new(Ty::Int(IntTy::Nint))));
-        let mut each = vec![at.declare(index_ty, INDEX, at.attempt(at.from("nextField", vec![table(&at)]))), at.when(at.is_null(INDEX, false), vec![at.stmt(StmtKind::Break(None))])];
+        let mut each = if fields.is_empty() {
+            vec![at.declare(index_ty, INDEX, at.attempt(at.from("nextField", vec![table(&at)])))]
+        } else {
+            // An error that does not stop the reading ends the members: it is kept, and the
+            // members left out are told as after any end (choice 3302).
+            let given = at.stmt(StmtKind::Assign { target: at.var(INDEX), op: None, value: at.var(VALUE), through: false });
+            let arms = vec![at.result_arm("Ok", VALUE, vec![given]), at.result_arm("Error", CODE, vec![at.keep(at.var(CODE)), at.stmt(StmtKind::Break(None))])];
+            vec![at.declare(index_ty, INDEX, at.null()), at.stmt(StmtKind::Expr(at.matching(at.from("nextField", vec![table(&at)]), arms)))]
+        };
+        each.push(at.when(at.is_null(INDEX, false), vec![at.stmt(StmtKind::Break(None))]));
         // A place the type does not have: a decoder gives none, and its value is passed over.
         let pass = at.stmt(StmtKind::Expr(at.attempt(at.from("skipValue", Vec::new()))));
         if fields.is_empty() {

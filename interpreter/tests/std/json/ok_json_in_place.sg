@@ -1,0 +1,472 @@
+// `Json.inPlace` (choices 3242, 3297 to 3301): a value of a type that borrows from its input read
+// from bytes the program owns, each `read string` and `read byte[]` of it lent from the bytes. A
+// text with no escape is lent where it lies; one with escapes is written without them over where
+// it lay; bytes are read out of their Base64 the same way. Every text here is read twice: in
+// place into a `Login`, and by `Json.decodeBytes` into a `Kept`, the same type with fields that
+// own their values. The two give the same value, and the same error with every path and place,
+// which are those of the text as it was before it was written over.
+
+struct Name<from input> : IDecodable {
+    read string first
+    read string last
+}
+
+// What borrows from the input, each kind of field the compiler reads, beside fields that own
+// their values.
+struct Login<from input> : IDecodable {
+    read string user
+    read string? note
+    read byte[] key
+    read byte[]? salt
+    int tries = 3
+    string title = "none"
+    List<int> codes = List<int>()
+    Name? name
+}
+
+struct KeptName : IDecodable {
+    string first
+    string last
+}
+
+struct Kept : IDecodable {
+    string user
+    string? note
+    List<byte> key
+    List<byte>? salt
+    int tries = 3
+    string title = "none"
+    List<int> codes = List<int>()
+    KeptName? name
+}
+
+// A union whose variants carry what borrows.
+union Token<from source> : IDecodable {
+    Word(read string text)
+    Number(long value)
+    Named(Name name)
+    Raw(read byte[] bytes)
+}
+
+// Written by hand: the halves of a text around its `=`, lent from the input.
+struct Setting<from source> : IDecodable {
+    read string key
+    read string value
+
+    public Result<Setting, DecodeError> decode<D>(ref D from) from from.source where D : ILendingDecoder {
+        var text = try from.readLentString()
+        nint? equals = text.indexOf('=')
+        if equals is null {
+            return Error(from.fail(DecodeError.InvalidText))
+        }
+        return Ok(Setting { key = text[..equals], value = text[equals + 1..] })
+    }
+}
+
+// A text as JSON writes it, so that what an escape stood for is seen.
+string quoted(read string text) {
+    return Json.encode(read text) ?? panic("not written")
+}
+
+string hex(read byte[] bytes) {
+    return Hex.encode(read bytes)
+}
+
+string codesOf(read List<int> codes) {
+    string out = "["
+    for code in codes {
+        out.write($" {code}")
+    }
+    out.write(" ]")
+    return out
+}
+
+string lent(read Login login) {
+    string out = ""
+    out.write($"user {quoted(login.user)}")
+    var note = login.note
+    if note is null {
+        out.write(", no note")
+    } else {
+        out.write($", note {quoted(note)}")
+    }
+    out.write($", key {hex(login.key)}")
+    var salt = login.salt
+    if salt is null {
+        out.write(", no salt")
+    } else {
+        out.write($", salt {hex(salt)}")
+    }
+    out.write($", tries {login.tries}, title {quoted(read login.title)}, codes {codesOf(read login.codes)}")
+    var name = read login.name
+    if name is null {
+        out.write(", no name")
+    } else {
+        out.write($", name {quoted(name.first)} {quoted(name.last)}")
+    }
+    return out
+}
+
+string owned(read Kept kept) {
+    string out = ""
+    out.write($"user {quoted(read kept.user)}")
+    var note = read kept.note
+    if note is null {
+        out.write(", no note")
+    } else {
+        out.write($", note {quoted(read note)}")
+    }
+    out.write($", key {hex(read kept.key)}")
+    var salt = read kept.salt
+    if salt is null {
+        out.write(", no salt")
+    } else {
+        out.write($", salt {hex(read salt)}")
+    }
+    out.write($", tries {kept.tries}, title {quoted(read kept.title)}, codes {codesOf(read kept.codes)}")
+    var name = read kept.name
+    if name is null {
+        out.write(", no name")
+    } else {
+        out.write($", name {quoted(read name.first)} {quoted(read name.last)}")
+    }
+    return out
+}
+
+// An error in a line: its place, and each error of a value with its code.
+string told(read JsonError e) {
+    string out = ""
+    match read e.kind {
+        InvalidValue(errors) => {
+            out.write($"error of the value, {errors.length()}, at line {e.line}, column {e.column}: {e}")
+            for one in errors {
+                out.write($"\n    {one.code}: {one}")
+            }
+        }
+        _ => out.write($"error of the text: {e}")
+    }
+    return out
+}
+
+List<byte> copyOf(read byte[] bytes) {
+    var body = List<byte>.withCapacity(bytes.length())
+    body.addAll(bytes)
+    return body
+}
+
+// The `Login` of `body`, read in place: the value, or the error of the code its `decode` gave.
+string inPlace(ref List<byte> body, JsonOptions options) {
+    var reader = Json.inPlace(ref body, options)
+    string out = ""
+    match Login.decode(ref reader) {
+        Ok(login) => out.write(lent(read login))
+        Error(code) => {
+            print($"  {code}")
+            out.write(told(read reader.error(code)))
+        }
+    }
+    return out
+}
+
+// `bytes` read both ways. What reading in place gives is printed, the code of its `decode` first
+// when it gave one; a line says so if `Json.decodeBytes` gives anything else; and the last line
+// says whether the bytes were written over.
+void both(read byte[] bytes, JsonOptions options = JsonOptions {}) {
+    string whole = ""
+    match Json.decodeBytes<Kept>(read bytes, options) {
+        Ok(kept) => whole.write(owned(read kept))
+        Error(e) => whole.write(told(read e))
+    }
+    var body = copyOf(bytes)
+    string here = inPlace(ref body, options)
+    print($"  {here}")
+    if here != whole {
+        print($"  NOT WHAT THE BYTES GIVE: {whole}")
+    }
+    bool written = false
+    for i in 0..bytes.length() {
+        if body[i] != bytes[i] {
+            written = true
+        }
+    }
+    if written {
+        print("  the bytes were written over")
+    } else {
+        print("  the bytes are as they were")
+    }
+}
+
+void one(read string text, JsonOptions options = JsonOptions {}) {
+    print(text)
+    both(read text.asBytes(), options)
+}
+
+// `text` with the byte `value` in place of each `#`.
+List<byte> with(read string text, byte value) {
+    var bytes = copyOf(text.asBytes())
+    for i in 0..bytes.length() {
+        if bytes[i] == (byte)'#' {
+            bytes[i] = value
+        }
+    }
+    return bytes
+}
+
+// The least `maxMemory` that reads `text`, from the bytes and in place, and what one byte less
+// gives in place.
+void least(read string text) {
+    print(text)
+    long whole = 0
+    while Json.decodeBytes<Kept>(read text.asBytes(), JsonOptions { maxMemory = whole }) is Error(_) {
+        whole += 1
+    }
+    long here = 0
+    while !fits(read text, here) {
+        here += 1
+    }
+    print($"  read with {whole} bytes of memory, in place with {here}")
+    if here > 0 {
+        var body = copyOf(text.asBytes())
+        string less = inPlace(ref body, JsonOptions { maxMemory = here - 1 })
+        print($"  {less}")
+    }
+}
+
+bool fits(read string text, long memory) {
+    var body = copyOf(text.asBytes())
+    var reader = Json.inPlace(ref body, JsonOptions { maxMemory = memory })
+    return Login.decode(ref reader) is Ok(_)
+}
+
+// A list of `Token`, each read by its own `decode` from the reader: the errors of the items are
+// kept while the rest is read, and the call that reads the end of the list gives the first.
+void tokens(read string text) {
+    print(text)
+    var body = copyOf(text.asBytes())
+    var reader = Json.inPlace(ref body)
+    match reader.beginList() {
+        Ok(_) => {}
+        Error(code) => {
+            print($"  {code}: {told(read reader.error(code))}")
+            return
+        }
+    }
+    while true {
+        match reader.nextItem() {
+            Ok(more) => {
+                if !more {
+                    break
+                }
+            }
+            Error(code) => {
+                print($"  the list: {code}")
+                print($"  {told(read reader.error(code))}")
+                return
+            }
+        }
+        match Token.decode(ref reader) {
+            Ok(token) => match read token {
+                Word(word) => print($"  word {quoted(word)}")
+                Number(value) => print($"  number {value}")
+                Named(name) => print($"  name {quoted(name.first)} {quoted(name.last)}")
+                Raw(bytes) => print($"  raw {hex(bytes)}")
+            }
+            Error(code) => print($"  {code}")
+        }
+    }
+}
+
+void setting(read string text) {
+    print(text)
+    var body = copyOf(text.asBytes())
+    var reader = Json.inPlace(ref body)
+    match Setting.decode(ref reader) {
+        Ok(setting) => print($"  {quoted(setting.key)} is {quoted(setting.value)}")
+        Error(code) => print($"  {code}: {told(read reader.error(code))}")
+    }
+}
+
+// A text and bytes lent by the reader itself, the value of the bytes.
+void text(read string text) {
+    print(text)
+    var body = copyOf(text.asBytes())
+    var reader = Json.inPlace(ref body)
+    match reader.readLentString() {
+        Ok(found) => print($"  text {quoted(found)} of {found.length()} bytes")
+        Error(code) => print($"  {code}: {told(read reader.error(code))}")
+    }
+}
+
+void bytes(read string text) {
+    print(text)
+    var body = copyOf(text.asBytes())
+    var reader = Json.inPlace(ref body)
+    match reader.readLentBytes() {
+        Ok(found) => print($"  bytes {hex(found)}")
+        Error(code) => print($"  {code}: {told(read reader.error(code))}")
+    }
+}
+
+// Where the text of `user` lay, the bytes hold it without its escapes once it is read: it was
+// lent from there.
+void where() {
+    var text = """{"user":"a\tb\u00e9","key":""}"""
+    var body = copyOf(text.asBytes())
+    print(text)
+    string found = inPlace(ref body, JsonOptions {})
+    print($"  {found}")
+    print($"  the bytes from 9 on: {quoted(string.fromUtf8(body[9..14]) ?? panic("not a text"))}")
+}
+
+// A long text, an escape before every other character of it, and long bytes: what is lent is
+// what `Json.decodeBytes` gives.
+void long() {
+    string text = "{\"user\":\""
+    for _ in 0..3000 {
+        text.write("\\u00e9x\\n\\ud83d\\ude00\\\\y")
+    }
+    text.write("\",\"key\":\"")
+    var data = List<byte>()
+    for i in 0..10001 {
+        data.add((byte)(i % 251))
+    }
+    Base64.encodeInto(ref text, read data)
+    text.write("\"}")
+    Kept kept = Json.decodeBytes<Kept>(read text.asBytes()) ?? panic("not read")
+    var body = copyOf(text.asBytes())
+    var reader = Json.inPlace(ref body)
+    match Login.decode(ref reader) {
+        Ok(login) => {
+            bool same = login.key.length() == kept.key.length()
+            for i in 0..login.key.length() {
+                if same && login.key[i] != kept.key[i] {
+                    same = false
+                }
+            }
+            print($"  a text of {text.length()} bytes: user of {login.user.length()} bytes, as from the bytes {login.user == kept.user}; key of {login.key.length()} bytes, as from the bytes {same}")
+        }
+        Error(code) => print($"  {code}: {told(read reader.error(code))}")
+    }
+}
+
+// A reader reads one value: a read after it finds none.
+void twice() {
+    var body = copyOf("7".asBytes())
+    var reader = Json.inPlace(ref body)
+    print($"  {reader.readInt() ?? -1}")
+    match reader.readInt() {
+        Ok(value) => print($"  {value}")
+        Error(code) => print($"  {code}: {told(read reader.error(code))}")
+    }
+}
+
+void main() {
+    print("-- no escape: every text is lent where it lies, and bytes are read over their Base64")
+    one("""{"user":"ada","note":"first visit","key":"aGVsbG8=","salt":"AAEC","tries":5,"title":"Countess","codes":[1,2],"name":{"first":"Ada","last":"Lovelace"}}""")
+    one("""{"user":"ada","key":""}""")
+    one("""{"user":"","note":null,"key":"","salt":null,"name":null}""")
+    one("""{"user":"","note":"","key":"","salt":"","name":{"first":"","last":""}}""")
+    one("""  { "name" : { "last" : "L" , "first" : "A" } , "key" : "/+8=" , "user" : "é€😀" }  """)
+
+    print("-- escapes are written out over where they lay")
+    one("""{"user":"a\nb","note":"\"quoted\" \\ \/ \b\f\n\r\t","key":"aGVsbG8=","title":"a\tb"}""")
+    one("""{"user":"\u0041\u00e9\u20ac\ud83d\ude00","note":"\u0000","key":"aGVs\u0062G8=","salt":"\u0041\u0041\u0045\u0043"}""")
+    one("""{"user":"\n","note":"\u0041","key":"\u0051\u0051\u003d\u003d","name":{"first":"\ud83d\ude00\ud83d\ude00","last":"x\\"}}""")
+    one("""{"us\u0065r":"named with an escape","key":"","n\u0061me":{"f\u0069rst":"A","last":"B"}}""")
+    where()
+
+    print("-- a field that owns its text is copied, with or without an escape")
+    one("""{"user":"u","key":"","title":"plain"}""")
+    one("""{"user":"u","key":"","title":"\u0070lain"}""")
+
+    print("-- an error of the value: every one, with its path and its place")
+    one("""{"user":5,"note":7,"key":true,"salt":[1],"name":"n"}""")
+    one("""{"user":null,"key":null}""")
+    one("""{"user":"a","user":"b","key":"","key":"","note":"n","note":null}""")
+    one("""{}""")
+    one("""{"user":"u","key":"aGVsbG8"}""")
+    one("""{"user":"u","key":"aGVsbG9=","salt":"a b="}""")
+    one("""{"user":"u","key":"\u0061GVsbG8"}""")
+    one("""{"user":"u","key":"","name":{"first":1}}""")
+    one("""{"user":"u","key":"","tries":"three","codes":[1,"two",3]}""")
+    one("""[]""")
+    one("""null""")
+
+    print("-- its place is found in the text as it was, after texts written over")
+    one("""{"user":"a\u00e9\u00e9\u00e9b","note":"\ud83d\ude00","key":"aGVs\u0062G8=","salt":"AAEC","tries":"x"}""")
+    one("{\"user\":\"a\\nb\",\n \"key\":\"aGVsbG8=\",\n \"note\":\"\\t\\t\",\"tries\":1.5,\n \"name\":{\"first\":\"\\u0041\",\"last\":2}}")
+    one("""{"user":"\u0041","key":"QUJD","salt":"QUJDRA==","extra":1}""", JsonOptions { refuseUnknown = true })
+    one("""{"user":"\u0041","key":"QUJD","extra":1,"more":"\u0042"}""", JsonOptions { refuseUnknown = true })
+    one("""{"extra":"\u0041","note":"\u0042"}""", JsonOptions { refuseUnknown = true })
+
+    print("-- a mistake of the text is the error alone")
+    one("""{"user":"a\qb","key":""}""")
+    one("""{"user":"\u0041","note":"\ud83d","key":""}""")
+    one("""{"user":"\u0041","note":"\ude00\ud83d","key":""}""")
+    one("""{"user":"\u0041","note":"\u00zz","key":""}""")
+    one("""{"user":"\u0041","key":"aGVsbG8=","note":"open""")
+    one("""{"user":"\u0041","key":"aGVsbG8=" "note":"n"}""")
+    one("""{"user":"\u0041","key":"aGVsbG8="}}""")
+    one("""{"user":"\u0041","key":"aGVsbG8="} x""")
+    one("""{"user":"\u0041","key":"aGVsbG8=","tries":"x"} x""")
+    one("{\"user\":\"\\u0041\",\n\"key\":\"aGVs\\u0062G8=\",\n\"note\":\"a\tb\"}")
+    one("")
+    one("   ")
+
+    print("-- bytes that are not UTF-8")
+    print("a byte 255 in a text with no escape")
+    both(read with("""{"user":"a#b","key":""}""", 255))
+    print("a byte 255 in a text with an escape")
+    both(read with("""{"user":"\u0041#b","key":""}""", 255))
+    print("a byte 255 in a text after one written over")
+    both(read with("""{"user":"\u0041","note":"#","key":"aGVs\u0062G8="}""", 255))
+    print("a byte 255 in the Base64 of bytes")
+    both(read with("""{"user":"u","key":"aGV#bG8="}""", 255))
+    print("a byte 255 in a member no type has")
+    both(read with("""{"user":"u","key":"","other":"#"}""", 255))
+    print("a byte 128 between two members")
+    both(read with("""{"user":"\u0041",#"key":""}""", 128))
+
+    print("-- the options")
+    one("""{"user":1,"note":2,"key":3,"salt":4,"tries":"5"}""", JsonOptions { maxErrors = 2 })
+    one("""{"user":"\u0041","note":2,"key":3,"salt":4,"tries":"5"}""", JsonOptions { maxErrors = 1 })
+    one("""{"User":"\u0041","Key":"QQ==","Name":{"First":"A","Last":"B"}}""", JsonOptions { names = NameCase.Pascal })
+    one("""{"user":"u","key":"","name":{"first":"A","last":"B"}}""", JsonOptions { maxDepth = 1 })
+    one("""{"user":"u","key":"","codes":[1]}""", JsonOptions { maxDepth = 2 })
+
+    print("-- memory: a text lent where it lies is not counted; what is written over is, 24 bytes each and the bytes it had when they are kept for an error")
+    least("""{"user":"ada","note":"first visit","key":"aGVsbG8=","salt":"AAEC"}""")
+    least("""{"user":"ad\u0061","note":"first visit","key":"aGVsbG8=","salt":"AAEC"}""")
+    least("""{"user":"ad\u0061","note":"first\u0020visit","key":"aGVs\u0062G8=","salt":"AAEC"}""")
+    least("""{"user":"ada","key":"","title":"a title that is owned","codes":[1,2,3]}""")
+
+    print("-- a union, each of its variants")
+    tokens("""[{"type":"Word","text":"plain"},{"type":"Word","text":"\u0065scaped"},{"type":"Number","value":42},{"type":"Named","name":{"first":"A\tB","last":"C"}},{"type":"Raw","bytes":"3q2+7w=="}]""")
+    tokens("""[{"text":"the type after","type":"Word"},{"type":"Word","text":5},{"type":"Other"},{"type":"Raw","bytes":"\u0033q2+7w=="}]""")
+    tokens("""[{"type":"Word","text":"a\u0062"}] x""")
+
+    print("-- a `decode` written by hand")
+    setting("""  "color=blue"  """)
+    setting(""" "\u0063olor\u003dblue\n" """)
+    setting(""" "broken" """)
+    setting("""5""")
+    setting(""" "a=b" 5""")
+
+    print("-- a text and bytes that are the value")
+    text(""" "plain" """)
+    text(""" "\u00e9\ud83d\ude00\n" """)
+    text(""" "" """)
+    text("""7""")
+    text(""" "one" "two" """)
+    bytes(""" "aGVsbG8=" """)
+    bytes(""" "\u0061GVsbG8=" """)
+    bytes(""" "" """)
+    bytes(""" "aGVsbG8" """)
+    bytes(""" "aGVsbG8=" x""")
+
+    print("-- long texts")
+    long()
+
+    print("-- a reader reads one value")
+    twice()
+}

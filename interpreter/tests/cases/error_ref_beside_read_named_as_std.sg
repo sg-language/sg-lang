@@ -1,0 +1,27 @@
+// The two types of `std` that hold a `ref` of bytes beside a view of the same bytes (choice 3297)
+// are those of `std.json`: a type of a program with the name of one is asked what every type is,
+// that a `ref` written in a value be the only borrow of its place in the value (choice 3295).
+struct InPlaceBytes<from source> {
+    ref List<byte> bytes
+    read byte[] view
+    nint lent
+}
+struct JsonInPlace<from source> {
+    ref List<byte> bytes
+    read byte[] view
+}
+InPlaceBytes front(ref List<byte> bytes) from bytes {
+    return InPlaceBytes { bytes = ref bytes, view = bytes[..], lent = 0 }
+}
+JsonInPlace reader(ref List<byte> bytes) from bytes {
+    return JsonInPlace { bytes = ref bytes, view = bytes[..] }
+}
+void main() {
+    var body = List<byte> { 104, 105 }
+    var f = front(ref body)
+    f.bytes[0] = 0
+    print(f.view[0])
+    var r = reader(ref body)
+    r.bytes[0] = 0
+    print(r.view[0])
+}

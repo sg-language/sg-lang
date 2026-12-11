@@ -299,7 +299,10 @@ compiler, not text in a tag or the arguments of an attribute.
   [3213](../../decisions/2026-12-09.md#the-second-slice-of-the-fields)):* the codes that stop are `InvalidInput`,
   `TooDeep`, `TooLarge`, `TooManyErrors` and `ReadFailed`, as `stops()` says; the `decode` the compiler writes keeps the
   first code that does not stop, reads the rest of its value and gives that code, and the list of every error, with its
-  path and its place, is the format's, given with its own error.
+  path and its place, is the format's, given with its own error. *Since 11 December 2026 ([choice
+  3302](../../decisions/2026-12-11.md#a-value-of-json-read-in-place)):* a code that does not stop given by
+  `nextField` ends the members: it is kept as any other, and the members the value was left without are still
+  told.
 
 ## Words on a field
 
@@ -622,7 +625,9 @@ names of the table, in every version.
    *Built on 9 December 2026 ([choices 3226 to 3229](../../decisions/2026-12-09.md#the-words-on-a-field)).*
 4. **Reading without a copy in JSON,** its reading in place, when [`json.md`](json.md#the-slices) is built: a reader
    of JSON that names `ILendingDecoder`, its last slice ([choice
-   3242](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)).
+   3242](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)). *Built on 11 December 2026 ([choices 3297 to
+   3303](../../decisions/2026-12-11.md#a-value-of-json-read-in-place)):* `JsonInPlace`, which `Json.inPlace(ref
+   bytes)` gives, lends a text where it lies and writes one with escapes over its own bytes.
 5. **A description of a type,** `describe` and `IDescriber`, with the last slice of
    [routing](http-routing.md#the-slices), which writes it into OpenAPI.
 

@@ -2098,7 +2098,8 @@ fn a_json_suite() {
 /// unions known the same way, arrays to the depth allowed, a hundred errors at the end of a long
 /// text) and reads both, into a type and into a `JsonValue`; and from a stream that gives a
 /// thousand bytes at a read, one long value and very many values, each read and each an error
-/// placed in the stream (choice 3241). No long text takes more than 32 times
+/// placed in the stream (choice 3241); and in place (choice 3298), texts lent where they lie and
+/// texts and bytes written over, read and after an error. No long text takes more than 32 times
 /// its short one: a reading that took the square of the length would take 64. A case past the limit
 /// is measured again, twice, and held to its best: the machine runs other tests meanwhile.
 #[test]
@@ -2142,6 +2143,14 @@ fn json_reads_in_the_time_of_its_length() {
         ("stream-items-wrong", "value"),
         ("stream-lines", "read"),
         ("stream-lines-wrong", "value"),
+        ("in-place-strings", "read"),
+        ("in-place-escaped", "read"),
+        ("in-place-escapes", "read"),
+        ("in-place-bytes", "read"),
+        ("in-place-long-bytes", "read"),
+        ("in-place-wrong", "value"),
+        ("in-place-bytes-wrong", "value"),
+        ("in-place-not-json", "text"),
     ];
     const TIMES: f64 = 32.0;
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/std/json/time/reading.sg").to_string_lossy().into_owned();

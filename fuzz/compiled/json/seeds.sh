@@ -29,3 +29,17 @@ JSON
 printf '%s' '1 2.5 "a""b"[1,[2]]{"a":{}}true null nul' > "$2"/stream-2.json
 printf '%s' '[{"a":1}, {"a":"x","q":[1]},
  {"z":[{"z":[{"z":[{"z":[{}]}]}]}]}, 7, {"a":3}] ' > "$2"/stream-3.json
+# Texts read in place into the type that borrows (choices 3242 and 3297 to 3301): a text with no
+# escape, with escapes, bytes in Base64 with and without one, each variant of its union, and
+# what it refuses; and a text and bytes alone, which the reader itself lends.
+cat > "$2"/lent-1.json <<'JSON'
+{"m":"plain","n":"a\"b\u00e9\ud83d\ude00\n","o":"//8AaA==","k":"\u006b","e":7,"q":"own\ted","p":[1,null],"w":{"type":"Rect","width":"aGVs\u0062G8=","height":"h\\"},"y":{"m":"\u0041","n":null,"o":"QQ=="},"any":{"a":["\u0062"]}}
+JSON
+cat > "$2"/lent-2.json <<'JSON'
+{"w":{"radius":"r\u0061dius","type":"Circle"},"k":"","y":{"o":"\u0051Q==","m":""},"m":"\n","n":"","o":""}
+JSON
+cat > "$2"/lent-3.json <<'JSON'
+{"m":7,"n":"\ud83d","o":"aGk","k":null,"k":"x","w":{"type":"Group","figures":{"m":"\u00e9","extra":1}},"y":{"n":"\q"},"more":"\u0041"} x
+JSON
+printf '%s' ' "a text\u0020alone\n" ' > "$2"/lent-4.json
+printf '%s' '"aGVs\u0062G8="' > "$2"/lent-5.json

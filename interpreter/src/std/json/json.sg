@@ -164,6 +164,9 @@ public union JsonValue : IEquatable, IFormattable, IEncodable, IDecodable {
         Result<JsonValue, DecodeError> value = Error(DecodeError.InvalidInput)
         if System.typeIs<D, JsonDecoder>() {
             value = from.any()
+        } else if System.typeIs<D, JsonInPlace>() {
+            // The decoder of JSON over bytes read in place, which passes the call on to it.
+            value = from.any()
         } else {
             value = jsonDecodeAny(ref from)
         }
@@ -791,6 +794,27 @@ public struct Json {
     public Result<T, JsonError> decodeBytes<T>(read byte[] bytes, JsonOptions options = JsonOptions {}) where T : IDecodable {
         options.check()
         return jsonDecodeBytes<T>(bytes, options, options.maxDepth, bytes.length(), false)
+    }
+
+    // A decoder that reads one value in place, from bytes the program owns and may write over
+    // (choices 3242 and 3298): a type that borrows from its input reads itself from it,
+    // `Login.decode(ref reader)`, each `read string` and `read byte[]` of it lent from the bytes
+    // with no copy, a string with escapes written without them over where it lay. The bytes
+    // stay borrowed while the value lives, and are not JSON after it. `decode` gives a code,
+    // and `reader.error(code)` the `JsonError` `Json.decodeBytes` gives of the same bytes.
+    public JsonInPlace inPlace(ref byte[] bytes, JsonOptions options = JsonOptions {}) from bytes {
+        options.check()
+        var reader = JsonInPlace {
+            front = InPlaceBytes { bytes = ref bytes, view = bytes[..], lent = 0 },
+            decoder = jsonDecoderOf(bytes[..], options, options.maxDepth, bytes.length(), false),
+            rewritten = List<JsonRewritten>(),
+            originals = List<byte>(),
+            text = "",
+            data = List<byte>(),
+            closed = false
+        }
+        reader.decoder.limited(options.maxMemory)
+        return reader
     }
 
     // A value of `T` read from a stream that holds one (choices 3241 and 3293), with the result

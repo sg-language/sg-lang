@@ -384,9 +384,11 @@ error of the value, 1, at line 1, column 3: $: is of another length than its typ
   WrongLength: $: is of another length than its type (line 1, column 3)
 error of the value, 1, at line 1, column 6: $: is of another length than its type (line 1, column 6)
   WrongLength: $: is of another length than its type (line 1, column 6)
+read in place: ok Careless { x = 1, y = 2 }
 ok [Careless { x = 1, y = 2 }, Careless { x = 3, y = 4 }]
 error of the value, 1, at line 1, column 8: $: is of another length than its type (line 1, column 8)
   WrongLength: $: is of another length than its type (line 1, column 8)
+read in place: ok [Careless { x = 1, y = 2 }]
 error of the value, 2, at line 1, column 4: $[0]: is of another length than its type (line 1, column 4), and 1 more
   WrongLength: $[0]: is of another length than its type (line 1, column 4)
   WrongKind: $[1]: must be an array (line 1, column 6)

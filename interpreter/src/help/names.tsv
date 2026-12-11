@@ -171,6 +171,7 @@ IWriter	library type	Types of the library	a type of the library, in Files and fo
 Json	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#when-the-text-is-not-json
 JsonError	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#when-the-text-is-not-json
 JsonErrorKind	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#when-the-text-is-not-json
+JsonInPlace	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#in-place
 JsonObject	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#objects
 JsonOptions	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#writing
 JsonReader	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#tokens-one-after-another

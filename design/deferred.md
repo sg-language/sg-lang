@@ -80,6 +80,13 @@ not a type that carries a borrow ([generics](rules/types.md#generics)). Rust wri
 errors. When programs show the need, the rule is widened for a result that borrows from a parameter the signature
 names, and the call comes beside the reader; no program changes.
 
+*Deferred on 11 December 2026: what reading in place copies and keeps* ([choices 3297 to
+3303](decisions/2026-12-11.md#a-value-of-json-read-in-place)). A string with escapes is read into a text of the
+reader and then written over where it lay, two copies where one would do, and each string written over is kept
+until the reader ends, so that an error says its place in the text as it was sent: a tenth to a quarter of the
+bytes of records. A decoder of escapes that writes straight over the input, and keeping nothing for a program
+that asks for no place, wait for a program that is slowed or filled by them; neither changes a call.
+
 *Deferred on 9 December 2026: a whole number past a `long` read into a `JsonValue`* ([choice
 3233](decisions/2026-12-09.md#the-start-of-the-part-of-json)). It is an error of the value, `OutOfRange` ([choice
 3268](decisions/2026-12-10.md#a-jsonvalue-read-through-decode)), and no longer the nearest `double`, which changed

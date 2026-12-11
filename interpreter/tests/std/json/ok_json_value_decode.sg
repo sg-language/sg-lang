@@ -260,8 +260,42 @@ string codesOf(read JsonError e) {
     return codes
 }
 
+// What `Json.parse` gives of `text`: the value written again, or the codes of its errors.
+string parsed(read string text, JsonOptions options) {
+    match Json.parse(read text, options) {
+        Ok(value) => return Json.encode(read value) ?? panic("not written")
+        Error(e) => return codesOf(read e)
+    }
+}
+
+// The same of a copy of `text` read in place (choice 3298), where a `JsonValue` is read kind by
+// kind through the calls of the model.
+string placed(read string text, JsonOptions options) {
+    var body = List<byte>.withCapacity(text.length())
+    body.addAll(text.asBytes())
+    var reader = Json.inPlace(ref body, options)
+    match JsonValue.decode(ref reader) {
+        Ok(value) => return Json.encode(read value) ?? panic("not written")
+        Error(code) => return codesOf(read reader.error(code))
+    }
+}
+
+// A line where reading in place gives another value, other errors or counts other bytes.
+void alsoInPlace(read string text, long used) {
+    if placed(read text, JsonOptions {}) != parsed(read text, JsonOptions {}) {
+        print($"DIFFERENT IN PLACE: {placed(read text, JsonOptions {})}")
+    }
+    if placed(read text, JsonOptions { maxMemory = used }) != parsed(read text, JsonOptions { maxMemory = used }) {
+        print($"DIFFERENT IN PLACE with {used} bytes: {placed(read text, JsonOptions { maxMemory = used })}")
+    }
+    if used > 0 && placed(read text, JsonOptions { maxMemory = used - 1 }) != parsed(read text, JsonOptions { maxMemory = used - 1 }) {
+        print($"DIFFERENT IN PLACE with {used - 1} bytes: {placed(read text, JsonOptions { maxMemory = used - 1 })}")
+    }
+}
+
 // `text` read into a `JsonValue` by the decoder of JSON, which reads it in one place, and kind by
 // kind from `Tokens`: the same value or the same errors, and the same bytes counted, to the byte.
+// Read in place it is the same again.
 void bothWays(read string text) {
     var tokens = Tokens { all = tokensOf(read text), at = 0, used = 0, kept = List<DecodeError>() }
     var slow = JsonValue.decode(ref tokens)
@@ -270,6 +304,7 @@ void bothWays(read string text) {
         codes.write($" {code}")
     }
     long used = tokens.used
+    alsoInPlace(read text, used)
     string same = "DIFFERENT"
     match Json.parse(read text) {
         Ok(fast) => {

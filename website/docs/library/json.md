@@ -7,8 +7,8 @@ sidebar_position: 16
 # JSON
 
 `Json.parse` reads a JSON text (RFC 8259) into a `JsonValue`, `Json.decode` reads one straight into a
-[type of the program](#reading-a-type) that names `IDecodable`, [from a stream](#from-a-stream) too, and
-`Json.encode` writes a value as one: a
+[type of the program](#reading-a-type) that names `IDecodable`, [from a stream](#from-a-stream) too and
+[in place](#in-place) with its texts lent from the bytes, and `Json.encode` writes a value as one: a
 `JsonValue`, or a value of any [type of the program](#types-of-the-program) that names `IEncodable`. It is written in
 SG in `std.json`, inside the module `std`: a program names its types with no `use` line. Reading is strict: what the RFC does not allow is an error with its line and column,
 and so is a name given twice in one object, which the RFC leaves to the reader. Two programs that read one
@@ -660,6 +660,77 @@ while true {
     total += order.id
 }
 ```
+
+## In place
+
+A [type that borrows from its input](encoding.md#reading-without-a-copy) is read in place, from bytes the program
+owns: the body of a request, a file read whole. `Json.inPlace(ref bytes)` gives a decoder over the bytes, a
+`JsonInPlace`, and the type reads itself from it. Each `read string` and `read byte[]` of the type is lent from
+the bytes: no text is copied, and nothing is allocated for one.
+
+| Signature | What it does |
+|---|---|
+| `JsonInPlace Json.inPlace(ref byte[] bytes, JsonOptions options = JsonOptions {}) from bytes` | A decoder that reads the one value of `bytes` and lends from them, writing over them as it reads. The bytes stay borrowed while the decoder lives, and while a value read from it does |
+| `JsonError reader.error(DecodeError code)` | The error of a `decode` that gave `code`: the one `Json.decodeBytes` gives of the same bytes |
+
+```sg
+struct Login<from input> : IDecodable {
+    read string user
+    read string password
+    read byte[] key
+}
+
+void show(read string text) {
+    // The bytes of a request, which the program owns.
+    var body = List<byte>()
+    body.addAll(text.asBytes())
+    var reader = Json.inPlace(ref body)
+    match Login.decode(ref reader) {
+        Ok(login) => print($"{login.user}, a password of {login.password.length()} bytes, a key of {login.key.length()}")
+        Error(code) => print(reader.error(code))
+    }
+}
+
+void main() {
+    // `user` is lent where it lies; `password` has escapes, and `key` is Base64.
+    show("{\"user\":\"ada\",\"password\":\"caf\\u00e9\\n\",\"key\":\"AQIDBA==\"}")
+    // A value that is no `Login`: its errors, each at its place in the text as it was given.
+    show("{\"user\":\"a\\tb\",\"password\":7}")
+    // Text after the value.
+    show("{\"user\":\"ada\",\"password\":\"tea\",\"key\":\"\"} and more")
+}
+```
+
+It prints:
+
+```text
+ada, a password of 6 bytes, a key of 4
+$.password: must be a string (line 1, column 27), and 1 more
+line 1, column 42: text after the value
+```
+
+A string with no escape is lent where it lies. One with escapes (`caf\u00e9\n`) is written without them over its
+own bytes, which the text never outgrows, and lent from there; bytes are read out of their Base64 the same way,
+over the string that held them. So the reading changes the bytes, and they are not JSON after it: a program
+that needs the text again keeps a copy. While the decoder or the value is in use the program neither reads nor
+changes the bytes, which the compiler checks as it checks every borrow. A field that owns its value, a `string`
+or a `List<byte>`, is copied, as `Json.decode` copies it.
+
+The decoder reads one value. `decode` gives a [`DecodeError`](encoding.md#decodeerror), a code, as the `decode`
+of every type does, and `reader.error(code)` makes the `JsonError` of it: what `Json.decodeBytes` gives of the
+same bytes, with every [error of the value](#when-the-value-is-not-of-the-type), its path, and its place in the
+text as it was given, not as the reading left it. Anything but spaces after the value is an error of the `decode`,
+so `Ok` says that the bytes held one value and nothing more. The [options](#the-options-of-reading) are those
+of every reading. To say the place of an error the decoder keeps, until it ends, each string it wrote over,
+which counts in [`maxMemory`](#the-memory-of-a-reading).
+
+Records whose texts are lent are read in a tenth less time than into texts of their own where few strings have
+an escape, and in the same time where every string has one, a string written over being copied twice.
+
+A `decode` written by hand takes its texts with `from.readLentString()` and `from.readLentBytes()`
+([`ILendingDecoder`](encoding.md#ilendingdecoder)). It reads to its end each list, map and struct it begins:
+one that leaves a list open and gives `Ok` is not told when it is read in place, where `Json.decodeBytes` tells
+it.
 
 ## Tokens one after another
 

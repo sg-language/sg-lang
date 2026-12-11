@@ -22,7 +22,11 @@
 // same errors whether the stream gives its bytes all at once, one at a read or a few at a read,
 // nothing after an error that is not of a value, and of bytes that start with `[` the items and
 // the error `Json.decodeBytes` reads of the whole as a list; and `Json.decodeFrom` gives what
-// `Json.decodeBytes` does, or `TooLong` for a value longer than `maxBytes` (choice 3293).
+// `Json.decodeBytes` does, or `TooLong` for a value longer than `maxBytes` (choice 3293). And any
+// bytes are read in place (choices 3242 and 3297 to 3301), a copy of them written over: a type
+// that owns its values, one that borrows every kind of field from the bytes, and a text and
+// bytes lent by the reader itself give the value `Json.decodeBytes` gives, or its error with
+// every error of the value, its code, its path and its place, found in the text as it was.
 
 extern {
     void sgFuzzInput(raw byte target)
@@ -887,6 +891,210 @@ void readsStreams(read byte[] bytes) {
     sameItems(read bytes)
 }
 
+// What borrows from its input: each kind of field the compiler reads from what a decoder lends,
+// beside fields that own their values, under the names `Every` has, so that the texts that
+// read into the one read into the other.
+struct LentInside<from input> : IDecodable {
+    read string? m
+    read string? n
+    read byte[]? o
+}
+
+union LentFigure<from input> : IDecodable {
+    Circle(read string radius)
+    Rect(read byte[] width, read string? height)
+    Group(LentInside figures)
+    Empty
+}
+
+struct Lent<from input> : IDecodable {
+    read string? m
+    read string? n
+    read byte[]? o
+    read string k
+    int e = 0
+    string q = ""
+    List<int?> p = List<int?>()
+    LentFigure? w = null
+    LentInside? y = null
+    JsonValue? any = null
+}
+
+// The same, each field owning its value.
+struct KeptInside : IEncodable, IDecodable {
+    string? m
+    string? n
+    List<byte>? o
+}
+
+union KeptFigure : IEncodable, IDecodable {
+    Circle(string radius)
+    Rect(List<byte> width, string? height)
+    Group(KeptInside figures)
+    Empty
+}
+
+struct Kept : IEncodable, IDecodable {
+    string? m
+    string? n
+    List<byte>? o
+    string k
+    int e = 0
+    string q = ""
+    List<int?> p = List<int?>()
+    KeptFigure? w = null
+    KeptInside? y = null
+    JsonValue? any = null
+}
+
+// A value that borrows as the one that owns, a copy of each text and of all bytes, which is
+// written: a borrow is not.
+string? ownText(read string? text) {
+    if text is null {
+        return null
+    }
+    return text.clone()
+}
+
+List<byte>? ownBytes(read byte[]? bytes) {
+    if bytes is null {
+        return null
+    }
+    return copied(bytes)
+}
+
+KeptInside ownInside(read LentInside lent) {
+    return KeptInside { m = ownText(lent.m), n = ownText(lent.n), o = ownBytes(lent.o) }
+}
+
+KeptFigure ownFigure(read LentFigure lent) {
+    match lent {
+        Circle(radius) => return KeptFigure.Circle(radius.clone())
+        Rect(width, height) => return KeptFigure.Rect(copied(width), ownText(height))
+        Group(figures) => return KeptFigure.Group(ownInside(read figures))
+        Empty => return KeptFigure.Empty
+    }
+}
+
+Kept own(read Lent lent) {
+    KeptFigure? w = null
+    var figure = read lent.w
+    if figure is not null {
+        w = ownFigure(read figure)
+    }
+    KeptInside? y = null
+    var inside = read lent.y
+    if inside is not null {
+        y = ownInside(read inside)
+    }
+    JsonValue? any = null
+    var value = read lent.any
+    if value is not null {
+        any = value.clone()
+    }
+    return Kept { m = ownText(lent.m), n = ownText(lent.n), o = ownBytes(lent.o), k = lent.k.clone(), e = lent.e, q = lent.q.clone(), p = lent.p.clone(), w = w, y = y, any = any }
+}
+
+// An error as a text to hold two readings to each other: what it says, and each error of a
+// value with its code, its path and its place.
+string said(read JsonError e) {
+    var all = string.withCapacity(64)
+    all.write($"error {e}\n")
+    match read e.kind {
+        InvalidValue(errors) => {
+            for one in errors {
+                all.write($"{one.code} {one.path} {one.line}:{one.column}\n")
+            }
+        }
+        _ => {}
+    }
+    return all
+}
+
+List<byte> copied(read byte[] bytes) {
+    var body = List<byte>.withCapacity(bytes.length())
+    body.addAll(bytes)
+    return body
+}
+
+string placedEvery(ref List<byte> body, JsonOptions options) {
+    var reader = Json.inPlace(ref body, options)
+    match Every.decode(ref reader) {
+        Ok(value) => return Json.encode(read value, widened(options)) ?? panic("Json.encode refuses a value read in place")
+        Error(code) => return said(read reader.error(code))
+    }
+}
+
+string placedLent(ref List<byte> body, JsonOptions options) {
+    var reader = Json.inPlace(ref body, options)
+    match Lent.decode(ref reader) {
+        Ok(value) => return Json.encode(read own(read value), widened(options)) ?? panic("Json.encode refuses a value lent in place")
+        Error(code) => return said(read reader.error(code))
+    }
+}
+
+string placedText(ref List<byte> body, JsonOptions options) {
+    var reader = Json.inPlace(ref body, options)
+    match reader.readLentString() {
+        Ok(text) => return $"text {text}".toString()
+        Error(code) => return said(read reader.error(code))
+    }
+}
+
+string placedBytes(ref List<byte> body, JsonOptions options) {
+    var reader = Json.inPlace(ref body, options)
+    match reader.readLentBytes() {
+        Ok(bytes) => return $"bytes {Hex.encode(bytes)}".toString()
+        Error(code) => return said(read reader.error(code))
+    }
+}
+
+// Any bytes read in place, a copy of them each time, give what `Json.decodeBytes` gives of them.
+// `lends`: the type that borrows is read too, which counts other memory than the one that owns
+// (a text lent is not counted, one written over is), so not where the options set a limit.
+void readsInPlace(read byte[] bytes, JsonOptions options, bool lends) {
+    string want = ""
+    match Json.decodeBytes<Every>(read bytes, options) {
+        Ok(value) => want = Json.encode(read value, widened(options)) ?? panic("Json.encode refuses a value Json.decodeBytes read")
+        Error(e) => want = said(read e)
+    }
+    var body = copied(bytes)
+    string got = placedEvery(ref body, options)
+    if got != want {
+        panic($"a type read in place gives {got}, and Json.decodeBytes {want}")
+    }
+    if !lends {
+        return
+    }
+    match Json.decodeBytes<Kept>(read bytes, options) {
+        Ok(value) => want = Json.encode(read value, widened(options)) ?? panic("Json.encode refuses a value Json.decodeBytes read")
+        Error(e) => want = said(read e)
+    }
+    body = copied(bytes)
+    got = placedLent(ref body, options)
+    if got != want {
+        panic($"a type that borrows read in place gives {got}, and Json.decodeBytes of the one that owns {want}")
+    }
+    match Json.decodeBytes<string>(read bytes, options) {
+        Ok(text) => want = $"text {text}".toString()
+        Error(e) => want = said(read e)
+    }
+    body = copied(bytes)
+    got = placedText(ref body, options)
+    if got != want {
+        panic($"a text lent in place is {got}, and Json.decodeBytes gives {want}")
+    }
+    match Json.decodeBytes<List<byte>>(read bytes, options) {
+        Ok(found) => want = $"bytes {Hex.encode(read found)}".toString()
+        Error(e) => want = said(read e)
+    }
+    body = copied(bytes)
+    got = placedBytes(ref body, options)
+    if got != want {
+        panic($"bytes lent in place are {got}, and Json.decodeBytes gives {want}")
+    }
+}
+
 export int sgFuzz(nint length) {
     var bytes = List<byte>.repeat(0, length)
     unsafe sgFuzzInput(bytes.pointer())
@@ -904,5 +1112,8 @@ export int sgFuzz(nint length) {
         }
     }
     readsStreams(bytes[..])
+    readsInPlace(bytes[..], JsonOptions {}, true)
+    readsInPlace(bytes[..], JsonOptions { names = NameCase.Snake, refuseUnknown = true, maxErrors = 3, maxDepth = 4 }, true)
+    readsInPlace(bytes[..], JsonOptions { maxMemory = 512 }, false)
     return 0
 }

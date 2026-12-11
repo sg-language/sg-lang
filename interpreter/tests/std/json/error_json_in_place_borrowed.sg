@@ -1,0 +1,66 @@
+// The bytes a value is read in place from stay borrowed while the value lives (choice 3242): a
+// text of the value lies in them. They are not written, not read and not read in place again
+// until the last use of the value, also when a function read it and gave it back.
+struct Login<from input> : IDecodable {
+    read string user
+}
+
+List<byte> body() {
+    var body = List<byte>()
+    body.addAll("""{"user":"ada"}""".asBytes())
+    return body
+}
+
+void written() {
+    var body = body()
+    var reader = Json.inPlace(ref body)
+    match Login.decode(ref reader) {
+        Ok(login) => {
+            body[9] = 0
+            print(login.user)
+        }
+        Error(_) => {}
+    }
+}
+
+void looked() {
+    var body = body()
+    var reader = Json.inPlace(ref body)
+    match Login.decode(ref reader) {
+        Ok(login) => {
+            print(body.length())
+            print(login.user)
+        }
+        Error(_) => {}
+    }
+}
+
+void twice() {
+    var body = body()
+    var reader = Json.inPlace(ref body)
+    var again = Json.inPlace(ref body)
+    match Login.decode(ref reader) {
+        Ok(login) => print(login.user)
+        Error(_) => {}
+    }
+    print(again.readable())
+}
+
+Login login(ref List<byte> body) from body {
+    var reader = Json.inPlace(ref body)
+    return Login.decode(ref reader) ?? panic("not read")
+}
+
+void given() {
+    var body = body()
+    var found = login(ref body)
+    body.clear()
+    print(found.user)
+}
+
+void main() {
+    written()
+    looked()
+    twice()
+    given()
+}

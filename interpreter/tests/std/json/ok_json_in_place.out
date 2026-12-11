@@ -1,0 +1,316 @@
+-- no escape: every text is lent where it lies, and bytes are read over their Base64
+{"user":"ada","note":"first visit","key":"aGVsbG8=","salt":"AAEC","tries":5,"title":"Countess","codes":[1,2],"name":{"first":"Ada","last":"Lovelace"}}
+  user "ada", note "first visit", key 68656c6c6f, salt 000102, tries 5, title "Countess", codes [ 1 2 ], name "Ada" "Lovelace"
+  the bytes were written over
+{"user":"ada","key":""}
+  user "ada", no note, key , no salt, tries 3, title "none", codes [ ], no name
+  the bytes are as they were
+{"user":"","note":null,"key":"","salt":null,"name":null}
+  user "", no note, key , no salt, tries 3, title "none", codes [ ], no name
+  the bytes are as they were
+{"user":"","note":"","key":"","salt":"","name":{"first":"","last":""}}
+  user "", note "", key , salt , tries 3, title "none", codes [ ], name "" ""
+  the bytes are as they were
+  { "name" : { "last" : "L" , "first" : "A" } , "key" : "/+8=" , "user" : "é€😀" }  
+  user "é€😀", no note, key ffef, no salt, tries 3, title "none", codes [ ], name "A" "L"
+  the bytes were written over
+-- escapes are written out over where they lay
+{"user":"a\nb","note":"\"quoted\" \\ \/ \b\f\n\r\t","key":"aGVsbG8=","title":"a\tb"}
+  user "a\nb", note "\"quoted\" \\ / \b\f\n\r\t", key 68656c6c6f, no salt, tries 3, title "a\tb", codes [ ], no name
+  the bytes were written over
+{"user":"\u0041\u00e9\u20ac\ud83d\ude00","note":"\u0000","key":"aGVs\u0062G8=","salt":"\u0041\u0041\u0045\u0043"}
+  user "Aé€😀", note "\u0000", key 68656c6c6f, salt 000102, tries 3, title "none", codes [ ], no name
+  the bytes were written over
+{"user":"\n","note":"\u0041","key":"\u0051\u0051\u003d\u003d","name":{"first":"\ud83d\ude00\ud83d\ude00","last":"x\\"}}
+  user "\n", note "A", key 41, no salt, tries 3, title "none", codes [ ], name "😀😀" "x\\"
+  the bytes were written over
+{"us\u0065r":"named with an escape","key":"","n\u0061me":{"f\u0069rst":"A","last":"B"}}
+  user "named with an escape", no note, key , no salt, tries 3, title "none", codes [ ], name "A" "B"
+  the bytes are as they were
+{"user":"a\tb\u00e9","key":""}
+  user "a\tbé", no note, key , no salt, tries 3, title "none", codes [ ], no name
+  the bytes from 9 on: "a\tbé"
+-- a field that owns its text is copied, with or without an escape
+{"user":"u","key":"","title":"plain"}
+  user "u", no note, key , no salt, tries 3, title "plain", codes [ ], no name
+  the bytes are as they were
+{"user":"u","key":"","title":"\u0070lain"}
+  user "u", no note, key , no salt, tries 3, title "plain", codes [ ], no name
+  the bytes are as they were
+-- an error of the value: every one, with its path and its place
+{"user":5,"note":7,"key":true,"salt":[1],"name":"n"}
+  WrongKind
+  error of the value, 5, at line 1, column 9: $.user: must be a string (line 1, column 9), and 4 more
+    WrongKind: $.user: must be a string (line 1, column 9)
+    WrongKind: $.note: must be a string (line 1, column 18)
+    WrongKind: $.key: must be a string of Base64 (line 1, column 26)
+    WrongKind: $.salt: must be a string of Base64 (line 1, column 38)
+    WrongKind: $.name: must be an object (line 1, column 49)
+  the bytes are as they were
+{"user":null,"key":null}
+  Null
+  error of the value, 2, at line 1, column 9: $.user: must not be null (line 1, column 9), and 1 more
+    Null: $.user: must not be null (line 1, column 9)
+    Null: $.key: must not be null (line 1, column 20)
+  the bytes are as they were
+{"user":"a","user":"b","key":"","key":"","note":"n","note":null}
+  Twice
+  error of the value, 3, at line 1, column 13: $.user: is given twice (line 1, column 13), and 2 more
+    Twice: $.user: is given twice (line 1, column 13)
+    Twice: $.key: is given twice (line 1, column 33)
+    Twice: $.note: is given twice (line 1, column 53)
+  the bytes are as they were
+{}
+  Missing
+  error of the value, 2, at line 1, column 2: $.user: is missing (line 1, column 2), and 1 more
+    Missing: $.user: is missing (line 1, column 2)
+    Missing: $.key: is missing (line 1, column 2)
+  the bytes are as they were
+{"user":"u","key":"aGVsbG8"}
+  InvalidText
+  error of the value, 1, at line 1, column 19: $.key: must be Base64 with its padding (line 1, column 19)
+    InvalidText: $.key: must be Base64 with its padding (line 1, column 19)
+  the bytes are as they were
+{"user":"u","key":"aGVsbG9=","salt":"a b="}
+  InvalidText
+  error of the value, 2, at line 1, column 19: $.key: must be Base64 with its padding (line 1, column 19), and 1 more
+    InvalidText: $.key: must be Base64 with its padding (line 1, column 19)
+    InvalidText: $.salt: must be Base64 with its padding (line 1, column 37)
+  the bytes are as they were
+{"user":"u","key":"\u0061GVsbG8"}
+  InvalidText
+  error of the value, 1, at line 1, column 19: $.key: must be Base64 with its padding (line 1, column 19)
+    InvalidText: $.key: must be Base64 with its padding (line 1, column 19)
+  the bytes are as they were
+{"user":"u","key":"","name":{"first":1}}
+  WrongKind
+  error of the value, 2, at line 1, column 38: $.name.first: must be a string (line 1, column 38), and 1 more
+    WrongKind: $.name.first: must be a string (line 1, column 38)
+    Missing: $.name.last: is missing (line 1, column 39)
+  the bytes are as they were
+{"user":"u","key":"","tries":"three","codes":[1,"two",3]}
+  WrongKind
+  error of the value, 2, at line 1, column 30: $.tries: must be a whole number (line 1, column 30), and 1 more
+    WrongKind: $.tries: must be a whole number (line 1, column 30)
+    WrongKind: $.codes[1]: must be a whole number (line 1, column 49)
+  the bytes are as they were
+[]
+  WrongKind
+  error of the value, 1, at line 1, column 1: $: must be an object (line 1, column 1)
+    WrongKind: $: must be an object (line 1, column 1)
+  the bytes are as they were
+null
+  Null
+  error of the value, 1, at line 1, column 1: $: must not be null (line 1, column 1)
+    Null: $: must not be null (line 1, column 1)
+  the bytes are as they were
+-- its place is found in the text as it was, after texts written over
+{"user":"a\u00e9\u00e9\u00e9b","note":"\ud83d\ude00","key":"aGVs\u0062G8=","salt":"AAEC","tries":"x"}
+  WrongKind
+  error of the value, 1, at line 1, column 98: $.tries: must be a whole number (line 1, column 98)
+    WrongKind: $.tries: must be a whole number (line 1, column 98)
+  the bytes were written over
+{"user":"a\nb",
+ "key":"aGVsbG8=",
+ "note":"\t\t","tries":1.5,
+ "name":{"first":"\u0041","last":2}}
+  OutOfRange
+  error of the value, 2, at line 3, column 24: $.tries: must be a whole number (line 3, column 24), and 1 more
+    OutOfRange: $.tries: must be a whole number (line 3, column 24)
+    WrongKind: $.name.last: must be a string (line 4, column 34)
+  the bytes were written over
+{"user":"\u0041","key":"QUJD","salt":"QUJDRA==","extra":1}
+  UnknownMember
+  error of the value, 1, at line 1, column 49: $.extra: is not a member of its type (line 1, column 49)
+    UnknownMember: $.extra: is not a member of its type (line 1, column 49)
+  the bytes were written over
+{"user":"\u0041","key":"QUJD","extra":1,"more":"\u0042"}
+  UnknownMember
+  error of the value, 2, at line 1, column 31: $.extra: is not a member of its type (line 1, column 31), and 1 more
+    UnknownMember: $.extra: is not a member of its type (line 1, column 31)
+    UnknownMember: $.more: is not a member of its type (line 1, column 41)
+  the bytes were written over
+{"extra":"\u0041","note":"\u0042"}
+  UnknownMember
+  error of the value, 3, at line 1, column 2: $.extra: is not a member of its type (line 1, column 2), and 2 more
+    UnknownMember: $.extra: is not a member of its type (line 1, column 2)
+    Missing: $.user: is missing (line 1, column 34)
+    Missing: $.key: is missing (line 1, column 34)
+  the bytes were written over
+-- a mistake of the text is the error alone
+{"user":"a\qb","key":""}
+  InvalidInput
+  error of the text: line 1, column 11: invalid escape
+  the bytes are as they were
+{"user":"\u0041","note":"\ud83d","key":""}
+  InvalidInput
+  error of the text: line 1, column 26: half of a surrogate pair without the other
+  the bytes were written over
+{"user":"\u0041","note":"\ude00\ud83d","key":""}
+  InvalidInput
+  error of the text: line 1, column 26: half of a surrogate pair without the other
+  the bytes were written over
+{"user":"\u0041","note":"\u00zz","key":""}
+  InvalidInput
+  error of the text: line 1, column 26: invalid escape
+  the bytes were written over
+{"user":"\u0041","key":"aGVsbG8=","note":"open
+  InvalidInput
+  error of the text: line 1, column 47: the text ends before the value
+  the bytes were written over
+{"user":"\u0041","key":"aGVsbG8=" "note":"n"}
+  InvalidInput
+  error of the text: line 1, column 35: unexpected character '"'
+  the bytes were written over
+{"user":"\u0041","key":"aGVsbG8="}}
+  WrongLength
+  error of the text: line 1, column 35: text after the value
+  the bytes were written over
+{"user":"\u0041","key":"aGVsbG8="} x
+  WrongLength
+  error of the text: line 1, column 36: text after the value
+  the bytes were written over
+{"user":"\u0041","key":"aGVsbG8=","tries":"x"} x
+  WrongKind
+  error of the text: line 1, column 48: text after the value
+  the bytes were written over
+{"user":"\u0041",
+"key":"aGVs\u0062G8=",
+"note":"a	b"}
+  InvalidInput
+  error of the text: line 3, column 10: control character in a string, which is written escaped
+  the bytes were written over
+
+  InvalidInput
+  error of the text: line 1, column 1: the text ends before the value
+  the bytes are as they were
+   
+  InvalidInput
+  error of the text: line 1, column 4: the text ends before the value
+  the bytes are as they were
+-- bytes that are not UTF-8
+a byte 255 in a text with no escape
+  InvalidInput
+  error of the text: line 1, column 11: bytes that are not UTF-8
+  the bytes are as they were
+a byte 255 in a text with an escape
+  InvalidInput
+  error of the text: line 1, column 16: bytes that are not UTF-8
+  the bytes are as they were
+a byte 255 in a text after one written over
+  InvalidInput
+  error of the text: line 1, column 26: bytes that are not UTF-8
+  the bytes were written over
+a byte 255 in the Base64 of bytes
+  InvalidInput
+  error of the text: line 1, column 23: bytes that are not UTF-8
+  the bytes are as they were
+a byte 255 in a member no type has
+  InvalidInput
+  error of the text: line 1, column 31: bytes that are not UTF-8
+  the bytes are as they were
+a byte 128 between two members
+  InvalidInput
+  error of the text: line 1, column 18: bytes that are not UTF-8
+  the bytes were written over
+-- the options
+{"user":1,"note":2,"key":3,"salt":4,"tries":"5"}
+  TooManyErrors
+  error of the value, 2, at line 1, column 9: $.user: must be a string (line 1, column 9), and 1 more
+    WrongKind: $.user: must be a string (line 1, column 9)
+    WrongKind: $.note: must be a string (line 1, column 18)
+  the bytes are as they were
+{"user":"\u0041","note":2,"key":3,"salt":4,"tries":"5"}
+  TooManyErrors
+  error of the value, 1, at line 1, column 25: $.note: must be a string (line 1, column 25)
+    WrongKind: $.note: must be a string (line 1, column 25)
+  the bytes were written over
+{"User":"\u0041","Key":"QQ==","Name":{"First":"A","Last":"B"}}
+  user "A", no note, key 41, no salt, tries 3, title "none", codes [ ], name "A" "B"
+  the bytes were written over
+{"user":"u","key":"","name":{"first":"A","last":"B"}}
+  TooDeep
+  error of the text: line 1, column 29: nested deeper than 1
+  the bytes are as they were
+{"user":"u","key":"","codes":[1]}
+  user "u", no note, key , no salt, tries 3, title "none", codes [ 1 ], no name
+  the bytes are as they were
+-- memory: a text lent where it lies is not counted; what is written over is, 24 bytes each and the bytes it had when they are kept for an error
+{"user":"ada","note":"first visit","key":"aGVsbG8=","salt":"AAEC"}
+  read with 22 bytes of memory, in place with 48
+  TooLarge
+  error of the text: line 1, column 66: the value takes more memory than 47 bytes
+{"user":"ad\u0061","note":"first visit","key":"aGVsbG8=","salt":"AAEC"}
+  read with 22 bytes of memory, in place with 80
+  TooLarge
+  error of the text: line 1, column 71: the value takes more memory than 79 bytes
+{"user":"ad\u0061","note":"first\u0020visit","key":"aGVs\u0062G8=","salt":"AAEC"}
+  read with 22 bytes of memory, in place with 133
+  TooLarge
+  error of the text: line 1, column 81: the value takes more memory than 132 bytes
+{"user":"ada","key":"","title":"a title that is owned","codes":[1,2,3]}
+  read with 36 bytes of memory, in place with 33
+  TooLarge
+  error of the text: line 1, column 70: the value takes more memory than 32 bytes
+-- a union, each of its variants
+[{"type":"Word","text":"plain"},{"type":"Word","text":"\u0065scaped"},{"type":"Number","value":42},{"type":"Named","name":{"first":"A\tB","last":"C"}},{"type":"Raw","bytes":"3q2+7w=="}]
+  word "plain"
+  word "escaped"
+  number 42
+  name "A\tB" "C"
+  raw deadbeef
+[{"text":"the type after","type":"Word"},{"type":"Word","text":5},{"type":"Other"},{"type":"Raw","bytes":"\u0033q2+7w=="}]
+  word "the type after"
+  WrongKind
+  UnknownVariant
+  raw deadbeef
+  the list: WrongKind
+  error of the value, 2, at line 1, column 64: $[1].text: must be a string (line 1, column 64), and 1 more
+    WrongKind: $[1].text: must be a string (line 1, column 64)
+    UnknownVariant: $[2].type: is not a variant of its type (line 1, column 75)
+[{"type":"Word","text":"a\u0062"}] x
+  word "ab"
+  the list: WrongLength
+  error of the text: line 1, column 36: text after the value
+-- a `decode` written by hand
+  "color=blue"  
+  "color" is "blue"
+ "\u0063olor\u003dblue\n" 
+  "color" is "blue\n"
+ "broken" 
+  InvalidText: error of the value, 1, at line 1, column 2: $: is not a text its type reads (line 1, column 2)
+    InvalidText: $: is not a text its type reads (line 1, column 2)
+5
+  WrongKind: error of the value, 1, at line 1, column 1: $: must be a string (line 1, column 1)
+    WrongKind: $: must be a string (line 1, column 1)
+ "a=b" 5
+  WrongLength: error of the text: line 1, column 8: text after the value
+-- a text and bytes that are the value
+ "plain" 
+  text "plain" of 5 bytes
+ "\u00e9\ud83d\ude00\n" 
+  text "é😀\n" of 7 bytes
+ "" 
+  text "" of 0 bytes
+7
+  WrongKind: error of the value, 1, at line 1, column 1: $: must be a string (line 1, column 1)
+    WrongKind: $: must be a string (line 1, column 1)
+ "one" "two" 
+  WrongLength: error of the text: line 1, column 8: text after the value
+ "aGVsbG8=" 
+  bytes 68656c6c6f
+ "\u0061GVsbG8=" 
+  bytes 68656c6c6f
+ "" 
+  bytes 
+ "aGVsbG8" 
+  InvalidText: error of the value, 1, at line 1, column 2: $: must be Base64 with its padding (line 1, column 2)
+    InvalidText: $: must be Base64 with its padding (line 1, column 2)
+ "aGVsbG8=" x
+  WrongLength: error of the text: line 1, column 13: text after the value
+-- long texts
+  a text of 85356 bytes: user of 30000 bytes, as from the bytes true; key of 10001 bytes, as from the bytes true
+-- a reader reads one value
+  7
+  WrongLength: error of the value, 1, at line 1, column 1: $: is of another length than its type (line 1, column 1)
+    WrongLength: $: is of another length than its type (line 1, column 1)

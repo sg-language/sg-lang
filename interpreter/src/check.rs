@@ -9106,6 +9106,12 @@ pub(crate) const DECODER: &str = "std.encoding.IDecoder";
 /// The full name of the interface a format that lends from its input implements, which a type
 /// that borrows from its input is read with (choices 3214, 3221).
 pub(crate) const LENDING_DECODER: &str = "std.encoding.ILendingDecoder";
+/// The two types of `std` whose value holds a `ref` of bytes beside a view of the same bytes
+/// (choice 3297): the bytes a text of JSON is read in place from, and the decoder over them.
+/// The rule that a `ref` is the only borrow of its place in a value (`held_with_a_ref`) is not
+/// asked of them where they are made, and of no other type: what it would refuse, a byte
+/// written under a text that was lent, `InPlaceBytes` checks when the program runs.
+const WRITES_BESIDE_ITS_VIEW: [&str; 2] = ["std.json.InPlaceBytes", "std.json.JsonInPlace"];
 
 /// The full name of the code of a mistake of reading (choice 3213).
 pub(crate) const DECODE_ERROR: &str = "std.encoding.DecodeError";
@@ -17429,7 +17435,10 @@ impl<'a> Checker<'a> {
             ),
             _ => return Ok(()),
         };
-        self.held_with_a_ref(&parts, what)?;
+        let beside = matches!((&expr.kind, &expr.ty), (ExprKind::StructLit { .. }, Ty::Struct(name)) if WRITES_BESIDE_ITS_VIEW.contains(&base_name(name)));
+        if !beside {
+            self.held_with_a_ref(&parts, what)?;
+        }
         let touched = &self.borrows.touched[mark..];
         // `swap(ref xs[i], ref xs[j])`: the same item twice changes nothing (choice 2334), so the
         // two items are not checked apart when the program runs.

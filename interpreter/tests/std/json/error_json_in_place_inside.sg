@@ -1,0 +1,35 @@
+// What a `JsonInPlace` holds is its own (choice 3297): the bytes it writes over and what it has
+// lent of them are reached by no program, which cannot build one field by field either, and the
+// type of its bytes has no name outside `std`.
+void fields() {
+    var body = List<byte>()
+    var reader = Json.inPlace(ref body)
+    print(reader.front.lent)
+}
+
+void changed() {
+    var body = List<byte>()
+    var reader = Json.inPlace(ref body)
+    reader.closed = true
+    print(reader.readable())
+}
+
+void built() {
+    var body = List<byte>()
+    var other = Json.inPlace(ref body)
+    var reader = JsonInPlace { front = other.front, decoder = other.decoder, rewritten = other.rewritten, originals = List<byte>(), text = "", data = List<byte>(), closed = false }
+    print(reader.readable())
+}
+
+void named() {
+    var body = List<byte>()
+    var front = InPlaceBytes { bytes = ref body, view = body[..], lent = 0 }
+    print(front.lent)
+}
+
+void main() {
+    fields()
+    changed()
+    built()
+    named()
+}

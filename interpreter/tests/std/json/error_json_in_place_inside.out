@@ -1,0 +1,19 @@
+error: `JsonInPlace` keeps `front` to itself: its methods give what it holds
+  --> json/error_json_in_place_inside.sg:7:18
+ 7 |     print(reader.front.lent)
+   |                  ^^^^^
+
+error: `JsonInPlace` keeps `closed` to itself: its methods give what it holds
+  --> json/error_json_in_place_inside.sg:13:12
+ 13 |     reader.closed = true
+    |            ^^^^^^
+
+error: `front` is not public, so a `JsonInPlace` cannot be built field by field outside `std`
+  --> json/error_json_in_place_inside.sg:20:18
+ 20 |     var reader = JsonInPlace { front = other.front, decoder = other.decoder, rewritten = other.rewritten, originals = List<byte>(), text = "", data = List<byte>(), closed = false }
+    |                  ^^^^^^^^^^^
+
+error: there is no struct named `InPlaceBytes`
+  --> json/error_json_in_place_inside.sg:26:17
+ 26 |     var front = InPlaceBytes { bytes = ref body, view = body[..], lent = 0 }
+    |                 ^^^^^^^^^^^^

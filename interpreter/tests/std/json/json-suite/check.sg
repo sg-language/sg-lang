@@ -6,7 +6,8 @@
 // what it refuses, a file that is not UTF-8 too, but for what the tokens leave to the program: a
 // name given twice and a number no `long` or `double` holds. And once more by `Json.decodeBytes`
 // into a type that passes over its value (choice 3232), as a decoder passes over a member no type
-// has: it takes and refuses what the tokens do.
+// has: it takes and refuses what the tokens do. And once more in place (choice 3298), a copy of
+// the bytes passed over by the same type, with the same answer.
 
 // The `i_` files SG reads: an exponent below what a `double` holds rounds to 0. Every other `i_`
 // file is refused: a whole number beyond a `long` (choice 3233), an exponent beyond a `double`,
@@ -66,6 +67,14 @@ bool passedOver(read byte[] bytes) {
         Ok(_) => return true
         Error(_) => return false
     }
+}
+
+// The same of a copy of `bytes`, read in place.
+bool passedOverInPlace(read byte[] bytes) {
+    var body = List<byte>.withCapacity(bytes.length())
+    body.addAll(bytes)
+    var reader = Json.inPlace(ref body)
+    return Passed.decode(ref reader) is Ok(_)
 }
 
 // What the tokens leave to the program, which `Json.parse` refuses.
@@ -128,6 +137,15 @@ void main(List<string> args) {
                 print($"{entry.name}: the decoder refuses it, and should pass over it")
             } else {
                 print($"{entry.name}: the decoder passes over it, and should refuse it")
+            }
+            continue
+        }
+        if passedOverInPlace(read bytes) != tokens {
+            wrong += 1
+            if tokens {
+                print($"{entry.name}: read in place it is refused, and should be passed over")
+            } else {
+                print($"{entry.name}: read in place it is passed over, and should be refused")
             }
             continue
         }
