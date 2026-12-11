@@ -1249,6 +1249,60 @@ fn cast_of(to: &str, expr: &Expr, text: &str) -> String {
     }
 }
 
+/// What is written as `text`, ready for a word such as `read` in front of it or, with `method`,
+/// for a method after it: in parentheses when either would take it apart (`read (a ?? b)`, as
+/// `read a ?? b` lends `a` alone; `(weak c).clone()`), unless one pair of them already holds the
+/// whole of it.
+fn lent_operand(expr: &Expr, text: &str, method: bool) -> String {
+    let parenthesized = match &peel_widen(expr).kind {
+        ExprKind::Binary(..)
+        | ExprKind::Coalesce { .. }
+        | ExprKind::Cond { .. }
+        | ExprKind::IsNull { .. }
+        | ExprKind::IsVariant { .. }
+        | ExprKind::With { .. }
+        | ExprKind::Match { .. }
+        | ExprKind::Select { .. }
+        | ExprKind::Lambda(_)
+        | ExprKind::Return(_) => true,
+        ExprKind::Unary(..)
+        | ExprKind::Cast { .. }
+        | ExprKind::RawCast { .. }
+        | ExprKind::New(_)
+        | ExprKind::NewShared { .. }
+        | ExprKind::Atomic(_)
+        | ExprKind::Share(_)
+        | ExprKind::WeakOf(_)
+        | ExprKind::Borrow { .. }
+        | ExprKind::Try { .. }
+        | ExprKind::Await(_)
+        | ExprKind::Unsafe(_) => method,
+        _ => false,
+    };
+    match parenthesized && !enclosed(text) {
+        true => format!("({text})"),
+        false => text.to_string(),
+    }
+}
+
+/// Whether one pair of parentheses holds the whole text: `(a ?? b)`, not `(a) + (b)` or
+/// `(int)x`.
+fn enclosed(text: &str) -> bool {
+    let Some(inner) = text.strip_prefix('(').and_then(|rest| rest.strip_suffix(')')) else {
+        return false;
+    };
+    let mut depth = 0usize;
+    for c in inner.chars() {
+        match c {
+            '(' => depth += 1,
+            ')' if depth == 0 => return false,
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    depth == 0
+}
+
 /// An expression a cast or a method call after it takes without parentheses.
 pub(crate) fn is_simple(expr: &Expr) -> bool {
     matches!(peel_widen(expr).kind, ExprKind::Var(_) | ExprKind::Int(..) | ExprKind::Field { .. } | ExprKind::Index { .. } | ExprKind::Call { .. } | ExprKind::Method { .. } | ExprKind::Const(_) | ExprKind::Str(_) | ExprKind::Constant { .. } | ExprKind::Float(..))
@@ -9509,18 +9563,7 @@ fn nullable_as_bool(ty: &Ty, expr: &Expr, text: &str, negated: bool) -> (String,
 fn as_operand(expr: &Expr, text: &str) -> String {
     let simple = matches!(expr.kind, ExprKind::Var(_) | ExprKind::Field { .. } | ExprKind::Call { .. } | ExprKind::Method { .. } | ExprKind::Index { .. } | ExprKind::Bool(_))
         || (matches!(expr.kind, ExprKind::Int(..) | ExprKind::Float(..)) && !text.starts_with('-'));
-    let mut depth = 0;
-    let wrapped = text.starts_with('(')
-        && text.ends_with(')')
-        && text.char_indices().all(|(at, found)| {
-            match found {
-                '(' => depth += 1,
-                ')' => depth -= 1,
-                _ => {}
-            }
-            depth > 0 || at == text.len() - 1
-        });
-    match simple || wrapped {
+    match simple || enclosed(text) {
         true => text.to_string(),
         false => format!("({text})"),
     }
@@ -15746,11 +15789,21 @@ impl<'a> Checker<'a> {
         // The hint and, when the code it names is written in the place of this expression, that
         // edit (choice 2526).
         let fixed = |hint: String, written: String| mismatch(Some(hint)).map_err(|diag| diag.fix(expr.span, written));
-        // `read` or another word in front of what is written, when that needs no parentheses.
+        // `read` or another word in front of what is written, in parentheses when the word would
+        // take it apart (`read (a ?? b)`: `read a ?? b` lends `a` alone). The edit is made only
+        // for a name, a call or another simple value.
         let lend = |word: &str| match is_simple(expr) {
             true => fixed(format!("lend it with `{word}`: `{word} {text}`"), format!("{word} {text}")),
-            false => mismatch(Some(format!("lend it with `{word}`: `{word} {text}`"))),
+            false => mismatch(Some(format!("lend it with `{word}`: `{word} {}`", lent_operand(expr, text, false)))),
         };
+        // What is written without the `read` or `ref` in front of it, for a hint that copies the
+        // value or makes one more owner of it in place of the borrow: `s.clone()` for `read s`.
+        let bare_of: &Expr = match &expr.kind {
+            ExprKind::Borrow { expr: inner, .. } => inner,
+            _ => expr,
+        };
+        let bare_simple = is_simple(bare_of);
+        let bare = |method: bool| lent_operand(bare_of, &self.src[bare_of.span.start..bare_of.span.end], method);
         match (&found, expected) {
             // An atomic value is read and written by its methods, each one step.
             (Ty::Atomic(_), _) if !matches!(expected.strip_borrow(), Ty::Atomic(_)) => mismatch(Some(format!("read it: `{text}.load()`"))),
@@ -15966,12 +16019,12 @@ impl<'a> Checker<'a> {
                     // One more look or one more owner, not a copy (`weak` and `shared` have no
                     // `clone` of their own to call through `?.`).
                     let copy = match expected {
-                        Ty::Nullable(held) if matches!(**held, Ty::Weak(..)) => format!("weak {text}"),
-                        Ty::Nullable(held) if matches!(**held, Ty::Shared(..)) => format!("share {text}"),
-                        _ => format!("{text}?.clone()"),
+                        Ty::Nullable(held) if matches!(**held, Ty::Weak(..)) => format!("weak {}", bare(false)),
+                        Ty::Nullable(held) if matches!(**held, Ty::Shared(..)) => format!("share {}", bare(false)),
+                        _ => format!("{}?.clone()", bare(true)),
                     };
                     let hint = format!("`{found}` only borrows the value; `{expected}` needs to own it: `{copy}`");
-                    return if is_simple(expr) { fixed(hint, copy) } else { mismatch(Some(hint)) };
+                    return if bare_simple { fixed(hint, copy) } else { mismatch(Some(hint)) };
                 }
                 wrap(expr, ExprKind::Load);
                 expr.ty = expected.clone();
@@ -15985,13 +16038,15 @@ impl<'a> Checker<'a> {
             }
             // One more owner of a `shared` value is made with `share`, where it can be seen.
             (Ty::Read(inner) | Ty::Ref(inner), Ty::Shared(..)) if **inner == *expected => {
-                let hint = format!("`{found}` only borrows it; one more owner is made with `share`: `share {text}`");
-                if is_simple(expr) { fixed(hint, format!("share {text}")) } else { mismatch(Some(hint)) }
+                let shared = format!("share {}", bare(false));
+                let hint = format!("`{found}` only borrows it; one more owner is made with `share`: `{shared}`");
+                if bare_simple { fixed(hint, shared) } else { mismatch(Some(hint)) }
             }
             // And one more look at it with `weak`.
             (Ty::Read(inner) | Ty::Ref(inner), Ty::Weak(..)) if **inner == *expected => {
-                let hint = format!("`{found}` only borrows it; one more look is made with `weak`: `weak {text}`");
-                if is_simple(expr) { fixed(hint, format!("weak {text}")) } else { mismatch(Some(hint)) }
+                let look = format!("weak {}", bare(false));
+                let hint = format!("`{found}` only borrows it; one more look is made with `weak`: `{look}`");
+                if bare_simple { fixed(hint, look) } else { mismatch(Some(hint)) }
             }
             // A borrow of a copyable value stands in for the value.
             (Ty::Read(inner) | Ty::Ref(inner), _) if !expected.is_borrow() && inner.is_copyable(self.copyable) => {
@@ -16000,8 +16055,8 @@ impl<'a> Checker<'a> {
                 self.coerce(expr, (**inner).clone(), expected)
             }
             (Ty::Read(inner), Ty::Str) if **inner == Ty::Str => {
-                let copy = format!("{}.clone()", if is_simple(expr) { text.to_string() } else { format!("({text})") });
-                mismatch(Some(format!("`{found}` only borrows the text; to own a copy write `{text}.clone()`"))).map_err(|diag| diag.fix(expr.span, copy))
+                let copy = format!("{}.clone()", bare(true));
+                fixed(format!("`{found}` only borrows the text; to own a copy write `{copy}`"), copy)
             }
             // A `T?` is tested with `is not null` (#30.3).
             (Ty::Read(inner) | Ty::Ref(inner), Ty::Bool) if matches!(**inner, Ty::Nullable(_)) => {
@@ -16010,7 +16065,7 @@ impl<'a> Checker<'a> {
             }
             // `string k = x`, `x` a `read string?`: it may be `null`, and it is only lent.
             (Ty::Read(inner) | Ty::Ref(inner), _) if !expected.is_borrow() && matches!(&**inner, Ty::Nullable(held) if **held == *expected) => {
-                mismatch(Some(format!("it may be `null`, and `{found}` only borrows the value: test it with `is not null` and copy it with `.clone()`, or give a fallback to a copy: `{text}?.clone() ?? ...`")))
+                mismatch(Some(format!("it may be `null`, and `{found}` only borrows the value: test it with `is not null` and copy it with `.clone()`, or give a fallback to a copy: `{}?.clone() ?? ...`", bare(true))))
             }
             (Ty::Read(inner) | Ty::Ref(inner), _) if !expected.is_borrow() && peel(inner) == peel(expected) => {
                 mismatch(Some(format!("`{found}` only borrows the value; `{expected}` needs to own it")))

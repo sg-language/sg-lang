@@ -1,0 +1,11 @@
+error: expected `read List<byte>`, found `List<byte>`
+  --> error_lend_in_parentheses.sg:9:10
+ 9 |     show(Hex.decode(read hex) ?? List<byte>())
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  hint: lend it with `read`: `read (Hex.decode(read hex) ?? List<byte>())`
+
+error: expected `read List<byte>`, found `List<byte>`
+  --> error_lend_in_parentheses.sg:14:10
+ 14 |     show((Hex.decode(read hex) ?? List<byte>()))
+    |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  hint: lend it with `read`: `read (Hex.decode(read hex) ?? List<byte>())`

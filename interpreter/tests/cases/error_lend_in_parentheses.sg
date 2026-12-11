@@ -1,0 +1,18 @@
+// A value written with an operator is lent whole only in parentheses: `read a ?? b` would lend
+// `a` alone, so the hint writes `read (a ?? b)`.
+
+void show(read List<byte> bytes) {
+    print(bytes.length())
+}
+
+void decoded(read string hex) {
+    show(Hex.decode(read hex) ?? List<byte>())
+}
+
+// Written in parentheses already, it is not put in a second pair.
+void decodedInParentheses(read string hex) {
+    show((Hex.decode(read hex) ?? List<byte>()))
+}
+
+void main() {
+}

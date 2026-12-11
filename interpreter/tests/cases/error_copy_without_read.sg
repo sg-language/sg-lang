@@ -1,0 +1,39 @@
+// A hint that copies a value, or makes one more owner of it, where a borrow of it was written
+// names the value itself: `s.clone()` for `read s`, not `read s.clone()`.
+
+struct Node {
+    int value
+}
+
+void keep(string text) {
+    print(text)
+}
+
+void keepShared(shared Node node) {
+    print(node.value)
+}
+
+void kept(read string s) {
+    keep(read s)
+}
+
+void sharedAgain(shared Node node) {
+    keepShared(read node)
+}
+
+void maybe(read string? p) {
+    string? copy = read p
+    print(copy ?? "")
+}
+
+void fallback(read string? p) {
+    string copy = read p
+    print(copy)
+}
+
+void either(read string? p) {
+    keep(read (p ?? "none"))
+}
+
+void main() {
+}
