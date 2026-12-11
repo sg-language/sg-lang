@@ -238,8 +238,11 @@ pub static STD_MODULES: &[StdModule] = &[
     StdModule {
         name: "crypto",
         module: "std.crypto",
-        files: &[("crypto/crypto.sg", include_str!("std/crypto/crypto.sg"), &["ChaCha20Poly1305", "CryptoError"])],
-        types: &["ChaCha20Poly1305", "CryptoError"],
+        files: &[
+            ("crypto/crypto.sg", include_str!("std/crypto/crypto.sg"), &["ChaCha20Poly1305", "CryptoError", "Aes128Gcm", "Aes256Gcm"]),
+            ("crypto/aes.sg", include_str!("std/crypto/aes.sg"), &["Aes128Gcm", "Aes256Gcm"]),
+        ],
+        types: &["ChaCha20Poly1305", "CryptoError", "Aes128Gcm", "Aes256Gcm"],
     },
 ];
 

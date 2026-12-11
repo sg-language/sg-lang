@@ -1,0 +1,720 @@
+// AES-GCM (choices 3330 to 3333): a message sealed under a key of AES with a tag that says nothing
+// of it was changed, and opened only when the tag is right (NIST SP 800-38D, with a nonce of 12
+// bytes and a tag of 16). Three pieces of code do the arithmetic, by the processor a program
+// runs on:
+//
+// - x86-64 with AES-NI, PCLMULQDQ, AVX and MOVBE: HACL*'s, assembly proven correct, memory safe
+//   and free of branches and of reads of memory that depend on a secret, behind the C of
+//   EverCrypt taken in as it is (choice 3331).
+// - ARM64 with its AES instructions: three functions of the runtime over them (choice 3333),
+//   and the rest of AES-GCM here.
+// - Any other processor: this file alone, an AES without tables and a GHASH without the product
+//   the processor lacks (choice 3332), after the design of BearSSL's `aes_ct64` and
+//   `ghash_ctmul64` (Thomas Pornin, under the MIT licence, whose notice is below).
+//
+// The second and third are not proven: they are held to the vectors of NIST and of Wycheproof,
+// to the answers of the proven code on the same input, and to a test that their time does not
+// depend on a key or a text.
+//
+// The notice of BearSSL, for what follows its design:
+//
+// Copyright (c) 2016 Thomas Pornin <pornin@bolet.org>
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy of this software
+// and associated documentation files (the "Software"), to deal in the Software without
+// restriction, including without limitation the rights to use, copy, modify, merge, publish,
+// distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the
+// Software is furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all copies or
+// substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING
+// BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+extern "./hacl/aesgcm.c" {
+    int sg_evercrypt_ready()
+    byte EverCrypt_AEAD_encrypt_expand(byte algorithm, raw byte key, raw byte nonce, uint nonceLength, raw byte data, uint dataLength, raw byte input, uint inputLength, raw byte output, raw byte tag)
+    byte EverCrypt_AEAD_decrypt_expand(byte algorithm, raw byte key, raw byte nonce, uint nonceLength, raw byte data, uint dataLength, raw byte input, uint inputLength, raw byte tag, raw byte output)
+}
+
+// A key of AES-128-GCM, made from 16 secret bytes. It is not copied, not compared, written as
+// `***`, and wiped where it ends.
+//
+// A nonce is 12 bytes that are never used twice under one key: with two messages sealed under
+// one nonce, both can be read and tags forged. Chosen with `SecureRandom`, a key is safe for
+// 2³² messages.
+public struct Aes128Gcm : IDisposable, IFormattable {
+    // The key as the code of this processor takes it (`aesHeld`), in memory of its own (choice
+    // 3329): a key that moves copies none of it, and `dispose` wipes the one place it is in.
+    List<byte> held
+
+    // The key of these 16 bytes, which the program wipes when it has no more use for them
+    // (`Memory.zeroSecurely(ref secret)`).
+    public Aes128Gcm create(read byte[16] secret) {
+        return Aes128Gcm { held = aesHeld(read secret) }
+    }
+
+    // Seals `plain` into `sealed`: the text encrypted, then a tag of 16 bytes over it and over
+    // `extra`, which is not secret and is not written (a header, the name of what the key is
+    // for; it may be empty). `sealed` has 16 bytes more than `plain`: any other length is a
+    // mistake of the program, and a panic.
+    public void seal(read this, read byte[12] nonce, read byte[] plain, read byte[] extra, ref byte[] sealed) {
+        aesGcmSeal(read this.held, read nonce, plain, extra, ref sealed)
+    }
+
+    // Opens what `seal` made into `plain`, which has 16 bytes fewer than `sealed`: any other
+    // length is a mistake of the program, and a panic. The tag is checked before a byte is
+    // given: where it is wrong, or `extra`, the nonce or the key is not the one of `seal`, or
+    // `sealed` is shorter than a tag, the answer is `CryptoError.Invalid` and `plain` is zeros.
+    public Result<void, CryptoError> open(read this, read byte[12] nonce, read byte[] sealed, read byte[] extra, ref byte[] plain) {
+        return aesGcmOpen(read this.held, read nonce, sealed, extra, ref plain)
+    }
+
+    // `***`: a key is never written.
+    public void format(read this, ref Formatter f) {
+        f.write("***")
+    }
+
+    void dispose(ref this) {
+        Memory.zeroSecurely(ref this.held)
+    }
+}
+
+// A key of AES-256-GCM, made from 32 secret bytes: `Aes128Gcm` with a longer key, and the same
+// in every other way.
+public struct Aes256Gcm : IDisposable, IFormattable {
+    // The key as the code of this processor takes it (`aesHeld`), in memory of its own.
+    List<byte> held
+
+    // The key of these 32 bytes, which the program wipes when it has no more use for them
+    // (`Memory.zeroSecurely(ref secret)`).
+    public Aes256Gcm create(read byte[32] secret) {
+        return Aes256Gcm { held = aesHeld(read secret) }
+    }
+
+    // Seals `plain` into `sealed`, the text encrypted and a tag of 16 bytes over it and over
+    // `extra`, as `Aes128Gcm.seal` does.
+    public void seal(read this, read byte[12] nonce, read byte[] plain, read byte[] extra, ref byte[] sealed) {
+        aesGcmSeal(read this.held, read nonce, plain, extra, ref sealed)
+    }
+
+    // Opens what `seal` made into `plain`, as `Aes128Gcm.open` does: `CryptoError.Invalid`,
+    // with `plain` zeros, where the tag is wrong.
+    public Result<void, CryptoError> open(read this, read byte[12] nonce, read byte[] sealed, read byte[] extra, ref byte[] plain) {
+        return aesGcmOpen(read this.held, read nonce, sealed, extra, ref plain)
+    }
+
+    // `***`: a key is never written.
+    public void format(read this, ref Formatter f) {
+        f.write("***")
+    }
+
+    void dispose(ref this) {
+        Memory.zeroSecurely(ref this.held)
+    }
+}
+
+// What EverCrypt answers: done, and a tag that is wrong.
+const byte ProvenDone = 0
+const byte ProvenWrongTag = 3
+
+// A key of 16 or 32 bytes as the code of this processor takes it. Where the proven code runs,
+// the bytes themselves: it works its round keys out at each use. Elsewhere the round keys, 16
+// bytes for each of the 11 or 15, and after them the 16 bytes of the key of GHASH, which is the
+// cipher of a block of zeros. The two are told apart by their lengths.
+List<byte> aesHeld(read byte[] secret) {
+    nint length = secret.length()
+    if unsafe sg_evercrypt_ready() != 0 {
+        var bytes = List<byte>.repeat(0, length)
+        bytes.copyFrom(secret)
+        return bytes
+    }
+    nint keys = length == 16 ? 176 : 240
+    var held = List<byte>.repeat(0, keys + 16)
+    if !System.aesKeyHardware(secret, ref held[0..keys]) {
+        aesRoundKeys(secret, ref held[0..keys])
+    }
+    var counter = byte[16]
+    var zeros = byte[16]
+    var hashKey = byte[16]
+    aesCounter(held[0..keys], ref counter, read zeros, ref hashKey)
+    held[keys..].copyFrom(read hashKey)
+    Memory.zeroSecurely(ref hashKey)
+    return held
+}
+
+// Whether a key is held as its own bytes, for the proven code.
+bool aesProven(read List<byte> held) {
+    return held.length() <= 32
+}
+
+// The name EverCrypt has for the algorithm of a key held as its own bytes: AES-128-GCM is 0,
+// AES-256-GCM is 1.
+byte aesProvenName(read List<byte> held) {
+    return held.length() == 16 ? 0 : 1
+}
+
+void aesGcmSeal(read List<byte> held, read byte[12] nonce, read byte[] plain, read byte[] extra, ref byte[] sealed) {
+    nint length = plain.length()
+    if sealed.length() != length + TagLength {
+        panic($"`seal` writes the text and a tag of 16 bytes: a text of {length} bytes needs a place of {length + TagLength}, and is given one of {sealed.length()}")
+    }
+    fits(length, extra.length())
+    // The tag through a place of its own: a C function is given one address of `sealed`.
+    var tag = byte[16]
+    if aesProven(read held) {
+        byte answer = unsafe EverCrypt_AEAD_encrypt_expand(aesProvenName(read held), held.pointer(), nonce.pointer(), 12, extra.pointer(), (uint)extra.length(), plain.pointer(), (uint)length, sealed.pointer(), tag.pointer())
+        if answer != ProvenDone {
+            panic($"the proven code of AES-GCM does not run on the processor it said it runs on (it answers {answer})")
+        }
+    } else {
+        nint keys = held.length() - 16
+        var counter = byte[16]
+        var mask = byte[16]
+        gcmStart(held[0..keys], read nonce, ref counter, ref mask)
+        aesCounter(held[0..keys], ref counter, plain, ref sealed[0..length])
+        gcmTag(held[keys..], extra, sealed[0..length], read mask, ref tag)
+        Memory.zeroSecurely(ref mask)
+    }
+    sealed[length..].copyFrom(read tag)
+}
+
+Result<void, CryptoError> aesGcmOpen(read List<byte> held, read byte[12] nonce, read byte[] sealed, read byte[] extra, ref byte[] plain) {
+    nint length = sealed.length() - TagLength
+    if length < 0 {
+        Memory.zeroSecurely(ref plain)
+        return Error(CryptoError.Invalid)
+    }
+    if plain.length() != length {
+        panic($"`open` gives the text without its tag of 16 bytes: {sealed.length()} sealed bytes need a place of {length}, and are given one of {plain.length()}")
+    }
+    fits(length, extra.length())
+    var tag = byte[16]
+    tag.copyFrom(sealed[length..])
+    if aesProven(read held) {
+        byte answer = unsafe EverCrypt_AEAD_decrypt_expand(aesProvenName(read held), held.pointer(), nonce.pointer(), 12, extra.pointer(), (uint)extra.length(), sealed.pointer(), (uint)length, tag.pointer(), plain.pointer())
+        if answer == ProvenWrongTag {
+            Memory.zeroSecurely(ref plain)
+            return Error(CryptoError.Invalid)
+        }
+        if answer != ProvenDone {
+            panic($"the proven code of AES-GCM does not run on the processor it said it runs on (it answers {answer})")
+        }
+        return Ok()
+    }
+    // The tag is worked out over the sealed text and compared before a byte of it is opened.
+    nint keys = held.length() - 16
+    var counter = byte[16]
+    var mask = byte[16]
+    var expected = byte[16]
+    gcmStart(held[0..keys], read nonce, ref counter, ref mask)
+    gcmTag(held[keys..], extra, sealed[0..length], read mask, ref expected)
+    bool right = Bytes.equalInConstantTime(read expected, read tag)
+    Memory.zeroSecurely(ref mask)
+    Memory.zeroSecurely(ref expected)
+    if !right {
+        Memory.zeroSecurely(ref plain)
+        return Error(CryptoError.Invalid)
+    }
+    aesCounter(held[0..keys], ref counter, sealed[0..length], ref plain)
+    return Ok()
+}
+
+// The start of a message: the counter block is the nonce and a count of 32 bits that starts at
+// one; the cipher of that first block is `mask`, which the tag is added to, and the text is
+// encrypted from the count of two on, where `counter` is left.
+void gcmStart(read byte[] rounds, read byte[12] nonce, ref byte[] counter, ref byte[] mask) {
+    counter[0..12].copyFrom(read nonce)
+    counter[12] = 0
+    counter[13] = 0
+    counter[14] = 0
+    counter[15] = 1
+    var zeros = byte[16]
+    aesCounter(rounds, ref counter, read zeros, ref mask)
+}
+
+// The tag of a message: the GHASH, under `hashKey`, of what goes beside the text and of the
+// encrypted text, each filled with zeros to whole blocks, then of the two lengths in bits; and
+// `mask` added to it.
+void gcmTag(read byte[] hashKey, read byte[] extra, read byte[] text, read byte[] mask, ref byte[] tag) {
+    var sum = byte[16]
+    ghashFilled(hashKey, ref sum, extra)
+    ghashFilled(hashKey, ref sum, text)
+    var lengths = byte[16]
+    var extraBits = ((ulong)extra.length() << 3).toBigEndian()
+    var textBits = ((ulong)text.length() << 3).toBigEndian()
+    lengths[0..8].copyFrom(read extraBits)
+    lengths[8..16].copyFrom(read textBits)
+    ghash(hashKey, ref sum, read lengths)
+    for i in 0..16 {
+        tag[i] = sum[i] ^ mask[i]
+    }
+}
+
+// `data` taken into a GHASH, its last block filled with zeros.
+void ghashFilled(read byte[] hashKey, ref byte[] sum, read byte[] data) {
+    nint whole = data.length() / 16 * 16
+    if whole > 0 {
+        ghash(hashKey, ref sum, data[0..whole])
+    }
+    if whole < data.length() {
+        var last = byte[16]
+        last[0..data.length() - whole].copyFrom(data[whole..data.length()])
+        ghash(hashKey, ref sum, read last)
+    }
+}
+
+// Each block of 16 bytes of `blocks` (a whole number of them) taken into `sum`: `sum` plus the
+// block, times the key, in the field of GCM. By the processor's product without carries where
+// it has one (choice 3333), else here, where a product without carries is made of products of
+// whole numbers: a number with one bit in four set, times another, carries nothing into the
+// bits that are kept. The 255 bits of the product are moved up by one, since the field counts
+// its bits from the other end, and taken modulo x^128 + x^7 + x^2 + x + 1. Nothing branches on,
+// or reads memory by, a bit of the key or of the sum.
+void ghash(read byte[] hashKey, ref byte[] sum, read byte[] blocks) {
+    if System.ghashHardware(hashKey, ref sum, blocks) {
+        return
+    }
+    ulong h1 = ulong.fromBigEndian(hashKey[0..8])
+    ulong h0 = ulong.fromBigEndian(hashKey[8..16])
+    ulong h0r = bitsReversed(h0)
+    ulong h1r = bitsReversed(h1)
+    ulong h2 = h0 ^ h1
+    ulong h2r = h0r ^ h1r
+    ulong y1 = ulong.fromBigEndian(sum[0..8])
+    ulong y0 = ulong.fromBigEndian(sum[8..16])
+    nint at = 0
+    while at < blocks.length() {
+        y1 ^= ulong.fromBigEndian(blocks[at..at + 8])
+        y0 ^= ulong.fromBigEndian(blocks[at + 8..at + 16])
+        ulong y0r = bitsReversed(y0)
+        ulong y1r = bitsReversed(y1)
+        ulong y2 = y0 ^ y1
+        ulong y2r = y0r ^ y1r
+        // Three products of 64 bits by 64 make the one of 128 by 128 (Karatsuba); the high half
+        // of each is the low half of the product of the numbers with their bits reversed.
+        ulong z0 = productWithoutCarries(y0, h0)
+        ulong z1 = productWithoutCarries(y1, h1)
+        ulong z2 = productWithoutCarries(y2, h2) ^ z0 ^ z1
+        ulong z0h = productWithoutCarries(y0r, h0r)
+        ulong z1h = productWithoutCarries(y1r, h1r)
+        ulong z2h = productWithoutCarries(y2r, h2r) ^ z0h ^ z1h
+        z0h = bitsReversed(z0h) >> 1
+        z1h = bitsReversed(z1h) >> 1
+        z2h = bitsReversed(z2h) >> 1
+        ulong v0 = z0
+        ulong v1 = z0h ^ z2
+        ulong v2 = z1 ^ z2h
+        ulong v3 = z1h
+        v3 = (v3 << 1) | (v2 >> 63)
+        v2 = (v2 << 1) | (v1 >> 63)
+        v1 = (v1 << 1) | (v0 >> 63)
+        v0 = v0 << 1
+        v2 ^= v0 ^ (v0 >> 1) ^ (v0 >> 2) ^ (v0 >> 7)
+        v1 ^= (v0 << 63) ^ (v0 << 62) ^ (v0 << 57)
+        v3 ^= v1 ^ (v1 >> 1) ^ (v1 >> 2) ^ (v1 >> 7)
+        v2 ^= (v1 << 63) ^ (v1 << 62) ^ (v1 << 57)
+        y0 = v2
+        y1 = v3
+        at += 16
+    }
+    var high = y1.toBigEndian()
+    var low = y0.toBigEndian()
+    sum[0..8].copyFrom(read high)
+    sum[8..16].copyFrom(read low)
+}
+
+// The low 64 bits of the product of two numbers without carries. Each is cut in four, a part
+// holding one bit in four; the product of two parts as whole numbers sets a bit of the same
+// four where an odd count of pairs of bits meet, and carries into the three above it at most,
+// which are thrown away. The multiplication of the processor takes the same time whatever it
+// multiplies.
+ulong productWithoutCarries(ulong x, ulong y) {
+    ulong x0 = x & 0x1111_1111_1111_1111
+    ulong x1 = x & 0x2222_2222_2222_2222
+    ulong x2 = x & 0x4444_4444_4444_4444
+    ulong x3 = x & 0x8888_8888_8888_8888
+    ulong y0 = y & 0x1111_1111_1111_1111
+    ulong y1 = y & 0x2222_2222_2222_2222
+    ulong y2 = y & 0x4444_4444_4444_4444
+    ulong y3 = y & 0x8888_8888_8888_8888
+    ulong z0 = x0.wrappingMultiply(y0) ^ x1.wrappingMultiply(y3) ^ x2.wrappingMultiply(y2) ^ x3.wrappingMultiply(y1)
+    ulong z1 = x0.wrappingMultiply(y1) ^ x1.wrappingMultiply(y0) ^ x2.wrappingMultiply(y3) ^ x3.wrappingMultiply(y2)
+    ulong z2 = x0.wrappingMultiply(y2) ^ x1.wrappingMultiply(y1) ^ x2.wrappingMultiply(y0) ^ x3.wrappingMultiply(y3)
+    ulong z3 = x0.wrappingMultiply(y3) ^ x1.wrappingMultiply(y2) ^ x2.wrappingMultiply(y1) ^ x3.wrappingMultiply(y0)
+    return (z0 & 0x1111_1111_1111_1111) | (z1 & 0x2222_2222_2222_2222) | (z2 & 0x4444_4444_4444_4444) | (z3 & 0x8888_8888_8888_8888)
+}
+
+// The 64 bits of a number in the other order.
+ulong bitsReversed(ulong x) {
+    x = ((x & 0x5555_5555_5555_5555) << 1) | ((x >> 1) & 0x5555_5555_5555_5555)
+    x = ((x & 0x3333_3333_3333_3333) << 2) | ((x >> 2) & 0x3333_3333_3333_3333)
+    x = ((x & 0x0F0F_0F0F_0F0F_0F0F) << 4) | ((x >> 4) & 0x0F0F_0F0F_0F0F_0F0F)
+    x = ((x & 0x00FF_00FF_00FF_00FF) << 8) | ((x >> 8) & 0x00FF_00FF_00FF_00FF)
+    x = ((x & 0x0000_FFFF_0000_FFFF) << 16) | ((x >> 16) & 0x0000_FFFF_0000_FFFF)
+    return (x << 32) | (x >> 32)
+}
+
+// The bytes of `input` to `output`, of the same length, in counter mode under round keys (176
+// or 240 bytes of them): each block of 16 added to the cipher of the counter block, whose last
+// four bytes are a count, the highest first, that goes up by one a block (a part of a block at
+// the end takes one too) and is left where the next block takes it. By the processor's AES
+// instructions where it has them (choice 3333), else here, four blocks at a time, without a
+// table: the 128 bits of four blocks lie across eight words, one bit of every byte in each, and
+// the cipher is logic on those words, the S-box a circuit of 113 gates. Nothing branches on, or
+// reads memory by, a bit of the key or of the text.
+void aesCounter(read byte[] rounds, ref byte[] counter, read byte[] input, ref byte[] output) {
+    if System.aesCounterHardware(rounds, ref counter, input, ref output) {
+        return
+    }
+    nint count = rounds.length() / 16 - 1
+    // Each round key as the eight words hold it, the same key for the four blocks.
+    var keys = ulong[120]
+    var q = ulong[8]
+    for round in 0..count + 1 {
+        aesWordsIn(rounds[round * 16..round * 16 + 16], ref q, 0)
+        q[1] = q[0]
+        q[2] = q[0]
+        q[3] = q[0]
+        q[5] = q[4]
+        q[6] = q[4]
+        q[7] = q[4]
+        aesAcross(ref q)
+        keys[round * 8..round * 8 + 8].copyFrom(read q)
+    }
+    uint at = uint.fromBigEndian(counter[12..16])
+    // Four counter blocks, then their cipher.
+    var four = byte[64]
+    nint length = input.length()
+    nint done = 0
+    while done < length {
+        for i in 0..4 {
+            var number = at.wrappingAdd((uint)i).toBigEndian()
+            four[i * 16..i * 16 + 12].copyFrom(counter[0..12])
+            four[i * 16 + 12..i * 16 + 16].copyFrom(read number)
+            aesWordsIn(four[i * 16..i * 16 + 16], ref q, i)
+        }
+        aesAcross(ref q)
+        aesEncrypt(count, read keys, ref q)
+        aesAcross(ref q)
+        for i in 0..4 {
+            aesWordsOut(read q, i, ref four[i * 16..i * 16 + 16])
+        }
+        nint taken = (length - done).min(64)
+        for k in 0..taken {
+            output[done + k] = input[done + k] ^ four[k]
+        }
+        at = at.wrappingAdd((uint)((taken + 15) / 16))
+        done += taken
+    }
+    var number = at.toBigEndian()
+    counter[12..16].copyFrom(read number)
+    Memory.zeroSecurely(ref keys)
+    Memory.zeroSecurely(ref q)
+    Memory.zeroSecurely(ref four)
+}
+
+// The round keys of a key of 16 or 32 bytes (FIPS 197, section 5.2) into `rounds`, 16 bytes for
+// each of its 11 or 15, with the S-box of the cipher without tables. A word is four bytes, the
+// first the lowest.
+void aesRoundKeys(read byte[] secret, ref byte[] rounds) {
+    nint inKey = secret.length() / 4
+    nint words = rounds.length() / 4
+    rounds[0..secret.length()].copyFrom(secret)
+    for i in inKey..words {
+        uint before = uint.fromLittleEndian(rounds[(i - 1) * 4..i * 4])
+        uint back = uint.fromLittleEndian(rounds[(i - inKey) * 4..(i - inKey) * 4 + 4])
+        if i % inKey == 0 {
+            before = aesSubWord(before.rotateRight(8)) ^ (uint)AesRoundConstants[i / inKey - 1]
+        } else if inKey > 6 && i % inKey == 4 {
+            before = aesSubWord(before)
+        }
+        var word = (before ^ back).toLittleEndian()
+        rounds[i * 4..i * 4 + 4].copyFrom(read word)
+    }
+}
+
+const byte[10] AesRoundConstants = { 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1B, 0x36 }
+
+// The four bytes of a word through the S-box.
+uint aesSubWord(uint word) {
+    var q = ulong[8]
+    q[0] = (ulong)word
+    aesAcross(ref q)
+    aesSbox(ref q)
+    aesAcross(ref q)
+    uint through = q[0].wrappingToUint()
+    Memory.zeroSecurely(ref q)
+    return through
+}
+
+// The four bytes of a word on the even bytes of 64 bits.
+ulong aesSpread(uint word) {
+    ulong x = (ulong)word
+    x |= x << 16
+    x &= 0x0000_FFFF_0000_FFFF
+    x |= x << 8
+    x &= 0x00FF_00FF_00FF_00FF
+    return x
+}
+
+// The word whose four bytes are the even bytes of 64 bits.
+uint aesGathered(ulong x) {
+    x &= 0x00FF_00FF_00FF_00FF
+    x |= x >> 8
+    x &= 0x0000_FFFF_0000_FFFF
+    x |= x >> 16
+    return x.wrappingToUint()
+}
+
+// A block of 16 bytes into `q[at]` and `q[at + 4]`: its four words, the first byte of each the
+// lowest, the first and third in one and the second and fourth in the other, byte by byte in
+// turn.
+void aesWordsIn(read byte[] block, ref ulong[] q, nint at) {
+    ulong x0 = aesSpread(uint.fromLittleEndian(block[0..4]))
+    ulong x1 = aesSpread(uint.fromLittleEndian(block[4..8]))
+    ulong x2 = aesSpread(uint.fromLittleEndian(block[8..12]))
+    ulong x3 = aesSpread(uint.fromLittleEndian(block[12..16]))
+    q[at] = x0 | (x2 << 8)
+    q[at + 4] = x1 | (x3 << 8)
+}
+
+// The block of 16 bytes that `q[at]` and `q[at + 4]` hold, as `aesWordsIn` puts one there.
+void aesWordsOut(read ulong[] q, nint at, ref byte[] block) {
+    var w0 = aesGathered(q[at]).toLittleEndian()
+    var w1 = aesGathered(q[at + 4]).toLittleEndian()
+    var w2 = aesGathered(q[at] >> 8).toLittleEndian()
+    var w3 = aesGathered(q[at + 4] >> 8).toLittleEndian()
+    block[0..4].copyFrom(read w0)
+    block[4..8].copyFrom(read w1)
+    block[8..12].copyFrom(read w2)
+    block[12..16].copyFrom(read w3)
+}
+
+// The bits of `q[x]` and `q[y]` under `low` kept, and those above them changed over, `shift`
+// bits apart.
+void aesSwap(ref ulong[] q, nint x, nint y, ulong low, nint shift) {
+    ulong a = q[x]
+    ulong b = q[y]
+    q[x] = (a & low) | ((b & low) << shift)
+    q[y] = ((a & ~low) >> shift) | (b & ~low)
+}
+
+// Eight words that hold four blocks byte by byte, turned to hold them bit by bit: word `i`
+// gets bit `i` of every byte. Done twice, it gives the words back.
+void aesAcross(ref ulong[] q) {
+    aesSwap(ref q, 0, 1, 0x5555_5555_5555_5555, 1)
+    aesSwap(ref q, 2, 3, 0x5555_5555_5555_5555, 1)
+    aesSwap(ref q, 4, 5, 0x5555_5555_5555_5555, 1)
+    aesSwap(ref q, 6, 7, 0x5555_5555_5555_5555, 1)
+    aesSwap(ref q, 0, 2, 0x3333_3333_3333_3333, 2)
+    aesSwap(ref q, 1, 3, 0x3333_3333_3333_3333, 2)
+    aesSwap(ref q, 4, 6, 0x3333_3333_3333_3333, 2)
+    aesSwap(ref q, 5, 7, 0x3333_3333_3333_3333, 2)
+    aesSwap(ref q, 0, 4, 0x0F0F_0F0F_0F0F_0F0F, 4)
+    aesSwap(ref q, 1, 5, 0x0F0F_0F0F_0F0F_0F0F, 4)
+    aesSwap(ref q, 2, 6, 0x0F0F_0F0F_0F0F_0F0F, 4)
+    aesSwap(ref q, 3, 7, 0x0F0F_0F0F_0F0F_0F0F, 4)
+}
+
+// Four blocks, bit by bit in `q`, through the cipher under round keys held the same way:
+// `count` rounds (10 or 14) after the first key, the last without the mixing of the columns.
+void aesEncrypt(nint count, read ulong[] keys, ref ulong[] q) {
+    aesAddKey(ref q, keys[0..8])
+    for round in 1..count {
+        aesSbox(ref q)
+        aesShiftRows(ref q)
+        aesMixColumns(ref q)
+        aesAddKey(ref q, keys[round * 8..round * 8 + 8])
+    }
+    aesSbox(ref q)
+    aesShiftRows(ref q)
+    aesAddKey(ref q, keys[count * 8..count * 8 + 8])
+}
+
+void aesAddKey(ref ulong[] q, read ulong[] key) {
+    for i in 0..8 {
+        q[i] ^= key[i]
+    }
+}
+
+// The rows of every block moved: row `r` goes `r` bytes round. In a word, a row of a block is
+// four bits in each of four places of sixteen.
+void aesShiftRows(ref ulong[] q) {
+    for i in 0..8 {
+        ulong x = q[i]
+        q[i] = (x & 0x0000_0000_0000_FFFF) | ((x & 0x0000_0000_FFF0_0000) >> 4) | ((x & 0x0000_0000_000F_0000) << 12) | ((x & 0x0000_FF00_0000_0000) >> 8) | ((x & 0x0000_00FF_0000_0000) << 8) | ((x & 0xF000_0000_0000_0000) >> 12) | ((x & 0x0FFF_0000_0000_0000) << 4)
+    }
+}
+
+// The columns of every block mixed: each byte becomes twice itself, three times the next of
+// its column, and the other two, in the field of AES. Twice a byte moves its bits up a word,
+// and the top one comes back into the words of the modulus (0, 1, 3 and 4).
+void aesMixColumns(ref ulong[] q) {
+    ulong q0 = q[0]
+    ulong q1 = q[1]
+    ulong q2 = q[2]
+    ulong q3 = q[3]
+    ulong q4 = q[4]
+    ulong q5 = q[5]
+    ulong q6 = q[6]
+    ulong q7 = q[7]
+    ulong r0 = q0.rotateRight(16)
+    ulong r1 = q1.rotateRight(16)
+    ulong r2 = q2.rotateRight(16)
+    ulong r3 = q3.rotateRight(16)
+    ulong r4 = q4.rotateRight(16)
+    ulong r5 = q5.rotateRight(16)
+    ulong r6 = q6.rotateRight(16)
+    ulong r7 = q7.rotateRight(16)
+    q[0] = q7 ^ r7 ^ r0 ^ (q0 ^ r0).rotateRight(32)
+    q[1] = q0 ^ r0 ^ q7 ^ r7 ^ r1 ^ (q1 ^ r1).rotateRight(32)
+    q[2] = q1 ^ r1 ^ r2 ^ (q2 ^ r2).rotateRight(32)
+    q[3] = q2 ^ r2 ^ q7 ^ r7 ^ r3 ^ (q3 ^ r3).rotateRight(32)
+    q[4] = q3 ^ r3 ^ q7 ^ r7 ^ r4 ^ (q4 ^ r4).rotateRight(32)
+    q[5] = q4 ^ r4 ^ r5 ^ (q5 ^ r5).rotateRight(32)
+    q[6] = q5 ^ r5 ^ r6 ^ (q6 ^ r6).rotateRight(32)
+    q[7] = q6 ^ r6 ^ r7 ^ (q7 ^ r7).rotateRight(32)
+}
+
+// The S-box on every byte of the four blocks, held bit by bit: the circuit of Boyar and Peralta
+// ("A new combinational logic minimization technique with applications to cryptology", 2009),
+// 113 gates, as BearSSL writes it. `x0` is the highest bit of a byte and `x7` the lowest, and so
+// for `s0` to `s7`. First a linear part, then the part that is not, then a linear part again.
+void aesSbox(ref ulong[] q) {
+    ulong x0 = q[7]
+    ulong x1 = q[6]
+    ulong x2 = q[5]
+    ulong x3 = q[4]
+    ulong x4 = q[3]
+    ulong x5 = q[2]
+    ulong x6 = q[1]
+    ulong x7 = q[0]
+    ulong y14 = x3 ^ x5
+    ulong y13 = x0 ^ x6
+    ulong y9 = x0 ^ x3
+    ulong y8 = x0 ^ x5
+    ulong t0 = x1 ^ x2
+    ulong y1 = t0 ^ x7
+    ulong y4 = y1 ^ x3
+    ulong y12 = y13 ^ y14
+    ulong y2 = y1 ^ x0
+    ulong y5 = y1 ^ x6
+    ulong y3 = y5 ^ y8
+    ulong t1 = x4 ^ y12
+    ulong y15 = t1 ^ x5
+    ulong y20 = t1 ^ x1
+    ulong y6 = y15 ^ x7
+    ulong y10 = y15 ^ t0
+    ulong y11 = y20 ^ y9
+    ulong y7 = x7 ^ y11
+    ulong y17 = y10 ^ y11
+    ulong y19 = y10 ^ y8
+    ulong y16 = t0 ^ y11
+    ulong y21 = y13 ^ y16
+    ulong y18 = x0 ^ y16
+    ulong t2 = y12 & y15
+    ulong t3 = y3 & y6
+    ulong t4 = t3 ^ t2
+    ulong t5 = y4 & x7
+    ulong t6 = t5 ^ t2
+    ulong t7 = y13 & y16
+    ulong t8 = y5 & y1
+    ulong t9 = t8 ^ t7
+    ulong t10 = y2 & y7
+    ulong t11 = t10 ^ t7
+    ulong t12 = y9 & y11
+    ulong t13 = y14 & y17
+    ulong t14 = t13 ^ t12
+    ulong t15 = y8 & y10
+    ulong t16 = t15 ^ t12
+    ulong t17 = t4 ^ t14
+    ulong t18 = t6 ^ t16
+    ulong t19 = t9 ^ t14
+    ulong t20 = t11 ^ t16
+    ulong t21 = t17 ^ y20
+    ulong t22 = t18 ^ y19
+    ulong t23 = t19 ^ y21
+    ulong t24 = t20 ^ y18
+    ulong t25 = t21 ^ t22
+    ulong t26 = t21 & t23
+    ulong t27 = t24 ^ t26
+    ulong t28 = t25 & t27
+    ulong t29 = t28 ^ t22
+    ulong t30 = t23 ^ t24
+    ulong t31 = t22 ^ t26
+    ulong t32 = t31 & t30
+    ulong t33 = t32 ^ t24
+    ulong t34 = t23 ^ t33
+    ulong t35 = t27 ^ t33
+    ulong t36 = t24 & t35
+    ulong t37 = t36 ^ t34
+    ulong t38 = t27 ^ t36
+    ulong t39 = t29 & t38
+    ulong t40 = t25 ^ t39
+    ulong t41 = t40 ^ t37
+    ulong t42 = t29 ^ t33
+    ulong t43 = t29 ^ t40
+    ulong t44 = t33 ^ t37
+    ulong t45 = t42 ^ t41
+    ulong z0 = t44 & y15
+    ulong z1 = t37 & y6
+    ulong z2 = t33 & x7
+    ulong z3 = t43 & y16
+    ulong z4 = t40 & y1
+    ulong z5 = t29 & y7
+    ulong z6 = t42 & y11
+    ulong z7 = t45 & y17
+    ulong z8 = t41 & y10
+    ulong z9 = t44 & y12
+    ulong z10 = t37 & y3
+    ulong z11 = t33 & y4
+    ulong z12 = t43 & y13
+    ulong z13 = t40 & y5
+    ulong z14 = t29 & y2
+    ulong z15 = t42 & y9
+    ulong z16 = t45 & y14
+    ulong z17 = t41 & y8
+    ulong t46 = z15 ^ z16
+    ulong t47 = z10 ^ z11
+    ulong t48 = z5 ^ z13
+    ulong t49 = z9 ^ z10
+    ulong t50 = z2 ^ z12
+    ulong t51 = z2 ^ z5
+    ulong t52 = z7 ^ z8
+    ulong t53 = z0 ^ z3
+    ulong t54 = z6 ^ z7
+    ulong t55 = z16 ^ z17
+    ulong t56 = z12 ^ t48
+    ulong t57 = t50 ^ t53
+    ulong t58 = z4 ^ t46
+    ulong t59 = z3 ^ t54
+    ulong t60 = t46 ^ t57
+    ulong t61 = z14 ^ t57
+    ulong t62 = t52 ^ t58
+    ulong t63 = t49 ^ t58
+    ulong t64 = z4 ^ t59
+    ulong t65 = t61 ^ t62
+    ulong t66 = z1 ^ t63
+    ulong s0 = t59 ^ t63
+    ulong s6 = t56 ^ ~t62
+    ulong s7 = t48 ^ ~t60
+    ulong t67 = t64 ^ t65
+    ulong s3 = t53 ^ t66
+    ulong s4 = t51 ^ t66
+    ulong s5 = t47 ^ t65
+    ulong s1 = t64 ^ ~s3
+    ulong s2 = t55 ^ ~t67
+    q[7] = s0
+    q[6] = s1
+    q[5] = s2
+    q[4] = s3
+    q[3] = s4
+    q[2] = s5
+    q[1] = s6
+    q[0] = s7
+}

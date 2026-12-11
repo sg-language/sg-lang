@@ -3,7 +3,7 @@
 // length up to 18, sealed, opened and found the same; a sealed message with each of its bits
 // changed in turn, and with another nonce, another key and other bytes beside it, refused with
 // zeros where the text would be; a message shorter than a tag refused; an empty text, which is a
-// tag alone; and a key written as text, which is `***`.
+// tag alone, and whose tag is checked as any other; and a key written as text, which is `***`.
 
 List<byte> counted(nint from, nint count) {
     var bytes = List<byte>()
@@ -107,6 +107,21 @@ void main() {
     var tag = List<byte>.repeat(0, 16)
     key.seal(read nonce, read empty, read beside, ref tag)
     print($"{Hex.encode(read tag)} {key.open(read nonce, read tag, read beside, ref empty) is Ok}")
+
+    // A tag alone is checked as the tag of any text is: each of its bits changed in turn, a tag
+    // of zeros, and the right tag beside other bytes or under another nonce, are refused.
+    int tagBits = 0
+    for bit in 0..128 {
+        tag[bit / 8] ^= (byte)(1 << (bit % 8))
+        if refused(read key, read nonce, read tag, read beside) {
+            tagBits += 1
+        }
+        tag[bit / 8] ^= (byte)(1 << (bit % 8))
+    }
+    print($"{tagBits} of 128 changed bits of a tag alone refused")
+    var noTag = List<byte>.repeat(0, 16)
+    print($"a tag of zeros: {refused(read key, read nonce, read noTag, read beside)}, and with nothing beside it: {refused(read key, read nonce, read noTag, read counted(0, 0))}")
+    print($"a tag alone beside other bytes: {refused(read key, read nonce, read tag, read counted(1, 6))}, under another nonce: {refused(read key, read other, read tag, read beside)}")
 
     // A key is never written, and an error says nothing of the bytes.
     print(key)

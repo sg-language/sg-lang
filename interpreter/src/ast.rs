@@ -1465,6 +1465,18 @@ pub enum SystemCall {
     /// eight words of a SHA-512 or a SHA-384 by the processor's SHA-512 instructions (ARMv8.2;
     /// choice 3317); `false`, with nothing done, where there are none (and always when interpreted).
     Sha512Hardware,
+    /// `System.aesKeyHardware(read secret, ref rounds)`: the round keys of a key of AES of 16 or
+    /// 32 bytes, 16 bytes for each of its 11 or 15, by the processor's AES instructions (ARM64;
+    /// choice 3333); `false`, with nothing done, where there are none (and always when
+    /// interpreted).
+    AesKeyHardware,
+    /// `System.aesCounterHardware(read rounds, ref counter, read input, ref output)`: the bytes of
+    /// `input` in counter mode under round keys, the count in the last four bytes of the 16 of
+    /// `counter` left where the next block takes it; `false` as above.
+    AesCounterHardware,
+    /// `System.ghashHardware(read h, ref y, read blocks)`: whole blocks of 16 bytes taken into the
+    /// 16 bytes of a GHASH by the processor's product without carries; `false` as above.
+    GhashHardware,
     /// `System.barrier(value)`: the value as it is, which the C compiler knows nothing of after
     /// the call (choice 3316): what it would make of a mask (a branch, an early end of a loop)
     /// it cannot make of a value it does not know.

@@ -364,6 +364,7 @@ const CLOCK_RUNTIME: &str = concat!("\n", include_str!("runtime/clock.c"));
 /// system, `sg_crc32_hw` gives -1 and `sg_sha256_hw` false, and `std` works the sums out in SG:
 /// the same bytes either way, which the tests hold the two to.
 const HARDWARE_HASH_RUNTIME: &str = concat!("\n", include_str!("runtime/hardware_hash.c"));
+const HARDWARE_AES_RUNTIME: &str = concat!("\n", include_str!("runtime/hardware_aes.c"));
 
 /// The nearest `double` to a decimal number by Eisel and Lemire's way (choice 3244), with its
 /// table of the powers of five in 128 bits: what `double.parse` asks before the C library, in a
@@ -1207,6 +1208,10 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     }
     if emitter.made.contains("hardware hash") {
         out.push_str(HARDWARE_HASH_RUNTIME);
+    }
+    // After the sums: it asks which instructions the processor has as they do.
+    if emitter.made.contains("hardware aes") {
+        out.push_str(HARDWARE_AES_RUNTIME);
     }
     if floats {
         out.push_str(crate::shortest::tables());
@@ -12320,7 +12325,10 @@ impl<'a> Emitter<'a> {
     fn system_glue(&mut self, call: SystemCall, result: &Ty, span: Span) -> Res<&'static str> {
         // The sums of the processor's instructions touch no file and can fail with no error of the
         // system: a program built without an operating system has them too (choice 2971).
-        let hardware = matches!(call, SystemCall::Crc32Hardware | SystemCall::Sha256Hardware | SystemCall::Sha512Hardware | SystemCall::Barrier);
+        let hardware = matches!(
+            call,
+            SystemCall::Crc32Hardware | SystemCall::Sha256Hardware | SystemCall::Sha512Hardware | SystemCall::AesKeyHardware | SystemCall::AesCounterHardware | SystemCall::GhashHardware | SystemCall::Barrier
+        );
         if !hardware {
             self.made.insert("files".to_string());
             self.io_error(span)?;
@@ -12852,6 +12860,28 @@ impl<'a> Emitter<'a> {
                     vec![Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int(IntTy::Ulong))))), read_bytes()],
                     "return a0.len == 8 && sg_sha512_hw(a0.ptr, a1.ptr, a1.len / 128);".to_string(),
                 )
+            }
+            // AES-GCM by the processor's instructions (choice 3333): none in a program built without
+            // an operating system, as for the sums above.
+            SystemCall::AesKeyHardware | SystemCall::AesCounterHardware | SystemCall::GhashHardware => {
+                let ref_bytes = || Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int(IntTy::Byte)))));
+                let (name, params, body) = match call {
+                    SystemCall::AesKeyHardware => ("sg_system_aes_key_hardware", vec![read_bytes(), ref_bytes()], "return sg_aes_key_hw(a0.ptr, a0.len, a1.ptr, a1.len);"),
+                    SystemCall::AesCounterHardware => (
+                        "sg_system_aes_counter_hardware",
+                        vec![read_bytes(), ref_bytes(), read_bytes(), ref_bytes()],
+                        "return sg_aes_ctr_hw(a0.ptr, a0.len, a1.ptr, a1.len, a2.ptr, a2.len, a3.ptr, a3.len);",
+                    ),
+                    _ => ("sg_system_ghash_hardware", vec![read_bytes(), ref_bytes(), read_bytes()], "return sg_ghash_hw(a0.ptr, a0.len, a1.ptr, a1.len, a2.ptr, a2.len);"),
+                };
+                if self.written_stmts.is_some() {
+                    let unused: String = (0..params.len()).map(|i| format!("(void)a{i}; ")).collect();
+                    (name, params, format!("{unused}return false;"))
+                } else {
+                    self.made.insert("hardware hash".to_string());
+                    self.made.insert("hardware aes".to_string());
+                    (name, params, body.to_string())
+                }
             }
             // The value through an empty piece of assembly that is said to change it: what comes
             // out is a value the compiler knows nothing of (choice 3316).
