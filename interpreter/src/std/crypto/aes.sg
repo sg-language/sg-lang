@@ -35,10 +35,13 @@
 // DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+// `sg_evercrypt_seal` and `sg_evercrypt_open` are EverCrypt's `EverCrypt_AEAD_encrypt_expand`
+// and `EverCrypt_AEAD_decrypt_expand`, with a nonce of 12 bytes and an address for a place that
+// holds nothing, which EverCrypt copies from with `memcpy` (see `hacl/aesgcm.c`).
 extern "./hacl/aesgcm.c" {
     int sg_evercrypt_ready()
-    byte EverCrypt_AEAD_encrypt_expand(byte algorithm, raw byte key, raw byte nonce, uint nonceLength, raw byte data, uint dataLength, raw byte input, uint inputLength, raw byte output, raw byte tag)
-    byte EverCrypt_AEAD_decrypt_expand(byte algorithm, raw byte key, raw byte nonce, uint nonceLength, raw byte data, uint dataLength, raw byte input, uint inputLength, raw byte tag, raw byte output)
+    byte sg_evercrypt_seal(byte algorithm, raw byte key, raw byte nonce, raw byte extra, uint extraLength, raw byte plain, uint plainLength, raw byte sealed, raw byte tag)
+    byte sg_evercrypt_open(byte algorithm, raw byte key, raw byte nonce, raw byte extra, uint extraLength, raw byte sealed, uint sealedLength, raw byte tag, raw byte plain)
 }
 
 // A key of AES-128-GCM, made from 16 secret bytes. It is not copied, not compared, written as
@@ -167,7 +170,7 @@ void aesGcmSeal(read List<byte> held, read byte[12] nonce, read byte[] plain, re
     // The tag through a place of its own: a C function is given one address of `sealed`.
     var tag = byte[16]
     if aesProven(read held) {
-        byte answer = unsafe EverCrypt_AEAD_encrypt_expand(aesProvenName(read held), held.pointer(), nonce.pointer(), 12, extra.pointer(), (uint)extra.length(), plain.pointer(), (uint)length, sealed.pointer(), tag.pointer())
+        byte answer = unsafe sg_evercrypt_seal(aesProvenName(read held), held.pointer(), nonce.pointer(), extra.pointer(), (uint)extra.length(), plain.pointer(), (uint)length, sealed.pointer(), tag.pointer())
         if answer != ProvenDone {
             panic($"the proven code of AES-GCM does not run on the processor it said it runs on (it answers {answer})")
         }
@@ -196,7 +199,7 @@ Result<void, CryptoError> aesGcmOpen(read List<byte> held, read byte[12] nonce, 
     var tag = byte[16]
     tag.copyFrom(sealed[length..])
     if aesProven(read held) {
-        byte answer = unsafe EverCrypt_AEAD_decrypt_expand(aesProvenName(read held), held.pointer(), nonce.pointer(), 12, extra.pointer(), (uint)extra.length(), sealed.pointer(), (uint)length, tag.pointer(), plain.pointer())
+        byte answer = unsafe sg_evercrypt_open(aesProvenName(read held), held.pointer(), nonce.pointer(), extra.pointer(), (uint)extra.length(), sealed.pointer(), (uint)length, tag.pointer(), plain.pointer())
         if answer == ProvenWrongTag {
             Memory.zeroSecurely(ref plain)
             return Error(CryptoError.Invalid)

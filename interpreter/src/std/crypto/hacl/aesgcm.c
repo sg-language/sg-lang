@@ -37,3 +37,25 @@ int sg_evercrypt_ready(void) {
     }
     return EverCrypt_AutoConfig2_has_aesni() && EverCrypt_AutoConfig2_has_pclmulqdq() && EverCrypt_AutoConfig2_has_avx() && EverCrypt_AutoConfig2_has_sse() && EverCrypt_AutoConfig2_has_movbe();
 }
+
+/* EverCrypt copies the bytes after the last whole block of a text, and of what goes beside it,
+   with `memcpy`, also where there are none, and counts from their address to get there. A
+   place of SG that holds nothing may have no address (NULL), and C gives neither `memcpy` nor
+   an addition a NULL, even for no bytes: glibc says so of `memcpy`, and the sanitizers stop a
+   program that does it. An empty place is given the address of a byte of its own here, which
+   nothing reads and nothing writes, since no byte of it is copied. */
+static uint8_t sg_evercrypt_none[1];
+
+static uint8_t *sg_evercrypt_place(uint8_t *place) {
+    return place != NULL ? place : sg_evercrypt_none;
+}
+
+/* `EverCrypt_AEAD_encrypt_expand` with a nonce of 12 bytes, every place given an address. */
+uint8_t sg_evercrypt_seal(uint8_t algorithm, uint8_t *key, uint8_t *nonce, uint8_t *extra, uint32_t extra_length, uint8_t *plain, uint32_t plain_length, uint8_t *sealed, uint8_t *tag) {
+    return EverCrypt_AEAD_encrypt_expand(algorithm, key, nonce, 12, sg_evercrypt_place(extra), extra_length, sg_evercrypt_place(plain), plain_length, sg_evercrypt_place(sealed), tag);
+}
+
+/* `EverCrypt_AEAD_decrypt_expand` with a nonce of 12 bytes, every place given an address. */
+uint8_t sg_evercrypt_open(uint8_t algorithm, uint8_t *key, uint8_t *nonce, uint8_t *extra, uint32_t extra_length, uint8_t *sealed, uint32_t sealed_length, uint8_t *tag, uint8_t *plain) {
+    return EverCrypt_AEAD_decrypt_expand(algorithm, key, nonce, 12, sg_evercrypt_place(extra), extra_length, sg_evercrypt_place(sealed), sealed_length, tag, sg_evercrypt_place(plain));
+}

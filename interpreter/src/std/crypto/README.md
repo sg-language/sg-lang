@@ -67,7 +67,10 @@ Each file is read for a program that names one of its types.
 
 - `crypto.sg`: `ChaCha20Poly1305`, `CryptoError`.
 - `aes.sg`: `Aes128Gcm`, `Aes256Gcm`, GCM, and the AES without tables.
-- `hacl/chacha20poly1305.c`, `hacl/aesgcm.c`: the files of HACL\* each is made of.
+- `hacl/chacha20poly1305.c`, `hacl/aesgcm.c`: the files of HACL\* each is made of. `aesgcm.c` has three
+  functions of `std`'s own after them: `sg_evercrypt_ready`, which asks the processor once, and
+  `sg_evercrypt_seal` and `sg_evercrypt_open`, which call EverCrypt with an address for a place that holds
+  nothing (EverCrypt gives such an address to `memcpy`, and a NULL is not to be given it).
 - `hacl/config.h`: where the assembly of HACL\* is compiled.
 
 The tests are in [`tests/std/crypto/`](../../../tests/std/crypto): the examples of RFC 8439 and of the paper of
