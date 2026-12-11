@@ -225,7 +225,7 @@ Sha512	library type	Types of the library	a type of the library, in SHA-2, HMAC a
 Signal	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#signals
 SignalListener	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#signals
 Signals	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#signals
-Signature	library type	Types of the library	a type of the library, in Signatures and key exchange		https://sg-lang.org/library/signatures#the-two-algorithms
+Signature	library type	Types of the library	a type of the library, in Signatures and key exchange		https://sg-lang.org/library/signatures#the-algorithms
 SocketAddress	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#socketaddress
 SpecialKind	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#specialvalue-and-specialkind
 SpecialValue	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#specialvalue-and-specialkind

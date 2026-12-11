@@ -4,9 +4,12 @@
 // What is measured: `Bytes.equalInConstantTime` over bytes that differ at the first place and at
 // the last; a key of AES made from zeros and from random bytes; a text sealed under a key of
 // zeros and under a random one; zeros and a random text sealed under one key; a sealed
-// message refused for the first byte of its tag and for the last; and a message signed by ECDSA
-// over P-256 under the key 1 and under a random one, which times the nonce SG makes from the key
-// (RFC 6979) with the arithmetic of HACL*. Built with `-DSG_NO_HARDWARE`
+// message refused for the first byte of its tag and for the last; a message signed by ECDSA over
+// P-256 under the key 1 and under a random one, which times the nonce SG makes from the key (RFC
+// 6979) with the arithmetic of HACL*; the same over P-384, whose points are SG's own; and the
+// public key of P-384 of the key 1 and of a random one, where SG's points multiply the key itself:
+// the key 1 takes the point at infinity from the tables for all its places of four bits but the
+// last, and adds it. Built with `-DSG_NO_HARDWARE`
 // the AES and the GHASH are the ones without tables. It is a release build that is measured
 // (choice 3334); the count of measurements may be given as the first word of the command line.
 //
@@ -247,6 +250,38 @@ void signed(nint count, ref Random random, ref List<long> times, ref List<byte> 
     }
 }
 
+// Times `sign` of ECDSA over P-384 (`publicKey` where `ofPublic`): class 0 under the key 1, class
+// 1 under a random one, a tenth as often as the others.
+void signed384(bool ofPublic, nint count, ref Random random, ref List<long> times, ref List<byte> classes) {
+    var drawn = byte[48]
+    var secret = byte[48]
+    var message = "a message".asBytes()
+    for _ in 0..count {
+        byte class = random.nextBool() ? 1 : 0
+        random.fill(ref drawn)
+        byte kept = class * 255
+        for i in 0..48 {
+            secret[i] = drawn[i] & kept
+        }
+        secret[47] = secret[47] | (1 - class)
+        var key = PrivateKey.ecdsaP384(read secret) ?? panic("a random key of P-384 is one but once in 2^190 draws")
+        settle(ref random)
+        var start = Instant.now()
+        if ofPublic {
+            var made = key.publicKey()
+            long took = start.elapsed().nanoseconds()
+            times.add(took)
+            _ = read made
+        } else {
+            var signature = key.sign(Signature.EcdsaP384Sha384, message) ?? panic("a key of ECDSA signs by ECDSA")
+            long took = start.elapsed().nanoseconds()
+            times.add(took)
+            _ = read signature
+        }
+        classes.add(class)
+    }
+}
+
 // The largest |t| of one thing measured `count` times.
 double measured(nint what, nint count, ref Random random) {
     var times = List<long>()
@@ -268,8 +303,10 @@ double measured(nint what, nint count, ref Random random) {
             sealed(false, many, ref random, ref times, ref classes)
         } else if what == 5 {
             refused(many, ref random, ref times, ref classes)
-        } else {
+        } else if what == 6 {
             signed(many / 10, ref random, ref times, ref classes)
+        } else {
+            signed384(what == 8, many / 10, ref random, ref times, ref classes)
         }
     }
     return worst(read times, read classes)
@@ -281,7 +318,7 @@ void main(List<string> args) {
         measurements = nint.parse(args[0]) ?? panic("the count of measurements is a number")
     }
     var random = Random.fromSystem()
-    var names = string[7] { "a sum that stops early", "equalInConstantTime", "a key made", "seal, of the key", "seal, of the text", "open, of the tag", "an ECDSA signature, of the key" }
+    var names = string[9] { "a sum that stops early", "equalInConstantTime", "a key made", "seal, of the key", "seal, of the text", "open, of the tag", "an ECDSA signature, of the key", "an ECDSA signature over P-384, of the key", "a public key of P-384, of the key" }
     bool failed = false
     double control = measured(0, measurements, ref random)
     print($"{names[0]}: |t| = {control:F1}")
@@ -289,12 +326,12 @@ void main(List<string> args) {
         print("FAILED: the test does not see a leak that is there")
         failed = true
     }
-    for what in 1..7 {
+    for what in 1..9 {
         nint count = measurements
         bool leaks = true
         for _ in 0..3 {
             double t = measured(what, count, ref random)
-            nint shown = what == 6 ? count / 10 : count
+            nint shown = what >= 6 ? count / 10 : count
             print($"{names[what]}: |t| = {t:F1} over {shown} measurements")
             if t < Limit {
                 leaks = false

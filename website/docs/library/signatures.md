@@ -16,18 +16,20 @@ inside the module `std`, beside the [keys that seal messages](crypto.md).
 |---|---|
 | `PrivateKey PrivateKey.ed25519(read byte[32] seed)` | A key of Ed25519, from its seed of 32 secret bytes |
 | `Result<PrivateKey, CryptoError> PrivateKey.ecdsaP256(read byte[32] secret)` | A key of ECDSA over P-256, from its secret number, big-endian; `Invalid` when it is zero or not below the order of the curve |
+| `Result<PrivateKey, CryptoError> PrivateKey.ecdsaP384(read byte[48] secret)` | The same over P-384, from 48 bytes |
 | `PublicKey key.publicKey()` | The public key of a private key |
 | `Result<List<byte>, CryptoError> key.sign(Signature algorithm, read byte[] message)` | The signature of `message`; `Invalid` when the key does not sign by `algorithm` |
 | `Result<PublicKey, CryptoError> PublicKey.ed25519(read byte[32] key)` | A public key of Ed25519, from its 32 bytes; `Invalid` when they are not a point of the curve |
 | `Result<PublicKey, CryptoError> PublicKey.ecdsaP256(read byte[65] point)` | A public key of ECDSA over P-256, from its point uncompressed (`0x04`, then x and y); `Invalid` when it is not a point of the curve |
+| `Result<PublicKey, CryptoError> PublicKey.ecdsaP384(read byte[97] point)` | The same over P-384, x and y of 48 bytes each |
 | `Result<void, CryptoError> key.verify(Signature algorithm, read byte[] message, read byte[] signature)` | `Ok` when `signature` is one the private key made over `message` by `algorithm`, else `Invalid` |
 | `X25519 X25519(read byte[32] secret)` | A secret of a key exchange over Curve25519 |
 | `Result<P256, CryptoError> P256(read byte[32] secret)` | A secret of a key exchange over P-256; `Invalid` when it is zero or not below the order of the curve |
 | `byte[32] x.publicValue()`, `byte[65] p.publicValue()` | The public value sent to the other side |
 | `Result<void, CryptoError> x.agree(read byte[32] theirs, ref byte[32] agreed)` | The secret both sides share, from the other side's public value (65 bytes for `P256`); it ends the secret. `Invalid`, and zeros, when the value is not one |
 
-`Signature` is an `open` enum of the algorithms: `Ed25519`, and `EcdsaP256Sha256`. More come (ECDSA over P-384,
-RSA), so a `match` on it ends in `_`.
+`Signature` is an `open` enum of the algorithms: `Ed25519`, `EcdsaP256Sha256` and `EcdsaP384Sha384`. More come
+(RSA), so a `match` on it ends in `_`.
 
 ## Signing and checking
 
@@ -73,17 +75,20 @@ Invalid
 `Invalid` says that a signature does not hold and nothing else: not whether the message, the signature or the
 key was the wrong one.
 
-## The two algorithms
+## The algorithms
 
 - **Ed25519** (RFC 8032) signs the message itself, the same way each time, in 64 bytes. It is the one to choose
   where a program decides.
 - **ECDSA over P-256 with SHA-256** (FIPS 186-5), `EcdsaP256Sha256`, is what most certificates of TLS hold and
   what JWT calls `ES256`. Its signature is DER, as TLS and a certificate write it: a SEQUENCE of the two numbers
   r and s, 70 to 72 bytes, seldom fewer. A check takes DER and nothing looser.
+- **ECDSA over P-384 with SHA-384**, `EcdsaP384Sha384`, is the same over a larger curve: the roots and the
+  intermediate certificates of many chains of TLS are signed with it, and JWT calls it `ES384`. Its signature is
+  102 to 104 bytes of DER, seldom fewer.
 
 ECDSA needs a number of its own for each signature, which must never be used twice nor be guessed: one that is
-lets anyone work the key out. Here it is made as RFC 6979 makes it, from the key and the message, and 32 random
-bytes of `SecureRandom` are mixed in, as [draft-irtf-cfrg-det-sigs-with-noise](https://datatracker.ietf.org/doc/draft-irtf-cfrg-det-sigs-with-noise/)
+lets anyone work the key out. Here it is made as RFC 6979 makes it, from the key and the message, and as many
+random bytes of `SecureRandom` as the key has (32 over P-256, 48 over P-384) are mixed in, as [draft-irtf-cfrg-det-sigs-with-noise](https://datatracker.ietf.org/doc/draft-irtf-cfrg-det-sigs-with-noise/)
 says. So a poor source of random bytes cannot give the key away, and neither can a fault that makes the same
 number twice; and two signatures of one message differ:
 
@@ -129,9 +134,9 @@ its own algorithm cannot turn a key into another kind, which is how tokens have 
 none`, or a public key of RSA taken as the secret of HMAC).
 
 The keys are types with nothing of their own to show: a program makes one from bytes and asks it to sign or
-to check, and does not take it apart. They are made from bytes the program has: 32 random bytes from
+to check, and does not take it apart. They are made from bytes the program has: random bytes from
 `SecureRandom`, or a key it was given. A number of P-256 drawn at random is not below the order of the curve
-about once in 2³² draws: `Invalid`, and the program draws again.
+about once in 2³² draws: `Invalid`, and the program draws again. One of P-384 is not about once in 2¹⁹⁰.
 
 ## Key exchange
 
@@ -203,10 +208,15 @@ How long signing, an exchange and making a key take says nothing of a key, in a 
 
 The arithmetic of the curves is the C of [HACL\*](https://hacl-star.github.io), proven to be memory safe, to
 compute what the standards say, and to take a time that does not depend on a secret: Curve25519 for `X25519`
-and for Ed25519, P-256 for ECDSA and for `P256`, and its SHA-512 inside Ed25519. The hash of ECDSA, the number
-of each signature, the DER and every check of a length are SG's own. As with [encryption](crypto.md), a program
-that uses a key of this page carries that C, under the MIT licence of HACL\*; one that does not carries none of
-it, and a program built with `--freestanding` has none of these keys.
+and for Ed25519, P-256 for ECDSA and for `P256`, and its SHA-512 inside Ed25519. HACL\* has no P-384: its
+field and its scalars are the C that [fiat-crypto](https://github.com/mit-plv/fiat-crypto) generates, proven
+correct and free of branches on what it computes, as Go and RustCrypto take it, and its points are SG's own, by
+the complete formulas of Renes, Costello and Batina, which add any two points with no branch. A program that
+signs or checks over P-384 works out the multiples of the generator the first time it does, about 203 KB it then
+keeps. The hash of ECDSA, the number of each signature, the DER and every check of a length are SG's own. As
+with [encryption](crypto.md), a program that uses a key of this page carries that C, under the MIT licence of
+HACL\* and of fiat-crypto; one that does not carries none of it, and a program built with `--freestanding`
+cannot sign, check or exchange with these keys.
 
 An Ed25519 key of small or mixed order, which RFC 8032 lets a verifier take or refuse, is taken, as by a verifier
 that does not multiply by the cofactor.

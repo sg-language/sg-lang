@@ -1,45 +1,55 @@
 error: expected `read byte[32]`, found `read byte[]`
-  --> crypto/error_signature_use.sg:7:37
- 7 |     var signer = PrivateKey.ed25519(bytes[0..32])
+  --> crypto/error_signature_use.sg:8:37
+ 8 |     var signer = PrivateKey.ed25519(bytes[0..32])
    |                                     ^^^^^^^^^^^^
 
 error: expected `read byte[65]`, found `read byte[64]`
-  --> crypto/error_signature_use.sg:13:39
- 13 |     var checker = PublicKey.ecdsaP256(read point)
+  --> crypto/error_signature_use.sg:14:39
+ 14 |     var checker = PublicKey.ecdsaP256(read point)
     |                                       ^^^^^^^^^^
 
+error: expected `read byte[97]`, found `read byte[65]`
+  --> crypto/error_signature_use.sg:19:39
+ 19 |     var checker = PublicKey.ecdsaP384(read point)
+    |                                       ^^^^^^^^^^
+
+error: expected `read byte[48]`, found `read byte[32]`
+  --> crypto/error_signature_use.sg:24:39
+ 24 |     var signer = PrivateKey.ecdsaP384(read secret)
+    |                                       ^^^^^^^^^^^
+
 error: a `PrivateKey` is made by its functions, not field by field
-  --> crypto/error_signature_use.sg:17:18
- 17 |     var signer = PrivateKey { held = List<byte>() }
+  --> crypto/error_signature_use.sg:28:18
+ 28 |     var signer = PrivateKey { held = List<byte>() }
     |                  ^^^^^^^^^^
-  hint: `PrivateKey.ed25519(read seed)`, or `PrivateKey.ecdsaP256(read secret)`, which gives a `Result`
+  hint: `PrivateKey.ed25519(read seed)`, or `PrivateKey.ecdsaP256(read secret)` or `PrivateKey.ecdsaP384(read secret)`, which give a `Result`
 
 error: `==` compares the values, and `PrivateKey` is not `IEquatable`
   `PrivateKey` is a built-in type, and it is not `IEquatable`
-  --> crypto/error_signature_use.sg:25:11
- 25 |     print(a == b)
+  --> crypto/error_signature_use.sg:36:11
+ 36 |     print(a == b)
     |           ^^^^^^
 
 error: `PublicKey` cannot be written as text: it is not `IFormattable`
   `PublicKey` is a built-in type, and it is not `IFormattable`
-  --> crypto/error_signature_use.sg:31:11
- 31 |     print(signer.publicKey())
+  --> crypto/error_signature_use.sg:42:11
+ 42 |     print(signer.publicKey())
     |           ^^^^^^^^^^^^^^^^^^
 
 error: `mine` was moved and can no longer be used
-  --> crypto/error_signature_use.sg:39:9
- 39 |     try mine.agree(read secret, ref agreed)
+  --> crypto/error_signature_use.sg:50:9
+ 50 |     try mine.agree(read secret, ref agreed)
     |         ^^^^
   it was moved here:
-  --> crypto/error_signature_use.sg:38:9
- 38 |     try mine.agree(read secret, ref agreed)
+  --> crypto/error_signature_use.sg:49:9
+ 49 |     try mine.agree(read secret, ref agreed)
     |         ^^^^
 
 error: `a` was moved and can no longer be used
-  --> crypto/error_signature_use.sg:51:11
- 51 |     print(a)
+  --> crypto/error_signature_use.sg:62:11
+ 62 |     print(a)
     |           ^
   it was moved here:
-  --> crypto/error_signature_use.sg:50:11
- 50 |     taken(a)
+  --> crypto/error_signature_use.sg:61:11
+ 61 |     taken(a)
     |           ^

@@ -97,6 +97,12 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
    hashes with. The C files of HACL\* give the same names to functions each keeps to itself, so in the one file of
    C of a program each such name is given one of its file's own.
 
+   *Built with the other half of the third slice ([choices 3344 and
+   3345](../../decisions/2026-12-11.md#signatures-ecdsa-over-p-384)):* the field of P-384 and its scalars too
+   from fiat-crypto (`p384_64.c`, `p384_scalar_64.c`), two files of one commit of 64 bits in
+   `src/runtime/fiat/`, held to their hashes as HACL\*'s are; of fiat-crypto's three licences the MIT licence goes
+   with the compiler, and the C file of `std` that takes them in carries it, since they carry none.
+
    SHA-2 is not taken: it is SG's own, as SHA-256 is today, handed to the processor's instructions (choices
    [1409](../../decisions/2026-11-19.md#126-the-library-sha-256-and-hmac) and
    [1657](../../decisions/2026-11-21.md#151-sha-256-hmac-crc-32-and-adler-32-measured-against-rust-and-zig));
@@ -224,6 +230,13 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
    `key.publicKey()`), signs and checks by the algorithms of its kind alone, and gives `Invalid` for another.
    `sign` gives a new list: `List<byte> signature = try signer.sign(Signature.EcdsaP256Sha256, read message)`.
    An ECDSA signature is DER (choice 3337), and its number is RFC 6979's with random bytes mixed in (choice 3338).
+
+   *Built with the other half of the slice ([choices 3343 and
+   3346](../../decisions/2026-12-11.md#signatures-ecdsa-over-p-384)):* `PrivateKey.ecdsaP384(read byte[48]
+   secret)`, `PublicKey.ecdsaP384(read byte[97] point)` and `Signature.EcdsaP384Sha384`, and no other pairing of
+   P-384 with a hash. Its points are SG's: the complete formulas of Renes, Costello and Batina, a table of 15
+   multiples read whole for each four bits of a scalar, and the multiples of the generator for its 96 places,
+   about 203 KB, found the first time a program needs them.
 
 10. **`ISigner`, for a key that is not in memory:** TLS and JWT sign through an interface that `PrivateKey`
     implements, so that a key kept by a cloud's key service or a hardware module signs without leaving it.
@@ -357,7 +370,9 @@ time that does not depend on a secret is a test of safety, and runs from the sli
   is measured with secrets chosen to differ, by a test of statistics (dudect's), in the tests of every release.
   *Built with the second slice:* `tests/timing/constant_time.sg`, which `tests/constant_time.rs` builds and runs
   with the other tests, for the comparison and for AES-GCM with and without the instructions of the processor;
-  *with the third slice,* for a signature of ECDSA under two keys, which times the number SG makes from the key.
+  *with the third slice,* for a signature of ECDSA under two keys, which times the number SG makes from the key,
+  over P-256 and over P-384, and for the public key of a key of P-384, which times SG's points with the key as
+  the scalar: a signature does not show them, its nonce being drawn afresh under either key.
   It holds for a release build: a debug build makes no such promise ([choice 3334](../../decisions/2026-12-11.md#encryption-aes-gcm)).
 - **The bit of the processor for such time** (DIT on ARM64, DOITM on x86-64), which Go since 1.24 and BoringSSL
   set around their cryptography, is not set yet: *open,* measured and decided as a piece of work of its own
@@ -381,7 +396,9 @@ The first four are built before the preview, the fifth after it (choices
 3. **Signatures and key exchange,** in two halves ([choice
    3335](../../decisions/2026-12-11.md#signatures-and-key-exchange-x25519-p-256-ed25519-and-ecdsa)). The first,
    *built on 11 December 2026 (choices 3335 to 3342):* X25519, the exchange over P-256, Ed25519 and ECDSA over
-   P-256, over the C of HACL\*. The second: ECDSA over P-384, its field from fiat-crypto and its points in SG.
+   P-256, over the C of HACL\*. The second, *built on 11 December 2026 ([choices 3343 to
+   3346](../../decisions/2026-12-11.md#signatures-ecdsa-over-p-384)):* ECDSA over P-384, its field and its scalars
+   from fiat-crypto and its points in SG.
 4. **Keys in files and RSA:** the reader of DER, PEM, PKCS #8, SPKI, `ISigner`, and RSA's signatures, whose keys
    are read from files.
 5. **Passwords,** after the preview: Argon2id on its threads, PBKDF2 verified, a verification against nothing.

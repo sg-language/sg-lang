@@ -53,7 +53,7 @@ fn main() {
 
 /// The files of HACL\* in `src/runtime/hacl/` (choice 3311), each by its path from there and its
 /// text, for `src/hacl.rs`: a file taken in needs no line of Rust. `README.md`, `SHA256SUMS` and
-/// `LICENSE.txt` at the top are not C.
+/// `LICENSE.txt` at the top are not C. Then those of fiat-crypto in `src/runtime/fiat/`.
 fn hacl_files(root: &str) {
     println!("cargo:rerun-if-changed=src/runtime/hacl");
     let top = Path::new(root).join("src").join("runtime").join("hacl");
@@ -73,6 +73,24 @@ fn hacl_files(root: &str) {
     files.sort();
     let mut code = String::from("/// The files of HACL* `std` carries, by their paths in `src/runtime/hacl/`.\npub(crate) static FILES: &[(&str, &str)] = &[\n");
     for (name, path) in &files {
+        code.push_str(&format!("    ({name:?}, include_str!({path:?})),\n"));
+    }
+    code.push_str("];\n");
+    // The C files of fiat-crypto in `src/runtime/fiat/` (choice 3345), by `fiat/` and their
+    // names: the folder is flat, and its other files are not C.
+    println!("cargo:rerun-if-changed=src/runtime/fiat");
+    let fiat = Path::new(root).join("src").join("runtime").join("fiat");
+    let mut taken: Vec<(String, String)> = Vec::new();
+    for entry in std::fs::read_dir(&fiat).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap().to_string();
+        if name.ends_with(".c") {
+            taken.push((format!("fiat/{name}"), path.to_str().unwrap().to_string()));
+        }
+    }
+    taken.sort();
+    code.push_str("/// The files of fiat-crypto `std` carries, by `fiat/` and their names in `src/runtime/fiat/`.\npub(crate) static FIAT: &[(&str, &str)] = &[\n");
+    for (name, path) in &taken {
         code.push_str(&format!("    ({name:?}, include_str!({path:?})),\n"));
     }
     code.push_str("];\n");
