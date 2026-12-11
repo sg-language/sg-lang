@@ -76,7 +76,7 @@ every rival.
   ([against C](../../../benchmarks/against-c.md)). No case read into a type then, where serde_json is at its
   fastest; since the second part of the third slice SG reads records of 100 MB into types in 0.259 s and into a
   `JsonValue` in 0.458 s ([library](../../../benchmarks/library.md#json)), and the others are measured into types
-  at the end of the part.
+  before the preview, when each module of the library is measured.
 
 ## How others do it
 

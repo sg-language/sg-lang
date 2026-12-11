@@ -129,8 +129,8 @@ copy (records of 2 MB into types in 5.11 ms and 4.81 ms, into a `JsonValue` in 8
 bytes larger. A program that uses `std.json` is read with the decoder, 6.5 ms more before the C compiler starts
 (40.8 ms and 47.3 ms), and is built for release in the time it took (643 ms and 644 ms); one that reads a struct
 of three fields and no `JsonValue` is 107 KB where the one that reads a `JsonValue` is 125 KB. Reading into types
-is measured against `serde_json` with its derive and Zig's `std.json` at the end of the part of JSON; until then
-the file of the decoder, `decode`, is among those not measured yet.
+is measured against `serde_json` with its derive and Zig's `std.json` before the preview, when each module of
+the library is measured; until then the file of the decoder, `decode`, is among those not measured yet.
 
 Since the third part of the third slice (10 December 2026, choices
 [3268 to 3272](../design/decisions/2026-12-10.md#a-jsonvalue-read-through-decode)) `Json.parse` is
@@ -224,8 +224,8 @@ than in the build before the slice, with 0.2% fewer instructions: the program of
 12 or 20 bytes on reads 1.4% to 2.6% later too, and moved 8, 16, 32 or 48 bytes as it did, so it is where the
 code lies and not what it is.
 
-The streams and reading in place are measured against `serde_json` and Zig's `std.json` at the end of the part
-of JSON; until then their files, `stream` and `inplace`, are among those not measured yet.
+The streams and reading in place are measured against `serde_json` and Zig's `std.json` before the preview,
+with the decoder; until then their files, `stream` and `inplace`, are among those not measured yet.
 
 <!-- site: end -->
 
