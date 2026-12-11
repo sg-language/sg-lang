@@ -1,0 +1,50 @@
+error: expected `read byte[16]`, found `read byte[]`
+  --> crypto/error_aes_gcm_use.sg:6:25
+ 6 |     var key = Aes128Gcm(bytes[0..16])
+   |                         ^^^^^^^^^^^^
+
+error: expected `read byte[16]`, found `read byte[32]`
+  --> crypto/error_aes_gcm_use.sg:12:25
+ 12 |     var key = Aes128Gcm(read secret)
+    |                         ^^^^^^^^^^^
+
+error: expected `read byte[32]`, found `read byte[16]`
+  --> crypto/error_aes_gcm_use.sg:18:25
+ 18 |     var key = Aes256Gcm(read secret)
+    |                         ^^^^^^^^^^^
+
+error: expected `read byte[32]`, found `read byte[24]`
+  --> crypto/error_aes_gcm_use.sg:24:25
+ 24 |     var key = Aes256Gcm(read secret)
+    |                         ^^^^^^^^^^^
+
+error: expected `read byte[12]`, found `read byte[]`
+  --> crypto/error_aes_gcm_use.sg:32:14
+ 32 |     key.seal(bytes[0..12], "".asBytes(), "".asBytes(), ref sealed)
+    |              ^^^^^^^^^^^^
+
+error: expected `read byte[12]`, found `read byte[8]`
+  --> crypto/error_aes_gcm_use.sg:40:14
+ 40 |     key.seal(read nonce, "".asBytes(), "".asBytes(), ref sealed)
+    |              ^^^^^^^^^^
+
+error: an `Aes256Gcm` is made by its functions, not field by field
+  --> crypto/error_aes_gcm_use.sg:44:15
+ 44 |     var key = Aes256Gcm { secret = byte[32] }
+    |               ^^^^^^^^^
+  hint: `Aes256Gcm(read secret)`, from 32 secret bytes (a `byte[32]`)
+
+error: `==` compares the values, and `Aes256Gcm` is not `IEquatable`
+  --> crypto/error_aes_gcm_use.sg:52:11
+ 52 |     print(a == b)
+    |           ^^^^^^
+  hint: add it to the definition: `Aes256Gcm : IDisposable, IFormattable, IEquatable`
+
+error: `a` was moved and can no longer be used
+  --> crypto/error_aes_gcm_use.sg:63:11
+ 63 |     print(a)
+    |           ^
+  it was moved here:
+  --> crypto/error_aes_gcm_use.sg:62:11
+ 62 |     taken(a)
+    |           ^

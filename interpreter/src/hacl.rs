@@ -12,12 +12,23 @@
 //! as the C compiler finds it (beside the file that names it, then in the three folders HACL\*
 //! is compiled with). Every such line is replaced where it stands, inside a condition too, so the
 //! C compiler takes what it would have taken from the files; the headers of the system stay as
-//! `#include <...>`.
+//! `#include <...>`. A file of assembly (`.S`) is written as assembly at the level of the file
+//! (choice 3312), and a C file inside a guard, so that two C files of `std` made of it give it
+//! once.
 
 include!(concat!(env!("OUT_DIR"), "/hacl_files.rs"));
 
 /// The C files of `std`, each by its path from `src/std/` and its text.
-static UNITS: &[(&str, &str)] = &[("crypto/hacl/chacha20poly1305.c", include_str!("std/crypto/hacl/chacha20poly1305.c"))];
+static UNITS: &[(&str, &str)] = &[("crypto/hacl/chacha20poly1305.c", include_str!("std/crypto/hacl/chacha20poly1305.c")), ("crypto/hacl/aesgcm.c", include_str!("std/crypto/hacl/aesgcm.c"))];
+
+/// The files HACL\* names that are `std`'s own to write: `config.h`, which its `configure` writes
+/// for the machine it runs on, and which says here on which processors the proven assembly is
+/// compiled (choice 3331).
+static OURS: &[(&str, &str)] = &[("config.h", include_str!("std/crypto/hacl/config.h"))];
+
+/// The files HACL\* names only where they are (`__has_include`), and does not have: a line that
+/// names one gives nothing, so the C compiler looks for none beside the program.
+const ABSENT: [&str; 1] = ["libintvector_debug.h"];
 
 /// What the path of a C file of `std` starts with, where a C file of a program has the place it
 /// lies at.
@@ -64,7 +75,53 @@ fn plain(path: &str) -> String {
 /// folders HACL\* is compiled with.
 fn find(folder: &str, name: &str) -> Option<&'static (&'static str, &'static str)> {
     let places = std::iter::once(folder).chain(FOLDERS).map(|base| plain(&format!("{base}/{name}")));
-    places.filter_map(|place| FILES.iter().find(|(path, _)| *path == place)).next()
+    places.filter_map(|place| FILES.iter().find(|(path, _)| *path == place)).next().or_else(|| OURS.iter().find(|(ours, _)| *ours == name))
+}
+
+/// A file of assembly as C: assembly at the level of the file, a line a line (choice 3312). A
+/// program is one file of C, so the assembly goes into it and not beside it. Each name it gives
+/// is hidden (`.hidden` in an ELF file, `.private_extern` in a Mach-O one), since the C
+/// compiler's own hiding does not reach assembly and a shared library would give the names out;
+/// a COFF file gives out only what it is told to. The note of the stack is left out: the C
+/// compiler writes one for the whole file. The assembly ends where code goes on.
+fn assembly(path: &str, text: &str, out: &mut String) {
+    let hide = if path.ends_with("-linux.S") {
+        Some(".hidden")
+    } else if path.ends_with("-darwin.S") {
+        Some(".private_extern")
+    } else {
+        None
+    };
+    fn line_of(line: &str, out: &mut String) {
+        out.push('"');
+        for c in line.chars() {
+            if c == '\\' || c == '"' {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+        out.push_str("\\n\"\n");
+    }
+    out.push_str("__asm__(\n");
+    for line in text.lines() {
+        if line.starts_with(".section .note.GNU-stack") {
+            continue;
+        }
+        line_of(line, out);
+        if let (Some(hide), Some(name)) = (hide, line.strip_prefix(".global ")) {
+            line_of(&format!("{hide} {}", name.trim()), out);
+        }
+    }
+    line_of(".text", out);
+    out.push_str(");\n");
+}
+
+/// The name a C file of HACL\* is held to one reading by: two C files of `std` that a program
+/// takes in may both be made of it (the C of AES-GCM is made of that of ChaCha20-Poly1305), and a
+/// C file has no guard of its own.
+fn once(path: &str) -> String {
+    let name: String = path.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' }).collect();
+    format!("SG_HACL_{name}")
 }
 
 /// The name between the quotes of an `#include "..."` line.
@@ -123,7 +180,27 @@ fn expand(path: &'static str, text: &'static str, certain: bool, written: &mut W
             out.push_str(line);
             continue;
         };
+        if ABSENT.contains(&name) {
+            continue;
+        }
         let (inner, file) = *find(folder, name).unwrap_or_else(|| panic!("`{name}`, which `{path}` includes, is not in `src/runtime/hacl/`"));
+        if inner.ends_with(".S") {
+            assembly(inner, file, out);
+            continue;
+        }
+        if inner.ends_with(".c") {
+            // Read once in the one file of C of a program, whichever C file of `std` names it
+            // first. Where it is not read here it was read before, and its headers with it, so a
+            // header it reads for certain is read for certain.
+            let name = once(inner);
+            out.push_str(&format!("#ifndef {name}\n#define {name}\n"));
+            expand(inner, file, certain && depth <= own, written, out);
+            if !out.ends_with('\n') {
+                out.push('\n');
+            }
+            out.push_str("#endif\n");
+            continue;
+        }
         if written.read.contains(&inner) {
             continue;
         }

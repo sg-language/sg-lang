@@ -1,0 +1,44 @@
+1: 58e2fccefa7e3061367f1d57a4e7455a true
+2: 0388dace60b6a392f328c2b971b2fe78ab6e47d42cec13bdf53a67b21257bddf true
+3: 42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e091473f59854d5c2af327cd64a62cf35abd2ba6fab4 true
+4: 42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e0915bc94fbc3221a5db94fae95ae7121a47 true
+13: 530f8afbc74536b9a963b4f1c4cb738b true
+14: cea7403d4d606b6e074ec5d3baf39d18d0d1c8a799996bf0265b98b5d48ab919 true
+15: 522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f662898015adb094dac5d93471bdec1a502270e3cc6c true
+16: 522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f66276fc6ece0f4e1768cddf8853bb2d551b true
+A key of 16 bytes
+201 of 201 opened to what was sealed; all of them hash to fa9c41c2d67d1502007556ed65dddc24ce8db9a2f60da89ed2d3c60f3af4055c
+20 of 20 long texts opened to what was sealed; all of them hash to 5b65222954e2d6d118e10b2b54374f04c6a09dcf6c7dac662d0051218695705e
+45 of 45 long texts with a bit changed refused
+320 of 320 changed bits refused
+unchanged, it is refused: false
+another nonce: true
+another key: true
+other bytes beside it: true
+none beside it: true
+16 of 16 messages shorter than a tag refused
+cut by one byte: true
+9d0e8fda17c97247ed3f48e407f89f93 true
+128 of 128 changed bits of a tag alone refused
+a tag of zeros: true, and with nothing beside it: true
+a tag alone beside other bytes: true, under another nonce: true
+A key of 32 bytes
+201 of 201 opened to what was sealed; all of them hash to 5abf353737b7638d5a5fd61dfec50cbcf0d9b6ab756ebf312e2add6c0a122352
+20 of 20 long texts opened to what was sealed; all of them hash to cfe34972e05267be85cc85ea225767a125fd76673dd6def18f3ab446c2065c2e
+45 of 45 long texts with a bit changed refused
+320 of 320 changed bits refused
+unchanged, it is refused: false
+another nonce: true
+another key: true
+other bytes beside it: true
+none beside it: true
+16 of 16 messages shorter than a tag refused
+cut by one byte: true
+dc052412f5721813fab4572c040bafe3 true
+128 of 128 changed bits of a tag alone refused
+a tag of zeros: true, and with nothing beside it: true
+a tag alone beside other bytes: true, under another nonce: true
+one key of 16 bytes: 6 of 6 sealed as a key of their own does, 6 of 6 opened
+one key of 32 bytes: 6 of 6 sealed as a key of their own does, 6 of 6 opened
+***
+[***] [***]

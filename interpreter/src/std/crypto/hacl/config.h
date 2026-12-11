@@ -1,0 +1,10 @@
+/* What HACL*'s `configure` writes for the machine it runs on, written here for every machine a
+   program is built for (choice 3331): the proven assembly of AES-GCM is compiled on x86-64, and
+   none of the code for vectors anywhere. `SG_NO_HARDWARE` builds a program that uses none of the
+   processor's instructions, for the tests of the code that does without them. */
+#ifndef SG_HACL_CONFIG_H
+#define SG_HACL_CONFIG_H
+#if (defined(__x86_64__) || defined(_M_X64)) && !defined(SG_NO_HARDWARE)
+#define HACL_CAN_COMPILE_VALE 1
+#endif
+#endif

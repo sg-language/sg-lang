@@ -10394,7 +10394,7 @@ impl<'a, 'e> Interp<'a, 'e> {
         if call == SystemCall::Crc32Hardware {
             return Ok(Value::Int(IntTy::Long, -1));
         }
-        if matches!(call, SystemCall::Sha256Hardware | SystemCall::Sha512Hardware) {
+        if matches!(call, SystemCall::Sha256Hardware | SystemCall::Sha512Hardware | SystemCall::AesKeyHardware | SystemCall::AesCounterHardware | SystemCall::GhashHardware) {
             return Ok(Value::Bool(false));
         }
         // Interpreted, the barrier is the value itself: nothing turns a mask into a branch here.
@@ -10747,6 +10747,9 @@ impl<'a, 'e> Interp<'a, 'e> {
             | SystemCall::Crc32Hardware
             | SystemCall::Sha256Hardware
             | SystemCall::Sha512Hardware
+            | SystemCall::AesKeyHardware
+            | SystemCall::AesCounterHardware
+            | SystemCall::GhashHardware
             | SystemCall::Barrier
             | SystemCall::NearestDouble
             | SystemCall::ErrorAt => unreachable!("done above"),

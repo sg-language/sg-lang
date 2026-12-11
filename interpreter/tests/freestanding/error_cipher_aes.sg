@@ -1,0 +1,17 @@
+// A key of AES-GCM asks, where it is made, whether the proven code of HACL* runs on this
+// processor, and that code reads the headers of C's library (choice 3314): a program without an
+// operating system is told so where it makes the key, before it seals anything.
+extern {
+    void board_write(raw byte text, nuint length)
+}
+
+export void start() {
+    var secret = byte[16]
+    var key = Aes128Gcm(read secret)
+    var nonce = byte[12]
+    var sealed = byte[16]
+    key.seal(read nonce, "".asBytes(), "".asBytes(), ref sealed)
+}
+
+void onPanic(read string message) {
+}

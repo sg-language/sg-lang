@@ -1,12 +1,13 @@
 # crypto
 
 The module `std.crypto`, inside the language's own module (see [`std`](../README.md)). A message sealed under a
-key both sides hold, with a tag that says nothing of it was changed: ChaCha20-Poly1305 (RFC 8439). The
-arithmetic is the C of HACL\*, proven correct ([choice 3115](../../../../design/decisions/2026-12-08.md#where-the-arithmetic-of-secrets-comes-from));
-what is around it (the lengths, the key as a type, the errors) is SG. AES-GCM, the signatures and the key
-exchange are the next slices of [the part of cryptography](../../../../design/directions/foundation/crypto.md).
+key both sides hold, with a tag that says nothing of it was changed: ChaCha20-Poly1305 (RFC 8439) and AES-GCM
+(NIST SP 800-38D). The arithmetic is HACL\*'s where there is some, proven correct
+([choice 3115](../../../../design/decisions/2026-12-08.md#where-the-arithmetic-of-secrets-comes-from)); what is
+around it (the lengths, the key as a type, the errors) is SG. The signatures and the key exchange are the next
+slices of [the part of cryptography](../../../../design/directions/foundation/crypto.md).
 
-Types: `ChaCha20Poly1305`, `CryptoError`. Every function, with a program that runs:
+Types: `ChaCha20Poly1305`, `Aes128Gcm`, `Aes256Gcm`, `CryptoError`. Every function, with a program that runs:
 [Encryption](https://sg-lang.org/library/crypto) on the site.
 
 ## Naming its types
@@ -17,7 +18,8 @@ The types are seen from every file of a program, with no `require` line and no `
 ## The C under it
 
 `crypto.sg` reaches HACL\* as a program reaches a C file of its own: an `extern "./hacl/chacha20poly1305.c"`
-block declares the two functions it calls, inside `unsafe`, and nothing outside the file sees them. The C file
+block declares the two functions it calls, inside `unsafe`, and nothing outside the file sees them; `aes.sg`
+does the same with `extern "./hacl/aesgcm.c"`. The C file
 is a few `#include` lines that name the files of HACL\* it is made of; those are in
 [`src/runtime/hacl/`](../../runtime/hacl/README.md), byte for byte as their commit has them. No such file is on
 a disk where a program is built: `sg` carries them, and writes the C file out whole into the one file of C of a
@@ -28,6 +30,26 @@ that names no type of this module carries none of it.
 That C reads the headers of C's library, so a program built with `--freestanding` is refused the types of this
 module at the call it wrote; the hashes, `Hmac` and `Hkdf` of [`hash`](../hash/README.md) are SG's own, and it
 has those.
+
+## AES-GCM
+
+Three pieces of code do its arithmetic, and a key is held in the form of the one its processor runs, asked
+once when the key is made ([choices 3330 to 3334](../../../../design/decisions/2026-12-11.md#encryption-aes-gcm)):
+
+| Processor | The code | The key is held as |
+|---|---|---|
+| x86-64 with AES-NI, PCLMULQDQ, AVX and MOVBE | The assembly of HACL\*, proven, behind the C of EverCrypt (`hacl/aesgcm.c`) | Its 16 or 32 bytes |
+| ARM64 with its AES instructions | Three functions of the runtime ([`hardware_aes.c`](../../runtime/README.md)) through `System.aesKeyHardware`, `System.aesCounterHardware` and `System.ghashHardware`, under the GCM of `aes.sg` | The round keys, then the key of GHASH |
+| Any other, and an interpreted program off x86-64 | `aes.sg` alone: an AES without tables and a GHASH without the processor's product, after the design of BearSSL's `aes_ct64` and `ghash_ctmul64` (its notice is in the file) | The same |
+
+The second and the third are not proven. They are held to the vectors of NIST and of Wycheproof and to the
+answers of the proven code, and their time to not depending on a key or a text:
+[`tests/timing/constant_time.sg`](../../../tests/timing/constant_time.sg) measures it as dudect does, in a
+release build, with and without the instructions. A debug build makes no such promise.
+
+`hacl/config.h` is what HACL\*'s `configure` would write: it says where the assembly is compiled. A program
+built with `-DSG_NO_HARDWARE` (`sg build file.sg -- -DSG_NO_HARDWARE`) compiles none of it and finds none of
+the instructions of the processor: the tests build the third piece that way on a machine that has them.
 
 ## Secrets
 
@@ -44,8 +66,16 @@ made from are the program's own to wipe.
 Each file is read for a program that names one of its types.
 
 - `crypto.sg`: `ChaCha20Poly1305`, `CryptoError`.
-- `hacl/chacha20poly1305.c`: the files of HACL\* the type is made of.
+- `aes.sg`: `Aes128Gcm`, `Aes256Gcm`, GCM, and the AES without tables.
+- `hacl/chacha20poly1305.c`, `hacl/aesgcm.c`: the files of HACL\* each is made of. `aesgcm.c` has three
+  functions of `std`'s own after them: `sg_evercrypt_ready`, which asks the processor once, and
+  `sg_evercrypt_seal` and `sg_evercrypt_open`, which call EverCrypt with an address for a place that holds
+  nothing (EverCrypt gives such an address to `memcpy`, and a NULL is not to be given it).
+- `hacl/config.h`: where the assembly of HACL\* is compiled.
 
-The tests are in [`tests/std/crypto/`](../../../tests/std/crypto): the example of RFC 8439, the vectors of
-Wycheproof, every length of text up to 300 bytes against a hash worked out apart from SG, every bit of a sealed
-message changed in turn, the lengths that are a panic, and what does not compile.
+The tests are in [`tests/std/crypto/`](../../../tests/std/crypto): the examples of RFC 8439 and of the paper of
+GCM, the vectors of Wycheproof, every length of text up to 300 bytes (200 for AES-GCM, and longer ones) against
+a hash worked out apart from SG, every bit of a sealed message changed in turn, the first keys of a program
+made by eight tasks at once, the lengths that are a panic, and what does not compile. `tests/golden.rs` runs
+those of AES-GCM once more without the instructions of the processor, and `tests/constant_time.rs` the test of
+time.

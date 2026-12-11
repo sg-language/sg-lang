@@ -106,6 +106,8 @@ x => ...	sign	Signs	a lambda: a function written where a call gives it to a read
 x?.y	sign	Signs	a field or a method of x, or null when x is null	null-conditional	https://sg-lang.org/reference/null-conditional
 xs[^1]	sign	Signs	an index counted from the end: xs[^1] is the last item, xs[^n] is xs[xs.length() - n]	index-from-end	https://sg-lang.org/reference/index-from-end
 Adler32	library type	Types of the library	a type of the library, in CRC-32 and Adler-32		https://sg-lang.org/library/checksum#adler-32
+Aes128Gcm	library type	Types of the library	a type of the library, in Encryption		https://sg-lang.org/library/crypto
+Aes256Gcm	library type	Types of the library	a type of the library, in Encryption		https://sg-lang.org/library/crypto
 Atomic	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#atomic-t
 Base64	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#base64
 Bytes	library type	Types of the library	a type of the library, in SHA-2, HMAC and HKDF		https://sg-lang.org/library/hash#checking-a-tag
@@ -252,7 +254,7 @@ Collections	module	Modules of the library	arrays, slices, List, HashMap and Hash
 Compression	module	Modules of the library	Deflate, Zlib and Gzip, both ways, at once or as a stream; zlib's bytes at every level, and a limit on what is opened		https://sg-lang.org/library/compression
 CRC-32 and Adler-32	module	Modules of the library	Crc32, the checksum of gzip, PNG and ZIP, and Adler32, the checksum of zlib, at once or piece by piece		https://sg-lang.org/library/checksum
 Databases	module	Modules of the library	Sql, DbValue, DbError and the three interfaces of a database, IDriver, IConnection and IRows; code written against them runs on every driver, chosen by an address		https://sg-lang.org/library/sql
-Encryption	module	Modules of the library	ChaCha20Poly1305 and CryptoError, a message sealed under a key both sides hold and opened only when nothing of it was changed		https://sg-lang.org/library/crypto
+Encryption	module	Modules of the library	ChaCha20Poly1305, Aes128Gcm, Aes256Gcm and CryptoError, a message sealed under a key both sides hold and opened only when nothing of it was changed		https://sg-lang.org/library/crypto
 Files and folders	module	Modules of the library	File, StreamReader and StreamWriter, the standard streams, Directory and watching a folder, Path, FileInfo and IoError		https://sg-lang.org/library/files
 Hex, Base64 and percent	module	Modules of the library	Hex, Base64 and the percent-encoding of URLs, bytes written as text and read back, strictly; and the model every format implements		https://sg-lang.org/library/encoding
 HTTP	module	Modules of the library	HttpConnection, the server's side of HTTP/1.1, a request pulled and answered at a time, read where it lies, with the limits a server on the internet needs on from the start		https://sg-lang.org/library/http

@@ -1637,6 +1637,78 @@ fn compiled_make_unique_with_the_count_held() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// The code that does without the instructions of the processor, compiled: AES and GHASH without
+/// tables, and the sums of SHA-256, SHA-512 and CRC-32 worked out bit by bit and word by word. A
+/// machine that has the instructions runs none of it (on x86-64 the interpreter too goes through
+/// the proven assembly), so the programs are built with `-DSG_NO_HARDWARE`, which finds none, and
+/// held to the same `.out` files, alone and under the sanitizers.
+#[test]
+fn compiled_without_the_instructions() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    if let Err(error) = sg::cc::compiler() {
+        panic!("{error}: the back end cannot be tested");
+    }
+    let work = root.join("target").join("compiled-no-hardware");
+    std::fs::create_dir_all(&work).unwrap();
+    let sanitizers = std::env::var_os("SG_NO_SANITIZERS").is_none();
+    let mut cases: Vec<PathBuf> = ["ok_aes_gcm", "ok_aes_gcm_wycheproof", "ok_aes_gcm_tasks"].iter().map(|stem| library_root().join("crypto").join(format!("{stem}.sg"))).collect();
+    cases.extend(["ok_sha256", "ok_sha512", "ok_crc32"].iter().map(|stem| root.join("tests/cases").join(format!("{stem}.sg"))));
+    // (the program, under the sanitizers)
+    let mut builds = Vec::new();
+    for case in &cases {
+        let stem = case.file_stem().unwrap().to_string_lossy().into_owned();
+        let sources = if in_library(case) { sg::load(case, false).unwrap() } else { sg::Sources::single(&std::fs::read_to_string(case).unwrap(), &format!("{stem}.sg")) };
+        let code = sg::emit_c_sources(&sources, true).unwrap_or_else(|_| panic!("{stem}.sg is not compiled"));
+        assert!(code.contains("SG_NO_HARDWARE"), "{stem}.sg asks the processor for nothing: built without the instructions it tests what the others test");
+        std::fs::write(work.join(format!("{stem}.c")), &code).unwrap();
+        builds.push((case, false));
+        if sanitizers {
+            builds.push((case, true));
+        }
+    }
+    let failures: Vec<String> = in_parallel(&builds, |&(case, sanitized)| {
+        let stem = case.file_stem().unwrap().to_string_lossy().into_owned();
+        let expected = std::fs::read_to_string(golden_of(&case.with_extension("out"))).unwrap();
+        let c_file = work.join(format!("{stem}.c"));
+        let code = std::fs::read_to_string(&c_file).unwrap();
+        let label = format!("{stem}{}", if sanitized { "-san" } else { "" });
+        let binary = program_at(&work, &label);
+        let mut cc = c_command();
+        cc.args(["-std=c11", "-O1", "-g", "-ffp-contract=off", "-DSG_NO_HARDWARE"]);
+        if sanitized {
+            cc.args(sanitizer_flags(&work));
+        } else {
+            cc.args(warnings(&stem));
+        }
+        let built = cc.arg("-o").arg(&binary).args(c_input(&c_file)).args(libraries_of(&code, &binary)).args(system_libs(&work)).output().unwrap();
+        if !built.status.success() {
+            return Some(format!("--- {label}: the C compiler rejected it\n{}", String::from_utf8_lossy(&built.stderr)));
+        }
+        let mut child = std::process::Command::new(&binary)
+            .env("ASAN_OPTIONS", "detect_leaks=0")
+            .env("PATH", tool_path())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let input = std::fs::read(case.with_extension("in")).unwrap_or_default();
+        let feeding = std::thread::spawn(move || {
+            use std::io::Write;
+            let _ = stdin.write_all(&input);
+        });
+        let run = wait_within(child, &label);
+        feeding.join().unwrap();
+        let actual = format!("{}{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr), exit_line(run.status.code()));
+        (actual != expected).then(|| format!("--- {label}\nexpected:\n{expected}\nactual:\n{actual}"))
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    assert!(failures.is_empty(), "{} program(s) differ without the instructions of the processor:\n{}", failures.len(), failures.join("\n"));
+}
+
 /// The test command on compiled code. Every program of tests is built into the program that
 /// runs its `test` blocks, each in a process of its own, and what that program writes is
 /// compared with what the test command of the interpreter writes: the same `.out` files. It

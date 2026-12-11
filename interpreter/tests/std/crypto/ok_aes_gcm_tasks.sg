@@ -1,0 +1,51 @@
+// The first keys of a program made by eight tasks at once (choice 3331): what the code of a
+// processor asks it once, before its first key, is asked by one of them and waited for by the
+// others, and every task seals the same bytes as the main thread does after them. A key holds
+// nothing that a message changes, so each task seals three messages under its keys too.
+
+string sealed(int task) {
+    var short = byte[16]
+    var long = byte[32]
+    for i in 0..16 {
+        short[i] = (byte)(i * 3)
+    }
+    for i in 0..32 {
+        long[i] = (byte)(i * 5)
+    }
+    var small = Aes128Gcm(read short)
+    var large = Aes256Gcm(read long)
+    var cipher = ChaCha20Poly1305(read long)
+    var all = Sha256()
+    var nonce = byte[12]
+    for round in 0..3 {
+        nonce[0] = (byte)round
+        var message = List<byte>.repeat((byte)(round + 1), 70 * round + 5)
+        var beside = List<byte>.repeat(7, round * 9)
+        var made = List<byte>.repeat(0, message.length() + 16)
+        small.seal(read nonce, read message, read beside, ref made)
+        all.update(read made)
+        large.seal(read nonce, read message, read beside, ref made)
+        all.update(read made)
+        cipher.seal(read nonce, read message, read beside, ref made)
+        all.update(read made)
+    }
+    return Hex.encode(read all.finish())
+}
+
+void main() {
+    var tasks = List<Task<string>>()
+    for task in 0..8 {
+        tasks.add(Task.run(sealed, task))
+    }
+    var alone = ""
+    int same = 0
+    for text in Task.whenAll(tasks).wait() {
+        if alone == "" {
+            alone = sealed(8)
+        }
+        if text == alone {
+            same += 1
+        }
+    }
+    print($"{same} of 8 tasks sealed what the main thread seals: {alone}")
+}

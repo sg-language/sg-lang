@@ -92,7 +92,16 @@ fn needs(expr: &Expr) -> Option<(Span, String)> {
                 // The instructions of the processor for CRC-32, SHA-256 and SHA-512 are no call of
                 // the system: built without one, the sums are worked out without them (choice
                 // 2971). Nor is the barrier, which is a value.
-                Callee::System(SystemCall::Crc32Hardware | SystemCall::Sha256Hardware | SystemCall::Sha512Hardware | SystemCall::Barrier | SystemCall::NearestDouble) => return None,
+                Callee::System(
+                    SystemCall::Crc32Hardware
+                    | SystemCall::Sha256Hardware
+                    | SystemCall::Sha512Hardware
+                    | SystemCall::AesKeyHardware
+                    | SystemCall::AesCounterHardware
+                    | SystemCall::GhashHardware
+                    | SystemCall::Barrier
+                    | SystemCall::NearestDouble,
+                ) => return None,
                 Callee::System(_) | Callee::SystemAsync(_) => "it calls the system".to_string(),
                 Callee::Memory(MemoryCall::Errno | MemoryCall::SetErrno | MemoryCall::IoErrorOf | MemoryCall::IoErrorOfErrno) => "`errno` belongs to C's library".to_string(),
                 Callee::Memory(MemoryCall::LastError | MemoryCall::SetLastError) => "the last error is the operating system's".to_string(),
@@ -101,7 +110,7 @@ fn needs(expr: &Expr) -> Option<(Span, String)> {
                 }
                 _ => match &expr.kind {
                     // The C of HACL* that `std` carries reads the headers of C's library (choice 3314).
-                    ExprKind::Call { name, callee: Callee::Extern, .. } if crate::ast::short_name(name).starts_with("Hacl_") && crate::source::std_module(crate::ast::module_of(name)).is_some() => {
+                    ExprKind::Call { name, callee: Callee::Extern, .. } if ["Hacl_", "EverCrypt_", "sg_evercrypt_"].iter().any(|start| crate::ast::short_name(name).starts_with(start)) && crate::source::std_module(crate::ast::module_of(name)).is_some() => {
                         "its arithmetic is the C of HACL*, which is written over C's library".to_string()
                     }
                     ExprKind::Method { recv, name, callee: Callee::Plain, .. } if matches!(recv.ty, Ty::Float(_)) && (MATH.contains(&name.as_str()) || MATH_EXACT.contains(&name.as_str())) => {

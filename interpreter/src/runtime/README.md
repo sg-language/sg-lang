@@ -25,7 +25,8 @@ carries it, byte for byte, comments too. So a note about a whole file goes into 
 | `ffi.c` | `FFI_RUNTIME` | The name of a C function for the linker, and `CString` | a program with an `extern` block |
 | `clock.c` | `CLOCK_RUNTIME` | The monotonic clock and the clock of the system | a program that reads a clock |
 | `processors.c` | `PROCESSORS_RUNTIME` | `Task.processorCount()` | a program that asks it |
-| `hardware_hash.c` | `HARDWARE_HASH_RUNTIME` | CRC-32, SHA-256 and (on ARM64) SHA-512 and SHA-384 by the processor's own instructions | a program that computes them |
+| `hardware_hash.c` | `HARDWARE_HASH_RUNTIME` | CRC-32, SHA-256 and (on ARM64) SHA-512 and SHA-384 by the processor's own instructions, and which of them the processor has (none in a program built with `-DSG_NO_HARDWARE`, for the tests of the code that does without) | a program that computes them, or seals with AES-GCM |
+| `hardware_aes.c` | `HARDWARE_AES_RUNTIME` | On ARM64, the three functions AES-GCM is written over: the round keys of a key, blocks in counter mode and the blocks of a GHASH, by the processor's AES and `PMULL` instructions (choice 3333) | a program that seals with AES-GCM, after `hardware_hash.c` |
 | `dragonbox.c` | `DRAGONBOX` (`shortest.rs`) | The fewest digits of a `float` or a `double`, after the tables `shortest.rs` writes | a program that writes a fractional number |
 | `nearest.c` | `NEAREST_RUNTIME` | The nearest `double` to digits times a power of ten by Eisel and Lemire's way (`sg_nearest_double`, choice 3244), with its table of the powers of five in 128 bits: what `double.parse` asks after Clinger's fast path and before the C library (`SG_FRACTIONS`), and what `System.nearestDouble` gives `std.json` | a program that reads a `double`: `double.parse` or `Json.parse` |
 | `task.c` | `TASK_RUNTIME` | Threads of tasks, the pool and the clock of async tasks, cancellation, the boundary where a panic under a `TaskGroup` stops (`sg_bounded_run`, `sg_bounded_poll`, the tasks a panicked one left), and the stack a task keeps for the frames of the async methods it awaits through an interface (`sg_ichunk`, `sg_islot`) | a program with tasks, async functions or `locked` values |
@@ -56,9 +57,10 @@ carries it, byte for byte, comments too. So a note about a whole file goes into 
 
 The folder [`hacl/`](hacl/README.md) is not of this table: it holds the C of HACL\*, the arithmetic of the
 ciphers of `std.crypto`, as the files of one commit, byte for byte. That C is no part `emit_c.rs` puts in by a
-name: a file of `std` names it as a program names a C file of its own (`extern "./hacl/chacha20poly1305.c"`),
-and `src/hacl.rs` writes it out whole at the end of the C of a program that uses it
-([choice 3314](../../../design/decisions/2026-12-11.md#the-ground-of-cryptography)).
+name: a file of `std` names it as a program names a C file of its own (`extern "./hacl/chacha20poly1305.c"`,
+`extern "./hacl/aesgcm.c"`), and `src/hacl.rs` writes it out whole at the end of the C of a program that uses it
+([choice 3314](../../../design/decisions/2026-12-11.md#the-ground-of-cryptography)), its files of assembly as
+assembly at the level of the file (choice 3312).
 
 Changing a file changes what every program that carries it is built from: the tests of the
 interpreter (`cargo test`) build and run programs of each kind on every system.

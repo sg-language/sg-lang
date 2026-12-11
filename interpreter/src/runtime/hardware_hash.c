@@ -28,12 +28,14 @@
 
 #if defined(SG_HW_ARM) || defined(SG_HW_X86)
 /* What the processor has: 2 the instructions of CRC-32 (on x86-64 PCLMULQDQ), 4 those of
-   SHA-256, 8 on ARM the carry-less product (PMULL), 16 on ARM those of SHA-512; 1 that it was
-   asked. */
+   SHA-256, 8 on ARM the carry-less product (PMULL), 16 on ARM those of SHA-512, 32 on ARM those
+   of AES; 1 that it was asked. A program built with `SG_NO_HARDWARE` finds none: the tests of
+   the code that does without the instructions run it on a processor that has them. */
 static int sg_hw_features = 0;
 static int sg_hw_ask(void) {
     int found = 1;
-#if defined(SG_HW_ARM) && defined(__APPLE__)
+#if defined(SG_NO_HARDWARE)
+#elif defined(SG_HW_ARM) && defined(__APPLE__)
     int has = 0;
     size_t size = sizeof has;
     if (sysctlbyname("hw.optional.armv8_crc32", &has, &size, NULL, 0) == 0 && has) found |= 2;
@@ -46,15 +48,19 @@ static int sg_hw_ask(void) {
     has = 0;
     size = sizeof has;
     if (sysctlbyname("hw.optional.arm.FEAT_SHA512", &has, &size, NULL, 0) == 0 && has) found |= 16;
+    has = 0;
+    size = sizeof has;
+    if (sysctlbyname("hw.optional.arm.FEAT_AES", &has, &size, NULL, 0) == 0 && has) found |= 32;
 #elif defined(SG_HW_ARM) && defined(__linux__)
     unsigned long caps = getauxval(AT_HWCAP);
     if (caps & (1UL << 7)) found |= 2;  /* HWCAP_CRC32 */
     if (caps & (1UL << 6)) found |= 4;  /* HWCAP_SHA2 */
     if (caps & (1UL << 4)) found |= 8;  /* HWCAP_PMULL */
     if (caps & (1UL << 21)) found |= 16;  /* HWCAP_SHA512 */
+    if (caps & (1UL << 3)) found |= 32;  /* HWCAP_AES */
 #elif defined(SG_HW_ARM) && defined(_WIN32)
     if (IsProcessorFeaturePresent(31)) found |= 2;  /* PF_ARM_V8_CRC32_INSTRUCTIONS_AVAILABLE */
-    if (IsProcessorFeaturePresent(30)) found |= 4 | 8;  /* PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE */
+    if (IsProcessorFeaturePresent(30)) found |= 4 | 8 | 32;  /* PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE */
     if (IsProcessorFeaturePresent(65)) found |= 16;  /* PF_ARM_SHA512_INSTRUCTIONS_AVAILABLE */
 #elif defined(SG_HW_X86)
     unsigned a, b, c, d;

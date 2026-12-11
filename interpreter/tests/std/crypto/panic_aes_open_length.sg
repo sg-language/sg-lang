@@ -1,0 +1,14 @@
+// `open` gives the text without its tag: the place for it has 16 bytes fewer than what was
+// sealed, and any other length is a mistake of the program, a panic (choice 3325). A sealed
+// message shorter than a tag is not: it comes from outside, and is `Invalid` whatever the place.
+void main() {
+    var secret = byte[32]
+    var key = Aes256Gcm(read secret)
+    var nonce = byte[12]
+    var sealed = List<byte>.repeat(0, 26)
+    key.seal(read nonce, "ten bytes!".asBytes(), "".asBytes(), ref sealed)
+    var plain = List<byte>.repeat(0, 26)
+    print(key.open(read nonce, sealed[0..9], "".asBytes(), ref plain) is Error(Invalid))
+    _ = key.open(read nonce, read sealed, "".asBytes(), ref plain)
+    print("not reached")
+}

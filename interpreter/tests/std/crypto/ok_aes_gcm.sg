@@ -1,0 +1,294 @@
+// AES-GCM (choices 3330 to 3333), under a key of 16 bytes and one of 32: the test cases of the
+// paper of GCM whose nonce is 12 bytes (1 to 4, and 13 to 16) sealed and opened; a text of every
+// length from nothing to 200 bytes, with what goes beside it of every length up to 18, and twenty
+// longer ones up to 4,109 bytes, sealed, opened and found the same; a sealed message with each of its bits changed in turn, and with
+// another nonce, another key and other bytes beside it, refused with zeros where the text would
+// be; a message shorter than a tag refused; an empty text, which is a tag alone, and whose tag
+// is checked as any other; one key used for message after message; and a key written as text,
+// which is `***`. Whatever does the arithmetic on the processor of the test,
+// the bytes are the same.
+
+List<byte> counted(nint from, nint count) {
+    var bytes = List<byte>()
+    for i in 0..count {
+        bytes.add((byte)((from + i) % 256))
+    }
+    return bytes
+}
+
+bool zeros(read byte[] bytes) {
+    for b in bytes {
+        if b != 0 {
+            return false
+        }
+    }
+    return true
+}
+
+List<byte> bytesOf(read string hex) {
+    return Hex.decode(hex) ?? panic("the test writes its bytes in hex")
+}
+
+// Seals under the key of these 16 or 32 bytes.
+void seal(read byte[] secret, read byte[12] nonce, read byte[] plain, read byte[] extra, ref byte[] sealed) {
+    if secret.length() == 16 {
+        var bytes = byte[16]
+        bytes.copyFrom(secret)
+        var key = Aes128Gcm(read bytes)
+        key.seal(nonce, plain, extra, ref sealed)
+    } else {
+        var bytes = byte[32]
+        bytes.copyFrom(secret)
+        var key = Aes256Gcm(read bytes)
+        key.seal(nonce, plain, extra, ref sealed)
+    }
+}
+
+// Opens under the key of these 16 or 32 bytes.
+Result<void, CryptoError> open(read byte[] secret, read byte[12] nonce, read byte[] sealed, read byte[] extra, ref byte[] plain) {
+    if secret.length() == 16 {
+        var bytes = byte[16]
+        bytes.copyFrom(secret)
+        var key = Aes128Gcm(read bytes)
+        return key.open(nonce, sealed, extra, ref plain)
+    }
+    var bytes = byte[32]
+    bytes.copyFrom(secret)
+    var key = Aes256Gcm(read bytes)
+    return key.open(nonce, sealed, extra, ref plain)
+}
+
+// Whether `sealed` is refused as `Invalid`, with zeros in the place of its text.
+bool refused(read byte[] secret, read byte[12] nonce, read byte[] sealed, read byte[] extra) {
+    nint length = sealed.length() - 16
+    if length < 0 {
+        length = 0
+    }
+    var plain = List<byte>.repeat(0xAA, length)
+    return open(secret, nonce, sealed, extra, ref plain) is Error(Invalid) && zeros(read plain)
+}
+
+// A test case of the paper: sealed, written, and opened to the same text.
+void paper(read string name, read string secret, read string nonce, read string plain, read string extra) {
+    var key = bytesOf(secret)
+    var text = bytesOf(plain)
+    var beside = bytesOf(extra)
+    var once = byte[12]
+    once.copyFrom(read bytesOf(nonce))
+    var sealed = List<byte>.repeat(0, text.length() + 16)
+    seal(read key, read once, read text, read beside, ref sealed)
+    var back = List<byte>.repeat(0xAA, text.length())
+    bool opened = open(read key, read once, read sealed, read beside, ref back) is Ok && back == text
+    print($"{name}: {Hex.encode(read sealed)} {opened}")
+}
+
+void both(read byte[] secret) {
+    print($"A key of {secret.length()} bytes")
+    var nonce = byte[12] { 0x07, 0, 0, 0, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47 }
+
+    // Every length: what is sealed goes into one hash, worked out apart from SG.
+    var all = Sha256()
+    int same = 0
+    for length in 0..201 {
+        var message = counted(length, length)
+        var beside = counted(7, length % 19)
+        nonce[0] = (byte)(length % 256)
+        nonce[1] = (byte)(length >> 8)
+        var made = List<byte>.repeat(0, length + 16)
+        seal(secret, read nonce, read message, read beside, ref made)
+        all.update(read made)
+        var back = List<byte>.repeat(0xAA, length)
+        if open(secret, read nonce, read made, read beside, ref back) is Ok && Bytes.equalInConstantTime(read back, read message) {
+            same += 1
+        }
+    }
+    print($"{same} of 201 opened to what was sealed; all of them hash to {Hex.encode(read all.finish())}")
+
+    // Long texts, around the lengths where the code of a processor takes several blocks at once
+    // (4, 6 and 18 of them): into one hash again.
+    var long = Sha256()
+    int longSame = 0
+    int longRefused = 0
+    var lengths = int[20] { 255, 256, 287, 288, 289, 300, 383, 384, 385, 479, 480, 481, 575, 576, 577, 1000, 1023, 1024, 1025, 4109 }
+    for length in lengths {
+        var message = counted(length, length)
+        var beside = counted(3, length % 34)
+        nonce[2] = (byte)(length % 251)
+        var made = List<byte>.repeat(0, length + 16)
+        seal(secret, read nonce, read message, read beside, ref made)
+        long.update(read made)
+        var back = List<byte>.repeat(0xAA, length)
+        if open(secret, read nonce, read made, read beside, ref back) is Ok && Bytes.equalInConstantTime(read back, read message) {
+            longSame += 1
+        }
+        // The last byte of the text, one in its middle and the last of the tag, a bit changed
+        // in each: the code that takes several blocks at once leaves none of them unchecked.
+        if length < 600 {
+            var places = nint[3] { length - 1, length / 2, length + 15 }
+            for place in places {
+                made[place] ^= 0x10
+                if refused(secret, read nonce, read made, read beside) {
+                    longRefused += 1
+                }
+                made[place] ^= 0x10
+            }
+        }
+    }
+    print($"{longSame} of 20 long texts opened to what was sealed; all of them hash to {Hex.encode(read long.finish())}")
+    print($"{longRefused} of 45 long texts with a bit changed refused")
+
+    // One bit changed, anywhere in the text or the tag.
+    var message = counted(100, 24)
+    var beside = counted(1, 5)
+    var made = List<byte>.repeat(0, 40)
+    seal(secret, read nonce, read message, read beside, ref made)
+    int bits = 0
+    for bit in 0..made.length() * 8 {
+        made[bit / 8] ^= (byte)(1 << (bit % 8))
+        if refused(secret, read nonce, read made, read beside) {
+            bits += 1
+        }
+        made[bit / 8] ^= (byte)(1 << (bit % 8))
+    }
+    print($"{bits} of {made.length() * 8} changed bits refused")
+    print($"unchanged, it is refused: {refused(secret, read nonce, read made, read beside)}")
+
+    // The same bytes under another nonce, another key, with other bytes beside them, or with none.
+    var other = nonce
+    other[11] ^= 1
+    print($"another nonce: {refused(secret, read other, read made, read beside)}")
+    var wrong = List<byte>()
+    wrong.addAll(secret)
+    wrong[wrong.length() - 1] ^= 1
+    print($"another key: {refused(read wrong, read nonce, read made, read beside)}")
+    print($"other bytes beside it: {refused(secret, read nonce, read made, read counted(1, 6))}")
+    print($"none beside it: {refused(secret, read nonce, read made, read counted(0, 0))}")
+
+    // Shorter than a tag: nothing to check, so it is refused, and it is not a panic.
+    int short = 0
+    for length in 0..16 {
+        if refused(secret, read nonce, made[0..length], read beside) {
+            short += 1
+        }
+    }
+    print($"{short} of 16 messages shorter than a tag refused")
+    print($"cut by one byte: {refused(secret, read nonce, made[0..39], read beside)}")
+
+    // An empty text is a tag alone, and opens to nothing.
+    var empty = List<byte>()
+    var tag = List<byte>.repeat(0, 16)
+    seal(secret, read nonce, read empty, read beside, ref tag)
+    print($"{Hex.encode(read tag)} {open(secret, read nonce, read tag, read beside, ref empty) is Ok}")
+
+    // A tag alone is checked as the tag of any text is: each of its bits changed in turn, a tag
+    // of zeros, and the right tag beside other bytes or under another nonce, are refused.
+    int tagBits = 0
+    for bit in 0..128 {
+        tag[bit / 8] ^= (byte)(1 << (bit % 8))
+        if refused(secret, read nonce, read tag, read beside) {
+            tagBits += 1
+        }
+        tag[bit / 8] ^= (byte)(1 << (bit % 8))
+    }
+    print($"{tagBits} of 128 changed bits of a tag alone refused")
+    var noTag = List<byte>.repeat(0, 16)
+    print($"a tag of zeros: {refused(secret, read nonce, read noTag, read beside)}, and with nothing beside it: {refused(secret, read nonce, read noTag, read counted(0, 0))}")
+    print($"a tag alone beside other bytes: {refused(secret, read nonce, read tag, read counted(1, 6))}, under another nonce: {refused(secret, read other, read tag, read beside)}")
+}
+
+// One key of 16 bytes seals message after message, with bytes beside them and without, and
+// opens them in another order: each as a key made for it alone does. Nothing of a message
+// stays in a key.
+void again16(read byte[] secret) {
+    var bytes = byte[16]
+    bytes.copyFrom(secret)
+    var key = Aes128Gcm(read bytes)
+    var nonce = byte[12]
+    int same = 0
+    var texts = List<List<byte>>()
+    for round in 0..6 {
+        nonce[5] = (byte)round
+        var message = counted(round, round * 37 % 100)
+        var beside = counted(9, round % 2 * 21)
+        var made = List<byte>.repeat(0, message.length() + 16)
+        key.seal(read nonce, read message, read beside, ref made)
+        var alone = List<byte>.repeat(0, message.length() + 16)
+        seal(secret, read nonce, read message, read beside, ref alone)
+        if made == alone {
+            same += 1
+        }
+        texts.add(made)
+    }
+    int opened = 0
+    for back in 0..6 {
+        nint round = 5 - back
+        nonce[5] = (byte)round
+        var plain = List<byte>.repeat(0xAA, texts[round].length() - 16)
+        if key.open(read nonce, read texts[round], read counted(9, round % 2 * 21), ref plain) is Ok && plain == counted(round, round * 37 % 100) {
+            opened += 1
+        }
+    }
+    print($"one key of 16 bytes: {same} of 6 sealed as a key of their own does, {opened} of 6 opened")
+}
+
+// The same under one key of 32 bytes.
+void again32(read byte[] secret) {
+    var bytes = byte[32]
+    bytes.copyFrom(secret)
+    var key = Aes256Gcm(read bytes)
+    var nonce = byte[12]
+    int same = 0
+    var texts = List<List<byte>>()
+    for round in 0..6 {
+        nonce[5] = (byte)round
+        var message = counted(round, round * 37 % 100)
+        var beside = counted(9, round % 2 * 21)
+        var made = List<byte>.repeat(0, message.length() + 16)
+        key.seal(read nonce, read message, read beside, ref made)
+        var alone = List<byte>.repeat(0, message.length() + 16)
+        seal(secret, read nonce, read message, read beside, ref alone)
+        if made == alone {
+            same += 1
+        }
+        texts.add(made)
+    }
+    int opened = 0
+    for back in 0..6 {
+        nint round = 5 - back
+        nonce[5] = (byte)round
+        var plain = List<byte>.repeat(0xAA, texts[round].length() - 16)
+        if key.open(read nonce, read texts[round], read counted(9, round % 2 * 21), ref plain) is Ok && plain == counted(round, round * 37 % 100) {
+            opened += 1
+        }
+    }
+    print($"one key of 32 bytes: {same} of 6 sealed as a key of their own does, {opened} of 6 opened")
+}
+
+void main() {
+    var text = "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b391aafd255"
+    var short = "feffe9928665731c6d6a8f9467308308"
+    var long = "feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308"
+    var none = "00000000000000000000000000000000"
+    var nothing = $"{none}{none}".toString()
+    paper("1", read none, "000000000000000000000000", "", "")
+    paper("2", read none, "000000000000000000000000", read none, "")
+    paper("3", read short, "cafebabefacedbaddecaf888", read text, "")
+    paper("4", read short, "cafebabefacedbaddecaf888", text[0..120], "feedfacedeadbeeffeedfacedeadbeefabaddad2")
+    paper("13", read nothing, "000000000000000000000000", "", "")
+    paper("14", read nothing, "000000000000000000000000", read none, "")
+    paper("15", read long, "cafebabefacedbaddecaf888", read text, "")
+    paper("16", read long, "cafebabefacedbaddecaf888", text[0..120], "feedfacedeadbeeffeedfacedeadbeefabaddad2")
+
+    both(read counted(0x80, 16))
+    both(read counted(0x80, 32))
+    again16(read counted(0x80, 16))
+    again32(read counted(0x80, 32))
+
+    // A key is never written.
+    var bytes = byte[16]
+    var small = Aes128Gcm(read bytes)
+    var more = byte[32]
+    var large = Aes256Gcm(read more)
+    print(small)
+    print($"[{small}] [{large}]")
+}

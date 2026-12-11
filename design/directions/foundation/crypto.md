@@ -87,7 +87,9 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
    the program as assembly at the level of the file, with its names hidden ([choice
    3312](../../decisions/2026-12-11.md#the-ground-of-cryptography)). It asks for AVX and MOVBE besides AES-NI and
    PCLMULQDQ; an x86-64 processor without them gets the AES without tables of item 3 ([choice
-   3313](../../decisions/2026-12-11.md#the-ground-of-cryptography)).
+   3313](../../decisions/2026-12-11.md#the-ground-of-cryptography)). *Built with the second slice ([choice
+   3331](../../decisions/2026-12-11.md#encryption-aes-gcm)):* the C between a program and that assembly is EverCrypt's, taken in as it is, with a
+   `config.h` that `std` writes.
 
    SHA-2 is not taken: it is SG's own, as SHA-256 is today, handed to the processor's instructions (choices
    [1409](../../decisions/2026-11-19.md#126-the-library-sha-256-and-hmac) and
@@ -112,6 +114,11 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
    its own, whose time does not depend on the data; tested against every vector of NIST and Wycheproof and against
    the proven x86-64 code on the same input. A processor without those instructions gets a constant-time AES without
    tables, slower, and TLS on it prefers ChaCha20-Poly1305, as Go's does.
+
+   *Built with the second slice ([choices 3332 and 3333](../../decisions/2026-12-11.md#encryption-aes-gcm)):* the instructions are reached
+   through three functions of the runtime (the round keys, blocks in counter mode, the blocks of a GHASH), which
+   only `std` calls, and GCM is SG over them. The AES without tables and its GHASH are SG too, after the design of
+   BearSSL's `aes_ct64` and `ghash_ctmul64`, under the same GCM.
 
 4. **No library of the system.** *Decided before the part started ([choice
    3115](../../decisions/2026-12-08.md#where-the-arithmetic-of-secrets-comes-from)).* The same code on Linux, macOS
@@ -177,6 +184,9 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
    so another length does not compile and `seal` gives no error. `sealed` has exactly 16 bytes more than the
    text, and another length is a panic; a `sealed` shorter than a tag is `Invalid`, since it comes from
    outside. An interpreted program runs the same C, built before it starts.
+
+   `Aes128Gcm(read byte[16] secret)` and `Aes256Gcm(read byte[32] secret)` seal and open the same way to the
+   letter ([choice 3330](../../decisions/2026-12-11.md#encryption-aes-gcm)).
 
 8. **Keys are their own types,** never a `byte[]` passed about: not `ICopyable`, with no `==`, written as `***`
    when formatted, wiped by `dispose`. A key is made from bytes the program has (a setting, a file) or from
@@ -302,7 +312,8 @@ What cannot change: the bytes an algorithm gives, the formats of keys, and that 
   from turning the masks of `equalInConstantTime` and of the code of item 3 into branches. *Built with the first
   slice ([choice 3316](../../decisions/2026-12-11.md#the-ground-of-cryptography)).*
 - **The processor's AES, its polynomial multiplication and its SHA-512**, calls only `std` makes, as CRC-32's and
-  SHA-256's are (1656, 1657).
+  SHA-256's are (1656, 1657). *Built: `System.sha512Hardware` with the first slice (3317), and
+  `System.aesKeyHardware`, `System.aesCounterHardware` and `System.ghashHardware` with the second (3333).*
 - No feature of the language that a program writes.
 
 ## What it costs, and how it is measured
@@ -319,6 +330,12 @@ time that does not depend on a secret is a test of safety, and runs from the sli
 - **Size:** a program that uses TLS's set against one that uses none, which must be the same as before.
 - **Time that does not depend on a secret:** the code SG writes itself (item 3, the padding of RSA, the comparison)
   is measured with secrets chosen to differ, by a test of statistics (dudect's), in the tests of every release.
+  *Built with the second slice:* `tests/timing/constant_time.sg`, which `tests/constant_time.rs` builds and runs
+  with the other tests, for the comparison and for AES-GCM with and without the instructions of the processor.
+  It holds for a release build: a debug build makes no such promise ([choice 3334](../../decisions/2026-12-11.md#encryption-aes-gcm)).
+- **The bit of the processor for such time** (DIT on ARM64, DOITM on x86-64), which Go since 1.24 and BoringSSL
+  set around their cryptography, is not set yet: *open,* measured and decided as a piece of work of its own
+  after the slices of this part and before TLS.
 
 ## The slices
 
@@ -329,11 +346,12 @@ The first four are built before the preview, the fifth after it (choices
 1. **The ground,** *built on 11 December 2026 ([choices 3312 to
    3321](../../decisions/2026-12-11.md#the-ground-of-cryptography)):* the barrier in the compiler, SHA-384 and
    SHA-512 in SG with the instructions of ARM64, HMAC, HKDF.
-2. **Encryption:** the files of HACL\* taken in as files of the runtime ([choice
+2. **Encryption,** *built on 11 December 2026:* the files of HACL\* taken in as files of the runtime ([choice
    3314](../../decisions/2026-12-11.md#the-ground-of-cryptography)), ChaCha20-Poly1305 and AES-GCM, with the code
-   of ARM64. *The first half was built on 11 December 2026 ([choices 3322 to
-   3329](../../decisions/2026-12-11.md#encryption-chacha20-poly1305)):* the files of HACL\*, and
-   ChaCha20-Poly1305. AES-GCM and the test of time that does not depend on a secret are the other half.
+   of ARM64. The first half ([choices 3322 to
+   3329](../../decisions/2026-12-11.md#encryption-chacha20-poly1305)) is the files of HACL\* and
+   ChaCha20-Poly1305; the other ([choices 3330 to 3334](../../decisions/2026-12-11.md#encryption-aes-gcm)) is AES-GCM and the test of time that does
+   not depend on a secret.
 3. **Signatures and key exchange:** Ed25519, ECDSA over P-256 and P-384, RSA, X25519, P-256.
 4. **Keys in files:** the reader of DER, PEM, PKCS #8, SPKI, `ISigner`.
 5. **Passwords,** after the preview: Argon2id on its threads, PBKDF2 verified, a verification against nothing.

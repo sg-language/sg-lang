@@ -106,7 +106,7 @@ jobs:
       # held to the naming rule (2475); and the file that holds the colours of the tree-sitter grammar, whose
       # comments point at columns (3278). Only here: on Windows a checkout may end lines with CRLF.
       - name: Layout and names
-        run: ./target/release/sg fmt --check src/std tests/std ../trials examples bench ../editors/tree-sitter-sg/test/highlight
+        run: ./target/release/sg fmt --check src/std tests/std tests/timing ../trials examples bench ../editors/tree-sitter-sg/test/highlight
       # The extension for VS Code (`editors/vscode`), with the `sg` built above: its packages as
       # the lockfile pins them, no script of theirs run; every snippet written out and given to
       # `sg fmt --check` and `sg test`; the colours of the grammars against the files that record

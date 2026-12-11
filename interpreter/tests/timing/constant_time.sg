@@ -1,0 +1,284 @@
+// The test that the time of the code SG writes for cryptography does not depend on a secret
+// (choice 3310), as dudect does it: an operation is timed many times over inputs of two classes
+// drawn in a random order, and Welch's t-test says whether the two classes take the same time.
+// What is measured: `Bytes.equalInConstantTime` over bytes that differ at the first place and at
+// the last; a key of AES made from zeros and from random bytes; a text sealed under a key of
+// zeros and under a random one; zeros and a random text sealed under one key; and a sealed
+// message refused for the first byte of its tag and for the last. Built with `-DSG_NO_HARDWARE`
+// the AES and the GHASH are the ones without tables. It is a release build that is measured
+// (choice 3334); the count of measurements may be given as the first word of the command line.
+//
+// A test of statistics has to see a leak that is there before it is trusted: the first thing
+// measured is a sum of bytes that stops at the first one that differs, and the program fails
+// where it finds no difference in it.
+//
+// What is done before a measurement is the same instructions for both classes: the class is
+// multiplied in, never branched on. A processor reads its clock while what came before is still
+// under way, so a branch on the class there, guessed wrong for one class more than for the
+// other, is time counted to what is measured.
+//
+// The machine is not quiet, and what disturbs it falls on both classes alike: a difference found
+// is measured again, twice, with twice the measurements each time, and only one found three
+// times is a leak. A real one grows with the count.
+
+// The measurements of the first try.
+const nint Measurements = 100000
+
+// Above this |t| the two classes do not take the same time: dudect's "probably not constant".
+const double Limit = 4.5
+
+// The leak the test has to see: a sum of the bytes of `a` up to the first that differs from
+// `b`'s, each step made from the one before, so that its time is the count of the bytes that are
+// the same. A comparison that stops at the first byte that differs is no such leak: over bytes
+// of a count it knows, Clang 23 compares them all at once, with no branch, and leaves nothing to
+// see. A sum has to be worked out byte after byte, whoever compiles it.
+ulong sumUntilDifferent(read byte[] a, read byte[] b) {
+    ulong sum = 0xcbf2_9ce4_8422_2325
+    for i in 0..a.length() {
+        if a[i] != b[i] {
+            return sum
+        }
+        sum = (sum ^ a[i]).wrappingMultiply(0x0000_0100_0000_01B3)
+    }
+    return sum
+}
+
+// What is done between the preparation of a measurement and its clock: a few hundred numbers
+// drawn, each from the one before, so that the writes of the preparation are over before
+// anything of what is measured is read. A processor does later instructions while earlier ones
+// are under way, and a read that meets a write still under way waits for it: the writes of the
+// two classes fall in different places, and the wait would be counted to what is measured.
+void settle(ref Random random) {
+    for _ in 0..256 {
+        _ = random.nextUlong()
+    }
+}
+
+// Welch's t over the measurements at or under `most`: the difference of the two means over the
+// spread it would have by chance.
+double welch(read List<long> times, read List<byte> classes, long most) {
+    var count = double[2]
+    var mean = double[2]
+    var spread = double[2]
+    for i in 0..times.length() {
+        if times[i] <= most {
+            nint c = classes[i]
+            double time = (double)times[i]
+            count[c] += 1.0
+            double delta = time - mean[c]
+            mean[c] += delta / count[c]
+            spread[c] += delta * (time - mean[c])
+        }
+    }
+    if count[0] < 2.0 || count[1] < 2.0 {
+        return 0.0
+    }
+    double chance = spread[0] / (count[0] - 1.0) / count[0] + spread[1] / (count[1] - 1.0) / count[1]
+    if chance == 0.0 {
+        return mean[0] == mean[1] ? 0.0 : 1000000.0
+    }
+    return (mean[0] - mean[1]) / chance.sqrt()
+}
+
+// The largest |t| over all the measurements and over those under four cuts: the slow ones are
+// the machine's interruptions, and a leak hidden under them shows once they are cut away.
+double worst(read List<long> times, read List<byte> classes) {
+    var sorted = List<long>()
+    for time in times {
+        sorted.add(time)
+    }
+    sorted.sort()
+    nint all = sorted.length()
+    double found = welch(read times, read classes, long.MaxValue).abs()
+    var cuts = int[4] { 50, 75, 90, 97 }
+    for percent in cuts {
+        double t = welch(read times, read classes, sorted[all * percent / 100]).abs()
+        if t > found {
+            found = t
+        }
+    }
+    return found
+}
+
+// Times the comparison `count` times: class 0 differs at the first byte, class 1 at the last.
+// With `leaking`, the sum that stops at the first byte that differs is timed in its place, and
+// held to the sum of the bytes before that one, worked out apart; class 1 differs at the
+// sixteenth byte then, so the leak to be seen is the one of a tag compared carelessly.
+void compared(bool leaking, nint count, ref Random random, ref List<long> times, ref List<byte> classes) {
+    var a = byte[256]
+    random.fill(ref a)
+    var b = byte[256]
+    nint last = leaking ? 15 : 255
+    for _ in 0..count {
+        byte class = random.nextBool() ? 1 : 0
+        b.copyFrom(read a)
+        nint at = last * class
+        b[at] = b[at] ^ 1
+        bool same = false
+        ulong sums = 0
+        settle(ref random)
+        var start = Instant.now()
+        for _ in 0..8 {
+            if leaking {
+                sums = sums.wrappingAdd(sumUntilDifferent(read a, read b))
+            } else if Bytes.equalInConstantTime(read a, read b) {
+                same = true
+            }
+        }
+        long took = start.elapsed().nanoseconds()
+        if same {
+            panic("bytes that differ compared the same")
+        }
+        if leaking && sums != sumUntilDifferent(a[0..at], a[0..at]).wrappingMultiply(8) {
+            panic("the sum of the bytes before the first that differs is not their sum")
+        }
+        times.add(took)
+        classes.add(class)
+    }
+}
+
+// Times the making of a key: class 0 from zeros, class 1 from random bytes.
+void keyMade(nint count, ref Random random, ref List<long> times, ref List<byte> classes) {
+    var drawn = byte[32]
+    var secret = byte[32]
+    for _ in 0..count {
+        byte class = random.nextBool() ? 1 : 0
+        random.fill(ref drawn)
+        byte kept = class * 255
+        for i in 0..32 {
+            secret[i] = drawn[i] & kept
+        }
+        settle(ref random)
+        var start = Instant.now()
+        var key = Aes256Gcm(read secret)
+        long took = start.elapsed().nanoseconds()
+        times.add(took)
+        classes.add(class)
+        _ = read key
+    }
+}
+
+// Times `seal`: with `ofKey`, class 0 under a key of zeros and class 1 under a random one;
+// without, one key, and class 0 a text of zeros, class 1 a random one.
+void sealed(bool ofKey, nint count, ref Random random, ref List<long> times, ref List<byte> classes) {
+    var drawn = byte[64]
+    var secret = byte[32]
+    var plain = byte[64]
+    var nonce = byte[12]
+    var extra = byte[13]
+    var place = byte[80]
+    random.fill(ref secret)
+    for _ in 0..count {
+        byte class = random.nextBool() ? 1 : 0
+        random.fill(ref drawn)
+        byte kept = class * 255
+        if ofKey {
+            for i in 0..32 {
+                secret[i] = drawn[i] & kept
+            }
+        } else {
+            for i in 0..64 {
+                plain[i] = drawn[i] & kept
+            }
+        }
+        var key = Aes256Gcm(read secret)
+        settle(ref random)
+        var start = Instant.now()
+        key.seal(read nonce, read plain, read extra, ref place)
+        long took = start.elapsed().nanoseconds()
+        times.add(took)
+        classes.add(class)
+    }
+}
+
+// Times `open` of a message it refuses: class 0 has the first byte of the tag changed, class 1
+// the last. The message is a tag alone, over no text: the shortest `open` there is, where the
+// comparison of the tags is the largest part it can be.
+void refused(nint count, ref Random random, ref List<long> times, ref List<byte> classes) {
+    var secret = byte[16]
+    var nonce = byte[12]
+    var whole = byte[16]
+    var changed = byte[16]
+    var opened = List<byte>()
+    random.fill(ref secret)
+    var key = Aes128Gcm(read secret)
+    key.seal(read nonce, "".asBytes(), "".asBytes(), ref whole)
+    for _ in 0..count {
+        byte class = random.nextBool() ? 1 : 0
+        changed.copyFrom(read whole)
+        nint at = 15 * class
+        changed[at] = changed[at] ^ 1
+        settle(ref random)
+        var start = Instant.now()
+        bool invalid = key.open(read nonce, read changed, "".asBytes(), ref opened) is Error(Invalid)
+        long took = start.elapsed().nanoseconds()
+        if !invalid {
+            panic("a message with its tag changed was opened")
+        }
+        times.add(took)
+        classes.add(class)
+    }
+}
+
+// The largest |t| of one thing measured `count` times.
+double measured(nint what, nint count, ref Random random) {
+    var times = List<long>()
+    var classes = List<byte>()
+    // The first measurements warm the processor up and are not counted.
+    for round in 0..2 {
+        times.clear()
+        classes.clear()
+        nint many = round == 0 ? count / 10 : count
+        if what == 0 {
+            compared(true, many, ref random, ref times, ref classes)
+        } else if what == 1 {
+            compared(false, many, ref random, ref times, ref classes)
+        } else if what == 2 {
+            keyMade(many, ref random, ref times, ref classes)
+        } else if what == 3 {
+            sealed(true, many, ref random, ref times, ref classes)
+        } else if what == 4 {
+            sealed(false, many, ref random, ref times, ref classes)
+        } else {
+            refused(many, ref random, ref times, ref classes)
+        }
+    }
+    return worst(read times, read classes)
+}
+
+void main(List<string> args) {
+    nint measurements = Measurements
+    if args.length() > 0 {
+        measurements = nint.parse(args[0]) ?? panic("the count of measurements is a number")
+    }
+    var random = Random.fromSystem()
+    var names = string[6] { "a sum that stops early", "equalInConstantTime", "a key made", "seal, of the key", "seal, of the text", "open, of the tag" }
+    bool failed = false
+    double control = measured(0, measurements, ref random)
+    print($"{names[0]}: |t| = {control:F1}")
+    if control < 10.0 {
+        print("FAILED: the test does not see a leak that is there")
+        failed = true
+    }
+    for what in 1..6 {
+        nint count = measurements
+        bool leaks = true
+        for _ in 0..3 {
+            double t = measured(what, count, ref random)
+            print($"{names[what]}: |t| = {t:F1} over {count} measurements")
+            if t < Limit {
+                leaks = false
+                break
+            }
+            count = count * 2
+        }
+        if leaks {
+            print($"FAILED: the time of {names[what]} depends on the secret")
+            failed = true
+        }
+    }
+    if failed {
+        exit(1)
+    }
+    print("the times do not depend on the secrets")
+}

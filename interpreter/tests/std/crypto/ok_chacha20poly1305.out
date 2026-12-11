@@ -11,5 +11,8 @@ none beside it: true
 16 of 16 messages shorter than a tag refused
 cut by one byte: true
 69d0864eb91010985eb48e29336518c3 true
+128 of 128 changed bits of a tag alone refused
+a tag of zeros: true, and with nothing beside it: true
+a tag alone beside other bytes: true, under another nonce: true
 ***
 [***] Invalid

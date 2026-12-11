@@ -10,7 +10,9 @@ secret.
 **The commit:** `f557259007db9933442dde10aa995c1b00bd3446` (29 October 2026). Every file here is the file of
 that commit, byte for byte, at the path it has under `dist/` there:
 
-- `gcc-compatible/`: the C of the algorithms and its headers.
+- `gcc-compatible/`: the C of the algorithms and its headers, and the assembly of AES-GCM for x86-64, a file
+  for each system (`aesgcm-x86_64-linux.S`, `-darwin.S`, `-mingw.S`, and `cpuid-x86_64-*.S`, which asks the
+  processor what it has).
 - `karamel/include/` and `karamel/krmllib/dist/minimal/`: the headers of KaRaMeL the C is written over.
 - `LICENSE.txt`: `dist/LICENSE.txt`, the MIT licence the files are under. Each file carries its notice too
   (the headers of KaRaMeL say "Apache 2.0 and MIT"), so the C of a program that takes them in carries it.
@@ -18,6 +20,14 @@ that commit, byte for byte, at the path it has under `dist/` there:
 
 Nothing here is edited. A test of `src/hacl.rs` holds every file to its line of `SHA256SUMS`, and fails for a
 file that is not listed, a line with no file, or a file no C file of `std` takes in.
+
+Two files that the C names are not here, since HACL\* does not publish them:
+
+- `config.h`, which its `configure` writes for the machine it runs on. `std` writes it for every machine a
+  program is built for ([`std/crypto/hacl/config.h`](../../std/crypto/hacl/config.h), [choice
+  3331](../../../../design/decisions/2026-12-11.md#encryption-aes-gcm)): the assembly is compiled on x86-64, and
+  none of the code for vectors anywhere.
+- `libintvector_debug.h`, named only where there is one (`__has_include`): a line that names it gives nothing.
 
 ## What uses them
 
@@ -28,18 +38,27 @@ as the C compiler finds it (beside the file that names it, then in the three fol
 guard is written once where it is read for certain; one named inside a condition is written there each time,
 since only the C compiler knows whether it is read. The headers of the system stay `#include <...>`.
 
+A file of assembly is written as assembly at the level of the file (`__asm__("...")`, a line a line), since a
+program is one file of C; each name it gives is hidden (`.hidden` on Linux, `.private_extern` on macOS), and
+the note of the stack is left to the C compiler ([choice
+3312](../../../../design/decisions/2026-12-11.md#the-ground-of-cryptography)). A C file of HACL\* is written
+inside a guard of `src/hacl.rs`'s own (`SG_HACL_...`): the C of AES-GCM is made of that of ChaCha20-Poly1305
+too, and a program that takes both C files of `std` in gets each file once.
+
 `build.rs` lists the files for `src/hacl.rs`, so a file added here needs no line of Rust.
 
 | Files | Algorithm | Who uses it |
 |---|---|---|
 | `Hacl_Chacha20.c`, `Hacl_MAC_Poly1305.c`, `Hacl_AEAD_Chacha20Poly1305.c`, and the headers they include | ChaCha20-Poly1305 (RFC 8439), the portable code of 32 bits ([choice 3328](../../../../design/decisions/2026-12-11.md#encryption-chacha20-poly1305)) | `ChaCha20Poly1305` |
+| `aesgcm-x86_64-*.S`, `cpuid-x86_64-*.S`, `EverCrypt_AEAD.c`, `EverCrypt_AutoConfig2.c`, `EverCrypt_Chacha20Poly1305.c`, the three files above, and the headers they include | AES-128-GCM and AES-256-GCM on x86-64 with AES-NI, PCLMULQDQ, AVX and MOVBE: the proven assembly, and the C of EverCrypt that calls it, as it is ([choice 3331](../../../../design/decisions/2026-12-11.md#encryption-aes-gcm)). `std` asks once whether the processor runs it, and seals with its own code where it does not | `Aes128Gcm`, `Aes256Gcm` |
 
 ## Taking in a file, or another commit
 
 A change here is a change of its own, which says what moved.
 
 1. Take the files from a checkout of the commit, with every file they include, also inside a condition
-   (`fstar_uint128_msvc.h` is read only by one compiler, and is here for it).
+   (`fstar_uint128_msvc.h` is read only by one compiler, and is here for it). A file of assembly comes for
+   the three systems (`-linux.S`, `-darwin.S`, `-mingw.S`).
 2. Write `SHA256SUMS` again: `find . -type f ! -name SHA256SUMS ! -name README.md | sed 's|^\./||' | LC_ALL=C sort | xargs shasum -a 256 > SHA256SUMS`.
 3. For another commit, change the line of the commit above, and say in the change which files differ.
 4. Add the C file of `std` that names the new files to `UNITS` in `src/hacl.rs`, and a row to the table above.
