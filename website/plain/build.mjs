@@ -255,11 +255,13 @@ for (const page of libraryPages) {
 }
 
 // The public types the files of std declare: those at the top of `std` and those of the modules inside it
-// (`files/path.sg`), with `open` or `flags` in front of `union` and `enum` (`public open union DbError`).
+// (`files/path.sg`), with `open` or `flags` in front of `union` and `enum` (`public open union DbError`). A module
+// in a folder `internal` is kept for the other modules of `std` (choice 3350): a program never names its types.
 const stdTypes = new Set();
 {
   const stdDir = join(plain, '..', '..', 'interpreter', 'src', 'std');
-  for (const file of readdirSync(stdDir, { recursive: true }).filter((f) => f.endsWith('.sg'))) {
+  const kept = (file) => file.split(/[\\/]/).slice(0, -1).includes('internal');
+  for (const file of readdirSync(stdDir, { recursive: true }).filter((f) => f.endsWith('.sg') && !kept(f))) {
     for (const found of readFileSync(join(stdDir, file), 'utf8').matchAll(/^public (?:(?:open |flags )?(?:enum|union)|struct|interface) ([A-Za-z0-9]+)/gm)) stdTypes.add(found[1]);
   }
 }

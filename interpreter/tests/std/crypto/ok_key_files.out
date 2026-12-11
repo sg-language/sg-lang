@@ -1,0 +1,32 @@
+Ed25519: the signature checks: true
+  written as OpenSSL writes it: true, its public key: true
+  read back from DER: true
+  its public key read back from DER: true
+P-256: the signature checks: true
+  written as OpenSSL writes it: true, its public key: true
+  read back from DER: true
+  its public key read back from DER: true
+P-256 of SEC 1: the signature checks: true
+  written as OpenSSL writes it: true, its public key: true
+  read back from DER: true
+  its public key read back from DER: true
+P-384: the signature checks: true
+  written as OpenSSL writes it: true, its public key: true
+  read back from DER: true
+  its public key read back from DER: true
+P-384 of SEC 1: the signature checks: true
+  written as OpenSSL writes it: true, its public key: true
+  read back from DER: true
+  its public key read back from DER: true
+RFC 8410: the signature checks: true
+  written as OpenSSL writes it: true, its public key: true
+  read back from DER: true
+  its public key read back from DER: true
+Ed25519 from its seed: true
+P-256 from its scalar: true
+carriage returns: true
+text and blocks around: true
+one long line, spaces and a tab around it: true
+lines of other lengths: true
+a scalar of fewer bytes: true
+formatted: ***

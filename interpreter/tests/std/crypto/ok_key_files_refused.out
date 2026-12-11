@@ -1,0 +1,62 @@
+DER:
+a length in two bytes where one holds it: the key cannot be read: the bytes are not a private key in DER
+an indefinite length: the key cannot be read: the bytes are not a private key in DER
+a length with a zero before it: the key cannot be read: the bytes are not a private key in DER
+a length past the end: the key cannot be read: the bytes are not a private key in DER
+a byte after the key: the key cannot be read: the bytes are not one SEQUENCE of DER
+version 2: the key cannot be read: the version of PKCS #8 is not 0 or 1
+a version with a zero before it: the key cannot be read: the bytes are not a private key in DER
+a negative version: the key cannot be read: the bytes are not a private key in DER
+Ed25519 with parameters: the key cannot be read: the algorithm Ed25519 has parameters, which RFC 8410 leaves out
+a seed of 31 bytes: the key cannot be read: the private key of Ed25519 is not 32 bytes
+version 1 with another public key: the key cannot be read: the public key the file holds is not the one of its private key
+version 0 with a public key: the key cannot be read: the PKCS #8 has more after its key
+attributes that are not DER: the key cannot be read: the attributes of the PKCS #8 are not DER
+a scalar of zero: the key cannot be read: the private key is zero, or not below the order of its curve
+the order as the scalar: the key cannot be read: the private key is zero, or not below the order of its curve
+a scalar of 33 bytes: the key cannot be read: the private key has 33 bytes, more than the 32 of its curve
+another public key: the key cannot be read: the public key the file holds is not the one of its private key
+SEC 1 that names no curve: the key cannot be read: the key of SEC 1 does not name its curve
+SEC 1 version 0: the key cannot be read: the version of the key of SEC 1 is not 1
+a curve other than the algorithm: the key cannot be read: the curve of the key of SEC 1 is not the one its algorithm names
+a curve by its numbers: the key cannot be read: the key gives its curve by its numbers, and SG reads P-256 and P-384 by their names
+P-521: the key cannot be read: the key is of the curve P-521 (1.3.132.0.35), and SG reads P-256 and P-384
+Ed448: the key cannot be read: the key's algorithm Ed448 (1.3.101.113) is not one SG reads: it reads Ed25519, and ECDSA over P-256 and P-384
+an algorithm of its own: the key cannot be read: the key's algorithm 1.2.3 is not one SG reads: it reads Ed25519, and ECDSA over P-256 and P-384
+an OBJECT IDENTIFIER that is not one: the key cannot be read: the key's algorithm 2a8001 (in hex) is not one SG reads: it reads Ed25519, and ECDSA over P-256 and P-384
+RSA in PKCS #8: the key cannot be read: the key is RSA's, which this version of SG does not read
+RSA of PKCS #1: the key cannot be read: the key is RSA's, which this version of SG does not read
+a tag of two bytes: the key cannot be read: the bytes are not a private key in DER
+nothing: the key cannot be read: the bytes are not a private key in DER
+a compressed point: the key cannot be read: the point of the public key is compressed, and SG reads one written whole (`0x04`, x and y)
+a point off the curve: the key cannot be read: the public key is not a point of P-256
+bits unused: the key cannot be read: the key of the SPKI is not a BIT STRING of whole bytes
+Ed25519 of 31 bytes: the key cannot be read: a public key of Ed25519 is 32 bytes, and this one is 31
+a point without its 0x04: the key cannot be read: a public key of P-256 is 65 bytes, and this one is 64
+RSA of PKCS #1: the key cannot be read: the key is RSA's, which this version of SG does not read
+a private key: the key cannot be read: the bytes are a private key, whose public key is its `publicKey()`
+a public key: the key cannot be read: the bytes are a public key, which `PublicKey.fromDer` reads
+PEM:
+the key: read
+no block: the key cannot be read: the text is not PEM: it has no line `-----BEGIN <label>-----`
+a public key: the key cannot be read: the PEM holds no private key, only `PUBLIC KEY`
+two keys: the key cannot be read: the PEM holds two private keys, and which one is meant is not known
+sealed with a password: the key cannot be read: the key is sealed with a password, and SG reads keys without one: a program's secrets reach it through its settings
+sealed the old way: the key cannot be read: line 2 of the block `EC PRIVATE KEY` of the PEM is a header, as OpenSSL's old way of sealing a key with a password writes
+RSA's own: the key cannot be read: the key is RSA's, which this version of SG does not read
+OpenSSH's own: the key cannot be read: the key is in OpenSSH's own format, and SG reads a `PRIVATE KEY` (PKCS #8) and an `EC PRIVATE KEY` (SEC 1)
+DSA's own: the key cannot be read: a `DSA PRIVATE KEY` is not read: SG reads a `PRIVATE KEY` (PKCS #8) and an `EC PRIVATE KEY` (SEC 1)
+another END: the key cannot be read: the block `PRIVATE KEY` of the PEM ends on line 3, which is not `-----END PRIVATE KEY-----`
+no END: the key cannot be read: the block `PRIVATE KEY` of the PEM has no line `-----END PRIVATE KEY-----`
+a character not of Base64: the key cannot be read: line 2 of the block `PRIVATE KEY` of the PEM is not Base64
+the Base64 of URLs: the key cannot be read: line 2 of the block `PRIVATE KEY` of the PEM is not Base64
+a character short: the key cannot be read: the Base64 of the block `PRIVATE KEY` of the PEM does not end as Base64 ends
+padding where none is: the key cannot be read: line 2 of the block `PRIVATE KEY` of the PEM is not Base64
+padding in the middle: the key cannot be read: line 2 of the block `PRIVATE KEY` of the PEM is not Base64
+bits set past the end: the key cannot be read: the Base64 of the block `PRIVATE KEY` of the PEM does not end as Base64 ends
+a label of two spaces: the key cannot be read: line 1 of the PEM is not a line `-----BEGIN <label>-----`
+a BEGIN line with more after it: the key cannot be read: line 1 of the PEM is not a line `-----BEGIN <label>-----`
+a block that is not a key: the key cannot be read: the bytes are not one SEQUENCE of DER
+a private key: the key cannot be read: the PEM holds no public key, only `PRIVATE KEY`: the public key of a private key is its `publicKey()`
+RSA's own public key: the key cannot be read: the key is RSA's, which this version of SG does not read
+a certificate: the key cannot be read: the PEM holds no public key, only `CERTIFICATE`

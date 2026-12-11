@@ -1,0 +1,6 @@
+// A `use` line cannot bring the module `internal` inside `std` either (choices 1561 and 3350).
+use std.internal
+
+void main() {
+    print(Pem.write("PUBLIC KEY", "ab".asBytes()))
+}

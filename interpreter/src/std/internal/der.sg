@@ -1,0 +1,165 @@
+// The reader of DER (ITU-T X.690) that `std` reads keys with, and the certificates of TLS later
+// (choices 3350 and 3115): DER and nothing looser. A tag is one byte; a length is in the fewest
+// bytes that hold it, never BER's indefinite one, and fits in what is left of the element around
+// it; elements are nested at most 32 deep. An INTEGER is in the fewest bytes too. This module is
+// kept for `std` (choice 1561): a program reads a key through `PrivateKey.fromPem` and the
+// others, and never names it.
+
+// What is left to read of some bytes of DER: those from `at` up to `limit`, `depth` elements below
+// the top. It holds places, not the bytes, which each call is given, so a copy of it looks ahead.
+public struct DerReader : ICopyable {
+    nint at
+    nint limit
+    int depth
+
+    // A reader of the whole of `der`.
+    public DerReader over(read byte[] der) {
+        return DerReader { at = 0, limit = der.length(), depth = 0 }
+    }
+
+    // Whether nothing is left to read.
+    public bool isEmpty(read this) {
+        return this.at == this.limit
+    }
+
+    // Where what is left starts in the bytes, and how many bytes it has:
+    // `der[r.start()..r.start() + r.length()]`.
+    public nint start(read this) {
+        return this.at
+    }
+
+    public nint length(read this) {
+        return this.limit - this.at
+    }
+
+    // Whether what is left is exactly `expected` (the contents of an OBJECT IDENTIFIER read with
+    // `next`, held to the one a key must have).
+    public bool holds(read this, read byte[] der, read byte[] expected) {
+        if this.length() != expected.length() {
+            return false
+        }
+        for i in 0..expected.length() {
+            if der[this.at + i] != expected[i] {
+                return false
+            }
+        }
+        return true
+    }
+
+    // Whether the next element has the tag `tag`. Its length is not looked at.
+    public bool peek(read this, read byte[] der, byte tag) {
+        return this.at < this.limit && der[this.at] == tag
+    }
+
+    // The next element, if its tag is `tag`: what it holds becomes `inside`, and this reader moves
+    // past it. Anything else (nothing left, another tag, a length that is not DER's or runs past
+    // what is left, an element more than 32 deep) is false, and this reader stays where it was.
+    public bool next(ref this, read byte[] der, byte tag, ref DerReader inside) {
+        if !this.peek(der, tag) {
+            return false
+        }
+        return this.element(der, ref inside)
+    }
+
+    // The next element, whatever its tag, passed over; false as `next` is.
+    public bool skip(ref this, read byte[] der) {
+        var inside = DerReader { at = 0, limit = 0, depth = 0 }
+        return this.element(der, ref inside)
+    }
+
+    // The next element as an INTEGER that is not negative: `magnitude` its bytes without the zero
+    // DER puts before a first byte of 0x80 or more, at least one byte. False for another tag, an
+    // INTEGER that is negative or not in the fewest bytes, or a length that is not DER's.
+    public bool unsigned(ref this, read byte[] der, ref DerReader magnitude) {
+        var copy = this
+        var inside = DerReader { at = 0, limit = 0, depth = 0 }
+        if !copy.next(der, 0x02, ref inside) || inside.isEmpty() {
+            return false
+        }
+        byte first = der[inside.at]
+        if first >= 0x80 {
+            return false
+        }
+        if first == 0 && inside.length() > 1 {
+            if der[inside.at + 1] < 0x80 {
+                return false
+            }
+            inside.at += 1
+        }
+        magnitude = inside
+        this = copy
+        return true
+    }
+
+    // The next element as an INTEGER from 0 to 2³¹ − 1, a version: false as `unsigned` is, and for a
+    // larger number.
+    public bool small(ref this, read byte[] der, ref int value) {
+        var copy = this
+        var magnitude = DerReader { at = 0, limit = 0, depth = 0 }
+        if !copy.unsigned(der, ref magnitude) || magnitude.length() > 4 {
+            return false
+        }
+        long number = 0
+        for i in 0..magnitude.length() {
+            number = number << 8 | der[magnitude.at + i]
+        }
+        if number > 2147483647 {
+            return false
+        }
+        value = (int)number
+        this = copy
+        return true
+    }
+
+    // The next element as a BIT STRING of whole bytes (its first byte, the count of bits unused at
+    // the end, is zero) under `tag`, 0x03 or the tag of an IMPLICIT one: `bits` the bytes after
+    // that first byte. False for another tag, an empty one or bits unused.
+    public bool wholeBits(ref this, read byte[] der, byte tag, ref DerReader bits) {
+        var copy = this
+        var inside = DerReader { at = 0, limit = 0, depth = 0 }
+        if !copy.next(der, tag, ref inside) || inside.isEmpty() || der[inside.at] != 0 {
+            return false
+        }
+        inside.at += 1
+        bits = inside
+        this = copy
+        return true
+    }
+
+    // The next element, whatever its tag: what it holds into `inside`.
+    bool element(ref this, read byte[] der, ref DerReader inside) {
+        nint at = this.at
+        if this.limit - at < 2 || this.depth >= 32 {
+            return false
+        }
+        // A tag of more than one byte, whose low five bits are all set: no key or certificate has
+        // one.
+        if der[at] & 0x1f == 0x1f {
+            return false
+        }
+        nint length = der[at + 1]
+        at += 2
+        if length >= 0x80 {
+            nint count = length - 0x80
+            // 0x80 is BER's indefinite length; four bytes hold more than a key ever has.
+            if count == 0 || count > 4 || count > this.limit - at || der[at] == 0 {
+                return false
+            }
+            length = 0
+            for i in 0..count {
+                length = length << 8 | der[at + i]
+            }
+            at += count
+            // A length below 128 is written in its one byte.
+            if length < 0x80 {
+                return false
+            }
+        }
+        if length > this.limit - at {
+            return false
+        }
+        inside = DerReader { at = at, limit = at + length, depth = this.depth + 1 }
+        this.at = at + length
+        return true
+    }
+}

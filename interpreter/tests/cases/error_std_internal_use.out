@@ -1,0 +1,5 @@
+error: the module `internal` inside `std` is kept for the other modules of `std`, and a program names none of its types
+  a folder `internal` keeps what is inside it for the folder that holds it
+  --> error_std_internal_use.sg:2:5
+ 2 | use std.internal
+   |     ^^^^^^^^^^^^

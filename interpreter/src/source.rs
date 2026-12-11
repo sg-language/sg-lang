@@ -54,6 +54,10 @@ pub fn names_std(module: &str) -> bool {
 /// What a line that names the language's own module is told (choices 545, 2696, 2697): the
 /// module is seen with no line.
 pub fn use_of_std(span: Span, module: &str) -> crate::diag::Diag {
+    // `use std.internal`: a module kept for `std` gives a program nothing (choices 1561, 3350).
+    if let Some(inner) = std_module(module).filter(|inner| kept_for_std(inner)) {
+        return crate::diag::Diag::error(span, format!("the module `{}` inside `std` is kept for the other modules of `std`, and a program names none of its types", inner.name)).note("a folder `internal` keeps what is inside it for the folder that holds it");
+    }
     let diag = crate::diag::Diag::error(span, "`std` is the language's own module, and its types are seen from every module");
     // `use std.json`: the types of a module inside `std` are seen so too (choice 2965).
     match std_module(module) {
@@ -245,8 +249,16 @@ pub static STD_MODULES: &[StdModule] = &[
             ("crypto/p256.sg", include_str!("std/crypto/p256.sg"), &["P256", "Signature", "PublicKey", "PrivateKey"]),
             ("crypto/signature.sg", include_str!("std/crypto/signature.sg"), &["Signature", "PublicKey", "PrivateKey"]),
             ("crypto/p384.sg", include_str!("std/crypto/p384.sg"), &["Signature", "PublicKey", "PrivateKey"]),
+            ("crypto/keys.sg", include_str!("std/crypto/keys.sg"), &["PublicKey", "PrivateKey"]),
         ],
         types: &["ChaCha20Poly1305", "CryptoError", "Aes128Gcm", "Aes256Gcm", "X25519", "P256", "Signature", "PublicKey", "PrivateKey"],
+    },
+    // Kept for the modules of `std` (choices 1561 and 3350): a program does not see its types.
+    StdModule {
+        name: "internal",
+        module: "std.internal",
+        files: &[("internal/der.sg", include_str!("std/internal/der.sg"), &["DerReader"]), ("internal/pem.sg", include_str!("std/internal/pem.sg"), &["Pem"])],
+        types: &["DerReader", "Pem"],
     },
 ];
 
@@ -266,9 +278,23 @@ pub fn std_module(module: &str) -> Option<&'static StdModule> {
     STD_MODULES.iter().find(|inner| inner.module == module)
 }
 
-/// The module inside `std` that gives the type `name`, as it is kept: `std.json` for `Json`.
+/// The module inside `std` that gives the type `name` to a program, as it is kept: `std.json` for
+/// `Json`. A module kept for `std` itself gives a program nothing.
 pub fn std_module_of_type(name: &str) -> Option<&'static str> {
-    STD_MODULES.iter().find(|inner| inner.types.contains(&name)).map(|inner| inner.module)
+    std_module_of_type_from("", name)
+}
+
+/// The module inside `std` that gives the type `name` to a file of the module `from`: also one
+/// kept for `std` (`std.internal`, choices 1561 and 3350) where `from` is a module of `std`.
+pub fn std_module_of_type_from(from: &str, name: &str) -> Option<&'static str> {
+    STD_MODULES.iter().find(|inner| inner.types.contains(&name) && crate::ast::internal_to(from, inner.module).is_none()).map(|inner| inner.module)
+}
+
+/// Whether a module inside `std` is kept for `std`'s own modules, in a folder named `internal`
+/// (choice 1561): its types are seen from them alone, and no list of the types of the language
+/// has them.
+pub fn kept_for_std(inner: &StdModule) -> bool {
+    crate::ast::internal_to("", inner.module).is_some()
 }
 
 /// The name a type of `std` is kept by, whichever file of it gives the type: `std.Duration`, and
@@ -280,16 +306,16 @@ pub fn std_type(name: &str) -> String {
     }
 }
 
-/// Every type the modules inside `std` give.
+/// Every type the modules inside `std` give a program.
 pub fn std_module_types() -> impl Iterator<Item = &'static str> {
-    STD_MODULES.iter().flat_map(|inner| inner.types.iter().copied())
+    STD_MODULES.iter().filter(|inner| !kept_for_std(inner)).flat_map(|inner| inner.types.iter().copied())
 }
 
 /// The module inside `std` that was the official package at `address` (`sg-lang.org/json`): a
 /// `require` line and `sg add` that still name it are told it needs no line (choice 2967).
 pub fn std_module_once_at(address: &str) -> Option<&'static StdModule> {
     let name = address.strip_prefix("sg-lang.org/")?;
-    STD_MODULES.iter().find(|inner| inner.name == name)
+    STD_MODULES.iter().find(|inner| inner.name == name && !kept_for_std(inner))
 }
 
 /// What a line that still takes a module inside `std` as a package is told (choice 2967).

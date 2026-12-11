@@ -1,0 +1,202 @@
+// Keys in files (choices 3347 to 3353): read from PEM and from DER, and written as OpenSSL writes
+// them. The keys are those of RFC 8032 (the first test), RFC 6979 (A.2.5 over P-256, A.2.6 over
+// P-384) and RFC 8410 (its examples of section 10); the PKCS #8, SEC 1 and SPKI of the first three
+// were written by OpenSSL 4.1.1 from their bytes, so that what SG writes is held to it byte for
+// byte. Labels of private keys are written `TESTING KEY` and made `PRIVATE KEY` as they are read, as
+// Go's tests do, so that a scanner of secrets does not take them for keys.
+
+string testing(read string text) {
+    return text.replaceAll("TESTING KEY", "PRIVATE KEY")
+}
+
+const string Ed25519Key = """
+    -----BEGIN TESTING KEY-----
+    MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g
+    -----END TESTING KEY-----
+
+    """
+const string Ed25519Public = """
+    -----BEGIN PUBLIC KEY-----
+    MCowBQYDK2VwAyEA11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=
+    -----END PUBLIC KEY-----
+
+    """
+const string P256Key = """
+    -----BEGIN TESTING KEY-----
+    MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgya+p2EW6dRZrXCFX
+    Z7HWk05Qw9s26JsSe4piKxIPZyGhRANCAARg/tS6JVqdMclh63TGNW1owEm4kjth
+    +mzmaWIuYPKftnkD/hAIuLyZpBrp6VYovGTy8bIMLX6fUXejwpTURiKZ
+    -----END TESTING KEY-----
+
+    """
+// As `openssl ecparam -genkey` writes a key: the curve in a block of its own, then the key of SEC 1.
+const string P256Sec1 = """
+    -----BEGIN EC PARAMETERS-----
+    BggqhkjOPQMBBw==
+    -----END EC PARAMETERS-----
+    -----BEGIN EC TESTING KEY-----
+    MHcCAQEEIMmvqdhFunUWa1whV2ex1pNOUMPbNuibEnuKYisSD2choAoGCCqGSM49
+    AwEHoUQDQgAEYP7UuiVanTHJYet0xjVtaMBJuJI7Yfps5mliLmDyn7Z5A/4QCLi8
+    maQa6elWKLxk8vGyDC1+n1F3o8KU1EYimQ==
+    -----END EC TESTING KEY-----
+
+    """
+const string P256Public = """
+    -----BEGIN PUBLIC KEY-----
+    MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEYP7UuiVanTHJYet0xjVtaMBJuJI7
+    Yfps5mliLmDyn7Z5A/4QCLi8maQa6elWKLxk8vGyDC1+n1F3o8KU1EYimQ==
+    -----END PUBLIC KEY-----
+
+    """
+const string P384Key = """
+    -----BEGIN TESTING KEY-----
+    MIG2AgEAMBAGByqGSM49AgEGBSuBBAAiBIGeMIGbAgEBBDBrnT2tLhuMHAWxmHW2
+    ZZ9N4jw7Znvyl7qapHdAeHE32JbVck5McKgl+HLJ6mDS7fWhZANiAATsOk5BW04Z
+    pFaGGAKfQn+l2pqLxK6S4C4GquUoazAMZN748OqQVYZgZKJUUVSAvBOAFdm3LX1X
+    JE6o75rAxiGJZwilk2f537n1TKhLPxydsSiLIxw64NT+c0T9JTMmRyA=
+    -----END TESTING KEY-----
+
+    """
+const string P384Sec1 = """
+    -----BEGIN EC PARAMETERS-----
+    BgUrgQQAIg==
+    -----END EC PARAMETERS-----
+    -----BEGIN EC TESTING KEY-----
+    MIGkAgEBBDBrnT2tLhuMHAWxmHW2ZZ9N4jw7Znvyl7qapHdAeHE32JbVck5McKgl
+    +HLJ6mDS7fWgBwYFK4EEACKhZANiAATsOk5BW04ZpFaGGAKfQn+l2pqLxK6S4C4G
+    quUoazAMZN748OqQVYZgZKJUUVSAvBOAFdm3LX1XJE6o75rAxiGJZwilk2f537n1
+    TKhLPxydsSiLIxw64NT+c0T9JTMmRyA=
+    -----END EC TESTING KEY-----
+
+    """
+const string P384Public = """
+    -----BEGIN PUBLIC KEY-----
+    MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAE7DpOQVtOGaRWhhgCn0J/pdqai8SukuAu
+    BqrlKGswDGTe+PDqkFWGYGSiVFFUgLwTgBXZty19VyROqO+awMYhiWcIpZNn+d+5
+    9UyoSz8cnbEoiyMcOuDU/nNE/SUzJkcg
+    -----END PUBLIC KEY-----
+
+    """
+// RFC 8410, section 10.3: a key of version 1, with an attribute (`Curdle Chairs`) and its public
+// key, which is the one of section 10.1.
+const string Rfc8410Key = """
+    -----BEGIN TESTING KEY-----
+    MHICAQEwBQYDK2VwBCIEINTuctv5E1hK1bbY8fdp+K06/nwoy/HU++CXqI9EdVhC
+    oB8wHQYKKoZIhvcNAQkJFDEPDA1DdXJkbGUgQ2hhaXJzgSEAGb9ECWmEzf6FQbrB
+    Z9w7lshQhqowtrbLDFw4rXAxZuE=
+    -----END TESTING KEY-----
+
+    """
+const string Rfc8410Written = """
+    -----BEGIN TESTING KEY-----
+    MC4CAQAwBQYDK2VwBCIEINTuctv5E1hK1bbY8fdp+K06/nwoy/HU++CXqI9EdVhC
+    -----END TESTING KEY-----
+
+    """
+const string Rfc8410Public = """
+    -----BEGIN PUBLIC KEY-----
+    MCowBQYDK2VwAyEAGb9ECWmEzf6FQbrBZ9w7lshQhqowtrbLDFw4rXAxZuE=
+    -----END PUBLIC KEY-----
+
+    """
+
+// Reads `pem`, signs with it by `algorithm`, checks the signature with the public key of
+// `publicPem`, and holds what SG writes to what OpenSSL wrote: the key as `written`, its public key
+// as `publicPem`, each also as DER read back.
+void check(read string name, read string pem, read string written, read string publicPem, Signature algorithm) {
+    match PrivateKey.fromPem(read testing(read pem)) {
+        Ok(key) => {
+            var message = "a message to sign".asBytes()
+            List<byte> signature = key.sign(algorithm, read message) ?? List<byte>()
+            match PublicKey.fromPem(read publicPem) {
+                Ok(checker) => print($"{name}: the signature checks: {checker.verify(algorithm, read message, read signature) is Ok}")
+                Error(e) => print($"{name}: {e}")
+            }
+            print($"  written as OpenSSL writes it: {key.toPem() == testing(read written)}, its public key: {key.publicKey().toPem() == publicPem}")
+            var der = key.toDer()
+            match PrivateKey.fromDer(read der) {
+                Ok(again) => print($"  read back from DER: {again.toPem() == testing(read written)}")
+                Error(e) => print($"  {e}")
+            }
+            var publicDer = key.publicKey().toDer()
+            match PublicKey.fromDer(read publicDer) {
+                Ok(again) => print($"  its public key read back from DER: {again.toPem() == publicPem}")
+                Error(e) => print($"  {e}")
+            }
+        }
+        Error(e) => print($"{name}: {e}")
+    }
+}
+
+void main() {
+    check("Ed25519", Ed25519Key, Ed25519Key, Ed25519Public, Signature.Ed25519)
+    check("P-256", P256Key, P256Key, P256Public, Signature.EcdsaP256Sha256)
+    check("P-256 of SEC 1", P256Sec1, P256Key, P256Public, Signature.EcdsaP256Sha256)
+    check("P-384", P384Key, P384Key, P384Public, Signature.EcdsaP384Sha384)
+    check("P-384 of SEC 1", P384Sec1, P384Key, P384Public, Signature.EcdsaP384Sha384)
+    check("RFC 8410", Rfc8410Key, Rfc8410Written, Rfc8410Public, Signature.Ed25519)
+
+    // The bytes a key is made of give the key a file holds.
+    var seed = Hex.decode("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60") ?? List<byte>()
+    var ed = byte[32]
+    ed.copyFrom(read seed)
+    print($"Ed25519 from its seed: {PrivateKey.ed25519(read ed).toPem() == testing(Ed25519Key)}")
+    var scalar = Hex.decode("c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721") ?? List<byte>()
+    var p256 = byte[32]
+    p256.copyFrom(read scalar)
+    match PrivateKey.ecdsaP256(read p256) {
+        Ok(key) => print($"P-256 from its scalar: {key.toPem() == testing(P256Key)}")
+        Error(e) => print(e)
+    }
+
+    // What RFC 7468 asks a reader to take: lines that end in a carriage return, text before and
+    // between the blocks, spaces at the ends of lines, lines of other lengths, and blocks of other
+    // labels before and after the key.
+    var crlf = testing(P256Key).replaceAll("\n", "\r\n")
+    print($"carriage returns: {(PrivateKey.fromPem(read crlf) ?? PrivateKey.ed25519(read ed)).toPem() == testing(P256Key)}")
+    string around = $"Bag Attributes\n    localKeyID: 01 00\nKey Attributes: <No Attributes>\n{P256Public}{testing(P256Key)}text after\n{P384Public}".toString()
+    print($"text and blocks around: {(PrivateKey.fromPem(read around) ?? PrivateKey.ed25519(read ed)).toPem() == testing(P256Key)}")
+    string spaced = """
+        -----BEGIN PUBLIC KEY-----
+          MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEYP7UuiVanTHJYet0xjVtaMBJuJI7Yfps5mliLmDyn7Z5A/4QCLi8maQa6elWKLxk8vGyDC1+n1F3o8KU1EYimQ==
+        -----END PUBLIC KEY-----
+        """
+    match PublicKey.fromPem(read spaced) {
+        Ok(key) => print($"one long line, spaces and a tab around it: {key.toPem() == P256Public}")
+        Error(e) => print(e)
+    }
+    string short = """
+        -----BEGIN PUBLIC KEY-----
+        MCowBQYDK2VwAyEA11qY
+        AYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaa
+        PcHURo=
+        -----END PUBLIC KEY-----
+        """
+    match PublicKey.fromPem(read short) {
+        Ok(key) => print($"lines of other lengths: {key.toPem() == Ed25519Public}")
+        Error(e) => print(e)
+    }
+
+    // A scalar of SEC 1 written in fewer bytes than its curve's is taken with zeros before it, and
+    // its public key may be left out: the 31 bytes 01 to 1f.
+    var short31 = Hex.decode("3030020101041f0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1fa00a06082a8648ce3d030107") ?? List<byte>()
+    var whole = byte[32]
+    for i in 1..32 {
+        whole[i] = (byte)i
+    }
+    match PrivateKey.fromDer(read short31) {
+        Ok(key) => {
+            match PrivateKey.ecdsaP256(read whole) {
+                Ok(same) => print($"a scalar of fewer bytes: {key.toPem() == same.toPem()}")
+                Error(e) => print(e)
+            }
+        }
+        Error(e) => print(e)
+    }
+
+    // A key in a file is formatted as any key is.
+    match PrivateKey.fromPem(read testing(P384Key)) {
+        Ok(key) => print($"formatted: {key}")
+        Error(e) => print(e)
+    }
+}

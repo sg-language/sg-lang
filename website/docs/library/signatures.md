@@ -23,6 +23,10 @@ inside the module `std`, beside the [keys that seal messages](crypto.md).
 | `Result<PublicKey, CryptoError> PublicKey.ecdsaP256(read byte[65] point)` | A public key of ECDSA over P-256, from its point uncompressed (`0x04`, then x and y); `Invalid` when it is not a point of the curve |
 | `Result<PublicKey, CryptoError> PublicKey.ecdsaP384(read byte[97] point)` | The same over P-384, x and y of 48 bytes each |
 | `Result<void, CryptoError> key.verify(Signature algorithm, read byte[] message, read byte[] signature)` | `Ok` when `signature` is one the private key made over `message` by `algorithm`, else `Invalid` |
+| `Result<PrivateKey, CryptoError> PrivateKey.fromPem(read string pem)` | The private key of the first block of PEM that holds one: `PRIVATE KEY` (PKCS #8) or `EC PRIVATE KEY` (SEC 1); `Key`, with what is wrong, when there is none, two, or one SG does not read |
+| `Result<PublicKey, CryptoError> PublicKey.fromPem(read string pem)` | The public key of the first `PUBLIC KEY` block (SPKI) |
+| `Result<PrivateKey, CryptoError> PrivateKey.fromDer(read byte[] der)`, `PublicKey.fromDer(read byte[] der)` | The same key from its DER, without the lines of PEM |
+| `string key.toPem()`, `List<byte> key.toDer()` | A private key as PKCS #8 and a public key as SPKI, in PEM or in DER, as OpenSSL writes them |
 | `X25519 X25519(read byte[32] secret)` | A secret of a key exchange over Curve25519 |
 | `Result<P256, CryptoError> P256(read byte[32] secret)` | A secret of a key exchange over P-256; `Invalid` when it is zero or not below the order of the curve |
 | `byte[32] x.publicValue()`, `byte[65] p.publicValue()` | The public value sent to the other side |
@@ -198,6 +202,70 @@ is not compared or written either: it is used to check.
 
 A message of Ed25519 holds at most 4,294,967,295 bytes; a longer one is a panic. ECDSA hashes the message first
 and takes any length.
+
+## Keys in files
+
+A key is kept in a file in PEM, the text of `-----BEGIN PRIVATE KEY-----` that OpenSSL, certbot and most tools
+write, and read back with `fromPem`:
+
+```sg
+Result<void, CryptoError> main() {
+    var seed = byte[32]
+    SecureRandom.fill(ref seed)
+    var signer = PrivateKey.ed25519(read seed)
+    Memory.zeroSecurely(ref seed)
+
+    // The key as OpenSSL writes it, which another program reads.
+    string pem = signer.toPem()
+    print(pem.startsWith("-----BEGIN PRIVATE KEY-----"))
+    var again = try PrivateKey.fromPem(read pem)
+
+    // Its public key, to publish, read and used to check a signature of the first key.
+    string published = again.publicKey().toPem()
+    var checker = try PublicKey.fromPem(read published)
+    var message = "a message".asBytes()
+    List<byte> signature = try signer.sign(Signature.Ed25519, read message)
+    try checker.verify(Signature.Ed25519, read message, read signature)
+    print("checked")
+
+    // A text that holds no private key says so.
+    match PrivateKey.fromPem(read published) {
+        Ok(_) => print("read")
+        Error(e) => print(e)
+    }
+    return Ok()
+}
+```
+
+It prints:
+
+```text
+true
+checked
+the key cannot be read: the PEM holds no private key, only `PUBLIC KEY`
+```
+
+| Label | What it holds | Read by |
+|---|---|---|
+| `PRIVATE KEY` | A private key of PKCS #8 (RFC 5958), what `openssl genpkey` writes and `toPem` writes | `PrivateKey.fromPem` |
+| `EC PRIVATE KEY` | A private key of P-256 or P-384 in SEC 1's own form (RFC 5915), what `openssl ecparam -genkey` and certbot write | `PrivateKey.fromPem` |
+| `PUBLIC KEY` | A public key of SPKI (RFC 5280), what `openssl pkey -pubout` writes and `toPem` writes | `PublicKey.fromPem` |
+
+`fromPem` reads the first block of its kind and passes over the blocks of other labels before and after it,
+so a file that holds a chain of certificates and a key, or the `EC PARAMETERS` that `openssl ecparam` writes
+before a key, is read as it is. Two private keys in one text are an error, since which one is meant is not
+known. Lines may end in a carriage return, and text between the blocks is passed over.
+
+Every way a key is not read is `CryptoError.Key`, whose message says what is wrong and never holds a byte of
+the key: no block, a block that is not PEM, a key sealed with a password (`ENCRYPTED PRIVATE KEY`, which SG does
+not read: a program's secrets reach it through its settings), a key of another kind (RSA, which comes later,
+P-521, Ed448), a curve given by its numbers rather than its name, a point compressed, bytes that are not a
+point of the curve, or a public key in the file that is not the one of its private key. The DER inside is read
+strictly: one way of writing each key, and nothing looser.
+
+`fromDer` and `toDer` are the same without the lines of PEM: the bytes some settings keep in Base64. The bytes
+of a private key read are wiped once the key is made of them, but a text is not: the `pem` given to `fromPem`,
+and the text `toPem` gives, are the program's own to keep where only it reads them.
 
 ## Time that does not depend on a secret
 

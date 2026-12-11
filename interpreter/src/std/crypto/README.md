@@ -7,8 +7,9 @@ over P-256 and P-384 (FIPS 186-5). A secret two sides come to over the open netw
 over P-256. The arithmetic is HACL\*'s where there is some, and fiat-crypto's for P-384, both proven correct
 ([choices 3115](../../../../design/decisions/2026-12-08.md#where-the-arithmetic-of-secrets-comes-from) and
 [3344](../../../../design/decisions/2026-12-11.md#signatures-ecdsa-over-p-384)); what is around it (the lengths,
-the key as a type, the errors, the DER of a signature, the points of P-384) is SG. RSA and the files of keys are
-the next slice of [the part of cryptography](../../../../design/directions/foundation/crypto.md).
+the key as a type, the errors, the DER of a signature, the points of P-384, the files of keys) is SG. A key is
+read from PEM and from DER (PKCS #8, SEC 1, SPKI) and written to them. RSA is the next half-slice of [the part of
+cryptography](../../../../design/directions/foundation/crypto.md).
 
 Types: `ChaCha20Poly1305`, `Aes128Gcm`, `Aes256Gcm`, `CryptoError`, `Signature`, `PrivateKey`, `PublicKey`,
 `X25519`, `P256`. Every function, with a program that runs: [Encryption](https://sg-lang.org/library/crypto) and
@@ -108,6 +109,23 @@ a multiple of G is 96 additions and no doubling. An inverse is a power by Fermat
 itself is the scalar: the key 1 takes the point at infinity from 95 of the 96 tables. A choice of the entry
 that branched on it was found there at once (|t| = 54, then 132).
 
+## Keys in files
+
+`keys.sg` reads a private key from PKCS #8 and from SEC 1, and a public key from SPKI, and writes them as
+OpenSSL writes them ([choices 3347 to
+3353](../../../../design/decisions/2026-12-11.md#keys-in-files-pem-pkcs-8-sec-1-and-spki)). Their DER is read by
+`DerReader` and their PEM by `Pem`, which [`std.internal`](../internal/README.md) keeps for the modules of
+`std`: DER and nothing looser, so each key has one way to be read. `fromPem` takes the first block of the
+kind asked for and passes over the others; `fromDer` tells PKCS #8 from SEC 1 by what follows the version.
+What a key is written as is the bytes OpenSSL puts before a key (`Ed25519Private`, `P256Public` and the others),
+the lengths filled in, then the key's own: a key of one kind is always written the same length. Every way a
+key is refused is `CryptoError.Key` with a message that says what is wrong and never holds a byte of the key.
+
+The bytes of a private key read from PEM lie in a list of their own, which is wiped once the key is made of
+them, and the scalar or the seed in a place on the stack, wiped too. A private key of Ed25519 keeps its seed
+after the 96 bytes HACL\* makes of it, since PKCS #8 holds the seed. The PKCS #8 of version 1 and the SEC 1
+that hold a public key have it held to the one of their private key.
+
 ## What is here
 
 Each file is read for a program that names one of its types.
@@ -120,6 +138,7 @@ Each file is read for a program that names one of its types.
   nothing (EverCrypt gives such an address to `memcpy`, and a NULL is not to be given it).
 - `x25519.sg`: `X25519`. `p256.sg`: `P256`, and the functions of C over P-256 the signatures call too.
 - `signature.sg`: `Signature`, `PublicKey`, `PrivateKey`, the number of RFC 6979, and DER.
+- `keys.sg`: the keys read from PKCS #8, SEC 1 and SPKI, and written to PKCS #8 and SPKI.
 - `p384.sg`: the field, the scalars and the points of P-384, the tables of the generator, and ECDSA over it.
 - `fiat/p384.c`: the two files of fiat-crypto, its licence (they carry none of their own), and the functions
   of `std` over them.

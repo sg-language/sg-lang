@@ -1,0 +1,8 @@
+// The types of the module `internal` inside `std` are kept for the other modules of `std`
+// (choices 1561 and 3350): a program reads a key through `PrivateKey.fromPem`, and does not name
+// `DerReader`.
+
+void main() {
+    var reader = DerReader.over("ab".asBytes())
+    print(reader.isEmpty())
+}

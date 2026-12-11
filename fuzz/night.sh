@@ -12,7 +12,7 @@ set -uo pipefail
 total=${1:?the seconds for all the targets}
 shift
 of_run=(parse check examine regex inflate zip lsp project fmt)
-of_compiled=(json encoding unicode commandline http)
+of_compiled=(json encoding unicode commandline http crypto)
 if [ $# -gt 0 ]; then targets=("$@"); else targets=("${of_run[@]}" "${of_compiled[@]}"); fi
 cd "$(dirname "$0")/.."
 share=$((total / ${#targets[@]}))

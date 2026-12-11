@@ -3348,7 +3348,8 @@ impl Terminal {
 /// which holds their files and says which module a type is in (for the hint of 2966), names each
 /// folder of `src/std/`, every file of SG in it, and exactly the public types of those files, each
 /// file brought by types of its module; and each has its tests in `tests/std/`, but those that
-/// were files of `std` itself, tested in `tests/cases` with the rest of it. A module writes
+/// were files of `std` itself, tested in `tests/cases` with the rest of it, and `std.internal`,
+/// which no program sees (choice 3350), tested through the modules that use it. A module writes
 /// `unsafe` as the files of `std` do (choice 2970).
 #[test]
 fn the_modules_of_std_are_as_the_compiler_says() {
@@ -3362,7 +3363,8 @@ fn the_modules_of_std_are_as_the_compiler_says() {
         let name = inner.name;
         assert_eq!(inner.module, format!("std.{name}"));
         let in_cases = ["files", "os", "hash"].contains(&name);
-        assert_eq!(library_root().join(name).is_dir(), !in_cases, "the tests of {name} in `tests/std/`");
+        let through_others = sg::source::kept_for_std(inner);
+        assert_eq!(library_root().join(name).is_dir(), !in_cases && !through_others, "the tests of {name} in `tests/std/`");
         let folder = root.join(name);
         let mut public = Vec::new();
         let mut files = Vec::new();

@@ -26,6 +26,11 @@ of `std`; all are modules inside `std` since choices 2964 and 2972 to 2976
 | [`encoding/`](encoding/README.md) | Hex, Base64 and percent-encoding, read back strictly; the model every format implements | `Hex`, `Base64`, `Percent`, `EncodingError`, `IEncoder`, `IDecoder`, `DecodeError`, `ValueKind`, `TypeNames`, `NameCase`, `SpecialValue`, `SpecialKind` | [Hex, Base64 and percent](https://sg-lang.org/library/encoding) |
 | [`commandline/`](commandline/README.md) | The command line, declared and read the GNU way | `CommandLine`, `CommandLineArguments`, `CommandLineError` | [The command line](https://sg-lang.org/library/commandline) |
 | [`sql/`](sql/README.md) | The contracts of a database: the interfaces a driver implements, and `Sql.open` by an address | `Sql`, `DbValue`, `DbError`, `IDriver`, `IConnection`, `IRows` | [Databases](https://sg-lang.org/library/sql) |
+| [`internal/`](internal/README.md) | Kept for the other modules of `std`: the reader of DER, and the reader and writer of PEM, that `std.crypto` reads and writes keys with | `DerReader`, `Pem`, which no program names | None: a program reads a key with `PrivateKey.fromPem` |
+
+The folder `internal` follows the rule of every folder of that name (choice 1561): its types are seen from the
+other modules of `std` alone, never from a program, a hint, the editor's completion or `sg help`, and `use
+std.internal` is told so ([choice 3350](../../../design/decisions/2026-12-11.md#keys-in-files-pem-pkcs-8-sec-1-and-spki)).
 
 ## Naming a type
 
@@ -85,8 +90,10 @@ archive are one when they differ only in their normal form).
   `UPDATE_GOLDEN=1 cargo test --release --test golden` writes the `.out` files again.
 - The larger suites lie there too: `json/json-suite`, `regex/regex-suite` (and its differential test
   `differ/`), `compression/zip-suite` and `unicode/normalization-suite`, run by `tests/cli.rs`.
-- `the_library_is_as_the_compiler_says` (`tests/golden.rs`) holds `LIBRARY` to this folder: every folder and
-  file is listed, the types listed are exactly the public types, and no two modules give one name.
+- `the_modules_of_std_are_as_the_compiler_says` (`tests/golden.rs`) holds `STD_MODULES` of `src/source.rs` to
+  this folder: every folder and file is listed, the types listed are exactly the public types, no two modules
+  give one name, and each module has its folder in `tests/std/` but `files`, `os` and `hash`, tested in
+  `tests/cases`, and `internal`, tested through `std.crypto`.
 - `tests/freestanding` holds the rules of 2969 and 2971: `ok_core_types`, `error_core_needs_system` and
   `error_core_allocates`.
 - The trials (`trials/jq/sg`, `trials/grep/sg`, `trials/hashsum/sg`, `trials/giftool/sg`, `trials/std/json/sg`,

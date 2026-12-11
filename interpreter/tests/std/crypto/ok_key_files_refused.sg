@@ -1,0 +1,192 @@
+// Keys that are not read, each with the message it is refused with (choices 3347 to 3353): in DER,
+// forms of BER and lengths that are not DER's, versions, parameters, keys of the wrong length, a
+// public key that is not the one of its private key, a scalar that is not one, curves and
+// algorithms SG does not read; in PEM, a text with no block, a key sealed with a password, two keys,
+// and blocks that are not PEM. A message never holds a byte of a key. Labels of private keys are
+// written `TESTING KEY` and made `PRIVATE KEY` as they are read, as Go's tests do, so that a scanner
+// of secrets does not take them for keys.
+
+string testing(read string text) {
+    return text.replaceAll("TESTING KEY", "PRIVATE KEY")
+}
+
+void privateDer(read string name, read string hex) {
+    var der = Hex.decode(hex) ?? List<byte>()
+    match PrivateKey.fromDer(read der) {
+        Ok(_) => print($"{name}: read")
+        Error(e) => print($"{name}: {e}")
+    }
+}
+
+void publicDer(read string name, read string hex) {
+    var der = Hex.decode(hex) ?? List<byte>()
+    match PublicKey.fromDer(read der) {
+        Ok(_) => print($"{name}: read")
+        Error(e) => print($"{name}: {e}")
+    }
+}
+
+void privatePem(read string name, read string pem) {
+    match PrivateKey.fromPem(read testing(pem)) {
+        Ok(_) => print($"{name}: read")
+        Error(e) => print($"{name}: {e}")
+    }
+}
+
+void publicPem(read string name, read string pem) {
+    match PublicKey.fromPem(read pem) {
+        Ok(_) => print($"{name}: read")
+        Error(e) => print($"{name}: {e}")
+    }
+}
+
+void main() {
+    print("DER:")
+    privateDer("a length in two bytes where one holds it", "30812e020100300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+    privateDer("an indefinite length", "3080020100300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f600000")
+    privateDer("a length with a zero before it", "3082002e020100300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+    privateDer("a length past the end", "302f020100300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+    privateDer("a byte after the key", "302e020100300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f6000")
+    privateDer("version 2", "302e020102300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+    privateDer("a version with a zero before it", "302f02020000300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+    privateDer("a negative version", "302e0201ff300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+    privateDer("Ed25519 with parameters", "3030020100300706032b65700500042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+    privateDer("a seed of 31 bytes", "302d020100300506032b65700421041f9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f")
+    privateDer("version 1 with another public key", "3051020101300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f608121000000000000000000000000000000000000000000000000000000000000000000")
+    privateDer("version 0 with a public key", "3051020100300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60812100d75a980182b10ab7d54bfef3c964073a0ee172f3daa62325af021a68f707511a")
+    privateDer("attributes that are not DER", "3032020100300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60a0810100")
+    privateDer("a scalar of zero", "3041020100301306072a8648ce3d020106082a8648ce3d0301070427302502010104200000000000000000000000000000000000000000000000000000000000000000")
+    privateDer("the order as the scalar", "3041020100301306072a8648ce3d020106082a8648ce3d030107042730250201010420ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551")
+    privateDer("a scalar of 33 bytes", "3042020100301306072a8648ce3d020106082a8648ce3d03010704283026020101042100c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721")
+    privateDer("another public key", "308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721a1440342000400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000")
+    privateDer("SEC 1 that names no curve", "30250201010420c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721")
+    privateDer("SEC 1 version 0", "30310201000420c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721a00a06082a8648ce3d030107")
+    privateDer("a curve other than the algorithm", "304a020100301306072a8648ce3d020106082a8648ce3d0301070430302e0201010420c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721a00706052b81040022")
+    privateDer("a curve by its numbers", "302c0201010420c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721a0053003020101")
+    privateDer("P-521", "3060020100301006072a8648ce3d020106052b81040023044930470201010442000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000")
+    privateDer("Ed448", "3047020100300506032b6571043b0439000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000")
+    privateDer("an algorithm of its own", "302d020100300406022a03042204200000000000000000000000000000000000000000000000000000000000000000")
+    privateDer("an OBJECT IDENTIFIER that is not one", "302e020100300506032a8001042204200000000000000000000000000000000000000000000000000000000000000000")
+    privateDer("RSA in PKCS #8", "3019020100300d06092a864886f70d010101050004053003020100")
+    privateDer("RSA of PKCS #1", "300c020100020200c10203010001")
+    privateDer("a tag of two bytes", "30051f81010100")
+    privateDer("nothing", "")
+    publicDer("a compressed point", "3039301306072a8648ce3d020106082a8648ce3d0301070322000260fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb6")
+    publicDer("a point off the curve", "3059301306072a8648ce3d020106082a8648ce3d0301070342000460fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462200")
+    publicDer("bits unused", "3059301306072a8648ce3d020106082a8648ce3d0301070342040460fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299")
+    publicDer("Ed25519 of 31 bytes", "3029300506032b6570032000d75a980182b10ab7d54bfef3c964073a0ee172f3daa62325af021a68f70751")
+    publicDer("a point without its 0x04", "3058301306072a8648ce3d020106082a8648ce3d03010703410060fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299")
+    publicDer("RSA of PKCS #1", "3009020200c10203010001")
+    publicDer("a private key", "302e020100300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+    privateDer("a public key", "302a300506032b6570032100d75a980182b10ab7d54bfef3c964073a0ee172f3daa62325af021a68f707511a")
+
+    print("PEM:")
+    // RFC 8032's key of its first test, as OpenSSL writes it.
+    string key = """
+        -----BEGIN TESTING KEY-----
+        MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g
+        -----END TESTING KEY-----
+        """
+    privatePem("the key", read key)
+    privatePem("no block", "a key goes here")
+    privatePem("a public key", read """
+        -----BEGIN PUBLIC KEY-----
+        MCowBQYDK2VwAyEA11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=
+        -----END PUBLIC KEY-----
+        """)
+    privatePem("two keys", read $"{key}\n{key}".toString())
+    privatePem("sealed with a password", read """
+        -----BEGIN ENCRYPTED TESTING KEY-----
+        MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g
+        -----END ENCRYPTED TESTING KEY-----
+        """)
+    privatePem("sealed the old way", read """
+        -----BEGIN EC TESTING KEY-----
+        Proc-Type: 4,ENCRYPTED
+        DEK-Info: AES-256-CBC,0D001DD8E86430E64FA752401D09688A
+
+        MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g
+        -----END EC TESTING KEY-----
+        """)
+    privatePem("RSA's own", read """
+        -----BEGIN RSA TESTING KEY-----
+        MAMCAQA=
+        -----END RSA TESTING KEY-----
+        """)
+    privatePem("OpenSSH's own", read """
+        -----BEGIN OPENSSH TESTING KEY-----
+        b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAAB
+        -----END OPENSSH TESTING KEY-----
+        """)
+    privatePem("DSA's own", read """
+        -----BEGIN DSA TESTING KEY-----
+        MAMCAQA=
+        -----END DSA TESTING KEY-----
+        """)
+    privatePem("another END", read """
+        -----BEGIN TESTING KEY-----
+        MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g
+        -----END EC TESTING KEY-----
+        """)
+    privatePem("no END", read """
+        -----BEGIN TESTING KEY-----
+        MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g
+        """)
+    privatePem("a character not of Base64", read """
+        -----BEGIN TESTING KEY-----
+        MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g!
+        -----END TESTING KEY-----
+        """)
+    privatePem("the Base64 of URLs", read """
+        -----BEGIN TESTING KEY-----
+        MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v_VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g
+        -----END TESTING KEY-----
+        """)
+    privatePem("a character short", read """
+        -----BEGIN TESTING KEY-----
+        MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9
+        -----END TESTING KEY-----
+        """)
+    privatePem("padding where none is", read """
+        -----BEGIN TESTING KEY-----
+        MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g====
+        -----END TESTING KEY-----
+        """)
+    privatePem("padding in the middle", read """
+        -----BEGIN TESTING KEY-----
+        MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/Vpg==oRK9JLsLMREScVpezJpGXA7rAMcrn9g
+        -----END TESTING KEY-----
+        """)
+    // `QR==` is the byte `A` (0x41) with bits set past it: `QQ==` is its Base64.
+    privatePem("bits set past the end", read """
+        -----BEGIN TESTING KEY-----
+        QR==
+        -----END TESTING KEY-----
+        """)
+    privatePem("a label of two spaces", read """
+        -----BEGIN  TESTING KEY-----
+        MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g
+        -----END  TESTING KEY-----
+        """)
+    privatePem("a BEGIN line with more after it", read """
+        -----BEGIN TESTING KEY----- here
+        MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g
+        -----END TESTING KEY-----
+        """)
+    privatePem("a block that is not a key", read """
+        -----BEGIN TESTING KEY-----
+        AAAA
+        -----END TESTING KEY-----
+        """)
+    publicPem("a private key", read testing(read key))
+    publicPem("RSA's own public key", read """
+        -----BEGIN RSA PUBLIC KEY-----
+        MAMCAQA=
+        -----END RSA PUBLIC KEY-----
+        """)
+    publicPem("a certificate", read """
+        -----BEGIN CERTIFICATE-----
+        MAMCAQA=
+        -----END CERTIFICATE-----
+        """)
+}
