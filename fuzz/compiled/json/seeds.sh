@@ -29,6 +29,13 @@ JSON
 printf '%s' '1 2.5 "a""b"[1,[2]]{"a":{}}true null nul' > "$2"/stream-2.json
 printf '%s' '[{"a":1}, {"a":"x","q":[1]},
  {"z":[{"z":[{"z":[{"z":[{}]}]}]}]}, 7, {"a":3}] ' > "$2"/stream-3.json
+# An array read whole stops at its hundredth error, and a stream reads the item of that error to
+# its end: an item that does not end and holds all of the hundred, one that holds most of them
+# after items that are wrong, and one that ends with more errors than the whole kept.
+many() { for ((i = 0; i < $1; i++)); do printf '%s' '99999999999999999999,'; done; }
+{ printf '%s' '[['; many 100; } > "$2"/stream-4.json
+{ printf '%s' '[1e400,2,99999999999999999999,[[0,'; many 98; } > "$2"/stream-5.json
+{ printf '%s' '[1e400,['; many 120; printf '%s' '0],1e400]'; } > "$2"/stream-6.json
 # Texts read in place into the type that borrows (choices 3242 and 3297 to 3301): a text with no
 # escape, with escapes, bytes in Base64 with and without one, each variant of its union, and
 # what it refuses; and a text and bytes alone, which the reader itself lends.
