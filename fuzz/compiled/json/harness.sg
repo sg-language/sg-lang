@@ -789,6 +789,27 @@ string faults(read List<JsonValueError> errors) {
     return all
 }
 
+// The errors of an array that are before the item its last error is in, as `faults` writes them:
+// a path of an item starts with `$[n]`, and the errors of one item come one after another.
+string before(read List<JsonValueError> errors) {
+    var all = string.withCapacity(64)
+    if errors.length() == 0 {
+        return all
+    }
+    var path = read errors[errors.length() - 1].path
+    nint? close = path.indexOf(']')
+    if close is null {
+        return all
+    }
+    var item = path[..close + 1]
+    for error in errors {
+        if !error.path.startsWith(read item) {
+            all.write($"{error.path} {error.line}:{error.column}\n")
+        }
+    }
+    return all
+}
+
 // Bytes that start with `[` are one array to a stream, whose items are those `Json.decodeBytes`
 // reads of the whole as a list. Where items of the whole are wrong, the stream gives the same
 // errors, an item at a time, with the paths and the places of the whole, and goes on; where the
@@ -852,16 +873,15 @@ void sameItems(read byte[] bytes) {
                     // The whole stops at a hundred errors, and each item of a stream at its own
                     // hundred: the stream reads on, to more errors or to where the text is no JSON,
                     // which may be in the item of the hundredth error, past where the whole
-                    // stopped: that item is then the mistake of the text and no error of a value.
+                    // stopped. An item that has a hundred errors of its own gives them first; one
+                    // with fewer is the mistake of the text and no error of a value, so none of
+                    // the errors the whole found in it is an error of the stream, however many of
+                    // the hundred they are.
                     bool same = wrong == want && last.length() == 0
                     if errors.length() >= 100 {
                         same = wrong.startsWith(read want)
                         if !same && last.length() > 0 {
-                            var but = string.withCapacity(64)
-                            for i in 0..errors.length() - 1 {
-                                but.write($"{errors[i].path} {errors[i].line}:{errors[i].column}\n")
-                            }
-                            same = wrong == but
+                            same = wrong == before(read errors)
                         }
                     }
                     if !same {
