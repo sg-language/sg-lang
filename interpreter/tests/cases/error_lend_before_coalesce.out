@@ -1,17 +1,41 @@
 error: `??` takes the value out of the `Result`, and this `read Result<List<byte>, EncodingError>` is only borrowed
-  --> error_lend_before_coalesce.sg:10:10
- 10 |     show(read Hex.decode(read hex) ?? List<byte>())
+  --> error_lend_before_coalesce.sg:11:10
+ 11 |     show(read Hex.decode(read hex) ?? List<byte>())
     |          ^^^^^^^^^^^^^^^^^^^^^^^^^
   hint: `read` lends `Hex.decode(read hex)` alone; to lend the value `??` gives: `read (Hex.decode(read hex) ?? List<byte>())`
 
 error: `??` takes the value out of the `Result`, and this `read Result<List<byte>, EncodingError>` is only borrowed
-  --> error_lend_before_coalesce.sg:14:17
- 14 |     var bytes = read Hex.decode(read hex) ?? List<byte>()
+  --> error_lend_before_coalesce.sg:15:17
+ 15 |     var bytes = read Hex.decode(read hex) ?? List<byte>()
     |                 ^^^^^^^^^^^^^^^^^^^^^^^^^
   hint: `read` lends `Hex.decode(read hex)` alone; `??` takes the value out of it as it is: `Hex.decode(read hex) ?? List<byte>()`
 
 error: `??` takes the value out of the `Result`, and this `read Result<List<byte>, EncodingError>` is only borrowed
-  --> error_lend_before_coalesce.sg:21:10
- 21 |     show(read decoded ?? List<byte>())
+  --> error_lend_before_coalesce.sg:22:10
+ 22 |     show(read decoded ?? List<byte>())
     |          ^^^^^^^^^^^^
   hint: look at it with `match` or `is`
+
+error: expected `read List<byte>`, found `List<byte>`
+  --> error_lend_before_coalesce.sg:30:26
+ 30 |     show(read maybe() ?? List<byte>())
+    |                          ^^^^^^^^^^^^
+  hint: `read` lends `maybe()` alone; to lend the value `??` gives: `read (maybe() ?? List<byte>())`
+
+error: expected `read List<byte>`, found `List<byte>`
+  --> error_lend_before_coalesce.sg:34:33
+ 34 |     var bytes = read maybe() ?? List<byte>()
+    |                                 ^^^^^^^^^^^^
+  hint: `read` lends `maybe()` alone; `??` takes the value out of it as it is: `maybe() ?? List<byte>()`
+
+error: expected `read List<byte>`, found `List<byte>`
+  --> error_lend_before_coalesce.sg:41:20
+ 41 |     show(read m ?? List<byte>())
+    |                    ^^^^^^^^^^^^
+  hint: lend it with `read`: `read List<byte>()`
+
+error: expected `read List<byte>`, found `List<byte>`
+  --> error_lend_before_coalesce.sg:46:26
+ 46 |     show(read maybe() ?? empty)
+    |                          ^^^^^
+  hint: lend it with `read`: `read empty`
