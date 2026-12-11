@@ -1,0 +1,29 @@
+error: expected `string`, found `read string`
+  --> error_copy_without_read.sg:17:10
+ 17 |     keep(read s)
+    |          ^^^^^^
+  hint: `read string` only borrows the text; to own a copy write `s.clone()`
+
+error: expected `shared Node`, found `read shared Node`
+  --> error_copy_without_read.sg:21:16
+ 21 |     keepShared(read node)
+    |                ^^^^^^^^^
+  hint: `read shared Node` only borrows it; one more owner is made with `share`: `share node`
+
+error: expected `string?`, found `read string?`
+  --> error_copy_without_read.sg:25:20
+ 25 |     string? copy = read p
+    |                    ^^^^^^
+  hint: `read string?` only borrows the value; `string?` needs to own it: `p?.clone()`
+
+error: expected `string`, found `read string?`
+  --> error_copy_without_read.sg:30:19
+ 30 |     string copy = read p
+    |                   ^^^^^^
+  hint: it may be `null`, and `read string?` only borrows the value: test it with `is not null` and copy it with `.clone()`, or give a fallback to a copy: `p?.clone() ?? ...`
+
+error: expected `string`, found `read string`
+  --> error_copy_without_read.sg:35:10
+ 35 |     keep(read (p ?? "none"))
+    |          ^^^^^^^^^^^^^^^^^^
+  hint: `read string` only borrows the text; to own a copy write `(p ?? "none").clone()`
