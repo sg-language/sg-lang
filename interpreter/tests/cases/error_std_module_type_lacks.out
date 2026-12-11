@@ -1,0 +1,47 @@
+error: `==` compares the values, and `Sha256` is not `IEquatable`
+  `Sha256` is a built-in type, and it is not `IEquatable`
+  --> error_std_module_type_lacks.sg:12:8
+ 12 |     if a == b {
+    |        ^^^^^^
+
+error: `<` puts the values in order, and `Sha256` is not `IComparable`
+  `Sha256` is a built-in type, and it is not `IComparable`
+  --> error_std_module_type_lacks.sg:20:8
+ 20 |     if a < b {
+    |        ^^^^^
+
+error: `Sha256` cannot be written as text: it is not `IFormattable`
+  `Sha256` is a built-in type, and it is not `IFormattable`
+  --> error_std_module_type_lacks.sg:27:14
+ 27 |     print($"{a}")
+    |              ^
+
+error: `==` compares what the collections hold, and a `List<Sha256>` is not `IEquatable`
+  `Sha256` is a built-in type, and it is not `IEquatable`
+  --> error_std_module_type_lacks.sg:33:8
+ 33 |     if a == b {
+    |        ^^^^^^
+
+error: `==` compares the items of the tuples, and a `(int, Sha256)` is not `IEquatable`
+  `Sha256` is a built-in type, and it is not `IEquatable`
+  --> error_std_module_type_lacks.sg:41:8
+ 41 |     if a == b {
+    |        ^^^^^^
+
+error: `==` compares the values, and `Sha256` is not `IEquatable`
+  `Sha256` is a built-in type, and it is not `IEquatable`
+  --> error_std_module_type_lacks.sg:47:8
+ 47 |     if a == b {
+    |        ^^^^^^
+
+error: `==` compares the values, and `ChaCha20Poly1305` is not `IEquatable`
+  `ChaCha20Poly1305` is a built-in type, and it is not `IEquatable`
+  --> error_std_module_type_lacks.sg:53:8
+ 53 |     if a == b {
+    |        ^^^^^^
+
+error: `==` compares the values, and `Plain` is not `IEquatable`
+  --> error_std_module_type_lacks.sg:61:8
+ 61 |     if a == b {
+    |        ^^^^^^
+  hint: add it to the definition: `Plain : IEquatable`

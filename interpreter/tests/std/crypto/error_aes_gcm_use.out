@@ -35,10 +35,10 @@ error: an `Aes256Gcm` is made by its functions, not field by field
   hint: `Aes256Gcm(read secret)`, from 32 secret bytes (a `byte[32]`)
 
 error: `==` compares the values, and `Aes256Gcm` is not `IEquatable`
+  `Aes256Gcm` is a built-in type, and it is not `IEquatable`
   --> crypto/error_aes_gcm_use.sg:52:11
  52 |     print(a == b)
     |           ^^^^^^
-  hint: add it to the definition: `Aes256Gcm : IDisposable, IFormattable, IEquatable`
 
 error: `a` was moved and can no longer be used
   --> crypto/error_aes_gcm_use.sg:63:11

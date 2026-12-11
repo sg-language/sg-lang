@@ -1,0 +1,73 @@
+// A type of a module inside `std` cannot have an interface added: the checker says it is a
+// built-in type, as it says of `Random`, and does not ask to change its definition. A type of
+// the program still is asked to be changed.
+
+struct Plain {
+    int count
+}
+
+void equal() {
+    var a = Sha256.create()
+    var b = Sha256.create()
+    if a == b {
+        print("same")
+    }
+}
+
+void ordered() {
+    var a = Sha256.create()
+    var b = Sha256.create()
+    if a < b {
+        print("less")
+    }
+}
+
+void written() {
+    var a = Sha256.create()
+    print($"{a}")
+}
+
+void inLists() {
+    var a = List<Sha256>()
+    var b = List<Sha256>()
+    if a == b {
+        print("same")
+    }
+}
+
+void inTuples() {
+    var a = (1, Sha256.create())
+    var b = (1, Sha256.create())
+    if a == b {
+        print("same")
+    }
+}
+
+void maybe(read Sha256? a, read Sha256? b) {
+    if a == b {
+        print("same")
+    }
+}
+
+void cipher(read ChaCha20Poly1305 a, read ChaCha20Poly1305 b) {
+    if a == b {
+        print("same")
+    }
+}
+
+void ofTheProgram() {
+    var a = Plain { count = 1 }
+    var b = Plain { count = 1 }
+    if a == b {
+        print("same")
+    }
+}
+
+void main() {
+    equal()
+    ordered()
+    written()
+    inLists()
+    inTuples()
+    ofTheProgram()
+}
