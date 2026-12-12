@@ -1,7 +1,8 @@
 // Keys that are not read, each with the message it is refused with (choices 3347 to 3353): in DER,
 // forms of BER and lengths that are not DER's, versions, parameters, keys of the wrong length, a
 // public key that is not the one of its private key, a scalar that is not one, curves and
-// algorithms SG does not read; in PEM, a text with no block, a key sealed with a password, two keys,
+// algorithms SG does not read, RSA keys without their numbers (the keys of RSA refused are in
+// `ok_rsa_keys_refused`); in PEM, a text with no block, a key sealed with a password, two keys,
 // and blocks that are not PEM. A message never holds a byte of a key. Labels of private keys are
 // written `TESTING KEY` and made `PRIVATE KEY` as they are read, as Go's tests do, so that a scanner
 // of secrets does not take them for keys.
@@ -67,8 +68,8 @@ void main() {
     privateDer("Ed448", "3047020100300506032b6571043b0439000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000")
     privateDer("an algorithm of its own", "302d020100300406022a03042204200000000000000000000000000000000000000000000000000000000000000000")
     privateDer("an OBJECT IDENTIFIER that is not one", "302e020100300506032a8001042204200000000000000000000000000000000000000000000000000000000000000000")
-    privateDer("RSA in PKCS #8", "3019020100300d06092a864886f70d010101050004053003020100")
-    privateDer("RSA of PKCS #1", "300c020100020200c10203010001")
+    privateDer("RSA in PKCS #8 without its numbers", "3019020100300d06092a864886f70d010101050004053003020100")
+    privateDer("RSA of PKCS #1 with two numbers", "300c020100020200c10203010001")
     privateDer("a tag of two bytes", "30051f81010100")
     privateDer("nothing", "")
     publicDer("a compressed point", "3039301306072a8648ce3d020106082a8648ce3d0301070322000260fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb6")
@@ -76,7 +77,7 @@ void main() {
     publicDer("bits unused", "3059301306072a8648ce3d020106082a8648ce3d0301070342040460fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299")
     publicDer("Ed25519 of 31 bytes", "3029300506032b6570032000d75a980182b10ab7d54bfef3c964073a0ee172f3daa62325af021a68f70751")
     publicDer("a point without its 0x04", "3058301306072a8648ce3d020106082a8648ce3d03010703410060fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299")
-    publicDer("RSA of PKCS #1", "3009020200c10203010001")
+    publicDer("RSA of PKCS #1 of 8 bits", "3009020200c10203010001")
     publicDer("a private key", "302e020100300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
     privateDer("a public key", "302a300506032b6570032100d75a980182b10ab7d54bfef3c964073a0ee172f3daa62325af021a68f707511a")
 
@@ -108,7 +109,7 @@ void main() {
         MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g
         -----END EC TESTING KEY-----
         """)
-    privatePem("RSA's own", """
+    privatePem("RSA's own without its numbers", """
         -----BEGIN RSA TESTING KEY-----
         MAMCAQA=
         -----END RSA TESTING KEY-----
@@ -179,7 +180,7 @@ void main() {
         -----END TESTING KEY-----
         """)
     publicPem("a private key", testing(key))
-    publicPem("RSA's own public key", """
+    publicPem("RSA's own public key without its numbers", """
         -----BEGIN RSA PUBLIC KEY-----
         MAMCAQA=
         -----END RSA PUBLIC KEY-----

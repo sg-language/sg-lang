@@ -61,6 +61,7 @@ inside a guard of its own: in one file that line keeps nothing.
 | `Hacl_Curve25519_51.c` and the headers it includes | X25519 (RFC 7748), the portable code of 51-bit limbs on every processor ([choice 3340](../../../../design/decisions/2026-12-11.md#signatures-and-key-exchange-x25519-p-256-ed25519-and-ecdsa)) | `X25519` |
 | `Hacl_P256.c`, `Hacl_Hash_SHA2.c`, and the headers they include | ECDSA and ECDH over P-256 (FIPS 186-5, SP 800-56A), with the check of a point and of a scalar; SG hashes the message and gives the number of each signature | `P256`, `PrivateKey`, `PublicKey` |
 | `Hacl_Ed25519.c`, `Hacl_Curve25519_51.c`, `Hacl_Hash_SHA2.c`, and the headers they include | Ed25519 (RFC 8032), whose SHA-512 is HACL\*'s; a public key is checked to be a point with `Hacl_Impl_Ed25519_PointDecompress_point_decompress`, the function its verification calls | `PrivateKey`, `PublicKey` |
+| `Hacl_Bignum.c`, `Hacl_Bignum64.c`, and the headers they include | The arithmetic of large numbers of 64-bit words under RSA: a power modulo a number, in time that does not depend on the exponent (`mod_exp_consttime`) or, for a public one, faster (`mod_exp_vartime`), the reduction, product, sum and comparisons. `bignum.c` gives the `_precomp` functions the numbers of a modulus that a key worked out once, with `Hacl_Bignum_Montgomery_bn_precomp_r2_mod_n_u64` and `Hacl_Bignum_ModInvLimb_mod_inv_uint64` ([choice 3368](../../../../design/decisions/2026-12-12.md#signatures-rsa)); the paddings are SG's | `PrivateKey`, `PublicKey` |
 
 ## Taking in a file, or another commit
 

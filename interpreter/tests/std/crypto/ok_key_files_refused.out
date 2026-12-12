@@ -21,11 +21,11 @@ SEC 1 version 0: the key cannot be read: the version of the key of SEC 1 is not 
 a curve other than the algorithm: the key cannot be read: the curve of the key of SEC 1 is not the one its algorithm names
 a curve by its numbers: the key cannot be read: the key gives its curve by its numbers, and SG reads P-256 and P-384 by their names
 P-521: the key cannot be read: the key is of the curve P-521 (1.3.132.0.35), and SG reads P-256 and P-384
-Ed448: the key cannot be read: the key's algorithm Ed448 (1.3.101.113) is not one SG reads: it reads Ed25519, and ECDSA over P-256 and P-384
-an algorithm of its own: the key cannot be read: the key's algorithm 1.2.3 is not one SG reads: it reads Ed25519, and ECDSA over P-256 and P-384
-an OBJECT IDENTIFIER that is not one: the key cannot be read: the key's algorithm 2a8001 (in hex) is not one SG reads: it reads Ed25519, and ECDSA over P-256 and P-384
-RSA in PKCS #8: the key cannot be read: the key is RSA's, which this version of SG does not read
-RSA of PKCS #1: the key cannot be read: the key is RSA's, which this version of SG does not read
+Ed448: the key cannot be read: the key's algorithm Ed448 (1.3.101.113) is not one SG reads: it reads Ed25519, ECDSA over P-256 and P-384, and RSA
+an algorithm of its own: the key cannot be read: the key's algorithm 1.2.3 is not one SG reads: it reads Ed25519, ECDSA over P-256 and P-384, and RSA
+an OBJECT IDENTIFIER that is not one: the key cannot be read: the key's algorithm 2a8001 (in hex) is not one SG reads: it reads Ed25519, ECDSA over P-256 and P-384, and RSA
+RSA in PKCS #8 without its numbers: the key cannot be read: the RSA private key does not hold its eight numbers as INTEGERs of DER
+RSA of PKCS #1 with two numbers: the key cannot be read: the RSA private key does not hold its eight numbers as INTEGERs of DER
 a tag of two bytes: the key cannot be read: the bytes are not a private key in DER
 nothing: the key cannot be read: the bytes are not a private key in DER
 a compressed point: the key cannot be read: the point of the public key is compressed, and SG reads one written whole (`0x04`, x and y)
@@ -33,7 +33,7 @@ a point off the curve: the key cannot be read: the public key is not a point of 
 bits unused: the key cannot be read: the key of the SPKI is not a BIT STRING of whole bytes
 Ed25519 of 31 bytes: the key cannot be read: a public key of Ed25519 is 32 bytes, and this one is 31
 a point without its 0x04: the key cannot be read: a public key of P-256 is 65 bytes, and this one is 64
-RSA of PKCS #1: the key cannot be read: the key is RSA's, which this version of SG does not read
+RSA of PKCS #1 of 8 bits: the key cannot be read: the modulus of the RSA key has 8 bits, and SG reads one of 2,048 to 8,192
 a private key: the key cannot be read: the bytes are a private key, whose public key is its `publicKey()`
 a public key: the key cannot be read: the bytes are a public key, which `PublicKey.fromDer` reads
 PEM:
@@ -43,9 +43,9 @@ a public key: the key cannot be read: the PEM holds no private key, only `PUBLIC
 two keys: the key cannot be read: the PEM holds two private keys, and which one is meant is not known
 sealed with a password: the key cannot be read: the key is sealed with a password, and SG reads keys without one: a program's secrets reach it through its settings
 sealed the old way: the key cannot be read: line 2 of the block `EC PRIVATE KEY` of the PEM is a header, as OpenSSL's old way of sealing a key with a password writes
-RSA's own: the key cannot be read: the key is RSA's, which this version of SG does not read
-OpenSSH's own: the key cannot be read: the key is in OpenSSH's own format, and SG reads a `PRIVATE KEY` (PKCS #8) and an `EC PRIVATE KEY` (SEC 1)
-DSA's own: the key cannot be read: a `DSA PRIVATE KEY` is not read: SG reads a `PRIVATE KEY` (PKCS #8) and an `EC PRIVATE KEY` (SEC 1)
+RSA's own without its numbers: the key cannot be read: the RSA private key does not hold its eight numbers as INTEGERs of DER
+OpenSSH's own: the key cannot be read: the key is in OpenSSH's own format: SG reads a `PRIVATE KEY` (PKCS #8), an `EC PRIVATE KEY` (SEC 1) and an `RSA PRIVATE KEY` (PKCS #1)
+DSA's own: the key cannot be read: a `DSA PRIVATE KEY` is not read: SG reads a `PRIVATE KEY` (PKCS #8), an `EC PRIVATE KEY` (SEC 1) and an `RSA PRIVATE KEY` (PKCS #1)
 another END: the key cannot be read: the block `PRIVATE KEY` of the PEM ends on line 3, which is not `-----END PRIVATE KEY-----`
 no END: the key cannot be read: the block `PRIVATE KEY` of the PEM has no line `-----END PRIVATE KEY-----`
 a character not of Base64: the key cannot be read: line 2 of the block `PRIVATE KEY` of the PEM is not Base64
@@ -58,5 +58,5 @@ a label of two spaces: the key cannot be read: line 1 of the PEM is not a line `
 a BEGIN line with more after it: the key cannot be read: line 1 of the PEM is not a line `-----BEGIN <label>-----`
 a block that is not a key: the key cannot be read: the bytes are not one SEQUENCE of DER
 a private key: the key cannot be read: the PEM holds no public key, only `PRIVATE KEY`: the public key of a private key is its `publicKey()`
-RSA's own public key: the key cannot be read: the key is RSA's, which this version of SG does not read
+RSA's own public key without its numbers: the key cannot be read: the RSA public key is not a SEQUENCE of two INTEGERs, its modulus and its exponent, in DER
 a certificate: the key cannot be read: the PEM holds no public key, only `CERTIFICATE`

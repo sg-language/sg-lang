@@ -1,0 +1,31 @@
+a key is written ***
+2,049 bits, RsaPkcs1Sha256: 257 bytes, taken true, the same twice true; refused for another message true, a bit changed true, a byte more true, the other padding true
+2,049 bits, RsaPkcs1Sha384: 257 bytes, taken true, the same twice true; refused for another message true, a bit changed true, a byte more true, the other padding true
+2,049 bits, RsaPkcs1Sha512: 257 bytes, taken true, the same twice true; refused for another message true, a bit changed true, a byte more true, the other padding true
+2,049 bits, RsaPssSha256: 257 bytes, taken true, the same twice false; refused for another message true, a bit changed true, a byte more true, the other padding true
+2,049 bits, RsaPssSha384: 257 bytes, taken true, the same twice false; refused for another message true, a bit changed true, a byte more true, the other padding true
+2,049 bits, RsaPssSha512: 257 bytes, taken true, the same twice false; refused for another message true, a bit changed true, a byte more true, the other padding true
+primes of 1,000 and 1,048 bits, RsaPkcs1Sha256: 256 bytes, taken true, the same twice true; refused for another message true, a bit changed true, a byte more true, the other padding true
+primes of 1,000 and 1,048 bits, RsaPkcs1Sha384: 256 bytes, taken true, the same twice true; refused for another message true, a bit changed true, a byte more true, the other padding true
+primes of 1,000 and 1,048 bits, RsaPkcs1Sha512: 256 bytes, taken true, the same twice true; refused for another message true, a bit changed true, a byte more true, the other padding true
+primes of 1,000 and 1,048 bits, RsaPssSha256: 256 bytes, taken true, the same twice false; refused for another message true, a bit changed true, a byte more true, the other padding true
+primes of 1,000 and 1,048 bits, RsaPssSha384: 256 bytes, taken true, the same twice false; refused for another message true, a bit changed true, a byte more true, the other padding true
+primes of 1,000 and 1,048 bits, RsaPssSha512: 256 bytes, taken true, the same twice false; refused for another message true, a bit changed true, a byte more true, the other padding true
+e = 3, RsaPkcs1Sha256: 256 bytes, taken true, the same twice true; refused for another message true, a bit changed true, a byte more true, the other padding true
+e = 3, RsaPkcs1Sha384: 256 bytes, taken true, the same twice true; refused for another message true, a bit changed true, a byte more true, the other padding true
+e = 3, RsaPkcs1Sha512: 256 bytes, taken true, the same twice true; refused for another message true, a bit changed true, a byte more true, the other padding true
+e = 3, RsaPssSha256: 256 bytes, taken true, the same twice false; refused for another message true, a bit changed true, a byte more true, the other padding true
+e = 3, RsaPssSha384: 256 bytes, taken true, the same twice false; refused for another message true, a bit changed true, a byte more true, the other padding true
+e = 3, RsaPssSha512: 256 bytes, taken true, the same twice false; refused for another message true, a bit changed true, a byte more true, the other padding true
+`RSA PUBLIC KEY` takes the signature of its private key: true
+it is written as SPKI: true
+a signature not below the modulus is refused: true
+an empty signature is refused: true
+Ed25519 does not sign by RSA: Invalid
+RSA does not sign by Ed25519: Invalid
+RSA does not sign by ECDSA: Invalid
+an RSA key does not check Ed25519: true
+an Ed25519 key does not check RSA: true
+written as PKCS #8: true, read again from PEM true and from DER true, its public key as SPKI true
+written as PKCS #8: true, read again from PEM true and from DER true, its public key as SPKI true
+written as PKCS #8: true, read again from PEM true and from DER true, its public key as SPKI true

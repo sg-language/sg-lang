@@ -23,7 +23,7 @@
 include!(concat!(env!("OUT_DIR"), "/hacl_files.rs"));
 
 /// The C files of `std`, each by its path from `src/std/` and its text.
-static UNITS: &[(&str, &str)] = &[("crypto/hacl/chacha20poly1305.c", include_str!("std/crypto/hacl/chacha20poly1305.c")), ("crypto/hacl/aesgcm.c", include_str!("std/crypto/hacl/aesgcm.c")), ("crypto/hacl/x25519.c", include_str!("std/crypto/hacl/x25519.c")), ("crypto/hacl/p256.c", include_str!("std/crypto/hacl/p256.c")), ("crypto/hacl/ed25519.c", include_str!("std/crypto/hacl/ed25519.c")), ("crypto/fiat/p384.c", include_str!("std/crypto/fiat/p384.c"))];
+static UNITS: &[(&str, &str)] = &[("crypto/hacl/chacha20poly1305.c", include_str!("std/crypto/hacl/chacha20poly1305.c")), ("crypto/hacl/aesgcm.c", include_str!("std/crypto/hacl/aesgcm.c")), ("crypto/hacl/x25519.c", include_str!("std/crypto/hacl/x25519.c")), ("crypto/hacl/p256.c", include_str!("std/crypto/hacl/p256.c")), ("crypto/hacl/ed25519.c", include_str!("std/crypto/hacl/ed25519.c")), ("crypto/fiat/p384.c", include_str!("std/crypto/fiat/p384.c")), ("crypto/hacl/bignum.c", include_str!("std/crypto/hacl/bignum.c"))];
 
 /// The files HACL\* names that are `std`'s own to write: `config.h`, which its `configure` writes
 /// for the machine it runs on, and which says here on which processors the proven assembly is

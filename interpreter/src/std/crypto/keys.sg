@@ -1,7 +1,8 @@
-// Keys in files (choices 3347 to 3353): a key read from PEM (RFC 7468) or from DER, and written to
-// them. A private key is read from PKCS #8 (RFC 5958, `PRIVATE KEY`) or from SEC 1 (RFC 5915,
-// `EC PRIVATE KEY`), as `openssl ecparam -genkey` and certbot write it; a public key from SPKI (RFC
-// 5280, `PUBLIC KEY`). Their DER is read by the reader of `std.internal`, which takes DER and
+// Keys in files (choices 3347 to 3353 and 3370): a key read from PEM (RFC 7468) or from DER, and
+// written to them. A private key is read from PKCS #8 (RFC 5958, `PRIVATE KEY`), from SEC 1 (RFC
+// 5915, `EC PRIVATE KEY`), as `openssl ecparam -genkey` and certbot write it, or from PKCS #1 (RFC
+// 8017, `RSA PRIVATE KEY`); a public key from SPKI (RFC 5280, `PUBLIC KEY`) or from PKCS #1 (`RSA
+// PUBLIC KEY`). Their DER is read by the reader of `std.internal`, which takes DER and
 // nothing looser. A key is written as OpenSSL writes it: a private key as PKCS #8, a public key as
 // SPKI. The bytes of a private key read are wiped when the key is made of them.
 
@@ -80,23 +81,23 @@ Result<PrivateKey, CryptoError> privateFromPem(read string pem) {
         }
         return Error(CryptoError.Key($"the PEM holds no private key, only {others}".toString()))
     }
-    Result<PrivateKey, CryptoError> key = Error(CryptoError.Key($"a `{kind}` is not read: SG reads a `PRIVATE KEY` (PKCS #8) and an `EC PRIVATE KEY` (SEC 1)".toString()))
+    Result<PrivateKey, CryptoError> key = Error(CryptoError.Key($"a `{kind}` is not read: {PrivateKinds}".toString()))
     if kind == "PRIVATE KEY" {
         key = fromPkcs8(held[..])
     } else if kind == "EC PRIVATE KEY" {
         key = fromSec1(held[..], DerReader.over(held[..]), null)
     } else if kind == "RSA PRIVATE KEY" {
-        key = Error(CryptoError.Key(RsaNotRead))
+        key = rsaPrivateFromDer(held[..], DerReader.over(held[..]))
     } else if kind == "ENCRYPTED PRIVATE KEY" {
         key = Error(CryptoError.Key("the key is sealed with a password, and SG reads keys without one: a program's secrets reach it through its settings"))
     } else if kind == "OPENSSH PRIVATE KEY" {
-        key = Error(CryptoError.Key("the key is in OpenSSH's own format, and SG reads a `PRIVATE KEY` (PKCS #8) and an `EC PRIVATE KEY` (SEC 1)"))
+        key = Error(CryptoError.Key($"the key is in OpenSSH's own format: {PrivateKinds}".toString()))
     }
     Memory.zeroSecurely(ref held)
     return key
 }
 
-const string RsaNotRead = "the key is RSA's, which this version of SG does not read"
+const string PrivateKinds = "SG reads a `PRIVATE KEY` (PKCS #8), an `EC PRIVATE KEY` (SEC 1) and an `RSA PRIVATE KEY` (PKCS #1)"
 
 // The public key of the first block of `pem` that holds one, a block whose label ends in `PUBLIC
 // KEY`, the others passed over as for a private key.
@@ -142,13 +143,13 @@ Result<PublicKey, CryptoError> publicFromPem(read string pem) {
         return fromSpki(held[..])
     }
     if kind == "RSA PUBLIC KEY" {
-        return Error(CryptoError.Key(RsaNotRead))
+        return rsaPublicFromDer(held[..], DerReader.over(held[..]))
     }
-    return Error(CryptoError.Key($"a `{kind}` is not read: SG reads a `PUBLIC KEY` (SPKI)".toString()))
+    return Error(CryptoError.Key($"a `{kind}` is not read: SG reads a `PUBLIC KEY` (SPKI) and an `RSA PUBLIC KEY` (PKCS #1)".toString()))
 }
 
-// A private key from DER, by its form: PKCS #8 (a SEQUENCE after its version) or SEC 1 (an OCTET
-// STRING after it).
+// A private key from DER, by its form: PKCS #8 (a SEQUENCE after its version), SEC 1 (an OCTET
+// STRING after it) or PKCS #1 of RSA (an INTEGER after it).
 Result<PrivateKey, CryptoError> privateFromDer(read byte[] der) {
     var top = DerReader.over(der)
     var outer = top
@@ -166,9 +167,9 @@ Result<PrivateKey, CryptoError> privateFromDer(read byte[] der) {
         return fromSec1(der, DerReader.over(der), null)
     }
     if outer.peek(der, 0x02) {
-        return Error(CryptoError.Key(RsaNotRead))
+        return rsaPrivateFromDer(der, DerReader.over(der))
     }
-    return Error(CryptoError.Key("the bytes are not a private key of PKCS #8 or SEC 1"))
+    return Error(CryptoError.Key("the bytes are not a private key of PKCS #8, SEC 1 or PKCS #1"))
 }
 
 // A private key from PKCS #8 (RFC 5958): its version (0, or 1 with the public key after it), the
@@ -203,6 +204,16 @@ Result<PrivateKey, CryptoError> fromPkcs8(read byte[] der) {
     }
     if !key.isEmpty() {
         return Error(CryptoError.Key("the PKCS #8 has more after its key"))
+    }
+    if kind == KeyKind.Rsa {
+        var made = try rsaPrivateFromDer(der, secret)
+        if hasPublic {
+            var written = rsaPublicDer(made.rsa)
+            if !published.holds(der, written[..]) {
+                return Error(CryptoError.Key(NotItsPublicKey))
+            }
+        }
+        return Ok(made)
     }
     if kind != KeyKind.Ed25519 {
         return fromSec1(der, secret, kind)
@@ -304,8 +315,8 @@ Result<PrivateKey, CryptoError> fromSec1(read byte[] der, DerReader reader, KeyK
 const string CurveByNumbers = "the key gives its curve by its numbers, and SG reads P-256 and P-384 by their names"
 
 // The kind of key an AlgorithmIdentifier names, whose SEQUENCE is what `algorithm` holds: Ed25519
-// with no parameters (RFC 8410), or a key of an elliptic curve with the name of its curve (RFC
-// 5480).
+// with no parameters (RFC 8410), a key of an elliptic curve with the name of its curve (RFC
+// 5480), or RSA with its NULL (RFC 3279).
 Result<KeyKind, CryptoError> kindOf(read byte[] der, DerReader algorithm) {
     var id = algorithm
     var curve = algorithm
@@ -326,9 +337,13 @@ Result<KeyKind, CryptoError> kindOf(read byte[] der, DerReader algorithm) {
         return curveOf(der, curve)
     }
     if id.holds(der, RsaId) {
-        return Error(CryptoError.Key(RsaNotRead))
+        var none = rest
+        if !rest.next(der, 0x05, ref none) || !none.isEmpty() || !rest.isEmpty() {
+            return Error(CryptoError.Key("the parameters of the algorithm RSA are not the NULL RFC 3279 gives it"))
+        }
+        return Ok(KeyKind.Rsa)
     }
-    return Error(CryptoError.Key($"the key's algorithm {named(der, id)} is not one SG reads: it reads Ed25519, and ECDSA over P-256 and P-384".toString()))
+    return Error(CryptoError.Key($"the key's algorithm {named(der, id)} is not one SG reads: it reads Ed25519, ECDSA over P-256 and P-384, and RSA".toString()))
 }
 
 // The kind of key of the curve named by the OBJECT IDENTIFIER `curve` holds.
@@ -390,6 +405,7 @@ Result<PublicKey, CryptoError> fromSpki(read byte[] der) {
             point.copyFrom(der[at..at + 97])
             return onCurve(PublicKey.ecdsaP384(point), "the public key is not a point of P-384")
         }
+        Rsa => return rsaPublicFromDer(der, bits)
     }
 }
 
@@ -403,15 +419,16 @@ Result<PublicKey, CryptoError> onCurve(Result<PublicKey, CryptoError> made, stri
 
 const string Compressed = "the point of the public key is compressed, and SG reads one written whole (`0x04`, x and y)"
 
-// A public key from DER: SPKI, or RSA's own (PKCS #1), which a SEQUENCE of two INTEGERs is. A
-// SEQUENCE whose INTEGER is followed by a SEQUENCE is a private key of PKCS #8.
+// A public key from DER: SPKI, or RSA's own (PKCS #1), which a SEQUENCE of two INTEGERs and nothing
+// more is. A SEQUENCE that starts with an INTEGER and holds more is a private key.
 Result<PublicKey, CryptoError> publicFromDer(read byte[] der) {
     var top = DerReader.over(der)
     var outer = top
     var number = top
     if top.next(der, DerSequence, ref outer) && outer.unsigned(der, ref number) {
-        if outer.peek(der, 0x02) {
-            return Error(CryptoError.Key(RsaNotRead))
+        var second = outer
+        if outer.unsigned(der, ref second) && outer.isEmpty() {
+            return rsaPublicFromDer(der, DerReader.over(der))
         }
         return Error(CryptoError.Key("the bytes are a private key, whose public key is its `publicKey()`"))
     }

@@ -9,7 +9,9 @@
 // 6979) with the arithmetic of HACL*; the same over P-384, whose points are SG's own; and the
 // public key of P-384 of the key 1 and of a random one, where SG's points multiply the key itself:
 // the key 1 takes the point at infinity from the tables for all its places of four bits but the
-// last, and adds it. Built with `-DSG_NO_HARDWARE`
+// last, and adds it; and a message signed by RSA-2048 with PKCS #1 v1.5 under one key and under
+// another, made for the test, which times the two halves of a signature by HACL*'s exponentiation
+// with SG's blinding and the sum SG makes of them (choice 3371). Built with `-DSG_NO_HARDWARE`
 // the AES and the GHASH are the ones without tables. It is a release build that is measured
 // (choice 3334); the count of measurements may be given as the first word of the command line.
 //
@@ -290,6 +292,92 @@ void signed384(bool ofPublic, nint count, ref Random random, ref List<long> time
     }
 }
 
+// Two keys of RSA-2048 made for the test (`openssl genrsa 2048`). Labels of private keys are
+// written `TESTING KEY` and made `PRIVATE KEY` as they are read, so that a scanner of secrets does
+// not take them for keys.
+const string RsaFirst = """
+    -----BEGIN TESTING KEY-----
+    MIIEvwIBADANBgkqhkiG9w0BAQEFAASCBKkwggSlAgEAAoIBAQC+q7okonPi4Pws
+    znOGutJ3tnE8Vq2VxPTX4/5pM1po2yFRI03wTL8xjqvmxZEo8T9EnZ1uf1O9U/C9
+    QK1XYduLnBwyYm2fvn2Yki8UIXhxW/McDGGt34666HRautcoYcsi9Qeo4bSEw5oV
+    n54doepJrLfwYz4ThP0Tg4WzpGldsr3hF3R91KYCa+UjSOsmvh5H41m3IPuFjkk+
+    uhupAd+OFCWf0AU334MuQdAPlXSEbDJzsH6XdhEdHtPs3J6agaPW/JImcqEpvjdM
+    QN4cl2xuNVVNaPhRPf0qcgSDSZx2n6TKzEhD+Zw3IU1eflhHsCOe6oYGGIhgDNmj
+    bIHUux7lAgMBAAECggEADc8tL5sObpeh2/Ll3hOoy5/MirSyZL77hqlOEztzaFW6
+    j4BRlD5SuJmfLJsRfNggH22U6dxR6cvrCyHkjAgb2Pwo9KM5UlD/Eq4/t6MG8Jra
+    vCTPbELdOP898hZHH/cZOcJqWBpksxrhjYBeeMHx0H0wYzok1FAU7jVf2RdmxDDe
+    V9gusTUUx0YsV3HkARuyo07mfqtLjuZEKKhbvERCjuUFsEiMB1WWGLI+V3h6oA9J
+    TMS1ZJU0h/tSP15YFwSFtWc74cf4PupAs/wnC46vkZG7jqea4VQLeGSZrJHNwOxx
+    tn2zXoD+DBTQBEPvc6rfoIYEE1ZAhHm7bQdD0e3UkQKBgQDkGFiPK8zupTjVhJd9
+    kVGVJfA1mKI/XQAa7sz1ELri6zye/Z1mHOv1PKQ2GIMI93Ht0ZrrZRk73wFzKd5P
+    ZsCyOtzaFmcfTljDUJphzaJcXSMZU6DqrlfMMyIwqabxP/Ae+zCm5cjYb71h/ap5
+    8ucpeE3PAjCIqNwVrzJjqxpFjQKBgQDV/0yNfnv/8NIbiHWk+XYmUwcwOUIE/IcB
+    JWzRxrArJXCdS+q1w6ARUB4SQSI3vpojMNkvx576O0qJJfw1S0o/rxyoBC/3K7Rv
+    CQHEn4zGDgjerNXN/0sBdAEpFZycV6fpG5s01zoXuVIrcryHtPWsRmYZ1MbdL2yH
+    uNyhbb1MuQKBgQCV9cergUF/mJKwFjc+795yL3oo0ovBGtSp4FxRtkkYTU4SvWzR
+    KKydE9xmUGE98OkvUMIIhvQ7H5elbl5hV43S3845d8celvTWnFSTfo2DKhycVxYR
+    lMPWVbvhwHgoXj/xLnZDFAmi+nvJQ+vjtyXxZs3JDoh4IIRpoUCAtIpWNQKBgQCa
+    eWv9R6yjGGfS0DJ8IEeVaqHpwatShie+QBHJbC+HNcORCFgpVUmatca/Tp0wuDnz
+    5TMiNmsgHuSzE+R3ZB340qNQ9ZTaS4Y4ELxh/vpTjZYBh6nexcaTCfY8fglLIktn
+    DjJ/dk3NCk2yZ2SIYaxl63uQcfQLfkxNvLgnH1xioQKBgQDWEIkydEwVacg76EYB
+    PbXZkQ8gGUlXVJRJT3ezcQ8BAIORGF6nm6RLdeqZAh1PYcZJGTyCwTViQq4Lbqnm
+    a26FIN700pgOb6V3QCnnqXJkVD4X50jvypOkySsSbS6TB/RnWVHFHJOhPWqLQcKZ
+    fshs55KHVFTwSGOLyO+wmWQlEw==
+    -----END TESTING KEY-----
+
+    """
+const string RsaSecond = """
+    -----BEGIN TESTING KEY-----
+    MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQDwCyyp8rwJdXgs
+    hf4l/MeFtXMkl58Ee5nzGOvLD8D9vs7/GFpkm/TaTcPqu3HO5pUYaufXoJIgB6Ht
+    R7fxh/bFVx6WKOUW+gs+TJDN0oHmeup77180pA9ZYM71FQiC6mC9ghe4RJcMtGRK
+    luDWY5r3dnQBLjvV8KPdEAoVgjaK/BHlRjIzJSbntxtwSTj0qiUL5Zs25m6W06Dg
+    LBL6tNQaBPkqd28kZ8514nqSfsFWi5p1VoTlrtMO+njawER2Y+QwttbgKrROAuMA
+    6AfDuGEo7aWPQkj9NdqQNegN++/JLRysOHBP7JgngQL+nH67LLC1KyiazUu28Swp
+    CM7n1n3/AgMBAAECggEAKx4Wu8A6Poi3OWgoKrKpND9Pm3cQvUFmeeA0GpmN1QZ9
+    MB0zv3a0GLJ3Sqa43q1UgrpRQs448T/tui1zwRLnJLNtbxORcvsfIeWm7RGu+7OA
+    gxqQQ2hkyW02P5ezm7B2CBRiJltLtqCAk1VetaPWpjTEyaGAZgF/ram/5fUpzvT3
+    QuMz3WPGrJqyJJrPwsFxErL6CspRpWdVieW7qI+hD6l3G9LFjNG00lMis6ZsfH1p
+    fkYyhPiVD9vGO7JmsP6u90ppdnpB2J+KCgiwGwCDBIk8Gr9Xbl6KtbFREAwT3VnY
+    9iB7lc10qIew+fYAgJeNAJ0nzDRD+ruiFF0krKy1YQKBgQD5t1bh1Kdu8XNneKWD
+    2bFYN8GueYCs1dp4891yI0azlIvV5ypn8tTkVPaxFDn1mFyTZMdbifjhX67ZByhb
+    Vxn8s+pFD8LqHJL1OwbyB3IHq46ApOzJD+qGNjp9qjY/4AwsgZjEcaxa0v6gMWGj
+    ePkZNkJoCqSRjfeKLx33ZO+vVQKBgQD2FYZvlY+i5y+i7uuMy/ZeRC1j31BvjtkU
+    wmVMPb3FYBnqLAjjXUHO0HW5g6MsO+ydNZ88maoR3Cl69LinBqRIm6YxPX3212Bj
+    K4GznzVBofy/wD6peBTECVhuRkJXERrixW1xc2jO/RSp65w6MOPgvANyrleFjiX6
+    WqmqrImwAwKBgArd86X4PyEQ2NjT40ANpS4VnxQcrYDX/Z3t3uEsr9L4z+0LFklX
+    w/P7zpB+NNd/PegcJqDRLEeChnVjXlo7PCJHIhbHTNArVind27uEn22+BYGLq9JE
+    IwycJ4d4dMvq0BzPtvo1iC6bqAEIpRscFJsIRXOJowfCidc1nbQ6bEPRAoGAfJRl
+    HLRgpR3Y9elygjL3pL1rJTZ2qCNvLp1DXxearQN72xsz3Lbni+Xo02QbBVfI78Wn
+    uawpdyU4MrEVkilAnil+N0tkK8TZXRs3bFHbSkDRjdmrX2wVRzFb/WfASge0zr0Y
+    LOk6VB+3iFZpHuSFWM6WCEbOtCREgbvITUlP4zUCgYEAt5ty5Kon4wzNzXftB5sY
+    T2uQUpaEJSGsfLvZksy1CaBYTzW4C8XS4aytTCeHoF9a09GEnivm2RgUEEpTHUNf
+    ZWPQ1gWGe5x/jBtK5TW0t9WK/KCu/iziSH4G2hxFDHfhNTCXXOOzateoJfHC1CH2
+    jHRhls3Hn2BjqQ2TBOD1DPU=
+    -----END TESTING KEY-----
+
+    """
+
+// Times `sign` of RSA-2048 with PKCS #1 v1.5: class 0 under the first key, class 1 under the
+// second, one message. A signature takes about a millisecond, so it is measured a fiftieth as
+// often as the others.
+void signedRsa(nint count, ref Random random, ref List<long> times, ref List<byte> classes) {
+    var keys = List<PrivateKey>()
+    keys.add(PrivateKey.fromPem(RsaFirst.replaceAll("TESTING KEY", "PRIVATE KEY")) ?? panic("the first key of RSA is read"))
+    keys.add(PrivateKey.fromPem(RsaSecond.replaceAll("TESTING KEY", "PRIVATE KEY")) ?? panic("the second key of RSA is read"))
+    var message = "a message".asBytes()
+    for _ in 0..count {
+        byte class = random.nextBool() ? 1 : 0
+        settle(ref random)
+        var start = Instant.now()
+        var signature = keys[class].sign(Signature.RsaPkcs1Sha256, message) ?? panic("a key of RSA signs by RSA")
+        long took = start.elapsed().nanoseconds()
+        times.add(took)
+        classes.add(class)
+        _ = read signature
+    }
+}
+
 // The largest |t| of one thing measured `count` times.
 double measured(nint what, nint count, ref Random random) {
     var times = List<long>()
@@ -313,6 +401,8 @@ double measured(nint what, nint count, ref Random random) {
             refused(many, ref random, ref times, ref classes)
         } else if what == 6 {
             signed(many / 10, ref random, ref times, ref classes)
+        } else if what == 9 {
+            signedRsa(many / 50, ref random, ref times, ref classes)
         } else {
             signed384(what == 8, many / 10, ref random, ref times, ref classes)
         }
@@ -341,7 +431,7 @@ void main(List<string> args) {
         exit(1)
     }
     var random = Random.fromSystem()
-    var names = string[9] { "a sum that stops early", "equalInConstantTime", "a key made", "seal, of the key", "seal, of the text", "open, of the tag", "an ECDSA signature, of the key", "an ECDSA signature over P-384, of the key", "a public key of P-384, of the key" }
+    var names = string[10] { "a sum that stops early", "equalInConstantTime", "a key made", "seal, of the key", "seal, of the text", "open, of the tag", "an ECDSA signature, of the key", "an ECDSA signature over P-384, of the key", "a public key of P-384, of the key", "an RSA signature, of the key" }
     bool failed = false
     double control = measured(0, measurements, ref random)
     print($"{names[0]}: |t| = {control:F1}")
@@ -349,12 +439,12 @@ void main(List<string> args) {
         print("FAILED: the test does not see a leak that is there")
         failed = true
     }
-    for what in 1..9 {
+    for what in 1..10 {
         nint count = measurements
         bool leaks = true
         for _ in 0..3 {
             double t = measured(what, count, ref random)
-            nint shown = what >= 6 ? count / 10 : count
+            nint shown = what == 9 ? count / 50 : what >= 6 ? count / 10 : count
             print($"{names[what]}: |t| = {t:F1} over {shown} measurements")
             if t < Limit {
                 leaks = false

@@ -1,0 +1,33 @@
+the key the others are made from: read
+it in PKCS #8: read
+its public key: read
+its public key of PKCS #1: read
+a modulus of 1,024 bits: the key cannot be read: the modulus of the RSA key has 1024 bits, and SG reads one of 2,048 to 8,192
+a modulus of 8,200 bits: the key cannot be read: the modulus of the RSA key has 8200 bits, and SG reads one of 2,048 to 8,192
+an even modulus: the key cannot be read: the modulus of the RSA key is even
+e of 1: the key cannot be read: the public exponent of the RSA key is 1, and SG reads one that is odd and at least 3
+an even e: the key cannot be read: the public exponent of the RSA key is 65538, and SG reads one that is odd and at least 3
+e of 33 bits: the key cannot be read: the public exponent of the RSA key has more than 32 bits, and SG reads one below 2³²
+RSASSA-PSS: the key cannot be read: the key's algorithm RSASSA-PSS (1.2.840.113549.1.1.10) is not one SG reads: it reads Ed25519, ECDSA over P-256 and P-384, and RSA
+RSA without its NULL: the key cannot be read: the parameters of the algorithm RSA are not the NULL RFC 3279 gives it
+RSA with a parameter of its own: the key cannot be read: the parameters of the algorithm RSA are not the NULL RFC 3279 gives it
+PKCS #1 with a third INTEGER: the key cannot be read: the bytes are a private key, whose public key is its `publicKey()`
+PKCS #1 with bytes after it: the key cannot be read: the RSA public key is not a SEQUENCE of two INTEGERs, its modulus and its exponent, in DER
+three primes: the key cannot be read: the RSA key has more than two primes, and SG reads keys of two
+version 2: the key cannot be read: the version of the RSA private key is 2, not 0
+a number missing: the key cannot be read: the RSA private key does not hold its eight numbers as INTEGERs of DER
+a number too many: the key cannot be read: the RSA private key has more after its eight numbers
+a negative prime: the key cannot be read: the RSA private key does not hold its eight numbers as INTEGERs of DER
+p that is not a factor: the key cannot be read: the primes of the RSA key do not make its modulus
+an even p: the key cannot be read: the primes of the RSA key do not make its modulus
+a prime of 1: the key cannot be read: the primes of the RSA key do not make its modulus
+d not below n: the key cannot be read: the private exponent of the RSA key is not below its modulus
+dP not below p: the key cannot be read: an exponent or the coefficient of the RSA key is not below its prime
+qInv not below p: the key cannot be read: an exponent or the coefficient of the RSA key is not below its prime
+qInv that is not the inverse: the key cannot be read: the coefficient of the RSA key is not the inverse of q modulo p
+dP that does not agree: the key cannot be read: the exponents of the RSA key do not agree: a signature made with it does not check
+d that does not agree: the key cannot be read: the exponents of the RSA key do not agree: a signature made with it does not check
+e that does not agree: the key cannot be read: the exponents of the RSA key do not agree: a signature made with it does not check
+a modulus of 1,024 bits: the key cannot be read: the modulus of the RSA key has 1024 bits, and SG reads one of 2,048 to 8,192
+RSASSA-PSS in PKCS #8: the key cannot be read: the key's algorithm RSASSA-PSS (1.2.840.113549.1.1.10) is not one SG reads: it reads Ed25519, ECDSA over P-256 and P-384, and RSA
+PKCS #8 of RSA without its NULL: the key cannot be read: the parameters of the algorithm RSA are not the NULL RFC 3279 gives it
