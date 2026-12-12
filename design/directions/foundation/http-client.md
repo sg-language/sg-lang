@@ -16,7 +16,11 @@ is built in four layers and four pull requests ([the slices](#the-slices)), and 
 strictly and with no user's part, `HttpHeaders`, `HttpMethod`. The connection of a client was gone over and built in
 the second ([choices 3410 to 3413](../../decisions/2026-12-12.md#the-connection-of-a-client)): the twin of the
 server's, its head read where it lies, `HttpClientError` from then on, a twin that waits on the thread for every
-async call, an answer read strictly. The other proposals stand as written.*
+async call, an answer read strictly. The client of a pool was gone over and built in the third, on 13 December 2026
+([choices 3414 to 3418](../../decisions/2026-12-13.md#the-client-of-a-pool)): `new shared HttpClient(options)`,
+`HttpRequestMessage(method, url)` and an `HttpAnswer` that is a stream, `IConnector` given an address the policy
+checked, a connection of the pool tried again once for a request that may be repeated, and twins; a handler takes
+the token too. The other proposals stand as written.*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The client](#the-client) · [Addresses](#addresses) ·
@@ -64,8 +68,8 @@ open: a bound on connections and on their life, a time on every call, and trying
    ([part 6](http-framework.md#the-program)) as the source of a database is, and every task calls through it:
 
    ```sg
-   var pay = Url.parse("https://pay.example.com/v2/")
-   var api = HttpClient(HttpClientOptions { base = pay, addresses = AddressPolicy.PublicOnly })   // proposal 11
+   var pay = Url.parse("https://pay.example.com/v2/") ?? panic("not an address")
+   var api = new shared HttpClient(HttpClientOptions { base = pay, addresses = AddressPolicy.PublicOnly })   // proposal 11
    Order order = try await api.getJsonAsync<Order>($"orders/{id}", ctx.aborted)
    var created = try await api.postJsonAsync<Charge, Receipt>($"charges", charge, ctx.aborted)
    ```
@@ -128,15 +132,15 @@ open: a bound on connections and on their life, a time on every call, and trying
    [part 6](http-framework.md#the-pipeline) wraps the rest of a pipeline, in the same shape:
 
    ```sg
-   public interface IHttpClientHandler {
-       async Result<HttpAnswer, HttpClientError> sendAsync(read this, ref HttpRequestMessage request, read NextHandler next)
+   public interface IHttpClientHandler : ISendable {
+       async Result<HttpAnswer, HttpClientError> sendAsync(read this, ref HttpRequestMessage request, read NextHandler next, read CancellationToken token)
    }
 
    struct Bearer : IHttpClientHandler {
        shared TokenSource tokens
-       async Result<HttpAnswer, HttpClientError> sendAsync(read this, ref HttpRequestMessage request, read NextHandler next) {
-           request.headers.set("authorization", $"Bearer {try await this.tokens.currentAsync()}")
-           return await next.sendAsync(ref request)
+       public async Result<HttpAnswer, HttpClientError> sendAsync(read this, ref HttpRequestMessage request, read NextHandler next, read CancellationToken token) {
+           _ = request.headers.set("authorization", $"Bearer {try await this.tokens.currentAsync(token)}".toString())
+           return await next.sendAsync(ref request, token)
        }
    }
    ```
@@ -180,8 +184,8 @@ open: a bound on connections and on their life, a time on every call, and trying
     two:
 
     ```sg
-    var hooks = HttpClient(HttpClientOptions { addresses = AddressPolicy.PublicOnly })   // what users give it
-    var pay = HttpClient(HttpClientOptions { base = settings.pay, addresses = AddressPolicy.Any })
+    var hooks = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.PublicOnly })   // what users give it
+    var pay = new shared HttpClient(HttpClientOptions { base = settings.pay, addresses = AddressPolicy.Any })
     ```
 
     `PublicOnly` refuses the addresses of the machine, of private networks, of links (`169.254.0.0/16`:
@@ -191,7 +195,7 @@ open: a bound on connections and on their life, a time on every call, and trying
     looked up (DNS rebinding) gains nothing. `Any` is for a client of a program's own services, which live on
     private networks. A client is made once or twice, in `start`, so the choice costs a line, and a client that
     fetches what users give it (a webhook, the picture at a link) is never left open by a line forgotten. A list of
-    hosts allowed (`hosts = { "pay.example.com" }`) narrows either further.
+    hosts allowed (`hosts = HashSet<string> { "pay.example.com" }`) narrows either further.
 
 ## Limits
 
@@ -256,7 +260,7 @@ an answer an `IAsyncReader`. A header is checked on every path.
    `HttpClientConnection<S>`, its limits, its readers fuzzed, built ([choices 3410 to
    3413](../../decisions/2026-12-12.md#the-connection-of-a-client)); (c) `HttpClient`: the pool, `IConnector`, Happy
    Eyeballs, the policy of addresses, which every client names from the first slice on, the handlers, `getJsonAsync`
-   and `postJsonAsync`.
+   and `postJsonAsync`, built ([choices 3414 to 3418](../../decisions/2026-12-13.md#the-client-of-a-pool)).
 2. **HTTPS** with [part 12](tls.md), the fourth pull request (d).
 3. **The chain of handlers** and the set of resilience.
 4. **Redirects, decompression,** proxies.

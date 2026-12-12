@@ -1,0 +1,7 @@
+// Every client says what it may reach (proposal 11, choice 3128): `addresses` has no default and
+// `AddressPolicy` no zero value, so a client that leaves it out is not compiled.
+
+void main() {
+    var api = HttpClient(HttpClientOptions { timeout = 1000 })
+    _ = api
+}

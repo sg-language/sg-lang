@@ -1,0 +1,912 @@
+// A client of HTTP over a pool of connections (choices 3414 to 3418): made once and shared by the
+// tasks of a program, it keeps the connections of each origin, connects to a host by Happy
+// Eyeballs, reaches only the addresses its policy lets it, sends a request through the handlers a
+// program gives it, and gives the answer as a stream whatever its status:
+//
+//     var api = new shared HttpClient(HttpClientOptions { base = pay, addresses = AddressPolicy.Any })
+//     Order order = try await api.getJsonAsync<Order>($"orders/{id}", token)
+//
+// Every call takes a token, and ends after `timeout` with `Timeout`; the body of an answer is read
+// within the same time. Each origin has `maxConnectionsPerOrigin` connections at most, a call
+// waiting for one when all are busy; an idle one is closed after `idleTime`, and every one after
+// `lifetime` when it is next idle, so a change of DNS reaches the client. A connection taken from
+// the pool that fails before the first byte of its answer is tried once on a new one, when the
+// request may be repeated: `GET`, `HEAD`, `OPTIONS`, `PUT`, `DELETE`, and a `POST` that carries
+// `idempotency-key` (choice 3417).
+
+// ---- what a client may reach
+
+// The addresses a client may connect to (proposal 11). It has no zero value: a client says which.
+public enum AddressPolicy : ICopyable, IEquatable {
+    // The addresses of the Internet alone: not those of the machine, of private networks, of links
+    // (where clouds answer a machine with its credentials) or the others RFC 6890 reserves, in v4,
+    // v6 and v4 written in v6.
+    PublicOnly
+    // Any address: for a client of a program's own services.
+    Any
+}
+
+// A program's own way of connecting (choice 3416): it is given an address the client looked up
+// and checked against its policy, and the origin it is for.
+public interface IConnector : ISendable {
+    async Result<IStream*, IoError> connectAsync(read this, SocketAddress to, read Url origin, read CancellationToken token)
+}
+
+// A step of the sending that wraps the rest (proposal 8): it may change the request, answer it
+// itself, or give it on with `next.sendAsync(ref request, token)`.
+public interface IHttpClientHandler : ISendable {
+    async Result<HttpAnswer, HttpClientError> sendAsync(read this, ref HttpRequestMessage request, read NextHandler next, read CancellationToken token)
+}
+
+public struct HttpClientOptions {
+    // What a relative address is resolved against; absolute.
+    public Url? base = null
+    // What the client may reach; no default.
+    public AddressPolicy addresses
+    // The hosts the client may reach, in any case; empty for every host the policy lets it.
+    public HashSet<string> hosts
+    // Milliseconds a call may take, its body read; 0 for no limit.
+    public int timeout = 30000
+    // Milliseconds to look a host up and connect to it.
+    public int connectTimeout = 10000
+    public int maxConnectionsPerOrigin = 100
+    // Milliseconds a connection is kept idle, and lives.
+    public int idleTime = 90000
+    public int lifetime = 300000
+    // The limits of each connection.
+    public HttpClientConnectionOptions connection
+    // The handlers, the first given the request first.
+    public List<IHttpClientHandler*> handlers
+    // Connects in place of TCP.
+    public IConnector*? connector = null
+}
+
+// ---- a request
+
+// The body of a request: none, or bytes held whole. More kinds come, so a `match` outside `std`
+// ends in `_`.
+public open union HttpBody {
+    None
+    Bytes(List<byte> bytes)
+}
+
+// A request, as .NET's: `HttpRequestMessage(HttpMethod.Get, url)`, its headers and body set after.
+public struct HttpRequestMessage {
+    public HttpMethod method
+    // Absolute, or relative to the client's `base`.
+    public Url url
+    public HttpHeaders headers
+    public HttpBody body
+
+    // A request with no headers and no body.
+    public HttpRequestMessage create(HttpMethod method, Url url) {
+        return HttpRequestMessage { method = method, url = url, headers = HttpHeaders(), body = HttpBody.None }
+    }
+}
+
+// ---- the client
+
+public struct HttpClient {
+    shared HttpCore core
+
+    // A client; a panic for a `base` that is relative or not `http`, and for limits below 1.
+    public HttpClient create(HttpClientOptions options) {
+        var base = read options.base
+        if base is not null && !base.isAbsolute() {
+            panic($"HttpClientOptions.base is `{base}`: it is absolute")
+        }
+        httpAtLeast("timeout", options.timeout, 0)
+        httpAtLeast("connectTimeout", options.connectTimeout, 1)
+        httpAtLeast("maxConnectionsPerOrigin", options.maxConnectionsPerOrigin, 1)
+        httpAtLeast("idleTime", options.idleTime, 1)
+        httpAtLeast("lifetime", options.lifetime, 1)
+        var hosts = HashSet<string>()
+        for host in read options.hosts {
+            _ = hosts.add(host.toLower())
+        }
+        options.hosts = hosts
+        return HttpClient { core = new shared HttpCore { options = options, pool = new shared locked HttpPool { origins = HashMap<string, HttpOrigin>() } } }
+    }
+
+    // Sends a request through the handlers and gives its answer, whatever its status; the
+    // answer's connection is held until its body is read or it is closed.
+    public async Result<HttpAnswer, HttpClientError> sendAsync(read this, HttpRequestMessage request, read CancellationToken token) {
+        return await httpSendAsync(share this.core, request, token.clone())
+    }
+
+    // As `sendAsync`, waiting on the thread.
+    public Result<HttpAnswer, HttpClientError> send(read this, HttpRequestMessage request, read CancellationToken token) {
+        return httpSendAsync(share this.core, request, token.clone()).wait()
+    }
+
+    // `GET` of a value of JSON: a status that is not 2xx is `Status`, a body that is not the
+    // value `Json`.
+    public async Result<T, HttpClientError> getJsonAsync<T>(read this, Url url, read CancellationToken token) where T : IDecodable, ISendable {
+        var answer = try await this.sendAsync(httpJsonRequest(HttpMethod.Get, url, HttpBody.None), token)
+        return await answer.readJsonAsync<T>(token)
+    }
+
+    public Result<T, HttpClientError> getJson<T>(read this, Url url, read CancellationToken token) where T : IDecodable {
+        var answer = try this.send(httpJsonRequest(HttpMethod.Get, url, HttpBody.None), token)
+        return answer.readJson<T>()
+    }
+
+    // `POST` of a value written as JSON, and the value of JSON answered.
+    public async Result<TOut, HttpClientError> postJsonAsync<TIn, TOut>(read this, Url url, read TIn value, read CancellationToken token) where TIn : IEncodable where TOut : IDecodable, ISendable {
+        var body = try httpJsonBody(value)
+        var answer = try await this.sendAsync(httpJsonRequest(HttpMethod.Post, url, body), token)
+        return await answer.readJsonAsync<TOut>(token)
+    }
+
+    public Result<TOut, HttpClientError> postJson<TIn, TOut>(read this, Url url, read TIn value, read CancellationToken token) where TIn : IEncodable where TOut : IDecodable {
+        var body = try httpJsonBody(value)
+        var answer = try this.send(httpJsonRequest(HttpMethod.Post, url, body), token)
+        return answer.readJson<TOut>()
+    }
+}
+
+void httpAtLeast(read string name, int value, int least) {
+    if value < least {
+        panic($"HttpClientOptions.{name} is {value}: it is at least {least}")
+    }
+}
+
+HttpRequestMessage httpJsonRequest(HttpMethod method, Url url, HttpBody body) {
+    var headers = HttpHeaders()
+    _ = headers.add("accept", "application/json")
+    if body is Bytes(_) {
+        _ = headers.add("content-type", "application/json")
+    }
+    return HttpRequestMessage { method = method, url = url, headers = headers, body = body }
+}
+
+Result<HttpBody, HttpClientError> httpJsonBody<T>(read T value) where T : IEncodable {
+    match Json.encode(value) {
+        Ok(text) => {
+            var bytes = List<byte>()
+            bytes.addAll(text.asBytes())
+            return Ok(HttpBody.Bytes(bytes))
+        }
+        Error(e) => return Error(HttpClientError.Json(e))
+    }
+}
+
+// The call of the client, in a function a task can run: the time of the call starts here.
+async Result<HttpAnswer, HttpClientError> httpSendAsync(shared HttpCore core, HttpRequestMessage request, CancellationToken token) {
+    if !request.url.isAbsolute() {
+        var base = read core.options.base
+        if base is null {
+            panic($"`{request.url}` is relative and the client has no `base`")
+        }
+        request.url = base.resolve(request.url)
+    }
+    var limit = CancellationSource.linked(token)
+    var timeout = core.options.timeout
+    if timeout > 0 {
+        limit.cancelAfter(timeout)
+    }
+    var first = NextHandler { core = core, at = 0, started = Instant.now() }
+    match await first.sendAsync(ref request, limit.token()) {
+        Ok(answer) => return Ok(answer)
+        Error(Cancelled) => return Error(token.isCancelled() ? HttpClientError.Cancelled : HttpClientError.Timeout)
+        Error(e) => return Error(e)
+    }
+}
+
+// ---- the chain of handlers
+
+// The rest of the chain, which a handler gives the request to.
+public struct NextHandler {
+    shared HttpCore core
+    nint at
+    Instant started
+
+    public async Result<HttpAnswer, HttpClientError> sendAsync(read this, ref HttpRequestMessage request, read CancellationToken token) {
+        var handlers = read this.core.options.handlers
+        if this.at < handlers.length() {
+            var next = NextHandler { core = share this.core, at = this.at + 1, started = this.started }
+            return await handlers[this.at].sendAsync(ref request, next, token)
+        }
+        return await this.transportAsync(ref request, token)
+    }
+
+    // The end of the chain: a connection of the pool, or a new one, carries the request.
+    async Result<HttpAnswer, HttpClientError> transportAsync(read this, ref HttpRequestMessage request, read CancellationToken token) {
+        var options = read this.core.options
+        if !request.url.isAbsolute() {
+            panic($"a handler gave the relative address `{request.url}`: `base.resolve(url)` makes one absolute")
+        }
+        var url = read request.url
+        if url.scheme() == "https" {
+            return Error(HttpClientError.Connect(IoError.InvalidInput))
+        }
+        if options.hosts.length() > 0 && !options.hosts.contains(url.host()) {
+            return Error(HttpClientError.Refused)
+        }
+        var origin = url.origin().clone()
+        var repeatable = httpRepeatable(request)
+        var idle = try await this.core.takeAsync(origin, token)
+        if idle is not null {
+            var held = idle
+            match await httpExchangeAsync(ref held.conn, request, token) {
+                Ok(true) => return Ok(this.answer(held, origin))
+                Ok(false) => {}
+                Error(e) => {
+                    var before = e is Io(_) && held.conn.filled == 0 && held.conn.interim == 0
+                    if !before || !repeatable {
+                        _ = await held.conn.closeAsync()
+                        this.core.release(origin)
+                        return Error(e)
+                    }
+                }
+            }
+            _ = await held.conn.closeAsync()
+        }
+        match await this.dialAsync(url, token) {
+            Ok(stream) => {
+                var now = Instant.now()
+                var fresh = HttpIdle { conn = HttpClientConnection(stream, options.connection), since = now, born = now }
+                match await httpExchangeAsync(ref fresh.conn, request, token) {
+                    Ok(true) => return Ok(this.answer(fresh, origin))
+                    Ok(false) => {
+                        _ = await fresh.conn.closeAsync()
+                        this.core.release(origin)
+                        return Error(HttpClientError.Protocol)
+                    }
+                    Error(e) => {
+                        _ = await fresh.conn.closeAsync()
+                        this.core.release(origin)
+                        return Error(e)
+                    }
+                }
+            }
+            Error(e) => {
+                this.core.release(origin)
+                return Error(e)
+            }
+        }
+    }
+
+    // The answer whose head `conn` holds, its headers copied.
+    HttpAnswer answer(read this, HttpIdle held, string origin) {
+        var head = held.conn.answer()
+        var headers = HttpHeaders()
+        for i in 0..head.headerCount() {
+            headers.names.add(head.headerName(i).toLower())
+            headers.values.add(httpText(head.headerValue(i)).clone())
+        }
+        return HttpAnswer {
+            code = head.status(), fields = headers, held = held, core = share this.core, origin = origin, memory = List<byte>(), at = 0,
+            started = this.started, timeout = this.core.options.timeout
+        }
+    }
+
+    // Looks the host up and connects to its addresses that the policy lets it reach, by Happy
+    // Eyeballs (RFC 8305): v6 and v4 in turn, v6 first, each tried 250 ms after the one before
+    // or as soon as it fails, the first to connect taken.
+    async Result<HttpStream, HttpClientError> dialAsync(read this, read Url url, read CancellationToken token) {
+        var options = read this.core.options
+        var limit = CancellationSource.linked(token)
+        limit.cancelAfter(options.connectTimeout)
+        var host = url.host()
+        var where = host.contains(":") ? $"[{host}]:{url.port()}".toString() : $"{host}:{url.port()}".toString()
+        var found = List<SocketAddress>()
+        match await SocketAddress.lookupAsync(where, limit.token()) {
+            Ok(addresses) => found = addresses
+            Error(Cancelled(_)) => return Error(token.isCancelled() ? HttpClientError.Cancelled : HttpClientError.Timeout)
+            Error(e) => return Error(HttpClientError.Connect(e))
+        }
+        var six = List<SocketAddress>()
+        var four = List<SocketAddress>()
+        for address in found {
+            if options.addresses == AddressPolicy.Any || httpPublic(address) {
+                if address.isV6() {
+                    six.add(address)
+                } else {
+                    four.add(address)
+                }
+            }
+        }
+        if six.length() + four.length() == 0 {
+            return Error(HttpClientError.Refused)
+        }
+        var order = List<SocketAddress>()
+        var most = six.length()
+        if four.length() > most {
+            most = four.length()
+        }
+        for i in 0..most {
+            if i < six.length() {
+                order.add(six[i])
+            }
+            if i < four.length() {
+                order.add(four[i])
+            }
+        }
+        var tasks = List<Task<HttpTry>>()
+        IStream*? won = null
+        var last = IoError.ConnectionRefused
+        tasks.add(httpAttempt(share this.core, order[0], url.clone(), limit.token()))
+        tasks.add(httpPause(HttpEyeballs, limit.token(), 0))
+        nint next = 1
+        nint running = 1
+        while tasks.length() > 0 {
+            // The next address is tried when the one before fails, or 250 ms after it began.
+            var start = false
+            match await Task.whenAny(ref tasks) {
+                Connected(stream) => {
+                    running -= 1
+                    if won is null {
+                        won = stream
+                        limit.cancel()
+                    } else {
+                        _ = await stream.closeAsync()
+                    }
+                }
+                Failed(e) => {
+                    running -= 1
+                    last = e
+                    start = true
+                }
+                Waited(index) => start = index == next - 1
+            }
+            if start && won is null {
+                if next < order.length() {
+                    tasks.add(httpAttempt(share this.core, order[next], url.clone(), limit.token()))
+                    tasks.add(httpPause(HttpEyeballs, limit.token(), next))
+                    running += 1
+                    next += 1
+                } else if running == 0 {
+                    limit.cancel()
+                }
+            }
+        }
+        if won is not null {
+            return Ok(HttpStream { inner = won })
+        }
+        if token.isCancelled() {
+            return Error(HttpClientError.Cancelled)
+        }
+        if last is Cancelled(_) {
+            return Error(HttpClientError.Timeout)
+        }
+        return Error(HttpClientError.Connect(last))
+    }
+}
+
+// Milliseconds between the tries of Happy Eyeballs.
+const int HttpEyeballs = 250
+
+union HttpTry {
+    Connected(IStream* stream)
+    Failed(IoError error)
+    Waited(nint index)
+}
+
+async HttpTry httpAttempt(shared HttpCore core, SocketAddress to, Url origin, CancellationToken token) {
+    var connector = read core.options.connector
+    if connector is not null {
+        match await connector.connectAsync(to, origin, token) {
+            Ok(stream) => return HttpTry.Connected(stream)
+            Error(e) => return HttpTry.Failed(e)
+        }
+    }
+    match await TcpStream.connectAsync($"{to}".toString(), token) {
+        Ok(tcp) => return HttpTry.Connected(new tcp)
+        Error(e) => return HttpTry.Failed(e)
+    }
+}
+
+async HttpTry httpPause(int ms, CancellationToken token, nint index) {
+    _ = await Task.delay(ms, token)
+    return HttpTry.Waited(index)
+}
+
+// Sends the request and reads the head of its answer: `false` when the connection carries no
+// more requests, and nothing was sent.
+async Result<bool, HttpClientError> httpExchangeAsync(ref HttpClientConnection<HttpStream> conn, read HttpRequestMessage request, read CancellationToken token) {
+    var sent = false
+    if request.body is Bytes(bytes) {
+        sent = try await conn.sendAsync(request.method, request.url, request.headers, bytes[..], token)
+    } else {
+        sent = try await conn.sendAsync(request.method, request.url, request.headers, "".asBytes(), token)
+    }
+    if !sent {
+        return Ok(false)
+    }
+    try await conn.receiveHeadAsync(token)
+    return Ok(true)
+}
+
+// Whether a request may be sent again (choice 3417).
+bool httpRepeatable(read HttpRequestMessage request) {
+    match read request.method {
+        Get or Head or Options or Put or Delete => return true
+        Post => return request.headers.has("idempotency-key")
+        _ => return false
+    }
+}
+
+// Whether an address is one of the Internet's (RFC 6890): v4 outside the blocks reserved, v6 in
+// 2000::/3 outside those reserved there, and v4 written in v6 (`::ffff:0:0/96`, `64:ff9b::/96`)
+// as the v4 inside it.
+bool httpPublic(read SocketAddress address) {
+    var b = address.hostBytes()
+    if !address.isV6() {
+        return httpPublicV4(b[0], b[1], b[2], b[3])
+    }
+    var mapped = true
+    for i in 0..10 {
+        mapped = mapped && b[i] == 0
+    }
+    if mapped && b[10] == 255 && b[11] == 255 {
+        return httpPublicV4(b[12], b[13], b[14], b[15])
+    }
+    var nat64 = b[0] == 0 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b
+    for i in 4..12 {
+        nat64 = nat64 && b[i] == 0
+    }
+    if nat64 {
+        return httpPublicV4(b[12], b[13], b[14], b[15])
+    }
+    if (b[0] & 0xe0) != 0x20 {
+        return false
+    }
+    if b[0] == 0x20 && b[1] == 0x01 && (b[2] < 2 || (b[2] == 0x0d && b[3] == 0xb8)) {
+        return false
+    }
+    if b[0] == 0x20 && b[1] == 0x02 {
+        return false
+    }
+    if b[0] == 0x3f && b[1] == 0xff && b[2] < 0x10 {
+        return false
+    }
+    return true
+}
+
+bool httpPublicV4(byte a, byte b, byte c, byte d) {
+    _ = d
+    if a == 0 || a == 10 || a == 127 || a >= 224 {
+        return false
+    }
+    if a == 100 && b >= 64 && b < 128 {
+        return false
+    }
+    if a == 169 && b == 254 {
+        return false
+    }
+    if a == 172 && b >= 16 && b < 32 {
+        return false
+    }
+    if a == 192 && b == 0 && (c == 0 || c == 2) {
+        return false
+    }
+    if a == 192 && b == 88 && c == 99 {
+        return false
+    }
+    if a == 192 && b == 168 {
+        return false
+    }
+    if a == 198 && (b == 18 || b == 19) {
+        return false
+    }
+    if a == 198 && b == 51 && c == 100 {
+        return false
+    }
+    if a == 203 && b == 0 && c == 113 {
+        return false
+    }
+    return true
+}
+
+// ---- the pool
+
+struct HttpCore {
+    HttpClientOptions options
+    shared locked HttpPool pool
+
+    // A connection of the pool for `origin`, or `null` when a new one is to be made: either way a
+    // place among the origin's connections is held until `release` or `giveBack`. Waits while
+    // every place is taken.
+    async Result<HttpIdle?, HttpClientError> takeAsync(read this, read string origin, read CancellationToken token) {
+        var max = (nint)this.options.maxConnectionsPerOrigin
+        var idleTime = (long)this.options.idleTime
+        var lifetime = (long)this.options.lifetime
+        var stale = List<HttpIdle>()
+        HttpIdle? taken = null
+        var got = false
+        await lock (token) this.pool as p when p.room(origin, max) {
+            var place = p.origins.getOrAdd(origin, HttpOrigin { busy = 0, idle = List<HttpIdle>() })
+            if place.idle.length() > 0 && place.idle[0].since.elapsed().milliseconds() >= idleTime {
+                var kept = List<HttpIdle>()
+                while true {
+                    var one = place.idle.removeLast()
+                    if one is null {
+                        break
+                    }
+                    if one.since.elapsed().milliseconds() >= idleTime {
+                        stale.add(one)
+                    } else {
+                        kept.add(one)
+                    }
+                }
+                while true {
+                    var one = kept.removeLast()
+                    if one is null {
+                        break
+                    }
+                    place.idle.add(one)
+                }
+            }
+            while taken is null {
+                var one = place.idle.removeLast()
+                if one is null {
+                    break
+                }
+                if one.born.elapsed().milliseconds() >= lifetime {
+                    stale.add(one)
+                } else {
+                    taken = one
+                }
+            }
+            place.busy += 1
+            got = true
+        } cancelled {
+        }
+        while true {
+            var one = stale.removeLast()
+            if one is null {
+                break
+            }
+            _ = await one.conn.closeAsync()
+        }
+        if !got {
+            return Error(HttpClientError.Cancelled)
+        }
+        return Ok(taken)
+    }
+
+    // Lets go of a place `takeAsync` held, its connection closed.
+    void release(read this, read string origin) {
+        lock this.pool as p {
+            var place = p.origins.getOrAdd(origin, HttpOrigin { busy = 1, idle = List<HttpIdle>() })
+            place.busy -= 1
+            if place.busy == 0 && place.idle.length() == 0 {
+                _ = p.origins.remove(origin)
+            }
+        }
+    }
+
+    // Puts a connection whose answer is read back in the pool, and lets go of its place.
+    void giveBack(read this, read string origin, HttpIdle held) {
+        held.since = Instant.now()
+        lock this.pool as p {
+            var place = p.origins.getOrAdd(origin, HttpOrigin { busy = 1, idle = List<HttpIdle>() })
+            place.busy -= 1
+            place.idle.add(held)
+        }
+    }
+}
+
+struct HttpPool {
+    HashMap<string, HttpOrigin> origins
+
+    // Whether a connection of `origin` can be had now.
+    bool room(read this, read string origin, nint max) {
+        var place = this.origins.get(origin)
+        if place is null {
+            return true
+        }
+        return place.idle.length() > 0 || place.busy < max
+    }
+}
+
+struct HttpOrigin {
+    // The places taken: connections in use, and those being made.
+    nint busy
+    // The idle connections, the one idle longest first.
+    List<HttpIdle> idle
+}
+
+struct HttpIdle {
+    HttpClientConnection<HttpStream> conn
+    // When it was last given back, and when it was made.
+    Instant since
+    Instant born
+}
+
+// A stream of the client: what `IConnector` or TCP gave, as one type for the connection.
+struct HttpStream : IStream {
+    IStream* inner
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        return this.inner.readBytes(ref buffer)
+    }
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        return this.inner.writeBytes(bytes)
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return this.inner.flush()
+    }
+
+    public Result<void, IoError> close(this) {
+        return this.inner.close()
+    }
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return await this.inner.readBytesAsync(ref buffer, token)
+    }
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        return await this.inner.writeBytesAsync(bytes, token)
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return await this.inner.flushAsync(token)
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        return await this.inner.closeAsync()
+    }
+
+    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        return this.inner.writePieces(pieces)
+    }
+
+    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        return await this.inner.writePiecesAsync(pieces, token)
+    }
+}
+
+// ---- the answer
+
+// The answer to a request: its status and headers, and its body as a stream, read within the
+// time of the call. Reading the body whole, or closing it, gives its connection back to the pool:
+// a body read to its end at once, one not read after up to 64 KB of it in 2 s, or else the
+// connection is closed.
+public struct HttpAnswer : IReader, IAsyncReader, IClosable {
+    int code
+    HttpHeaders fields
+    // The connection, while the body is read from it; `null` for an answer made in memory.
+    HttpIdle? held
+    shared HttpCore? core
+    string origin
+    // The body of an answer made in memory, and where the next read starts.
+    List<byte> memory
+    nint at
+    Instant started
+    int timeout
+
+    // An answer made in memory, as a handler or a test gives one.
+    public HttpAnswer create(int status, HttpHeaders headers, List<byte> body) {
+        if status < 100 || status > 999 {
+            panic($"a status of HTTP has three digits, not {status}")
+        }
+        return HttpAnswer {
+            code = status, fields = headers, held = null, core = null, origin = "", memory = body, at = 0, started = Instant.now(), timeout = 0
+        }
+    }
+
+    // The status: 200, 404.
+    public int status(read this) {
+        return this.code
+    }
+
+    // The headers, their names in lower case.
+    public read HttpHeaders headers(read this) from this {
+        return this.fields
+    }
+
+    // Bytes of the body, as `IAsyncReader` reads them; 0 at its end.
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        if this.held is null {
+            return Ok(httpFromMemory(this.memory, ref this.at, ref buffer))
+        }
+        var limit = httpLimit(this.started, this.timeout, token)
+        var held = ref this.held
+        if held is not null {
+            return await held.conn.readBytesAsync(ref buffer, limit.token())
+        }
+        return Ok(0)
+    }
+
+    // As `readBytesAsync`, waiting on the thread; without the time limit.
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        if this.held is null {
+            return Ok(httpFromMemory(this.memory, ref this.at, ref buffer))
+        }
+        var held = ref this.held
+        if held is not null {
+            return held.conn.readBytes(ref buffer)
+        }
+        return Ok(0)
+    }
+
+    // The whole body, up to the connection's `maxBodyBytes` (`TooLarge` past it); the connection
+    // goes back to the pool.
+    public async Result<List<byte>, HttpClientError> readAllBytesAsync(this, read CancellationToken token) {
+        var limit = httpLimit(this.started, this.timeout, token)
+        var held = this.held
+        if held is null {
+            return Ok(httpRest(this.memory, this.at))
+        }
+        match await held.conn.receiveBodyAsync(limit.token()) {
+            Ok => {
+                var body = List<byte>()
+                body.addAll(held.conn.body())
+                httpGiveBack(this.core, this.origin, held)
+                return Ok(body)
+            }
+            Error(e) => {
+                httpRelease(this.core, this.origin)
+                _ = await held.conn.closeAsync()
+                if e is Cancelled && !token.isCancelled() {
+                    return Error(HttpClientError.Timeout)
+                }
+                return Error(e)
+            }
+        }
+    }
+
+    public Result<List<byte>, HttpClientError> readAllBytes(this) {
+        var held = this.held
+        if held is null {
+            return Ok(httpRest(this.memory, this.at))
+        }
+        match held.conn.receiveBody() {
+            Ok => {
+                var body = List<byte>()
+                body.addAll(held.conn.body())
+                httpGiveBack(this.core, this.origin, held)
+                return Ok(body)
+            }
+            Error(e) => {
+                httpRelease(this.core, this.origin)
+                _ = held.conn.close()
+                return Error(e)
+            }
+        }
+    }
+
+    // The whole body as UTF-8; `Io(InvalidText(position))` when it is not.
+    public async Result<string, HttpClientError> readAllTextAsync(this, read CancellationToken token) {
+        return httpTextOf(try await this.readAllBytesAsync(token))
+    }
+
+    public Result<string, HttpClientError> readAllText(this) {
+        return httpTextOf(try this.readAllBytes())
+    }
+
+    // The body read as a value of JSON: `Status` for a status that is not 2xx, the body let go.
+    public async Result<T, HttpClientError> readJsonAsync<T>(this, read CancellationToken token) where T : IDecodable, ISendable {
+        var status = this.code
+        if status < 200 || status >= 300 {
+            _ = await this.closeAsync()
+            return Error(HttpClientError.Status(status))
+        }
+        return httpJsonOf<T>(try await this.readAllBytesAsync(token))
+    }
+
+    public Result<T, HttpClientError> readJson<T>(this) where T : IDecodable {
+        var status = this.code
+        if status < 200 || status >= 300 {
+            _ = this.close()
+            return Error(HttpClientError.Status(status))
+        }
+        return httpJsonOf<T>(try this.readAllBytes())
+    }
+
+    // Lets the answer go: its connection goes back to the pool once what is left of the body is
+    // read, up to 64 KB in 2 s, and is closed otherwise.
+    public async Result<void, IoError> closeAsync(this) {
+        var held = this.held
+        if held is null {
+            return Ok()
+        }
+        var limit = CancellationSource.after(HttpLetGoTime)
+        var buffer = byte[4096](0)
+        nint seen = 0
+        while seen <= HttpClientLetGo {
+            match await held.conn.readBytesAsync(ref buffer[..], limit.token()) {
+                Ok(0) => {
+                    httpGiveBack(this.core, this.origin, held)
+                    return Ok()
+                }
+                Ok(n) => seen += n
+                Error(_) => break
+            }
+        }
+        httpRelease(this.core, this.origin)
+        _ = await held.conn.closeAsync()
+        return Ok()
+    }
+
+    public Result<void, IoError> close(this) {
+        var held = this.held
+        if held is null {
+            return Ok()
+        }
+        var buffer = byte[4096](0)
+        nint seen = 0
+        while seen <= HttpClientLetGo {
+            match held.conn.readBytes(ref buffer[..]) {
+                Ok(0) => {
+                    httpGiveBack(this.core, this.origin, held)
+                    return Ok()
+                }
+                Ok(n) => seen += n
+                Error(_) => break
+            }
+        }
+        httpRelease(this.core, this.origin)
+        _ = held.conn.close()
+        return Ok()
+    }
+}
+
+nint httpFromMemory(read List<byte> memory, ref nint at, ref byte[] buffer) {
+    var n = buffer.length()
+    if n > memory.length() - at {
+        n = memory.length() - at
+    }
+    buffer[0..n].copyFrom(memory[at..at + n])
+    at += n
+    return n
+}
+
+List<byte> httpRest(List<byte> memory, nint at) {
+    if at == 0 {
+        return memory
+    }
+    var body = List<byte>()
+    body.addAll(memory[at..])
+    return body
+}
+
+// A source for one read of a body: the caller's token, and the time left of the call.
+CancellationSource httpLimit(Instant started, int timeout, read CancellationToken token) {
+    var limit = CancellationSource.linked(token)
+    if timeout > 0 {
+        var left = timeout - started.elapsed().milliseconds()
+        limit.cancelAfter(left > 0 ? (int)left : 0)
+    }
+    return limit
+}
+
+// The connection back to the pool when it may carry another request, closed otherwise.
+void httpGiveBack(read shared HttpCore? core, read string origin, HttpIdle held) {
+    var conn = read held.conn
+    if conn.open && conn.keep && conn.failedAs == 0 && conn.step == HttpClientStep.Ready {
+        if core is not null {
+            core.giveBack(origin, held)
+            return
+        }
+    }
+    httpRelease(core, origin)
+    _ = held.conn.close()
+}
+
+void httpRelease(read shared HttpCore? core, read string origin) {
+    if core is not null {
+        core.release(origin)
+    }
+}
+
+// Milliseconds a body nobody read is read for, before its connection is given back.
+const int HttpLetGoTime = 2000
+
+Result<string, HttpClientError> httpTextOf(List<byte> bytes) {
+    match string.fromUtf8(bytes) {
+        Ok(text) => return Ok(text.clone())
+        Error(e) => return Error(HttpClientError.Io(IoError.InvalidText(e.position)))
+    }
+}
+
+Result<T, HttpClientError> httpJsonOf<T>(List<byte> bytes) where T : IDecodable {
+    match Json.decodeBytes<T>(bytes[..]) {
+        Ok(value) => return Ok(value)
+        Error(e) => return Error(HttpClientError.Json(e))
+    }
+}

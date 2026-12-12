@@ -1,0 +1,8 @@
+// The `base` of a client is absolute (choice 3415): a relative one is a panic where the client is
+// made.
+
+void main() {
+    var base = Url.parse("/v2/") ?? panic("a relative address is read")
+    var api = HttpClient(HttpClientOptions { base = base, addresses = AddressPolicy.Any })
+    _ = api
+}

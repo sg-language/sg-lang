@@ -1,8 +1,8 @@
 # http
 
-The module `std.http`, inside the language's own module (see [`std`](../README.md)). The server's side of HTTP/1.1 (RFC 9112) on any `IStream` (a `TcpStream`, a `UnixStream`, a stream of a program's own, choice 2997), generic in its type (choice 3006), which the connection owns and closes with `closeAsync`: the program pulls a request, looks at it and answers it, in an ordinary task; what is malformed or too large is refused by the module. Its twin on the client's side (choices 3410 to 3413): one connection over an `IStream`, with no pool, that sends a request and reads its answer strictly.
+The module `std.http`, inside the language's own module (see [`std`](../README.md)). The server's side of HTTP/1.1 (RFC 9112) on any `IStream` (a `TcpStream`, a `UnixStream`, a stream of a program's own, choice 2997), generic in its type (choice 3006), which the connection owns and closes with `closeAsync`: the program pulls a request, looks at it and answers it, in an ordinary task; what is malformed or too large is refused by the module. Its twin on the client's side (choices 3410 to 3413): one connection over an `IStream`, with no pool, that sends a request and reads its answer strictly. The client over a pool of connections (choices 3414 to 3418): `HttpClient`, made once and shared, which keeps the connections of each origin, connects by Happy Eyeballs to the addresses its policy lets it reach, and sends through the handlers a program gives it.
 
-Types: `HttpConnection`, `HttpRequest`, `HttpOptions`; `HttpClientConnection`, `HttpAnswerHead`, `HttpClientConnectionOptions`, `HttpClientError`; and the types both sides of HTTP share (choices 3405 to 3409): `Url` and `UrlError`, an address read strictly or made from a template with each value encoded for its place; `HttpHeaders` and `HttpHeaderError`; `HttpMethod`. Every method, with programs that run: [HTTP](https://sg-lang.org/library/http) on the site.
+Types: `HttpConnection`, `HttpRequest`, `HttpOptions`; `HttpClient`, `HttpClientOptions`, `AddressPolicy`, `HttpRequestMessage`, `HttpBody`, `HttpAnswer`, `IHttpClientHandler`, `NextHandler`, `IConnector`; `HttpClientConnection`, `HttpAnswerHead`, `HttpClientConnectionOptions`, `HttpClientError`; and the types both sides of HTTP share (choices 3405 to 3409): `Url` and `UrlError`, an address read strictly or made from a template with each value encoded for its place; `HttpHeaders` and `HttpHeaderError`; `HttpMethod`. Every method, with programs that run: [HTTP](https://sg-lang.org/library/http) on the site.
 
 ## Naming its types
 
@@ -13,6 +13,7 @@ The types are seen from every file of a program, with no `require` line and no `
 
 - `http.sg`: the server, and the readers of lines, tokens and lengths the client reads with too.
 - `client.sg`: the client's side of a connection.
+- `pool.sg`: `HttpClient`, its pool, Happy Eyeballs, the policy of addresses and the handlers.
 - `url.sg`: `Url`.
 - `headers.sg`: `HttpHeaders` and `HttpMethod`.
 - `interpreter/tests/std/http/`: programs of one file, each with the `.out` file of what it prints. `cargo test`

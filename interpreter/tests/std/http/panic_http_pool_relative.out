@@ -1,0 +1,4 @@
+panic: `orders` is relative and the client has no `base`
+  --> http/panic_http_pool_relative.sg:6:15
+ 6 |     _ = await api.sendAsync(HttpRequestMessage(HttpMethod.Get, $"orders"), CancellationToken.None)
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

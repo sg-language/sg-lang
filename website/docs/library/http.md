@@ -1,6 +1,6 @@
 ---
 title: HTTP
-description: HttpConnection, the server's side of HTTP/1.1, a request pulled and answered at a time, read where it lies, with the limits a server on the internet needs on from the start; HttpClientConnection, its twin on the client's side; Url, HttpHeaders and HttpMethod, which both sides share.
+description: HttpConnection, the server's side of HTTP/1.1, a request pulled and answered at a time, read where it lies, with the limits a server on the internet needs on from the start; HttpClient, the client shared by a program, over a pool of connections and a policy of the addresses it may reach; HttpClientConnection, the client's side of one connection; Url, HttpHeaders and HttpMethod, which both sides share.
 sidebar_position: 20
 ---
 
@@ -238,11 +238,191 @@ after an answer calls `closeAfterAnswer`, and the next `receiveHeadAsync` sends 
 `false`, or calls `flushAsync`; a connection let go of without either drops those answers, and the client,
 which has had no answer to them, asks again.
 
+## `HttpClient`
+
+The client a program makes once and shares between its tasks: it keeps a pool of connections for each origin,
+looks a host up and connects to it, reaches only the addresses its policy lets it, and gives an answer as a stream
+whatever its status. Every call takes a token and ends after `timeout` (30 s) with `Timeout`; the body of an answer
+is read within the same time.
+
+```sg
+struct Order : IDecodable, IEncodable {
+    int id
+    string name
+}
+
+async Result<void, HttpClientError> orders(Url shop, CancellationToken token) {
+    var api = new shared HttpClient(HttpClientOptions { base = shop, addresses = AddressPolicy.Any })
+    Order order = try await api.getJsonAsync<Order>($"orders/{42}", token)
+    print($"{order.id} {order.name}")
+    Order made = try await api.postJsonAsync<Order, Order>($"orders", Order { id = 43, name = "milk" }, token)
+    print($"{made.id} {made.name}")
+
+    var answer = try await api.sendAsync(HttpRequestMessage(HttpMethod.Get, $"orders/{7}/receipt"), token)
+    if answer.status() == 200 {
+        print(try await answer.readAllTextAsync(token))
+    } else {
+        print(answer.status())
+        _ = await answer.closeAsync()
+    }
+    return Ok()
+}
+
+// A server in the same program, so that the example ends: it gives an order, takes one back as
+// it was sent, and has no receipts.
+async Result<void, IoError> serve(TcpStream stream) {
+    var conn = HttpConnection(stream)
+    while try await conn.receiveHeadAsync() {
+        _ = try await conn.receiveBodyAsync()
+        if conn.request().method() is Post {
+            var body = List<byte>()
+            body.addAll(conn.request().body())
+            try await conn.respondAsync(200, "application/json", body[..])
+        } else if conn.request().target() == "/orders/42" {
+            try await conn.respondAsync(200, "application/json", "{\"id\": 42, \"name\": \"tea\"}".asBytes())
+        } else {
+            try await conn.respondAsync(404, "text/plain", "".asBytes())
+        }
+    }
+    try await conn.closeAsync()
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var shop = Url.parse($"http://127.0.0.1:{listener.port()}/".toString()) ?? panic("not an address")
+    var client = orders(shop, CancellationToken.None)
+    try await serve(try await listener.acceptAsync())
+    if await client is Error(e) {
+        print(e)
+    }
+    return Ok()
+}
+```
+
+It prints, the three calls on one connection:
+
+```text
+42 tea
+43 milk
+404
+```
+
+`addresses` has no default, so a client is not compiled until its program says what it may reach:
+`AddressPolicy.PublicOnly` for a client that fetches what users give it (a webhook, the picture at a link), which
+refuses the addresses of the machine, of private networks, of links (`169.254.169.254`, where clouds answer a
+machine with its credentials) and the others RFC 6890 reserves, in v4, v6 and v4 written in v6; `AddressPolicy.Any`
+for a client of a program's own services. The policy is checked on each address a name gives, after it is looked up,
+so a name that points elsewhere the second time gains nothing, and `hosts` narrows either to a list of names.
+
+Each origin has 100 connections at most, and a call waits for one when all are busy. A connection idle for 90 s is
+closed, and one 5 minutes old when it is next idle, so a change of DNS reaches the client. A connection of the pool
+that fails before the first byte of its answer, as one the remote closed while it was idle does, is tried once more
+on a new connection when the request may be repeated: `GET`, `HEAD`, `OPTIONS`, `PUT`, `DELETE`, and a `POST` that
+carries `idempotency-key`. A host is reached by Happy Eyeballs (RFC 8305): its addresses of v6 and v4 in turn, v6
+first, each tried 250 ms after the one before or as soon as it fails, within `connectTimeout`.
+
+| Signature | What it does |
+|---|---|
+| `HttpClient(HttpClientOptions options)` | A client; a panic for a `base` that is relative and for limits below 1 |
+| `async Result<HttpAnswer, HttpClientError> sendAsync(read this, HttpRequestMessage request, read CancellationToken token)` | Sends the request through the handlers and gives its answer, whatever its status; a relative address is put on `base`, and is a panic without one |
+| `async Result<T, HttpClientError> getJsonAsync<T>(read this, Url url, read CancellationToken token)` | `GET` with `accept: application/json`, the body read as a `T`; a status that is not 2xx is `Status`, a body that is not a `T` is `Json` |
+| `async Result<TOut, HttpClientError> postJsonAsync<TIn, TOut>(read this, Url url, read TIn value, read CancellationToken token)` | `POST` of `value` written as JSON, and the answer read as a `TOut` |
+| `send`, `getJson`, `postJson` | The same, waiting on the thread: called from a function that is not async, or through `Task.run` |
+
+## `HttpClientOptions`
+
+| Field | Default | What it is |
+|---|---|---|
+| `Url? base` | `null` | What a relative address is put on; absolute |
+| `AddressPolicy addresses` | none: a client names it | `PublicOnly` or `Any` |
+| `HashSet<string> hosts` | empty | The names the client may reach, in any case; empty for every one the policy lets it |
+| `int timeout` | 30000 | Milliseconds a call may take, its body read; 0 for none |
+| `int connectTimeout` | 10000 | Milliseconds to look a host up and connect |
+| `int maxConnectionsPerOrigin` | 100 | The most connections of one origin, in use and idle |
+| `int idleTime`, `int lifetime` | 90000, 300000 | Milliseconds a connection is kept idle, and lives |
+| `HttpClientConnectionOptions connection` | the defaults | The limits of each connection |
+| `List<IHttpClientHandler*> handlers` | empty | The handlers, the first given the request first |
+| `IConnector*? connector` | `null` | A program's own way of connecting, in place of TCP |
+
+## `HttpRequestMessage`
+
+A request: `HttpRequestMessage(HttpMethod.Post, url)` makes one with no headers and no body, and its public fields
+`method`, `url`, `headers` (an `HttpHeaders`) and `body` are set after. `body` is an `HttpBody`, an `open union` of
+`None` and `Bytes(List<byte> bytes)`. A request that carries `idempotency-key` says it may be sent again.
+
+## `HttpAnswer`
+
+The answer to a request, an `IAsyncReader` and an `IReader` of its body, and an `IClosable`: what holds one reads
+its body whole or closes it. Its connection goes back to the pool when the body is read whole, or when it is closed
+with what is left of its body read within 2 s and 64 KB; otherwise the connection is closed.
+
+| Signature | What it does |
+|---|---|
+| `HttpAnswer(int status, HttpHeaders headers, List<byte> body)` | An answer made in memory, as a handler or a test gives one |
+| `int status(read this)` | The status: 200, 404 |
+| `read HttpHeaders headers(read this)` | The headers, their names in lower case; a value that is not UTF-8 is empty |
+| `readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token)`, `readBytes` | The body as a stream; 0 at its end |
+| `async Result<List<byte>, HttpClientError> readAllBytesAsync(this, read CancellationToken token)`, `readAllBytes(this)` | The whole body, up to the connection's `maxBodyBytes` (`TooLarge` past it) |
+| `readAllTextAsync(this, token)`, `readAllText(this)` | The whole body as UTF-8; `Io(InvalidText(position))` when it is not |
+| `readJsonAsync<T>(this, token)`, `readJson<T>(this)` | The whole body read as a `T`; a status that is not 2xx is `Status` |
+| `async Result<void, IoError> closeAsync(this)`, `close(this)` | Lets the answer go, its body unread |
+
+## Handlers and connectors
+
+A handler wraps the sending, as .NET's `DelegatingHandler` does: it may change the request, answer it itself, or
+give it on. The handlers are a list of the options, the first given the request first; the last gives it to the
+pool.
+
+```sg
+struct Bearer : IHttpClientHandler {
+    string secret
+
+    public async Result<HttpAnswer, HttpClientError> sendAsync(read this, ref HttpRequestMessage request, read NextHandler next, read CancellationToken token) {
+        _ = request.headers.set("authorization", $"Bearer {this.secret}".toString())
+        return await next.sendAsync(ref request, token)
+    }
+}
+
+// Answers `/me` itself, in memory: no connection is made.
+struct Canned : IHttpClientHandler {
+    public async Result<HttpAnswer, HttpClientError> sendAsync(read this, ref HttpRequestMessage request, read NextHandler next, read CancellationToken token) {
+        if request.url.path() == "/me" {
+            var said = (request.headers.get("authorization") ?? "").clone()
+            var body = List<byte>()
+            body.addAll(said.asBytes())
+            return Ok(HttpAnswer(200, HttpHeaders(), body))
+        }
+        return await next.sendAsync(ref request, token)
+    }
+}
+
+async Result<void, HttpClientError> main() {
+    var handlers = List<IHttpClientHandler*>()
+    handlers.add(new Bearer { secret = "s3" })
+    handlers.add(new Canned {})
+    var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.PublicOnly, handlers = handlers })
+    var answer = try await api.sendAsync(HttpRequestMessage(HttpMethod.Get, $"https://api.example.com/me"), CancellationToken.None)
+    print(try await answer.readAllTextAsync(CancellationToken.None))
+    return Ok()
+}
+```
+
+It prints:
+
+```text
+Bearer s3
+```
+
+An `IConnector` connects in place of TCP: `async Result<IStream*, IoError> connectAsync(read this, SocketAddress to,
+read Url origin, read CancellationToken token)`. It is given an address the client looked up and checked against its
+policy, and the origin it is for; Happy Eyeballs is the client's.
+
 ## `HttpClientConnection`
 
 The client's side of one connection, the twin of `HttpConnection`: a program sends a request, reads the head of
 its answer where it lies in the connection's block, and reads the body as a stream or whole. It has no pool and
-connects to nothing: it is given a stream that is open, and a pool of connections is built on it.
+connects to nothing: it is given a stream that is open, and `HttpClient` is built on it.
 
 ```sg
 async Result<void, HttpClientError> fetch(TcpStream stream, CancellationToken token) {
@@ -357,7 +537,11 @@ What `conn.answer()` gives: a view of the head in the connection's block, `HttpA
 
 An `open union`: `Io(IoError error)`, the stream failing after it was connected; `Timeout`, the remote silent past
 `idleTimeout`; `Cancelled`, the call's token cancelled; `TooLarge`, past a limit of the options; `Protocol`, the
-remote broke HTTP; `Header(string name)`, a header the connection writes itself given with a request. More kinds
+remote broke HTTP; `Header(string name)`, a header the connection writes itself given with a request;
+`Connect(IoError error)`, a host the client could not connect to (`HostNotFound` for a name with no address);
+`Status(int status)`, an answer that is not 2xx where a value was asked for; `Refused`, an address the policy or
+the list of hosts does not let the client reach, without saying which; `Json(JsonError error)`, a body that is not
+the value asked for. `HttpClient` gives `Timeout` when the time of a call or of connecting is gone. More kinds
 come, so a `match` ends in `_`. `print` writes it in words.
 
 ## `Url`
@@ -465,5 +649,5 @@ on `TcpStream` ([the tables](../benchmarks/library.md#http)). A server of files 
 
 ## Not here yet
 
-The client's pool, its connector and its handlers, and HTTPS; HTTP/2 and TLS for the server; a body larger than the block, read as a stream; `sendfile`; compression; cookies,
+HTTPS for the client (an address of `https` is `Connect(InvalidInput)` until then), a body sent as a stream, trying again, redirects and decompression; HTTP/2 and TLS for the server; a body larger than the block, read as a stream; `sendfile`; compression; cookies,
 forms and multipart; a router; WebSocket.
