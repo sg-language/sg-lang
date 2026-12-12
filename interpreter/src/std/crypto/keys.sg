@@ -214,7 +214,7 @@ Result<PrivateKey, CryptoError> fromPkcs8(read byte[] der) {
     }
     var bytes = byte[32]
     bytes.copyFrom(der[seed.start()..seed.start() + 32])
-    var made = PrivateKey.ed25519(read bytes)
+    var made = PrivateKey.ed25519(bytes)
     Memory.zeroSecurely(ref bytes)
     if hasPublic {
         if !published.holds(der, made.held[..32]) {
@@ -278,12 +278,12 @@ Result<PrivateKey, CryptoError> fromSec1(read byte[] der, DerReader reader, KeyK
     if kind == KeyKind.EcdsaP256 {
         var bytes = byte[32]
         bytes[pad..].copyFrom(der[scalar.start()..scalar.start() + scalar.length()])
-        made = PrivateKey.ecdsaP256(read bytes)
+        made = PrivateKey.ecdsaP256(bytes)
         Memory.zeroSecurely(ref bytes)
     } else {
         var bytes = byte[48]
         bytes[pad..].copyFrom(der[scalar.start()..scalar.start() + scalar.length()])
-        made = PrivateKey.ecdsaP384(read bytes)
+        made = PrivateKey.ecdsaP384(bytes)
         Memory.zeroSecurely(ref bytes)
     }
     match made {
@@ -366,7 +366,7 @@ Result<PublicKey, CryptoError> fromSpki(read byte[] der) {
             }
             var key = byte[32]
             key.copyFrom(der[at..at + 32])
-            return onCurve(PublicKey.ed25519(read key), "the public key is not a point of Ed25519")
+            return onCurve(PublicKey.ed25519(key), "the public key is not a point of Ed25519")
         }
         EcdsaP256 => {
             if bits.length() > 0 && (der[at] == 0x02 || der[at] == 0x03) {
@@ -377,7 +377,7 @@ Result<PublicKey, CryptoError> fromSpki(read byte[] der) {
             }
             var point = byte[65]
             point.copyFrom(der[at..at + 65])
-            return onCurve(PublicKey.ecdsaP256(read point), "the public key is not a point of P-256")
+            return onCurve(PublicKey.ecdsaP256(point), "the public key is not a point of P-256")
         }
         EcdsaP384 => {
             if bits.length() > 0 && (der[at] == 0x02 || der[at] == 0x03) {
@@ -388,7 +388,7 @@ Result<PublicKey, CryptoError> fromSpki(read byte[] der) {
             }
             var point = byte[97]
             point.copyFrom(der[at..at + 97])
-            return onCurve(PublicKey.ecdsaP384(read point), "the public key is not a point of P-384")
+            return onCurve(PublicKey.ecdsaP384(point), "the public key is not a point of P-384")
         }
     }
 }

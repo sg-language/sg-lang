@@ -4,5 +4,5 @@ void sortSome(read List<int> xs) {
 
 void main() {
     var xs = List<int> { 2, 1 }
-    sortSome(read xs)
+    sortSome(xs)
 }

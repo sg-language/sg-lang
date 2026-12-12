@@ -21,8 +21,8 @@ void main() {
     addTwo(ref numbers, numbers.length())
     print(numbers)
     var words = List<string> { "one".clone(), "two".clone() }
-    show(read words[1], words.length())
+    show(words[1], words.length())
     var cleared = clearAll(ref words)
     words.add("three".clone())
-    show(read words[0], cleared)
+    show(words[0], cleared)
 }

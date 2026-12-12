@@ -36,9 +36,9 @@ void main() {
         if c.isControl() { controls += 1 }
         simple = simple.wrappingMultiply(31).wrappingAdd((long)(int)c.toUpper() * 3 + (long)(int)c.toLower())
         var text = c.toString()
-        upper = mix(upper, read text.toUpper())
-        lower = mix(lower, read text.toLower())
-        folded = mix(folded, read text.foldCase())
+        upper = mix(upper, text.toUpper())
+        lower = mix(lower, text.toLower())
+        folded = mix(folded, text.foldCase())
     }
     print($"letters {letters}, numbers {numbers}, alphanumerics {alphanumerics}")
     print($"upper case {uppers}, lower case {lowers}, control {controls}")

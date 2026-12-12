@@ -9,7 +9,7 @@ struct Both<from source> {
 }
 void main() {
     var body = List<byte> { 104, 105 }
-    var both = Both { window = Window { bytes = ref body }, seen = read body }
+    var both = Both { window = Window { bytes = ref body }, seen = body }
     both.window.bytes[0] = 0
     print(both.seen[0])
 }

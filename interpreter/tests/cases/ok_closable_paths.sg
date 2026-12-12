@@ -38,7 +38,7 @@ Result<StreamWriter, IoError> open(read string path) {
 // One writer for each round of a loop, closed in each round.
 Result<void, IoError> rounds(read string dir) {
     for i in 0..3 {
-        var w = try File.create(read $"{dir}/round{i}.txt".toString())
+        var w = try File.create($"{dir}/round{i}.txt".toString())
         try w.writeLine(i)
         if i == 1 {
             try w.close()
@@ -65,20 +65,20 @@ Result<void, IoError> arms(read string path, int which) {
 Result<void, IoError> main(List<string> args) {
     var dir = args[0]
     var path = $"{dir}/a.txt".toString()
-    try both(read path, false)
-    print(try File.readText(read path))
-    if early(read path, "") is Error(cause) {
+    try both(path, false)
+    print(try File.readText(path))
+    if early(path, "") is Error(cause) {
         print($"early: {cause}")
     }
-    var left = try File.readText(read path)
+    var left = try File.readText(path)
     print($"[{left}]")
-    var w = try open(read path)
+    var w = try open(path)
     try w.writeLine("and more")
     try w.close()
-    print(try File.readText(read path))
-    try rounds(read dir)
-    print(try File.readText(read $"{dir}/round2.txt".toString()))
-    try arms(read path, 1)
-    print(try File.readText(read path))
+    print(try File.readText(path))
+    try rounds(dir)
+    print(try File.readText($"{dir}/round2.txt".toString()))
+    try arms(path, 1)
+    print(try File.readText(path))
     return Ok()
 }

@@ -105,7 +105,7 @@ void main() {
     print("Hi".asBytes())
 
     var bytes = List<byte> { 72, 255 }
-    match string.fromUtf8(read bytes) {
+    match string.fromUtf8(bytes) {
         Ok(text) => print(text)
         Error(cause) => print($"not UTF-8 at byte {cause.position}")
     }
@@ -273,7 +273,7 @@ void main() {
     print("ΟΔΟΣ".toLower())
     print("Straße".foldCase())
     var names = List<string> { "ada", "grace" }
-    print(string.join(" and ", read names))
+    print(string.join(" and ", names))
 }
 ```
 
@@ -292,7 +292,7 @@ ada and grace
 
 What a reader takes for one text can be written in more than one way: `é` as one character, or as `e` and
 U+0301 COMBINING ACUTE ACCENT. The normal forms of Unicode (UAX #15), in which the two are one text, are
-`Unicode`'s: `Unicode.normalize(read text, NormalizationForm.C)` and `Unicode.isNormalized`
+`Unicode`'s: `Unicode.normalize(text, NormalizationForm.C)` and `Unicode.isNormalized`
 ([Normal forms of Unicode](./unicode.md)).
 
 `c.category()` of every character of 100 MB of text in many writings takes 0.46 seconds on an Apple M3 Max,

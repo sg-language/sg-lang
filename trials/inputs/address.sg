@@ -46,8 +46,8 @@ void main(List<string> args) {
         printError("usage: address COUNT SEED")
         exit(2)
     }
-    long count = long.parse(read args[0]) ?? -1
-    long seed = long.parse(read args[1]) ?? -1
+    long count = long.parse(args[0]) ?? -1
+    long seed = long.parse(args[1]) ?? -1
     if count < 0 || seed < 0 {
         printError("usage: address COUNT SEED")
         exit(2)

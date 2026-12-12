@@ -9,7 +9,7 @@ struct Box<from source> {
 
 void keep(ref List<Word> into) {
     var local = "local text that is long enough for the heap".clone()
-    var c = Box { w = Word { text = read local } }
+    var c = Box { w = Word { text = local } }
     into.add(c.w)
 }
 

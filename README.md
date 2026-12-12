@@ -39,7 +39,7 @@ void scale(ref int[] values, int by) {
 
 void main() {
     var samples = int[4] { 3, 9, 4, 1 }
-    print(largest(read samples))
+    print(largest(samples))
     scale(ref samples, 2)
     print(samples)
 }

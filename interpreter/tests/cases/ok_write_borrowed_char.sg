@@ -40,7 +40,7 @@ void main() {
         _ => {}
     }
     var mark = '!'
-    add(ref text, read mark)
+    add(ref text, mark)
     print(text)
     print(token)
 }

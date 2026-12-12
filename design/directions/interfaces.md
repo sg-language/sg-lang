@@ -448,7 +448,7 @@ use memory
 
 Result<void, DbError> main(List<string> args) {
     var drivers = List<IDriver*> { new SqliteDriver(), new MemoryDriver() }
-    var db = try sql.open(read drivers, read args[0])      // "sqlite:app.db" or "memory:"
+    var db = try sql.open(drivers, args[0])                // "sqlite:app.db" or "memory:"
 
     _ = try db.execute("create table jobs (title text, salary integer)", List<DbValue>())
     _ = try db.execute("insert into jobs values (?, ?)",

@@ -8,7 +8,7 @@ struct Guard<from source> : IDisposable {
 }
 void main() {
     var text = "a long text that lives on the heap one".clone()
-    var g = Guard { text = read text }
+    var g = Guard { text = text }
     print(g.text.length())
     text = "a new long text that lives on the heap two".clone()
 }

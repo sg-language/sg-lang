@@ -2,11 +2,11 @@
 void main() {
     var long = "a long text that lives on the heap outer".clone()
     var outer = List<read string>()
-    outer.add(read long)
+    outer.add(long)
     if true {
         var inner_src = "a long text that lives on the heap inner".clone()
         var inner = List<read string>()
-        inner.add(read inner_src)
+        inner.add(inner_src)
         swap(ref outer[0], ref inner[0])
     }
     print(outer[0])

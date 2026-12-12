@@ -19,26 +19,26 @@ void three(read byte[] secret, read byte[] salt, read byte[] info, nint length) 
 
     var key256 = Hkdf.sha256Extract(salt, secret)
     Hkdf.sha256(secret, salt, info, ref made)
-    Hkdf.sha256Expand(read key256, info, ref again)
-    print($"sha256 {toHex(read key256)} {toHex(read made)} {Bytes.equalInConstantTime(read made, read again)}")
+    Hkdf.sha256Expand(key256, info, ref again)
+    print($"sha256 {toHex(key256)} {toHex(made)} {Bytes.equalInConstantTime(made, again)}")
 
     var key384 = Hkdf.sha384Extract(salt, secret)
     Hkdf.sha384(secret, salt, info, ref made)
-    Hkdf.sha384Expand(read key384, info, ref again)
-    print($"sha384 {toHex(read key384)} {toHex(read made)} {Bytes.equalInConstantTime(read made, read again)}")
+    Hkdf.sha384Expand(key384, info, ref again)
+    print($"sha384 {toHex(key384)} {toHex(made)} {Bytes.equalInConstantTime(made, again)}")
 
     var key512 = Hkdf.sha512Extract(salt, secret)
     Hkdf.sha512(secret, salt, info, ref made)
-    Hkdf.sha512Expand(read key512, info, ref again)
-    print($"sha512 {toHex(read key512)} {toHex(read made)} {Bytes.equalInConstantTime(read made, read again)}")
+    Hkdf.sha512Expand(key512, info, ref again)
+    print($"sha512 {toHex(key512)} {toHex(made)} {Bytes.equalInConstantTime(made, again)}")
 }
 
 void main() {
     var none = List<byte>()
     var secret1 = List<byte>.repeat(0x0b, 22)
-    three(read secret1, read counted(0x00, 13), read counted(0xf0, 10), 42)
-    three(read counted(0x00, 80), read counted(0x60, 80), read counted(0xb0, 80), 82)
-    three(read secret1, read none, read none, 42)
+    three(secret1, counted(0x00, 13), counted(0xf0, 10), 42)
+    three(counted(0x00, 80), counted(0x60, 80), counted(0xb0, 80), 82)
+    three(secret1, none, none, 42)
 
     // A target of every length, all of them hashed into one: the first bytes of a longer target
     // are the bytes of a shorter one, and the last block is cut where the target ends.
@@ -49,38 +49,38 @@ void main() {
     for length in 0..271 {
         var target = List<byte>.repeat(0xee, length)
         Hkdf.sha256("a secret".asBytes(), "a salt".asBytes(), info, ref target)
-        all256.update(read target)
+        all256.update(target)
         Hkdf.sha384("a secret".asBytes(), "a salt".asBytes(), info, ref target)
-        all384.update(read target)
+        all384.update(target)
         Hkdf.sha512("a secret".asBytes(), "a salt".asBytes(), info, ref target)
-        all512.update(read target)
+        all512.update(target)
     }
-    print(toHex(read all256.finish()))
-    print(toHex(read all384.finish()))
-    print(toHex(read all512.finish()))
+    print(toHex(all256.finish()))
+    print(toHex(all384.finish()))
+    print(toHex(all512.finish()))
 
     // The longest target: 255 hashes, the last of them numbered 255.
     var longest256 = List<byte>.repeat(0, 255 * 32)
-    Hkdf.sha256("a secret".asBytes(), read none, info, ref longest256)
-    print(toHex(read Sha256.of(read longest256)))
+    Hkdf.sha256("a secret".asBytes(), none, info, ref longest256)
+    print(toHex(Sha256.of(longest256)))
     var longest384 = List<byte>.repeat(0, 255 * 48)
-    Hkdf.sha384("a secret".asBytes(), read none, info, ref longest384)
-    print(toHex(read Sha256.of(read longest384)))
+    Hkdf.sha384("a secret".asBytes(), none, info, ref longest384)
+    print(toHex(Sha256.of(longest384)))
     var longest512 = List<byte>.repeat(0, 255 * 64)
-    Hkdf.sha512("a secret".asBytes(), read none, info, ref longest512)
-    print(toHex(read Sha256.of(read longest512)))
+    Hkdf.sha512("a secret".asBytes(), none, info, ref longest512)
+    print(toHex(Sha256.of(longest512)))
 
     // A key longer than a block is hashed first, as HMAC does; a text longer than two blocks goes
     // into the hash across blocks; a window of an array is filled, and no byte beside it.
     var longKey = counted(1, 200)
     var longInfo = counted(7, 249)
     var buffer = byte[100](0x55)
-    Hkdf.sha256Expand(read longKey, read longInfo, ref buffer[10..90])
-    print(toHex(read buffer))
-    Hkdf.sha384Expand(read longKey, read longInfo, ref buffer[10..90])
-    print(toHex(read buffer))
-    Hkdf.sha512Expand(read longKey, read longInfo, ref buffer[10..90])
-    print(toHex(read buffer))
+    Hkdf.sha256Expand(longKey, longInfo, ref buffer[10..90])
+    print(toHex(buffer))
+    Hkdf.sha384Expand(longKey, longInfo, ref buffer[10..90])
+    print(toHex(buffer))
+    Hkdf.sha512Expand(longKey, longInfo, ref buffer[10..90])
+    print(toHex(buffer))
 }
 
 // The bytes as lower-case hex digits (`Hex` writes them too; written here, the test reads no file

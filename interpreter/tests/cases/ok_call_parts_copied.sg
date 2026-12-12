@@ -44,12 +44,12 @@ void main() {
 
     var t = "abc".clone()
     var s = "b".clone()
-    show(t.contains(read s), rename(ref t))
+    show(t.contains(s), rename(ref t))
     print(t)
 
     var u = "abc".clone()
     var a = "b".clone()
     var b = "x".clone()
-    print(u.replaceAll(read a, read b).contains(read tail(ref u)))
+    print(u.replaceAll(a, b).contains(tail(ref u)))
     print(u)
 }

@@ -522,7 +522,7 @@ const uint[4096] Crc32Tables = {
 }
 // End of the tables made by tools/std_tables.py.
 
-// The running CRC-32 of bytes given piece by piece: `var c = Crc32()`, `c.update(read piece)` for each
+// The running CRC-32 of bytes given piece by piece: `var c = Crc32()`, `c.update(piece)` for each
 // piece, `c.value()` at the end, the same number `Crc32.of` gives for all the bytes at once.
 public struct Crc32 {
     // The register, kept inverted as the algorithm wants it.
@@ -583,7 +583,7 @@ uint crc32Run(uint state, read byte[] data) {
 
 // Adler-32 (RFC 1950), the checksum of the zlib format (choice 1489): two sums modulo 65,521, of
 // the bytes and of the first sum after each. Used as `Crc32` is: `var a = Adler32()`,
-// `a.update(read piece)` for each piece, `a.value()` at the end; or `Adler32.of(read bytes)`.
+// `a.update(piece)` for each piece, `a.value()` at the end; or `Adler32.of(bytes)`.
 public struct Adler32 {
     uint low
     uint high

@@ -58,5 +58,5 @@ async void main() {
     print(await work(4))
     var source = CancellationSource()
     source.cancel()
-    print(await work(4, read source.token()))
+    print(await work(4, source.token()))
 }

@@ -61,7 +61,7 @@ EXAMPLES
              var total = 0
              var skipped = 0
              for text in read inputs {
-                 var n = match int.parse(read text) {
+                 var n = match int.parse(text) {
                      Ok(value) => value
                      Error(_) => {
                          skipped += 1

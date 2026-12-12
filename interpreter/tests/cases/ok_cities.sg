@@ -55,8 +55,8 @@ List<string>? route(read CityRef start, read CityRef goal) {
     while next < waiting.length() {
         var cur = share waiting[next]
         next += 1
-        if same(read cur, goal) {
-            return pathTo(read cameFrom, goal)
+        if same(cur, goal) {
+            return pathTo(cameFrom, goal)
         }
         for road in read cur.roads {         // cur is being read for the whole loop
             var city = share road            // CityRef?, null if the city was removed
@@ -86,7 +86,7 @@ void show(read CityRef start, read CityRef goal) {
     if path is null {
         print("no route")
     } else {
-        print(string.join(" > ", read path))
+        print(string.join(" > ", path))
     }
 }
 
@@ -97,12 +97,12 @@ void main() {
     var konya = map.addCity("Konya")
     var adana = map.addCity("Adana")
 
-    connect(read izmir, read konya)
-    connect(read konya, read ankara)
-    connect(read konya, read adana)
+    connect(izmir, konya)
+    connect(konya, ankara)
+    connect(konya, adana)
 
-    show(read izmir, read ankara)            // Izmir > Konya > Ankara
+    show(izmir, ankara)                      // Izmir > Konya > Ankara
 
     map.remove(konya)                        // konya was moved, the city is dead
-    show(read izmir, read ankara)            // no route: the roads that look at Konya give null
+    show(izmir, ankara)                      // no route: the roads that look at Konya give null
 }

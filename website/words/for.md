@@ -19,7 +19,7 @@ learn: ../docs/learn/book/08-collections.md#for-over-a-collection
 | `for e in read map` | each entry of a `HashMap`, with `e.key` and `e.value` |
 | `for c in text.chars()` | an iterator: the characters, words or lines of a text |
 | `for x in channel` | each item a channel receives, until every sender has ended |
-| `for x in multiples(read xs)` | each value an iterator function gives with `yield` |
+| `for x in multiples(xs)` | each value an iterator function gives with `yield` |
 | `await for line in lines(5)` | each value of an iterator function that waits, `async yield`, in an `async` function |
 | `for x in read tree` | each item of a type of your own that has `readItems`; `ref` goes over `refItems`, and the value given to the loop over `takeItems` |
 | `name: for ...` | a loop with a name, for `break name` and `continue name` |
@@ -43,7 +43,7 @@ The items of a collection are taken as a `match` takes a value. `for x in read x
 the loop. When `xs` is already a borrow, the items are lent the same way. While the loop runs, `xs` cannot be
 changed or moved.
 
-An iterator function is called at the head of a `for`: `for x in multiples(read xs)`. Each `yield` of the
+An iterator function is called at the head of a `for`: `for x in multiples(xs)`. Each `yield` of the
 function runs one round, and what the call is given stays given until the loop ends. In an `async` function the
 body of such a loop may `await`. One that waits between its items, `async yield T lines(...)`, is gone over
 with `await for line in lines(...)`, which waits while it does; with a name, `rows: await for ...`.
@@ -226,7 +226,7 @@ void main() {
     for x in xs[1..3] {
         print(x)
     }
-    print(total(read primes))
+    print(total(primes))
     print(total(xs[2..]))
     print(xs.length())
 }

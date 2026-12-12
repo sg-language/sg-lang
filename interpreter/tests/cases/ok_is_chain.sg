@@ -13,7 +13,7 @@ union Token {
 }
 
 int firstPositive(read string text) {
-    if int.parse(read text) is Ok(value) && value > 0 {
+    if int.parse(text) is Ok(value) && value > 0 {
         return value
     }
     return 0
@@ -43,7 +43,7 @@ Token tokenAt(read List<string> words, int i) {
     if i >= words.length() {
         return Token.End
     }
-    if int.parse(read words[i]) is Ok(n) {
+    if int.parse(words[i]) is Ok(n) {
         return Token.Number(n)
     }
     return Token.Word(words[i].clone())
@@ -53,11 +53,11 @@ void main() {
     print(firstPositive("12"))
     print(firstPositive("-3"))
     print(firstPositive("x"))
-    print(roundAndBig(read Shape.Circle(11)))
-    print(roundAndBig(read Shape.Circle(3)))
-    print(size(read Shape.Square(5)))
-    print(size(read Shape.Circle(1)))
-    print(size(read Shape.Rect(2, 3)))
+    print(roundAndBig(Shape.Circle(11)))
+    print(roundAndBig(Shape.Circle(3)))
+    print(size(Shape.Square(5)))
+    print(size(Shape.Circle(1)))
+    print(size(Shape.Rect(2, 3)))
 
     var s = Shape.Rect(3, 4)
     var x = 4
@@ -73,11 +73,11 @@ void main() {
 
     // The value tested is made by a call: it stays until the block ends.
     var words = List<string> { "alpha", "beta", "", "7", "gamma" }
-    if tokenAt(read words, 0) is Word(w) && w.length() > 3 {
+    if tokenAt(words, 0) is Word(w) && w.length() > 3 {
         print($"long word {w}")
     }
     var i = 0
-    while tokenAt(read words, i) is Word(w) && w.length() > 0 {
+    while tokenAt(words, i) is Word(w) && w.length() > 0 {
         print(w)
         i += 1
     }

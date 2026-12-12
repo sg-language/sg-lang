@@ -19,5 +19,5 @@ void show(read Inner inner, nint n) {
 
 void main() {
     var o = Outer { inner = Inner { name = "a long text that lives on the heap one".clone() } }
-    show(read o.inner, rename(ref o.inner.name))
+    show(o.inner, rename(ref o.inner.name))
 }

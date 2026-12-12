@@ -7,9 +7,9 @@ struct Word<from source> : ICopyable {
 void main() {
     var texts = List<string> { "a text long enough to live on the heap".clone() }
     var words = List<Word>()
-    words.add(Word { text = read texts[0], n = 7 })
+    words.add(Word { text = texts[0], n = 7 })
     var first = read words[0]
     words.clear()
-    words.add(Word { text = read texts[0], n = 9 })
+    words.add(Word { text = texts[0], n = 9 })
     print(first.n)
 }

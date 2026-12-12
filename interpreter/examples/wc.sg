@@ -31,7 +31,7 @@ void show(Counts counts, read string name) {
 void main(List<string> args) {
     if args.length() == 0 {
         match Stdin.readText() {
-            Ok(text) => show(count(read text), "")
+            Ok(text) => show(count(text), "")
             Error(cause) => {
                 printError($"wc: the input: {cause}")
                 exit(1)
@@ -44,7 +44,7 @@ void main(List<string> args) {
     for name in read args {
         match File.readText(name) {
             Ok(text) => {
-                var counts = count(read text)
+                var counts = count(text)
                 total.lines += counts.lines
                 total.words += counts.words
                 total.bytes += counts.bytes

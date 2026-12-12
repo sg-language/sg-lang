@@ -9,5 +9,5 @@ void renumber(read Line line) {
 }
 
 void main() {
-    renumber(read Line { text = "a", number = 1 })
+    renumber(Line { text = "a", number = 1 })
 }

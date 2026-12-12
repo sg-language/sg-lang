@@ -5,7 +5,7 @@ struct Shelf {
 
     read string either(read this, read string other, bool mine) {
         if mine {
-            return read this.name
+            return this.name
         }
         return other
     }
@@ -13,5 +13,5 @@ struct Shelf {
 
 void main() {
     var shelf = Shelf { name = "a".clone() }
-    print(shelf.either(read "b", false))
+    print(shelf.either("b", false))
 }

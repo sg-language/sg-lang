@@ -23,12 +23,12 @@ fuzz_target!(|data: &[u8]| {
         true => format!(
             "    var data = {bytes}
     var target = File.create({output:?}) ?? panic(\"cannot write\")
-    var writer = ZipWriter.create(target)
+    var writer = ZipWriter.create(new target)
     var when = DateTime.fromUnixSeconds(1700000000)
-    if writer.add(\"a/stored\", read data, ZipMethod.Stored, when) is Error(_) {{
+    if writer.add(\"a/stored\", data, ZipMethod.Stored, when) is Error(_) {{
         panic(\"add\")
     }}
-    if writer.add(\"a/deflated\", read data, ZipMethod.Deflated, when) is Error(_) {{
+    if writer.add(\"a/deflated\", data, ZipMethod.Deflated, when) is Error(_) {{
         panic(\"add\")
     }}
     if writer.close() is Error(_) {{
@@ -37,7 +37,7 @@ fuzz_target!(|data: &[u8]| {
     var back = ZipReader.open({output:?}) ?? panic(\"open\")
     for i in 0..back.entries().length() {{
         var entry = back.entries()[i].clone()
-        var opened = back.readBytes(read entry, 4096) ?? panic(\"read\")
+        var opened = back.readBytes(entry, 4096) ?? panic(\"read\")
         assert(opened == data)
     }}
 "
@@ -51,7 +51,7 @@ fuzz_target!(|data: &[u8]| {
             var reader = zip
             for i in 0..reader.entries().length() {{
                 var entry = reader.entries()[i].clone()
-                match reader.readBytes(read entry, 1 << 20) {{
+                match reader.readBytes(entry, 1 << 20) {{
                     Ok(opened) => _ = opened.length()
                     Error(e) => _ = $\"{{e}}\".toString()
                 }}

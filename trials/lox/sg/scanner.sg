@@ -108,7 +108,7 @@ byte peekNext(read Scanner s) {
 }
 
 bool matchChar(ref Scanner s, byte expected) {
-    if isAtEnd(read s) || s.source[s.current] != expected {
+    if isAtEnd(s) || s.source[s.current] != expected {
         return false
     }
     s.current += 1
@@ -125,15 +125,15 @@ Token errorToken(read Scanner s, int message) {
 
 void skipWhitespace(ref Scanner s) {
     while true {
-        byte c = peekChar(read s)
+        byte c = peekChar(s)
         if c == ' ' || c == '\r' || c == '\t' {
             _ = advanceChar(ref s)
         } else if c == '\n' {
             s.line += 1
             _ = advanceChar(ref s)
-        } else if c == '/' && peekNext(read s) == '/' {
+        } else if c == '/' && peekNext(s) == '/' {
             // A comment goes until the end of the line.
-            while peekChar(read s) != '\n' && !isAtEnd(read s) {
+            while peekChar(s) != '\n' && !isAtEnd(s) {
                 _ = advanceChar(ref s)
             }
         } else {
@@ -155,91 +155,91 @@ TokenType checkKeyword(read Scanner s, nint start, read string rest, TokenType t
 
 TokenType identifierType(read Scanner s) {
     match s.source[s.start] {
-        'a' => return checkKeyword(read s, 1, "nd", TokenType.And)
-        'c' => return checkKeyword(read s, 1, "lass", TokenType.Class)
-        'e' => return checkKeyword(read s, 1, "lse", TokenType.Else)
+        'a' => return checkKeyword(s, 1, "nd", TokenType.And)
+        'c' => return checkKeyword(s, 1, "lass", TokenType.Class)
+        'e' => return checkKeyword(s, 1, "lse", TokenType.Else)
         'f' => {
             if s.current - s.start > 1 {
                 match s.source[s.start + 1] {
-                    'a' => return checkKeyword(read s, 2, "lse", TokenType.False)
-                    'o' => return checkKeyword(read s, 2, "r", TokenType.For)
-                    'u' => return checkKeyword(read s, 2, "n", TokenType.Fun)
+                    'a' => return checkKeyword(s, 2, "lse", TokenType.False)
+                    'o' => return checkKeyword(s, 2, "r", TokenType.For)
+                    'u' => return checkKeyword(s, 2, "n", TokenType.Fun)
                     _ => {}
                 }
             }
         }
-        'i' => return checkKeyword(read s, 1, "f", TokenType.If)
-        'n' => return checkKeyword(read s, 1, "il", TokenType.Nil)
-        'o' => return checkKeyword(read s, 1, "r", TokenType.Or)
-        'p' => return checkKeyword(read s, 1, "rint", TokenType.Print)
-        'r' => return checkKeyword(read s, 1, "eturn", TokenType.Return)
-        's' => return checkKeyword(read s, 1, "uper", TokenType.Super)
+        'i' => return checkKeyword(s, 1, "f", TokenType.If)
+        'n' => return checkKeyword(s, 1, "il", TokenType.Nil)
+        'o' => return checkKeyword(s, 1, "r", TokenType.Or)
+        'p' => return checkKeyword(s, 1, "rint", TokenType.Print)
+        'r' => return checkKeyword(s, 1, "eturn", TokenType.Return)
+        's' => return checkKeyword(s, 1, "uper", TokenType.Super)
         't' => {
             if s.current - s.start > 1 {
                 match s.source[s.start + 1] {
-                    'h' => return checkKeyword(read s, 2, "is", TokenType.This)
-                    'r' => return checkKeyword(read s, 2, "ue", TokenType.True)
+                    'h' => return checkKeyword(s, 2, "is", TokenType.This)
+                    'r' => return checkKeyword(s, 2, "ue", TokenType.True)
                     _ => {}
                 }
             }
         }
-        'v' => return checkKeyword(read s, 1, "ar", TokenType.Var)
-        'w' => return checkKeyword(read s, 1, "hile", TokenType.While)
+        'v' => return checkKeyword(s, 1, "ar", TokenType.Var)
+        'w' => return checkKeyword(s, 1, "hile", TokenType.While)
         _ => {}
     }
     return TokenType.Identifier
 }
 
 Token identifier(ref Scanner s) {
-    while isAlpha(peekChar(read s)) || isDigit(peekChar(read s)) {
+    while isAlpha(peekChar(s)) || isDigit(peekChar(s)) {
         _ = advanceChar(ref s)
     }
-    return makeToken(read s, identifierType(read s))
+    return makeToken(s, identifierType(s))
 }
 
 Token number(ref Scanner s) {
-    while isDigit(peekChar(read s)) {
+    while isDigit(peekChar(s)) {
         _ = advanceChar(ref s)
     }
     // Look for a fractional part.
-    if peekChar(read s) == '.' && isDigit(peekNext(read s)) {
+    if peekChar(s) == '.' && isDigit(peekNext(s)) {
         // Consume the ".".
         _ = advanceChar(ref s)
-        while isDigit(peekChar(read s)) {
+        while isDigit(peekChar(s)) {
             _ = advanceChar(ref s)
         }
     }
-    return makeToken(read s, TokenType.Number)
+    return makeToken(s, TokenType.Number)
 }
 
 Token stringToken(ref Scanner s) {
-    while peekChar(read s) != '"' && !isAtEnd(read s) {
-        if peekChar(read s) == '\n' {
+    while peekChar(s) != '"' && !isAtEnd(s) {
+        if peekChar(s) == '\n' {
             s.line += 1
         }
         _ = advanceChar(ref s)
     }
-    if isAtEnd(read s) {
-        return errorToken(read s, 0)
+    if isAtEnd(s) {
+        return errorToken(s, 0)
     }
     // The closing quote.
     _ = advanceChar(ref s)
-    return makeToken(read s, TokenType.String)
+    return makeToken(s, TokenType.String)
 }
 
 // `!=`, `==`, `<=` and `>=`, or the character alone.
 Token withEqual(ref Scanner s, TokenType both, TokenType alone) {
     if matchChar(ref s, '=') {
-        return makeToken(read s, both)
+        return makeToken(s, both)
     }
-    return makeToken(read s, alone)
+    return makeToken(s, alone)
 }
 
 Token scanToken(ref Scanner s) {
     skipWhitespace(ref s)
     s.start = s.current
-    if isAtEnd(read s) {
-        return makeToken(read s, TokenType.Eof)
+    if isAtEnd(s) {
+        return makeToken(s, TokenType.Eof)
     }
     byte c = advanceChar(ref s)
     if isAlpha(c) {
@@ -249,22 +249,22 @@ Token scanToken(ref Scanner s) {
         return number(ref s)
     }
     return match c {
-        '(' => makeToken(read s, TokenType.LeftParen)
-        ')' => makeToken(read s, TokenType.RightParen)
-        '{' => makeToken(read s, TokenType.LeftBrace)
-        '}' => makeToken(read s, TokenType.RightBrace)
-        ';' => makeToken(read s, TokenType.Semicolon)
-        ',' => makeToken(read s, TokenType.Comma)
-        '.' => makeToken(read s, TokenType.Dot)
-        '-' => makeToken(read s, TokenType.Minus)
-        '+' => makeToken(read s, TokenType.Plus)
-        '/' => makeToken(read s, TokenType.Slash)
-        '*' => makeToken(read s, TokenType.Star)
+        '(' => makeToken(s, TokenType.LeftParen)
+        ')' => makeToken(s, TokenType.RightParen)
+        '{' => makeToken(s, TokenType.LeftBrace)
+        '}' => makeToken(s, TokenType.RightBrace)
+        ';' => makeToken(s, TokenType.Semicolon)
+        ',' => makeToken(s, TokenType.Comma)
+        '.' => makeToken(s, TokenType.Dot)
+        '-' => makeToken(s, TokenType.Minus)
+        '+' => makeToken(s, TokenType.Plus)
+        '/' => makeToken(s, TokenType.Slash)
+        '*' => makeToken(s, TokenType.Star)
         '!' => withEqual(ref s, TokenType.BangEqual, TokenType.Bang)
         '=' => withEqual(ref s, TokenType.EqualEqual, TokenType.Equal)
         '<' => withEqual(ref s, TokenType.LessEqual, TokenType.Less)
         '>' => withEqual(ref s, TokenType.GreaterEqual, TokenType.Greater)
         '"' => stringToken(ref s)
-        _ => errorToken(read s, 1)
+        _ => errorToken(s, 1)
     }
 }

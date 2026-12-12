@@ -82,8 +82,8 @@ int pick(read List<int> xs, read List<int> at) {
 void main() {
     var xs = List<int>.repeat(3, 100)
     var at = List<int>.repeat(7, 10)
-    print(sumAll(read xs))
-    print(pick(read xs, read at))
+    print(sumAll(xs))
+    print(pick(xs, at))
 }
 """
 

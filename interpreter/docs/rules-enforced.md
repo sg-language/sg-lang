@@ -168,8 +168,12 @@ behind them is in [`design/decisions/`](../../design/decisions/README.md).
   `.clone()`, and `var name = users[0].name` is one whose hint is `read` or `replace`.
 - A collection reached through `read` cannot be changed: `add`, `clear`, `xs[i] = v` and the rest are errors
   whose hint is `ref`.
-- A collection passed where a borrow is expected needs `read` or `ref` written: `count(xs)` is an error whose
-  hint is `count(read xs)`.
+- A value given where a `read T` is declared (a parameter, what a function returns or gives with `yield`, a
+  field, an item of a list of borrows, what a variant carries) is lent as it is written, and `read` in front of
+  it is an error whose fix takes the word out: `count(xs)`, not `count(read xs)`. Where a value is chosen
+  (`a ?? b`, `c ? a : b`, `match`) the word says which of them are looked at, and after the `...` of a function
+  of C it says how the value goes. A value given to a `ref` parameter needs `ref` written: `grow(xs)` is an
+  error whose hint is `grow(ref xs)` (3354 to 3360).
 - While a variable holds a borrow and is still used later, what it borrowed from cannot be changed, moved or
   lent as `ref`; with a `ref` borrow it cannot be touched at all. The error shows where the borrow was taken.
   After the last use of the variable the place is free again. The same place cannot be lent twice in one call
@@ -180,7 +184,7 @@ behind them is in [`design/decisions/`](../../design/decisions/README.md).
   numbers are told apart at compile time, the others when the second is taken, with a panic that names the
   items shared and the variable or the part of the call that holds the first (2011-2015). The built-in
   `swap` leaves the same item as it is: two items it is given are not checked when the program runs (2334).
-- A variable declared with a borrow (`var all = ref names`) lends what it borrowed: `f(ref all, read names[0])`
+- A variable declared with a borrow (`var all = ref names`) lends what it borrowed: `f(ref all, names[0])`
   lends `names` twice in one call, and the error names the variable. An item of a list whose items carry a
   borrow, lent or written into, is a borrow of the list (195). A copy of such a field or item, and the value
   moved, swapped or replaced out of it, carries what its owner borrowed; a field or an item that holds a `read`
@@ -245,13 +249,13 @@ behind them is in [`design/decisions/`](../../design/decisions/README.md).
   `read int[][]` and `int[2][]` are errors whose hint is `read int[][N]` or `List<List<int>>`; two `ref`
   borrows of items of one row are one item, and two rows lent at once are held apart (2390-2397).
 - `byte[]` without `read` or `ref` is an error whose hint is `List<byte>` for an owner and `read byte[]`
-  for a window. A list or an array passed where a slice is expected needs `read` or `ref` written; a text
-  passed where bytes are expected gets the hint `.asBytes()`.
+  for a window. A list or an array goes where a `read T[]` is taken as it is, and where a `ref T[]` is taken
+  with `ref` written; a text passed where bytes are expected gets the hint `.asBytes()`.
 - A slice is a borrow: while one is kept and used later, what it looks at cannot be changed or moved; one
   cannot be returned if it looks at a local; a struct that keeps one names its source (`struct
   Packet<from data>`). A `read T[]` cannot be written through or turned into a `ref T[]`.
 - A borrow of a value that has no name cannot be kept: `var part = make()[..5]`, `var label =
-  make().label()`, `return first(read make())` and the same put into a field are errors whose hint is to
+  make().label()`, `return first(make())` and the same put into a field are errors whose hint is to
   give the value a name. Inside one line it is fine: `print(make()[..5])`. A part of such a value is that
   value: `var name = read make().name` is the same error.
 - The value of an arm of `?:` or of a `match`, or of the right side of `??`, is not lent from a value with no

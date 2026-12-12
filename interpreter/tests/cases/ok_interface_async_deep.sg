@@ -20,8 +20,8 @@ struct Twice : ICount {
     ICount* inner
 
     async long count(read this, int step = 1, read CancellationToken token = CancellationToken.None) {
-        var first = await this.inner.count(step, read token)
-        if await Task.delay(1, read token) is Error(_) {
+        var first = await this.inner.count(step, token)
+        if await Task.delay(1, token) is Error(_) {
             return -1
         }
         var second = await this.inner.count(step)
@@ -35,7 +35,7 @@ struct Link : ICount {
     long weight
 
     async long count(read this, int step = 1, read CancellationToken token = CancellationToken.None) {
-        return this.weight * (long)step + await this.rest.count(step, read token)
+        return this.weight * (long)step + await this.rest.count(step, token)
     }
 }
 
@@ -48,7 +48,7 @@ struct Wide : ICount {
         for i in 0..numbers.length() {
             numbers[i] = this.seed + (long)i
         }
-        _ = await Task.delay(1, read token)
+        _ = await Task.delay(1, token)
         long total = 0
         for number in numbers {
             total += number * (long)step
@@ -63,7 +63,7 @@ struct Lanes : ICount {
 
     async long count(read this, int step = 1, read CancellationToken token = CancellationToken.None) {
         var lanes = (vector long[8])long[8] { this.seed, 1, 2, 3, 4, 5, 6, 7 }
-        _ = await Task.delay(1, read token)
+        _ = await Task.delay(1, token)
         var items = (long[8])lanes
         long total = 0
         for item in items {
@@ -87,7 +87,7 @@ struct Many : ICount {
     List<ICount*> parts
 
     async long count(read this, int step = 1, read CancellationToken token = CancellationToken.None) {
-        return await sum(read this.parts, step) + await sum(read this.parts, step + 1)
+        return await sum(this.parts, step) + await sum(this.parts, step + 1)
     }
 }
 
@@ -118,7 +118,7 @@ async void run() {
     // Cancelled on the way: the token goes through every call.
     var source = CancellationSource()
     source.cancel()
-    print(await wrapped.count(1, read source.token()))
+    print(await wrapped.count(1, source.token()))
 
     // Deep, and again: the frames of the first walk are used by the second.
     var deep = chain(3000)

@@ -43,7 +43,7 @@ void main() {
         return
     }
     var text = CString.from("written by C, read by C\n") ?? panic("zero byte")
-    _ = unsafe fputs(read text, file)
+    _ = unsafe fputs(text, file)
     unsafe rewind(file)
     var line = byte[64]
     var got = unsafe fgets(line.pointer(), 64, file)
@@ -54,6 +54,6 @@ void main() {
 
     var number = CString.from("123abc") ?? panic("zero byte")
     raw byte end = null
-    var value = unsafe strtol(read number, ref end, 10)
+    var value = unsafe strtol(number, ref end, 10)
     print($"{value}, then {unsafe string.fromCString(end) ?? "not text"}")
 }

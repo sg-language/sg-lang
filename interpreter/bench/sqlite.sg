@@ -21,13 +21,13 @@ extern {
 
 int run(raw sqlite3 db, read string sql) {
     var text = CString.from(sql) ?? panic("no zero byte")
-    return unsafe sqlite3_exec(db, read text, null, null, null)
+    return unsafe sqlite3_exec(db, text, null, null, null)
 }
 
 raw sqlite3_stmt prepared(raw sqlite3 db, read string sql) {
     var text = CString.from(sql) ?? panic("no zero byte")
     raw sqlite3_stmt stmt = null
-    if unsafe sqlite3_prepare_v2(db, read text, -1, ref stmt, null) != 0 {
+    if unsafe sqlite3_prepare_v2(db, text, -1, ref stmt, null) != 0 {
         panic("not prepared")
     }
     return stmt
@@ -36,7 +36,7 @@ raw sqlite3_stmt prepared(raw sqlite3 db, read string sql) {
 void main() {
     var path = CString.from(":memory:") ?? panic("no zero byte")
     raw sqlite3 db = null
-    if unsafe sqlite3_open(read path, ref db) != 0 {
+    if unsafe sqlite3_open(path, ref db) != 0 {
         panic("not opened")
     }
     _ = run(db, "CREATE TABLE t (n INTEGER, word TEXT)")
@@ -48,7 +48,7 @@ void main() {
     var word = byte[32]
     for i in 0..1_000_000 {
         long n = (long)i * 7 % 1000
-        var length = unsafe snprintf(word.pointer(), 32, read format, n)
+        var length = unsafe snprintf(word.pointer(), 32, format, n)
         unsafe {
             _ = sqlite3_bind_int64(insert, 1, n)
             _ = sqlite3_bind_text(insert, 2, word.pointer(), length, transient)

@@ -93,9 +93,9 @@ void show(read weak Config look) {
 void main() {
     var config = new shared Config { host = "localhost" }
     var look = weak config
-    show(read look)
+    show(look)
     config = new shared Config { host = "example.org" }
-    show(read look)
+    show(look)
 }
 ```
 
@@ -215,7 +215,7 @@ struct Account {
 void main() {
     var mine = new shared checked Account { balance = 10 }
     var alias = share mine
-    mine.addFrom(read alias)
+    mine.addFrom(alias)
 }
 ```
 
@@ -227,7 +227,7 @@ panic: this `Account` is being changed, so it cannot be read here
    |                         ^^^^^
   it is being changed from here:
   --> example.sg:12:5
- 12 |     mine.addFrom(read alias)
+ 12 |     mine.addFrom(alias)
     |     ^^^^
 ```
 

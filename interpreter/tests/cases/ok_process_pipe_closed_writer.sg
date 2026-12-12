@@ -16,15 +16,15 @@ Result<void, ProcessError> main() {
         var shown = ""
         for _ in 0..5 {
             var pipeline = Pipeline()
-            var writer = tool(read List<string> { step.clone() })
+            var writer = tool(List<string> { step.clone() })
             if step.startsWith("yerror") {
                 writer.errorToOutput()
             }
             pipeline.add(writer)
-            pipeline.add(tool(read List<string> { "head=6" }))
+            pipeline.add(tool(List<string> { "head=6" }))
             var all = try pipeline.status()
             var end = $"{all[0]}".toString()
-            if !ends.contains(read end) {
+            if !ends.contains(end) {
                 ends.add(end.clone())
             }
             shown = $"{all[1]}".toString()

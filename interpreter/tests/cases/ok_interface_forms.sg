@@ -52,8 +52,8 @@ void grow(ref IShape shape) {
 void main() {
     var c = Circle { r = 1.0 }
     var s = Square { side = 2.0 }
-    print(twice(read c))
-    print(twice(read s))
+    print(twice(c))
+    print(twice(s))
     grow(ref c)
     print(c.area())
     var shapes = List<IShape*>()

@@ -1,5 +1,5 @@
 async Result<int, IoError> size(string path) {
-    var text = try File.readText(read path)
+    var text = try File.readText(path)
     return Ok((int)text.length())
 }
 

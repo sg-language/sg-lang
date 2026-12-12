@@ -40,7 +40,7 @@ Result<void, IoError> serve(TcpListener listener, int count) {
             }
         }
         try conn.writeBytes(head.asBytes())
-        try conn.writeBytes(read body)
+        try conn.writeBytes(body)
     }
     return Ok()
 }
@@ -49,7 +49,7 @@ Result<void, IoError> main() {
     var count = 1000
     var listener = try TcpListener.bind("127.0.0.1:0")
     var address = $"http://127.0.0.1:{listener.port()}/".toString()
-    var url = CString.from(read address) ?? panic("no zero byte")
+    var url = CString.from(address) ?? panic("no zero byte")
     var server = Task.run(serve, listener, count)
     _ = unsafe curl_global_init(3)
     raw CURL handle = unsafe curl_easy_init()

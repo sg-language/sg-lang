@@ -2,6 +2,6 @@ void main() {
     var cl = CommandLine("tool", "")
     cl.flag("verbose", 'v', "Print each step")
     var args = List<string>()
-    var a = cl.parseOrExit(read args)
+    var a = cl.parseOrExit(args)
     print(a.option("verbose") ?? "none")
 }

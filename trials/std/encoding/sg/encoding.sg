@@ -59,8 +59,8 @@ ulong lastEight(read List<byte> bytes) {
 }
 
 Result<void, IoError> encode(read string path, read string out) {
-    var source = try File.open(read path)
-    var target = try File.create(read out)
+    var source = try File.open(path)
+    var target = try File.create(out)
     var buffer = byte[49152]
     var text = string.withCapacity(65536)
     long written = 0
@@ -80,8 +80,8 @@ Result<void, IoError> encode(read string path, read string out) {
 }
 
 Result<void, IoError> decode(read string path, read string out) {
-    var source = try File.open(read path)
-    var target = try File.create(read out)
+    var source = try File.open(path)
+    var target = try File.create(out)
     var buffer = byte[65536]
     var bytes = List<byte>.withCapacity(49152)
     long offset = 0
@@ -93,14 +93,14 @@ Result<void, IoError> decode(read string path, read string out) {
         }
         bytes.clear()
         match string.fromUtf8(buffer[..count]) {
-            Error(_) => notBase64(read path, EncodingError.InvalidCharacter(offset))
-            Ok(text) => match Base64.decodeInto(ref bytes, read text) {
+            Error(_) => notBase64(path, EncodingError.InvalidCharacter(offset))
+            Ok(text) => match Base64.decodeInto(ref bytes, text) {
                 Ok => {
-                    try target.writeBytes(read bytes)
+                    try target.writeBytes(bytes)
                     written += bytes.length()
                 }
-                Error(InvalidCharacter(at)) => notBase64(read path, EncodingError.InvalidCharacter(offset + at))
-                Error(cause) => notBase64(read path, cause)
+                Error(InvalidCharacter(at)) => notBase64(path, EncodingError.InvalidCharacter(offset + at))
+                Error(cause) => notBase64(path, cause)
             }
         }
         offset += count
@@ -128,13 +128,13 @@ void hex(long count) {
         text.clear()
         Hex.encodeInto(ref text, value[..])
         back.clear()
-        match Hex.decodeInto(ref back, read text) {
+        match Hex.decodeInto(ref back, text) {
             Ok => {}
             Error(_) => panic("hex reads back")
         }
         digits += text.length()
         sum += text.asBytes()[(nint)(i % text.length())]
-        all ^= lastEight(read back)
+        all ^= lastEight(back)
     }
     print($"values {count}\ndigits {digits}\nsum {sum}\nxor {all:x16}")
 }
@@ -153,13 +153,13 @@ void tokens(long count) {
         text.clear()
         Base64.encodeUrlInto(ref text, token[..length])
         back.clear()
-        match Base64.decodeUrlInto(ref back, read text) {
+        match Base64.decodeUrlInto(ref back, text) {
             Ok => {}
             Error(_) => panic("Base64 reads back")
         }
         characters += text.length()
         sum += text.asBytes()[(nint)(i % text.length())]
-        all ^= lastEight(read back)
+        all ^= lastEight(back)
     }
     print($"tokens {count}\ncharacters {characters}\nsum {sum}\nxor {all:x16}")
 }
@@ -172,7 +172,7 @@ void main(List<string> args) {
         exit(2)
     }
     if counts {
-        long count = long.parse(read args[1]) ?? -1
+        long count = long.parse(args[1]) ?? -1
         if count < 0 {
             printError("usage: encoding encode FILE OUT | decode FILE OUT | hex COUNT | tokens COUNT")
             exit(2)
@@ -186,9 +186,9 @@ void main(List<string> args) {
     }
     Result<void, IoError> result = Ok()
     if args[0] == "encode" {
-        result = encode(read args[1], read args[2])
+        result = encode(args[1], args[2])
     } else {
-        result = decode(read args[1], read args[2])
+        result = decode(args[1], args[2])
     }
     match result {
         Ok => {}

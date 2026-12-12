@@ -87,7 +87,7 @@ Result<byte[32], IoError> hashInput(ref List<byte> block) {
 
 Done doneOf(nint index, read string path, Result<byte[32], IoError> hashed) {
     match hashed {
-        Ok(digest) => return Done { index = index, failed = false, text = lineOf(read digest, path) }
+        Ok(digest) => return Done { index = index, failed = false, text = lineOf(digest, path) }
         // An error of opening names the path (2443); one of reading does not.
         Error(cause) => {
             if cause.path() is null {
@@ -101,8 +101,8 @@ Done doneOf(nint index, read string path, Result<byte[32], IoError> hashed) {
 void work(Channel<Job> jobs, Sender<Done> done) {
     var block = List<byte>.repeat(0, Block)
     for job in jobs {
-        var hashed = hashFile(read job.path, ref block)
-        if !done.send(doneOf(job.index, read job.path, hashed)) {
+        var hashed = hashFile(job.path, ref block)
+        if !done.send(doneOf(job.index, job.path, hashed)) {
             return
         }
     }
@@ -126,14 +126,14 @@ Result<bool, IoError> serve(read List<string> paths, Sender<Job> jobs, Channel<D
         while written < given && held[written % room] is not null {
             var done = held[written % room].take() ?? Done { index = 0, failed = true, text = "" }
             if done.failed {
-                try Stdout.writeBytes(read out)
+                try Stdout.writeBytes(out)
                 out.clear()
                 printError(done.text)
                 failed = true
             } else {
                 out.addAll(done.text.asBytes())
                 if out.length() >= OutputBlock {
-                    try Stdout.writeBytes(read out)
+                    try Stdout.writeBytes(out)
                     out.clear()
                 }
             }
@@ -158,7 +158,7 @@ Result<bool, IoError> serve(read List<string> paths, Sender<Job> jobs, Channel<D
         nint at = done.index % room
         held[at] = done
     }
-    try Stdout.writeBytes(read out)
+    try Stdout.writeBytes(out)
     try Stdout.flush()
     return Ok(failed)
 }
@@ -181,7 +181,7 @@ void main(List<string> args) {
             if i + 1 >= args.length() {
                 usage()
             }
-            match nint.parse(read args[i + 1]) {
+            match nint.parse(args[i + 1]) {
                 Ok(n) => workers = n
                 Error(_) => usage()
             }
@@ -210,7 +210,7 @@ void main(List<string> args) {
     for _ in 0..workers {
         pool.add(Task.run(work, jobs.clone(), done.clone()))
     }
-    var served = serve(read paths, giver, results, room)
+    var served = serve(paths, giver, results, room)
     Task.whenAll(pool).wait()
     match served {
         Ok(failed) => {

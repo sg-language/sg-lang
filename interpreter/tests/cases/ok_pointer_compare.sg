@@ -28,7 +28,7 @@ void main() {
     print(c >= b)
     print(a == Point { x = 1, y = 2 })
     print(Point { x = 3, y = 0 } == c)
-    print(alike(read a, read b))
+    print(alike(a, b))
 
     var five = new 5
     var other = new 5
@@ -58,9 +58,9 @@ void main() {
     _ = seen.add(Node { value = 1, next = null })
     _ = seen.add(Node { value = 1, next = null })
     print(seen.length())
-    print(seen.contains(read Node { value = 1, next = new Node { value = 3, next = null } }))
+    print(seen.contains(Node { value = 1, next = new Node { value = 3, next = null } }))
     var counts = HashMap<Node, int>()
     counts.add(Node { value = 4, next = null }, 1)
     counts.add(Node { value = 4, next = new Node { value = 5, next = null } }, 2)
-    print(counts.get(read Node { value = 4, next = new Node { value = 5, next = null } }) ?? 0)
+    print(counts.get(Node { value = 4, next = new Node { value = 5, next = null } }) ?? 0)
 }

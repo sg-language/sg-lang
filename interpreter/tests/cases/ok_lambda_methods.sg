@@ -79,8 +79,8 @@ void main() {
     print(asked)
     xs.sortBy((a, b) => b.compare(a))
     print(xs)
-    print(anyOver(read xs, x => x == 6))
-    print(anyOver(read xs, isOdd))
+    print(anyOver(xs, x => x == 6))
+    print(anyOver(xs, isOdd))
 
     // Text: a look at the item found, copies kept, the items taken out dropped.
     var words = List<string> { "pear", "fig", "apple", "kiwi" }
@@ -132,13 +132,13 @@ void main() {
     print(arr)
 
     // Generic, given on, a lambda in a lambda, an async function and an iterator function.
-    print(hasBig(read nums, read 9))
-    print(hasBig(read words, read "zz"))
+    print(hasBig(nums, 9))
+    print(hasBig(words, "zz"))
     sortWith(ref nums, (a, b) => b.compare(a))
     print(nums)
     print(nums.filter(x => nums.any(y => y == x + 1)))
     print(countOver(nums.clone(), 5).wait())
-    for even in evensBelowTheMost(read nums) {
+    for even in evensBelowTheMost(nums) {
         print(even)
     }
 

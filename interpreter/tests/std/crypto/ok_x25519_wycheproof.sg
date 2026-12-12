@@ -28,23 +28,23 @@ Result<void, IoError> main() {
             parts.add(part.clone())
         }
         var secret = byte[32]
-        secret.copyFrom(read bytesOf(parts[2]))
+        secret.copyFrom(bytesOf(parts[2]))
         var theirs = byte[32]
-        theirs.copyFrom(read bytesOf(parts[3]))
+        theirs.copyFrom(bytesOf(parts[3]))
         var expected = bytesOf(parts[4])
-        var mine = X25519(read secret)
+        var mine = X25519(secret)
         var made = byte[32]
-        made.copyFrom(read List<byte>.repeat(0xAA, 32))
-        var result = mine.agree(read theirs, ref made)
-        if zeros(read expected) {
-            if result is Error(Invalid) && zeros(read made) {
+        made.copyFrom(List<byte>.repeat(0xAA, 32))
+        var result = mine.agree(theirs, ref made)
+        if zeros(expected) {
+            if result is Error(Invalid) && zeros(made) {
                 refused += 1
             } else {
                 failed += 1
                 print($"vector {parts[0]} shares zeros, and was not refused")
             }
         } else {
-            if result is Ok && Bytes.equalInConstantTime(read made, read expected) {
+            if result is Ok && Bytes.equalInConstantTime(made, expected) {
                 agreed += 1
             } else {
                 failed += 1

@@ -22,7 +22,7 @@ void flush(ref Output o) {
     if o.buffer.length() == 0 {
         return
     }
-    match Stdout.write(read o.buffer) {
+    match Stdout.write(o.buffer) {
         Ok => {}
         Error(cause) => {
             printError($"jq: error: cannot write: {cause}")
@@ -110,8 +110,8 @@ void writeValue(ref Output o, read Jv v, int level) {
         False => o.buffer.write("false")
         True => o.buffer.write("true")
         Number(d) or Exact(d) => writeDouble(ref o.buffer, d)
-        Literal(n) => o.buffer.write(read n.text)
-        String(s) => writeString(ref o.buffer, read s)
+        Literal(n) => o.buffer.write(n.text)
+        String(s) => writeString(ref o.buffer, s)
         Array(xs) => {
             if xs.length() == 0 {
                 o.buffer.write("[]")
@@ -123,7 +123,7 @@ void writeValue(ref Output o, read Jv v, int level) {
                     o.buffer.write(',')
                 }
                 writeBreak(ref o, level + 1)
-                writeValue(ref o, read xs[i], level + 1)
+                writeValue(ref o, xs[i], level + 1)
                 flushIfFull(ref o)
             }
             writeBreak(ref o, level)
@@ -136,14 +136,14 @@ void writeValue(ref Output o, read Jv v, int level) {
             }
             o.buffer.write('{')
             if o.layout.sortKeys {
-                var keys = sortedKeys(read m)
+                var keys = sortedKeys(m)
                 for i in 0..keys.length() {
-                    var at = objectFind(read m, read keys[i]) ?? panic("a name of the object")
-                    writeMember(ref o, read keys[i], read m.values[at], i, level)
+                    var at = objectFind(m, keys[i]) ?? panic("a name of the object")
+                    writeMember(ref o, keys[i], m.values[at], i, level)
                 }
             } else {
                 for i in 0..m.keys.length() {
-                    writeMember(ref o, read m.keys[i], read m.values[i], i, level)
+                    writeMember(ref o, m.keys[i], m.values[i], i, level)
                 }
             }
             writeBreak(ref o, level)
@@ -176,7 +176,7 @@ string toJson(read Jv v) {
 // `tostring`: a text as it is, anything else as JSON.
 string toText(read Jv v) {
     match v {
-        String(s) => return copyText(read s)
+        String(s) => return copyText(s)
         _ => return toJson(v)
     }
 }

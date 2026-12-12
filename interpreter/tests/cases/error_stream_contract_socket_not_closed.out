@@ -4,6 +4,6 @@ error: `out` is not closed at this `return`, so the error its `close` gives woul
     |     ^^^^^^^^^^^
   it is made here:
   --> error_stream_contract_socket_not_closed.sg:9:14
- 9 |     IWriter* out = new (try TcpStream.connect(read address))
+ 9 |     IWriter* out = new (try TcpStream.connect(address))
    |              ^^^
   hint: `try out.close()`; to drop the error on purpose, `_ = out.close()`

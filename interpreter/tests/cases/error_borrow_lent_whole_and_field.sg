@@ -11,6 +11,6 @@ void addTo(ref Pair pair, read int amount) {
 
 void main() {
     var pair = Pair { left = 1, right = 2 }
-    addTo(ref pair, read pair.right)
+    addTo(ref pair, pair.right)
     print(pair.left)
 }

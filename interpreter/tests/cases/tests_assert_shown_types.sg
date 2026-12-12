@@ -155,7 +155,7 @@ test "a type parameter that is behind an interface" {
 }
 
 test "a list of a type parameter" {
-    first<string>(read List<string> { "one".clone() }, 1)
+    first<string>(List<string> { "one".clone() }, 1)
 }
 
 test "a boxed value that may be missing" {

@@ -29,7 +29,7 @@ double thrice<T>(read T shape) where T : IShape {
 
 void main() {
     var circles = List<Circle> { Circle { radius = 1.5 }, Circle { radius = 2.5 } }
-    print(shapekit.total(read circles))
-    print(twice(read Square { side = 2.0 }))
-    print(thrice(read Square { side = 2.0 }))
+    print(shapekit.total(circles))
+    print(twice(Square { side = 2.0 }))
+    print(thrice(Square { side = 2.0 }))
 }

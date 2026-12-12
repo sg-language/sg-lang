@@ -87,7 +87,7 @@ void main() {
         0x45, 0x00, 0x00, 0x3c, 0x1c, 0x46, 0x40, 0x00, 0x40, 0x11,
         0xb1, 0xe6, 0xc0, 0xa8, 0x01, 0x0a, 0x08, 0x08, 0x08, 0x08
     }
-    var ip = Ipv4.fromBytes(read packet)
+    var ip = Ipv4.fromBytes(packet)
     // The numbers of more than one byte go over the wire with the highest byte first.
     var length = ushort.fromBigEndian(packet[2..4])
     print($"IPv{ip.version}, a header of {ip.headerLength * 4} bytes, {length} bytes in all")

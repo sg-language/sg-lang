@@ -68,10 +68,10 @@ void main() {
     var difference = new Expr.Binary(Operator.Subtract, new Expr.Number(4), new Expr.Number(10))
     var tree = new Expr.Binary(Operator.Multiply, sum, new Expr.Negate(difference))
 
-    print(eval(read tree))
-    print(depth(read tree))
+    print(eval(tree))
+    print(depth(tree))
 
     var simple = simplify(new Expr.Negate(new Expr.Number(7)))
-    print(eval(read simple))
-    print(depth(read simple))
+    print(eval(simple))
+    print(depth(simple))
 }

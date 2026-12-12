@@ -10,9 +10,9 @@ void main() {
     var g = Guard { text = "none" }
     if true {
         var text = "a long text that lives on the heap one".clone()
-        var h = Guard { text = read text }
+        var h = Guard { text = text }
         _ = h
     }
     var text = "a long text that lives on the heap one".clone()
-    g = Guard { text = read text }
+    g = Guard { text = text }
 }

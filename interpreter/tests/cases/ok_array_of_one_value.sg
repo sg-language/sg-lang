@@ -52,8 +52,8 @@ void main() {
     print(Dots)
     print(Last)
     print(Threes == Written)
-    print(sum(read Threes))
-    print(sum(read Zeros))
+    print(sum(Threes))
+    print(sum(Zeros))
     print(counts[N / 2])
     print(wide[1][N - 1])
     lock kept as k {

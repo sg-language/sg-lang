@@ -258,7 +258,7 @@ int firstPair(read List<int> xs, int sum) {
 
 void main() {
     var xs = List<int> { 1, 4, 6 }
-    print(firstPair(read xs, 10))
+    print(firstPair(xs, 10))
 }
 ```
 
@@ -454,7 +454,7 @@ int firstPair(read List<int> xs, int sum) {
 
 void main() {
     var xs = List<int> { 1, 4, 6 }
-    print(firstPair(read xs, 10))
+    print(firstPair(xs, 10))
 }
 ```
 
@@ -485,7 +485,7 @@ int sumUntilZero(read List<int> xs) {
 
 void main() {
     var xs = List<int> { 1, 2, 0 }
-    print(sumUntilZero(read xs))
+    print(sumUntilZero(xs))
 }
 ```
 
@@ -536,7 +536,7 @@ The `break` leaves the loop while `found` is still `null`, so after the loop it 
 void main() {
     var lines = List<string> { "a", "b", "7" }
     nint i = 0
-    while int.parse(read lines[i]) is not Ok(value) {
+    while int.parse(lines[i]) is not Ok(value) {
         i += 1
         if i == lines.length() {
             break
@@ -549,9 +549,9 @@ void main() {
 ```text
 error: nothing here can use the names in this pattern
   after a `while`, the names of `is not` are seen only when the test is what ends the loop
-  --> example.sg:4:43
- 4 |     while int.parse(read lines[i]) is not Ok(value) {
-   |                                           ^^^^^^^^^
+  --> example.sg:4:38
+ 4 |     while int.parse(lines[i]) is not Ok(value) {
+   |                                      ^^^^^^^^^
   this `break` leaves the loop while the test may still hold:
 ```
 
@@ -563,7 +563,7 @@ Without the `break`, the loop could end only once `parse` gave `Ok`, and `value`
 Result<void, IoError> main() {
     var names = List<string> { "a.txt", "b.txt", "c.txt" }
     for name in read names {
-        var out = try File.create(read name)
+        var out = try File.create(name)
         if name == "b.txt" {
             break
         }

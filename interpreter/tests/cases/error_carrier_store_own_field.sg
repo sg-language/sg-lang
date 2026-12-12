@@ -5,7 +5,7 @@ struct Words<from source> {
     string label
 
     void useLabel(ref this) {
-        this.input = read this.label
+        this.input = this.label
     }
 }
 

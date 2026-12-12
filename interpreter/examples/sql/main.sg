@@ -9,20 +9,20 @@ use sqlite
 Result<void, DbError> main(List<string> args) {
     var drivers = List<IDriver*> { new SqliteDriver(), new MemoryDriver() }
     if args.length() > 0 {
-        return jobs(read drivers, read args[0])
+        return jobs(drivers, args[0])
     }
-    try jobs(read drivers, "sqlite::memory:")
-    try jobs(read drivers, "memory:")
+    try jobs(drivers, "sqlite::memory:")
+    try jobs(drivers, "memory:")
 
     // An address no driver takes, and what each driver says of a statement it cannot run.
-    match Sql.open(read drivers, "postgres://localhost/jobs") {
+    match Sql.open(drivers, "postgres://localhost/jobs") {
         Ok(_) => print("opened")
         Error(e) => print(e)
     }
     var addresses = List<string> { "sqlite::memory:", "memory:" }
     for address in read addresses {
-        var db = try Sql.open(read drivers, address)
-        match db.execute("insert into jobs values (?, ?)", read DbValue[2] { DbValue.Text("frontend"), DbValue.Null }) {
+        var db = try Sql.open(drivers, address)
+        match db.execute("insert into jobs values (?, ?)", DbValue[2] { DbValue.Text("frontend"), DbValue.Null }) {
             Ok(changed) => print($"{changed} row changed")
             Error(e) => print($"{address} {e}")
         }
@@ -38,7 +38,7 @@ Result<void, DbError> jobs(read List<IDriver*> drivers, read string address) {
     var titles = List<string> { "backend", "frontend", "intern" }
     var salaries = List<DbValue> { DbValue.Integer(90000), DbValue.Integer(85000), DbValue.Null }
     for i in 0..titles.length() {
-        _ = try db.execute("insert into jobs values (?, ?)", read DbValue[2] { DbValue.Text(titles[i].clone()), salaries[i].clone() })
+        _ = try db.execute("insert into jobs values (?, ?)", DbValue[2] { DbValue.Text(titles[i].clone()), salaries[i].clone() })
     }
 
     var rows = try db.query("select title, salary from jobs")
@@ -46,7 +46,7 @@ Result<void, DbError> jobs(read List<IDriver*> drivers, read string address) {
         print($"  {rows.value(0)}: {rows.value(1)}")
     }
 
-    var one = try db.query("select * from jobs where salary = ?", read DbValue[1] { DbValue.Integer(85000) })
+    var one = try db.query("select * from jobs where salary = ?", DbValue[1] { DbValue.Integer(85000) })
     while try one.next() {
         print($"  {one.name(0)} = {one.value(0)}, {one.name(1)} = {one.value(1)}")
     }

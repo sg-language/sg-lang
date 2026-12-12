@@ -91,7 +91,7 @@ extern {
 
 void main() {
     var name = CString.from("Pasha") ?? panic("a zero byte inside")
-    print(unsafe strlen(read name))
+    print(unsafe strlen(name))
     unsafe {
         var distance = abs(3 - 10)
         print(distance)

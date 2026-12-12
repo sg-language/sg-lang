@@ -56,7 +56,7 @@ int twice<T>(read T holder) where T : IHolder {
 
 void main() {
     var names = Stack<string> { items = List<string> { "a", "b" } }
-    print(twice(read names))
+    print(twice(names))
     var canvas = Canvas<Circle> { shapes = List<Circle> { Circle { radius = 1.0 }, Circle { radius = 2.0 } } }
     print(canvas.total())
     var box = Box<Circle> { held = Circle { radius = 1.0 } }

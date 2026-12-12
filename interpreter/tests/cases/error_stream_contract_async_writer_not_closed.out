@@ -4,6 +4,6 @@ error: `out` is not closed at this `return`, so the error its `closeAsync` gives
    |     ^^^^^^^^^^^
   it is made here:
   --> error_stream_contract_async_writer_not_closed.sg:3:19
- 3 |     IAsyncWriter* out = new (try await File.createAsync(read path))
+ 3 |     IAsyncWriter* out = new (try await File.createAsync(path))
    |                   ^^^
   hint: `try await out.closeAsync()`; to drop the error on purpose, `_ = await out.closeAsync()`

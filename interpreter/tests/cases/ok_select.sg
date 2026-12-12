@@ -121,7 +121,7 @@ void main() {
     while !full {
         var token = CancellationSource()
         token.cancel()
-        select (read token.token()) {
+        select (token.token()) {
             toEven.send(sent) => sent += 1
             toOdd.send(sent) => sent += 1
             ended => full = true
@@ -178,7 +178,7 @@ void main() {
     var silent = Channel<int>(1)
     var keep = silent.sender()
     var limit = CancellationSource.after(20)
-    var answer = select (read limit.token()) {
+    var answer = select (limit.token()) {
         silent.receive() as n => $"got {n}".toString()
         ended => "ended"
         cancelled => "cancelled after the time"

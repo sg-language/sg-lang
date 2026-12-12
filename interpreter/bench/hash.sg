@@ -89,7 +89,7 @@ void main() {
         state ^= state << 17
         bytes.add((byte)(state & 0xff))
     }
-    print(xxh64(read bytes, 0))
+    print(xxh64(bytes, 0))
     print(xxh64("abc".asBytes(), 0))
 
     ulong total = 0

@@ -15,5 +15,5 @@ bool isBig(read int x) {
 
 void main() {
     var xs = List<int> { 1, 2 }
-    print(countIf(read xs, read isBig))
+    print(countIf(xs, read isBig))
 }

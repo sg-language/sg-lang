@@ -68,13 +68,13 @@ void main() {
     }
     print(shapes[1] == Shape.Rect(3, 3))
     var e = new Expr.Add(new Expr.Number(1), new Expr.Number(2))
-    print(eval(read e))
+    print(eval(e))
     var bits = Bits { number = 1.0 }
     print($"{unsafe bits.word:x8}")
     var light = Light.Green
     print(light)
     for text in (List<string> { "42", "", "4x" }) {
-        match parse(read text) {
+        match parse(text) {
             Ok(n) => print(n)
             Error(cause) => print(cause)
         }

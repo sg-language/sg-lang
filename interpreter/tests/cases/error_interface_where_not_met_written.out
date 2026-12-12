@@ -1,7 +1,7 @@
 error: `twice` asks for an `IShape` type as `T`, and `Point` is not `IShape`
   a type has an interface of the program when it names it after its `:` and writes its methods
   --> error_interface_where_not_met_written.sg:16:17
- 16 |     print(twice<Point>(read Point { x = 1 }))
+ 16 |     print(twice<Point>(Point { x = 1 }))
     |                 ^^^^^
   asked for here:
   --> error_interface_where_not_met_written.sg:11:31

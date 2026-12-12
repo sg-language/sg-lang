@@ -77,7 +77,7 @@ void main() {
     var p = Point { x = 3, y = 4 }
     p.move(1, 1)
     print($"{p} {p.lengthSquared()}")
-    print(area(read Shape.Rect(2, 5)))
+    print(area(Shape.Rect(2, 5)))
 }
 ```
 
@@ -121,11 +121,11 @@ Result<void, string> run() {
 
 void main() {
     var names = List<string> { "ada".clone(), "grace".clone() }
-    var at = find(read names, "grace")
+    var at = find(names, "grace")
     if at is not null {
         print($"found at {at}")
     }
-    print(find(read names, "alan") ?? -1)
+    print(find(names, "alan") ?? -1)
     match run() {
         Ok => print("done")
         Error(why) => print(why)
@@ -158,7 +158,7 @@ void show(read string text) {
 
 void main() {
     var name = "Pasha".clone()
-    show(read name)
+    show(name)
     var moved = name
     print(name)
 }
@@ -176,8 +176,9 @@ error: `name` was moved and can no longer be used
 ```
 
 `read` lends a value to look at and `ref` lends it to change, for as long as the call or the block that
-borrows it; the compiler checks that nothing else changes or frees it meanwhile. There is no garbage
-collector: a value is freed when its owner ends.
+borrows it; the compiler checks that nothing else changes or frees it meanwhile. A call writes `ref` in front
+of a value it may change, and a value it only looks at as it is. There is no garbage collector: a value is
+freed when its owner ends.
 
 ```sg
 void addAll(ref List<int> into, read List<int> from) {
@@ -189,7 +190,7 @@ void addAll(ref List<int> into, read List<int> from) {
 void main() {
     var all = List<int> { 1, 2 }
     var more = List<int> { 3, 4 }
-    addAll(ref all, read more)
+    addAll(ref all, more)
     print(all)
     var ages = HashMap<string, int>()
     ages.add("ada".clone(), 36)

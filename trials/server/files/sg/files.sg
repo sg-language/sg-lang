@@ -196,10 +196,10 @@ int take(read HttpRequest<TcpStream> req, ref Asked asked, ref List<byte> decode
     if Percent.decodeInto(ref decoded, written) is Error(_) {
         return 400
     }
-    if !safe(read decoded) {
+    if !safe(decoded) {
         return 400
     }
-    match string.fromUtf8(read decoded) {
+    match string.fromUtf8(decoded) {
         Ok(text) => {
             asked.path.clear()
             asked.path.write(text)
@@ -282,7 +282,7 @@ async Result<void, IoError> answerFolder(ref HttpConnection<TcpStream> conn, rea
     if asked.path.endsWith('/') {
         return await fail(ref conn, 404)
     }
-    try conn.addHeader("location", read $"{asked.written}/".toString())
+    try conn.addHeader("location", $"{asked.written}/".toString())
     return await conn.respondAsync(301, "text/plain", "moved permanently".asBytes())
 }
 
@@ -290,7 +290,7 @@ async Result<void, IoError> answerFile(ref HttpConnection<TcpStream> conn, read 
     var modified = info.modified.toHttpDate()
     var since = asked.since
     if since is not null && info.modified.unixSeconds() <= since {
-        try conn.addHeader("last-modified", read modified)
+        try conn.addHeader("last-modified", modified)
         return await conn.respondAsync(304, "", "".asBytes())
     }
     var size = info.size
@@ -300,7 +300,7 @@ async Result<void, IoError> answerFile(ref HttpConnection<TcpStream> conn, read 
     if asked.range != 0 {
         var whole = asked.range == 1 && asked.first < size || asked.range == 2 && asked.last > 0 && size > 0
         if !whole {
-            try conn.addHeader("content-range", read $"bytes */{size}".toString())
+            try conn.addHeader("content-range", $"bytes */{size}".toString())
             return await conn.respondAsync(416, "text/plain", "range not satisfiable".asBytes())
         }
         if asked.range == 1 {
@@ -313,10 +313,10 @@ async Result<void, IoError> answerFile(ref HttpConnection<TcpStream> conn, read 
         }
         status = 206
     }
-    try conn.addHeader("last-modified", read modified)
+    try conn.addHeader("last-modified", modified)
     try conn.addHeader("accept-ranges", "bytes")
     if status == 206 {
-        try conn.addHeader("content-range", read $"bytes {start}-{end}/{size}".toString())
+        try conn.addHeader("content-range", $"bytes {start}-{end}/{size}".toString())
     }
     return await send(ref conn, asked.head, typeOf(full), reader, status, start, end - start + 1)
 }
@@ -357,7 +357,7 @@ async Result<void, IoError> serve(TcpStream stream, HttpOptions options, string 
     var decoded = List<byte>.withCapacity(256)
     var full = string.withCapacity(512)
     while try await conn.receiveHeadAsync() {
-        var status = take(read conn.request(), ref asked, ref decoded)
+        var status = take(conn.request(), ref asked, ref decoded)
         if status != 0 {
             try await fail(ref conn, status)
             continue
@@ -369,15 +369,15 @@ async Result<void, IoError> serve(TcpStream stream, HttpOptions options, string 
             if asked.path.endsWith('/') {
                 full.write("index.html")
             }
-            try await answerInside(ref conn, read asked, read inside, read full)
+            try await answerInside(ref conn, asked, inside, full)
             continue
         }
-        full.write(read root)
-        full.write(read asked.path)
+        full.write(root)
+        full.write(asked.path)
         if asked.path.endsWith('/') {
             full.write("index.html")
         }
-        try await answer(ref conn, read asked, read full)
+        try await answer(ref conn, asked, full)
     }
     try await conn.closeAsync()
     return Ok()
@@ -400,16 +400,16 @@ async void watch(SignalListener signals, CancellationSource stop) {
 // fails to take (too many open files, say) is tried again after 10 ms.
 async Result<void, IoError> listen(int port, string root, HttpOptions options, int grace, shared DirectoryRoot? inside) {
     var address = $":{port}".toString()
-    var listener = try TcpListener.bind(read address)
+    var listener = try TcpListener.bind(address)
     var connections = TaskGroup()
     var accepting = CancellationToken.None
     if grace > 0 {
         var stop = CancellationSource()
         accepting = stop.token()
-        connections.add(watch(Signals.listen(read List<Signal> { Signal.Interrupt, Signal.Terminate }), stop))
+        connections.add(watch(Signals.listen(List<Signal> { Signal.Interrupt, Signal.Terminate }), stop))
     }
     while true {
-        match await listener.acceptAsync(read accepting) {
+        match await listener.acceptAsync(accepting) {
             Ok(conn) => {
                 shared DirectoryRoot? held = null
                 if inside is not null {
@@ -422,7 +422,7 @@ async Result<void, IoError> listen(int port, string root, HttpOptions options, i
         }
     }
     var late = CancellationSource.after(grace)
-    _ = await connections.whenAll(read late.token())
+    _ = await connections.whenAll(late.token())
     return Ok()
 }
 
@@ -438,7 +438,7 @@ void main(List<string> args) {
     while root.length() > 1 && root.endsWith('/') {
         root = root[..^1].clone()
     }
-    if !Directory.exists(read root) {
+    if !Directory.exists(root) {
         printError($"files: {root} is not a folder".toString())
         exit(2)
     }
@@ -458,7 +458,7 @@ void main(List<string> args) {
         } else if name == "--grace" {
             grace = ms
         } else if name == "--inside" {
-            match Directory.openRoot(read root) {
+            match Directory.openRoot(root) {
                 Ok(opened) => inside = new shared (opened)
                 Error(e) => {
                     printError($"files: {root}: {e}".toString())

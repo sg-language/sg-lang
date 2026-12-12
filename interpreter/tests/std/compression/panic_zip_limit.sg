@@ -2,14 +2,14 @@
 
 Result<void, ZipError> main(List<string> args) {
     nint limit = -1 + (nint)args.length() * 0
-    var path = Path.join(read args[0], "one.zip")
-    var target = File.create(read path) ?? panic("cannot write")
+    var path = Path.join(args[0], "one.zip")
+    var target = File.create(path) ?? panic("cannot write")
     var writer = ZipWriter.create(new target)
     try writer.add("one.txt", "one".asBytes(), ZipMethod.Deflated, DateTime.fromUnixSeconds(0))
     try writer.close()
-    var zip = try ZipReader.open(read path)
+    var zip = try ZipReader.open(path)
     var entry = zip.entries()[0].clone()
-    print(zip.readBytes(read entry, 3) is Ok(_))
-    print(zip.readBytes(read entry, limit) is Ok(_))
+    print(zip.readBytes(entry, 3) is Ok(_))
+    print(zip.readBytes(entry, limit) is Ok(_))
     return Ok()
 }

@@ -28,7 +28,7 @@ struct Team {
                 return member
             }
         }
-        return read this.name
+        return this.name
     }
 }
 
@@ -55,7 +55,7 @@ read int last(read Node* list) {
             cur = next
         }
     }
-    return read cur.value
+    return cur.value
 }
 
 ref int slot(ref List<int> xs, nint at) {
@@ -72,7 +72,7 @@ void main() {
     print(greeting(true))
 
     var list = new Node { value = 1, next = new Node { value = 2, next = null } }
-    print(last(read list))
+    print(last(list))
 
     var xs = List<int> { 1, 2, 3 }
     var second = slot(ref xs, 1)
@@ -81,7 +81,7 @@ void main() {
 
     // `find` borrows from the team only, so the text that was looked for is free at once.
     var wanted = "ada".clone()
-    var found = team.find(read wanted)
+    var found = team.find(wanted)
     wanted = "changed".clone()
     print(found)
 }

@@ -10,8 +10,8 @@ Result<void, ZlibError> main() {
     var text = "SG calls C through a module that hides it. ".repeat(20)
     var packed = try compress(text.asBytes())
     print($"{text.length()} bytes compress to {packed.length()}")
-    var back = try decompress(read packed, text.length())
-    print((string.fromUtf8(read back) ?? "not text") == text)
+    var back = try decompress(packed, text.length())
+    print((string.fromUtf8(back) ?? "not text") == text)
     print($"crc32 {checksum(text.asBytes()):x8}")
 
     // The same text ten times, compressed as it comes; zlib's stream is given back when
@@ -20,13 +20,13 @@ Result<void, ZlibError> main() {
     var stream = List<byte>()
     for _ in 0..10 {
         try deflater.write(text.asBytes())
-        stream.addAll(read deflater.take())
+        stream.addAll(deflater.take())
     }
     var rest = try deflater.close()
-    stream.addAll(read rest)
+    stream.addAll(rest)
     print($"{text.length() * 10} bytes stream to {stream.length()}")
-    var whole = try decompress(read stream, text.length() * 10)
-    print((string.fromUtf8(read whole) ?? "not text") == text.repeat(10))
+    var whole = try decompress(stream, text.length() * 10)
+    print((string.fromUtf8(whole) ?? "not text") == text.repeat(10))
 
     var broken = try decompress(packed[..10], text.length())  // BadData: the stream is cut short, exit code 1
     print(broken.length())

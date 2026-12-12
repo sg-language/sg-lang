@@ -10,7 +10,7 @@ struct Box {
 void main() {
     var box = Box { value = 1 }
     var names = List<string> { "a".clone() }
-    var one = box.first(read names)
+    var one = box.first(names)
     names.clear()
     print(one)
 }

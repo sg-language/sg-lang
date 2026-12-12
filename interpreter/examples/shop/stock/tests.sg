@@ -10,8 +10,8 @@ Result<Warehouse, StockError> penStock(int count) {
 
 test "indexOf returns null for an unknown code" {
     var products = List<Product> { Product("K-1", "pen", 1500) }
-    assert(indexOf(read products, "K-1") is not null)
-    assert(indexOf(read products, "X-9") is null)
+    assert(indexOf(products, "K-1") is not null)
+    assert(indexOf(products, "X-9") is null)
 }
 
 test "received goods are added to stock" {

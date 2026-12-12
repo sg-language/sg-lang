@@ -60,21 +60,21 @@ void main() {
     print(quarter(10) ?? -1)
 
     int? n = 5
-    print(orMinusOne(read n))
+    print(orMinusOne(n))
     if n is not null {
         print(n + 1)
     }
     var taken = n.take()                // leaves `null` behind
     print(taken ?? 0)
     print(n is null)
-    print(orMinusOne(read n))
+    print(orMinusOne(n))
     n = 8
     print(n.replace(null) ?? 0)
     print(n is null)
 
     // A text that may be missing owns its bytes like any other text.
     var word = pick(true)
-    print(noteLength(read word))
+    print(noteLength(word))
     if word is not null {
         print(word)
         var mine = word                 // moved out; nothing is left to free
@@ -85,12 +85,12 @@ void main() {
     print(pick(false) ?? "nothing".clone())
 
     var r = Reading { sensor = "t1".clone(), value = null, note = null }
-    print(describe(read r))
+    print(describe(r))
     r.value = 21
     r.note = "checked".clone()
     r.note = "checked twice".clone()    // the old note is freed
-    print(describe(read r))
-    print(noteLength(read r.note))
+    print(describe(r))
+    print(noteLength(r.note))
     var note = r.note.take()
     print(note ?? "none".clone())
     print(r.note is null)

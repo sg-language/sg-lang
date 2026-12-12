@@ -92,9 +92,9 @@ void main() {
     bodies[0].vy = -py / mass
     bodies[0].vz = -pz / mass
 
-    print(energy(read bodies))
+    print(energy(bodies))
     for _ in 0..20000000 {
         advance(ref bodies, 0.01)
     }
-    print(energy(read bodies))
+    print(energy(bodies))
 }

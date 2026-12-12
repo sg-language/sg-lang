@@ -3,5 +3,5 @@
 void main() {
     int* x = new 1
     string* t = new "1"
-    print(x.equals(read t))
+    print(x.equals(t))
 }

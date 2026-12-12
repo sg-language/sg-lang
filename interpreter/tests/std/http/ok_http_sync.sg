@@ -29,7 +29,7 @@ Result<void, IoError> main() {
     var listener = try TcpListener.bind("127.0.0.1:0")
     var address = $"127.0.0.1:{listener.port()}".toString()
     var server = Task.run(serve, listener)
-    var client = try TcpStream.connect(read address)
+    var client = try TcpStream.connect(address)
     try client.writeBytes("POST /a HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\n\r\nabcGET /parts HTTP/1.1\r\nHost: a\r\n\r\nGET /b HTTP/1.1\r\nHost: a\r\n\r\nGET /never HTTP/1.1\r\nHost: a\r\n\r\n".asBytes())
     var got = List<byte>()
     var buffer = byte[4096](0)
@@ -41,7 +41,7 @@ Result<void, IoError> main() {
         got.addAll(buffer[0..n])
     }
     try server.wait()
-    var text = string.fromUtf8(read got) ?? "(not UTF-8)"
+    var text = string.fromUtf8(got) ?? "(not UTF-8)"
     for line in text.split("\r\n") {
         if line.startsWith("date: ") {
             print("date: <date>")

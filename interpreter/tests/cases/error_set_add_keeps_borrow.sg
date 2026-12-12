@@ -6,7 +6,7 @@ struct Word<from source> : ICopyable, IEquatable, IHashable {
 void main() {
     var text = "a text that is long enough for the heap".clone()
     var seen = HashSet<Word>()
-    _ = seen.add(Word { text = read text })
+    _ = seen.add(Word { text = text })
     text = "changed".clone()
     print(seen.length())
 }

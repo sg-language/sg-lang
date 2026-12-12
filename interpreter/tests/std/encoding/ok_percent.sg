@@ -3,7 +3,7 @@
 
 void show(read string text) {
     match Percent.decode(text) {
-        Ok(bytes) => print($"{text} -> {Hex.encode(read bytes)}")
+        Ok(bytes) => print($"{text} -> {Hex.encode(bytes)}")
         Error(InvalidCharacter(at)) => print($"{text}: not percent at {at}")
         Error(InvalidLength) => print($"{text}: length")
         Error(cause) => print($"{text}: {cause}")
@@ -13,7 +13,7 @@ void show(read string text) {
 void main() {
     print(Percent.encode("a b/ç".asBytes()))
     print(Percent.encode("AZaz09-._~!*'();:@&=+$,/?#[]".asBytes()))
-    print(Percent.encode(read byte[3] { 0, 127, 255 }))
+    print(Percent.encode(byte[3] { 0, 127, 255 }))
     show("")
     show("abc")
     show("%41%62%2f%2F")
@@ -28,8 +28,8 @@ void main() {
     for _ in 0..100 {
         big.write("%e2%82%ac")
     }
-    var back = Percent.decode(read big) ?? List<byte>()
+    var back = Percent.decode(big) ?? List<byte>()
     print($"{back.length()} {string.fromUtf8(back[0..3]) ?? "?"}")
-    var round = Percent.encode(read back)
+    var round = Percent.encode(back)
     print($"{round.length()} {round[0..9]}")
 }

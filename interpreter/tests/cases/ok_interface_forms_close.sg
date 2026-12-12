@@ -42,7 +42,7 @@ struct Null : ISink {
 Result<int, SinkError> fill(ISink* sink, int count) {
     for i in 0..count {
         var line = $"line {i}".toString()
-        try sink.put(read line)
+        try sink.put(line)
     }
     return sink.close()
 }

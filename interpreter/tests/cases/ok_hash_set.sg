@@ -21,7 +21,7 @@ void main() {
     }
     print(repeated)
     string key = "or"
-    print(words.contains(read key))
+    print(words.contains(key))
     print(words.contains("and"))
     for word in words {                  // handed over: each word is owned
         string owned = word

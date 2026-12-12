@@ -1,8 +1,8 @@
 // `compare` by name is what `<` is short for, and needs `IComparable` as `<` does (choice 2842).
 int order<T>(read T a, read T b) {
-    return a.compare(read b)
+    return a.compare(b)
 }
 
 void main() {
-    print(order(read 1, read 2))
+    print(order(1, 2))
 }

@@ -42,7 +42,7 @@ calls it, `await attempt(i)`, and it waits there as the function would, for a de
 Such a parameter takes a named async function too, or a named function that does not wait, by its name, and is
 only awaited or given on as it is to another `read async Func`.
 
-A named function goes to the same parameter by its name, `countIf(read xs, isOdd)`. The function given either
+A named function goes to the same parameter by its name, `countIf(xs, isOdd)`. The function given either
 calls it, or gives it on as it is to another `read Func` parameter, and does nothing else with it.
 
 Compiled, each call given a lambda runs a copy of the function it calls, made for that call, which calls the
@@ -88,11 +88,11 @@ int fold(read List<int> xs, int start, read Func<int, int, int> step) {
 void main() {
     var xs = List<int> { 3, 8, 12, 5 }
     var limit = 4
-    print(countIf(read xs, x => x > limit))
+    print(countIf(xs, x => x > limit))
     long total = 0
-    each(read xs, x => total += x)
+    each(xs, x => total += x)
     print(total)
-    print(fold(read xs, 1, (a, b) => a * b))
+    print(fold(xs, 1, (a, b) => a * b))
 }
 ```
 
@@ -113,9 +113,9 @@ struct Node {
 }
 
 void walk(read Node n, read Func<read int, void> visit) {
-    visit(read n.value)
+    visit(n.value)
     for kid in read n.kids {
-        walk(read kid, visit)
+        walk(kid, visit)
     }
 }
 
@@ -124,7 +124,7 @@ void main() {
     var root = Node { value = 1, kids = List<Node> { Node { value = 2, kids = List<Node> { leaf } } } }
     int sum = 0
     int deepest = 0
-    walk(read root, v => {
+    walk(root, v => {
         sum += v
         if v > deepest {
             deepest = v
@@ -164,7 +164,7 @@ void main() {
         Person { name = "Ada", age = 36 },
         Person { name = "Linus", age = 21 },
     }
-    var older = mapAll(read people, p => p.age + 1)
+    var older = mapAll(people, p => p.age + 1)
     print(older)
     print(people.map(p => p.name.length()))
     people.sortByKey(p => read p.name)
@@ -290,20 +290,20 @@ void each(read List<int> xs, read Func<read int, void> does) {
 
 void main() {
     var xs = List<int> { 1, 2 }
-    each(read xs, x => xs.add(x))
+    each(xs, x => xs.add(x))
 }
 ```
 
 ```text
 error: `xs` cannot be changed here: the call this lambda is given to borrows it until it returns
   the lambda runs inside the call, while the call holds what it was given
-  --> example.sg:9:24
- 9 |     each(read xs, x => xs.add(x))
-   |                        ^^
+  --> example.sg:9:19
+ 9 |     each(xs, x => xs.add(x))
+   |                   ^^
   it is lent to the call here:
   --> example.sg:9:10
- 9 |     each(read xs, x => xs.add(x))
-   |          ^^^^^^^
+ 9 |     each(xs, x => xs.add(x))
+   |          ^^
   hint: keep what the lambda finds in a variable of its own, and use or change this after the call
 ```
 
@@ -318,7 +318,7 @@ void each(read List<int> xs, read Func<read int, void> does) {
 
 async void main() {
     var xs = List<int> { 1, 2 }
-    each(read xs, x => {
+    each(xs, x => {
         await Task.delay(1)
     })
 }
@@ -331,9 +331,9 @@ error: this lambda does not wait: `await` is not written in it
  10 |         await Task.delay(1)
     |         ^^^^^^^^^^^^^^^^^^^
   the lambda is written here:
-  --> example.sg:9:19
- 9 |     each(read xs, x => {
-   |                   ^^^^^^
+  --> example.sg:9:14
+ 9 |     each(xs, x => {
+   |              ^^^^^^
   hint: a lambda that waits is given to a `read async Func<...>` parameter of an async function, which awaits it
 ```
 

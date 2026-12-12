@@ -746,7 +746,7 @@ impl Reader<'_> {
             let kept = (self.write)(&Ty::Nullable(Box::new(Ty::Enum(DECODE_ERROR.to_string()))));
             body.push(at.declare(kept, KEPT, at.null()));
         }
-        // `nint? (index) = try from.nextField(read Order#names)`, until it is `null`.
+        // `nint? (index) = try from.nextField(Order#names)`, until it is `null`.
         let index_ty = (self.write)(&Ty::Nullable(Box::new(Ty::Int(IntTy::Nint))));
         let mut each = if fields.is_empty() {
             vec![at.declare(index_ty, INDEX, at.attempt(at.from("nextField", vec![table(&at)])))]

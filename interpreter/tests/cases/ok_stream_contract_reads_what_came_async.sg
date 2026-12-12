@@ -11,7 +11,7 @@ async Result<string, IoError> next(ref IAsyncReader source) {
 }
 
 async Result<void, IoError> ask(string address) {
-    var conn = try await TcpStream.connectAsync(read address)
+    var conn = try await TcpStream.connectAsync(address)
     var replies = conn.reader()
     for i in 0..3 {
         try await conn.writeBytesAsync($"message {i}".toString().asBytes())

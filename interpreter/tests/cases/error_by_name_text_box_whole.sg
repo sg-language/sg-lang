@@ -1,7 +1,0 @@
-// `equals` of a text takes the other text lent in its box; a box given whole is an error whose
-// fix lends it.
-void main() {
-    string* s = new "a"
-    string* t = new "b"
-    print(s.equals(t))
-}

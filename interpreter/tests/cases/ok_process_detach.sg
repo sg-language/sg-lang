@@ -12,7 +12,7 @@ Command tool(read string[] steps) {
 
 // A pause, as another program's run.
 Result<void, ProcessError> pause(int ms) {
-    return tool(read List<string> { $"sleep={ms}".toString() }).run()
+    return tool(List<string> { $"sleep={ms}".toString() }).run()
 }
 
 // Whether the program of that number has been taken away, looked at for up to ten seconds.
@@ -28,16 +28,16 @@ Result<bool, ProcessError> gone(int id) {
 
 Result<void, ProcessError> main(List<string> args) {
     var dir = args[0].clone()
-    var late = Path.join(read dir, "late.txt")
-    var writer = tool(read List<string> { "sleep=300", "out=late" })
-    writer.outputTo(read late)
+    var late = Path.join(dir, "late.txt")
+    var writer = tool(List<string> { "sleep=300", "out=late" })
+    writer.outputTo(late)
     var started = try writer.start()
     var id = started.id()
     started.detach()
     print("let go of")
     var text = ""
     for _ in 0..500 {
-        match File.readText(read late) {
+        match File.readText(late) {
             Ok(got) when got.length() > 0 => {
                 text = got.trim().clone()
                 break
@@ -56,7 +56,7 @@ Result<void, ProcessError> main(List<string> args) {
         if i % 2 == 0 {
             steps.add("sleep=50")
         }
-        var quick = try tool(read steps).start()
+        var quick = try tool(steps).start()
         ids.add(quick.id())
         quick.detach()
     }
@@ -70,7 +70,7 @@ Result<void, ProcessError> main(List<string> args) {
     print($"of 100, left behind: {left}")
 
     // One whose pipes were asked for: those not taken are closed, a reader taken stays open.
-    var talker = tool(read List<string> { "out=still here" })
+    var talker = tool(List<string> { "out=still here" })
     talker.pipeOutput()
     talker.pipeInput()
     var process = try talker.start()

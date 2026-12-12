@@ -4,6 +4,6 @@ error: `shelf.name` cannot be changed here: `label` borrows from it and is used 
     |     ^^^^^^^^^^
   `label` borrowed it here:
   --> error_borrow_from_this_default_kept.sg:13:17
- 13 |     var label = shelf.label(read "x")
+ 13 |     var label = shelf.label("x")
     |                 ^^^^^
   hint: finish with `label` before this line: a borrow ends at its last use

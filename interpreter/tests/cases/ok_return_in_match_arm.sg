@@ -119,9 +119,9 @@ void main() {
     print(nested(1, 9))
     print(nested(5, 0))
     var tokens = List<Token> { Token.Number(3), Token.Word("x".clone()), Token.Number(4), Token.End, Token.Number(100) }
-    print(firstNumber(read tokens))
+    print(firstNumber(tokens))
     var noEnd = List<Token> { Token.Number(1), Token.Number(2) }
-    print(firstNumber(read noEnd))
+    print(firstNumber(noEnd))
     print(firstWord(tokens))
     print(firstWord(List<Token> { Token.Number(8) }))
     print(countUpTo(3))

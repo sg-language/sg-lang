@@ -23,7 +23,7 @@ void main() {
     var pointed = List<byte[1152921504606846975]*>()
     var two = List<Two>()
     for each in read whole {
-        print(named(read each))
+        print(named(each))
     }
     print(whole.length() + missing.length() + keyed.length() + owned.length() + pointed.length() + two.length())
 }

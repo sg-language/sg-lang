@@ -7,7 +7,7 @@ Word wrap(read string s) from s {
 }
 read string pick() {
     var text = "hello world, a long text that lives on the heap".clone()
-    return wrap(read text).text
+    return wrap(text).text
 }
 void main() {
     print(pick())

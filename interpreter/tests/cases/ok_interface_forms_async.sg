@@ -17,7 +17,7 @@ struct Up : ISource {
     }
 
     read string name(read this) {
-        return read this.label
+        return this.label
     }
 }
 

@@ -36,7 +36,7 @@ Result<void, IoError> main() {
     var address = $"127.0.0.1:{listener.port()}".toString()
     var asking = Task.run(ask, listener)
 
-    var conn = try TcpStream.connect(read address)
+    var conn = try TcpStream.connect(address)
     var reader = conn.reader()
     for _ in 0..3 {
         var message = try next(ref reader)
@@ -44,8 +44,8 @@ Result<void, IoError> main() {
         try conn.writeBytes($"{message.length()} bytes".toString().asBytes())
     }
 
-    var questions = try TcpStream.connect(read address)
-    var answers = try TcpStream.connect(read address)
+    var questions = try TcpStream.connect(address)
+    var answers = try TcpStream.connect(address)
     var unpacked = Gzip.reader(new questions, 1 << 20)
     for _ in 0..3 {
         var message = try next(ref unpacked)
@@ -56,12 +56,12 @@ Result<void, IoError> main() {
     try asking.wait()
 
     // The reader's own `readBytes` fills the buffer unless the end comes first.
-    var path = Path.join(read Directory.temp(), "sg-reads-what-came.txt")
+    var path = Path.join(Directory.temp(), "sg-reads-what-came.txt")
     var digits = "0123456789".repeat(1000)
-    try File.writeText(read path, read digits)
-    var file = try File.open(read path)
+    try File.writeText(path, digits)
+    var file = try File.open(path)
     var buffer = byte[6000]
     print($"filled: {try file.readBytes(ref buffer)}, {try file.readBytes(ref buffer)}, {try file.readBytes(ref buffer)}")
-    try File.delete(read path)
+    try File.delete(path)
     return Ok()
 }

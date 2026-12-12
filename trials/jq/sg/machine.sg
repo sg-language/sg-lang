@@ -162,7 +162,7 @@ shared Env? envOf(read shared Env? e) {
 
 // The link `hops` up the chain.
 shared Env linkAt(read shared Env? env, nint hops) {
-    var e = envOf(read env)
+    var e = envOf(env)
     for _ in 0..hops {
         if e is null {
             panic("a binding the reader found is on the chain")
@@ -178,7 +178,7 @@ shared Env linkAt(read shared Env? env, nint hops) {
 Jv pathWith(read Jv path, Jv key) {
     match path {
         Array(xs) => {
-            var c = arrayCopy(read xs, 1)
+            var c = arrayCopy(xs, 1)
             c.add(key)
             return jvArray(c)
         }
@@ -193,13 +193,13 @@ Jv pathWith(read Jv path, Jv key) {
 Jv pathJoin(read Jv path, read Jv more) {
     var c = List<Jv>()
     match path {
-        Array(xs) => c = arrayCopy(read xs, 0)
+        Array(xs) => c = arrayCopy(xs, 0)
         _ => {}
     }
     match more {
         Array(ys) => {
             for i in 0..ys.length() {
-                c.add(dup(read ys[i]))
+                c.add(dup(ys[i]))
             }
         }
         _ => {}
@@ -229,7 +229,7 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
         if mode == ModeEval {
             // A node with one output and no call is worked out at once, given the input itself.
             if !tracking && p.simple[node] {
-                match direct(ref m, p, node, value.replace(Jv.Null), read env) {
+                match direct(ref m, p, node, value.replace(Jv.Null), env) {
                     Ok(v) => {
                         value = v
                         mode = ModeDeliver
@@ -247,25 +247,25 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                 Const => {
                     // jq keeps the path when the constant is the value already there (`path(null)`,
                     // `.a | true` where `.a` is `true`): they are the same `null`, `true` or `false`.
-                    if tracking && identical(read value, read p.constants[n.x]) {
+                    if tracking && identical(value, p.constants[n.x]) {
                         mode = ModeDeliver
                     } else if tracking {
-                        error = invalidPath(read p.constants[n.x])
+                        error = invalidPath(p.constants[n.x])
                         mode = ModeRaise
                     } else {
-                        value = dup(read p.constants[n.x])
+                        value = dup(p.constants[n.x])
                         mode = ModeDeliver
                     }
                 }
                 Field => {
                     if n.a >= 0 {
-                        k = frame(KField, node, 0, Jv.Null, Jv.Null, false, read env, read k)
+                        k = frame(KField, node, 0, Jv.Null, Jv.Null, false, env, k)
                         node = n.a
                     } else {
-                        match fieldOf(read value, read p.texts[n.x]) {
+                        match fieldOf(value, p.texts[n.x]) {
                             Ok(v) => {
                                 if tracking {
-                                    path = pathWith(read path, jvText(p.texts[n.x].clone()))
+                                    path = pathWith(path, jvText(p.texts[n.x].clone()))
                                 }
                                 value = v
                                 mode = ModeDeliver
@@ -278,13 +278,13 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                     }
                 }
                 Index => {
-                    k = frame(KIndexKey, node, 0, dup(read value), dup(read path), tracking, read env, read k)
+                    k = frame(KIndexKey, node, 0, dup(value), dup(path), tracking, env, k)
                     node = n.b
                     tracking = false
                 }
                 Slice => {
                     // The start first, then the end, as jq evaluates them: the start varies slowest.
-                    k = frame(KSliceFrom, node, 0, dup(read value), dup(read path), tracking, read env, read k)
+                    k = frame(KSliceFrom, node, 0, dup(value), dup(path), tracking, env, k)
                     if n.b >= 0 {
                         node = n.b
                         tracking = false
@@ -296,7 +296,7 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                 }
                 Iterate => {
                     if n.a >= 0 {
-                        k = frame(KIterate, node, 0, Jv.Null, Jv.Null, false, read env, read k)
+                        k = frame(KIterate, node, 0, Jv.Null, Jv.Null, false, env, k)
                         node = n.a
                     } else {
                         mode = iterate(ref m, ref value, ref path, tracking, ref k, ref error)
@@ -306,17 +306,17 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                     }
                 }
                 Pipe => {
-                    k = frame(KPipe, n.b, 0, Jv.Null, Jv.Null, false, read env, read k)
+                    k = frame(KPipe, n.b, 0, Jv.Null, Jv.Null, false, env, k)
                     node = n.a
                 }
                 // The input first; what is inside it comes from the fork, one value each time.
                 Recurse => {
-                    if hasItems(read value) {
+                    if hasItems(value) {
                         var f = fork(FRecurse)
-                        f.items.add(dup(read value))
+                        f.items.add(dup(value))
                         f.places.add(0)
                         if tracking {
-                            f.more.add(dup(read path))
+                            f.more.add(dup(path))
                         }
                         f.tracking = tracking
                         f.k = share k
@@ -327,135 +327,135 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                 Comma => {
                     var f = fork(FResume)
                     f.node = n.b
-                    f.value = dup(read value)
-                    f.path = dup(read path)
+                    f.value = dup(value)
+                    f.path = dup(path)
                     f.tracking = tracking
-                    f.env = envOf(read env)
+                    f.env = envOf(env)
                     f.k = share k
                     m.forks.add(f)
                     node = n.a
                 }
                 Negate => {
-                    k = frame(KNegate, node, 0, Jv.Null, Jv.Null, tracking, read env, read k)
+                    k = frame(KNegate, node, 0, Jv.Null, Jv.Null, tracking, env, k)
                     node = n.a
                     tracking = false
                 }
                 Binary => {
-                    k = frame(KBinRight, node, 0, dup(read value), Jv.Null, tracking, read env, read k)
+                    k = frame(KBinRight, node, 0, dup(value), Jv.Null, tracking, env, k)
                     node = n.b
                     tracking = false
                 }
                 And => {
-                    k = frame(KAndLeft, node, 0, dup(read value), Jv.Null, tracking, read env, read k)
+                    k = frame(KAndLeft, node, 0, dup(value), Jv.Null, tracking, env, k)
                     node = n.a
                     tracking = false
                 }
                 Or => {
-                    k = frame(KOrLeft, node, 0, dup(read value), Jv.Null, tracking, read env, read k)
+                    k = frame(KOrLeft, node, 0, dup(value), Jv.Null, tracking, env, k)
                     node = n.a
                     tracking = false
                 }
                 Alternative => {
                     var f = fork(FAlternative)
                     f.node = n.b
-                    f.value = dup(read value)
-                    f.path = dup(read path)
+                    f.value = dup(value)
+                    f.path = dup(path)
                     f.tracking = tracking
-                    f.env = envOf(read env)
+                    f.env = envOf(env)
                     f.k = share k
                     m.forks.add(f)
-                    k = frame(KAltCheck, node, m.forks.length() - 1, Jv.Null, Jv.Null, false, read env, read k)
+                    k = frame(KAltCheck, node, m.forks.length() - 1, Jv.Null, Jv.Null, false, env, k)
                     node = n.a
                 }
                 Try => {
                     m.forks.add(fork(FTry))
-                    k = frame(KTryExit, node, m.forks.length() - 1, Jv.Null, Jv.Null, false, read env, read k)
+                    k = frame(KTryExit, node, m.forks.length() - 1, Jv.Null, Jv.Null, false, env, k)
                     node = n.a
                 }
                 If => {
-                    k = frame(KIf, node, 0, dup(read value), dup(read path), tracking, read env, read k)
+                    k = frame(KIf, node, 0, dup(value), dup(path), tracking, env, k)
                     node = n.a
                     tracking = false
                 }
                 Reduce => {
                     var startPath = Jv.Null
                     if tracking {
-                        startPath = dup(read path)
+                        startPath = dup(path)
                     }
-                    k = frame(KReduceStart, node, 0, dup(read value), startPath, tracking, read env, read k)
+                    k = frame(KReduceStart, node, 0, dup(value), startPath, tracking, env, k)
                     node = n.b
                     tracking = false
                 }
                 Foreach => {
-                    k = frame(KForeachStart, node, 0, dup(read value), Jv.Null, tracking, read env, read k)
+                    k = frame(KForeachStart, node, 0, dup(value), Jv.Null, tracking, env, k)
                     node = n.b
                     tracking = false
                 }
                 Bind => {
-                    k = frame(KBind, node, 0, dup(read value), dup(read path), tracking, read env, read k)
+                    k = frame(KBind, node, 0, dup(value), dup(path), tracking, env, k)
                     node = n.a
                     tracking = false
                 }
                 Var => {
-                    var link = linkAt(read env, n.c)
-                    if tracking && !identical(read link.value, read value) {
-                        error = invalidPath(read link.value)
+                    var link = linkAt(env, n.c)
+                    if tracking && !identical(link.value, value) {
+                        error = invalidPath(link.value)
                         mode = ModeRaise
                     } else {
-                        value = dup(read link.value)
+                        value = dup(link.value)
                         mode = ModeDeliver
                     }
                 }
                 GlobalVar => {
-                    if tracking && !identical(read m.globals[n.x], read value) {
-                        error = invalidPath(read m.globals[n.x])
+                    if tracking && !identical(m.globals[n.x], value) {
+                        error = invalidPath(m.globals[n.x])
                         mode = ModeRaise
                     } else {
-                        value = dup(read m.globals[n.x])
+                        value = dup(m.globals[n.x])
                         mode = ModeDeliver
                     }
                 }
                 LocalDef => {
-                    env = new shared Env { value = Jv.Null, node = n.a, closure = null, parent = envOf(read env) }
+                    env = new shared Env { value = Jv.Null, node = n.a, closure = null, parent = envOf(env) }
                     node = n.b
                 }
                 CallGlobal => {
                     var def = p.nodes[n.x]
                     shared Env? callee = null
                     for i in 0..(nint)n.n {
-                        callee = new shared Env { value = Jv.Null, node = p.lists[n.d + i], closure = envOf(read env), parent = envOf(read callee) }
+                        callee = new shared Env { value = Jv.Null, node = p.lists[n.d + i], closure = envOf(env), parent = envOf(callee) }
                     }
                     env = callee
                     node = def.a
                 }
                 CallLocal => {
                     var def = p.nodes[n.x]
-                    shared Env? callee = linkAt(read env, n.c)
+                    shared Env? callee = linkAt(env, n.c)
                     for i in 0..(nint)n.n {
-                        callee = new shared Env { value = Jv.Null, node = p.lists[n.d + i], closure = envOf(read env), parent = envOf(read callee) }
+                        callee = new shared Env { value = Jv.Null, node = p.lists[n.d + i], closure = envOf(env), parent = envOf(callee) }
                     }
                     env = callee
                     node = def.a
                 }
                 Param => {
-                    var link = linkAt(read env, n.c)
+                    var link = linkAt(env, n.c)
                     node = link.node
-                    env = envOf(read link.closure)
+                    env = envOf(link.closure)
                 }
                 Native => {
                     if n.n == 0 {
-                        mode = applyNative(ref m, read p, (int)n.x, ref value, ref path, tracking, read List<Jv>(), ref error)
+                        mode = applyNative(ref m, p, (int)n.x, ref value, ref path, tracking, List<Jv>(), ref error)
                     } else {
                         // jq's functions written in C take their last argument as the outer loop.
-                        k = frame(KNativeArg, node, (nint)n.n - 1, dup(read value), dup(read path), tracking, read env, read k)
-                        k = withExtra(read k, jvArray(List<Jv>()))
+                        k = frame(KNativeArg, node, (nint)n.n - 1, dup(value), dup(path), tracking, env, k)
+                        k = withExtra(k, jvArray(List<Jv>()))
                         node = p.lists[n.d + (nint)n.n - 1]
                         tracking = false
                     }
                 }
                 Range => {
-                    k = frame(KRangeArg, node, 0, dup(read value), Jv.Null, tracking, read env, read k)
-                    k = withExtra(read k, jvArray(List<Jv>()))
+                    k = frame(KRangeArg, node, 0, dup(value), Jv.Null, tracking, env, k)
+                    k = withExtra(k, jvArray(List<Jv>()))
                     node = p.lists[n.d]
                     tracking = false
                 }
@@ -464,7 +464,7 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                     f.k = share k
                     f.tracking = tracking
                     m.forks.add(f)
-                    k = frame(KCollect, node, m.forks.length() - 1, Jv.Null, Jv.Null, false, read env, read k)
+                    k = frame(KCollect, node, m.forks.length() - 1, Jv.Null, Jv.Null, false, env, k)
                     node = n.a
                     tracking = false
                 }
@@ -478,20 +478,20 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                             mode = ModeDeliver
                         }
                     } else {
-                        k = frame(KObjectKey, node, 0, dup(read value), Jv.Null, tracking, read env, read k)
-                        k = withExtra(read k, jvObject(emptyObject()))
+                        k = frame(KObjectKey, node, 0, dup(value), Jv.Null, tracking, env, k)
+                        k = withExtra(k, jvObject(emptyObject()))
                         node = p.lists[n.d]
                         tracking = false
                     }
                 }
                 Interpolate => {
                     // The parts are evaluated from the last, which varies slowest, as jq has it.
-                    nint last = lastExpressionPart(read p, read n, (nint)n.n)
+                    nint last = lastExpressionPart(p, n, (nint)n.n)
                     if last < 0 {
-                        mode = applyInterpolation(read p, read n, read List<Jv>(), ref value, ref error)
+                        mode = applyInterpolation(p, n, List<Jv>(), ref value, ref error)
                     } else {
-                        k = frame(KInterpolate, node, last, dup(read value), Jv.Null, tracking, read env, read k)
-                        k = withExtra(read k, jvArray(List<Jv>()))
+                        k = frame(KInterpolate, node, last, dup(value), Jv.Null, tracking, env, k)
+                        k = withExtra(k, jvArray(List<Jv>()))
                         node = p.lists[n.d + last]
                         tracking = false
                     }
@@ -501,7 +501,7 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                         error = jvText("Invalid path expression with the result of a format")
                         mode = ModeRaise
                     } else {
-                        match applyFormat((int)n.x, read value) {
+                        match applyFormat((int)n.x, value) {
                             Ok(v) => {
                                 value = v
                                 mode = ModeDeliver
@@ -514,13 +514,13 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                     }
                 }
                 Path => {
-                    k = frame(KPathOut, node, 0, Jv.Null, dup(read path), tracking, read env, read k)
+                    k = frame(KPathOut, node, 0, Jv.Null, dup(path), tracking, env, k)
                     tracking = true
                     path = jvArray(List<Jv>())
                     node = n.a
                 }
                 Limit => {
-                    k = frame(KLimitN, node, 0, dup(read value), dup(read path), tracking, read env, read k)
+                    k = frame(KLimitN, node, 0, dup(value), dup(path), tracking, env, k)
                     node = n.a
                     tracking = false
                 }
@@ -553,20 +553,20 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                 Modify => {
                     var f = fork(FModify)
                     f.node = node
-                    f.value = dup(read value)
-                    f.path = dup(read path)
+                    f.value = dup(value)
+                    f.path = dup(path)
                     f.tracking = tracking
-                    f.env = envOf(read env)
+                    f.env = envOf(env)
                     f.k = share k
                     m.forks.add(f)
-                    k = frame(KModifyPath, node, m.forks.length() - 1, Jv.Null, Jv.Null, false, read env, read k)
+                    k = frame(KModifyPath, node, m.forks.length() - 1, Jv.Null, Jv.Null, false, env, k)
                     tracking = true
                     path = jvArray(List<Jv>())
                     node = n.a
                 }
                 Assign => {
                     // The value first, with the input of both; then the paths, on the input.
-                    k = frame(KAssignValue, node, 0, dup(read value), dup(read path), tracking, read env, read k)
+                    k = frame(KAssignValue, node, 0, dup(value), dup(path), tracking, env, k)
                     node = n.b
                     tracking = false
                 }
@@ -575,24 +575,24 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
         } else if mode == ModeDeliver {
             int kind = k.kind
             if kind == KDone {
-                emit(ref m, read value)
+                emit(ref m, value)
                 mode = ModeBacktrack
                 continue
             }
             var n = p.nodes[k.node]
             if kind == KPipe {
                 node = k.node
-                env = envOf(read k.env)
-                k = nextOf(read k)
+                env = envOf(k.env)
+                k = nextOf(k)
                 mode = ModeEval
             } else if kind == KField {
-                match fieldOf(read value, read p.texts[n.x]) {
+                match fieldOf(value, p.texts[n.x]) {
                     Ok(v) => {
                         if tracking {
-                            path = pathWith(read path, jvText(p.texts[n.x].clone()))
+                            path = pathWith(path, jvText(p.texts[n.x].clone()))
                         }
                         value = v
-                        k = nextOf(read k)
+                        k = nextOf(k)
                     }
                     Error(e) => {
                         error = e
@@ -600,7 +600,7 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                     }
                 }
             } else if kind == KIterate {
-                k = nextOf(read k)
+                k = nextOf(k)
                 mode = iterate(ref m, ref value, ref path, tracking, ref k, ref error)
                 if mode == ModeRaise {
                     mode = failed(n.n)
@@ -608,24 +608,24 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
             } else if kind == KIndexKey {
                 // The key came; now the term it indexes, with the input of both.
                 var key = value
-                value = dup(read k.value)
-                path = dup(read k.path)
+                value = dup(k.value)
+                path = dup(k.path)
                 tracking = k.tracking
-                env = envOf(read k.env)
-                var applied = frame(KIndexApply, k.node, 0, key, Jv.Null, false, read env, read nextOf(read k))
+                env = envOf(k.env)
+                var applied = frame(KIndexApply, k.node, 0, key, Jv.Null, false, env, nextOf(k))
                 k = applied
                 if n.a >= 0 {
                     node = n.a
                     mode = ModeEval
                 }
             } else if kind == KIndexApply {
-                match indexOf(read value, read k.value) {
+                match indexOf(value, k.value) {
                     Ok(v) => {
                         if tracking {
-                            path = pathWith(read path, dup(read k.value))
+                            path = pathWith(path, dup(k.value))
                         }
                         value = v
-                        k = nextOf(read k)
+                        k = nextOf(k)
                     }
                     Error(e) => {
                         error = e
@@ -634,10 +634,10 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                 }
             } else if kind == KSliceFrom {
                 var from = value.replace(Jv.Null)
-                value = dup(read k.value)
-                env = envOf(read k.env)
-                var next = frame(KSliceTo, k.node, 0, dup(read k.value), dup(read k.path), k.tracking, read env, read nextOf(read k))
-                k = withExtra(read next, from)
+                value = dup(k.value)
+                env = envOf(k.env)
+                var next = frame(KSliceTo, k.node, 0, dup(k.value), dup(k.path), k.tracking, env, nextOf(k))
+                k = withExtra(next, from)
                 if n.c >= 0 {
                     node = n.c
                     mode = ModeEval
@@ -646,26 +646,26 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                 }
             } else if kind == KSliceTo {
                 var to = value.replace(Jv.Null)
-                value = dup(read k.value)
-                path = dup(read k.path)
+                value = dup(k.value)
+                path = dup(k.path)
                 tracking = k.tracking
-                env = envOf(read k.env)
-                var key = sliceKey(dup(read k.extra), to)
-                k = frame(KIndexApply, k.node, 0, key, Jv.Null, false, read env, read nextOf(read k))
+                env = envOf(k.env)
+                var key = sliceKey(dup(k.extra), to)
+                k = frame(KIndexApply, k.node, 0, key, Jv.Null, false, env, nextOf(k))
                 if n.a >= 0 {
                     node = n.a
                     mode = ModeEval
                 }
             } else if kind == KNegate {
                 bool wasTracking = k.tracking
-                match negate(read value) {
+                match negate(value) {
                     Ok(v) => {
                         if wasTracking {
-                            error = invalidPath(read v)
+                            error = invalidPath(v)
                             mode = ModeRaise
                         } else {
                             value = v
-                            k = nextOf(read k)
+                            k = nextOf(k)
                         }
                     }
                     Error(e) => {
@@ -675,20 +675,20 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                 }
             } else if kind == KBinRight {
                 var right = value
-                value = dup(read k.value)
-                env = envOf(read k.env)
-                k = frame(KBinLeft, k.node, 0, right, Jv.Null, k.tracking, read env, read nextOf(read k))
+                value = dup(k.value)
+                env = envOf(k.env)
+                k = frame(KBinLeft, k.node, 0, right, Jv.Null, k.tracking, env, nextOf(k))
                 node = n.a
                 mode = ModeEval
             } else if kind == KBinLeft {
-                match binary(n.n, read value, read k.value) {
+                match binary(n.n, value, k.value) {
                     Ok(v) => {
                         if k.tracking {
-                            error = invalidPath(read v)
+                            error = invalidPath(v)
                             mode = ModeRaise
                         } else {
                             value = v
-                            k = nextOf(read k)
+                            k = nextOf(k)
                         }
                     }
                     Error(e) => {
@@ -697,39 +697,39 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                     }
                 }
             } else if kind == KAndLeft || kind == KOrLeft {
-                bool t = truthy(read value)
+                bool t = truthy(value)
                 if k.tracking {
                     error = jvText("Invalid path expression with result of `and` or `or`")
                     mode = ModeRaise
                 } else if kind == KAndLeft && !t {
                     value = Jv.False
-                    k = nextOf(read k)
+                    k = nextOf(k)
                 } else if kind == KOrLeft && t {
                     value = Jv.True
-                    k = nextOf(read k)
+                    k = nextOf(k)
                 } else {
-                    value = dup(read k.value)
-                    env = envOf(read k.env)
+                    value = dup(k.value)
+                    env = envOf(k.env)
                     int right = KAndRight
                     if kind == KOrLeft {
                         right = KOrRight
                     }
-                    k = frame(right, k.node, 0, Jv.Null, Jv.Null, false, read env, read nextOf(read k))
+                    k = frame(right, k.node, 0, Jv.Null, Jv.Null, false, env, nextOf(k))
                     node = n.b
                     mode = ModeEval
                 }
             } else if kind == KAndRight || kind == KOrRight {
-                value = jvBool(truthy(read value))
-                k = nextOf(read k)
+                value = jvBool(truthy(value))
+                k = nextOf(k)
             } else if kind == KAltCheck {
                 nint h = k.index
-                if truthy(read value) {
+                if truthy(value) {
                     m.forks[h].found = true
                     m.forks[h].active = false
                     var r = fork(FReactivate)
                     r.index = h
                     m.forks.add(r)
-                    k = nextOf(read k)
+                    k = nextOf(k)
                 } else {
                     mode = ModeBacktrack
                 }
@@ -739,14 +739,14 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                 var r = fork(FReactivate)
                 r.index = h
                 m.forks.add(r)
-                k = nextOf(read k)
+                k = nextOf(k)
             } else if kind == KIf {
-                bool t = truthy(read value)
+                bool t = truthy(value)
                 value = takeInput(ref k)
-                path = dup(read k.path)
+                path = dup(k.path)
                 tracking = k.tracking
-                env = envOf(read k.env)
-                k = nextOf(read k)
+                env = envOf(k.env)
+                k = nextOf(k)
                 if t {
                     node = n.b
                     mode = ModeEval
@@ -760,13 +760,13 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                     f.kind = FForeach
                 }
                 f.value = value
-                f.k = nextOf(read k)
+                f.k = nextOf(k)
                 f.tracking = k.tracking
                 f.node = k.node
                 if kind == KReduceStart && k.tracking {
                     // In a path, the result of a `reduce` stands where its input did if it is that input.
-                    f.at = dup(read k.value)
-                    f.path = dup(read k.path)
+                    f.at = dup(k.value)
+                    f.path = dup(k.path)
                 }
                 m.forks.add(f)
                 nint h = m.forks.length() - 1
@@ -774,9 +774,9 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                 if kind == KForeachStart {
                     item = KForeachItem
                 }
-                value = dup(read k.value)
-                env = envOf(read k.env)
-                k = frame(item, k.node, h, Jv.Null, Jv.Null, false, read env, read k)
+                value = dup(k.value)
+                env = envOf(k.env)
+                k = frame(item, k.node, h, Jv.Null, Jv.Null, false, env, k)
                 node = n.a
                 tracking = false
                 mode = ModeEval
@@ -785,10 +785,10 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                 m.forks[h].found = true
                 var item = value
                 var state = m.forks[h].value.replace(Jv.Null)
-                env = new shared Env { value = item, node = -1, closure = null, parent = envOf(read k.env) }
+                env = new shared Env { value = item, node = -1, closure = null, parent = envOf(k.env) }
                 // The update of `reduce` worked out at once is handed the state, its only holder.
                 if kind == KReduceItem && p.simple[n.c] {
-                    match direct(ref m, p, n.c, state, read env) {
+                    match direct(ref m, p, n.c, state, env) {
                         Ok(v) => {
                             m.forks[h].value = v
                             mode = ModeBacktrack
@@ -802,9 +802,9 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                     continue
                 }
                 if kind == KReduceItem {
-                    k = frame(KReduceSet, k.node, h, Jv.Null, Jv.Null, false, read env, read k)
+                    k = frame(KReduceSet, k.node, h, Jv.Null, Jv.Null, false, env, k)
                 } else {
-                    k = frame(KForeachSet, k.node, h, Jv.Null, Jv.Null, false, read env, read k)
+                    k = frame(KForeachSet, k.node, h, Jv.Null, Jv.Null, false, env, k)
                 }
                 value = state
                 node = n.c
@@ -814,8 +814,8 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                 mode = ModeBacktrack
             } else if kind == KForeachSet {
                 nint h = k.index
-                m.forks[h].value = dup(read value)
-                env = envOf(read k.env)
+                m.forks[h].value = dup(value)
+                env = envOf(k.env)
                 var outer = share m.forks[h].k
                 if outer is null {
                     panic("a foreach keeps where its outputs go")
@@ -826,11 +826,11 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                     mode = ModeEval
                 }
             } else if kind == KBind {
-                env = new shared Env { value = value, node = -1, closure = null, parent = envOf(read k.env) }
+                env = new shared Env { value = value, node = -1, closure = null, parent = envOf(k.env) }
                 value = takeInput(ref k)
-                path = dup(read k.path)
+                path = dup(k.path)
                 tracking = k.tracking
-                k = nextOf(read k)
+                k = nextOf(k)
                 node = n.b
                 mode = ModeEval
             } else if kind == KCollect {
@@ -841,34 +841,34 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                 match read value {
                     String(_) => {
                         var key = value.replace(Jv.Null)
-                        value = dup(read k.value)
-                        env = envOf(read k.env)
-                        var next = frame(KObjectValue, k.node, k.index, dup(read k.value), key, k.tracking, read env, read nextOf(read k))
-                        k = withExtra(read next, dup(read k.extra))
+                        value = dup(k.value)
+                        env = envOf(k.env)
+                        var next = frame(KObjectValue, k.node, k.index, dup(k.value), key, k.tracking, env, nextOf(k))
+                        k = withExtra(next, dup(k.extra))
                         node = p.lists[n.d + k.index * 2 + 1]
                         mode = ModeEval
                     }
                     _ => {
-                        error = jvText($"Object keys must be strings, not {kindName(read value)}".toString())
+                        error = jvText($"Object keys must be strings, not {kindName(value)}".toString())
                         mode = ModeRaise
                     }
                 }
             } else if kind == KObjectValue {
-                var built = objectAdding(read k.extra, read k.path, value.replace(Jv.Null))
+                var built = objectAdding(k.extra, k.path, value.replace(Jv.Null))
                 nint i = k.index + 1
                 if i < (nint)n.n {
-                    value = dup(read k.value)
-                    env = envOf(read k.env)
-                    var next = frame(KObjectKey, k.node, i, dup(read k.value), Jv.Null, k.tracking, read env, read nextOf(read k))
-                    k = withExtra(read next, built)
+                    value = dup(k.value)
+                    env = envOf(k.env)
+                    var next = frame(KObjectKey, k.node, i, dup(k.value), Jv.Null, k.tracking, env, nextOf(k))
+                    k = withExtra(next, built)
                     node = p.lists[n.d + i * 2]
                     mode = ModeEval
                 } else if k.tracking {
-                    error = invalidPath(read built)
+                    error = invalidPath(built)
                     mode = ModeRaise
                 } else {
                     value = built
-                    k = nextOf(read k)
+                    k = nextOf(k)
                 }
             } else if kind == KInterpolate {
                 // The values of the parts from this one on, in order.
@@ -877,25 +877,25 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                 match read k.extra {
                     Array(xs) => {
                         for i in 0..xs.length() {
-                            parts.add(dup(read xs[i]))
+                            parts.add(dup(xs[i]))
                         }
                     }
                     _ => {}
                 }
-                nint before = previousExpressionPart(read p, read n, k.index)
+                nint before = previousExpressionPart(p, n, k.index)
                 if before < 0 {
                     bool wasTracking = k.tracking
-                    k = nextOf(read k)
-                    mode = applyInterpolation(read p, read n, read parts, ref value, ref error)
+                    k = nextOf(k)
+                    mode = applyInterpolation(p, n, parts, ref value, ref error)
                     if mode == ModeDeliver && wasTracking {
-                        error = invalidPath(read value)
+                        error = invalidPath(value)
                         mode = ModeRaise
                     }
                 } else {
-                    value = dup(read k.value)
-                    env = envOf(read k.env)
-                    var next = frame(KInterpolate, k.node, before, dup(read k.value), Jv.Null, k.tracking, read env, read nextOf(read k))
-                    k = withExtra(read next, jvArray(parts))
+                    value = dup(k.value)
+                    env = envOf(k.env)
+                    var next = frame(KInterpolate, k.node, before, dup(k.value), Jv.Null, k.tracking, env, nextOf(k))
+                    k = withExtra(next, jvArray(parts))
                     node = p.lists[n.d + before]
                     mode = ModeEval
                 }
@@ -906,9 +906,9 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                 var got = value.replace(Jv.Null)
                 if kind == KNativeArg {
                     args.add(got)
-                    appendItems(ref args, read k.extra)
+                    appendItems(ref args, k.extra)
                 } else {
-                    appendItems(ref args, read k.extra)
+                    appendItems(ref args, k.extra)
                     args.add(got)
                 }
                 nint i = k.index
@@ -922,22 +922,22 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                     nextArg = i - 1
                 }
                 if more {
-                    value = dup(read k.value)
-                    env = envOf(read k.env)
-                    var next = frame(kind, k.node, nextArg, dup(read k.value), dup(read k.path), k.tracking, read env, read nextOf(read k))
-                    k = withExtra(read next, jvArray(args))
+                    value = dup(k.value)
+                    env = envOf(k.env)
+                    var next = frame(kind, k.node, nextArg, dup(k.value), dup(k.path), k.tracking, env, nextOf(k))
+                    k = withExtra(next, jvArray(args))
                     node = p.lists[n.d + nextArg]
                     mode = ModeEval
                 } else if kind == KRangeArg {
-                    k = nextOf(read k)
-                    mode = startRange(ref m, read args, ref value, ref k, ref error)
+                    k = nextOf(k)
+                    mode = startRange(ref m, args, ref value, ref k, ref error)
                     tracking = false
                 } else {
-                    value = dup(read k.value)
-                    path = dup(read k.path)
+                    value = dup(k.value)
+                    path = dup(k.path)
                     tracking = k.tracking
-                    k = nextOf(read k)
-                    mode = applyNative(ref m, read p, (int)n.x, ref value, ref path, tracking, read args, ref error)
+                    k = nextOf(k)
+                    mode = applyNative(ref m, p, (int)n.x, ref value, ref path, tracking, args, ref error)
                 }
             } else if kind == KPathOut {
                 if k.tracking {
@@ -945,14 +945,14 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                     mode = ModeRaise
                 } else {
                     value = path.replace(Jv.Null)
-                    path = dup(read k.path)
+                    path = dup(k.path)
                     tracking = false
-                    k = nextOf(read k)
+                    k = nextOf(k)
                 }
             } else if kind == KLimitN {
                 match read value {
                     Number(_) or Exact(_) or Literal(_) => {
-                        double count = numberOf(read value)
+                        double count = numberOf(value)
                         if count < 0.0 {
                             error = jvText("limit doesn't support negative count")
                             mode = ModeRaise
@@ -963,11 +963,11 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                             f.from = count
                             m.forks.add(f)
                             nint h = m.forks.length() - 1
-                            value = dup(read k.value)
-                            path = dup(read k.path)
+                            value = dup(k.value)
+                            path = dup(k.path)
                             tracking = k.tracking
-                            env = envOf(read k.env)
-                            k = frame(KLimitCount, k.node, h, Jv.Null, Jv.Null, false, read env, read nextOf(read k))
+                            env = envOf(k.env)
+                            k = frame(KLimitCount, k.node, h, Jv.Null, Jv.Null, false, env, nextOf(k))
                             node = n.b
                             mode = ModeEval
                         }
@@ -985,19 +985,19 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                         _ = m.forks.removeLast()
                     }
                 }
-                k = nextOf(read k)
+                k = nextOf(k)
             } else if kind == KAssignValue {
                 var given = value.replace(Jv.Null)
                 var f = fork(FAssign)
                 f.value = takeInput(ref k)
                 f.more.add(given)
                 f.tracking = k.tracking
-                f.k = nextOf(read k)
+                f.k = nextOf(k)
                 m.forks.add(f)
                 nint h = m.forks.length() - 1
-                value = dup(read m.forks[h].value)
-                env = envOf(read k.env)
-                k = frame(KModifyPath, k.node, h, Jv.Null, Jv.Null, false, read env, read k)
+                value = dup(m.forks[h].value)
+                env = envOf(k.env)
+                k = frame(KModifyPath, k.node, h, Jv.Null, Jv.Null, false, env, k)
                 tracking = true
                 path = jvArray(List<Jv>())
                 node = n.a
@@ -1009,7 +1009,7 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                 // The first output of the update: set at the path, and on to the next path.
                 nint h = k.index
                 nint i = (nint)m.forks[h].count
-                var set = setPathOwned(m.forks[h].value.replace(Jv.Null), read m.forks[h].items[i], 0, value.replace(Jv.Null))
+                var set = setPathOwned(m.forks[h].value.replace(Jv.Null), m.forks[h].items[i], 0, value.replace(Jv.Null))
                 match set {
                     Ok(v) => {
                         while m.forks.length() > h + 1 {
@@ -1046,13 +1046,13 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
             } else if kind == FIterate {
                 var f = read m.forks[top]
                 nint i = f.index
-                k = forkK(read f)
+                k = forkK(f)
                 tracking = f.tracking
                 match read f.value {
                     Array(xs) => {
-                        value = dup(read xs[i])
+                        value = dup(xs[i])
                         if tracking {
-                            path = pathWith(read f.path, jvNumber((double)i))
+                            path = pathWith(f.path, jvNumber((double)i))
                         }
                         if i + 1 < xs.length() {
                             m.forks[top].index = i + 1
@@ -1061,9 +1061,9 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                         }
                     }
                     Object(o) => {
-                        value = dup(read o.values[i])
+                        value = dup(o.values[i])
                         if tracking {
-                            path = pathWith(read f.path, jvText(o.keys[i].clone()))
+                            path = pathWith(f.path, jvText(o.keys[i].clone()))
                         }
                         if i + 1 < o.keys.length() {
                             m.forks[top].index = i + 1
@@ -1078,7 +1078,7 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                 double current = m.forks[top].from
                 if rangeGoesOn(current, m.forks[top].upto, m.forks[top].step, m.forks[top].found) {
                     m.forks[top].from = current + m.forks[top].step
-                    k = forkK(read m.forks[top])
+                    k = forkK(m.forks[top])
                     value = jvNumber(current)
                     tracking = false
                     mode = ModeDeliver
@@ -1091,7 +1091,7 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                         if v is null {
                             _ = m.forks.removeLast()
                         } else {
-                            k = forkK(read m.forks[top])
+                            k = forkK(m.forks[top])
                             value = v
                             tracking = false
                             mode = ModeDeliver
@@ -1109,7 +1109,7 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                 // Made whole: the room it grew by is given back (choice 1819).
                 value = jvArray(fittedItems(f.items))
                 if f.tracking {
-                    error = invalidPath(read value)
+                    error = invalidPath(value)
                     mode = ModeRaise
                 } else {
                     tracking = false
@@ -1122,12 +1122,12 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                 if !f.found && p.nodes[f.node].x == ReduceLast {
                     // `last(f)` of no output has none.
                     value = Jv.Null
-                } else if f.tracking && identical(read value, read f.at) {
+                } else if f.tracking && identical(value, f.at) {
                     path = f.path
                     tracking = true
                     mode = ModeDeliver
                 } else if f.tracking {
-                    error = invalidPath(read value)
+                    error = invalidPath(value)
                     mode = ModeRaise
                 } else {
                     tracking = false
@@ -1154,7 +1154,7 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                 var state = f.value
                 bool failed = false
                 for i in 0..f.items.length() {
-                    match setPathOwned(state, read f.items[i], 0, dup(read f.more[0])) {
+                    match setPathOwned(state, f.items[i], 0, dup(f.more[0])) {
                         Ok(v) => state = v
                         Error(e) => {
                             error = e
@@ -1167,7 +1167,7 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                 if failed {
                     mode = ModeRaise
                 } else if f.tracking {
-                    error = invalidPath(read state)
+                    error = invalidPath(state)
                     mode = ModeRaise
                 } else {
                     value = state
@@ -1185,7 +1185,7 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                 var f = m.forks.removeLast() ?? panic("a fork")
                 nint h = f.index
                 nint i = (nint)m.forks[h].count
-                var deleted = dup(read m.forks[h].items[i])
+                var deleted = dup(m.forks[h].items[i])
                 m.forks[h].more.add(deleted)
                 m.forks[h].count += 1
                 modifying = h
@@ -1198,15 +1198,15 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
             nint h = modifying
             nint i = (nint)m.forks[h].count
             if i < m.forks[h].items.length() {
-                var current = getPath(read m.forks[h].value, read m.forks[h].items[i], 0)
+                var current = getPath(m.forks[h].value, m.forks[h].items[i], 0)
                 match current {
                     Ok(v) => {
                         var mark = fork(FFirst)
                         mark.index = h
                         m.forks.add(mark)
                         nint at = m.forks[h].node
-                        env = envOf(read m.forks[h].env)
-                        k = frame(KModifyGot, at, h, Jv.Null, Jv.Null, false, read env, read forkK(read m.forks[h]))
+                        env = envOf(m.forks[h].env)
+                        k = frame(KModifyGot, at, h, Jv.Null, Jv.Null, false, env, forkK(m.forks[h]))
                         value = v
                         tracking = false
                         node = p.nodes[at].b
@@ -1220,11 +1220,11 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
             } else {
                 var f = m.forks.removeLast() ?? panic("a fork")
                 k = f.k ?? panic("a fork keeps where it goes")
-                match deletePaths(read f.value, read f.more) {
+                match deletePaths(f.value, f.more) {
                     Ok(v) => {
                         value = v
                         if f.tracking {
-                            error = invalidPath(read value)
+                            error = invalidPath(value)
                             mode = ModeRaise
                         } else {
                             tracking = false
@@ -1249,7 +1249,7 @@ string? run(ref Machine m, read Program p, nint root, Jv input) {
                 }
             }
             if !caught {
-                return errorMessage(read error)
+                return errorMessage(error)
             }
         }
     }
@@ -1259,7 +1259,7 @@ void appendItems(ref List<Jv> args, read Jv items) {
     match items {
         Array(xs) => {
             for i in 0..xs.length() {
-                args.add(dup(read xs[i]))
+                args.add(dup(xs[i]))
             }
         }
         _ => {}
@@ -1340,7 +1340,7 @@ shared Cont withExtra(read shared Cont c, Jv extra) {
         e = share env
     }
     var next = share c.next
-    return new shared Cont { kind = c.kind, node = c.node, index = c.index, value = dup(read c.value), path = dup(read c.path), extra = extra, tracking = c.tracking, env = e, next = next }
+    return new shared Cont { kind = c.kind, node = c.node, index = c.index, value = dup(c.value), path = dup(c.path), extra = extra, tracking = c.tracking, env = e, next = next }
 }
 
 // `.[]` of `value`: the first item delivered, a fork kept for the others.
@@ -1350,7 +1350,7 @@ int iterate(ref Machine m, ref Jv value, ref Jv path, bool tracking, ref shared 
         Array(xs) => count = xs.length()
         Object(o) => count = o.keys.length()
         _ => {
-            error = jvText($"Cannot iterate over {describe(read value)}".toString())
+            error = jvText($"Cannot iterate over {describe(value)}".toString())
             return ModeRaise
         }
     }
@@ -1362,15 +1362,15 @@ int iterate(ref Machine m, ref Jv value, ref Jv path, bool tracking, ref shared 
     var firstPath = Jv.Null
     match read container {
         Array(xs) => {
-            first = dup(read xs[0])
+            first = dup(xs[0])
             if tracking {
-                firstPath = pathWith(read path, jvNumber(0.0))
+                firstPath = pathWith(path, jvNumber(0.0))
             }
         }
         Object(o) => {
-            first = dup(read o.values[0])
+            first = dup(o.values[0])
             if tracking {
-                firstPath = pathWith(read path, jvText(o.keys[0].clone()))
+                firstPath = pathWith(path, jvText(o.keys[0].clone()))
             }
         }
         _ => {}
@@ -1379,7 +1379,7 @@ int iterate(ref Machine m, ref Jv value, ref Jv path, bool tracking, ref shared 
         var f = fork(FIterate)
         f.index = 1
         f.value = container
-        f.path = dup(read path)
+        f.path = dup(path)
         f.tracking = tracking
         f.k = share k
         m.forks.add(f)
@@ -1399,7 +1399,7 @@ int startRange(ref Machine m, read List<Jv> args, ref Jv value, ref shared Cont 
     for i in 0..args.length() {
         match read args[i] {
             Number(_) or Exact(_) or Literal(_) => {
-                double d = numberOf(read args[i])
+                double d = numberOf(args[i])
                 numbers.add(d)
             }
             _ => {
@@ -1423,7 +1423,7 @@ int startRange(ref Machine m, read List<Jv> args, ref Jv value, ref shared Cont 
     f.found = numbers.length() == 3
     f.k = share k
     m.forks.add(f)
-    value = dup(read args[0])
+    value = dup(args[0])
     return ModeDeliver
 }
 
@@ -1470,7 +1470,7 @@ int applyInterpolation(read Program p, read Node n, read List<Jv> values, ref Jv
         var part = p.nodes[p.lists[n.d + i]]
         if isTextPiece(p, p.lists[n.d + i]) {
             match read p.constants[part.x] {
-                String(s) => out.write(read s)
+                String(s) => out.write(s)
                 _ => {}
             }
         } else {
@@ -1482,7 +1482,7 @@ int applyInterpolation(read Program p, read Node n, read List<Jv> values, ref Jv
                 match applyFormat((int)n.x, v) {
                     Ok(formatted) => {
                         match read formatted {
-                            String(s) => out.write(read s)
+                            String(s) => out.write(s)
                             _ => {}
                         }
                     }
@@ -1509,9 +1509,9 @@ Jv sliceKey(Jv from, Jv to) {
 Jv objectAdding(read Jv partial, read Jv key, Jv value) {
     match partial {
         Object(o) => {
-            var c = objectCopy(read o)
+            var c = objectCopy(o)
             match key {
-                String(s) => objectSet(ref c, read s, value)
+                String(s) => objectSet(ref c, s, value)
                 _ => {}
             }
             return jvObject(c)
@@ -1526,7 +1526,7 @@ void emit(ref Machine m, read Jv value) {
     if m.settings.rawOutput {
         match value {
             String(s) => {
-                m.out.buffer.write(read s)
+                m.out.buffer.write(s)
                 m.out.buffer.write('\n')
                 flushIfFull(ref m.out)
                 return
@@ -1545,7 +1545,7 @@ Jv invalidPath(read Jv v) {
 
 string errorMessage(read Jv error) {
     match error {
-        String(s) => return copyText(read s)
+        String(s) => return copyText(s)
         _ => return $"{truncated(error)} (not a string)".toString()
     }
 }
@@ -1572,14 +1572,14 @@ int recurseNext(ref Machine m, nint top, ref Jv value, ref Jv path, ref bool tra
         match read m.forks[top].items[depth] {
             Array(xs) => {
                 if i < xs.length() {
-                    item = dup(read xs[i])
+                    item = dup(xs[i])
                     key = jvNumber((double)i)
                     going = true
                 }
             }
             Object(o) => {
                 if i < o.keys.length() {
-                    item = dup(read o.values[i])
+                    item = dup(o.values[i])
                     key = jvText(o.keys[i].clone())
                     going = true
                 }
@@ -1597,16 +1597,16 @@ int recurseNext(ref Machine m, nint top, ref Jv value, ref Jv path, ref bool tra
         m.forks[top].places[depth] = i + 1
         tracking = m.forks[top].tracking
         if tracking {
-            path = pathWith(read m.forks[top].more[depth], key)
+            path = pathWith(m.forks[top].more[depth], key)
         }
-        if hasItems(read item) {
-            m.forks[top].items.add(dup(read item))
+        if hasItems(item) {
+            m.forks[top].items.add(dup(item))
             m.forks[top].places.add(0)
             if tracking {
-                m.forks[top].more.add(dup(read path))
+                m.forks[top].more.add(dup(path))
             }
         }
-        k = forkK(read m.forks[top])
+        k = forkK(m.forks[top])
         value = item
         return ModeDeliver
     }

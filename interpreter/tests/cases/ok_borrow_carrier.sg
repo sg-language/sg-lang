@@ -30,7 +30,7 @@ struct Words<from source> {
 
     // This one does borrow from the struct itself.
     read string name(read this) {
-        return read this.label
+        return this.label
     }
 }
 
@@ -49,7 +49,7 @@ Word longer(Word a, Word b) from a, b {
 
 void main() {
     var text = "the quick brown fox".clone()
-    var words = Words(read text)
+    var words = Words(text)
 
     // The lexer goes on while the words it gave are still in use: they borrow the text.
     var first = words.next() ?? panic("no word")
@@ -72,7 +72,7 @@ void main() {
     print(all[3].text)
     print(words.name())
 
-    var again = Words(read text)
+    var again = Words(text)
     var found = second(ref again) ?? panic("no word")
     print(found.start)
 

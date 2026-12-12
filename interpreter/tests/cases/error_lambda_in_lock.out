@@ -1,7 +1,7 @@
 error: `each` waits, and a `lock` block does not wait
   a task that holds a lock waits for no other lock, task or channel, so locks, tasks and channels cannot deadlock one another
   --> error_lambda_in_lock.sg:12:9
- 12 |         each(read xs, x => {
+ 12 |         each(xs, x => {
     |         ^^^^
   `each` calls the lambda takes a lock here:
   --> error_lambda_in_lock.sg:13:13

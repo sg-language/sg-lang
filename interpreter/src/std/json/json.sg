@@ -120,9 +120,9 @@ public union JsonValue : IEquatable, IFormattable, IEncodable, IDecodable {
         var w = JsonWriter.create()
         jsonWriteValue(ref w, this)
         if w.fault != JsonWroteWell {
-            jsonWritePanic(read w.kept().kind)
+            jsonWritePanic(w.kept().kind)
         }
-        f.write(read w.buffer)
+        f.write(w.buffer)
     }
 
     // The value told to an encoder (choice 3232): what `Json.encode` writes it through, and what
@@ -369,9 +369,9 @@ public struct JsonObject : IEquatable {
     public read List<string> names(read this) {
         var inner = read this.inner
         if inner is null {
-            return read JsonNoNames
+            return JsonNoNames
         }
-        return read inner.keys
+        return inner.keys
     }
 
     // The values of the members, in the order of `names()`: `values()[i]` is the value of
@@ -379,9 +379,9 @@ public struct JsonObject : IEquatable {
     public read List<JsonValue> values(read this) {
         var inner = read this.inner
         if inner is null {
-            return read JsonNoValues
+            return JsonNoValues
         }
-        return read inner.values
+        return inner.values
     }
 
     // The same members with the same values, in any order. (It reads the members itself, not
@@ -661,7 +661,7 @@ public struct JsonError : IEquatable, IFormattable {
 }
 
 // How JSON is written and read, when not on one line and to 128 levels:
-// `Json.encode(read v, JsonOptions { indent = 2 })`, `Json.parse(text, JsonOptions { maxDepth = 512 })`.
+// `Json.encode(v, JsonOptions { indent = 2 })`, `Json.parse(text, JsonOptions { maxDepth = 512 })`.
 // Arrays and objects open are kept on a list in reading, and in writing where the stack runs low.
 public struct JsonOptions : ICopyable {
     // How deep arrays and objects may be nested: as many are written and read, one more is a
@@ -2081,7 +2081,7 @@ public struct JsonWriter : IEncoder {
     public void writeChar(ref this, char value) {
         var text = ""
         text.write(value)
-        this.writeString(read text)
+        this.writeString(text)
     }
 
     // Bytes, as a text in Base64 with its padding (RFC 4648).
@@ -2095,7 +2095,7 @@ public struct JsonWriter : IEncoder {
 
     // A moment, as a text in RFC 3339; a kind that comes later, as the text it has.
     public void writeSpecial(ref this, read SpecialValue value) {
-        this.writeString(read $"{value}".toString())
+        this.writeString($"{value}".toString())
     }
 
     // A list is an array.
@@ -2208,7 +2208,7 @@ public struct JsonWriter : IEncoder {
 
     // What is written and not passed on, lent.
     public read string text(read this) {
-        return read this.buffer
+        return this.buffer
     }
 
     // The text of the value, which has ended; the writer ends. The error, if one stopped the
@@ -2290,7 +2290,7 @@ public struct JsonWriter : IEncoder {
         if this.expect == JsonWriteHeld {
             this.member()
             this.buffer.write('"')
-            this.buffer.write(read this.held)
+            this.buffer.write(this.held)
             this.colon()
             this.expect = JsonWriteName
             return true
@@ -2362,7 +2362,7 @@ public struct JsonWriter : IEncoder {
             return
         }
         if this.sorted {
-            this.keyElse(read $"{value}".toString())
+            this.keyElse($"{value}".toString())
             return
         }
         this.member()
@@ -2377,7 +2377,7 @@ public struct JsonWriter : IEncoder {
             return
         }
         if this.sorted {
-            this.keyElse(read $"{value}".toString())
+            this.keyElse($"{value}".toString())
             return
         }
         this.member()
@@ -3668,7 +3668,7 @@ public struct JsonReader {
             } else if c != 'n' {
                 return s.stopped(position, jsonStray(bytes, position))
             }
-            match jsonWord(bytes, ref position, read word) {
+            match jsonWord(bytes, ref position, word) {
                 Ok => {}
                 Error(fault) => {
                     _ = s.failed(fault)

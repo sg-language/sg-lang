@@ -1,55 +1,55 @@
-// `CancellationSource.linked(read token)` (1775): a source that is cancelled when the token's
+// `CancellationSource.linked(token)` (1775): a source that is cancelled when the token's
 // source is, as well as by its own `cancel` and `cancelAfter`; cancelling it leaves the token's
 // source as it is. Linked to `CancellationToken.None` it is a plain source, and linked to a
 // cancelled one it is cancelled at once. A linked source may outlive its parent, or go first.
 
 // A time limit of its own beside the caller's token: the wait ends at the sooner of the two.
 async Result<void, Cancelled> waitWithin(CancellationToken token, int limit) {
-    var mine = CancellationSource.linked(read token)
+    var mine = CancellationSource.linked(token)
     mine.cancelAfter(limit)
-    try await Task.delay(10000, read mine.token())
+    try await Task.delay(10000, mine.token())
     return Ok()
 }
 
 // A linked source that only the clock holds when the function ends: the clock lets it go.
 void leaveToTheClock(read CancellationToken token) {
-    var mine = CancellationSource.linked(read token)
+    var mine = CancellationSource.linked(token)
     mine.cancelAfter(5)
 }
 
 async Result<void, IoError> main() {
     var parent = CancellationSource()
-    var child = CancellationSource.linked(read parent.token())
-    var other = CancellationSource.linked(read parent.token())
+    var child = CancellationSource.linked(parent.token())
+    var other = CancellationSource.linked(parent.token())
     other.cancel()
     print($"other cancelled, parent {parent.isCancelled()}, child {child.isCancelled()}")
     parent.cancel()
     print($"parent cancelled, child {child.isCancelled()}")
 
-    var plain = CancellationSource.linked(read CancellationToken.None)
+    var plain = CancellationSource.linked(CancellationToken.None)
     print($"linked to None: {plain.isCancelled()}")
     plain.cancel()
     print($"cancelled by itself: {plain.isCancelled()}")
 
-    var late = CancellationSource.linked(read parent.token())
+    var late = CancellationSource.linked(parent.token())
     print($"linked to a cancelled source: {late.isCancelled()}")
 
     // Three generations: the first cancels the last.
     var first = CancellationSource()
-    var second = CancellationSource.linked(read first.token())
-    var third = CancellationSource.linked(read second.token())
+    var second = CancellationSource.linked(first.token())
+    var third = CancellationSource.linked(second.token())
     first.cancel()
     print($"chain: {second.isCancelled()} {third.isCancelled()}")
 
     // Children let go of before the parent is cancelled leave its list.
     var keeper = CancellationSource()
     for _ in 0..100 {
-        var gone = CancellationSource.linked(read keeper.token())
+        var gone = CancellationSource.linked(keeper.token())
         if gone.isCancelled() {
             print("never")
         }
     }
-    var kept = CancellationSource.linked(read keeper.token())
+    var kept = CancellationSource.linked(keeper.token())
     keeper.cancel()
     print($"after 100 gone: {kept.isCancelled()}")
 
@@ -74,7 +74,7 @@ async Result<void, IoError> main() {
     }
 
     var held = CancellationSource()
-    leaveToTheClock(read held.token())
+    leaveToTheClock(held.token())
     await Task.delay(50)
     print($"the clock let it go, the source {held.isCancelled()}")
     held.cancel()
@@ -83,5 +83,5 @@ async Result<void, IoError> main() {
 
 CancellationSource makeOrphan() {
     var parent = CancellationSource()
-    return CancellationSource.linked(read parent.token())
+    return CancellationSource.linked(parent.token())
 }

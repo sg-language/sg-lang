@@ -31,7 +31,7 @@ int runLocal(ref Vm vm, read Program p) {
             SetLocal => {
                 var slot = (nint)p.code[ip]
                 ip += 1
-                vm.stack[slots + slot] = peek(read vm, 0)
+                vm.stack[slots + slot] = peek(vm, 0)
             }
             GetGlobal => {
                 var name = asObj(p.constants[constants + (nint)p.code[ip]])
@@ -45,7 +45,7 @@ int runLocal(ref Vm vm, read Program p) {
                 }
                 if !found {
                     vm.frames[fi].ip = ip
-                    runtimeErrorNamed(ref vm, read p, "Undefined variable '", name, "'.")
+                    runtimeErrorNamed(ref vm, p, "Undefined variable '", name, "'.")
                     return InterpretRuntimeError
                 }
                 push(ref vm, value)
@@ -54,9 +54,9 @@ int runLocal(ref Vm vm, read Program p) {
                 var name = asObj(p.constants[constants + (nint)p.code[ip]])
                 ip += 1
                 if !vm.globals.contains(name) {
-                    countBytes(ref vm, read p, tableGrowth(vm.globals.length()))
+                    countBytes(ref vm, p, tableGrowth(vm.globals.length()))
                 }
-                var value = peek(read vm, 0)
+                var value = peek(vm, 0)
                 var slot = vm.globals.getOrAdd(name, value)
                 slot = value
                 _ = pop(ref vm)
@@ -66,28 +66,28 @@ int runLocal(ref Vm vm, read Program p) {
                 ip += 1
                 if !vm.globals.contains(name) {
                     vm.frames[fi].ip = ip
-                    runtimeErrorNamed(ref vm, read p, "Undefined variable '", name, "'.")
+                    runtimeErrorNamed(ref vm, p, "Undefined variable '", name, "'.")
                     return InterpretRuntimeError
                 }
-                vm.globals[name] = peek(read vm, 0)
+                vm.globals[name] = peek(vm, 0)
             }
             GetUpvalue => {
                 var slot = (nint)p.code[ip]
                 ip += 1
-                push(ref vm, readUpvalue(read vm, vm.frames[fi].closure, slot))
+                push(ref vm, readUpvalue(vm, vm.frames[fi].closure, slot))
             }
             SetUpvalue => {
                 var slot = (nint)p.code[ip]
                 ip += 1
-                writeUpvalue(ref vm, vm.frames[fi].closure, slot, peek(read vm, 0))
+                writeUpvalue(ref vm, vm.frames[fi].closure, slot, peek(vm, 0))
             }
             GetProperty => {
-                if !isObjType(read vm, peek(read vm, 0), KindInstance) {
+                if !isObjType(vm, peek(vm, 0), KindInstance) {
                     vm.frames[fi].ip = ip
-                    runtimeError(ref vm, read p, "Only instances have properties.".asBytes())
+                    runtimeError(ref vm, p, "Only instances have properties.".asBytes())
                     return InterpretRuntimeError
                 }
-                var instance = asObj(peek(read vm, 0))
+                var instance = asObj(peek(vm, 0))
                 var name = asObj(p.constants[constants + (nint)p.code[ip]])
                 ip += 1
                 ulong value = NilVal
@@ -107,21 +107,21 @@ int runLocal(ref Vm vm, read Program p) {
                     push(ref vm, value)
                 } else {
                     vm.frames[fi].ip = ip
-                    if !bindMethod(ref vm, read p, klass, name) {
+                    if !bindMethod(ref vm, p, klass, name) {
                         return InterpretRuntimeError
                     }
                 }
             }
             SetProperty => {
-                if !isObjType(read vm, peek(read vm, 1), KindInstance) {
+                if !isObjType(vm, peek(vm, 1), KindInstance) {
                     vm.frames[fi].ip = ip
-                    runtimeError(ref vm, read p, "Only instances have fields.".asBytes())
+                    runtimeError(ref vm, p, "Only instances have fields.".asBytes())
                     return InterpretRuntimeError
                 }
-                var instance = asObj(peek(read vm, 1))
+                var instance = asObj(peek(vm, 1))
                 var name = asObj(p.constants[constants + (nint)p.code[ip]])
                 ip += 1
-                tableSet(ref vm, read p, instance, name, peek(read vm, 0))
+                tableSet(ref vm, p, instance, name, peek(vm, 0))
                 var value = pop(ref vm)
                 _ = pop(ref vm)
                 push(ref vm, value)
@@ -131,7 +131,7 @@ int runLocal(ref Vm vm, read Program p) {
                 ip += 1
                 var superclass = asObj(pop(ref vm))
                 vm.frames[fi].ip = ip
-                if !bindMethod(ref vm, read p, superclass, name) {
+                if !bindMethod(ref vm, p, superclass, name) {
                     return InterpretRuntimeError
                 }
             }
@@ -141,9 +141,9 @@ int runLocal(ref Vm vm, read Program p) {
                 push(ref vm, boolVal(valuesEqual(a, b)))
             }
             Greater => {
-                if !isNumber(peek(read vm, 0)) || !isNumber(peek(read vm, 1)) {
+                if !isNumber(peek(vm, 0)) || !isNumber(peek(vm, 1)) {
                     vm.frames[fi].ip = ip
-                    runtimeError(ref vm, read p, "Operands must be numbers.".asBytes())
+                    runtimeError(ref vm, p, "Operands must be numbers.".asBytes())
                     return InterpretRuntimeError
                 }
                 var b = asNumber(pop(ref vm))
@@ -151,9 +151,9 @@ int runLocal(ref Vm vm, read Program p) {
                 push(ref vm, boolVal(a > b))
             }
             Less => {
-                if !isNumber(peek(read vm, 0)) || !isNumber(peek(read vm, 1)) {
+                if !isNumber(peek(vm, 0)) || !isNumber(peek(vm, 1)) {
                     vm.frames[fi].ip = ip
-                    runtimeError(ref vm, read p, "Operands must be numbers.".asBytes())
+                    runtimeError(ref vm, p, "Operands must be numbers.".asBytes())
                     return InterpretRuntimeError
                 }
                 var b = asNumber(pop(ref vm))
@@ -161,22 +161,22 @@ int runLocal(ref Vm vm, read Program p) {
                 push(ref vm, boolVal(a < b))
             }
             Add => {
-                if isObjType(read vm, peek(read vm, 0), KindString) && isObjType(read vm, peek(read vm, 1), KindString) {
-                    concatenate(ref vm, read p)
-                } else if isNumber(peek(read vm, 0)) && isNumber(peek(read vm, 1)) {
+                if isObjType(vm, peek(vm, 0), KindString) && isObjType(vm, peek(vm, 1), KindString) {
+                    concatenate(ref vm, p)
+                } else if isNumber(peek(vm, 0)) && isNumber(peek(vm, 1)) {
                     var b = asNumber(pop(ref vm))
                     var a = asNumber(pop(ref vm))
                     push(ref vm, numberVal(a + b))
                 } else {
                     vm.frames[fi].ip = ip
-                    runtimeError(ref vm, read p, "Operands must be two numbers or two strings.".asBytes())
+                    runtimeError(ref vm, p, "Operands must be two numbers or two strings.".asBytes())
                     return InterpretRuntimeError
                 }
             }
             Subtract => {
-                if !isNumber(peek(read vm, 0)) || !isNumber(peek(read vm, 1)) {
+                if !isNumber(peek(vm, 0)) || !isNumber(peek(vm, 1)) {
                     vm.frames[fi].ip = ip
-                    runtimeError(ref vm, read p, "Operands must be numbers.".asBytes())
+                    runtimeError(ref vm, p, "Operands must be numbers.".asBytes())
                     return InterpretRuntimeError
                 }
                 var b = asNumber(pop(ref vm))
@@ -184,9 +184,9 @@ int runLocal(ref Vm vm, read Program p) {
                 push(ref vm, numberVal(a - b))
             }
             Multiply => {
-                if !isNumber(peek(read vm, 0)) || !isNumber(peek(read vm, 1)) {
+                if !isNumber(peek(vm, 0)) || !isNumber(peek(vm, 1)) {
                     vm.frames[fi].ip = ip
-                    runtimeError(ref vm, read p, "Operands must be numbers.".asBytes())
+                    runtimeError(ref vm, p, "Operands must be numbers.".asBytes())
                     return InterpretRuntimeError
                 }
                 var b = asNumber(pop(ref vm))
@@ -194,9 +194,9 @@ int runLocal(ref Vm vm, read Program p) {
                 push(ref vm, numberVal(a * b))
             }
             Divide => {
-                if !isNumber(peek(read vm, 0)) || !isNumber(peek(read vm, 1)) {
+                if !isNumber(peek(vm, 0)) || !isNumber(peek(vm, 1)) {
                     vm.frames[fi].ip = ip
-                    runtimeError(ref vm, read p, "Operands must be numbers.".asBytes())
+                    runtimeError(ref vm, p, "Operands must be numbers.".asBytes())
                     return InterpretRuntimeError
                 }
                 var b = asNumber(pop(ref vm))
@@ -208,9 +208,9 @@ int runLocal(ref Vm vm, read Program p) {
                 push(ref vm, boolVal(isFalsey(value)))
             }
             Negate => {
-                if !isNumber(peek(read vm, 0)) {
+                if !isNumber(peek(vm, 0)) {
                     vm.frames[fi].ip = ip
-                    runtimeError(ref vm, read p, "Operand must be a number.".asBytes())
+                    runtimeError(ref vm, p, "Operand must be a number.".asBytes())
                     return InterpretRuntimeError
                 }
                 var value = pop(ref vm)
@@ -218,7 +218,7 @@ int runLocal(ref Vm vm, read Program p) {
             }
             Print => {
                 var value = pop(ref vm)
-                printValue(read vm, read p, value)
+                printValue(vm, p, value)
                 _ = Stdout.write("\n")
             }
             Jump => {
@@ -228,7 +228,7 @@ int runLocal(ref Vm vm, read Program p) {
             JumpIfFalse => {
                 var offset = ((nint)p.code[ip] << 8) | (nint)p.code[ip + 1]
                 ip += 2
-                if isFalsey(peek(read vm, 0)) {
+                if isFalsey(peek(vm, 0)) {
                     ip += offset
                 }
             }
@@ -241,7 +241,7 @@ int runLocal(ref Vm vm, read Program p) {
                 var argCount = (int)p.code[ip]
                 ip += 1
                 vm.frames[fi].ip = ip
-                if !callValue(ref vm, read p, peek(read vm, (nint)argCount), argCount) {
+                if !callValue(ref vm, p, peek(vm, (nint)argCount), argCount) {
                     return InterpretRuntimeError
                 }
                 fi = vm.frameCount - 1
@@ -254,7 +254,7 @@ int runLocal(ref Vm vm, read Program p) {
                 var argCount = (int)p.code[ip + 1]
                 ip += 2
                 vm.frames[fi].ip = ip
-                if !invoke(ref vm, read p, method, argCount) {
+                if !invoke(ref vm, p, method, argCount) {
                     return InterpretRuntimeError
                 }
                 fi = vm.frameCount - 1
@@ -268,7 +268,7 @@ int runLocal(ref Vm vm, read Program p) {
                 ip += 2
                 var superclass = asObj(pop(ref vm))
                 vm.frames[fi].ip = ip
-                if !invokeFromClass(ref vm, read p, superclass, method, argCount) {
+                if !invokeFromClass(ref vm, p, superclass, method, argCount) {
                     return InterpretRuntimeError
                 }
                 fi = vm.frameCount - 1
@@ -285,7 +285,7 @@ int runLocal(ref Vm vm, read Program p) {
                 }
                 var count = (nint)p.functions[index].upvalueCount
                 var upvalues = List<nint>.repeat(NoObj, count)
-                var closure = allocate(ref vm, read p, Obj.Closure(index, upvalues), SizeClosure + count * 8)
+                var closure = allocate(ref vm, p, Obj.Closure(index, upvalues), SizeClosure + count * 8)
                 push(ref vm, objVal(closure))
                 for i in 0..count {
                     var isLocal = p.code[ip]
@@ -293,7 +293,7 @@ int runLocal(ref Vm vm, read Program p) {
                     ip += 2
                     nint upvalue = NoObj
                     if isLocal != 0 {
-                        upvalue = captureUpvalue(ref vm, read p, slots + at)
+                        upvalue = captureUpvalue(ref vm, p, slots + at)
                     } else if vm.objects[vm.frames[fi].closure] is Closure(_, enclosing) {
                         upvalue = enclosing[at]
                     }
@@ -325,17 +325,17 @@ int runLocal(ref Vm vm, read Program p) {
             Class => {
                 var name = asObj(p.constants[constants + (nint)p.code[ip]])
                 ip += 1
-                var klass = allocate(ref vm, read p, Obj.Class(name, HashMap<nint, ulong>()), SizeClass)
+                var klass = allocate(ref vm, p, Obj.Class(name, HashMap<nint, ulong>()), SizeClass)
                 push(ref vm, objVal(klass))
             }
             Inherit => {
-                var superclass = peek(read vm, 1)
-                if !isObjType(read vm, superclass, KindClass) {
+                var superclass = peek(vm, 1)
+                if !isObjType(vm, superclass, KindClass) {
                     vm.frames[fi].ip = ip
-                    runtimeError(ref vm, read p, "Superclass must be a class.".asBytes())
+                    runtimeError(ref vm, p, "Superclass must be a class.".asBytes())
                     return InterpretRuntimeError
                 }
-                var subclass = asObj(peek(read vm, 0))
+                var subclass = asObj(peek(vm, 0))
                 var inherited = List<nint>()
                 var bodies = List<ulong>()
                 if vm.objects[asObj(superclass)] is Class(_, methods) {
@@ -345,7 +345,7 @@ int runLocal(ref Vm vm, read Program p) {
                     }
                 }
                 for i in 0..inherited.length() {
-                    tableSet(ref vm, read p, subclass, inherited[i], bodies[i])
+                    tableSet(ref vm, p, subclass, inherited[i], bodies[i])
                 }
                 // Subclass.
                 _ = pop(ref vm)
@@ -353,7 +353,7 @@ int runLocal(ref Vm vm, read Program p) {
             Method => {
                 var name = asObj(p.constants[constants + (nint)p.code[ip]])
                 ip += 1
-                defineMethod(ref vm, read p, name)
+                defineMethod(ref vm, p, name)
             }
         }
     }

@@ -6,5 +6,5 @@ List<read string> words(read string text) {
 
 void main() {
     var text = "a b".clone()
-    print(words(read text).length())
+    print(words(text).length())
 }

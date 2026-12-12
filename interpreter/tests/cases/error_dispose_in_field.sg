@@ -11,6 +11,6 @@ struct Outer<from source> {
 }
 void main() {
     var text = "a long text that lives on the heap one".clone()
-    var o = Outer { g = Guard { text = read text } }
+    var o = Outer { g = Guard { text = text } }
     text = "a new long text that lives on the heap two".clone()
 }

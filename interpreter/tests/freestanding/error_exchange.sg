@@ -6,7 +6,7 @@ extern {
 
 export void start() {
     var secret = byte[32]
-    var mine = X25519(read secret)
+    var mine = X25519(secret)
     var value = mine.publicValue()
     unsafe board_write(value.pointer(), 32)
 }

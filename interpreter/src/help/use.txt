@@ -109,7 +109,7 @@ EXAMPLES
              print(notes.name)
              var words = std.List<string>()
              words.add("sg")
-             match std.File.readText(read "/no/such/file.txt") {
+             match std.File.readText("/no/such/file.txt") {
                  Ok(text) => print(text)
                  Error(NotFound) => print("not there")
                  Error(other) => print(other)

@@ -67,8 +67,8 @@ panic: -28 is below zero
 FAIL  format: through a function of the package
 panic: -11 is below zero
   --> placedpanic/main.sg:113:5
- 113 |     places.show(read label)
-     |     ^^^^^^^^^^^^^^^^^^^^^^^
+ 113 |     places.show(label)
+     |     ^^^^^^^^^^^^^^^^^^
 FAIL  format: written to a stream
 panic: -12 is below zero
   --> placedpanic/main.sg:118:26

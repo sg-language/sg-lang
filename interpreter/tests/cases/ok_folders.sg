@@ -47,7 +47,7 @@ public struct Folder {
             cur = share cur.parent
         }
         names.reverse()
-        return string.join("/", read names)
+        return string.join("/", names)
     }
 }
 
@@ -104,11 +104,11 @@ void report(read TopList top) {
 
 void main() {
     var root = new FolderRef("root", null)
-    addFile(read root, "docs/2026", 1200)
-    addFile(read root, "docs/2025", 800)
-    addFile(read root, "photos", 5000)
+    addFile(root, "docs/2026", 1200)
+    addFile(root, "docs/2025", 800)
+    addFile(root, "photos", 5000)
 
     var top = TopList(3)
-    collect(read root, ref top)
-    report(read top)
+    collect(root, ref top)
+    report(top)
 }

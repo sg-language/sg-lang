@@ -35,7 +35,7 @@ void main() {
     nint key = 0
     for _ in 0..300000000 {
         key = (key * 5 + 7) % 1024
-        var record = find(read records, key)
+        var record = find(records, key)
         if record is not null {
             sum += record.weight + record.id
         } else {

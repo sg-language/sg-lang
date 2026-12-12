@@ -75,11 +75,11 @@ extern {
 
 void main() {
     var name = CString.from("pasha") ?? panic("a zero byte inside")
-    print(unsafe strlen(read name))
+    print(unsafe strlen(name))
     print((char)unsafe toupper((int)'p'))
     var count = CString.from("42 cats") ?? panic("a zero byte inside")
     unsafe {
-        var n = atoi(read count)
+        var n = atoi(count)
         print(n + 1)
     }
 }
@@ -148,7 +148,7 @@ void main() {
     print($"{whole} and {part}")
 
     var name = CString.from("Pasha") ?? panic("a zero byte inside")
-    var copy = unsafe strdup(read name)
+    var copy = unsafe strdup(name)
     unsafe {
         copy[0] = (byte)'p'
     }
@@ -178,12 +178,12 @@ void main() {
     var line = List<byte>.repeat(0, 64)
     var format = CString.from("%-6s|%5d|%08.3f|%lx") ?? panic("a zero byte inside")
     var name = CString.from("tea") ?? panic("a zero byte inside")
-    var written = unsafe snprintf(line.pointer(), (nuint)line.length(), read format, read name, (int)42, (double)3.14159, (long)255)
+    var written = unsafe snprintf(line.pointer(), (nuint)line.length(), format, read name, (int)42, (double)3.14159, (long)255)
     print(written)
     print(string.fromUtf8(line[0..written]) ?? "not UTF-8")
 
     var small = List<byte>.repeat(0, 8)
-    var needed = unsafe snprintf(small.pointer(), (nuint)small.length(), read format, read name, (int)42, (double)3.14159, (long)255)
+    var needed = unsafe snprintf(small.pointer(), (nuint)small.length(), format, read name, (int)42, (double)3.14159, (long)255)
     print(needed)
     print(string.fromUtf8(small[0..7]) ?? "not UTF-8")
 }
@@ -268,7 +268,7 @@ public long? parseIn(read string text, int base) {
     var c = CString.from(text) ?? return null
     raw byte end = null
     C.setErrno(0)
-    var value = unsafe strtoll(read c, ref end, base)
+    var value = unsafe strtoll(c, ref end, base)
     if C.errno() != 0 || unsafe end[0] != 0 {
         return null
     }
@@ -326,7 +326,7 @@ extern {
 
 void main() {
     var name = CString.from("HOME") ?? panic("a zero byte inside")
-    print(unsafe getenv(read name))
+    print(unsafe getenv(name))
 }
 ```
 
@@ -370,16 +370,16 @@ extern {
 
 void main() {
     var format = CString.from("%ld seconds\n") ?? panic("a zero byte inside")
-    _ = unsafe printf(read format, 30)
+    _ = unsafe printf(format, 30)
 }
 ```
 
 ```text
 error: this number has no type of its own, and C reads it after `...` as whatever it looks for
   C reads each value after `...` as the type the function looks for, and only the call says what it gives
-  --> example.sg:7:36
- 7 |     _ = unsafe printf(read format, 30)
-   |                                    ^^
+  --> example.sg:7:31
+ 7 |     _ = unsafe printf(format, 30)
+   |                               ^^
   hint: say what C reads: `(int)30`, or `(long)30` where C takes a `long`
 ```
 
@@ -438,7 +438,7 @@ void main() {
     var line = List<byte>.repeat(0, 32)
     var at = line.pointer()
     var format = CString.from("%d") ?? panic("a zero byte inside")
-    _ = unsafe snprintf(at, 32, read format, (int)7)
+    _ = unsafe snprintf(at, 32, format, (int)7)
 }
 ```
 

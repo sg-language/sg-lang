@@ -60,7 +60,7 @@ public struct SqliteDriver : IDriver {
         var name = CString.from(path) ?? return Error(DbError.CannotConnect("a zero byte inside the path"))
         raw sqlite3 db = null
         // 0x10006: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX.
-        var code = unsafe sqlite3_open_v2(read name, ref db, 0x10006, null)
+        var code = unsafe sqlite3_open_v2(name, ref db, 0x10006, null)
         if code != 0 {
             if db == null {
                 return Error(DbError.CannotConnect(codeText(code)))
@@ -381,14 +381,14 @@ struct SqliteRows : IRows, IDisposable {
     }
 
     public read string name(read this, nint column) {
-        return read this.names[column]
+        return this.names[column]
     }
 
     public read DbValue value(read this, nint column) {
         if !this.live {
             panic("no row to read a value of: next() gives true while there is one")
         }
-        return read this.row[column]
+        return this.row[column]
     }
 
     void dispose(ref this) {

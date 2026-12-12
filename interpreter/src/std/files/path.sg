@@ -43,7 +43,7 @@ public struct Path {
             return
         }
         if path.length() == 0 {
-            path.write(read name)
+            path.write(name)
             return
         }
         var tail = name[Path.rootLength(name)..]
@@ -54,7 +54,7 @@ public struct Path {
                 path.write('\\')
             }
         }
-        path.write(read tail)
+        path.write(tail)
     }
 
     // `folder` and `name` joined as `join` joins them, for a name that comes from outside the

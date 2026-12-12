@@ -8,17 +8,17 @@ void key(read byte[] bytes) {
 
 void nonce(read byte[] bytes) {
     var secret = byte[32]
-    var key = ChaCha20Poly1305(read secret)
+    var key = ChaCha20Poly1305(secret)
     var sealed = List<byte>.repeat(0, 16)
     key.seal(bytes[0..12], "".asBytes(), "".asBytes(), ref sealed)
 }
 
 void eight() {
     var secret = byte[32]
-    var key = ChaCha20Poly1305(read secret)
+    var key = ChaCha20Poly1305(secret)
     var sealed = List<byte>.repeat(0, 16)
     var nonce = byte[8]
-    key.seal(read nonce, "".asBytes(), "".asBytes(), ref sealed)
+    key.seal(nonce, "".asBytes(), "".asBytes(), ref sealed)
 }
 
 void fields() {
@@ -28,8 +28,8 @@ void fields() {
 
 void compared() {
     var secret = byte[32]
-    var a = ChaCha20Poly1305(read secret)
-    var b = ChaCha20Poly1305(read secret)
+    var a = ChaCha20Poly1305(secret)
+    var b = ChaCha20Poly1305(secret)
     print(a == b)
 }
 
@@ -39,7 +39,7 @@ void taken(ChaCha20Poly1305 key) {
 
 void twice() {
     var secret = byte[32]
-    var a = ChaCha20Poly1305(read secret)
+    var a = ChaCha20Poly1305(secret)
     taken(a)
     print(a)
 }

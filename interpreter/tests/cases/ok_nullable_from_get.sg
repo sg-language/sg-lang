@@ -29,9 +29,9 @@ void main() {
     var empty = List<int>()
     int? a = xs.get(1)
     int? b = xs.get(9)
-    print($"{a ?? -1} {b ?? -1} {first(read xs) ?? -1} {first(read empty) ?? -1}")
+    print($"{a ?? -1} {b ?? -1} {first(xs) ?? -1} {first(empty) ?? -1}")
     var places = HashMap<string, nint> { {"a", 3} }
-    print($"{place(read places, "a") ?? -1} {place(read places, "z") ?? -1}")
+    print($"{place(places, "a") ?? -1} {place(places, "z") ?? -1}")
     print($"{describe(xs.get(0))} {describe(empty.get(0))}")
     var points = List<Point> { Point { x = 1, y = 2 } }
     Point? p = points.get(0)

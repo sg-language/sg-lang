@@ -498,7 +498,7 @@ const SHARED_RUNTIME: &str = concat!("\n", include_str!("runtime/shared.c"));
 /// source is a count of owners, a flag, and the delays that look at it.
 const TASK_RUNTIME: &str = concat!("\n", include_str!("runtime/task.c"));
 
-/// `lock (read token) ... when` (2386): after `TASK_RUNTIME`, which has the token and the clock, and
+/// `lock (token) ... when` (2386): after `TASK_RUNTIME`, which has the token and the clock, and
 /// `SHARED_RUNTIME`, which has the waits of `lock ... when`.
 const WHEN_TOLD_RUNTIME: &str = concat!("\n", include_str!("runtime/when_told.c"));
 
@@ -6256,7 +6256,7 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// `data.indexOf(read part)` of bytes: where the run first lies, found by the search of a
+    /// `data.indexOf(part)` of bytes: where the run first lies, found by the search of a
     /// text, `sg_find` (choice 1843). The receiver, a list, an array or a slice, is looked at as a
     /// slice.
     fn find_run(&mut self, recv: &'a Expr, args: &'a [Expr], expr: &'a Expr) -> Res<String> {
@@ -8874,12 +8874,12 @@ impl<'a> Emitter<'a> {
                     _ => None,
                 };
                 // A field that borrows is pointed at something else, as a `read` variable is
-                // (`slot.text = read other`): the field itself is written, not what it points at.
+                // (`slot.text = other`): the field itself is written, not what it points at.
                 let field = match &target.kind {
                     ExprKind::Field { recv, name, .. } if target.ty.is_borrow() => Some((recv, name)),
                     _ => None,
                 };
-                // The same of an item that borrows (`words[0] = read other`, a `List<read string>`):
+                // The same of an item that borrows (`words[0] = other`, a `List<read string>`):
                 // the item is pointed at something else, and what it pointed at is not dropped
                 // (choice 2601).
                 let item = matches!(target.kind, ExprKind::Index { .. }) && target.ty.is_borrow();
@@ -9439,7 +9439,7 @@ impl<'a> Emitter<'a> {
         name.strip_suffix(&format!("_y{id}")).unwrap_or(name).to_string()
     }
 
-    /// `for x in items(read xs) { ... }` over an iterator function (choices 2865-2888). The
+    /// `for x in items(xs) { ... }` over an iterator function (choices 2865-2888). The
     /// body is written as a function of C of its own, which reaches the variables of this
     /// function by their addresses, and the call runs the copy of the iterator function made
     /// for that body: the copy calls the body by its name at each `yield`, so the C compiler
@@ -13446,7 +13446,7 @@ impl<'a> Emitter<'a> {
             return Ok(temp);
         }
         match &inner.kind {
-            // `await System.waitAsync(pid, read token, ref ended)`: a thread waits for the end of
+            // `await System.waitAsync(pid, token, ref ended)`: a thread waits for the end of
             // the program while the task waits for the thread; the program is then taken away
             // here, at once.
             ExprKind::Method { args, callee: Callee::System(SystemCall::WaitAsync), .. } => {
@@ -13509,7 +13509,7 @@ impl<'a> Emitter<'a> {
                 }
                 result(self, format!("({op}.code ? ({gives}){{ .tag = 1, .u.v1 = {{ {op}.code == SG_CUT ? sg_io_cancelled() : sg_io_error({op}.code) }} }} : ({gives}){{ .tag = 0 }})"))
             }
-            // `await System.lookupAsync(host, ref bits, read token)`: the name is looked up on a thread
+            // `await System.lookupAsync(host, ref bits, token)`: the name is looked up on a thread
             // of input and output while the task waits.
             ExprKind::Method { args, callee: Callee::System(SystemCall::LookupAsync), .. } => {
                 self.made.extend(["net", "udp", "net async", "udp async", "async io", "tasks"].map(str::to_string));
@@ -13532,7 +13532,7 @@ impl<'a> Emitter<'a> {
                     "({wait}.state == SG_CANCELLED ? ({gives}){{ .tag = 1, .u.v1 = {{ sg_io_cancelled() }} }} : {wait}.code ? ({gives}){{ .tag = 1, .u.v1 = {{ sg_io_error({wait}.code) }} }} : ({gives}){{ .tag = 0 }})"
                 ))
             }
-            // `await System.watchWaitAsync(watcher, read token)`: the task waits until the watcher
+            // `await System.watchWaitAsync(watcher, token)`: the task waits until the watcher
             // keeps a change or its folder is gone, or the token is cancelled.
             ExprKind::Method { args, callee: Callee::System(SystemCall::WatchWaitAsync), .. } => {
                 self.made.extend(["watch", "watch async", "io", "files", "async io", "tasks"].map(str::to_string));
@@ -13545,7 +13545,7 @@ impl<'a> Emitter<'a> {
                 let ctype = self.ctype(&expr.ty, expr.span)?;
                 result(self, format!("({wait}.state == SG_CANCELLED ? ({ctype}){{ .tag = 1 }} : ({ctype}){{ .tag = 0 }})"))
             }
-            // `await System.signalNextAsync(listener, read token, ref kind)`: the task waits until the
+            // `await System.signalNextAsync(listener, token, ref kind)`: the task waits until the
             // relay of the signals hands its listener one, or the token is cancelled.
             ExprKind::Method { args, callee: Callee::System(SystemCall::SignalNextAsync), .. } => {
                 self.made.extend(["signals", "signals async", "async io", "tasks"].map(str::to_string));
@@ -14042,7 +14042,7 @@ impl<'a> Emitter<'a> {
         format!("({code} == 0 ? ({gives}){{ .tag = 0 }} : ({gives}){{ .tag = 1, .u.v1 = {{ {code} == -2 ? sg_io_cancelled() : sg_io_error({code}) }} }})")
     }
 
-    /// `await File.readTextAsync(path)`, `await Stdin.readLineAsync(ref line, read token)`: the
+    /// `await File.readTextAsync(path)`, `await Stdin.readLineAsync(ref line, token)`: the
     /// function of the glue `fname`, which takes `params`, is done on a thread of input and
     /// output (`ASYNC_IO_RUNTIME`) while the task waits. Its arguments, and the room for what it
     /// gives, are a block in the frame (`sg_io_F`), written by a function that takes them as the
@@ -15607,7 +15607,7 @@ impl<'a> Emitter<'a> {
             ExprKind::Borrow { expr: inner, .. } if inner.is_place() => self.address(inner),
             // A value that has no name, lent: it is kept until the statement ends.
             ExprKind::Borrow { expr: inner, .. } if !inner.ty.is_borrow() => Ok(format!("(&{})", self.look(inner)?)),
-            // What a call lends, lent again (`show(read names.carried(0))`): the same pointer.
+            // What a call lends, lent again (`show(names.carried(0))`): the same pointer.
             ExprKind::Borrow { expr: inner, .. } => self.value(inner),
             // A value of an enum, and `Ok(...)` and `Error(...)` of a `Result`.
             ExprKind::Variant { index, args, .. } => {

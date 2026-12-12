@@ -18,7 +18,7 @@ Result<void, IoError> main() {
     var listener = try TcpListener.bind("127.0.0.1:0")
     var port = listener.port()
     var server = Task.run(serve, share count, listener)
-    var conn = try TcpStream.connect(read $"127.0.0.1:{port}".toString())
+    var conn = try TcpStream.connect($"127.0.0.1:{port}".toString())
     var answer = byte[2](0)
     lock count as c {
         try File.writeText("main.txt", "in the lock")

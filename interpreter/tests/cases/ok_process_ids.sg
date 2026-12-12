@@ -12,7 +12,7 @@ Command tool(read string[] steps) {
 Result<void, ProcessError> main() {
     var me = Process.currentId()
     print($"mine: {me > 0}, parent: {Process.parentId() > 0}, not the same: {me != Process.parentId()}")
-    var child = tool(read List<string> { "pid", "ppid" })
+    var child = tool(List<string> { "pid", "ppid" })
     child.pipeOutput()
     var process = try child.start()
     var output = process.takeOutput() ?? panic("asked for with pipeOutput")
@@ -28,14 +28,14 @@ Result<void, ProcessError> main() {
     print($"ended: {ended}")
 
     // By number: stopped as `kill` stops it.
-    var sleeper = try tool(read List<string> { "sleep=10000" }).start()
+    var sleeper = try tool(List<string> { "sleep=10000" }).start()
     match Process.killId(sleeper.id()) {
         Ok => print("killed by its number")
         Error(cause) => print($"kill: {cause}")
     }
     var stopped = try sleeper.wait()
     print($"stopped: {stopped}")
-    var polite = try tool(read List<string> { "sleep=10000" }).start()
+    var polite = try tool(List<string> { "sleep=10000" }).start()
     var politeId = polite.id()
     match Process.signalId(politeId, Signal.Terminate) {
         Ok => print("asked by its number")

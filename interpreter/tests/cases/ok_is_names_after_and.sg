@@ -26,7 +26,7 @@ string name(int i) {
 
 int firstBig(int limit) {
     var i = 0
-    while i < limit && issue(i, read name(i)) is Ok(t) {
+    while i < limit && issue(i, name(i)) is Ok(t) {
         if t.number >= 2 {
             return t.number
         }
@@ -38,32 +38,32 @@ int firstBig(int limit) {
 void main() {
     var open = true
     print("if, made and used:")
-    if open && issue(1, read name(1)) is Ok(t) {
+    if open && issue(1, name(1)) is Ok(t) {
         print($"  {t.number} for {t.owner}")
     }
     print("if, not made:")
-    if !open && issue(2, read name(2)) is Ok(t) {
+    if !open && issue(2, name(2)) is Ok(t) {
         print($"  {t.number}")
     }
     print("if, made but not matched:")
-    if open && issue(-3, read name(3)) is Ok(t) {
+    if open && issue(-3, name(3)) is Ok(t) {
         print($"  {t.number}")
     } else {
         print("  else")
     }
     print("or, with is not:")
-    if !open || issue(4, read name(4)) is not Ok(t) {
+    if !open || issue(4, name(4)) is not Ok(t) {
         print("  none")
     } else {
         print($"  {t.number} for {t.owner}")
     }
     print("a further test on the names:")
-    if open && issue(5, read name(5)) is Ok(t) && t.owner.length() > 3 {
+    if open && issue(5, name(5)) is Ok(t) && t.owner.length() > 3 {
         print($"  {t.owner}")
     }
     print("while, a round each:")
     var n = 0
-    while n < 3 && issue(10 + n, read name(n)) is Ok(t) {
+    while n < 3 && issue(10 + n, name(n)) is Ok(t) {
         print($"  round {t.number}")
         n += 1
         if t.number == 11 {
@@ -72,7 +72,7 @@ void main() {
     }
     print("while, a break:")
     n = 0
-    while n < 9 && issue(20 + n, read name(n)) is Ok(t) {
+    while n < 9 && issue(20 + n, name(n)) is Ok(t) {
         if t.number == 21 {
             break
         }
@@ -81,7 +81,7 @@ void main() {
     print("return from inside:")
     print(firstBig(9))
     print("?: with the names:")
-    var said = open && issue(30, read name(30)) is Ok(t) ? t.number : 0
+    var said = open && issue(30, name(30)) is Ok(t) ? t.number : 0
     print($"  {said}")
     print("end")
 }

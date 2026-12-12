@@ -104,7 +104,7 @@ void main() {
     print(b.state == State.Busy)
 
     // Lent where a `read Counter` or a `ref Counter` goes.
-    print(countOf(read a))
+    print(countOf(a))
     reset(ref b)
     print(a.count)
 

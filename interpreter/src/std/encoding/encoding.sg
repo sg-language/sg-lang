@@ -175,50 +175,50 @@ public struct Base64 {
     // The bytes in the standard alphabet (`+` and `/`), padded with `=` to a multiple of four.
     public string encode(read byte[] data) {
         var text = string.withCapacity((data.length() + 2) / 3 * 4)
-        base64EncodeInto(ref text, data, read Base64Digits, true)
+        base64EncodeInto(ref text, data, Base64Digits, true)
         return text
     }
 
     // The bytes in the alphabet safe in a URL or a file name (`-` and `_`), without padding.
     public string encodeUrl(read byte[] data) {
         var text = string.withCapacity((data.length() + 2) / 3 * 4)
-        base64EncodeInto(ref text, data, read Base64UrlDigits, false)
+        base64EncodeInto(ref text, data, Base64UrlDigits, false)
         return text
     }
 
     // The digits of `encode` written at the end of `target`, with no text made for them.
     public void encodeInto(ref string target, read byte[] data) {
-        base64EncodeInto(ref target, data, read Base64Digits, true)
+        base64EncodeInto(ref target, data, Base64Digits, true)
     }
 
     // The digits of `encodeUrl` written at the end of `target`.
     public void encodeUrlInto(ref string target, read byte[] data) {
-        base64EncodeInto(ref target, data, read Base64UrlDigits, false)
+        base64EncodeInto(ref target, data, Base64UrlDigits, false)
     }
 
     // The bytes of a text in the standard alphabet, padded.
     public Result<List<byte>, EncodingError> decode(read string text) {
         var bytes = List<byte>.withCapacity(text.length() / 4 * 3 + 2)
-        try base64DecodeInto(ref bytes, text, read Base64Values, true)
+        try base64DecodeInto(ref bytes, text, Base64Values, true)
         return Ok(bytes)
     }
 
     // The bytes of a text in the URL alphabet, unpadded.
     public Result<List<byte>, EncodingError> decodeUrl(read string text) {
         var bytes = List<byte>.withCapacity(text.length() / 4 * 3 + 2)
-        try base64DecodeInto(ref bytes, text, read Base64UrlValues, false)
+        try base64DecodeInto(ref bytes, text, Base64UrlValues, false)
         return Ok(bytes)
     }
 
     // The bytes of `decode` added at the end of `target`, with no list made for them. A text that
     // is not Base64 leaves `target` as it was.
     public Result<void, EncodingError> decodeInto(ref List<byte> target, read string text) {
-        return base64DecodeInto(ref target, text, read Base64Values, true)
+        return base64DecodeInto(ref target, text, Base64Values, true)
     }
 
     // The bytes of `decodeUrl` added at the end of `target`, the same way.
     public Result<void, EncodingError> decodeUrlInto(ref List<byte> target, read string text) {
-        return base64DecodeInto(ref target, text, read Base64UrlValues, false)
+        return base64DecodeInto(ref target, text, Base64UrlValues, false)
     }
 }
 

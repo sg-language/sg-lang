@@ -27,8 +27,8 @@ address zero, so a link that may be missing costs nothing more.
 
 Through a `T*`, fields and methods are reached with `.`, as on the value itself, and `print` writes the value,
 not an address. `==` and the order compare the values two pointers own, never their addresses. A borrow of a `T*` goes where a borrow of a `T` is wanted, so a function that takes
-`read Point` takes the point behind a `Point*` too, and `count.equals(read other)` compares two `int*` by
-name as `first.equals(read second)` compares two `Point*`.
+`read Point` takes the point behind a `Point*` too, and `count.equals(other)` compares two `int*` by
+name as `first.equals(second)` compares two `Point*`.
 
 A `T*` has one owner, as every value does. Giving it to a variable or a function moves the pointer, not the
 value: a large value changes hands for the price of one pointer and is never copied. The value is freed, with
@@ -174,15 +174,15 @@ union Expr {
 double eval(read Expr e) {
     return match e {
         Number(v) => v
-        Add(l, r) => eval(read l) + eval(read r)
-        Times(l, r) => eval(read l) * eval(read r)
+        Add(l, r) => eval(l) + eval(r)
+        Times(l, r) => eval(l) * eval(r)
     }
 }
 
 void main() {
     var sum = new Expr.Add(new Expr.Number(2), new Expr.Number(3))
     var e = Expr.Times(sum, new Expr.Number(4))
-    print(eval(read e))
+    print(eval(e))
 }
 ```
 
@@ -345,7 +345,7 @@ int second(read Node*? list) {
 
 void main() {
     var a = new Node { value = 1, next = null }
-    print(second(read a))
+    print(second(a))
 }
 ```
 

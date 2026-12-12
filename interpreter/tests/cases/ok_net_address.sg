@@ -3,7 +3,7 @@
 async Result<void, IoError> main() {
     var listener = try TcpListener.bind("127.0.0.1:0")
     var address = $"127.0.0.1:{listener.port()}".toString()
-    var conn = try await TcpStream.connectAsync(read address)
+    var conn = try await TcpStream.connectAsync(address)
     var other = try await listener.acceptAsync()
     var seen = try other.remoteAddress()
     print(conn.localAddress() == seen)
@@ -11,7 +11,7 @@ async Result<void, IoError> main() {
     print(peer == other.localAddress())
     print(peer.port() == listener.port())
     print(peer.host())
-    print(work(read conn))
+    print(work(conn))
     return Ok()
 }
 

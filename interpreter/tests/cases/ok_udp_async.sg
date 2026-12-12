@@ -30,37 +30,37 @@ async Result<void, IoError> main() {
     answered += try await two
     print(answered)
     var soon = CancellationSource.after(30)
-    match await client.receiveAsync(ref buffer, read soon.token()) {
+    match await client.receiveAsync(ref buffer, soon.token()) {
         Ok(n) => print($"received {n}")
         Error(cause) => print($"receive: {cause}")
     }
     // A connected socket hears only from the address it is connected to.
     var free = try UdpSocket.bind("127.0.0.1:0")
     var waiting = CancellationSource.after(30)
-    match await free.receiveFromAsync(ref buffer, read waiting.token()) {
+    match await free.receiveFromAsync(ref buffer, waiting.token()) {
         Ok(_) => print("received")
         Error(cause) => print($"receiveFrom: {cause}")
     }
     var other = try UdpSocket.bind("127.0.0.1:0")
     try await other.sendToAsync("kept".asBytes(), free.localAddress())
-    var got = try await free.receiveFromAsync(ref buffer, read CancellationToken.None)
+    var got = try await free.receiveFromAsync(ref buffer, CancellationToken.None)
     print(string.fromUtf8(buffer[..got.count]) ?? "not text")
     print(got.from == other.localAddress())
     var gone = CancellationSource()
     gone.cancel()
-    match await client.sendAsync("never".asBytes(), read gone.token()) {
+    match await client.sendAsync("never".asBytes(), gone.token()) {
         Ok => print("sent")
         Error(cause) => print($"send: {cause}")
     }
-    match await other.sendToAsync("never".asBytes(), to, read gone.token()) {
+    match await other.sendToAsync("never".asBytes(), to, gone.token()) {
         Ok => print("sent")
         Error(cause) => print($"sendTo: {cause}")
     }
-    match await free.receiveFromAsync(ref buffer, read gone.token()) {
+    match await free.receiveFromAsync(ref buffer, gone.token()) {
         Ok(_) => print("received")
         Error(cause) => print($"receiveFrom: {cause}")
     }
-    match await SocketAddress.lookupAsync("localhost:9", read gone.token()) {
+    match await SocketAddress.lookupAsync("localhost:9", gone.token()) {
         Ok(_) => print("found")
         Error(cause) => print($"lookup: {cause}")
     }
@@ -79,7 +79,7 @@ async Result<void, IoError> main() {
     try lone.connect(gap)
     try await lone.sendAsync("anyone?".asBytes())
     var later = CancellationSource.after(10000)
-    match await lone.receiveAsync(ref buffer, read later.token()) {
+    match await lone.receiveAsync(ref buffer, later.token()) {
         Ok(n) => print($"received {n}")
         Error(cause) => print($"receive: {cause}")
     }

@@ -35,7 +35,7 @@ void grow(read FolderRef folder, int depth, ref long made) {
         var child = folder.add()
         made += 1
         child.addBytes(made % 1000)
-        grow(read child, depth - 1, ref made)
+        grow(child, depth - 1, ref made)
     }
 }
 
@@ -44,7 +44,7 @@ void main() {
     long made = 0
     for _ in 0..20 {
         var root = new FolderRef { bytes = 0, parent = null, children = List<FolderRef>() }
-        grow(read root, 5, ref made)
+        grow(root, 5, ref made)
         total += root.bytes
     }  // the tree is freed here, from the root down
     print(total)

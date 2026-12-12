@@ -61,7 +61,7 @@ const UnicodeCategory[29] Categories = {
 }
 
 Result<void, IoError> category(read string path) {
-    var reader = try File.open(read path)
+    var reader = try File.open(path)
     string line = ""
     var counts = long[29]
     while try reader.readLine(ref line) {
@@ -76,12 +76,12 @@ Result<void, IoError> category(read string path) {
 }
 
 Result<void, IoError> normalize(read string path, read string out, NormalizationForm form) {
-    var reader = try File.open(read path)
-    var target = try File.create(read out)
+    var reader = try File.open(path)
+    var target = try File.create(out)
     string line = ""
     long lines = 0
     while try reader.readLine(ref line) {
-        try target.writeLine(Unicode.normalize(read line, form))
+        try target.writeLine(Unicode.normalize(line, form))
         lines += 1
     }
     try target.close()
@@ -90,12 +90,12 @@ Result<void, IoError> normalize(read string path, read string out, Normalization
 }
 
 Result<void, IoError> check(read string path) {
-    var reader = try File.open(read path)
+    var reader = try File.open(path)
     string line = ""
     long lines = 0
     long normalized = 0
     while try reader.readLine(ref line) {
-        if Unicode.isNormalized(read line, NormalizationForm.C) {
+        if Unicode.isNormalized(line, NormalizationForm.C) {
             normalized += 1
         }
         lines += 1
@@ -113,13 +113,13 @@ void main(List<string> args) {
     }
     Result<void, IoError> result = Ok()
     if args[0] == "category" {
-        result = category(read args[1])
+        result = category(args[1])
     } else if args[0] == "check" {
-        result = check(read args[1])
+        result = check(args[1])
     } else if args[0] == "nfc" {
-        result = normalize(read args[1], read args[2], NormalizationForm.C)
+        result = normalize(args[1], args[2], NormalizationForm.C)
     } else {
-        result = normalize(read args[1], read args[2], NormalizationForm.D)
+        result = normalize(args[1], args[2], NormalizationForm.D)
     }
     match result {
         Ok => {}

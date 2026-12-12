@@ -4,6 +4,6 @@ error: `text` cannot be changed here: `seen` borrows from it and is used again l
     |     ^^^^
   `seen` borrowed it here:
   --> error_set_add_keeps_borrow.sg:9:32
- 9 |     _ = seen.add(Word { text = read text })
-   |                                ^^^^^^^^^
+ 9 |     _ = seen.add(Word { text = text })
+   |                                ^^^^
   hint: finish with `seen` before this line: a borrow ends at its last use

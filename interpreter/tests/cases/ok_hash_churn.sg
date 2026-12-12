@@ -27,7 +27,7 @@ bool agrees(read HashMap<uint, long> small, read HashMap<long, long> wide, read 
     for k in 0..m.there.length() {
         var a = small.get(((uint)k).wrappingMultiply(2654435761))
         var b = wide.get((long)k * -7919)
-        var c = texts.get(read named(k))
+        var c = texts.get(named(k))
         bool d = set.contains((int)k - 1000)
         if m.there[k] {
             if a is null || b is null || c is null || !d {
@@ -74,7 +74,7 @@ void main() {
                 } else {
                     small.add(((uint)k).wrappingMultiply(2654435761), v)
                     wide.add((long)k * -7919, v)
-                    _ = texts.getOrAdd(read named(k), v)
+                    _ = texts.getOrAdd(named(k), v)
                     _ = set.add((int)k - 1000)
                     m.there[k] = true
                 }
@@ -82,7 +82,7 @@ void main() {
             } else {
                 var gone = small.remove(((uint)k).wrappingMultiply(2654435761))
                 _ = wide.remove((long)k * -7919)
-                _ = texts.remove(read named(k))
+                _ = texts.remove(named(k))
                 bool was = set.remove((int)k - 1000)
                 if (gone is not null) != m.there[k] || was != m.there[k] {
                     print($"remove disagrees at {k}")
@@ -91,7 +91,7 @@ void main() {
                 m.there[k] = false
             }
             if step % 5000 == 4999 {
-                if !agrees(read small, read wide, read texts, read set, read m) {
+                if !agrees(small, wide, texts, set, m) {
                     print($"round {round}, step {step}")
                     return
                 }
@@ -103,12 +103,12 @@ void main() {
             if m.there[k] && k % 2 == 0 {
                 _ = small.remove(((uint)k).wrappingMultiply(2654435761))
                 _ = wide.remove((long)k * -7919)
-                _ = texts.remove(read named(k))
+                _ = texts.remove(named(k))
                 _ = set.remove((int)k - 1000)
                 m.there[k] = false
             }
         }
-        if !agrees(read small, read wide, read texts, read set, read m) {
+        if !agrees(small, wide, texts, set, m) {
             print($"round {round}, after the removes")
             return
         }

@@ -6,8 +6,8 @@ struct View<from source> {
 void main() {
     var one = "one".clone()
     var two = "two".clone()
-    var v = View { text = read one }
-    var w = View { text = read two }
+    var v = View { text = one }
+    var w = View { text = two }
     swap(ref v, ref w)
     two = "changed".clone()
     print(v.text)

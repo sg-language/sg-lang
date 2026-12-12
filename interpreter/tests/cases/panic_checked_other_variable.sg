@@ -36,5 +36,5 @@ void touchAll(read FolderRef folder) {
 void main() {
     var root = new FolderRef("root", null)
     _ = root.child("a")
-    touchAll(read root)
+    touchAll(root)
 }

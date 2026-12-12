@@ -36,8 +36,8 @@ Result<void, CompressError> main() {
     var text = "SG compresses what it is given, and opens it again. ".repeat(50)
     var packed = Gzip.compress(text.asBytes(), 6)
     print($"{text.length()} bytes compress to {packed.length()}")
-    var opened = try Gzip.decompress(read packed, 1 << 20)
-    print((string.fromUtf8(read opened) ?? "not text") == text)
+    var opened = try Gzip.decompress(packed, 1 << 20)
+    print((string.fromUtf8(opened) ?? "not text") == text)
 
     var smallest = Zlib.compress(text.asBytes(), 9)
     var stored = Deflate.compress(text.asBytes(), 0)
@@ -86,18 +86,18 @@ void show(Result<List<byte>, CompressError> result) {
 void main() {
     var zeros = List<byte>()
     for _ in 0..1000 {
-        zeros.addAll(read byte[1000])
+        zeros.addAll(byte[1000])
     }
-    var bomb = Gzip.compress(read zeros, 9)
+    var bomb = Gzip.compress(zeros, 9)
     print($"a megabyte of zeros is {bomb.length()} bytes")
-    show(Gzip.decompress(read bomb, 1000))
-    show(Gzip.decompress(read bomb, 1_000_000))
+    show(Gzip.decompress(bomb, 1000))
+    show(Gzip.decompress(bomb, 1_000_000))
 
     var cut = List<byte>()
     cut.addAll(bomb[..bomb.length() - 4])
-    show(Gzip.decompress(read cut, 1_000_000))
+    show(Gzip.decompress(cut, 1_000_000))
     bomb[20] ^= 1
-    show(Gzip.decompress(read bomb, 1_000_000))
+    show(Gzip.decompress(bomb, 1_000_000))
 }
 ```
 
@@ -160,7 +160,7 @@ reader it opens is that error. `readSome`, `readLine` and `readText` give a `Com
 
 ```sg
 Result<void, IoError> write(read string path) {
-    var writer = Gzip.writer(new (try File.create(read path)), 6)
+    var writer = Gzip.writer(new (try File.create(path)), 6)
     for i in 0..1000 {
         try writer.writeBytes($"event {i}\n".toString().asBytes())
     }
@@ -182,14 +182,14 @@ Result<nint, CompressError> count(StreamReader source) {
 
 Result<void, IoError> main() {
     var path = "events.gz"
-    try write(read path)
-    var info = try File.info(read path)
+    try write(path)
+    var info = try File.info(path)
     print($"{info.size} bytes")
-    match count(try File.open(read path)) {
+    match count(try File.open(path)) {
         Ok(lines) => print($"{lines} lines")
         Error(cause) => print(cause)
     }
-    try File.delete(read path)
+    try File.delete(path)
     return Ok()
 }
 ```
@@ -221,21 +221,21 @@ void next(ref Decompressor reader, ref string line) {
 
 Result<void, IoError> main() {
     var path = "live.gz"
-    var writer = Gzip.writer(new (try File.create(read path)), 6)
+    var writer = Gzip.writer(new (try File.create(path)), 6)
     try writer.writeBytes("the first line\n".asBytes())
     try writer.flush()
-    var so = try File.readBytes(read path)
+    var so = try File.readBytes(path)
     var reader = Gzip.reader(new MemoryReader(so), 1 << 20)
     var line = string.withCapacity(32)
     next(ref reader, ref line)
     next(ref reader, ref line)
     try writer.writeBytes("the second line\n".asBytes())
     try writer.close()
-    var all = Gzip.reader(new (try File.open(read path)), 1 << 20)
+    var all = Gzip.reader(new (try File.open(path)), 1 << 20)
     for _ in 0..3 {
         next(ref all, ref line)
     }
-    try File.delete(read path)
+    try File.delete(path)
     return Ok()
 }
 ```
@@ -291,7 +291,7 @@ Result<void, IoError> main() {
     var address = $"127.0.0.1:{listener.port()}".toString()
     var server = Task.run(serve, listener)
 
-    var conn = try TcpStream.connect(read address)
+    var conn = try TcpStream.connect(address)
     var unpacked = Gzip.reader(new conn, 1 << 20)
     var output = try File.create("events.txt")
     var total = try copy(ref unpacked, ref output)

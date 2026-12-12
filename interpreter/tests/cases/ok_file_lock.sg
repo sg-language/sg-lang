@@ -23,7 +23,7 @@ void standard(ref StreamWriter writer) {
 }
 
 async Result<void, IoError> later(string path) {
-    var other = try await File.openAsync(read path)
+    var other = try await File.openAsync(path)
     try await other.lockAsync()
     print("the other task has the lock")
     await Task.delay(30)
@@ -33,7 +33,7 @@ async Result<void, IoError> later(string path) {
 }
 
 async Result<void, IoError> asynchronous(string path) {
-    var a = try await File.openAsync(read path)
+    var a = try await File.openAsync(path)
     tried(a.tryLock())
     var task = later(path.clone())
     await Task.delay(30)
@@ -44,17 +44,17 @@ async Result<void, IoError> asynchronous(string path) {
     print("a has a shared lock")
 
     // A cancel ends the wait, and no lock is taken after it.
-    var b = try await File.openWriteAsync(read path)
+    var b = try await File.openWriteAsync(path)
     var source = CancellationSource()
     source.cancelAfter(20)
-    match await b.lockAsync(read source.token()) {
+    match await b.lockAsync(source.token()) {
         Ok => print("b got it")
         Error(cause) => print($"b: {cause}")
     }
     tried(b.tryLockShared())
     var cancelled = CancellationSource()
     cancelled.cancel()
-    match await b.lockSharedAsync(read cancelled.token()) {
+    match await b.lockSharedAsync(cancelled.token()) {
         Ok => print("b got it")
         Error(cause) => print($"b: {cause}")
     }
@@ -66,13 +66,13 @@ async Result<void, IoError> asynchronous(string path) {
     print("b has it alone")
     tried(a.tryLockShared())
     try await b.writeAsync("xyz")
-    match await b.unlockAsync(read cancelled.token()) {
+    match await b.unlockAsync(cancelled.token()) {
         Ok => print("let go?")
         Error(cause) => print(cause)
     }
     tried(a.tryLockShared())
     try await b.unlockAsync()
-    var text = try await File.readTextAsync(read path)
+    var text = try await File.readTextAsync(path)
     print(text)
     try await b.closeAsync()
     tried(a.tryLock())
@@ -82,11 +82,11 @@ async Result<void, IoError> asynchronous(string path) {
 
 Result<void, IoError> main() {
     var folder = try Directory.createTemp()
-    var path = Path.join(read folder, "f.txt")
-    try File.writeText(read path, "hello")
-    var a = try File.open(read path)
-    var b = try File.open(read path)
-    var w = try File.openWrite(read path)
+    var path = Path.join(folder, "f.txt")
+    try File.writeText(path, "hello")
+    var a = try File.open(path)
+    var b = try File.open(path)
+    var w = try File.openWrite(path)
 
     // One alone: nobody else gets one.
     tried(a.tryLock())
@@ -108,7 +108,7 @@ Result<void, IoError> main() {
     tried(w.tryLock())
     try w.write("abc")
     said(w.unlock())
-    print(try File.readText(read path))
+    print(try File.readText(path))
 
     // A second lock changes the kind.
     try a.lockShared()
@@ -131,6 +131,6 @@ Result<void, IoError> main() {
 
     standard(ref Stdout)
     said(asynchronous(path.clone()).wait())
-    try Directory.deleteAll(read folder)
+    try Directory.deleteAll(folder)
     return Ok()
 }

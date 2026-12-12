@@ -23,7 +23,7 @@ void keep(Res r) {
 }
 
 int found(read string name) {
-    for item in three(read name) {
+    for item in three(name) {
         print($"look {item.name}")
         if item.name == $"{name}1".toString() {
             return 1
@@ -33,7 +33,7 @@ int found(read string name) {
 }
 
 Result<int, string> failing(read string name) {
-    for item in three(read name) {
+    for item in three(name) {
         print($"try {item.name}")
         if item.name == $"{name}1".toString() {
             return Error("stop")
@@ -43,7 +43,7 @@ Result<int, string> failing(read string name) {
 }
 
 Result<int, string> tried(read string name) {
-    var n = try failing(read name)
+    var n = try failing(name)
     return Ok(n)
 }
 
@@ -71,7 +71,7 @@ void main() {
 
     outer: for i in 0..2 {
         var name = $"d{i}".toString()
-        for item in three(read name) {
+        for item in three(name) {
             if item.name == "d11" {
                 break outer
             }

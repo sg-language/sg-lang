@@ -14,8 +14,8 @@ string which(read Pair p) {
 }
 
 void main() {
-    print(which(read Pair.Two(2, 7)))
-    print(which(read Pair.Two(7, 2)))
-    print(which(read Pair.Two(20, 7)))
-    print(which(read Pair.One(1)))
+    print(which(Pair.Two(2, 7)))
+    print(which(Pair.Two(7, 2)))
+    print(which(Pair.Two(20, 7)))
+    print(which(Pair.One(1)))
 }

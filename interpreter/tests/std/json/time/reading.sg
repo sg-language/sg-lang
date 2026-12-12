@@ -28,7 +28,7 @@ string once<T>(read string text, JsonOptions options, ref long least) where T : 
     string how = "read"
     for _ in 0..5 {
         var start = Instant.now()
-        match Json.decode<T>(read text, options) {
+        match Json.decode<T>(text, options) {
             Ok(_) => how = "read"
             Error(e) => {
                 match read e.kind {
@@ -48,8 +48,8 @@ string once<T>(read string text, JsonOptions options, ref long least) where T : 
 void timed<T>(read string name, read string small, read string large, JsonOptions options = JsonOptions {}) where T : IDecodable {
     long first = long.MaxValue
     long second = long.MaxValue
-    string how = once<T>(read small, options, ref first)
-    string again = once<T>(read large, options, ref second)
+    string how = once<T>(small, options, ref first)
+    string again = once<T>(large, options, ref second)
     print($"{name} {small.length()} {first} {how} {large.length()} {second} {again}")
 }
 
@@ -120,8 +120,8 @@ string onceStreamed<T>(read string text, bool one, ref long least) where T : IDe
 void timedStreamed<T>(read string name, read string small, read string large, bool one) where T : IDecodable {
     long first = long.MaxValue
     long second = long.MaxValue
-    string how = onceStreamed<T>(read small, one, ref first)
-    string again = onceStreamed<T>(read large, one, ref second)
+    string how = onceStreamed<T>(small, one, ref first)
+    string again = onceStreamed<T>(large, one, ref second)
     print($"{name} {small.length()} {first} {how} {large.length()} {second} {again}")
 }
 
@@ -395,8 +395,8 @@ string oncePlaced(read string text, int kind, ref long least) {
 void timedPlaced(read string name, read string small, read string large, int kind) {
     long first = long.MaxValue
     long second = long.MaxValue
-    string how = oncePlaced(read small, kind, ref first)
-    string again = oncePlaced(read large, kind, ref second)
+    string how = oncePlaced(small, kind, ref first)
+    string again = oncePlaced(large, kind, ref second)
     print($"{name} {small.length()} {first} {how} {large.length()} {second} {again}")
 }
 
@@ -424,121 +424,121 @@ string base64(nint n) {
 }
 
 void main(List<string> args) {
-    nint n = nint.parse(read args[0]) ?? panic("the bytes of the short text")
+    nint n = nint.parse(args[0]) ?? panic("the bytes of the short text")
     nint m = n * 8
     var refuse = JsonOptions { refuseUnknown = true }
 
     // A number of very many digits: a fraction a `double` holds, and a whole number nothing holds.
     string small = digits(n, true)
     string large = digits(m, true)
-    timed<double>("fraction", read small, read large)
-    timed<JsonValue>("fraction-value", read small, read large)
+    timed<double>("fraction", small, large)
+    timed<JsonValue>("fraction-value", small, large)
     small = digits(n, false)
     large = digits(m, false)
-    timed<long>("whole", read small, read large)
-    timed<double>("whole-double", read small, read large)
-    timed<JsonValue>("whole-value", read small, read large)
+    timed<long>("whole", small, large)
+    timed<double>("whole-double", small, large)
+    timed<JsonValue>("whole-value", small, large)
 
     // A string of escapes.
     small = escapes(n)
     large = escapes(m)
-    timed<string>("escapes", read small, read large)
-    timed<JsonValue>("escapes-value", read small, read large)
+    timed<string>("escapes", small, large)
+    timed<JsonValue>("escapes-value", small, large)
 
     // A name of very many bytes: passed over, refused, and kept.
     small = longName(n, false)
     large = longName(m, false)
-    timed<Small>("name", read small, read large)
-    timed<Small>("name-refused", read small, read large, refuse)
-    timed<JsonValue>("name-value", read small, read large)
+    timed<Small>("name", small, large)
+    timed<Small>("name-refused", small, large, refuse)
+    timed<JsonValue>("name-value", small, large)
     small = longName(n, true)
     large = longName(m, true)
-    timed<Small>("name-escaped", read small, read large)
-    timed<JsonValue>("name-escaped-value", read small, read large)
+    timed<Small>("name-escaped", small, large)
+    timed<JsonValue>("name-escaped-value", small, large)
 
     // Very many members the type does not have, and very many names in one object and one map.
     small = members(n, false)
     large = members(m, false)
-    timed<Small>("members", read small, read large)
-    timed<Small>("members-refused", read small, read large, refuse)
-    timed<JsonValue>("members-value", read small, read large)
-    timed<HashMap<string, long>>("members-map", read small, read large)
+    timed<Small>("members", small, large)
+    timed<Small>("members-refused", small, large, refuse)
+    timed<JsonValue>("members-value", small, large)
+    timed<HashMap<string, long>>("members-map", small, large)
     // One name over and over.
     small = members(n, true)
     large = members(m, true)
-    timed<Small>("same-member", read small, read large)
-    timed<JsonValue>("same-member-value", read small, read large)
-    timed<HashMap<string, long>>("same-member-map", read small, read large)
+    timed<Small>("same-member", small, large)
+    timed<JsonValue>("same-member-value", small, large)
+    timed<HashMap<string, long>>("same-member-map", small, large)
 
     // A union known by its last member: after a long member, and inside unions known the same
     // way, where the text is looked ahead in once for each level and no more.
     small = tagLast(n)
     large = tagLast(m)
-    timed<Shape>("tag-last", read small, read large)
+    timed<Shape>("tag-last", small, large)
     small = nested(100, n)
     large = nested(100, m)
-    timed<Nest>("tags-last-nested", read small, read large)
+    timed<Nest>("tags-last-nested", small, large)
     small = nested(12, n)
     large = nested(96, n)
-    timed<Nest>("tags-last-deeper", read small, read large)
+    timed<Nest>("tags-last-deeper", small, large)
 
     // Arrays to the depth allowed, kept and passed over.
     small = deep(n, 127)
     large = deep(m, 127)
-    timed<JsonValue>("deep-value", read small, read large)
+    timed<JsonValue>("deep-value", small, large)
     small = $"{{\"other\":{deep(n, 126)},\"id\":1}}".toString()
     large = $"{{\"other\":{deep(m, 126)},\"id\":1}}".toString()
-    timed<Small>("deep-passed", read small, read large)
-    timed<JsonValue>("deep-inside-value", read small, read large)
+    timed<Small>("deep-passed", small, large)
+    timed<JsonValue>("deep-inside-value", small, large)
 
     // As many errors as are kept, at the end of a long text.
     small = errorsAtEnd(n)
     large = errorsAtEnd(m)
-    timed<List<int>>("errors-at-end", read small, read large)
+    timed<List<int>>("errors-at-end", small, large)
 
     small = strings(n)
     large = strings(m)
-    timed<JsonValue>("strings-value", read small, read large)
-    timed<List<string>>("strings", read small, read large)
+    timed<JsonValue>("strings-value", small, large)
+    timed<List<string>>("strings", small, large)
 
     // A stream (choice 3241): one long value, read as the one value of the stream and as the
     // first of its values; and very many values, the items of an array and a line each, each
     // read and each an error placed in the stream (choice 3292).
-    timedStreamed<List<string>>("stream-one", read small, read large, true)
+    timedStreamed<List<string>>("stream-one", small, large, true)
     small = $"{{\"a\":{small}}}".toString()
     large = $"{{\"a\":{large}}}".toString()
-    timedStreamed<JsonValue>("stream-first", read small, read large, false)
+    timedStreamed<JsonValue>("stream-first", small, large, false)
     small = zeros(n)
     large = zeros(m)
-    timedStreamed<long>("stream-items", read small, read large, false)
-    timedStreamed<string>("stream-items-wrong", read small, read large, false)
+    timedStreamed<long>("stream-items", small, large, false)
+    timedStreamed<string>("stream-items-wrong", small, large, false)
     small = lines(n, false)
     large = lines(m, false)
-    timedStreamed<long>("stream-lines", read small, read large, false)
+    timedStreamed<long>("stream-lines", small, large, false)
     small = lines(n, true)
     large = lines(m, true)
-    timedStreamed<long>("stream-lines-wrong", read small, read large, false)
+    timedStreamed<long>("stream-lines-wrong", small, large, false)
 
     // In place (choice 3298): very many texts lent where they lie; very many written over, each
     // kept as it was for an error; one long text of escapes; very many bytes read over their
     // Base64, with an escape and without; and after very many texts written over, an error of
     // a value and a mistake of the text, found in the text as it was.
-    timedPlaced("in-place-strings", read strings(n), read strings(m), PlacedWords)
+    timedPlaced("in-place-strings", strings(n), strings(m), PlacedWords)
     small = repeated(n, "\"a\\nb\\u00e9\"", "\"\"]")
     large = repeated(m, "\"a\\nb\\u00e9\"", "\"\"]")
-    timedPlaced("in-place-escaped", read small, read large, PlacedWords)
-    timedPlaced("in-place-escapes", read escapes(n), read escapes(m), PlacedText)
+    timedPlaced("in-place-escaped", small, large, PlacedWords)
+    timedPlaced("in-place-escapes", escapes(n), escapes(m), PlacedText)
     small = repeated(n, "\"aGVsbG8=\",\"\\u0061GVsbG8=\"", "\"\"]")
     large = repeated(m, "\"aGVsbG8=\",\"\\u0061GVsbG8=\"", "\"\"]")
-    timedPlaced("in-place-bytes", read small, read large, PlacedBlobs)
-    timedPlaced("in-place-long-bytes", read base64(n), read base64(m), PlacedBytes)
+    timedPlaced("in-place-bytes", small, large, PlacedBlobs)
+    timedPlaced("in-place-long-bytes", base64(n), base64(m), PlacedBytes)
     small = repeated(n, "\"a\\nb\\u00e9\"", "5,\"\"]")
     large = repeated(m, "\"a\\nb\\u00e9\"", "5,\"\"]")
-    timedPlaced("in-place-wrong", read small, read large, PlacedWords)
+    timedPlaced("in-place-wrong", small, large, PlacedWords)
     small = repeated(n, "\"aGVsbG8=\",\"\\u0061GVsbG8=\"", "5,\"\"]")
     large = repeated(m, "\"aGVsbG8=\",\"\\u0061GVsbG8=\"", "5,\"\"]")
-    timedPlaced("in-place-bytes-wrong", read small, read large, PlacedBlobs)
+    timedPlaced("in-place-bytes-wrong", small, large, PlacedBlobs)
     small = repeated(n, "\"a\\nb\\u00e9\"", "\"\"")
     large = repeated(m, "\"a\\nb\\u00e9\"", "\"\"")
-    timedPlaced("in-place-not-json", read small, read large, PlacedWords)
+    timedPlaced("in-place-not-json", small, large, PlacedWords)
 }

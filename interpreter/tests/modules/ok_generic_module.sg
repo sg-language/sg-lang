@@ -21,7 +21,7 @@ void main() {
     print(larger(Version { major = 1 }, Version { major = 3 }))
     print(pairs.twice<Version>(Version { major = 7 }))
     print(twice("text"))
-    print(counted(read twice(2.5)))
-    print(pairs.counted<pairs.Counted>(read List<pairs.Counted>()))
+    print(counted(twice(2.5)))
+    print(pairs.counted<pairs.Counted>(List<pairs.Counted>()))
     print(passed(4))
 }

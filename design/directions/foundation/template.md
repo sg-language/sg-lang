@@ -129,9 +129,9 @@ What SG takes from them, by what they had to take back ([choice
    // the argument, as the compiler makes it
    SqlText command = SqlText.begin(template#41)
    command.text("select * from orders where customer = ")
-   command.value(read name)
+   command.value(name)
    command.text(" and total > ")
-   command.value(read min)
+   command.value(min)
    ```
 
    `template#41` is the record of this `$"..."`, a const the compiler makes, as it makes `Order#names`
@@ -195,7 +195,7 @@ What SG takes from them, by what they had to take back ([choice
        }
        var line = LogLine.at(LogLevel.Info, read this, text.template)
        text.into(ref line)                         // the calls; the values are read now, in order
-       this.write(read line)
+       this.write(line)
    }
    ```
 

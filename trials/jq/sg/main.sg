@@ -46,7 +46,7 @@ void main(List<string> args) {
             if i >= args.length() {
                 usage("--indent takes one parameter")
             }
-            var n = int.parse(read args[i]) ?? -2
+            var n = int.parse(args[i]) ?? -2
             i += 1
             if n < -1 || n > 7 {
                 usage("--indent takes a number between -1 and 7")
@@ -68,7 +68,7 @@ void main(List<string> args) {
             if a == "--arg" {
                 globalValues.add(jvText(text))
             } else {
-                match parseOne(read text) {
+                match parseOne(text) {
                     Ok(v) => globalValues.add(v)
                     Error(_) => usage($"Invalid JSON text passed to --argjson".toString())
                 }
@@ -157,7 +157,7 @@ void main(List<string> args) {
     if nullInput {
         // With `-s` too, `input` gives every value at once, as one array.
         m.reader.slurp = slurp
-        ret = process(ref m, read program, root, Jv.Null, ref lastResult)
+        ret = process(ref m, program, root, Jv.Null, ref lastResult)
     } else if slurp {
         var all = List<Jv>()
         bool failed = false
@@ -179,7 +179,7 @@ void main(List<string> args) {
         if failed {
             ret = 5
         } else {
-            ret = process(ref m, read program, root, jvArray(all), ref lastResult)
+            ret = process(ref m, program, root, jvArray(all), ref lastResult)
         }
     } else {
         while true {
@@ -188,7 +188,7 @@ void main(List<string> args) {
                     if v is null {
                         break
                     }
-                    ret = process(ref m, read program, root, v, ref lastResult)
+                    ret = process(ref m, program, root, v, ref lastResult)
                     // Once a file could not be opened, jq's loop stops after the value it was reading.
                     if m.reader.missedOne {
                         break

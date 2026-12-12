@@ -33,15 +33,15 @@ void main() {
     outer(ref xs, ref ys, 0)
     var long = "a long text that lives on the heap outer".clone()
     var other = "another long text that lives on the heap".clone()
-    var p = Pair { a = Word { text = read long } }
-    var q = Pair { a = Word { text = read other } }
+    var p = Pair { a = Word { text = long } }
+    var q = Pair { a = Word { text = other } }
     swap(ref p.a, ref q.a)
     print(p.a.text)
     print(q.a.text)
-    p.a.text = read long
+    p.a.text = long
     print(p.a.text)
     var ws = List<read string>()
-    ws.add(read long)
-    ws[0] = read other
+    ws.add(long)
+    ws[0] = other
     print(ws[0])
 }

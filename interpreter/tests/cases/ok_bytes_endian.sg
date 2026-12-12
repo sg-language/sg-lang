@@ -25,7 +25,7 @@ void grow(ref int n) {
 
 void main() {
     var gif = byte[10] { 0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x40, 0x01, 0xf0, 0x00 }
-    var screen = header(read gif)
+    var screen = header(gif)
     print($"{screen.width} x {screen.height}")
 
     // A window cut where a variable says, a window with no end, and an array as it is.
@@ -36,16 +36,16 @@ void main() {
     print(uint.fromBigEndian(gif[..4]))
     print(ulong.fromLittleEndian(gif[2..]))
     print(long.fromBigEndian(gif[2..]))
-    print(uint.fromLittleEndian(read made()))
+    print(uint.fromLittleEndian(made()))
 
     // The signed types read the highest bit as the sign.
     var high = byte[8](0xff)
     print(short.fromLittleEndian(high[..2]))
     print(int.fromBigEndian(high[..4]))
-    print(long.fromLittleEndian(read high))
+    print(long.fromLittleEndian(high))
     print(ushort.fromLittleEndian(high[..2]))
     print(uint.fromBigEndian(high[..4]))
-    print(ulong.fromLittleEndian(read high))
+    print(ulong.fromLittleEndian(high))
 
     // Into bytes: an array where the value is.
     print(0x0102_0304.toLittleEndian())
@@ -61,23 +61,23 @@ void main() {
 
     // There and back, in both orders, for each type.
     var small = short.MinValue.toLittleEndian()
-    print(short.fromLittleEndian(read small))
+    print(short.fromLittleEndian(small))
     var word = ushort.MaxValue.toBigEndian()
-    print(ushort.fromBigEndian(read word))
+    print(ushort.fromBigEndian(word))
     var four = int.MinValue.toBigEndian()
-    print(int.fromBigEndian(read four))
+    print(int.fromBigEndian(four))
     var unsigned = ((uint)3_000_000_000).toLittleEndian()
-    print(uint.fromLittleEndian(read unsigned))
+    print(uint.fromLittleEndian(unsigned))
     var eight = (-1_234_567_890_123).toLittleEndian()
-    print(long.fromLittleEndian(read eight))
+    print(long.fromLittleEndian(eight))
     var large = ulong.MaxValue.toBigEndian()
-    print(ulong.fromBigEndian(read large))
+    print(ulong.fromBigEndian(large))
 
     // Bytes gathered into a list, as a file is written.
     var out = List<byte>()
-    out.addAll(read screen.width.toLittleEndian())
+    out.addAll(screen.width.toLittleEndian())
     var length = ((uint)70000).toBigEndian()
-    out.addAll(read length)
+    out.addAll(length)
     print(out)
     print(uint.fromBigEndian(out[2..6]))
 }

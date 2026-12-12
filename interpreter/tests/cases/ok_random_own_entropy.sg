@@ -21,9 +21,9 @@ bool allA(read byte[] bytes) {
 void main() {
     var own = byte[32]
     Entropy.fill(ref own)
-    print($"the program's own: {allA(read own)}")
+    print($"the program's own: {allA(own)}")
     var key = byte[32]
     SecureRandom.fill(ref key)
-    print($"SecureRandom.fill: {allA(read key)}")
+    print($"SecureRandom.fill: {allA(key)}")
     print($"SecureRandom.hexString: {SecureRandom.hexString(32).contains("4141414141414141")}")
 }

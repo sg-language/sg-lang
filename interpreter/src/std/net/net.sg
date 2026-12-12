@@ -53,7 +53,7 @@ public struct SocketAddress : ICopyable, IEquatable, IHashable, IFormattable {
         }
         var bits = List<ulong>()
         try System.lookup(host, ref bits)
-        SocketAddress.collect(read bits, port, ref found)
+        SocketAddress.collect(bits, port, ref found)
         return Ok(found)
     }
 
@@ -73,8 +73,8 @@ public struct SocketAddress : ICopyable, IEquatable, IHashable, IFormattable {
             return Ok(found)
         }
         var bits = List<ulong>()
-        try await System.lookupAsync(host, ref bits, read token)
-        SocketAddress.collect(read bits, port, ref found)
+        try await System.lookupAsync(host, ref bits, token)
+        SocketAddress.collect(bits, port, ref found)
         return Ok(found)
     }
 
@@ -254,14 +254,14 @@ public struct SocketAddress : ICopyable, IEquatable, IHashable, IFormattable {
         if !System.streamAddress(stream, true, ref bits) {
             return Error(IoError.ConnectionReset)
         }
-        return Ok(SocketAddress.given(read bits, 0))
+        return Ok(SocketAddress.given(bits, 0))
     }
 
     // `stream.localAddress()` of a `TcpStream`: the address of this side.
     SocketAddress localOf(read TcpStream stream) {
         var bits = ulong[5]
         _ = System.streamAddress(stream, false, ref bits)
-        return SocketAddress.given(read bits, 0)
+        return SocketAddress.given(bits, 0)
     }
 
     // `stream.closeSending()` of a `TcpStream`: the other side reads the end of what this side sends,
@@ -371,7 +371,7 @@ public struct UdpSocket : IDisposable {
     public SocketAddress localAddress(read this) {
         var bits = ulong[5]
         _ = System.socketAddress(this.fd, false, ref bits)
-        return SocketAddress.given(read bits, 0)
+        return SocketAddress.given(bits, 0)
     }
 
     // The address `connect` gave the socket, or `null` when it has none.
@@ -380,7 +380,7 @@ public struct UdpSocket : IDisposable {
         if !System.socketAddress(this.fd, true, ref bits) {
             return null
         }
-        return SocketAddress.given(read bits, 0)
+        return SocketAddress.given(bits, 0)
     }
 
     // The datagram to `to`, whole: one that the system cannot send as one message is `MessageTooLong`,
@@ -395,7 +395,7 @@ public struct UdpSocket : IDisposable {
     public Result<Received, IoError> receiveFrom(read this, ref byte[] buffer) {
         var bits = ulong[6]
         try System.udpReceive(this.fd, ref buffer, ref bits, false)
-        return Ok(Received { count = (nint)bits[0], from = SocketAddress.given(read bits, 1) })
+        return Ok(Received { count = (nint)bits[0], from = SocketAddress.given(bits, 1) })
     }
 
     // Sends to `to` and receives only from it from now on: `send` and `receive` need no address, and
@@ -423,26 +423,26 @@ public struct UdpSocket : IDisposable {
     // sends nothing.
     public async Result<void, IoError> sendToAsync(read this, read byte[] bytes, SocketAddress to, read CancellationToken token = CancellationToken.None) {
         var at = this.target(to)
-        return await System.udpSendAsync(this.fd, bytes, true, at.isV6(), at.high, at.low, at.number, at.zone, read token)
+        return await System.udpSendAsync(this.fd, bytes, true, at.isV6(), at.high, at.low, at.number, at.zone, token)
     }
 
     // `receiveFrom` without holding the thread, for an async function. A cancel ends the wait at once;
     // a datagram that comes later stays for the next receive.
     public async Result<Received, IoError> receiveFromAsync(read this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
         var bits = ulong[6]
-        try await System.udpReceiveAsync(this.fd, ref buffer, ref bits, false, read token)
-        return Ok(Received { count = (nint)bits[0], from = SocketAddress.given(read bits, 1) })
+        try await System.udpReceiveAsync(this.fd, ref buffer, ref bits, false, token)
+        return Ok(Received { count = (nint)bits[0], from = SocketAddress.given(bits, 1) })
     }
 
     // `send` without holding the thread, for an async function.
     public async Result<void, IoError> sendAsync(read this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
-        return await System.udpSendAsync(this.fd, bytes, false, false, 0, 0, 0, 0, read token)
+        return await System.udpSendAsync(this.fd, bytes, false, false, 0, 0, 0, 0, token)
     }
 
     // `receive` without holding the thread, for an async function.
     public async Result<nint, IoError> receiveAsync(read this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
         var bits = ulong[6]
-        try await System.udpReceiveAsync(this.fd, ref buffer, ref bits, false, read token)
+        try await System.udpReceiveAsync(this.fd, ref buffer, ref bits, false, token)
         return Ok((nint)bits[0])
     }
 
@@ -451,7 +451,7 @@ public struct UdpSocket : IDisposable {
     public Result<Received, IoError> peekFrom(read this, ref byte[] buffer) {
         var bits = ulong[6]
         try System.udpReceive(this.fd, ref buffer, ref bits, true)
-        return Ok(Received { count = (nint)bits[0], from = SocketAddress.given(read bits, 1) })
+        return Ok(Received { count = (nint)bits[0], from = SocketAddress.given(bits, 1) })
     }
 
     // `receive` that leaves the datagram in the socket, as `peekFrom` does.
@@ -464,14 +464,14 @@ public struct UdpSocket : IDisposable {
     // `peekFrom` without holding the thread, for an async function.
     public async Result<Received, IoError> peekFromAsync(read this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
         var bits = ulong[6]
-        try await System.udpReceiveAsync(this.fd, ref buffer, ref bits, true, read token)
-        return Ok(Received { count = (nint)bits[0], from = SocketAddress.given(read bits, 1) })
+        try await System.udpReceiveAsync(this.fd, ref buffer, ref bits, true, token)
+        return Ok(Received { count = (nint)bits[0], from = SocketAddress.given(bits, 1) })
     }
 
     // `peek` without holding the thread, for an async function.
     public async Result<nint, IoError> peekAsync(read this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
         var bits = ulong[6]
-        try await System.udpReceiveAsync(this.fd, ref buffer, ref bits, true, read token)
+        try await System.udpReceiveAsync(this.fd, ref buffer, ref bits, true, token)
         return Ok((nint)bits[0])
     }
 
@@ -694,7 +694,7 @@ bool v6Of(read string host, ref int[] groups) {
         if count != 8 {
             return false
         }
-        groups.copyFrom(read found)
+        groups.copyFrom(found)
         return true
     }
     if count > 7 {

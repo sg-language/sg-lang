@@ -4,5 +4,5 @@ void settle(read atomic int level) {
 
 async void main() {
     var level = atomic 1
-    settle(read level)
+    settle(level)
 }

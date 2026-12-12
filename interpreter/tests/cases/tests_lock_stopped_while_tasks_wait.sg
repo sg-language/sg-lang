@@ -30,7 +30,7 @@ test "stops while tasks wait" {
     var port = listener.port()
     var holder = Task.run(hold, share names, listener)
     var waiter = Task.run(waitFor, share names)
-    var conn = TcpStream.connect(read $"127.0.0.1:{port}".toString()) ?? panic("no connection")
+    var conn = TcpStream.connect($"127.0.0.1:{port}".toString()) ?? panic("no connection")
     var buffer = byte[2](0)
     _ = conn.readBytes(ref buffer)
     if buffer[0] == 121 {

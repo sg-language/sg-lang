@@ -6,19 +6,19 @@
 // against Rust's `regex::bytes` and PCRE2 with `MATCH_INVALID_UTF`.
 
 List<byte> bytesOf(read string hex) {
-    return Hex.decode(read hex) ?? panic("hex")
+    return Hex.decode(hex) ?? panic("hex")
 }
 
 void show(read string pattern, read string hex) {
-    var re = Regex.compile(read pattern) ?? panic("a pattern")
-    var text = bytesOf(read hex)
+    var re = Regex.compile(pattern) ?? panic("a pattern")
+    var text = bytesOf(hex)
     var first = "none"
-    var found = re.findBytes(read text)
+    var found = re.findBytes(text)
     if found is not null {
         first = $"{found}".toString()
     }
     var groups = "none"
-    var caps = re.capturesBytes(read text)
+    var caps = re.capturesBytes(text)
     if caps is not null {
         groups = ""
         for g in 0..caps.length() {
@@ -30,7 +30,7 @@ void show(read string pattern, read string hex) {
             }
         }
     }
-    print($"{pattern} on {hex}: {re.findAllBytes(read text)} first {first} isMatch {re.isMatchBytes(read text)} groups{groups}")
+    print($"{pattern} on {hex}: {re.findAllBytes(text)} first {first} isMatch {re.isMatchBytes(text)} groups{groups}")
 }
 
 void main() {
@@ -57,8 +57,8 @@ void main() {
     // A text that is UTF-8 gives what the methods of `string` give.
     var re = Regex.of("""(?i)stra(ss|ß)e""")
     var text = "Straße STRASSE strasse"
-    print($"{re.findAll(read text)} {re.findAllBytes(text.asBytes())}")
-    var caps = re.captures(read text) ?? panic("a match")
+    print($"{re.findAll(text)} {re.findAllBytes(text.asBytes())}")
+    var caps = re.captures(text) ?? panic("a match")
     var bytesCaps = re.capturesBytes(text.asBytes()) ?? panic("a match")
     print($"{caps.get(1) ?? panic("a group")} {bytesCaps.get(1) ?? panic("a group")} {re.isMatch("xx")} {re.isMatchBytes("xx".asBytes())}")
     // A long text, run by the DFAs, with bad bytes every so often.
@@ -70,5 +70,5 @@ void main() {
         long.add((byte)('a' + i % 26))
     }
     var abc = Regex.of("""[a-z]{30}""")
-    print($"{abc.findAllBytes(read long).length()} {abc.findBytes(read long) ?? panic("a match")}")
+    print($"{abc.findAllBytes(long).length()} {abc.findBytes(long) ?? panic("a match")}")
 }

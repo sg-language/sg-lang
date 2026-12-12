@@ -3,36 +3,36 @@ error: expected `read byte[16]`, found `read byte[]`
  6 |     var key = Aes128Gcm(bytes[0..16])
    |                         ^^^^^^^^^^^^
 
-error: expected `read byte[16]`, found `read byte[32]`
+error: expected `read byte[16]`, found `byte[32]`
   --> crypto/error_aes_gcm_use.sg:12:25
- 12 |     var key = Aes128Gcm(read secret)
-    |                         ^^^^^^^^^^^
+ 12 |     var key = Aes128Gcm(secret)
+    |                         ^^^^^^
 
-error: expected `read byte[32]`, found `read byte[16]`
+error: expected `read byte[32]`, found `byte[16]`
   --> crypto/error_aes_gcm_use.sg:18:25
- 18 |     var key = Aes256Gcm(read secret)
-    |                         ^^^^^^^^^^^
+ 18 |     var key = Aes256Gcm(secret)
+    |                         ^^^^^^
 
-error: expected `read byte[32]`, found `read byte[24]`
+error: expected `read byte[32]`, found `byte[24]`
   --> crypto/error_aes_gcm_use.sg:24:25
- 24 |     var key = Aes256Gcm(read secret)
-    |                         ^^^^^^^^^^^
+ 24 |     var key = Aes256Gcm(secret)
+    |                         ^^^^^^
 
 error: expected `read byte[12]`, found `read byte[]`
   --> crypto/error_aes_gcm_use.sg:32:14
  32 |     key.seal(bytes[0..12], "".asBytes(), "".asBytes(), ref sealed)
     |              ^^^^^^^^^^^^
 
-error: expected `read byte[12]`, found `read byte[8]`
+error: expected `read byte[12]`, found `byte[8]`
   --> crypto/error_aes_gcm_use.sg:40:14
- 40 |     key.seal(read nonce, "".asBytes(), "".asBytes(), ref sealed)
-    |              ^^^^^^^^^^
+ 40 |     key.seal(nonce, "".asBytes(), "".asBytes(), ref sealed)
+    |              ^^^^^
 
 error: an `Aes256Gcm` is made by its functions, not field by field
   --> crypto/error_aes_gcm_use.sg:44:15
  44 |     var key = Aes256Gcm { secret = byte[32] }
     |               ^^^^^^^^^
-  hint: `Aes256Gcm(read secret)`, from 32 secret bytes (a `byte[32]`)
+  hint: `Aes256Gcm(secret)`, from 32 secret bytes (a `byte[32]`)
 
 error: `==` compares the values, and `Aes256Gcm` is not `IEquatable`
   `Aes256Gcm` is a built-in type, and it is not `IEquatable`

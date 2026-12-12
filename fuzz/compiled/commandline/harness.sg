@@ -10,7 +10,7 @@ extern {
 export int sgFuzz(nint length) {
     var bytes = List<byte>.repeat(0, length)
     unsafe sgFuzzInput(bytes.pointer())
-    match string.fromUtf8(read bytes) {
+    match string.fromUtf8(bytes) {
         Ok(text) => {
             var cl = CommandLine("fuzzed", "A program whose command line is fuzzed.")
             cl.flag("verbose", 'v', "says more")
@@ -22,7 +22,7 @@ export int sgFuzz(nint length) {
             for word in text.split('\n') {
                 words.add(word.clone())
             }
-            match cl.parse(read words) {
+            match cl.parse(words) {
                 Ok(a) => {
                     _ = a.flag("verbose")
                     _ = a.option("level")

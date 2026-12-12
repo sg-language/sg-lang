@@ -21,8 +21,8 @@ void main() {
     string? none = null
     var empty = none is null || none.length() == 0
     print(empty)
-    print(lengthOf(read name))
-    print(lengthOf(read none))
+    print(lengthOf(name))
+    print(lengthOf(none))
 
     int? a = 3
     int? b = 4

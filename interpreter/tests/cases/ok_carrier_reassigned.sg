@@ -7,9 +7,9 @@ struct View<from source> {
 void main() {
     var a = "one".clone()
     var b = "two".clone()
-    var view = View { text = read a }
+    var view = View { text = a }
     print(view.text)
-    view = View { text = read b }
+    view = View { text = b }
     a = "changed".clone()
     print(view.text)
     print(a)

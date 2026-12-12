@@ -38,7 +38,7 @@ stands inside a pattern (`Add(Number(0), right)`), a `match` looks at text, and 
 `match` on text takes the time of a chain of `memcmp` in C. Patterns are joined with `or`, numbers and
 characters come in ranges (`'a'..='z'`), and `null`, `true` and `false` are patterns; sorting bytes into
 the classes of a lexer takes 0.87 times the time of the chain of `if`s in C. The names of `is` reach along
-`&&` (`if int.parse(read text) is Ok(value) && value > 0 { ... }`), and `is not null` and `is null` narrow
+`&&` (`if int.parse(text) is Ok(value) && value > 0 { ... }`), and `is not null` and `is null` narrow
 along `&&` and `||`, as in C#; in compiled code a name is one pointer set inside the condition. An
 assignment computes its right side first and then finds the place, as Rust does, so the right side can
 read a borrow of the value it replaces (`b = Box { n = r.n + 1 }`) and can grow the list it is written
@@ -48,7 +48,7 @@ So is every other built-in method that only gives a value (`line.trim()`, `xs.co
 the seventy-seventh slice every call that gives a value is, `removeLast` and the functions you write too
 (`_ = xs.removeLast()` drops one on purpose). `!` swaps what
 a test of `null` says (`if !(x is null)`), and after `while x is null { ... }` the variable is not `null`.
-The names of `is not` are seen where it fails, after the `if` too (`if int.parse(read text) is not Ok(n) {
+The names of `is not` are seen where it fails, after the `if` too (`if int.parse(text) is not Ok(n) {
 return }` and then `n`), and so are those of an `is` after an `if` whose `else` leaves.
 `ulong.fromLittleEndian(data[at..at + 8])` reads a number out of exactly as many bytes as its type takes,
 `n.toLittleEndian()` gives its bytes as an array, and the big-endian forms read and write the highest byte
@@ -402,7 +402,7 @@ SG's servers stood everywhere, C's spun with their descriptors taken, and `tokio
 resets and clients that do not read ([What the servers stand](../../benchmarks/robustness.md)).
 The hundred-and-sixty-first gives the library two things the language lacked, found by a first try of HTTP: a
 slice that may be missing, `read T[]?`, which a lookup that lends gives back (a window of length -1 in C, as a
-`read string?`), and `CancellationSource.linked(read token)`, a source cancelled with the token's source and
+`read string?`), and `CancellationSource.linked(token)`, a source cancelled with the token's source and
 by itself, so that a library sets a time limit of its own beside its caller's token (1774, 1775).
 The hundred-and-sixty-second is `std/http`, the server's side of HTTP/1.1, written in SG: the program pulls each
 request and answers it, a request is read where it lies with nothing copied, connections are kept open and
@@ -711,7 +711,7 @@ In the two-hundred-and-second slice (choices 2287-2296) hex, Base64 and percent,
 forms of Unicode left `std` too, as the official packages `encoding`, `commandline` and `unicode`; the log stays,
 since the compiler builds the text of a line of a level that is off only when it is on. The normal forms were
 the compiler's own, in Rust for the interpreter and in C for compiled code; they are SG now, with tables made by
-`tools/unicode_tables.py`, and `Unicode.normalize(read text, form)` takes the place of `text.normalize(form)`.
+`tools/unicode_tables.py`, and `Unicode.normalize(text, form)` takes the place of `text.normalize(form)`.
 `compression` is the first package to use another (`unicode`, for the names of a zip archive). Measured against
 the code it replaced and Rust's ICU4X, a text goes into NFC and is checked as faster than ICU4X, and into NFD in
 1.08 times its time (the compiler does not put a small function in the place of its call; [slower than
@@ -1154,7 +1154,7 @@ through a stream in memory with no socket (2997, 3005-3007). `Log.toFile(path)` 
 made for its owner alone, a line the file does not take going to the standard error with a line that says why, and
 `Log.toFileAsync` opens it from an async function; there is no `ILogWriter` (2999, 3008-3012).
 
-A function needed for one call is written in the call as a lambda, `countIf(read xs, x => x > limit)`, where a
+A function needed for one call is written in the call as a lambda, `countIf(xs, x => x > limit)`, where a
 `read Func<...>` parameter takes it, and nowhere else (3013-3022, 3028, 3030, 3031): it reaches the variables
 around it as more arguments of the call, `read` or `ref`, while the call runs, is never kept, returned or given
 to a task, and its `return` leaves the lambda. A function given a `read Func` only calls it or gives it on as it
@@ -1260,3 +1260,10 @@ the fourth slice. The first half of the fourth is built ([choices 3347 to
 3353](../../design/decisions/2026-12-11.md#keys-in-files-pem-pkcs-8-sec-1-and-spki)): `PrivateKey` and
 `PublicKey` read from PEM and from DER (PKCS #8, SEC 1, SPKI) and written as OpenSSL writes them, by a reader of
 DER and of PEM in `std.internal`, a module inside `std` that a program does not see; RSA is the other half.
+
+A value given where a `read T` is declared is lent with no word ([choices 3354 to
+3360](../../design/decisions/2026-12-12.md#lent-where-it-is-declared)): an argument, what a function returns or
+gives with `yield`, a field, an item of a list of borrows, what a variant carries. `read` written there is an
+error that carries its fix; the word stays in a variable that keeps a borrow, where a value chooses between
+values (`read a ?? read b`), and after the `...` of a function of C. It left about 7,600 places of the programs,
+the library and the tests: in the programs, from one line in 9.7 to one in 29.

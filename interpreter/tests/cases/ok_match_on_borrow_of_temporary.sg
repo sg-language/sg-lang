@@ -5,7 +5,7 @@ string make() {
 }
 
 void main() {
-    match string.fromUtf8(read List<byte> { 72, 105 }) {
+    match string.fromUtf8(List<byte> { 72, 105 }) {
         Ok(text) => print(text)
         Error(cause) => print(cause.position)
     }

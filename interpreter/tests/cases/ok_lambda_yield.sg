@@ -11,7 +11,7 @@ yield read int filtered(read List<int> xs, read Func<read int, bool> keep) {
 }
 
 yield read int evens(read List<int> xs, read Func<read int, bool> keep) {
-    for x in filtered(read xs, keep) {
+    for x in filtered(xs, keep) {
         yield x
     }
 }
@@ -25,7 +25,7 @@ yield int upTo(int n) {
 int countOver(int n, read Func<read int, bool> keep) {
     var found = 0
     for i in upTo(n) {
-        if keep(read i) {
+        if keep(i) {
             found += 1
         }
     }
@@ -36,11 +36,11 @@ void main() {
     var xs = List<int> { 1, 5, 2, 8, 3 }
     var limit = 2
     var total = 0
-    for x in filtered(read xs, x => x > limit) {
+    for x in filtered(xs, x => x > limit) {
         total += x
     }
     print(total)
-    for x in evens(read xs, x => x % 2 == 0) {
+    for x in evens(xs, x => x % 2 == 0) {
         if x == 8 {
             break
         }

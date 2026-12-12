@@ -44,7 +44,7 @@ void main() {
     var format = CString.from("%d|%lld|%.2f") ?? panic("no zero byte")
     Slot slot = 7
     Whole whole = 5000000000
-    var count = unsafe snprintf(buffer.pointer(), 64, read format, slot, whole, r)
+    var count = unsafe snprintf(buffer.pointer(), 64, format, slot, whole, r)
     print(string.fromUtf8(buffer[..(nint)count]) ?? "not text")
     var header = Header { slot = 1, at = 99, kind = 7 }
     print(header.at)

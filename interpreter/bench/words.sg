@@ -35,8 +35,8 @@ void main() {
     var found = 0
     var foundInCopies = 0
     for _ in 0..4000000 {
-        found += matches(read text, "the")
-        foundInCopies += matchesCopied(read text, "the")
+        found += matches(text, "the")
+        foundInCopies += matchesCopied(text, "the")
     }
     print($"{found} matches, {foundInCopies} in copies")
 }

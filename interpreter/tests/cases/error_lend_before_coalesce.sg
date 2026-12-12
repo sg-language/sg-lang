@@ -8,17 +8,17 @@ void show(read List<byte> bytes) {
 }
 
 void lent(read string hex) {
-    show(read Hex.decode(read hex) ?? List<byte>())
+    show(read Hex.decode(hex) ?? List<byte>())
 }
 
 void kept(read string hex) {
-    var bytes = read Hex.decode(read hex) ?? List<byte>()
+    var bytes = read Hex.decode(hex) ?? List<byte>()
     print(bytes.length())
 }
 
 // A name is not put inside the parentheses: `read (r ?? b)` would take the value out of `r`.
 void named(read string hex) {
-    var decoded = Hex.decode(read hex)
+    var decoded = Hex.decode(hex)
     show(read decoded ?? List<byte>())
 }
 

@@ -64,13 +64,13 @@ public struct Warehouse {
     }
 
     public bool receive(ref this, read string code, int count) {
-        var at = indexOf(read this.products, code) ?? return false
+        var at = indexOf(this.products, code) ?? return false
         this.products[at].quantity += count
         return true
     }
 
     public int available(read this, read string code) {
-        var at = indexOf(read this.products, code) ?? return 0
+        var at = indexOf(this.products, code) ?? return 0
         return this.products[at].available()
     }
 }
@@ -135,8 +135,8 @@ A function that is not public is found, and the message shows where it is:
 ```text
 error: `indexOf` exists in the `stock` module but is not public
   --> main.sg:5:11
- 5 |     print(indexOf(read products, "K-1") ?? -1)
-   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 5 |     print(indexOf(products, "K-1") ?? -1)
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^
   it is defined here, without `public`:
   --> ./stock/product.sg:15:7
  15 | nint? indexOf(read List<Product> products, read string code) {
@@ -236,10 +236,10 @@ use stock.units
 void main() {
     var pen = Product("pen".clone(), 1500)
     var line = billing.Line { name = pen.name.clone(), count = 3, total = pen.price * 3 }
-    print(describe(read line))
+    print(describe(line))
     print(billing.vat(line.total))
     var box = Unit.Box(12)
-    print($"{box} {pieces(read box)} {stock.units.pieces(read Unit.Piece)}")
+    print($"{box} {pieces(box)} {stock.units.pieces(Unit.Piece)}")
 }
 ```
 
@@ -381,7 +381,7 @@ use xml.reader
 void main() {
     print(tag("item"))
     var reader = Reader { name = "doc".clone() }
-    print(describe(read reader))
+    print(describe(reader))
     print(letters.bracket("x"))
 }
 ```
@@ -442,10 +442,10 @@ int best(read Scores scores) {
 void main() {
     var last = new NodeRef { value = 2, next = null }
     var first = new NodeRef { value = 1, next = share last }
-    print(length(read first))
+    print(length(first))
 
     HashMap<string, int> scores = HashMap<string, int> { {"ada", 36}, {"grace", 45} }
-    print(best(read scores))
+    print(best(scores))
 }
 ```
 

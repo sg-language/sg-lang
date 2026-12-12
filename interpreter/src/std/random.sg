@@ -101,7 +101,7 @@ public struct Random {
         nint at = 0
         var count = target.length()
         while at + 8 <= count {
-            target[at..at + 8].copyFrom(read this.nextUlong().toLittleEndian())
+            target[at..at + 8].copyFrom(this.nextUlong().toLittleEndian())
             at += 8
         }
         if at < count {

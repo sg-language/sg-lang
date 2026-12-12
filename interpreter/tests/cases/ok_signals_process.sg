@@ -9,7 +9,7 @@ Command tool(read string[] steps) {
 }
 
 Result<void, ProcessError> main() {
-    var sleep = tool(read List<string> { "sleep=10000" })
+    var sleep = tool(List<string> { "sleep=10000" })
     var interrupted = try sleep.start()
     interrupted.signal(Signal.Interrupt)
     print(try interrupted.wait())
@@ -17,12 +17,12 @@ Result<void, ProcessError> main() {
     stopped.signal(Signal.Terminate)
     print(try stopped.wait())
     // `WindowChange` ends no program: one that does not listen for it lets it pass.
-    var resized = try tool(read List<string> { "sleep=300" }).start()
+    var resized = try tool(List<string> { "sleep=300" }).start()
     resized.signal(Signal.WindowChange)
     print(try resized.wait())
 
     // A program that catches `Hangup`, once it says it is ready for it.
-    var listening = tool(read List<string> { "listen" })
+    var listening = tool(List<string> { "listen" })
     listening.pipeOutput()
     var listener = try listening.start()
     var output = listener.takeOutput() ?? panic("the output was asked for")

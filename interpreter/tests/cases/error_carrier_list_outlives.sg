@@ -9,7 +9,7 @@ Word first(read string input) from input {
 void main() {
     var text = "abc".clone()
     var words = List<Word>()
-    words.add(first(read text))
+    words.add(first(text))
     text = "changed".clone()
     print(words.length())
 }

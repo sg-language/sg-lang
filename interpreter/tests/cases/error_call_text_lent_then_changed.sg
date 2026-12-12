@@ -11,5 +11,5 @@ void show(read string s, nint n) {
 
 void main() {
     var s = "a long text that lives on the heap one".clone()
-    show(read s, change(ref s))
+    show(s, change(ref s))
 }

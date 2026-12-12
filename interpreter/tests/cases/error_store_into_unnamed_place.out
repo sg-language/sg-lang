@@ -4,6 +4,6 @@ error: `text` cannot be changed here: `map` borrows from it and is used again la
    |     ^^^^
   `map` borrowed it here:
   --> error_store_into_unnamed_place.sg:8:53
- 8 |     map.getOrAdd(1, List<Word>()).add(Word { text = read text })
-   |                                                     ^^^^^^^^^
+ 8 |     map.getOrAdd(1, List<Word>()).add(Word { text = text })
+   |                                                     ^^^^
   hint: finish with `map` before this line: a borrow ends at its last use

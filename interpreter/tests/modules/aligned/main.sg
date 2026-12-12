@@ -17,7 +17,7 @@ void main() {
     long wrong = 0
     for i in 0..16 {
         slots.add(Slot { count = i })
-        wrong += unsafe offBy(read slot)
+        wrong += unsafe offBy(slot)
         wrong += unsafe offByItems(slots.pointer(), (long)slots.length())
     }
     print($"bytes past a multiple of 64, summed over 32 calls: {wrong}")

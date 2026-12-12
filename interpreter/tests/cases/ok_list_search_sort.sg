@@ -11,13 +11,13 @@ void main() {
 
     var names = List<string> { "grace", "ada", "edsger" }
     string wanted = "ada"
-    print(names.indexOf(read wanted) ?? -1)
+    print(names.indexOf(wanted) ?? -1)
     print(names.contains("alan"))
     names.sort()
-    print(string.join(", ", read names))
+    print(string.join(", ", names))
     names.reverse()
-    print(string.join(" > ", read names))
-    print(string.join("", read List<string>()))
+    print(string.join(" > ", names))
+    print(string.join("", List<string>()))
 
     var line = "Host: example.org"
     var colon = line.indexOf(':') ?? -1

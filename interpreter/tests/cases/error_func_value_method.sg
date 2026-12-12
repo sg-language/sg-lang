@@ -9,7 +9,7 @@ struct Counter {
 
 int apply(Func<read Counter, int, int> f) {
     var counter = Counter { n = 1 }
-    return f(read counter, 2)
+    return f(counter, 2)
 }
 
 void main() {

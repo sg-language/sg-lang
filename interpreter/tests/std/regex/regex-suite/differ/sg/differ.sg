@@ -6,7 +6,7 @@
 // `capturesBytes` (choice 1840).
 
 List<byte> decoded(read string digits) {
-    return Hex.decode(read digits) ?? panic("not hex")
+    return Hex.decode(digits) ?? panic("not hex")
 }
 
 void found(ref string out, bool matched) {
@@ -46,18 +46,18 @@ void main(List<string> args) {
     while Stdin.readLine(ref line) ?? panic("cannot read the cases") {
         nint space = line.indexOf(" ") ?? panic("a case has a space")
         var patternBytes = decoded(line[0..space])
-        var pattern = (string.fromUtf8(read patternBytes) ?? panic("a pattern is UTF-8")).clone()
+        var pattern = (string.fromUtf8(patternBytes) ?? panic("a pattern is UTF-8")).clone()
         var text = decoded(line[space + 1..])
-        match Regex.compile(read pattern) {
+        match Regex.compile(pattern) {
             Ok(re) => {
                 out.clear()
                 if bytes {
-                    found(ref out, re.isMatchBytes(read text))
-                    write(ref out, read re.findAllBytes(read text), re.capturesBytes(read text))
+                    found(ref out, re.isMatchBytes(text))
+                    write(ref out, re.findAllBytes(text), re.capturesBytes(text))
                 } else {
-                    var s = string.fromUtf8(read text) ?? panic("a text is UTF-8 without `bytes`")
+                    var s = string.fromUtf8(text) ?? panic("a text is UTF-8 without `bytes`")
                     found(ref out, re.isMatch(s))
-                    write(ref out, read re.findAll(s), re.captures(s))
+                    write(ref out, re.findAll(s), re.captures(s))
                 }
                 print(out)
             }

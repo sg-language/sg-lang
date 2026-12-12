@@ -15,9 +15,9 @@ void show(read string path, read string shown) {
 }
 
 async Result<void, IoError> grows(string path) {
-    var reader = try await File.openRegularAsync(read path)
+    var reader = try await File.openRegularAsync(path)
     var before = try reader.info()
-    try await File.appendTextAsync(read path, " world")
+    try await File.appendTextAsync(path, " world")
     var after = try reader.info()
     print($"{before.size} -> {after.size}, {after.kind}")
     var line = ""
@@ -28,21 +28,21 @@ async Result<void, IoError> grows(string path) {
 
 Result<void, IoError> main(List<string> args) {
     var dir = args[0]
-    var path = Path.join(read dir, "a.txt")
-    var other = Path.join(read dir, "b.txt")
-    try File.writeText(read path, "hello")
-    try File.writeText(read other, "a longer text")
-    show(read path, "a.txt")
-    var folder = Path.join(read dir, "folder")
-    try Directory.create(read folder)
-    show(read folder, "folder")
-    show(read Path.join(read dir, "missing"), "missing")
+    var path = Path.join(dir, "a.txt")
+    var other = Path.join(dir, "b.txt")
+    try File.writeText(path, "hello")
+    try File.writeText(other, "a longer text")
+    show(path, "a.txt")
+    var folder = Path.join(dir, "folder")
+    try Directory.create(folder)
+    show(folder, "folder")
+    show(Path.join(dir, "missing"), "missing")
     try grows(path.clone()).wait()
     // The reader keeps its file when another takes its name.
-    var reader = try File.openRegular(read path)
-    try File.replace(read other, read path)
+    var reader = try File.openRegular(path)
+    try File.replace(other, path)
     var info = try reader.info()
-    var now = try File.info(read path)
+    var now = try File.info(path)
     print($"{info.size} {now.size}")
     print(IoError.NotAFile)
     print(IoError.NotAFile == IoError.IsDirectory)

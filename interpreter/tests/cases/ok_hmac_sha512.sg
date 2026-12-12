@@ -11,35 +11,35 @@ List<byte> repeated(byte value, nint count) {
 }
 
 void both(read byte[] key, read byte[] data) {
-    print(toHex(read Hmac.sha384(key, data)))
-    print(toHex(read Hmac.sha512(key, data)))
+    print(toHex(Hmac.sha384(key, data)))
+    print(toHex(Hmac.sha512(key, data)))
 }
 
 void main() {
     var key1 = repeated(0x0b, 20)
-    both(read key1, "Hi There".asBytes())
+    both(key1, "Hi There".asBytes())
     both("Jefe".asBytes(), "what do ya want for nothing?".asBytes())
     var key3 = repeated(0xaa, 20)
     var data3 = repeated(0xdd, 50)
-    both(read key3, read data3)
+    both(key3, data3)
     var key4 = List<byte>()
     for i in 1..26 {
         key4.add((byte)i)
     }
     var data4 = repeated(0xcd, 50)
-    both(read key4, read data4)
+    both(key4, data4)
     var key6 = repeated(0xaa, 131)
-    both(read key6, "Test Using Larger Than Block-Size Key - Hash Key First".asBytes())
+    both(key6, "Test Using Larger Than Block-Size Key - Hash Key First".asBytes())
     var data7 = "This is a test using a larger than block-size key and a larger than block-size data. The key needs to be hashed before being used by the HMAC algorithm."
-    both(read key6, data7.asBytes())
+    both(key6, data7.asBytes())
 
     // A key of exactly one block is used as it is; one byte more and it is hashed first.
     var block = repeated(0x42, 128)
     var longer = repeated(0x42, 129)
-    both(read block, "".asBytes())
-    both(read longer, "".asBytes())
+    both(block, "".asBytes())
+    both(longer, "".asBytes())
     var none = List<byte>()
-    both(read none, "".asBytes())
+    both(none, "".asBytes())
 
     // Data of every length from nothing to more than two blocks, under one key: the tags of all
     // of them hashed into one, so that a length that goes wrong shows.
@@ -50,18 +50,18 @@ void main() {
     var short = Sha384()
     var long = Sha512()
     for n in 0..301 {
-        short.update(read Hmac.sha384("a key of some length".asBytes(), data[0..n]))
-        long.update(read Hmac.sha512("a key of some length".asBytes(), data[0..n]))
+        short.update(Hmac.sha384("a key of some length".asBytes(), data[0..n]))
+        long.update(Hmac.sha512("a key of some length".asBytes(), data[0..n]))
     }
-    print(toHex(read short.finish()))
-    print(toHex(read long.finish()))
+    print(toHex(short.finish()))
+    print(toHex(long.finish()))
 
     var tag = Hmac.sha512("secret".asBytes(), "message".asBytes())
     var forged = tag
     forged[63] ^= 1
-    print(Bytes.equalInConstantTime(read tag, read tag))
-    print(Bytes.equalInConstantTime(read tag, read forged))
-    print(Bytes.equalInConstantTime(tag[0..48], read Hmac.sha384("secret".asBytes(), "message".asBytes())))
+    print(Bytes.equalInConstantTime(tag, tag))
+    print(Bytes.equalInConstantTime(tag, forged))
+    print(Bytes.equalInConstantTime(tag[0..48], Hmac.sha384("secret".asBytes(), "message".asBytes())))
 }
 
 // The bytes as lower-case hex digits (`Hex` writes them too; written here, the test reads no file

@@ -57,7 +57,7 @@ struct Tree<T> where T : IComparable {
     }
 
     void insert(ref this, T value) {
-        if value.compare(read this.value) < 0 {
+        if value.compare(this.value) < 0 {
             if this.left is null {
                 this.left = Tree<T>.leaf(value)
                 return
@@ -135,7 +135,7 @@ void main() {
     print(numbers.top())
     var last = numbers.pop()
     print(last ?? -1)
-    print(total(read numbers))
+    print(total(numbers))
 
     // A type that is moved.
     var names = Stack<string>.create()
@@ -156,7 +156,7 @@ void main() {
     var copy = twice
     print(twice == copy)
     print(twice.swapped())
-    print(firstOf(read twice))
+    print(firstOf(twice))
 
     // A generic struct written with a generic struct, and held by the collections.
     var nested = Pair<int, Pair<int, int>> { first = 0, second = twice }

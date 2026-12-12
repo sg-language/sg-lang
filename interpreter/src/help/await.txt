@@ -46,11 +46,11 @@ DESCRIPTION
      waits with t.wait() instead.
 
      await f(x) runs f as part of the task that awaits it, with no task of its
-     own, so f may borrow: await total(read numbers). await t takes the task
-     kept in t, which cannot be awaited again. What it gives is used, or
-     dropped with _ =; a Task<void> gives nothing to drop. A read async Func
-     parameter is called only this way, await attempt(i): what it was lent
-     ends with the call, so no task of it is kept.
+     own, so f may borrow: await total(numbers). await t takes the task kept
+     in t, which cannot be awaited again. What it gives is used, or dropped
+     with _ =; a Task<void> gives nothing to drop. A read async Func parameter
+     is called only this way, await attempt(i): what it was lent ends with the
+     call, so no task of it is kept.
 
      await is an expression. It may stand in an argument, an operand, the
      condition of an if or a while, the value of a match, or the right of ??,
@@ -97,9 +97,9 @@ EXAMPLES
 
          async void main() {
              var numbers = List<int> { 1, 2, 3, 4 }
-             print(await total(read numbers))
+             print(await total(numbers))
              numbers.add(5)
-             print(await total(read numbers))
+             print(await total(numbers))
          }
 
          10
@@ -140,7 +140,7 @@ EXAMPLES
    With try and ??
          async Result<int, string> parseLater(string text) {
              await Task.delay(5)
-             if int.parse(read text) is Ok(n) {
+             if int.parse(text) is Ok(n) {
                  return Ok(n)
              }
              return Error($"not a number: {text}".toString())
@@ -205,7 +205,7 @@ EXAMPLES
          async void main() {
              var limit = CancellationSource.after(20)
              var token = limit.token()
-             match await Task.delay(1000, read token) {
+             match await Task.delay(1000, token) {
                  Ok => print("waited the whole second")
                  Error(cause) => print($"cut short: {cause}")
              }

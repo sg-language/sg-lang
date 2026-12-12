@@ -5,5 +5,5 @@ read int pick(read List<int> xs) {
 }
 
 void main() {
-    print(pick(read List<int>()))
+    print(pick(List<int>()))
 }

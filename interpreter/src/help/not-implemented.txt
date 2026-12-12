@@ -113,7 +113,7 @@ EXAMPLES
          }
 
          void main() {
-             describe(read Circle { radius = 2.0 })
+             describe(Circle { radius = 2.0 })
          }
 
          12

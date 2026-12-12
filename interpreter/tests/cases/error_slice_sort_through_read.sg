@@ -4,5 +4,5 @@ void sortAll(read int[] items) {
 
 void main() {
     var xs = List<int> { 2, 1 }
-    sortAll(read xs)
+    sortAll(xs)
 }

@@ -16,7 +16,7 @@ library: ../docs/library/tasks.md#select
 | `jobs.receive() as _ => ...` | the same, with the item dropped |
 | `results.send(value) => ...` | an arm that sends: chosen when the item went in |
 | `ended => ...` | the arm that runs once every channel of the `select` has ended; every `select` has it |
-| `select (read token) { ... cancelled => ... }` | gives up once the token is cancelled, and runs `cancelled` |
+| `select (token) { ... cancelled => ... }` | gives up once the token is cancelled, and runs `cancelled` |
 | `await select { ... }` | the same in an `async` function |
 | `var first = select { ... }` | a `select` gives a value, as a `match` does |
 
@@ -47,7 +47,7 @@ not the one chosen.
 
 A `select` gives a value as a `match` does: the value of an arm is its last line, and the arms have one type.
 
-A token written after the word, `select (read token)`, lets the wait give up: once the token is cancelled
+A token written after the word, `select (token)`, lets the wait give up: once the token is cancelled
 before an arm can go on, the arm `cancelled` runs. A time limit is a token of `CancellationSource.after(ms)`.
 There is no arm that runs when nothing is ready: a loop that asks again and again without waiting would hold
 its thread.
@@ -218,7 +218,7 @@ void main() {
     var answers = Channel<string>(1)
     var giver = Task.run(slow, answers.sender())
     var limit = CancellationSource.after(20)
-    select (read limit.token()) {
+    select (limit.token()) {
         answers.receive() as text => print(text)
         ended => print("nobody will answer")
         cancelled => print("no answer in 20 ms")
@@ -356,7 +356,7 @@ void main() {
     var toJobs = jobs.sender()
     _ = toJobs.send(7)
     var limit = CancellationSource.after(20)
-    select (read limit.token()) {
+    select (limit.token()) {
         jobs.receive() as job => print(job)
         ended => print("ended")
     }
@@ -366,7 +366,7 @@ void main() {
 ```text
 error: this `select` is given a token, and has no `cancelled` arm, which runs once the token is cancelled first
   --> example.sg:6:5
- 6 |     select (read limit.token()) {
+ 6 |     select (limit.token()) {
    |     ^^^^^^
   hint: add `cancelled => ...`
 ```
@@ -509,7 +509,7 @@ void main() {
 
 ```text
 error: an arm of a `select` receives from a channel or sends into one
-  a task is waited for with `Task.whenAny`, and a time limit is a token: `select (read token) { ... cancelled => ... }`
+  a task is waited for with `Task.whenAny`, and a time limit is a token: `select (token) { ... cancelled => ... }`
   --> example.sg:11:9
  11 |         next() as n => print(n)
     |         ^^^^^^

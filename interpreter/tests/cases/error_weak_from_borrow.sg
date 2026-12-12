@@ -12,5 +12,5 @@ void look(read weak City city) {
 
 void main() {
     var city = new shared City { name = "Ankara" }
-    look(read weak city)
+    look(weak city)
 }

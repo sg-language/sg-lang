@@ -34,8 +34,8 @@ void main() {
     var j = 1
     transfer(ref accounts[j], ref accounts[i], 10)
     print(accounts[0].balance)
-    charge(read accounts, 1)
+    charge(accounts, 1)
     print(accounts[1].balance)
-    chargeOne(read accounts[0])
+    chargeOne(accounts[0])
     print(accounts[0].balance)
 }

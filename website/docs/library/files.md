@@ -55,22 +55,22 @@ while the task waits (see [In an async function](#in-an-async-function)):
 ```sg
 Result<void, IoError> main() {
     var path = "notes.txt"
-    try File.writeText(read path, "one\ntwo\n")
-    try File.appendText(read path, "three\n")
-    var text = try File.readText(read path)
+    try File.writeText(path, "one\ntwo\n")
+    try File.appendText(path, "three\n")
+    var text = try File.readText(path)
     for line in text.lines() {
         print(line)
     }
-    var bytes = try File.readBytes(read path)
+    var bytes = try File.readBytes(path)
     print(bytes[..3])
-    var info = try File.info(read path)
-    print($"{info.kind} {info.size} {File.exists(read path)}")
+    var info = try File.info(path)
+    print($"{info.kind} {info.size} {File.exists(path)}")
     match File.readText("missing.txt") {
         Ok(_) => print("there")
         Error(cause) => print(cause)
     }
-    try File.delete(read path)
-    print(File.exists(read path))
+    try File.delete(path)
+    print(File.exists(path))
     return Ok()
 }
 ```
@@ -111,23 +111,23 @@ or `0o555`. Who owns a file is not changed here yet.
 ```sg
 Result<void, IoError> main() {
     var folder = try Directory.createTemp()
-    var file = Path.join(read folder, "notes.txt")
-    try File.writeText(read file, "hello")
-    var link = Path.join(read folder, "latest")
-    try File.createLink("notes.txt", read link)
-    print(try File.readLink(read link))
-    print(try File.readText(read link))
-    var itself = try File.linkInfo(read link)
+    var file = Path.join(folder, "notes.txt")
+    try File.writeText(file, "hello")
+    var link = Path.join(folder, "latest")
+    try File.createLink("notes.txt", link)
+    print(try File.readLink(link))
+    print(try File.readText(link))
+    var itself = try File.linkInfo(link)
     print(itself.kind)
-    try File.setPermissions(read file, 0o444)
-    var info = try File.info(read file)
+    try File.setPermissions(file, 0o444)
+    var info = try File.info(file)
     print((info.permissions & 0o200) != 0)
-    match File.writeText(read file, "again") {
+    match File.writeText(file, "again") {
         Ok => print("written")
         Error(cause) => print(cause == IoError.PermissionDenied)
     }
-    try File.setPermissions(read file, 0o644)
-    try Directory.deleteAll(read folder)
+    try File.setPermissions(file, 0o644)
+    try Directory.deleteAll(folder)
     return Ok()
 }
 ```
@@ -159,9 +159,9 @@ fifths (Linux) less, since nothing is copied.
 ```sg
 Result<void, IoError> main() {
     var folder = try Directory.createTemp()
-    var path = Path.join(read folder, "data.txt")
-    try File.writeText(read path, "one two three")
-    var map = try unsafe File.mapRead(read path)
+    var path = Path.join(folder, "data.txt")
+    try File.writeText(path, "one two three")
+    var map = try unsafe File.mapRead(path)
     var bytes = map.bytes()
     var spaces = 0
     for b in bytes {
@@ -170,7 +170,7 @@ Result<void, IoError> main() {
         }
     }
     print($"{bytes.length()} bytes, {spaces} spaces")
-    try Directory.deleteAll(read folder)
+    try Directory.deleteAll(folder)
     return Ok()
 }
 ```
@@ -224,19 +224,19 @@ too, with `Directory.sync`. This is how a program writes a file that a crash may
 Result<void, IoError> save(read string folder, read string text) {
     var path = Path.join(folder, "settings.json")
     var fresh = Path.join(folder, "settings.json.new")
-    var out = try File.create(read fresh)
+    var out = try File.create(fresh)
     try out.write(text)
     try out.syncData()
     try out.close()
-    try File.replace(read fresh, read path)
+    try File.replace(fresh, path)
     return Directory.sync(folder)
 }
 
 Result<void, IoError> main() {
     var folder = try Directory.createTemp()
-    try save(read folder, "{\"theme\": \"dark\"}")
-    print(try File.readText(read Path.join(read folder, "settings.json")))
-    try Directory.deleteAll(read folder)
+    try save(folder, "{\"theme\": \"dark\"}")
+    print(try File.readText(Path.join(folder, "settings.json")))
+    try Directory.deleteAll(folder)
     return Ok()
 }
 ```
@@ -302,10 +302,10 @@ whose files are opened to be written alone, `openReader` is `InvalidInput`.
 ```sg
 Result<void, IoError> main() {
     var folder = try Directory.createTemp()
-    var path = Path.join(read folder, "notes.txt")
-    try File.writeText(read path, "one\ntwo\n")
+    var path = Path.join(folder, "notes.txt")
+    try File.writeText(path, "one\ntwo\n")
 
-    var out = try File.openUpdate(read path)
+    var out = try File.openUpdate(path)
     var reader = try out.openReader()
     var line = ""
     _ = try reader.readLine(ref line)
@@ -323,7 +323,7 @@ Result<void, IoError> main() {
     print($"the reader stands at {place}")
 
     try out.close()
-    try Directory.deleteAll(read folder)
+    try Directory.deleteAll(folder)
     return Ok()
 }
 ```
@@ -449,10 +449,10 @@ nothing and are called as they are; a writer's `unlockAsync` writes what it hold
 ```sg
 Result<void, IoError> main() {
     var folder = try Directory.createTemp()
-    var path = Path.join(read folder, "store.db")
-    try File.writeText(read path, "")
-    var first = try File.openWrite(read path)
-    var second = try File.open(read path)
+    var path = Path.join(folder, "store.db")
+    try File.writeText(path, "")
+    var first = try File.openWrite(path)
+    var second = try File.open(path)
     print(try first.tryLock())
     print(try second.tryLockShared())
     try first.write("data")
@@ -460,7 +460,7 @@ Result<void, IoError> main() {
     print(try second.tryLockShared())
     print(try second.readText())
     try first.close()
-    try Directory.deleteAll(read folder)
+    try Directory.deleteAll(folder)
     return Ok()
 }
 ```
@@ -496,11 +496,11 @@ a task looks at do not change under it. Tasks that only read lines of the input 
 // Records of a length byte and that many bytes.
 Result<void, IoError> main() {
     var path = "records.bin"
-    var out = try File.create(read path)
+    var out = try File.create(path)
     try out.writeBytes("\u{3}one\u{5}three\u{2}up".asBytes())
     try out.close()
 
-    var reader = try File.open(read path)
+    var reader = try File.open(path)
     while true {
         var view = reader.buffered()
         if view.length() > 0 && view.length() > view[0] {
@@ -513,7 +513,7 @@ Result<void, IoError> main() {
             break
         }
     }
-    try File.delete(read path)
+    try File.delete(path)
     return Ok()
 }
 ```
@@ -534,19 +534,19 @@ struct Point : IFormattable {
 
 Result<void, IoError> main() {
     var path = "points.txt"
-    var out = try File.create(read path)
+    var out = try File.create(path)
     try out.writeLine("# points")
     try out.writeLine(Point { x = 1, y = 2 })
     try out.writeBytes("end\n".asBytes())
     try out.close()
 
-    var reader = try File.open(read path)
+    var reader = try File.open(path)
     var line = string.withCapacity(80)
     while try reader.readLine(ref line) {
         print($"[{line}]")
     }
 
-    var again = try File.open(read path)
+    var again = try File.open(path)
     _ = try again.seek(SeekFrom.Start(2))
     var buffer = byte[6]
     var count = try again.readBytes(ref buffer)
@@ -555,7 +555,7 @@ Result<void, IoError> main() {
     for item in again.lines() {
         print(try item)
     }
-    try File.delete(read path)
+    try File.delete(path)
     return Ok()
 }
 ```
@@ -597,13 +597,13 @@ without a hand-over.
 ```sg
 async Result<void, IoError> main() {
     var folder = try await Directory.createTempAsync()
-    var path = Path.join(read folder, "notes.txt")
-    try await File.writeTextAsync(read path, "one\n")
-    var info = try await File.infoAsync(read path)
+    var path = Path.join(folder, "notes.txt")
+    try await File.writeTextAsync(path, "one\n")
+    var info = try await File.infoAsync(path)
     print($"{info.kind} {info.size}")
-    print(await File.existsAsync(read path))
-    try await Directory.deleteAllAsync(read folder)
-    print(await Directory.existsAsync(read folder))
+    print(await File.existsAsync(path))
+    try await Directory.deleteAllAsync(folder)
+    print(await Directory.existsAsync(folder))
     return Ok()
 }
 ```
@@ -801,7 +801,7 @@ Result<void, IoError> main() {
     print(try copy(ref source, ref target))
     _ = try source.seek(SeekFrom.Start(4))
     print(try copy(ref source, ref target))
-    print(string.fromUtf8(read target.take()) ?? "not text")
+    print(string.fromUtf8(target.take()) ?? "not text")
     return Ok()
 }
 ```
@@ -837,26 +837,26 @@ permissions](#links-and-permissions)). `FileKind` is `File`, `Directory`, `Link`
 ```sg
 Result<void, IoError> main() {
     var root = "work-folder"
-    try Directory.createAll(read Path.join(read root, "logs/old"))
-    try File.writeText(read Path.join(read root, "b.txt"), "b")
-    try File.writeText(read Path.join(read root, "a.txt"), "a")
-    for entry in try Directory.list(read root) {
+    try Directory.createAll(Path.join(root, "logs/old"))
+    try File.writeText(Path.join(root, "b.txt"), "b")
+    try File.writeText(Path.join(root, "a.txt"), "a")
+    for entry in try Directory.list(root) {
         print($"{entry.name} {entry.kind}")
     }
-    match Directory.delete(read root) {
+    match Directory.delete(root) {
         Ok => print("removed")
         Error(cause) => print(cause)
     }
-    var a = Path.join(read root, "a.txt")
-    var b = Path.join(read root, "b.txt")
-    match File.move(read a, read b) {
+    var a = Path.join(root, "a.txt")
+    var b = Path.join(root, "b.txt")
+    match File.move(a, b) {
         Ok => print("moved")
         Error(cause) => print(cause)
     }
-    try File.replace(read a, read b)
-    print(try File.readText(read b))
-    try Directory.deleteAll(read root)
-    print(Directory.exists(read root))
+    try File.replace(a, b)
+    print(try File.readText(b))
+    try Directory.deleteAll(root)
+    print(Directory.exists(root))
     return Ok()
 }
 ```
@@ -880,7 +880,7 @@ false
 | `Result<DirectoryWatcher, IoError> Directory.watch(read string path)` | Watches what is in the folder; a file is `NotDirectory` |
 | `Result<DirectoryWatcher, IoError> Directory.watchAll(read string path)` | Watches the whole tree, folders made or moved in later too |
 | `Result<FileChange, IoError> watcher.next()` | Waits for the next change and gives it |
-| `async Result<FileChange, IoError> watcher.nextAsync(read token)` | The same without holding the thread; a cancel ends the wait (`Cancelled`) |
+| `async Result<FileChange, IoError> watcher.nextAsync(read CancellationToken token)` | The same without holding the thread; a cancel ends the wait (`Cancelled`) |
 
 Every change after the call returns comes, in the order it came; nothing is told of what was there before. A
 `FileChange` is `Created(path)`, `Deleted(path)`, `Changed(path)` or `Lost(path)`, the path being the folder as
@@ -912,9 +912,9 @@ macOS and `ReadDirectoryChangesExW` on Windows; a watcher ends, and stops watchi
 ```sg
 void show(read FileChange change) {
     match change {
-        Created(path) => print($"made {Path.fileName(read path)}")
-        Deleted(path) => print($"deleted {Path.fileName(read path)}")
-        Changed(path) => print($"written {Path.fileName(read path)}")
+        Created(path) => print($"made {Path.fileName(path)}")
+        Deleted(path) => print($"deleted {Path.fileName(path)}")
+        Changed(path) => print($"written {Path.fileName(path)}")
         Lost(path) => print($"lost, list {path} again")
         _ => print(change)
     }
@@ -922,18 +922,18 @@ void show(read FileChange change) {
 
 Result<void, IoError> main() {
     var root = "watched"
-    try Directory.create(read root)
-    var watcher = try Directory.watchAll(read root)
-    try File.writeText(read Path.join(read root, "notes.txt"), "")
-    try Directory.create(read Path.join(read root, "logs"))
-    show(read try watcher.next())
-    show(read try watcher.next())
-    try File.move(read Path.join(read root, "logs"), read Path.join(read root, "old"))
-    show(read try watcher.next())
-    show(read try watcher.next())
-    try File.appendText(read Path.join(read root, "notes.txt"), "a line")
-    show(read try watcher.next())
-    try Directory.deleteAll(read root)
+    try Directory.create(root)
+    var watcher = try Directory.watchAll(root)
+    try File.writeText(Path.join(root, "notes.txt"), "")
+    try Directory.create(Path.join(root, "logs"))
+    show(try watcher.next())
+    show(try watcher.next())
+    try File.move(Path.join(root, "logs"), Path.join(root, "old"))
+    show(try watcher.next())
+    show(try watcher.next())
+    try File.appendText(Path.join(root, "notes.txt"), "a line")
+    show(try watcher.next())
+    try Directory.deleteAll(root)
     return Ok()
 }
 ```
@@ -1014,15 +1014,15 @@ string shown(Result<StreamReader, IoError> opened) {
 
 Result<void, IoError> main() {
     var base = try Directory.createTemp()
-    var site = Path.join(read base, "site")
-    try Directory.createAll(read Path.join(read site, "css"))
-    try File.writeText(read Path.join(read site, "index.html"), "home")
-    try File.writeText(read Path.join(read site, "css/main.css"), "styles")
-    try File.writeText(read Path.join(read base, "secret.txt"), "secret")
-    try File.createLink("css/main.css", read Path.join(read site, "styles.css"))
-    try File.createLink("../secret.txt", read Path.join(read site, "notes.txt"))
+    var site = Path.join(base, "site")
+    try Directory.createAll(Path.join(site, "css"))
+    try File.writeText(Path.join(site, "index.html"), "home")
+    try File.writeText(Path.join(site, "css/main.css"), "styles")
+    try File.writeText(Path.join(base, "secret.txt"), "secret")
+    try File.createLink("css/main.css", Path.join(site, "styles.css"))
+    try File.createLink("../secret.txt", Path.join(site, "notes.txt"))
 
-    var root = try Directory.openRoot(read site)
+    var root = try Directory.openRoot(site)
     print(shown(root.open("index.html")))
     print(shown(root.open("css/../index.html")))
     print(shown(root.open("styles.css")))
@@ -1032,7 +1032,7 @@ Result<void, IoError> main() {
     print(shown(root.open("missing.html")))
     print(shown(root.open("css\\main.css")))
 
-    try Directory.deleteAll(read base)
+    try Directory.deleteAll(base)
     return Ok()
 }
 ```
@@ -1091,9 +1091,9 @@ void main() {
     print(Path.join("logs", "today.txt"))
     print(Path.join("logs", "/etc"))
     var path = "logs/2026/report.tar.gz"
-    print(Path.fileName(read path))
-    print(Path.extension(read path))
-    print(Path.parent(read path))
+    print(Path.fileName(path))
+    print(Path.extension(path))
+    print(Path.parent(path))
     print($"[{Path.parent("report.txt")}] [{Path.extension(".profile")}]")
     print(Path.joinInside("uploads", "2026/report.txt") ?? "refused")
     match Path.joinInside("uploads", "../etc/passwd") {
@@ -1129,10 +1129,10 @@ to compare it; `Path.fromSystemBytes` makes a name of bytes read out of data, su
 ```sg
 void main() {
     var bytes = Hex.decode("636166e9") ?? panic("hex")
-    var name = Path.fromSystemBytes(read bytes)
+    var name = Path.fromSystemBytes(bytes)
     print(name == "caf\u{10FFE9}")
-    var back = Path.systemBytes(read name)
-    print(Hex.encode(read back))
+    var back = Path.systemBytes(name)
+    print(Hex.encode(back))
 }
 ```
 

@@ -16,7 +16,7 @@ void main() {
     var keys = List<Key>()
     keys.add(Key { n = 1 })
     lock Count as c {
-        if keys.contains(read Key { n = 1 }) {
+        if keys.contains(Key { n = 1 }) {
             c += 1
         }
     }

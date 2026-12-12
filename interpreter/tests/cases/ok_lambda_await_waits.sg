@@ -79,7 +79,7 @@ async void run() {
 
     var source = CancellationSource.after(20)
     var cut = await each(2, i => {
-        var waited = await Task.delay(5000, read source.token())
+        var waited = await Task.delay(5000, source.token())
         return waited is Ok ? 1 : 10
     })
     print(cut)

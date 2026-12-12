@@ -103,9 +103,9 @@ void main() {
         // Windows has no `dlopen`: the function is looked for in the C library of the system
         // (from `System32`, 0x800), whose `abs` is another copy than the one the program uses.
         var system = CString.from("ucrtbase.dll") ?? panic("no zero byte in it")
-        address = unsafe GetProcAddress(LoadLibraryExA(read system, null, 0x800), read name)
+        address = unsafe GetProcAddress(LoadLibraryExA(system, null, 0x800), name)
     } else {
-        address = unsafe dlsym(dlopen(null, 2), read name)
+        address = unsafe dlsym(dlopen(null, 2), name)
     }
     var g = unsafe (CFunc<int, int>)address
     print(unsafe g(-13))

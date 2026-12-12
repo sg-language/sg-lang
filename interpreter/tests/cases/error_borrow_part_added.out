@@ -5,5 +5,5 @@ error: `c.w` borrows from somewhere else than `into` does, and `into` would keep
     |              ^^^
   it is borrowed here:
   --> error_borrow_part_added.sg:12:37
- 12 |     var c = Box { w = Word { text = read local } }
-    |                                     ^^^^^^^^^^
+ 12 |     var c = Box { w = Word { text = local } }
+    |                                     ^^^^^

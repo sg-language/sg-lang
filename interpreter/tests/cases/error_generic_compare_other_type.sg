@@ -1,8 +1,8 @@
 // The two values are of one type parameter.
 int order<T, U>(read T a, read U b) where T : IComparable where U : IComparable {
-    return a.compare(read b)
+    return a.compare(b)
 }
 
 void main() {
-    print(order(read 1, read 2))
+    print(order(1, 2))
 }

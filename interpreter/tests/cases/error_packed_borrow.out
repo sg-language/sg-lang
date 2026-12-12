@@ -1,5 +1,5 @@
 error: a field of a `packed` struct is not lent: `header.size` may lie where a `uint` cannot be reached
-  --> error_packed_borrow.sg:13:15
- 13 |     show(read header.size)
-    |               ^^^^^^^^^^^
+  --> error_packed_borrow.sg:13:10
+ 13 |     show(header.size)
+    |          ^^^^^^^^^^^
   hint: copy it out: `var part = header.size`

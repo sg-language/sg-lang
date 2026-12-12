@@ -65,7 +65,7 @@ async void threads(int ms) {
 async void sleeper() {
     var mine = Noisy { name = "sleeper".clone() }
     var own = CancellationSource()
-    if await Task.delay(5000, read own.token()) is Error(_) {
+    if await Task.delay(5000, own.token()) is Error(_) {
         printError("the sleeper was let go")
         return
     }

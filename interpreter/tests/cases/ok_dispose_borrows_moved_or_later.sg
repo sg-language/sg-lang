@@ -15,10 +15,10 @@ void finish(Guard g) {
 
 void main() {
     var text = "a long text that lives on the heap one".clone()
-    var g = Guard { text = read text }
+    var g = Guard { text = text }
     finish(g)
     text = "a new long text that lives on the heap two".clone()
-    var h = Guard { text = read text }
+    var h = Guard { text = text }
     var count = text.length()
     print(count)
 }

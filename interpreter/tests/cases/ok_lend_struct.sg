@@ -1,0 +1,15 @@
+// A struct is lent to a function that only looks at it, and is the caller's after the call.
+struct Point {
+    int x
+}
+
+int getX(read Point p) {
+    return p.x
+}
+
+void main() {
+    var p = Point { x = 1 }
+    print(getX(p))
+    p.x = 2
+    print(getX(p))
+}

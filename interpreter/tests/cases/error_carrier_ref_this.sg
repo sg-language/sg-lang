@@ -3,7 +3,7 @@
 struct W<from source> {
     ref List<string> items
     read string first(read this) {
-        return read this.items[0]
+        return this.items[0]
     }
     void clear(ref this) {
         this.items.clear()

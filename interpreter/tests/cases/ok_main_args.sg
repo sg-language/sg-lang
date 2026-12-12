@@ -9,7 +9,7 @@ struct Options {
 Result<void, NumberError> main(List<string> args) {
     print(args)
     print(args.length())
-    var options = Options { name = args[0].clone(), times = try int.parse(read args[1]) }
+    var options = Options { name = args[0].clone(), times = try int.parse(args[1]) }
     args[0].write("!")
     args.add("added")
     print(args)

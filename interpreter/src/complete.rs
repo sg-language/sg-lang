@@ -943,7 +943,7 @@ fn closers_in(text: &str, start: usize, end: usize, line_end: usize) -> String {
         .chain(std::iter::once(above.as_str()))
         .chain(comma.then_some(","))
         .chain(lock.then(|| {
-            // `lock (read token) queue as q when ...`: cut inside the token, the place locked is
+            // `lock (token) queue as q when ...`: cut inside the token, the place locked is
             // still to come; one that waits has a `when`.
             let token = ["lock (", "await lock ("].iter().any(|word| words.starts_with(word));
             let place = if token && open.first() == Some(&Open::Paren) { " sgCompletionLocked_7f3a" } else { "" };
@@ -1630,7 +1630,7 @@ mod tests {
         assert_eq!(closed("await lock j|\n    body()\n"), " as sgCompletionAs_7f3a when true {");
         assert_eq!(closed("lock (read t|\n    body()\n"), ") sgCompletionLocked_7f3a as sgCompletionAs_7f3a when true {");
         assert_eq!(closed("print($\"a {{b}} {c|"), "}\")");
-        assert_eq!(closed("if await f(read List<string> { \"a\" }).g|\n    body()\n"), " {");
+        assert_eq!(closed("if await f(List<string> { \"a\" }).g|\n    body()\n"), " {");
         // An item of a value over several lines, cut before its comma.
         assert_eq!(closed("return Entry {\n    crc = this.c|\n    flags = 0\n}\n"), ",");
         assert_eq!(closed("return Entry {\n    crc = f(a|\n    flags = 0\n}\n"), "),");

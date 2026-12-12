@@ -8,7 +8,7 @@ read string longest(read string a, read string b) from a, b {
 void main() {
     var first = "pear".clone()
     var second = "banana".clone()
-    var winner = longest(read first, read second)
+    var winner = longest(first, second)
     second = "fig".clone()
     print(winner)
 }

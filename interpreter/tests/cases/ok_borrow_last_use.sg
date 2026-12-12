@@ -64,7 +64,7 @@ void main() {
     print(totals)
 
     var list = new Node { value = 1, next = new Node { value = 2, next = null } }
-    print(sum(read list))
+    print(sum(list))
 
     // A match that borrows, and a change after the names are done.
     var maybe = names.get(0)

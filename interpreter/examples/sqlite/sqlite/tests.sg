@@ -28,7 +28,7 @@ test "a bound text comes back the same, a zero byte inside too" {
     var db = try withTable()
     var insert = try db.prepare("INSERT INTO t (word) VALUES (?1)")
     var text = "çay, O'Brien\u{0}and more"
-    try insert.bindText(1, read text)
+    try insert.bindText(1, text)
     var more = try insert.step()
     assert(!more)
     var select = try db.prepare("SELECT word FROM t")

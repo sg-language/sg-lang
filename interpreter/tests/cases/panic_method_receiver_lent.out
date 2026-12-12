@@ -5,5 +5,5 @@ panic: this `Box` is being read, so it cannot be changed here
    |     ^
   it is being read from here:
   --> panic_method_receiver_lent.sg:16:11
- 16 |     print(a.name.contains(read grow(read b)))
+ 16 |     print(a.name.contains(grow(b)))
     |           ^

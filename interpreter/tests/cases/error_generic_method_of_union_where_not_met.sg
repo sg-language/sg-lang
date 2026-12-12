@@ -17,5 +17,5 @@ struct Plain {
 
 void main() {
     var a = Option.Some(Plain { x = 1 })
-    print(a.with(read 1))
+    print(a.with(1))
 }

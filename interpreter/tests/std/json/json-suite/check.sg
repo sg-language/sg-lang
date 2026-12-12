@@ -36,7 +36,7 @@ bool oneValue(read byte[] bytes) {
     var r = JsonReader()
     long values = 0
     while true {
-        match r.next(read bytes) {
+        match r.next(bytes) {
             Ok(t) => {
                 if t == JsonToken.End {
                     return values == 1
@@ -63,7 +63,7 @@ struct Passed : IDecodable {
 
 // Whether `bytes` are one value of JSON and nothing after it, by the decoder of JSON.
 bool passedOver(read byte[] bytes) {
-    match Json.decodeBytes<Passed>(read bytes) {
+    match Json.decodeBytes<Passed>(bytes) {
         Ok(_) => return true
         Error(_) => return false
     }
@@ -94,7 +94,7 @@ bool leftToTheProgram(read JsonError e) {
 
 void main(List<string> args) {
     var folder = args[0].clone()
-    var entries = Directory.list(read folder) ?? panic("cannot list the folder")
+    var entries = Directory.list(folder) ?? panic("cannot list the folder")
     long count = 0
     long wrong = 0
     for entry in read entries {
@@ -102,12 +102,12 @@ void main(List<string> args) {
             continue
         }
         count += 1
-        var path = Path.join(read folder, read entry.name)
-        var bytes = File.readBytes(read path) ?? panic($"cannot read {entry.name}")
+        var path = Path.join(folder, entry.name)
+        var bytes = File.readBytes(path) ?? panic($"cannot read {entry.name}")
         bool parsed = false
         bool tokens = false
         string why = ""
-        match string.fromUtf8(read bytes) {
+        match string.fromUtf8(bytes) {
             Ok(text) => {
                 match Json.parse(text) {
                     Ok(_) => {
@@ -115,14 +115,14 @@ void main(List<string> args) {
                         tokens = true
                     }
                     Error(e) => {
-                        tokens = leftToTheProgram(read e)
+                        tokens = leftToTheProgram(e)
                         why = $"{e}".toString()
                     }
                 }
             }
             Error(_) => why = "not UTF-8"
         }
-        if oneValue(read bytes) != tokens {
+        if oneValue(bytes) != tokens {
             wrong += 1
             if tokens {
                 print($"{entry.name}: its tokens are refused, and should be read")
@@ -131,7 +131,7 @@ void main(List<string> args) {
             }
             continue
         }
-        if passedOver(read bytes) != tokens {
+        if passedOver(bytes) != tokens {
             wrong += 1
             if tokens {
                 print($"{entry.name}: the decoder refuses it, and should pass over it")
@@ -140,7 +140,7 @@ void main(List<string> args) {
             }
             continue
         }
-        if passedOverInPlace(read bytes) != tokens {
+        if passedOverInPlace(bytes) != tokens {
             wrong += 1
             if tokens {
                 print($"{entry.name}: read in place it is refused, and should be passed over")
@@ -149,7 +149,7 @@ void main(List<string> args) {
             }
             continue
         }
-        if parsed != readable(read entry.name) {
+        if parsed != readable(entry.name) {
             wrong += 1
             if parsed {
                 print($"{entry.name}: read, and should be refused")

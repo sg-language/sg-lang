@@ -14,5 +14,5 @@ public File named(string path) {
 }
 
 public bool hostsThere() {
-    return std.File.exists(read "/no/such/file")
+    return std.File.exists("/no/such/file")
 }

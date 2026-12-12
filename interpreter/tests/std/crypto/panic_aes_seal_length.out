@@ -1,5 +1,5 @@
 26
 panic: `seal` writes the text and a tag of 16 bytes: a text of 10 bytes needs a place of 26, and is given one of 10
   --> crypto/panic_aes_seal_length.sg:12:5
- 12 |     key.seal(read nonce, text, "".asBytes(), ref short)
-    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 12 |     key.seal(nonce, text, "".asBytes(), ref short)
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

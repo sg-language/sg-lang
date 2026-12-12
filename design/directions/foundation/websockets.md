@@ -46,9 +46,9 @@ hold more; an idle connection that holds no buffer; and the speed of the fastest
    app.routes.websocket("/orders/{id}/live", followOrder)
 
    async Result<void, HttpError> followOrder(OrderKey key, read Shop shop, ref HttpContext ctx, ref WebSocket socket) {
-       var changes = try await shop.orders.watchAsync(key.id, read ctx.aborted)
+       var changes = try await shop.orders.watchAsync(key.id, ctx.aborted)
        while try await changes.nextAsync() is Some(change) {
-           try await socket.sendJsonAsync(read change)
+           try await socket.sendJsonAsync(change)
        }
        return Ok()
    }

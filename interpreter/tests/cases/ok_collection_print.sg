@@ -25,5 +25,5 @@ void main() {
 
     var team = Team { name = "core", members = List<string> { "ada" } }
     print(team)
-    print(read xs)
+    print(xs)
 }

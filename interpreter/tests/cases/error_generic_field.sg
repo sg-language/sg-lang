@@ -4,5 +4,5 @@ int width<T>(read T shape) {
 }
 
 void main() {
-    print(width(read 1))
+    print(width(1))
 }

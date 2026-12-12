@@ -27,7 +27,7 @@ public struct Statement : IDisposable {
     Result<Statement, SqliteError> prepare(raw sqlite3 db, read string sql) {
         var text = try cText(sql)
         raw sqlite3_stmt stmt = null
-        var code = unsafe sqlite3_prepare_v2(db, read text, -1, ref stmt, null)
+        var code = unsafe sqlite3_prepare_v2(db, text, -1, ref stmt, null)
         if code != 0 {
             return Error(lastError(db, code))
         }
@@ -114,7 +114,7 @@ public struct Statement : IDisposable {
         for i in 0..count {
             bytes.add(unsafe p[i])
         }
-        if string.fromUtf8(read bytes) is Ok(text) {
+        if string.fromUtf8(bytes) is Ok(text) {
             return Ok(text.clone())
         }
         return Error(SqliteError { code = 20, message = "a column that is not UTF-8 text" })

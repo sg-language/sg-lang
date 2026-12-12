@@ -8,14 +8,14 @@ extern {
 }
 
 void inForm(read string text, NormalizationForm form, read string name) {
-    var written = Unicode.normalize(read text, form)
-    if !Unicode.isNormalized(read written, form) {
+    var written = Unicode.normalize(text, form)
+    if !Unicode.isNormalized(written, form) {
         panic($"{name} of the text is not in {name}")
     }
-    if Unicode.normalize(read written, form) != written {
+    if Unicode.normalize(written, form) != written {
         panic($"{name} of {name} of the text is not {name} of it")
     }
-    if Unicode.isNormalized(read text, form) && written != text {
+    if Unicode.isNormalized(text, form) && written != text {
         panic($"a text in {name} is written otherwise in {name}")
     }
 }
@@ -23,18 +23,18 @@ void inForm(read string text, NormalizationForm form, read string name) {
 export int sgFuzz(nint length) {
     var bytes = List<byte>.repeat(0, length)
     unsafe sgFuzzInput(bytes.pointer())
-    match string.fromUtf8(read bytes) {
+    match string.fromUtf8(bytes) {
         Ok(text) => {
-            inForm(read text, NormalizationForm.C, "NFC")
-            inForm(read text, NormalizationForm.D, "NFD")
-            inForm(read text, NormalizationForm.KC, "NFKC")
-            inForm(read text, NormalizationForm.KD, "NFKD")
-            var nfd = Unicode.normalize(read text, NormalizationForm.D)
-            if Unicode.normalize(read nfd, NormalizationForm.C) != Unicode.normalize(read text, NormalizationForm.C) {
+            inForm(text, NormalizationForm.C, "NFC")
+            inForm(text, NormalizationForm.D, "NFD")
+            inForm(text, NormalizationForm.KC, "NFKC")
+            inForm(text, NormalizationForm.KD, "NFKD")
+            var nfd = Unicode.normalize(text, NormalizationForm.D)
+            if Unicode.normalize(nfd, NormalizationForm.C) != Unicode.normalize(text, NormalizationForm.C) {
                 panic("NFC of NFD of the text is not NFC of it")
             }
-            var nfkd = Unicode.normalize(read text, NormalizationForm.KD)
-            if Unicode.normalize(read nfkd, NormalizationForm.KC) != Unicode.normalize(read text, NormalizationForm.KC) {
+            var nfkd = Unicode.normalize(text, NormalizationForm.KD)
+            if Unicode.normalize(nfkd, NormalizationForm.KC) != Unicode.normalize(text, NormalizationForm.KC) {
                 panic("NFKC of NFKD of the text is not NFKC of it")
             }
         }

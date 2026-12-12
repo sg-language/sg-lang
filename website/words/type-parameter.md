@@ -17,7 +17,7 @@ learn: ../docs/learn/book/04-functions.md#functions-for-any-type
 | `larger<long>(1, 2)`, `none<string>()` | a call with its types written, all of them |
 | `shapes.larger<int>(1, 2)` | one of a module, by its full name |
 | `T larger<T>(T a, T b) where T : IComparable` | what the function asks of the type: see `where` |
-| `a.compare(read b)`, `a.equals(read b)`, `a.clone()` | what a `where` gives by name: with `IComparable`, `IEquatable`, `IClonable` |
+| `a.compare(b)`, `a.equals(b)`, `a.clone()` | what a `where` gives by name: with `IComparable`, `IEquatable`, `IClonable` |
 | `public async T later<T>(T value) where T : ISendable` | `public` and `async` as on any function |
 | `struct Stack<T> { List<T> items }` | a struct with a type parameter, written after its name |
 | `struct Pair<K, V> : ICopyable where K : IHashable` | several, with what the struct says of itself and asks of them |
@@ -44,7 +44,7 @@ written: the first argument that names a type parameter says what it is, and the
 to that. A number written in the program is an `int` there, and one with a fraction a `double`. A
 [lambda](lambda.md) given to a `read Func<T, U>` parameter says `U` by what it returns, once the arguments
 before it have said `T`: its body is read for the first value it returns, and the values after it are held to
-that, so `mapAll(read xs, x => x * 2)` gives a `List<int>`. Nothing but the arguments is looked at, not the type
+that, so `mapAll(xs, x => x * 2)` gives a `List<int>`. Nothing but the arguments is looked at, not the type
 the value of the call goes to. Where the arguments do not say a type parameter, or another type is meant, the
 types are written between `<` and `>` after the name, all of them: `larger<long>(1, 2)`.
 
@@ -58,7 +58,7 @@ Inside the function a value of a type parameter is a value whose type is not kno
 `dispose` runs it there, and a `StreamWriter` is closed as one in a list is. It is moved as a `string` is, and
 used once. Anything more is asked for with `where`: a copy, `.clone()`, `==`, `<`, a key of a `HashMap`, its
 text, going to another task. What `==` and `<` are short for is called by name too, the other value lent:
-`a.equals(read b)` gives a `bool`, and `a.compare(read b)` an `int` that is negative when `a` comes first and
+`a.equals(b)` gives a `bool`, and `a.compare(b)` an `int` that is negative when `a` comes first and
 0 when the two are equal, in one call where `<` would be asked twice. A copy of the function calls what its
 type has by that name: a fractional number is put in its total order, where `NaN` equals itself and comes
 first, a distinct type is compared as its base, and a type with `==` and no `equals` of its own (a `T?`, a
@@ -313,7 +313,7 @@ void main() {
     print(found)
     var copy = found
     print(found == copy)
-    print(written.sameFirst(read called))
+    print(written.sameFirst(called))
 }
 ```
 
@@ -567,7 +567,7 @@ T pass<T>(T value) {
 
 void main() {
     var numbers = List<int> { 1 }
-    var lent = pass<read List<int>>(read numbers)
+    var lent = pass<read List<int>>(numbers)
     print(lent)
 }
 ```
@@ -576,7 +576,7 @@ void main() {
 error: `T` of `pass` cannot be `read List<int>`: it is a borrow
   the type in the place of a type parameter is one a value has for itself: the function may keep the value, return it or let go of it
   --> example.sg:7:21
- 7 |     var lent = pass<read List<int>>(read numbers)
+ 7 |     var lent = pass<read List<int>>(numbers)
    |                     ^^^^^^^^^^^^^^
 ```
 
@@ -746,19 +746,19 @@ struct Handle {
 void main() {
     var a = Box<Handle> { value = Handle { number = 1 } }
     var b = Box<Handle> { value = Handle { number = 1 } }
-    print(a.same(read b))
+    print(a.same(b))
 }
 ```
 
 ```text
 error: `same` asks for an `IEquatable` type as `T`, and `Handle` is not `IEquatable`
   --> example.sg:16:11
- 16 |     print(a.same(read b))
-    |           ^^^^^^^^^^^^^^
+ 16 |     print(a.same(b))
+    |           ^^^^^^^^^
   asked for here:
   --> example.sg:4:45
  4 |     bool same(read this, read Box<T> other) where T : IEquatable {
-   |                                             ^^^^^^^^^^^^^^^^^^^
+   |                                             ^^^^^^^^^^^^^^^^^^^^
 ```
 
 ### The types of a struct that its fields do not say

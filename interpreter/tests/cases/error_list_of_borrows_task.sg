@@ -5,7 +5,7 @@ async int count(List<read string> names) {
 void main() {
     var s = "abc".clone()
     var names = List<read string>()
-    names.add(read s)
+    names.add(s)
     var task = count(names)
     print(task.wait())
 }

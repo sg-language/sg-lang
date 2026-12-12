@@ -221,7 +221,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
     // stream, and gives the first error of the two (choice 2997). An answer begun and not ended is
     // cut where it stands, as when the client goes.
     public async Result<void, IoError> closeAsync(this) {
-        var sent = await this.sendOutAsync(read CancellationToken.None)
+        var sent = await this.sendOutAsync(CancellationToken.None)
         var closed = await this.stream.closeAsync()
         if sent is Error(_) {
             return sent
@@ -244,7 +244,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
     // Reads the head of the next request: `true` when there is one, `false` when the client has
     // gone, a time limit ran out, or the request was malformed and answered (`refused()`).
     public async Result<bool, IoError> receiveHeadAsync(ref this, read CancellationToken token = CancellationToken.None) {
-        if !try await this.leaveRequestAsync(read token) {
+        if !try await this.leaveRequestAsync(token) {
             return Ok(false)
         }
         // `headTimeout` counts from the first byte of the head, once: a client that sends it a
@@ -257,10 +257,10 @@ public struct HttpConnection<S> : IClosable where S : IStream {
                 return Ok(true)
             }
             if step > 1 {
-                try await this.refuseAsync(step, read token)
+                try await this.refuseAsync(step, token)
                 return Ok(false)
             }
-            try await this.flushAsync(read token)
+            try await this.flushAsync(token)
             if !started && this.filled > this.start {
                 started = true
                 firstByte = Instant.now()
@@ -278,7 +278,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
                 }
             }
             this.roomForHead()
-            if !try await this.fillAsync(ms, !started, read token) {
+            if !try await this.fillAsync(ms, !started, token) {
                 this.open = false
                 return Ok(false)
             }
@@ -313,13 +313,13 @@ public struct HttpConnection<S> : IClosable where S : IStream {
     async Result<bool, IoError> leaveRequestAsync(ref this, read CancellationToken token) {
         if !this.leaving() {
             if this.open {
-                try await this.flushAsync(read token)
+                try await this.flushAsync(token)
                 this.open = false
             }
             return Ok(false)
         }
         if this.headStop > 0 && this.bodyKind != HttpBodyKind.NoBody && !this.bodyRead {
-            if !try await this.bodyAsync(true, read token) {
+            if !try await this.bodyAsync(true, token) {
                 return Ok(false)
             }
         }
@@ -396,7 +396,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
     void grow(ref this, nint size) {
         if size > this.block.length() {
             var more = List<byte>.repeat(0, size - this.block.length())
-            this.block.addAll(read more)
+            this.block.addAll(more)
         }
     }
 
@@ -408,7 +408,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
             this.start += 1
         }
         var most = this.start + this.options.maxHeadBytes
-        var stop = httpHeadStop(read this.block, this.start, this.filled, most)
+        var stop = httpHeadStop(this.block, this.start, this.filled, most)
         if stop < 0 {
             if this.filled >= most {
                 // A request line that has not ended within the limit is a target too long.
@@ -649,7 +649,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
     // waits for it.
     public async Result<bool, IoError> receiveBodyAsync(ref this, read CancellationToken token = CancellationToken.None) {
         this.bodyAsked()
-        return await this.bodyAsync(false, read token)
+        return await this.bodyAsync(false, token)
     }
 
     // As `receiveBodyAsync`, waiting on the thread; without time limits.
@@ -693,10 +693,10 @@ public struct HttpConnection<S> : IClosable where S : IStream {
                     this.open = false
                     return Ok(false)
                 }
-                try await this.refuseAsync(step, read token)
+                try await this.refuseAsync(step, token)
                 return Ok(false)
             }
-            try await this.flushAsync(read token)
+            try await this.flushAsync(token)
             var ms = this.options.idleTimeout
             if this.options.bodyTimeout > 0 {
                 var rest = this.options.bodyTimeout - began.elapsed().milliseconds()
@@ -708,7 +708,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
                     ms = (int)rest
                 }
             }
-            if !try await this.fillAsync(ms, false, read token) {
+            if !try await this.fillAsync(ms, false, token) {
                 this.open = false
                 return Ok(false)
             }
@@ -786,7 +786,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
             }
             if left == 0 {
                 // The line end after the data of a chunk.
-                var dataEnd = httpLineEnd(read this.block, r, this.filled)
+                var dataEnd = httpLineEnd(this.block, r, this.filled)
                 if dataEnd == -2 {
                     break
                 }
@@ -794,10 +794,10 @@ public struct HttpConnection<S> : IClosable where S : IStream {
                 if dataEnd != r || this.block[dataEnd] != '\r' {
                     return 400
                 }
-                r = httpNextLine(read this.block, dataEnd)
+                r = httpNextLine(this.block, dataEnd)
                 left = -1
             }
-            var eol = httpLineEnd(read this.block, r, this.filled)
+            var eol = httpLineEnd(this.block, r, this.filled)
             if eol == -2 {
                 if this.filled - r > 4096 {
                     return 400
@@ -810,7 +810,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
             if left == -2 {
                 // A trailer, or the empty line that ends the body.
                 if eol == r {
-                    r = httpNextLine(read this.block, eol)
+                    r = httpNextLine(this.block, eol)
                     this.bodyEnd = w
                     this.next = r
                     this.bodyRead = true
@@ -829,7 +829,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
                 if (long)(r - this.headStop) > this.options.maxHeadBytes {
                     return 431
                 }
-                r = httpNextLine(read this.block, eol)
+                r = httpNextLine(this.block, eol)
                 continue
             }
             // The size of the next chunk, in hex, then any extensions. It is never let past what
@@ -851,7 +851,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
             if q == r || (q < eol && this.block[q] != ';' && this.block[q] != ' ' && this.block[q] != '\t') {
                 return 400
             }
-            r = httpNextLine(read this.block, eol)
+            r = httpNextLine(this.block, eol)
             if size == 0 {
                 left = -2
             } else {
@@ -911,7 +911,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
     public async Result<void, IoError> respondAsync(ref this, int status, read string contentType, read byte[] body, read CancellationToken token = CancellationToken.None) {
         try this.writeAnswer(status, contentType, body)
         if this.direct(body) {
-            try await this.sendWithAsync(body, read token)
+            try await this.sendWithAsync(body, token)
             if !this.keep {
                 this.open = false
             }
@@ -920,7 +920,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
         if this.holds() {
             return Ok()
         }
-        return await this.sendOutAsync(read token)
+        return await this.sendOutAsync(token)
     }
 
     // As `respondAsync`, waiting on the thread; without time limits.
@@ -949,7 +949,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
     public async Result<void, IoError> beginAsync(ref this, int status, read string contentType, long? length = null, read CancellationToken token = CancellationToken.None) {
         try this.writeBegin(status, contentType, length)
         if this.out.length() >= HttpHeldBytes {
-            try await this.flushAsync(read token)
+            try await this.flushAsync(token)
         }
         return Ok()
     }
@@ -973,7 +973,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
                 httpHex(ref this.out, part.length())
                 this.out.addAll("\r\n".asBytes())
             }
-            try await this.sendWithAsync(part, read token)
+            try await this.sendWithAsync(part, token)
             if this.answer == HttpAnswerState.InChunks {
                 this.out.addAll("\r\n".asBytes())
             }
@@ -983,7 +983,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
         if this.holds() {
             return Ok()
         }
-        return await this.sendOutAsync(read token)
+        return await this.sendOutAsync(token)
     }
 
     public Result<void, IoError> write(ref this, read byte[] part) {
@@ -1010,7 +1010,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
         if !cut && this.holds() {
             return Ok()
         }
-        try await this.sendOutAsync(read token)
+        try await this.sendOutAsync(token)
         if cut {
             return Error(IoError.InvalidInput)
         }
@@ -1028,14 +1028,14 @@ public struct HttpConnection<S> : IClosable where S : IStream {
 
     // Sends the answers that wait.
     public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
-        return await this.sendOutAsync(read token)
+        return await this.sendOutAsync(token)
     }
 
     public Result<void, IoError> flush(ref this) {
         if this.out.length() == 0 {
             return Ok()
         }
-        try this.stream.writeBytes(read this.out)
+        try this.stream.writeBytes(this.out)
         this.emptyOut()
         return Ok()
     }
@@ -1188,7 +1188,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
             this.out.addAll(type)
             this.out.addAll("\r\n".asBytes())
         }
-        this.out.addAll(read this.extra)
+        this.out.addAll(this.extra)
         this.extra.clear()
         if !this.keep {
             this.out.addAll("connection: close\r\n".asBytes())
@@ -1209,7 +1209,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
             this.dateSecond = now
             httpDate(ref this.date, now)
         }
-        this.out.addAll(read this.date)
+        this.out.addAll(this.date)
     }
 
     // Whether the answers are sent now: not when the connection stays open and the next request
@@ -1219,7 +1219,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
             return false
         }
         var most = this.next + this.options.maxHeadBytes
-        return httpHeadStop(read this.block, this.next, this.filled, most) >= 0
+        return httpHeadStop(this.block, this.next, this.filled, most) >= 0
     }
 
     Result<void, IoError> sendOrHold(ref this) {
@@ -1262,7 +1262,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
     // does not take the answer in is let go of.
     async Result<void, IoError> refuseAsync(ref this, int status, read CancellationToken token) {
         this.writeRefusal(status)
-        match await this.flushAsync(read token) {
+        match await this.flushAsync(token) {
             Ok => {}
             Error(e) => {
                 if e is Cancelled(_) && token.isCancelled() {
@@ -1272,7 +1272,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
             }
         }
         if status == 413 || status == 414 || status == 431 {
-            await this.lingerAsync(read token)
+            await this.lingerAsync(token)
         }
         return Ok()
     }
@@ -1288,7 +1288,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
         while drained < HttpLingerBytes && started.elapsed() < most {
             this.start = 0
             this.filled = 0
-            match await this.fillAsync(HttpLingerQuiet, false, read token) {
+            match await this.fillAsync(HttpLingerQuiet, false, token) {
                 Ok(true) => drained += this.filled
                 _ => return
             }
@@ -1312,17 +1312,17 @@ public struct HttpConnection<S> : IClosable where S : IStream {
         }
         if !token.canBeCancelled() {
             var mine = this.armed(ms)
-            match await this.stream.readBytesAsync(ref this.block[this.filled..], read mine) {
+            match await this.stream.readBytesAsync(ref this.block[this.filled..], mine) {
                 Ok(n) => return this.took(n)
                 Error(Cancelled(_)) => return Ok(false)
                 Error(e) => return Error(e)
             }
         }
-        var linked = CancellationSource.linked(read token)
+        var linked = CancellationSource.linked(token)
         if ms > 0 {
             linked.cancelAfter(ms)
         }
-        match await this.stream.readBytesAsync(ref this.block[this.filled..], read linked.token()) {
+        match await this.stream.readBytesAsync(ref this.block[this.filled..], linked.token()) {
             Ok(n) => return this.took(n)
             Error(Cancelled(c)) => {
                 if token.isCancelled() {
@@ -1355,13 +1355,13 @@ public struct HttpConnection<S> : IClosable where S : IStream {
             Result<void, IoError> sent = Ok()
             if !token.canBeCancelled() {
                 var mine = this.armed(this.options.idleTimeout)
-                sent = await this.stream.writeBytesAsync(read this.out, read mine)
+                sent = await this.stream.writeBytesAsync(this.out, mine)
             } else {
-                var linked = CancellationSource.linked(read token)
+                var linked = CancellationSource.linked(token)
                 if this.options.idleTimeout > 0 {
                     linked.cancelAfter(this.options.idleTimeout)
                 }
-                sent = await this.stream.writeBytesAsync(read this.out, read linked.token())
+                sent = await this.stream.writeBytesAsync(this.out, linked.token())
             }
             this.emptyOut()
             match sent {
@@ -1393,7 +1393,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
         var pieces = List<read byte[]>.withCapacity(2)
         pieces.add(this.out[..])
         pieces.add(part)
-        return this.stream.writePieces(read pieces)
+        return this.stream.writePieces(pieces)
     }
 
     async Result<void, IoError> sendWithAsync(ref this, read byte[] part, read CancellationToken token) {
@@ -1403,16 +1403,16 @@ public struct HttpConnection<S> : IClosable where S : IStream {
             var pieces = List<read byte[]>.withCapacity(2)
             pieces.add(this.out[..])
             pieces.add(part)
-            sent = await this.stream.writePiecesAsync(read pieces, read mine)
+            sent = await this.stream.writePiecesAsync(pieces, mine)
         } else {
-            var linked = CancellationSource.linked(read token)
+            var linked = CancellationSource.linked(token)
             if this.options.idleTimeout > 0 {
                 linked.cancelAfter(this.options.idleTimeout)
             }
             var pieces = List<read byte[]>.withCapacity(2)
             pieces.add(this.out[..])
             pieces.add(part)
-            sent = await this.stream.writePiecesAsync(read pieces, read linked.token())
+            sent = await this.stream.writePiecesAsync(pieces, linked.token())
         }
         this.emptyOut()
         match sent {

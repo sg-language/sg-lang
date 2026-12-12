@@ -3,12 +3,12 @@
 // message shorter than a tag is not: it comes from outside, and is `Invalid` whatever the place.
 void main() {
     var secret = byte[32]
-    var key = ChaCha20Poly1305(read secret)
+    var key = ChaCha20Poly1305(secret)
     var nonce = byte[12]
     var sealed = List<byte>.repeat(0, 26)
-    key.seal(read nonce, "ten bytes!".asBytes(), "".asBytes(), ref sealed)
+    key.seal(nonce, "ten bytes!".asBytes(), "".asBytes(), ref sealed)
     var plain = List<byte>.repeat(0, 26)
-    print(key.open(read nonce, sealed[0..9], "".asBytes(), ref plain) is Error(Invalid))
-    _ = key.open(read nonce, read sealed, "".asBytes(), ref plain)
+    print(key.open(nonce, sealed[0..9], "".asBytes(), ref plain) is Error(Invalid))
+    _ = key.open(nonce, sealed, "".asBytes(), ref plain)
     print("not reached")
 }

@@ -33,13 +33,13 @@ struct Warehouse {
     }
 
     Result<void, StockError> receive(ref this, read string code, int count) {
-        var at = indexOf(read this.products, code) ?? return Error(StockError.NotFound(code.clone()))
+        var at = indexOf(this.products, code) ?? return Error(StockError.NotFound(code.clone()))
         this.products[at].quantity += count
         return Ok()
     }
 
     Result<void, StockError> ship(ref this, read string code, int count) {
-        var at = indexOf(read this.products, code) ?? return Error(StockError.NotFound(code.clone()))
+        var at = indexOf(this.products, code) ?? return Error(StockError.NotFound(code.clone()))
         var available = this.products[at].quantity
         if available < count {
             return Error(StockError.Insufficient(code.clone(), available))
@@ -60,8 +60,8 @@ Result<Warehouse, StockError> penStock(int count) {
 test "indexOf returns null for an unknown code" {
     var products = List<Product>()
     products.add(Product { code = "K-1", name = "pen", quantity = 1 })
-    assert(indexOf(read products, "K-1") is not null)
-    assert(indexOf(read products, "X-9") is null)
+    assert(indexOf(products, "K-1") is not null)
+    assert(indexOf(products, "X-9") is null)
 }
 
 test "received goods are added to stock" {

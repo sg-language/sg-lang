@@ -14,5 +14,5 @@ struct Plain {
 
 void main() {
     var box = Box { value = 1 }
-    print(box.show(read Plain { x = 1 }))
+    print(box.show(Plain { x = 1 }))
 }

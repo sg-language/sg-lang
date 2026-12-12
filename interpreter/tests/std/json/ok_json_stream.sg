@@ -98,7 +98,7 @@ struct Narrow : IAsyncWriter {
 }
 
 string shown<T>(read T value) where T : IEncodable {
-    match Json.encode(read value) {
+    match Json.encode(value) {
         Ok(text) => return text
         Error(e) => return $"<{e}>".toString()
     }
@@ -107,7 +107,7 @@ string shown<T>(read T value) where T : IEncodable {
 // What `Json.decodeFrom` makes of a stream.
 string from<T>(ref Drip reader, JsonOptions options) where T : IDecodable, IEncodable {
     match Json.decodeFrom<T>(ref reader, options) {
-        Ok(value) => return shown(read value)
+        Ok(value) => return shown(value)
         Error(e) => return $"{e}".toString()
     }
 }
@@ -116,7 +116,7 @@ string from<T>(ref Drip reader, JsonOptions options) where T : IDecodable, IEnco
 void one<T>(read string text, JsonOptions options = JsonOptions {}) where T : IDecodable, IEncodable {
     string want = ""
     match Json.decodeBytes<T>(text.asBytes(), options) {
-        Ok(value) => want = shown(read value)
+        Ok(value) => want = shown(value)
         Error(e) => want = $"{e}".toString()
     }
     print(want)
@@ -132,14 +132,14 @@ void one<T>(read string text, JsonOptions options = JsonOptions {}) where T : ID
 // The same of a stream that is longer than a value may be, so that the end of the value is
 // looked for: `text` with `after` behind it, the value having the bytes of `text` at most.
 void cut<T>(read string text, read string after) where T : IDecodable, IEncodable {
-    one<T>(read $"{text}{after}".toString(), JsonOptions { maxBytes = text.asBytes().length() })
+    one<T>($"{text}{after}".toString(), JsonOptions { maxBytes = text.asBytes().length() })
 }
 
 // A long stream held to its bytes read from memory, with a line of what it gave, cut short.
 void held<T>(read string label, read List<byte> bytes, nint step, JsonOptions options) where T : IDecodable, IEncodable {
     string want = ""
     match Json.decodeBytes<T>(bytes[0..], options) {
-        Ok(value) => want = shown(read value)
+        Ok(value) => want = shown(value)
         Error(e) => want = $"{e}".toString()
     }
     var reader = Drip { bytes = bytes.clone(), at = 0, step = step, fails = -1, reads = 0 }
@@ -178,7 +178,7 @@ string taken<T>(ref JsonValues<T> values, ref Drip reader, int calls) where T : 
                         break
                     }
                 } else {
-                    line.write($"{shown(read value)} ")
+                    line.write($"{shown(value)} ")
                 }
             }
             Error(e) => line.write($"<{e}> ")
@@ -221,7 +221,7 @@ void listed<T>(read string label, read string text, JsonOptions options = JsonOp
     string want = "no error"
     match Json.decodeBytes<List<T>>(text.asBytes(), options) {
         Ok(_) => {}
-        Error(e) => want = place(read e)
+        Error(e) => want = place(e)
     }
     long before = -1
     for each in Steps {
@@ -252,7 +252,7 @@ void listed<T>(read string label, read string text, JsonOptions options = JsonOp
                 }
                 Error(e) => {
                     if got == "no error" {
-                        got = place(read e)
+                        got = place(e)
                     }
                 }
             }
@@ -339,20 +339,20 @@ void single() {
     print("--- long streams of one value")
     var numbers = run("[", "123456,", 30000, "7]")
     for step in Steps {
-        held<List<long>>("an array", read numbers, step * 1000, JsonOptions {})
+        held<List<long>>("an array", numbers, step * 1000, JsonOptions {})
     }
-    held<List<long>>("an array, looked for", read numbers, 5000, JsonOptions { maxBytes = numbers.length() })
-    held<List<long>>("an array cut short", read run("[", "123456,", 30000, "7"), 5000, JsonOptions {})
-    held<List<long>>("an array with a wrong item", read run("[", "123456,\n", 30000, "tru]"), 5000, JsonOptions {})
-    held<List<long>>("an array with an item of another type", read run("[", "123456,\n", 30000, "\"é\", 1]  "), 5000, JsonOptions {})
-    held<long>("spaces after", read run("12345", " \n", 100000, ""), 7000, JsonOptions {})
-    held<long>("spaces after, looked for", read run("12345", " \n", 100000, ""), 7000, JsonOptions { maxBytes = 5 })
-    held<long>("spaces before", read run("", "\n ", 100000, "12345"), 7000, JsonOptions { maxBytes = 5 })
-    held<long>("a letter after the spaces", read run("12345", " \n", 100000, " é"), 7000, JsonOptions {})
-    held<long>("a letter after the spaces, looked for", read run("12345", " \n", 100000, " é"), 7000, JsonOptions { maxBytes = 5 })
-    held<List<long>>("a value after an array", read run("[1,2]", "\n ", 100000, "[3]"), 7000, JsonOptions { maxBytes = 5 })
-    held<List<long>>("a wrong item before the spaces", read run("[1,\"é\"]", " \n", 100000, ""), 7000, JsonOptions { maxBytes = 8 })
-    held<List<long>>("a wrong item and a letter after the spaces", read run("[1,\"é\"]", " \n", 100000, "x"), 7000, JsonOptions { maxBytes = 8 })
+    held<List<long>>("an array, looked for", numbers, 5000, JsonOptions { maxBytes = numbers.length() })
+    held<List<long>>("an array cut short", run("[", "123456,", 30000, "7"), 5000, JsonOptions {})
+    held<List<long>>("an array with a wrong item", run("[", "123456,\n", 30000, "tru]"), 5000, JsonOptions {})
+    held<List<long>>("an array with an item of another type", run("[", "123456,\n", 30000, "\"é\", 1]  "), 5000, JsonOptions {})
+    held<long>("spaces after", run("12345", " \n", 100000, ""), 7000, JsonOptions {})
+    held<long>("spaces after, looked for", run("12345", " \n", 100000, ""), 7000, JsonOptions { maxBytes = 5 })
+    held<long>("spaces before", run("", "\n ", 100000, "12345"), 7000, JsonOptions { maxBytes = 5 })
+    held<long>("a letter after the spaces", run("12345", " \n", 100000, " é"), 7000, JsonOptions {})
+    held<long>("a letter after the spaces, looked for", run("12345", " \n", 100000, " é"), 7000, JsonOptions { maxBytes = 5 })
+    held<List<long>>("a value after an array", run("[1,2]", "\n ", 100000, "[3]"), 7000, JsonOptions { maxBytes = 5 })
+    held<List<long>>("a wrong item before the spaces", run("[1,\"é\"]", " \n", 100000, ""), 7000, JsonOptions { maxBytes = 8 })
+    held<List<long>>("a wrong item and a letter after the spaces", run("[1,\"é\"]", " \n", 100000, "x"), 7000, JsonOptions { maxBytes = 8 })
     // Of the one value of a stream the bytes of the value are counted, and not the spaces around
     // it. A value that is too long is told where it starts.
     print("--- maxBytes of the one value")
@@ -629,7 +629,7 @@ void places() {
     for shape in 0..4 {
         // Each longer than the block the values are read through.
         long items = shape == 3 ? 1100 : 2000 + shape * 177
-        listed<Item>(read $"shape {shape}, {items} items".toString(), read made(shape, items - 1 - shape * 13, items), JsonOptions { maxMemory = 100000000 })
+        listed<Item>($"shape {shape}, {items} items".toString(), made(shape, items - 1 - shape * 13, items), JsonOptions { maxMemory = 100000000 })
     }
 }
 
@@ -641,7 +641,7 @@ async Result<void, JsonError> awaited() {
     var lines = drip("{\"id\":1,\"name\":\"a\"}\n{\"id\":2,\"name\":5}\n[{\"id\":3,\"name\":\"c\"}\n", 5)
     var values = JsonValues<Order>.create()
     for _ in 0..6 {
-        match await values.nextAsync(ref lines, read CancellationToken.None) {
+        match await values.nextAsync(ref lines, CancellationToken.None) {
             Ok(next) => {
                 if next is null {
                     print("end")
@@ -682,24 +682,24 @@ async Result<void, JsonError> awaited() {
         Error(e) => print(e)
     }
     var out = MemoryWriter.create()
-    try await Json.encodeToAsync(ref out, read order, JsonOptions { indent = 1 })
-    print(string.fromUtf8(read out.take()) ?? "?")
+    try await Json.encodeToAsync(ref out, order, JsonOptions { indent = 1 })
+    print(string.fromUtf8(out.take()) ?? "?")
     // The value is passed on in one write, and a stream with no room for it is `Write`.
     var wide = Narrow { bytes = List<byte>(), most = 100, calls = 0 }
-    match await Json.encodeToAsync(ref wide, read order) {
-        Ok => print($"{string.fromUtf8(read wide.bytes) ?? "?"} in {wide.calls} write")
+    match await Json.encodeToAsync(ref wide, order) {
+        Ok => print($"{string.fromUtf8(wide.bytes) ?? "?"} in {wide.calls} write")
         Error(e) => print(e)
     }
     _ = await wide.closeAsync()
     var narrow = Narrow { bytes = List<byte>(), most = 10, calls = 0 }
-    match await Json.encodeToAsync(ref narrow, read order, JsonOptions {}, read CancellationToken.None) {
+    match await Json.encodeToAsync(ref narrow, order, JsonOptions {}, CancellationToken.None) {
         Ok => print("written")
         Error(e) => print($"{e}, {e.kind == JsonErrorKind.Write(IoError.NoSpace)}, {narrow.bytes.length()} bytes passed on")
     }
     _ = await narrow.closeAsync()
     // Of a value JSON cannot write nothing is passed on.
     var never = Narrow { bytes = List<byte>(), most = 100, calls = 0 }
-    match await Json.encodeToAsync(ref never, read double.NaN) {
+    match await Json.encodeToAsync(ref never, double.NaN) {
         Ok => print("written")
         Error(e) => print($"{e}, {never.calls} writes")
     }

@@ -328,7 +328,7 @@ impl Gen {
                 nodes.push(Node::line(format!("var {source} = CancellationSource.after({ms})")));
                 if self.rng.below(2) == 0 {
                     nodes.push(Node::block(
-                        format!("match {chan}.receive(read {source}.token()) {{"),
+                        format!("match {chan}.receive({source}.token()) {{"),
                         vec![Node::line("Ok(value) => print(value ?? 0)".to_string()), Node::line("Error(_) => print(-2)".to_string())],
                     ));
                 } else {
@@ -339,7 +339,7 @@ impl Gen {
                         Node::line("cancelled => -2".to_string()),
                     ];
                     self.shuffle(&mut arms);
-                    nodes.push(Node::block(format!("int {got} = select (read {source}.token()) {{"), arms));
+                    nodes.push(Node::block(format!("int {got} = select ({source}.token()) {{"), arms));
                     nodes.push(Node::line(format!("print({got})")));
                 }
                 nodes.push(Node::line(format!("_ = {tx}")));
@@ -416,7 +416,7 @@ impl Gen {
                     Node::line("cancelled => -2".to_string()),
                 ];
                 self.shuffle(&mut arms);
-                nodes.push(Node::block(format!("int {got} = select (read {source}.token()) {{"), arms));
+                nodes.push(Node::block(format!("int {got} = select ({source}.token()) {{"), arms));
                 nodes.push(Node::line(format!("print({got})")));
                 nodes.push(Node::line(format!("_ = {tx}")));
             }

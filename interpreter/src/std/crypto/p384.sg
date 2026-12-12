@@ -40,8 +40,8 @@ const byte[48] P384GeneratorX = { 0xaa, 0x87, 0xca, 0x22, 0xbe, 0x8b, 0x05, 0x37
 const byte[48] P384GeneratorY = { 0x36, 0x17, 0xde, 0x4a, 0x96, 0x26, 0x2c, 0x6f, 0x5d, 0x9e, 0x98, 0xbf, 0x92, 0x92, 0xdc, 0x29, 0xf8, 0xf4, 0x1d, 0xbd, 0x28, 0x9a, 0x14, 0x7c, 0xe9, 0xda, 0x31, 0x13, 0xb5, 0xf0, 0xb8, 0xc0, 0x0a, 0x60, 0xb1, 0xce, 0x1d, 0x7e, 0x81, 0x9d, 0x7a, 0x43, 0x1d, 0x7c, 0x90, 0xea, 0x0e, 0x5f }
 
 // 1 and b in the domain of Montgomery.
-static ulong[6] P384One = p384Element(read p384Small(1))
-static ulong[6] P384Coefficient = p384Element(read P384B)
+static ulong[6] P384One = p384Element(p384Small(1))
+static ulong[6] P384Coefficient = p384Element(P384B)
 
 // [j]·16ⁱ·G for each place i of four bits of a scalar, from the lowest, and each j from 1 to 15:
 // 1,440 points of 144 bytes, about 203 KB, found the first time a program multiplies the
@@ -103,9 +103,9 @@ ulong[6] p384Invert(read ulong[6] a) {
     power[47] = 0xfd
     var out = P384One
     for i in 0..384 {
-        out = p384Square(read out)
+        out = p384Square(out)
         if (power[i / 8] >> (7 - i % 8)) & 1 == 1 {
-            out = p384Mul(read out, read a)
+            out = p384Mul(out, a)
         }
     }
     return out
@@ -151,13 +151,13 @@ ulong[6] p384ScalarAdd(read ulong[6] a, read ulong[6] b) {
 ulong[6] p384ScalarInvert(read ulong[6] a) {
     var power = P384Order
     power[47] = 0x71
-    var out = p384Scalar(read p384Small(1))
+    var out = p384Scalar(p384Small(1))
     for i in 0..384 {
         var squared = ulong[6]
         unsafe sg_p384_scalar_square(squared.pointer(), out.pointer())
         out = squared
         if (power[i / 8] >> (7 - i % 8)) & 1 == 1 {
-            out = p384ScalarMul(read out, read a)
+            out = p384ScalarMul(out, a)
         }
     }
     return out
@@ -229,21 +229,21 @@ P384Point p384Infinity() {
 }
 
 P384Point p384Generator() {
-    return P384Point { x = p384Element(read P384GeneratorX), y = p384Element(read P384GeneratorY), z = P384One }
+    return P384Point { x = p384Element(P384GeneratorX), y = p384Element(P384GeneratorY), z = P384One }
 }
 
 // The point of x and y, each below the prime, if it is on the curve: y² = x³ - 3x + b.
 P384Point? p384Point(read byte[48] x, read byte[48] y) {
-    if !p384Below(read x, read P384Prime) || !p384Below(read y, read P384Prime) {
+    if !p384Below(x, P384Prime) || !p384Below(y, P384Prime) {
         return null
     }
-    var px = p384Element(read x)
-    var py = p384Element(read y)
-    var right = p384Mul(read p384Square(read px), read px)
-    var three = p384Add(read p384Add(read px, read px), read px)
-    right = p384Add(read p384Sub(read right, read three), read P384Coefficient)
-    var left = p384Square(read py)
-    if p384Bytes(read left) != p384Bytes(read right) {
+    var px = p384Element(x)
+    var py = p384Element(y)
+    var right = p384Mul(p384Square(px), px)
+    var three = p384Add(p384Add(px, px), px)
+    right = p384Add(p384Sub(right, three), P384Coefficient)
+    var left = p384Square(py)
+    if p384Bytes(left) != p384Bytes(right) {
         return null
     }
     return P384Point { x = px, y = py, z = P384One }
@@ -251,97 +251,97 @@ P384Point? p384Point(read byte[48] x, read byte[48] y) {
 
 // x and y of a point, and false for the point at infinity.
 bool p384Affine(read P384Point point, ref byte[48] x, ref byte[48] y) {
-    var inverse = p384Invert(read point.z)
-    x = p384Bytes(read p384Mul(read point.x, read inverse))
-    y = p384Bytes(read p384Mul(read point.y, read inverse))
-    return !p384Zero(read p384Bytes(read point.z))
+    var inverse = p384Invert(point.z)
+    x = p384Bytes(p384Mul(point.x, inverse))
+    y = p384Bytes(p384Mul(point.y, inverse))
+    return !p384Zero(p384Bytes(point.z))
 }
 
 // p + q, by algorithm 4 of Renes, Costello and Batina for a = -3: any two points, the same point
 // twice and the point at infinity among them.
 P384Point p384PointAdd(read P384Point p, read P384Point q) {
-    var t0 = p384Mul(read p.x, read q.x)
-    var t1 = p384Mul(read p.y, read q.y)
-    var t2 = p384Mul(read p.z, read q.z)
-    var t3 = p384Add(read p.x, read p.y)
-    var t4 = p384Add(read q.x, read q.y)
-    t3 = p384Mul(read t3, read t4)
-    t4 = p384Add(read t0, read t1)
-    t3 = p384Sub(read t3, read t4)
-    t4 = p384Add(read p.y, read p.z)
-    var x3 = p384Add(read q.y, read q.z)
-    t4 = p384Mul(read t4, read x3)
-    x3 = p384Add(read t1, read t2)
-    t4 = p384Sub(read t4, read x3)
-    x3 = p384Add(read p.x, read p.z)
-    var y3 = p384Add(read q.x, read q.z)
-    x3 = p384Mul(read x3, read y3)
-    y3 = p384Add(read t0, read t2)
-    y3 = p384Sub(read x3, read y3)
-    var z3 = p384Mul(read P384Coefficient, read t2)
-    x3 = p384Sub(read y3, read z3)
-    z3 = p384Add(read x3, read x3)
-    x3 = p384Add(read x3, read z3)
-    z3 = p384Sub(read t1, read x3)
-    x3 = p384Add(read t1, read x3)
-    y3 = p384Mul(read P384Coefficient, read y3)
-    t1 = p384Add(read t2, read t2)
-    t2 = p384Add(read t1, read t2)
-    y3 = p384Sub(read y3, read t2)
-    y3 = p384Sub(read y3, read t0)
-    t1 = p384Add(read y3, read y3)
-    y3 = p384Add(read t1, read y3)
-    t1 = p384Add(read t0, read t0)
-    t0 = p384Add(read t1, read t0)
-    t0 = p384Sub(read t0, read t2)
-    t1 = p384Mul(read t4, read y3)
-    t2 = p384Mul(read t0, read y3)
-    y3 = p384Mul(read x3, read z3)
-    y3 = p384Add(read y3, read t2)
-    x3 = p384Mul(read t3, read x3)
-    x3 = p384Sub(read x3, read t1)
-    z3 = p384Mul(read t4, read z3)
-    t1 = p384Mul(read t3, read t0)
-    z3 = p384Add(read z3, read t1)
+    var t0 = p384Mul(p.x, q.x)
+    var t1 = p384Mul(p.y, q.y)
+    var t2 = p384Mul(p.z, q.z)
+    var t3 = p384Add(p.x, p.y)
+    var t4 = p384Add(q.x, q.y)
+    t3 = p384Mul(t3, t4)
+    t4 = p384Add(t0, t1)
+    t3 = p384Sub(t3, t4)
+    t4 = p384Add(p.y, p.z)
+    var x3 = p384Add(q.y, q.z)
+    t4 = p384Mul(t4, x3)
+    x3 = p384Add(t1, t2)
+    t4 = p384Sub(t4, x3)
+    x3 = p384Add(p.x, p.z)
+    var y3 = p384Add(q.x, q.z)
+    x3 = p384Mul(x3, y3)
+    y3 = p384Add(t0, t2)
+    y3 = p384Sub(x3, y3)
+    var z3 = p384Mul(P384Coefficient, t2)
+    x3 = p384Sub(y3, z3)
+    z3 = p384Add(x3, x3)
+    x3 = p384Add(x3, z3)
+    z3 = p384Sub(t1, x3)
+    x3 = p384Add(t1, x3)
+    y3 = p384Mul(P384Coefficient, y3)
+    t1 = p384Add(t2, t2)
+    t2 = p384Add(t1, t2)
+    y3 = p384Sub(y3, t2)
+    y3 = p384Sub(y3, t0)
+    t1 = p384Add(y3, y3)
+    y3 = p384Add(t1, y3)
+    t1 = p384Add(t0, t0)
+    t0 = p384Add(t1, t0)
+    t0 = p384Sub(t0, t2)
+    t1 = p384Mul(t4, y3)
+    t2 = p384Mul(t0, y3)
+    y3 = p384Mul(x3, z3)
+    y3 = p384Add(y3, t2)
+    x3 = p384Mul(t3, x3)
+    x3 = p384Sub(x3, t1)
+    z3 = p384Mul(t4, z3)
+    t1 = p384Mul(t3, t0)
+    z3 = p384Add(z3, t1)
     return P384Point { x = x3, y = y3, z = z3 }
 }
 
 // p + p, by algorithm 6 of Renes, Costello and Batina for a = -3.
 P384Point p384PointDouble(read P384Point p) {
-    var t0 = p384Square(read p.x)
-    var t1 = p384Square(read p.y)
-    var t2 = p384Square(read p.z)
-    var t3 = p384Mul(read p.x, read p.y)
-    t3 = p384Add(read t3, read t3)
-    var z3 = p384Mul(read p.x, read p.z)
-    z3 = p384Add(read z3, read z3)
-    var y3 = p384Mul(read P384Coefficient, read t2)
-    y3 = p384Sub(read y3, read z3)
-    var x3 = p384Add(read y3, read y3)
-    y3 = p384Add(read x3, read y3)
-    x3 = p384Sub(read t1, read y3)
-    y3 = p384Add(read t1, read y3)
-    y3 = p384Mul(read x3, read y3)
-    x3 = p384Mul(read x3, read t3)
-    t3 = p384Add(read t2, read t2)
-    t2 = p384Add(read t2, read t3)
-    z3 = p384Mul(read P384Coefficient, read z3)
-    z3 = p384Sub(read z3, read t2)
-    z3 = p384Sub(read z3, read t0)
-    t3 = p384Add(read z3, read z3)
-    z3 = p384Add(read z3, read t3)
-    t3 = p384Add(read t0, read t0)
-    t0 = p384Add(read t3, read t0)
-    t0 = p384Sub(read t0, read t2)
-    t0 = p384Mul(read t0, read z3)
-    y3 = p384Add(read y3, read t0)
-    t0 = p384Mul(read p.y, read p.z)
-    t0 = p384Add(read t0, read t0)
-    z3 = p384Mul(read t0, read z3)
-    x3 = p384Sub(read x3, read z3)
-    z3 = p384Mul(read t0, read t1)
-    z3 = p384Add(read z3, read z3)
-    z3 = p384Add(read z3, read z3)
+    var t0 = p384Square(p.x)
+    var t1 = p384Square(p.y)
+    var t2 = p384Square(p.z)
+    var t3 = p384Mul(p.x, p.y)
+    t3 = p384Add(t3, t3)
+    var z3 = p384Mul(p.x, p.z)
+    z3 = p384Add(z3, z3)
+    var y3 = p384Mul(P384Coefficient, t2)
+    y3 = p384Sub(y3, z3)
+    var x3 = p384Add(y3, y3)
+    y3 = p384Add(x3, y3)
+    x3 = p384Sub(t1, y3)
+    y3 = p384Add(t1, y3)
+    y3 = p384Mul(x3, y3)
+    x3 = p384Mul(x3, t3)
+    t3 = p384Add(t2, t2)
+    t2 = p384Add(t2, t3)
+    z3 = p384Mul(P384Coefficient, z3)
+    z3 = p384Sub(z3, t2)
+    z3 = p384Sub(z3, t0)
+    t3 = p384Add(z3, z3)
+    z3 = p384Add(z3, t3)
+    t3 = p384Add(t0, t0)
+    t0 = p384Add(t3, t0)
+    t0 = p384Sub(t0, t2)
+    t0 = p384Mul(t0, z3)
+    y3 = p384Add(y3, t0)
+    t0 = p384Mul(p.y, p.z)
+    t0 = p384Add(t0, t0)
+    z3 = p384Mul(t0, z3)
+    x3 = p384Sub(x3, z3)
+    z3 = p384Mul(t0, t1)
+    z3 = p384Add(z3, z3)
+    z3 = p384Add(z3, z3)
     return P384Point { x = x3, y = y3, z = z3 }
 }
 
@@ -375,29 +375,29 @@ P384Point p384Multiply(read P384Point point, read byte[48] scalar) {
     var table = List<P384Point> { point }
     for i in 0..7 {
         nint at = 2 * i + 1
-        var twice = p384PointDouble(read table[at / 2])
+        var twice = p384PointDouble(table[at / 2])
         table.add(twice)
-        var more = p384PointAdd(read table[at], read point)
+        var more = p384PointAdd(table[at], point)
         table.add(more)
     }
     var out = p384Infinity()
     for i in 0..48 {
         if i != 0 {
-            out = p384Times16(read out)
+            out = p384Times16(out)
         }
-        out = p384PointAdd(read out, read p384Select(read table, 0, scalar[i] >> 4))
-        out = p384Times16(read out)
-        out = p384PointAdd(read out, read p384Select(read table, 0, scalar[i] & 15))
+        out = p384PointAdd(out, p384Select(table, 0, scalar[i] >> 4))
+        out = p384Times16(out)
+        out = p384PointAdd(out, p384Select(table, 0, scalar[i] & 15))
     }
     return out
 }
 
 // [16]P: four doublings.
 P384Point p384Times16(read P384Point point) {
-    var out = p384PointDouble(read point)
-    out = p384PointDouble(read out)
-    out = p384PointDouble(read out)
-    return p384PointDouble(read out)
+    var out = p384PointDouble(point)
+    out = p384PointDouble(out)
+    out = p384PointDouble(out)
+    return p384PointDouble(out)
 }
 
 // [scalar]G, each four bits of the scalar taking its multiple of G from the table of its place,
@@ -406,9 +406,9 @@ P384Point p384MultiplyGenerator(read byte[48] scalar) {
     var out = p384Infinity()
     nint place = 95
     for i in 0..48 {
-        out = p384PointAdd(read out, read p384Select(read P384Multiples, place * 15, scalar[i] >> 4))
+        out = p384PointAdd(out, p384Select(P384Multiples, place * 15, scalar[i] >> 4))
         place -= 1
-        out = p384PointAdd(read out, read p384Select(read P384Multiples, place * 15, scalar[i] & 15))
+        out = p384PointAdd(out, p384Select(P384Multiples, place * 15, scalar[i] & 15))
         place -= 1
     }
     return out
@@ -421,10 +421,10 @@ List<P384Point> p384Multiples() {
     for _ in 0..96 {
         table.add(base)
         for _ in 1..15 {
-            var next = p384PointAdd(read table[table.length() - 1], read base)
+            var next = p384PointAdd(table[table.length() - 1], base)
             table.add(next)
         }
-        base = p384Times16(read base)
+        base = p384Times16(base)
     }
     return table
 }
@@ -437,9 +437,9 @@ void p384PublicKey(read byte[] secret, ref byte[] held) {
     scalar.copyFrom(secret)
     var x = byte[48]
     var y = byte[48]
-    _ = p384Affine(read p384MultiplyGenerator(read scalar), ref x, ref y)
-    held[..48].copyFrom(read x)
-    held[48..].copyFrom(read y)
+    _ = p384Affine(p384MultiplyGenerator(scalar), ref x, ref y)
+    held[..48].copyFrom(x)
+    held[48..].copyFrom(y)
     Memory.zeroSecurely(ref scalar)
 }
 
@@ -449,28 +449,28 @@ void p384PublicKey(read byte[] secret, ref byte[] held) {
 bool p384Sign(read byte[] secret, read byte[48] hash, read byte[48] nonce, ref byte[] pair) {
     var x = byte[48]
     var y = byte[48]
-    _ = p384Affine(read p384MultiplyGenerator(read nonce), ref x, ref y)
+    _ = p384Affine(p384MultiplyGenerator(nonce), ref x, ref y)
     p384BelowOrder(ref x)
-    if p384Zero(read x) {
+    if p384Zero(x) {
         return false
     }
     var key = byte[48]
     key.copyFrom(secret)
-    var d = p384Scalar(read key)
-    var k = p384Scalar(read nonce)
-    var inverse = p384ScalarInvert(read k)
-    var sum = p384ScalarAdd(read p384Scalar(read hash), read p384ScalarMul(read p384Scalar(read x), read d))
-    var s = p384ScalarBytes(read p384ScalarMul(read inverse, read sum))
+    var d = p384Scalar(key)
+    var k = p384Scalar(nonce)
+    var inverse = p384ScalarInvert(k)
+    var sum = p384ScalarAdd(p384Scalar(hash), p384ScalarMul(p384Scalar(x), d))
+    var s = p384ScalarBytes(p384ScalarMul(inverse, sum))
     Memory.zeroSecurely(ref key)
     Memory.zeroSecurely(ref d)
     Memory.zeroSecurely(ref k)
     Memory.zeroSecurely(ref inverse)
     Memory.zeroSecurely(ref sum)
-    if p384Zero(read s) {
+    if p384Zero(s) {
         return false
     }
-    pair[..48].copyFrom(read x)
-    pair[48..].copyFrom(read s)
+    pair[..48].copyFrom(x)
+    pair[48..].copyFrom(s)
     return true
 }
 
@@ -478,19 +478,19 @@ bool p384Sign(read byte[] secret, read byte[48] hash, read byte[48] nonce, ref b
 // `held` (x and y): with w = 1/s, the x of [hash·w]G + [r·w]Q is r modulo n. Nothing here is
 // secret.
 bool p384Verify(read byte[] held, read byte[48] hash, read byte[48] r, read byte[48] s) {
-    if !p384InRange(read r) || !p384InRange(read s) {
+    if !p384InRange(r) || !p384InRange(s) {
         return false
     }
     var x = byte[48]
     var y = byte[48]
     x.copyFrom(held[..48])
     y.copyFrom(held[48..])
-    var point = p384Point(read x, read y) ?? return false
-    var w = p384ScalarInvert(read p384Scalar(read s))
-    var u1 = p384ScalarBytes(read p384ScalarMul(read p384Scalar(read hash), read w))
-    var u2 = p384ScalarBytes(read p384ScalarMul(read p384Scalar(read r), read w))
-    var sum = p384PointAdd(read p384MultiplyGenerator(read u1), read p384Multiply(read point, read u2))
-    if !p384Affine(read sum, ref x, ref y) {
+    var point = p384Point(x, y) ?? return false
+    var w = p384ScalarInvert(p384Scalar(s))
+    var u1 = p384ScalarBytes(p384ScalarMul(p384Scalar(hash), w))
+    var u2 = p384ScalarBytes(p384ScalarMul(p384Scalar(r), w))
+    var sum = p384PointAdd(p384MultiplyGenerator(u1), p384Multiply(point, u2))
+    if !p384Affine(sum, ref x, ref y) {
         return false
     }
     p384BelowOrder(ref x)

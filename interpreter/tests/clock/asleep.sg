@@ -13,7 +13,7 @@ async void delay(int ms, Instant start) {
 }
 
 async void cancelled(CancellationToken token, string what, int ms, Instant start) {
-    if await Task.delay(60000, read token) is Error(_) {
+    if await Task.delay(60000, token) is Error(_) {
         print($"{what} of {ms} ms: {start.elapsed().milliseconds() >= ms}")
     }
 }
@@ -29,7 +29,7 @@ async void main() {
     group.add(delay(600, start))
     group.add(cancelled(again.token(), "a source given cancelAfter", 900, start))
     group.add(delay(1200, start))
-    match await group.whenAll(read limit.token()) {
+    match await group.whenAll(limit.token()) {
         Ok => print("all ended before the source of 1600 ms cancelled")
         Error(_) => print("the source of 1600 ms cut them")
     }

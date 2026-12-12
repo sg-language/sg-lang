@@ -7,7 +7,7 @@
 // given a token (of a source nobody cancels).
 async void work(string name, int ms) {
     var own = CancellationSource()
-    if await Task.delay(ms, read own.token()) is Error(_) {
+    if await Task.delay(ms, own.token()) is Error(_) {
         print($"{name} was cut")
         return
     }
@@ -18,7 +18,7 @@ async void work(string name, int ms) {
 async void limited(int count, read CancellationToken stop) {
     var group = TaskGroup(2)
     for i in 0..count {
-        if await group.whenRoom(read stop) is Error(_) {
+        if await group.whenRoom(stop) is Error(_) {
             print("told to stop: no more work is taken")
             break
         }
@@ -40,7 +40,7 @@ async void graceful(int grace) {
     group.add(work("quick", 200))
     group.add(work("slow", 3000))
     var limit = CancellationSource.after(grace)
-    match await group.whenAll(read limit.token()) {
+    match await group.whenAll(limit.token()) {
         Ok => print("every task ended in time")
         Error(_) => print("the tasks left were cut, and have ended")
     }
@@ -58,10 +58,10 @@ async Result<void, Cancelled> failing() {
 }
 
 async void main() {
-    await limited(5, read CancellationToken.None)
+    await limited(5, CancellationToken.None)
     var stop = new shared CancellationSource()
     var stopping = stopAfter(900, share stop)
-    await limited(5, read stop.token())
+    await limited(5, stop.token())
     await stopping
     await graceful(1500)
     await graceful(5000)

@@ -39,8 +39,8 @@ void main(List<string> args) {
         printError("usage: unicode <megabytes> <seed>")
         exit(2)
     }
-    long megabytes = long.parse(read args[0]) ?? panic("the megabytes are a whole number")
-    long seed = long.parse(read args[1]) ?? panic("the seed is a whole number")
+    long megabytes = long.parse(args[0]) ?? panic("the megabytes are a whole number")
+    long seed = long.parse(args[1]) ?? panic("the seed is a whole number")
     long wanted = megabytes * 1_000_000
     var random = Random.fromSeed(seed)
     var words = words()

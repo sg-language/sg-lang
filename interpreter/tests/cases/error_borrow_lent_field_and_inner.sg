@@ -16,6 +16,6 @@ void shift(ref Point point, read int amount) {
 
 void main() {
     var line = Line { start = Point { x = 1, y = 2 }, end = Point { x = 3, y = 4 } }
-    shift(ref line.start, read line.start.y)
+    shift(ref line.start, line.start.y)
     print(line.start.x)
 }

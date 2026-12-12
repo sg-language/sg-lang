@@ -13,11 +13,11 @@ extern "./hacl/x25519.c" {
 // ```sg
 // var secret = byte[32]
 // SecureRandom.fill(ref secret)
-// var mine = X25519(read secret)
+// var mine = X25519(secret)
 // Memory.zeroSecurely(ref secret)
 // byte[32] toSend = mine.publicValue()
 // var agreed = byte[32]
-// try mine.agree(read theirs, ref agreed)
+// try mine.agree(theirs, ref agreed)
 // ```
 public struct X25519 : IDisposable, IFormattable {
     // The 32 bytes, in memory of their own, as a key's are (choice 3329).
@@ -28,7 +28,7 @@ public struct X25519 : IDisposable, IFormattable {
     // needs itself.
     public X25519 create(read byte[32] secret) {
         var held = List<byte>.repeat(0, 32)
-        held.copyFrom(read secret)
+        held.copyFrom(secret)
         return X25519 { secret = held }
     }
 

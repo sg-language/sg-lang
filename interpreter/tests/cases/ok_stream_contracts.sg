@@ -19,7 +19,7 @@ struct Memory : IReader, IAsyncReader {
     }
 
     public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
-        if await Task.delay(1, read token) is Error(cancelled) {
+        if await Task.delay(1, token) is Error(cancelled) {
             return Error(IoError.Cancelled(cancelled))
         }
         return this.readBytes(ref buffer)
@@ -81,7 +81,7 @@ async Result<long, IoError> count(ref IAsyncReader source, read CancellationToke
     var buffer = byte[5]
     long total = 0
     while true {
-        var got = try await source.readBytesAsync(ref buffer, read token)
+        var got = try await source.readBytesAsync(ref buffer, token)
         if got == 0 {
             return Ok(total)
         }
@@ -106,64 +106,64 @@ Memory memory(read string text) {
 Result<void, IoError> files() {
     var path = try File.createTempPath()
     var other = try File.createTempPath()
-    try File.writeText(read path, "the bytes of a file, read through a contract\n")
+    try File.writeText(path, "the bytes of a file, read through a contract\n")
 
     // A file to a file, a part of it through the type that is known.
-    var input = try File.open(read path)
-    var output = try File.create(read other)
+    var input = try File.open(path)
+    var output = try File.create(other)
     print(try once(ref input, ref output))
     print(try copy(ref input, ref output))
     try output.close()
-    print(try File.readText(read other))
+    print(try File.readText(other))
 
     // Owners of the contracts, a wrapper over a file, and a writer of the program.
-    IReader* loud = new Capitals { inner = new (try File.open(read path)) }
+    IReader* loud = new Capitals { inner = new (try File.open(path)) }
     IWriter* kept = new Kept { bytes = List<byte>(), flushes = 0 }
     print(try copy(ref loud, ref kept))
     try kept.close()
 
     // Memory to a file, and the standard input to the standard output.
     var small = memory("from memory\n")
-    IWriter* sink = new (try File.create(read other))
+    IWriter* sink = new (try File.create(other))
     print(try copy(ref small, ref sink))
     try sink.close()
-    print(try File.readText(read other))
+    print(try File.readText(other))
     print(try copy(ref Stdin, ref Stdout))
 
     // Readers of several types in one list, each a wrapper too.
-    var readers = List<IReader*> { new memory("one "), new (try File.open(read other)), new Capitals { inner = new memory("three\n") } }
+    var readers = List<IReader*> { new memory("one "), new (try File.open(other)), new Capitals { inner = new memory("three\n") } }
     for reader in ref readers {
         _ = try copy(ref reader, ref Stdout)
     }
-    try File.delete(read path)
-    try File.delete(read other)
+    try File.delete(path)
+    try File.delete(other)
     return Ok()
 }
 
 async Result<void, IoError> waits() {
     var path = try await File.createTempPathAsync()
-    try await File.writeTextAsync(read path, "thirty bytes read the async way")
-    var input = try await File.openAsync(read path)
-    print(try await count(ref input, read CancellationToken.None))
+    try await File.writeTextAsync(path, "thirty bytes read the async way")
+    var input = try await File.openAsync(path)
+    print(try await count(ref input, CancellationToken.None))
     var small = memory("twelve bytes")
-    print(try await count(ref small, read CancellationToken.None))
-    IAsyncReader* owned = new (try await File.openAsync(read path))
-    print(try await count(ref owned, read CancellationToken.None))
+    print(try await count(ref small, CancellationToken.None))
+    IAsyncReader* owned = new (try await File.openAsync(path))
+    print(try await count(ref owned, CancellationToken.None))
 
     // A token that is cancelled ends the read of either.
     var source = CancellationSource()
     source.cancel()
     var again = memory("never read")
-    match await count(ref again, read source.token()) {
+    match await count(ref again, source.token()) {
         Ok(total) => print(total)
         Error(cause) => print(cause)
     }
-    var file = try await File.openAsync(read path)
-    match await count(ref file, read source.token()) {
+    var file = try await File.openAsync(path)
+    match await count(ref file, source.token()) {
         Ok(total) => print(total)
         Error(cause) => print(cause)
     }
-    try await File.deleteAsync(read path)
+    try await File.deleteAsync(path)
     return Ok()
 }
 

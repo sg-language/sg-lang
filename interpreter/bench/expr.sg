@@ -55,10 +55,10 @@ void main() {
     for round in 0..3 {
         var tree = build(25, round + 1)
         for i in 0..20 {
-            total += eval(read tree, i)
+            total += eval(tree, i)
         }
         var simple = simplify(tree)
-        total += eval(read simple, 0)
+        total += eval(simple, 0)
     }
     print(total)
 }

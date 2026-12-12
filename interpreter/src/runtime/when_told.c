@@ -1,4 +1,4 @@
-/* `lock (read token) ... when` (2386): while it sleeps the wait is on the list of its token, and a
+/* `lock (token) ... when` (2386): while it sleeps the wait is on the list of its token, and a
    cancel wakes it to look at its condition once more and then give up. A thread links it for each
    sleep; an async task once, in its frame, until the wait is over (`sg_when_told_done`). A token
    that is `CancellationToken.None` is NULL: the wait is the one without a token. */

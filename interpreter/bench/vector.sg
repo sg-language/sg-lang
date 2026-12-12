@@ -18,7 +18,7 @@ void main() {
         for i in 0..xs.length() {
             xs[i] = xs[i] * 3 + 1
         }
-        sum += total(read xs)
+        sum += total(xs)
         xs.reverse()
         sum += xs[round]
     }

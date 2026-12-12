@@ -32,7 +32,7 @@ void show<T>(read T value) where T : INamed {
 }
 
 void main() {
-    show(read Color.Green)
-    show(read Shape.Empty)
-    show(read Shape.Circle(1.5))
+    show(Color.Green)
+    show(Shape.Empty)
+    show(Shape.Circle(1.5))
 }

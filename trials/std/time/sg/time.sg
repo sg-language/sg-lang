@@ -65,7 +65,7 @@ void format(long count) {
 }
 
 Result<void, IoError> parse(read string path) {
-    var reader = try File.open(read path)
+    var reader = try File.open(path)
     string line = ""
     long count = 0
     long seconds = 0
@@ -73,7 +73,7 @@ Result<void, IoError> parse(read string path) {
     long offsets = 0
     while try reader.readLine(ref line) {
         count += 1
-        match DateTimeOffset.parse(read line) {
+        match DateTimeOffset.parse(line) {
             Ok(seen) => {
                 var utc = seen.toUtc()
                 seconds += utc.unixSeconds()
@@ -123,7 +123,7 @@ void main(List<string> args) {
         exit(2)
     }
     if file {
-        match parse(read args[1]) {
+        match parse(args[1]) {
             Ok => {}
             Error(cause) => {
                 printError($"time: {args[1]}: {cause}")
@@ -132,7 +132,7 @@ void main(List<string> args) {
         }
         return
     }
-    long count = long.parse(read args[1]) ?? -1
+    long count = long.parse(args[1]) ?? -1
     if count < 0 {
         printError("usage: time format COUNT | parse FILE | local COUNT | clock COUNT")
         exit(2)

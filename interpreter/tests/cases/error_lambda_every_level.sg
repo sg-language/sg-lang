@@ -5,15 +5,15 @@ struct Tree {
 }
 
 void walk(read Tree t, read Func<read int, void> visit) {
-    visit(read t.value)
+    visit(t.value)
     for k in read t.kids {
-        walk(read k, v => visit(v))
+        walk(k, v => visit(v))
     }
 }
 
 void main() {
     var t = Tree { value = 1, kids = List<Tree>() }
     var sum = 0
-    walk(read t, v => sum += v)
+    walk(t, v => sum += v)
     print(sum)
 }

@@ -1,9 +1,9 @@
 // The async functions of `File` do the work of those without `Async`, as tasks.
 async Result<void, IoError> main(List<string> args) {
     var path = $"{args[0]}/notes.txt".toString()
-    try await File.writeTextAsync(read path, "one\n")
-    try await File.appendTextAsync(read path, "two\n")
-    var text = try await File.readTextAsync(read path)
+    try await File.writeTextAsync(path, "one\n")
+    try await File.appendTextAsync(path, "two\n")
+    var text = try await File.readTextAsync(path)
     print(text.length())
     for line in text.lines() {
         print(line)
@@ -12,13 +12,13 @@ async Result<void, IoError> main(List<string> args) {
     var bytes = List<byte>()
     bytes.add(1)
     bytes.add(255)
-    try await File.writeBytesAsync(read data, read bytes)
-    var back = try await File.readBytesAsync(read data)
+    try await File.writeBytesAsync(data, bytes)
+    var back = try await File.readBytesAsync(data)
     print(back)
 
     // A missing file is an error, as it is without `Async`.
     var missing = $"{args[0]}/missing.txt".toString()
-    if await File.readTextAsync(read missing) is Error(cause) {
+    if await File.readTextAsync(missing) is Error(cause) {
         print(cause)
     }
 
@@ -27,10 +27,10 @@ async Result<void, IoError> main(List<string> args) {
     source.cancel()
     var token = source.token()
     var other = $"{args[0]}/other.txt".toString()
-    if await File.writeTextAsync(read other, "never", read token) is Error(cause) {
+    if await File.writeTextAsync(other, "never", token) is Error(cause) {
         print(cause)
     }
-    if await File.readTextAsync(read other) is Error(cause) {
+    if await File.readTextAsync(other) is Error(cause) {
         print($"other: {cause}")
     }
     return Ok()

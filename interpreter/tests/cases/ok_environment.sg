@@ -70,10 +70,10 @@ void main() {
             p[2] = 0x66
             p[3] = 0xc3
             p[4] = 0xa9
-            _ = setenv(read name, p, 1)
+            _ = setenv(name, p, 1)
             p[1] = 0xff
             var bad = CString.from("SG_TEST_BYTES") ?? panic("zero byte")
-            _ = setenv(read bad, p, 1)
+            _ = setenv(bad, p, 1)
             Memory.free(p)
             // A name with the byte 0xFE in it, and the value `x`: `SG_TEST_\xFEX=x`, which
             // `putenv` keeps, so it is never freed.
@@ -90,8 +90,8 @@ void main() {
     show("SG_TEST_TEXT")
     var value = Environment.get("SG_TEST_BYTES") ?? panic("SG_TEST_BYTES is set")
     var expected = OperatingSystem.isWindows() ? "63eda08066c3a9" : "63ff66c3a9"
-    var given = Path.systemBytes(read value)
-    print($"SG_TEST_BYTES as the system has it: {toHex(read given) == expected}")
+    var given = Path.systemBytes(value)
+    print($"SG_TEST_BYTES as the system has it: {toHex(given) == expected}")
     print($"it starts with c and ends with fé: {value.startsWith("c") && value.endsWith("fé")}")
     // The odd name, written from its bytes.
     var name = List<byte>()
@@ -106,8 +106,8 @@ void main() {
         name.add(0xfe)
     }
     name.add(0x58)
-    var odd = Path.fromSystemBytes(read name)
-    print($"the variable whose name is not text: {Environment.get(read odd) ?? "not found"}")
+    var odd = Path.fromSystemBytes(name)
+    print($"the variable whose name is not text: {Environment.get(odd) ?? "not found"}")
 }
 
 // The bytes as lower-case hex digits (`Hex` writes them too; written here, the test reads no file

@@ -9,6 +9,6 @@ int total(int count) {
 
 void main() {
     var wheel = Part.create("wheel", 4)
-    print(total(wheel.weight) + widthOf(read wheel))
+    print(total(wheel.weight) + widthOf(wheel))
     print(wheel.colour)
 }

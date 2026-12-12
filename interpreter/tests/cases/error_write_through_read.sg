@@ -8,5 +8,5 @@ void reset(read Point p) {
 
 void main() {
     var p = Point { x = 1 }
-    reset(read p)
+    reset(p)
 }

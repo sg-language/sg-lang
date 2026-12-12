@@ -15,5 +15,5 @@ int total(read import one, int import) {
 void main() {
     import one = make(4)
     int import = 3
-    print(total(read one, import))
+    print(total(one, import))
 }

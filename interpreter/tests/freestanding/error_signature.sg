@@ -6,7 +6,7 @@ extern {
 
 export void start() {
     var seed = byte[32]
-    var signer = PrivateKey.ed25519(read seed)
+    var signer = PrivateKey.ed25519(seed)
     var signature = signer.sign(Signature.Ed25519, "".asBytes()) ?? List<byte>()
     unsafe board_write(signature.pointer(), (nuint)signature.length())
 }

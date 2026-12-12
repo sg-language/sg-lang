@@ -4,9 +4,9 @@
 Result<void, IoError> run() {
     var listener = try TcpListener.bind("127.0.0.1:0")
     var address = $"127.0.0.1:{listener.port()}".toString()
-    var plain = try TcpStream.connect(read address)
+    var plain = try TcpStream.connect(address)
     try plain.writeBytes("ends by itself".asBytes())
-    IWriter* out = new (try TcpStream.connect(read address))
+    IWriter* out = new (try TcpStream.connect(address))
     try out.writeBytes("kept".asBytes())
     return Ok()
 }

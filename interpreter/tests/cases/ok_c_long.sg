@@ -49,6 +49,6 @@ void main() {
         _ => print("seven or more")
     }
     var text = CString.from("123") ?? panic("zero")
-    print(unsafe strtol(read text, null, 10))
+    print(unsafe strtol(text, null, 10))
     print(r.toString())
 }

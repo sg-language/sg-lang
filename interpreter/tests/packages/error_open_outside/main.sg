@@ -19,6 +19,6 @@ int count(read string name) {
 }
 
 void main() {
-    print(tell(read Fault.Busy(2)))
+    print(tell(Fault.Busy(2)))
     print(count("disk"))
 }

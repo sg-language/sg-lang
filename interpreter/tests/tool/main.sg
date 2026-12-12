@@ -46,16 +46,16 @@ async Result<void, IoError> main(List<string> args) {
         }
         match name {
             "out" => {
-                try await Stdout.writeLineAsync(read value)
+                try await Stdout.writeLineAsync(value)
                 try await Stdout.flushAsync()
             }
-            "err" => try await Stderr.writeLineAsync(read value)
+            "err" => try await Stderr.writeLineAsync(value)
             "bad" => {
                 var bytes = byte[3] { 'a', 'b', 0xFF }
-                try await Stdout.writeBytesAsync(read bytes)
+                try await Stdout.writeBytesAsync(bytes)
                 try await Stdout.flushAsync()
             }
-            "exit" => exit((byte)number(read value))
+            "exit" => exit((byte)number(value))
             "cat" => try await copy(false)
             "upper" => try await copy(true)
             "sort" => {
@@ -66,7 +66,7 @@ async Result<void, IoError> main(List<string> args) {
                 }
                 lines.sort()
                 for item in read lines {
-                    try await Stdout.writeLineAsync(read item)
+                    try await Stdout.writeLineAsync(item)
                 }
                 try await Stdout.flushAsync()
             }
@@ -77,7 +77,7 @@ async Result<void, IoError> main(List<string> args) {
             }
             "head" => {
                 var block = byte[4096]
-                var want = (nint)number(read value)
+                var want = (nint)number(value)
                 var got = try await Stdin.readBytesAsync(ref block[..want])
                 try await Stdout.writeBytesAsync(block[..got])
                 try await Stdout.flushAsync()
@@ -88,16 +88,16 @@ async Result<void, IoError> main(List<string> args) {
                 try await Stdout.writeLineAsync($"got: {line}")
                 try await Stdout.flushAsync()
             }
-            "sleep" => await Task.delay(number(read value))
+            "sleep" => await Task.delay(number(value))
             "env" => {
-                match Environment.get(read value) {
+                match Environment.get(value) {
                     Ok(text) => try await Stdout.writeLineAsync($"{value}={text}")
                     Error(_) => try await Stdout.writeLineAsync($"{value} unset")
                 }
                 try await Stdout.flushAsync()
             }
             "is" => {
-                match Environment.get(read value) {
+                match Environment.get(value) {
                     Ok(_) => try await Stdout.writeLineAsync($"{value} is set")
                     Error(_) => try await Stdout.writeLineAsync($"{value} unset")
                 }
@@ -105,7 +105,7 @@ async Result<void, IoError> main(List<string> args) {
             }
             "pwd" => {
                 var here = try Directory.current()
-                try await Stdout.writeLineAsync(read here)
+                try await Stdout.writeLineAsync(here)
                 try await Stdout.flushAsync()
             }
             "yes" => {
@@ -117,21 +117,21 @@ async Result<void, IoError> main(List<string> args) {
             "ywrite" => {
                 var line = $"{value}\n".toString()
                 while true {
-                    try await Stdout.writeAsync(read line)
+                    try await Stdout.writeAsync(line)
                     try await Stdout.flushAsync()
                 }
             }
             "ysync" => {
                 var line = $"{value}\n".toString()
                 while true {
-                    try Stdout.write(read line)
+                    try Stdout.write(line)
                     try Stdout.flush()
                 }
             }
             "yerror" => {
                 var line = $"{value}\n".toString()
                 while true {
-                    try await Stderr.writeAsync(read line)
+                    try await Stderr.writeAsync(line)
                     try await Stderr.flushAsync()
                 }
             }
@@ -151,7 +151,7 @@ async Result<void, IoError> main(List<string> args) {
                 try await Stdout.flushAsync()
             }
             "listen" => {
-                var listener = Signals.listen(read List<Signal> { Signal.Interrupt, Signal.Terminate, Signal.Hangup })
+                var listener = Signals.listen(List<Signal> { Signal.Interrupt, Signal.Terminate, Signal.Hangup })
                 try await Stdout.writeLineAsync("ready")
                 try await Stdout.flushAsync()
                 _ = await listener.nextAsync()
@@ -201,7 +201,7 @@ async Result<void, IoError> main(List<string> args) {
                 try await Stdout.flushAsync()
             }
             "winch" => {
-                var listener = Signals.listen(read List<Signal> { Signal.WindowChange })
+                var listener = Signals.listen(List<Signal> { Signal.WindowChange })
                 try await Stdout.writeLineAsync("ready")
                 try await Stdout.flushAsync()
                 _ = await listener.nextAsync()
@@ -216,7 +216,7 @@ async Result<void, IoError> main(List<string> args) {
                 try await Stdout.writeAsync("raw\r\n")
                 try await Stdout.flushAsync()
                 var one = byte[1]
-                for _ in 0..number(read value) {
+                for _ in 0..number(value) {
                     if try await Stdin.readSomeAsync(ref one) == 0 {
                         break
                     }
@@ -229,8 +229,8 @@ async Result<void, IoError> main(List<string> args) {
             }
             "many" => {
                 var line = "x".repeat(99)
-                for _ in 0..number(read value) {
-                    try await Stdout.writeLineAsync(read line)
+                for _ in 0..number(value) {
+                    try await Stdout.writeLineAsync(line)
                 }
                 try await Stdout.flushAsync()
             }

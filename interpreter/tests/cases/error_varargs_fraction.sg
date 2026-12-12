@@ -5,5 +5,5 @@ extern {
 
 void main() {
     var format = CString.from("%f\n") ?? panic("no zero byte")
-    _ = unsafe printf(read format, 1.5)
+    _ = unsafe printf(format, 1.5)
 }

@@ -96,21 +96,21 @@ void main() {
     for _ in 0..2499 {
         trees.write("]}")
     }
-    match Json.decode<Tree>(read trees, options) {
-        Ok(tree) => print($"a tree {treeDepth(read tree)} deep")
-        Error(e) => told(read e)
+    match Json.decode<Tree>(trees, options) {
+        Ok(tree) => print($"a tree {treeDepth(tree)} deep")
+        Error(e) => told(e)
     }
-    match Json.decode<Tree>(read trees, JsonOptions { maxDepth = 5000 }) {
+    match Json.decode<Tree>(trees, JsonOptions { maxDepth = 5000 }) {
         Ok(_) => print("read")
-        Error(e) => told(read e)
+        Error(e) => told(e)
     }
-    match Json.decode<Tree>(read trees, JsonOptions { maxDepth = 4999 }) {
+    match Json.decode<Tree>(trees, JsonOptions { maxDepth = 4999 }) {
         Ok(_) => print("read")
-        Error(e) => told(read e)
+        Error(e) => told(e)
     }
-    match Json.decode<Tree>(read trees) {
+    match Json.decode<Tree>(trees) {
         Ok(_) => print("read")
-        Error(e) => told(read e)
+        Error(e) => told(e)
     }
 
     var chain = string.withCapacity(120000)
@@ -121,13 +121,13 @@ void main() {
     for _ in 0..5000 {
         chain.write("}")
     }
-    match Json.decode<Chain>(read chain, options) {
-        Ok(found) => print($"a chain of {chainLength(read found)}")
-        Error(e) => told(read e)
+    match Json.decode<Chain>(chain, options) {
+        Ok(found) => print($"a chain of {chainLength(found)}")
+        Error(e) => told(e)
     }
-    match Json.decode<Chain>(read chain, JsonOptions { maxDepth = 4999 }) {
+    match Json.decode<Chain>(chain, JsonOptions { maxDepth = 4999 }) {
         Ok(_) => print("read")
-        Error(e) => told(read e)
+        Error(e) => told(e)
     }
 
     var lists = string.withCapacity(10000)
@@ -137,9 +137,9 @@ void main() {
     for _ in 0..5000 {
         lists.write("]")
     }
-    match Json.decode<Nest>(read lists, options) {
-        Ok(nest) => print($"lists {nestDepth(read nest)} deep")
-        Error(e) => told(read e)
+    match Json.decode<Nest>(lists, options) {
+        Ok(nest) => print($"lists {nestDepth(nest)} deep")
+        Error(e) => told(e)
     }
 
     // Each level looks ahead once for the name of its variant, past all that is inside it.
@@ -151,19 +151,19 @@ void main() {
     for i in 0..300 {
         boxes.write($",\"count\":{i},\"type\":\"Full\"}}")
     }
-    match Json.decode<Box>(read boxes, options) {
-        Ok(box) => print($"boxes {boxDepth(read box)} deep")
-        Error(e) => told(read e)
+    match Json.decode<Box>(boxes, options) {
+        Ok(box) => print($"boxes {boxDepth(box)} deep")
+        Error(e) => told(e)
     }
-    match Json.decode<Box>(read boxes, JsonOptions { maxDepth = 300 }) {
+    match Json.decode<Box>(boxes, JsonOptions { maxDepth = 300 }) {
         Ok(_) => print("read")
-        Error(e) => told(read e)
+        Error(e) => told(e)
     }
 
     // Read in place (choice 3298) a text goes as deep: each call is passed on to the same
     // decoder.
-    inPlace(read trees, options)
-    inPlace(read trees, JsonOptions { maxDepth = 4999 })
+    inPlace(trees, options)
+    inPlace(trees, JsonOptions { maxDepth = 4999 })
 }
 
 void inPlace(read string trees, JsonOptions options) {
@@ -171,7 +171,7 @@ void inPlace(read string trees, JsonOptions options) {
     body.addAll(trees.asBytes())
     var reader = Json.inPlace(ref body, options)
     match Tree.decode(ref reader) {
-        Ok(tree) => print($"in place, a tree {treeDepth(read tree)} deep")
-        Error(code) => told(read reader.error(code))
+        Ok(tree) => print($"in place, a tree {treeDepth(tree)} deep")
+        Error(code) => told(reader.error(code))
     }
 }

@@ -6,13 +6,13 @@ void main() {
     var hay = "ab".repeat(100000)
     var missing = "ab".repeat(25000)
     missing.write("aa")
-    print(hay.indexOf(read missing) ?? -1)
-    print(hay.lastIndexOf(read missing) ?? -1)
-    print(hay.contains(read missing))
+    print(hay.indexOf(missing) ?? -1)
+    print(hay.lastIndexOf(missing) ?? -1)
+    print(hay.contains(missing))
 
     var half = "ab".repeat(25000)
-    print(hay.indexOf(read half) ?? -1)
-    print(hay.lastIndexOf(read half) ?? -1)
+    print(hay.indexOf(half) ?? -1)
+    print(hay.lastIndexOf(half) ?? -1)
 
     // The text once, at a place that is not a multiple of its period.
     var marked = "ab".repeat(60000)
@@ -20,21 +20,21 @@ void main() {
     marked.write("ab".repeat(40000))
     var needle = "ab".repeat(20000)
     needle.write("abX")
-    print(marked.indexOf(read needle) ?? -1)
-    print(marked.lastIndexOf(read needle) ?? -1)
+    print(marked.indexOf(needle) ?? -1)
+    print(marked.lastIndexOf(needle) ?? -1)
 
     var tail = "ba".repeat(20000)
     tail.write("bX")
-    print(marked.indexOf(read tail) ?? -1)
+    print(marked.indexOf(tail) ?? -1)
 
     // A text with no period: Two-Way's other way of shifting.
     var words = "abcabd".repeat(30000)
     words.write("abcabe")
     var odd = "abcabd".repeat(5000)
     odd.write("abcabe")
-    print(words.indexOf(read odd) ?? -1)
-    print(words.lastIndexOf(read odd) ?? -1)
+    print(words.indexOf(odd) ?? -1)
+    print(words.lastIndexOf(odd) ?? -1)
     var first = "abcabd".repeat(5000)
-    print(words.indexOf(read first) ?? -1)
-    print(words.lastIndexOf(read first) ?? -1)
+    print(words.indexOf(first) ?? -1)
+    print(words.lastIndexOf(first) ?? -1)
 }

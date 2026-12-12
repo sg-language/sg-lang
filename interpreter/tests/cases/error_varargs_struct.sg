@@ -11,5 +11,5 @@ struct Point {
 void main() {
     var format = CString.from("%d\n") ?? panic("no zero byte")
     var p = Point { x = 1, y = 2 }
-    _ = unsafe printf(read format, p)
+    _ = unsafe printf(format, p)
 }

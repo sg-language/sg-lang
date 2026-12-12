@@ -9,8 +9,8 @@ void main() {
     var texts = List<string> { "a text long enough to live on the heap".clone() }
     var others = List<string> { "another text long enough for the heap".clone() }
     var words = List<Word>()
-    words.add(Word { text = read others[0], n = 0 })
-    words[0] = Word { text = read texts[0], n = 1 }
+    words.add(Word { text = others[0], n = 0 })
+    words[0] = Word { text = texts[0], n = 1 }
     texts = List<string> { "a new list, and the old one freed".clone() }
     print(words[0].text)
 }

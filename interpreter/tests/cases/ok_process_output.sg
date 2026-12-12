@@ -16,38 +16,38 @@ void show(read string what, Result<string, ProcessError> done) {
 }
 
 Result<void, ProcessError> main() {
-    var upper = tool(read List<string> { "upper" })
+    var upper = tool(List<string> { "upper" })
     upper.input("shout, please\n")
     show("upper", upper.output())
 
     // Without `input` the program reads nothing.
-    show("cat", tool(read List<string> { "cat" }).output())
+    show("cat", tool(List<string> { "cat" }).output())
 
     // Four megabytes through `cat`: more than a pipe holds either way.
     var big = "0123456789abcdef".repeat(262144)
-    var cat = tool(read List<string> { "cat" })
-    cat.input(read big)
+    var cat = tool(List<string> { "cat" })
+    cat.input(big)
     var back = try cat.output()
     print($"cat gave back {back.length()} bytes, the same: {back == big}")
 
     // A program that reads none of a large input, and one that reads five bytes of it.
-    var deaf = tool(read List<string> {})
-    deaf.input(read big)
+    var deaf = tool(List<string> {})
+    deaf.input(big)
     show("deaf", deaf.output())
-    var early = tool(read List<string> { "head=5" })
-    early.input(read big)
+    var early = tool(List<string> { "head=5" })
+    early.input(big)
     show("head", early.output())
 
     // An end with anything but 0 is an error, whatever was written; the standard error is ours.
-    show("failed", tool(read List<string> { "out=partial", "err=to the standard error", "exit=4" }).output())
+    show("failed", tool(List<string> { "out=partial", "err=to the standard error", "exit=4" }).output())
     // Bytes that are not UTF-8: where the first one is.
-    show("bytes", tool(read List<string> { "bad" }).output())
+    show("bytes", tool(List<string> { "bad" }).output())
     // `run` with an input.
-    var count = tool(read List<string> { "count" })
+    var count = tool(List<string> { "count" })
     count.input("12345")
     var counted = try count.output()
     print($"counted {counted.trim()}")
-    var sort = tool(read List<string> { "sort" })
+    var sort = tool(List<string> { "sort" })
     sort.input("pear\napple\nfig\n")
     try sort.run()
     return Ok()

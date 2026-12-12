@@ -124,7 +124,7 @@ Work done only for the log goes inside `Log.isOn`:
 
 ```sg nocheck
 if Log.isOn(LogLevel.Trace) {
-    var summary = summarize(read requests)
+    var summary = summarize(requests)
     Log.trace($"requests: {summary}")
 }
 ```

@@ -23,7 +23,7 @@ int total(read shared Tree tree) {
     }
 }
 
-// A `read Point` takes what a `shared Point` points to: `read p`.
+// A `read Point` takes what a `shared Point` points to: `width(p)`.
 int width(read Point p) {
     return p.x
 }
@@ -39,7 +39,7 @@ void main() {
     print(a.x)
     print(b.sum())
     print(b.name.length())
-    print(width(read a))
+    print(width(a))
     print(a)
     print(same(a, b))
 
@@ -71,16 +71,16 @@ void main() {
     var leaf = new shared Tree.Leaf(2)
     var pair = new shared Tree.Pair(share leaf, share leaf)
     var tree = new shared Tree.Pair(share pair, leaf)
-    print(total(read tree))
+    print(total(tree))
     print(tree)
     if tree is Pair(left, _) {
-        print(total(read left))
+        print(total(left))
     }
 
     // In a collection.
     var points = List<shared Point> { share a, share b }
     print(points[0].x + points[1].y)
-    print(same(read points[0], read points[1]))
+    print(same(points[0], points[1]))
     var byName = HashMap<string, shared Point>()
     byName.add("a", share a)
     shared Point? found = share byName.get("a")

@@ -6,7 +6,7 @@ void tell(read string name) {
     match lookup(name) {
         Ok(count) => print($"{name}: {count}")
         Error(Busy(seconds)) => print($"{name}: wait {seconds} s")
-        Error(other) => print($"{name}: {describe(read other)}")
+        Error(other) => print($"{name}: {describe(other)}")
     }
 }
 

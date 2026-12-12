@@ -38,7 +38,7 @@ void main() {
     // The key: 32 secret bytes, here made from a secret both sides share.
     var secret = byte[32]
     Hkdf.sha256("what both sides worked out".asBytes(), "".asBytes(), "messages".asBytes(), ref secret)
-    var key = ChaCha20Poly1305(read secret)
+    var key = ChaCha20Poly1305(secret)
     Memory.zeroSecurely(ref secret)
 
     // A nonce never used before under this key: 12 random bytes, sent with the message.
@@ -48,18 +48,18 @@ void main() {
     var text = "meet at nine".asBytes()
     var header = "message 7".asBytes()
     var sealed = List<byte>.repeat(0, text.length() + 16)
-    key.seal(read nonce, text, header, ref sealed)
+    key.seal(nonce, text, header, ref sealed)
     print(sealed.length())
 
     var plain = List<byte>.repeat(0, sealed.length() - 16)
-    match key.open(read nonce, read sealed, header, ref plain) {
-        Ok => print(string.fromUtf8(read plain) ?? "not a text")
+    match key.open(nonce, sealed, header, ref plain) {
+        Ok => print(string.fromUtf8(plain) ?? "not a text")
         Error(_) => print("not sealed with this key")
     }
 
     // One bit changed on the way: nothing of the message is given.
     sealed[0] ^= 1
-    match key.open(read nonce, read sealed, header, ref plain) {
+    match key.open(nonce, sealed, header, ref plain) {
         Ok => print("opened")
         Error(error) => print($"{error}: {plain[0]} {plain[1]} {plain[2]}")
     }
@@ -88,7 +88,7 @@ bytes. It may be empty.
 void main() {
     var secret = byte[32]
     SecureRandom.fill(ref secret)
-    var key = Aes256Gcm(read secret)
+    var key = Aes256Gcm(secret)
     Memory.zeroSecurely(ref secret)
 
     var nonce = byte[12]
@@ -96,11 +96,11 @@ void main() {
 
     var text = "meet at nine".asBytes()
     var sealed = List<byte>.repeat(0, text.length() + 16)
-    key.seal(read nonce, text, "".asBytes(), ref sealed)
+    key.seal(nonce, text, "".asBytes(), ref sealed)
 
     var plain = List<byte>.repeat(0, text.length())
-    match key.open(read nonce, read sealed, "".asBytes(), ref plain) {
-        Ok => print(string.fromUtf8(read plain) ?? "not a text")
+    match key.open(nonce, sealed, "".asBytes(), ref plain) {
+        Ok => print(string.fromUtf8(plain) ?? "not a text")
         Error(_) => print("not sealed with this key")
     }
 }

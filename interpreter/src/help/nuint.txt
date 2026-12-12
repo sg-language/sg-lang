@@ -92,12 +92,12 @@ EXAMPLES
 
          void main() {
              var name = CString.from("Pasha") ?? panic("a zero byte inside")
-             nuint length = unsafe strlen(read name)
+             nuint length = unsafe strlen(name)
              print(length)
              nuint room = 8
              var buffer = Memory.allocate<byte>((nint)room)
              var format = CString.from("%s is %d") ?? panic("a zero byte inside")
-             var wanted = unsafe snprintf(buffer, room, read format, read name, (int)7)
+             var wanted = unsafe snprintf(buffer, room, format, read name, (int)7)
              print(wanted)
              print(unsafe string.fromCString(buffer) ?? "not UTF-8")
              unsafe Memory.free(buffer)

@@ -43,6 +43,6 @@ void main() {
     print(core == same)
 
     var rows = List<List<int>> { List<int> { 1 }, List<int> { 2, 3 } }
-    print(rows.contains(read List<int> { 2, 3 }))
-    print(rows.indexOf(read xs) is null)
+    print(rows.contains(List<int> { 2, 3 }))
+    print(rows.indexOf(xs) is null)
 }

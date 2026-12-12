@@ -151,7 +151,7 @@ public struct Shelf {
     }
 
     public int total(read this) {
-        return sum(read this.counts)
+        return sum(this.counts)
     }
 }
 
@@ -166,7 +166,7 @@ int sum(read List<int> xs) {
 
 ```sg file title="shop/stock/tests.sg"
 test "the sum of nothing is 0" {
-    assert(sum(read List<int>()) == 0)
+    assert(sum(List<int>()) == 0)
 }
 
 test "a new shelf is empty" {
@@ -213,7 +213,7 @@ error: no test is named `a new shelf`
 $ sg test shop/stock/tests.sg
 error: there is no function named `sum`
   --> shop/stock/tests.sg:2:12
- 2 |     assert(sum(read List<int>()) == 0)
+ 2 |     assert(sum(List<int>()) == 0)
    |            ^^^
   hint: `sum` is in `shop/stock/shelf.sg`; the files of a folder are one program: name the folder, `shop/stock`, in place of the file
 

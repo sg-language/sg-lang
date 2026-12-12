@@ -250,20 +250,20 @@ async Result<void, IoError> serve(TcpStream conn, shared Store store, int idleLi
         idle = made
     }
     while true {
-        if !try await reader.fillAsync(read token) {
+        if !try await reader.fillAsync(token) {
             return Ok()
         }
         while true {
             out.clear()
-            var used = serveAll(read store, reader.buffered(), ref starts, ref ends, ref out)
+            var used = serveAll(store, reader.buffered(), ref starts, ref ends, ref out)
             if used < 0 {
                 putText(ref out, "-ERR Protocol error\r\n")
-                try await conn.writeBytesAsync(read out, read token)
+                try await conn.writeBytesAsync(out, token)
                 return Ok()
             }
             reader.consume(used)
             if out.length() > 0 {
-                try await conn.writeBytesAsync(read out, read token)
+                try await conn.writeBytesAsync(out, token)
             }
             if idle is not null && used > 0 {
                 idle.cancelAfter(idleLimit)
@@ -297,23 +297,23 @@ async Result<void, IoError> listen(int port, int idleLimit, int grace) {
     }
     var store = new shared Store { shards = shards }
     var address = $":{port}".toString()
-    var listener = try TcpListener.bind(read address)
+    var listener = try TcpListener.bind(address)
     var connections = TaskGroup()
     var accepting = CancellationToken.None
     if grace > 0 {
         var stop = CancellationSource()
         accepting = stop.token()
-        connections.add(watch(Signals.listen(read List<Signal> { Signal.Interrupt, Signal.Terminate }), stop))
+        connections.add(watch(Signals.listen(List<Signal> { Signal.Interrupt, Signal.Terminate }), stop))
     }
     while true {
-        match await listener.acceptAsync(read accepting) {
+        match await listener.acceptAsync(accepting) {
             Ok(conn) => connections.add(connection(conn, share store, idleLimit))
             Error(Cancelled(_)) => break
             Error(_) => await Task.delay(10)
         }
     }
     var late = CancellationSource.after(grace)
-    _ = await connections.whenAll(read late.token())
+    _ = await connections.whenAll(late.token())
     return Ok()
 }
 

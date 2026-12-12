@@ -8,36 +8,36 @@ async Result<void, IoError> main() {
     // 200 folders deep before the watch (on Windows a path has at most 32767 characters).
     var deep = root.clone()
     for _ in 0..200 {
-        deep = Path.join(read deep, "d")
+        deep = Path.join(deep, "d")
     }
-    try await Directory.createAllAsync(read deep)
-    var watcher = try await Directory.watchAllAsync(read root)
-    try await File.writeTextAsync(read Path.join(read deep, "bottom.txt"), "x")
+    try await Directory.createAllAsync(deep)
+    var watcher = try await Directory.watchAllAsync(root)
+    try await File.writeTextAsync(Path.join(deep, "bottom.txt"), "x")
     var first = CancellationSource.after(10000)
-    var change = try await watcher.nextAsync(read first.token())
-    print($"at the bottom: {change == FileChange.Created(Path.join(read deep, "bottom.txt"))}")
+    var change = try await watcher.nextAsync(first.token())
+    print($"at the bottom: {change == FileChange.Created(Path.join(deep, "bottom.txt"))}")
 
     // 200 more made one after another, and a file in the last.
-    var fresh = Path.join(read root, "n")
+    var fresh = Path.join(root, "n")
     var made = List<string>()
     made.add(fresh.clone())
-    try await Directory.createAsync(read fresh)
+    try await Directory.createAsync(fresh)
     for _ in 0..199 {
-        fresh = Path.join(read fresh, "n")
+        fresh = Path.join(fresh, "n")
         made.add(fresh.clone())
-        try await Directory.createAsync(read fresh)
+        try await Directory.createAsync(fresh)
     }
-    var last = Path.join(read fresh, "last.txt")
-    try await File.writeTextAsync(read last, "x")
+    var last = Path.join(fresh, "last.txt")
+    try await File.writeTextAsync(last, "x")
     made.add(last.clone())
-    try await Directory.createAsync(read Path.join(read root, "end"))
+    try await Directory.createAsync(Path.join(root, "end"))
     var seen = List<string>()
     var lost = false
     var soon = CancellationSource.after(20000)
     while true {
-        match await watcher.nextAsync(read soon.token()) {
+        match await watcher.nextAsync(soon.token()) {
             Ok(Created(path)) => {
-                if path == Path.join(read root, "end") {
+                if path == Path.join(root, "end") {
                     break
                 }
                 seen.add(path)
@@ -56,16 +56,16 @@ async Result<void, IoError> main() {
     }
     var missing = 0
     for path in read made {
-        if seen.contains(read path) {
+        if seen.contains(path) {
             continue
         }
-        var file = await File.existsAsync(read path)
-        var folder = await Directory.existsAsync(read path)
+        var file = await File.existsAsync(path)
+        var folder = await Directory.existsAsync(path)
         if !lost || !(file || folder) {
             missing += 1
         }
     }
     print($"made {made.length()}, told {missing == 0}")
-    try await Directory.deleteAllAsync(read root)
+    try await Directory.deleteAllAsync(root)
     return Ok()
 }

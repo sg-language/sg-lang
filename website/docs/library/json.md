@@ -59,7 +59,7 @@ void main() {
     var text = """
         {"user": {"name": "Ada", "id": 9007199254740993, "langs": ["en", "fr"]}, "score": 7.5}
         """
-    match Json.parse(read text) {
+    match Json.parse(text) {
         Ok(doc) => {
             print(doc.get("user")?.get("name")?.asString() ?? "anonymous")
             print(doc.get("user")?.get("id")?.asLong() ?? 0)
@@ -67,7 +67,7 @@ void main() {
             print(doc.get("score")?.asDouble() ?? 0.0)
             print(doc.get("user")?.get("email") is null)
             print(doc.get("score")?.asLong() is null)
-            print(Json.encode(read doc, JsonOptions { indent = 2 }) ?? "not written")
+            print(Json.encode(doc, JsonOptions { indent = 2 }) ?? "not written")
         }
         Error(e) => print(e)
     }
@@ -160,9 +160,9 @@ void main() {
         note = null,
         draft = true
     }
-    print(Json.encode(read order) ?? "not written")
-    print(Json.encode(read order, JsonOptions { names = NameCase.Snake, writeNulls = false, indent = 2 }) ?? "not written")
-    print(Json.encode(read List<Payment> { Payment.Cash }) ?? "not written")
+    print(Json.encode(order) ?? "not written")
+    print(Json.encode(order, JsonOptions { names = NameCase.Snake, writeNulls = false, indent = 2 }) ?? "not written")
+    print(Json.encode(List<Payment> { Payment.Cash }) ?? "not written")
 }
 ```
 
@@ -272,7 +272,7 @@ void main() {
           "coupon": "SPRING"
         }
         """
-    match Json.decode<Order>(read text) {
+    match Json.decode<Order>(text) {
         Ok(order) => print($"{order}")
         Error(e) => print(e)
     }
@@ -378,7 +378,7 @@ void main() {
           "note": 12
         }
         """
-    match Json.decode<Order>(read text) {
+    match Json.decode<Order>(text) {
         Ok(_) => print("read")
         Error(e) => {
             print(e)
@@ -392,7 +392,7 @@ void main() {
             }
         }
     }
-    match Json.decode<Order>(read text, JsonOptions { maxErrors = 1 }) {
+    match Json.decode<Order>(text, JsonOptions { maxErrors = 1 }) {
         Ok(_) => print("read")
         Error(e) => print(e)
     }
@@ -505,26 +505,26 @@ struct Point : IDecodable {
 void main() {
     var text = "[{\"x\": 1, \"y\": 2}, {\"x\": 3}, {}]"
     // Three items of 16 bytes each.
-    match Json.decode<List<Point>>(read text, JsonOptions { maxMemory = 48 }) {
+    match Json.decode<List<Point>>(text, JsonOptions { maxMemory = 48 }) {
         Ok(points) => print($"read {points.length()}")
         Error(e) => print(e)
     }
-    match Json.decode<List<Point>>(read text, JsonOptions { maxMemory = 47 }) {
+    match Json.decode<List<Point>>(text, JsonOptions { maxMemory = 47 }) {
         Ok(points) => print($"read {points.length()}")
         Error(e) => print($"{e}: {e.kind == JsonErrorKind.TooLarge(47)}")
     }
     // Four values inside the array, 32 bytes each, and a string of 3 bytes.
     var mixed = "[1, \"two\", [3]]"
-    match Json.parse(read mixed, JsonOptions { maxMemory = 131 }) {
+    match Json.parse(mixed, JsonOptions { maxMemory = 131 }) {
         Ok(value) => print(value)
         Error(e) => print(e)
     }
-    match Json.parse(read mixed, JsonOptions { maxMemory = 130 }) {
+    match Json.parse(mixed, JsonOptions { maxMemory = 130 }) {
         Ok(value) => print(value)
         Error(e) => print(e)
     }
     // With no limit said: 32 times the bytes of the text, and no less than 1 MiB.
-    match Json.parse(read mixed) {
+    match Json.parse(mixed) {
         Ok(value) => print(value)
         Error(e) => print(e)
     }
@@ -650,7 +650,7 @@ item at a time with `JsonValues<T>` too, in the time `Json.decodeBytes` takes an
 is a stream:
 
 ```sg nocheck
-var file = try File.open(read path)
+var file = try File.open(path)
 var orders = JsonValues<Order>.create()
 while true {
     var order = try orders.next(ref file)
@@ -775,7 +775,7 @@ void main() {
     long ids = 0
     var kept = List<string>()
     while true {
-        match reader.next(read text.asBytes()) {
+        match reader.next(text.asBytes()) {
             Ok(token) => {
                 print($"{reader.depth()}: {token}")
                 match token {
@@ -811,14 +811,14 @@ void main() {
     var growing = JsonReader()
     var piece = "[tr"
     for _ in 0..2 {
-        match growing.next(read piece.asBytes(), true) {
+        match growing.next(piece.asBytes(), true) {
             Ok(token) => print(token)
             Error(e) => print(e)
         }
     }
     piece.write("ue]")
     for _ in 0..2 {
-        match growing.next(read piece.asBytes(), true) {
+        match growing.next(piece.asBytes(), true) {
             Ok(token) => print(token)
             Error(e) => print(e)
         }
@@ -870,17 +870,17 @@ connection or the standard output, in blocks of 64 KB: a value of any size is wr
 void main() {
     var doc = Json.parse("{\"name\": \"Ada\", \"page\": \"</script>\", \"tags\": [1, 2.0]}") ?? JsonValue.Null
     print(doc)
-    match Json.encode(read doc, JsonOptions { indent = 2, escapeHtml = false }) {
+    match Json.encode(doc, JsonOptions { indent = 2, escapeHtml = false }) {
         Ok(text) => print(text)
         Error(e) => print(e)
     }
-    if Json.encodeTo(ref Stdout, read doc) is Error(e) {
+    if Json.encodeTo(ref Stdout, doc) is Error(e) {
         print(e)
     }
     print("")
     double zero = 0.0
     var bad = JsonValue.Array(List<JsonValue> { JsonValue.Number(1.0 / zero) })
-    match Json.encode(read bad) {
+    match Json.encode(bad) {
         Ok(text) => print(text)
         Error(e) => print(e)
     }
@@ -1158,13 +1158,13 @@ void main() {
     for _ in 0..300 {
         text.write(']')
     }
-    match Json.parse(read text) {
+    match Json.parse(text) {
         Ok(_) => print("read")
         Error(e) => print(e)
     }
-    var value = Json.parse(read text, options) ?? JsonValue.Null
-    print((Json.encode(read value, options) ?? "").length())
-    match Json.encode(read value) {
+    var value = Json.parse(text, options) ?? JsonValue.Null
+    print((Json.encode(value, options) ?? "").length())
+    match Json.encode(value) {
         Ok(written) => print(written.length())
         Error(e) => print(e)
     }

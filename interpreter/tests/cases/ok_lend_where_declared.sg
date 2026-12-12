@@ -1,0 +1,151 @@
+// A value given where a `read T` is declared is lent with no word, wherever the declaration
+// is: what a function returns or gives with `yield`, what a result carries, a field written
+// out, changed in a copy or assigned to, an item, and the functions of the language that only
+// look. The word stays where nothing declares it: a variable that holds a borrow, a lambda
+// whose result is found from its body, a value that chooses between values, and what follows
+// the `...` of a function of C.
+extern {
+    int snprintf(raw byte s, nuint n, read CString format, ...)
+}
+
+struct View<from source> : ICopyable {
+    read string text
+    int width
+}
+
+struct Tag {
+    string text
+    int weight
+
+    read string name(read this) {
+        return this.text
+    }
+}
+
+union Token<from source> {
+    Word(read string text)
+    End
+}
+
+read string first(read List<string> names) from names {
+    return names[0]
+}
+
+read Tag heaviest(read List<Tag> tags) from tags {
+    nint at = 0
+    for i in 1..tags.length() {
+        if tags[i].weight > tags[at].weight {
+            at = i
+        }
+    }
+    return tags[at]
+}
+
+yield read string longerThan(read List<string> names, nint length) {
+    for name in read names {
+        if name.length() > length {
+            yield name
+        }
+    }
+}
+
+Result<read string, string> found(read List<string> names, nint at) from names {
+    if at >= names.length() {
+        return Error("nothing there")
+    }
+    return Ok(names[at])
+}
+
+read string? maybeFirst(read List<string> names) from names {
+    if names.length() == 0 {
+        return null
+    }
+    return names[0]
+}
+
+nint lengthOrZero(read string? text) {
+    return text is not null ? text.length() : 0
+}
+
+List<nint> lengths(read List<Tag> tags, read Func<read Tag, nint> measure) {
+    var out = List<nint>()
+    for tag in read tags {
+        out.add(measure(tag))
+    }
+    return out
+}
+
+Result<void, IoError> main() {
+    var names = List<string> { "one".clone(), "three".clone(), "five".clone() }
+    var tags = List<Tag> { Tag { text = "light".clone(), weight = 1 }, Tag { text = "heavy".clone(), weight = 9 } }
+
+    // What a function returns, gives with `yield`, and carries in its result.
+    print($"{first(names)} {heaviest(tags).name()} {found(names, 1) ?? "none"} {found(names, 7) ?? "none"}")
+    for name in longerThan(names, 3) {
+        print(name)
+    }
+    print($"{maybeFirst(names) ?? "empty"} {lengthOrZero(names[1])} {lengthOrZero(maybeFirst(names))} {lengthOrZero(null)}")
+
+    // A field written out, changed in a copy, and assigned to; what a variant carries.
+    string a = "first"
+    string b = "second"
+    var view = View { text = a, width = 5 }
+    var wide = view with { text = b, width = 6 }
+    print($"{view.text} {wide.text}")
+    view.text = b
+    print($"{view.text} {view.width}")
+    var token = Token.Word(a)
+    if token is Word(text) {
+        print(text)
+    }
+
+    // An item of a list of borrows: written out, added, and assigned to.
+    var texts = List<read string> { a, names[0] }
+    texts.add(b)
+    texts[0] = names[2]
+    print(texts)
+    var views = List<View> { View { text = a, width = 1 } }
+    views[0] = View { text = b, width = 2 }
+    views[0].text = tags[1].text
+    print($"{views[0].text} {views[0].width}")
+
+    // A variable that holds a borrow says so itself, where it is made and where it is changed.
+    var kept = read a
+    print(kept)
+    kept = read b
+    print(kept)
+
+    // The functions of the language that only look: a box is lent as any value is.
+    int* small = new 3
+    int* large = new 4
+    long* far = new 5000000000
+    long* near = new 5
+    print((small.compare(large), large.compare(small), small.equals(large), far.compare(near), far.equals(far)))
+    print((a.compare(b), a.equals(b), b.replaceAll("second", a), "a-b".replaceAll("-", names[0])))
+    for part in "one, two".split(", ") {
+        print(part)
+    }
+    string to = ""
+    to.write(a)
+    to.write(tags[0].text)
+    print(to)
+    try Stdout.write(a)
+    try Stdout.writeLine(tags[1].text)
+    try Stdout.flush()
+
+    // A text of C read back, and a text given after the `...` of a function of C: nothing
+    // declares how that one goes, so the word says it.
+    var word = CString.from("tea") ?? panic("no zero byte")
+    print(string.fromCString(word) ?? "not text")
+    var buffer = byte[32]
+    var format = CString.from("%s for %d") ?? panic("no zero byte")
+    var count = unsafe snprintf(buffer.pointer(), 32, format, read word, (int)2)
+    print(string.fromUtf8(buffer[..(nint)count]) ?? "not text")
+
+    // A lambda whose result is found from its body, and a value that chooses between values.
+    print(lengths(tags, tag => tag.text.length()))
+    string? maybe = null
+    print((lengthOrZero(read maybe ?? read a), lengthOrZero(tags[0].weight > 5 ? read a : read b)))
+    print((a, b, names.length(), tags.length(), string.fromCString(word) ?? "not text"))
+    return Ok()
+}

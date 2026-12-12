@@ -32,7 +32,7 @@ void main() {
     var counts = HashMap<Name, int>()
     for i in 0..3000 {
         var name = Name { text = $"user{i % 700}".toString(), nick = i % 2 == 0 ? "even" : null }
-        var slot = counts.getOrAdd(read name, 0)
+        var slot = counts.getOrAdd(name, 0)
         slot += 1
         // The map holds its own copy: changing the key lent to it changes nothing there.
         name.text = "changed"
@@ -40,17 +40,17 @@ void main() {
     print(counts.length())
     print(counts[read Name { text = "user0", nick = "even" }])
     print(counts[read Name { text = "user1", nick = null }])
-    print(counts.contains(read Name { text = "changed", nick = null }))
+    print(counts.contains(Name { text = "changed", nick = null }))
 
     // A struct with a list and a struct inside.
     var seen = HashMap<Path, int>()
     var path = Path { parts = List<string> { "usr", "lib" }, owner = Name { text = "root", nick = null } }
-    var slot = seen.getOrAdd(read path, 0)
+    var slot = seen.getOrAdd(path, 0)
     slot += 5
     path.parts.add("sg")
     path.owner.text = "nobody"
     print(seen[read Path { parts = List<string> { "usr", "lib" }, owner = Name { text = "root", nick = null } }])
-    print(seen.contains(read path))
+    print(seen.contains(path))
     for item in read seen {
         print($"{item.key} {item.value}")
     }
@@ -59,12 +59,12 @@ void main() {
     var tokens = HashMap<Token, int>()
     var words = List<string> { "let", "x", "let", "y", "let" }
     for word in words {
-        var t = tokens.getOrAdd(read Token.Word(word), 0)
+        var t = tokens.getOrAdd(Token.Word(word), 0)
         t += 1
     }
-    var n = tokens.getOrAdd(read Token.Number(7), 0)
+    var n = tokens.getOrAdd(Token.Number(7), 0)
     n += 2
-    var end = tokens.getOrAdd(read Token.End, 10)
+    var end = tokens.getOrAdd(Token.End, 10)
     end += 1
     print(tokens.length())
     print(tokens[read Token.Word("let")])
@@ -75,7 +75,7 @@ void main() {
     var pairs = HashMap<(string, int), long>()
     for i in 0..1000 {
         var key = ($"k{i % 10}".toString(), i % 3)
-        var p = pairs.getOrAdd(read key, 0)
+        var p = pairs.getOrAdd(key, 0)
         p += (long)i
     }
     print(pairs.length())
@@ -86,7 +86,7 @@ void main() {
     var floors = List<int?> { 1, null, 1, null, 2 }
     for floor in floors {
         var room = (floor, "hall")
-        var r = rooms.getOrAdd(read room, 0)
+        var r = rooms.getOrAdd(room, 0)
         r += 1
     }
     print(rooms.length())
@@ -99,7 +99,7 @@ void main() {
     var letters = List<string> { "a", "b", "a", "a" }
     for letter in letters {
         var tag = Tag { text = letter }
-        var c = tags.getOrAdd(read tag, 0)
+        var c = tags.getOrAdd(tag, 0)
         c += 1
     }
     print(tags[read Tag { text = "a" }])

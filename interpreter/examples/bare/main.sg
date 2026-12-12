@@ -25,7 +25,7 @@ void write(read string text) {
 
 // A text made to be written, which ends with it.
 void say(string text) {
-    write(read text)
+    write(text)
 }
 
 // The message of a panic, written to the console; the machine then stops. Were this to return,

@@ -69,7 +69,7 @@ enum ArgumentKind : ICopyable, IEquatable {
 
 // The command line a program takes: `var cl = CommandLine("gifcrop", "Crops GIF images.")`, then
 // `cl.flag`, `cl.option`, `cl.positional`, `cl.rest` and `cl.version` in the order the help lists
-// them, and `cl.parseOrExit(read args)` or `cl.parse(read args)`.
+// them, and `cl.parseOrExit(args)` or `cl.parse(args)`.
 public struct CommandLine {
     string program
     string about
@@ -204,17 +204,17 @@ public struct CommandLine {
         }
         nint width = 0
         for row in read argumentRows {
-            width = width.max(charCount(read row))
+            width = width.max(charCount(row))
         }
         for row in read optionRows {
-            width = width.max(charCount(read row))
+            width = width.max(charCount(row))
         }
         if argumentRows.length() > 0 {
             text.write("\n\nArguments:")
-            writeRows(ref text, read argumentRows, read argumentHelps, width)
+            writeRows(ref text, argumentRows, argumentHelps, width)
         }
         text.write("\n\nOptions:")
-        writeRows(ref text, read optionRows, read optionHelps, width)
+        writeRows(ref text, optionRows, optionHelps, width)
         return text
     }
 
@@ -503,7 +503,7 @@ void writeRows(ref string text, read List<string> rows, read List<string> helps,
     for i in 0..rows.length() {
         text.write($"\n  {rows[i]}")
         if helps[i].length() > 0 {
-            text.write(" ".repeat(width - charCount(read rows[i]) + 4))
+            text.write(" ".repeat(width - charCount(rows[i]) + 4))
             text.write(helps[i])
         }
     }

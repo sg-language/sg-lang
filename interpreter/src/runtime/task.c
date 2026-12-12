@@ -1425,7 +1425,7 @@ static void sg_clock_put_at(sg_delay* d, int64_t due, const char* loc) {
 static void sg_clock_put(sg_delay* d, int64_t ms, const char* loc) {
     sg_clock_put_at(d, sg_now() + ms * 1000000, loc);
 }
-/* `await Task.delay(ms)` and `await Task.delay(ms, read token)`, in the frame of the async
+/* `await Task.delay(ms)` and `await Task.delay(ms, token)`, in the frame of the async
    function. A delay of 0, and one whose token is cancelled, is over at once and does not wait. */
 static void sg_delay_start(sg_delay* d, int32_t ms, bool told, sg_cancel* token, const char* loc) {
     if (ms < 0) sg_panicf(loc, "`Task.delay(%d%s)`: a delay is not negative", (int)ms, told ? ", token" : "");
@@ -1466,7 +1466,7 @@ static inline bool sg_delay_over(sg_delay* d) {
     sg_mtx_unlock(&sg_clock_lock);
     return true;
 }
-/* `await Task.delay(ms, read token)`, which can say it was cancelled: a task let go by an exit
+/* `await Task.delay(ms, token)`, which can say it was cancelled: a task let go by an exit
    with an error ends it as a cancel of its token would (1692). One without a token runs on. */
 static bool sg_delay_over_told(sg_delay* d) {
     if (sg_delay_state(d) == SG_WAITING && sg_job_cut()) {
@@ -1600,7 +1600,7 @@ static void sg_cancel_link_over(sg_delay* d) {
     d->token = NULL;
     sg_cancel_held(c);
 }
-/* `CancellationSource.linked(read token)` (1775): a source on the list of the token's source,
+/* `CancellationSource.linked(token)` (1775): a source on the list of the token's source,
    cancelled with it, or at once when it is already; for `CancellationToken.None` a plain one. */
 static sg_cancel* sg_cancel_linked(sg_cancel* parent) {
     sg_cancel* c = sg_cancel_new();

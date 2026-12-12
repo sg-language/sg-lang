@@ -31,26 +31,26 @@ int twice(read int? n) {
 }
 
 int through(ref int? slot) {
-    var seen = orZero(read slot)
+    var seen = orZero(slot)
     slot = null
     return seen
 }
 
 int pass(read int? n) {
-    return orZero(n) + orZero(read n)
+    return orZero(n) + orZero(n)
 }
 
 void main() {
     var account = Account { owner = "ada", limit = 5, note = null }
-    print(orZero(read account.limit))
-    print(size(read account.note))
+    print(orZero(account.limit))
+    print(size(account.note))
     account.note = "hello"
-    print(size(read account.note))
-    print(twice(read account.limit))
-    print(pass(read account.limit))
+    print(size(account.note))
+    print(twice(account.limit))
+    print(pass(account.limit))
     print(through(ref account.limit))
     print(account.limit is null)
-    print(twice(read account.limit))
+    print(twice(account.limit))
 
     var maybe = List<int?> { 1, null, 3 }
     var sum = 0
@@ -78,7 +78,7 @@ void main() {
     print(size(words.get(2)))
 
     var seven = 7
-    var look = Look { note = read account.note, limit = read seven }
+    var look = Look { note = account.note, limit = seven }
     print(look)
     var empty = Look { note = null, limit = null }
     print(empty)

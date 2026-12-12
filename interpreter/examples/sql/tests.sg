@@ -5,7 +5,7 @@ use sqlite
 
 Result<IConnection*, DbError> connect(read string address) {
     var drivers = List<IDriver*> { new SqliteDriver(), new MemoryDriver() }
-    return Sql.open(read drivers, address)
+    return Sql.open(drivers, address)
 }
 
 List<string> addresses() {
@@ -79,10 +79,10 @@ test "every kind of value comes back as it went in" {
         DbValue.Bytes(List<byte>()), DbValue.Bytes(bytes)
     }
     for address in addresses() {
-        var db = try connect(read address)
+        var db = try connect(address)
         assert(try db.execute("create table kept (v)") == 0)
         for i in 0..values.length() {
-            assert(try db.execute("insert into kept values (?)", read List<DbValue> { values[i].clone() }) == 1)
+            assert(try db.execute("insert into kept values (?)", List<DbValue> { values[i].clone() }) == 1)
         }
         var rows = try db.query("select v from kept")
         assert(rows.columns() == 1)
@@ -101,7 +101,7 @@ test "every kind of value comes back as it went in" {
 
 test "values written in the statement" {
     for address in addresses() {
-        var db = try connect(read address)
+        var db = try connect(address)
         _ = try db.execute("CREATE TABLE written (a, b, c, d)")
         _ = try db.execute("Insert Into written Values (-12, 1.5, 'O''Brien', NULL)")
         _ = try db.execute("insert into written values (9223372036854775807, 1e3, '', null)")
@@ -116,29 +116,29 @@ test "values written in the statement" {
 
 test "where chooses the rows, and a null equals nothing" {
     for address in addresses() {
-        var db = try connect(read address)
+        var db = try connect(address)
         _ = try db.execute("create table t (name, n)")
         _ = try db.execute("insert into t values ('one', 1)")
         _ = try db.execute("insert into t values ('uno', 1)")
         _ = try db.execute("insert into t values ('two', 2)")
         _ = try db.execute("insert into t values ('none', null)")
         assert((try lines(ref db, "select name from t where n = 1")).length() == 2)
-        assert((try lines(ref db, "select name from t where n = ?", read List<DbValue> { DbValue.Integer(2) }))[0] == "two")
+        assert((try lines(ref db, "select name from t where n = ?", List<DbValue> { DbValue.Integer(2) }))[0] == "two")
         // A whole number equals the same number written with a point.
         assert((try lines(ref db, "select name from t where n = 2.0"))[0] == "two")
         assert((try lines(ref db, "select name from t where n = null")).length() == 0)
-        assert((try lines(ref db, "select name from t where n = ?", read List<DbValue> { DbValue.Null })).length() == 0)
+        assert((try lines(ref db, "select name from t where n = ?", List<DbValue> { DbValue.Null })).length() == 0)
         assert((try lines(ref db, "select name from t where name = 'TWO'")).length() == 0)
-        assert((try lines(ref db, "select n from t where name = ?", read List<DbValue> { DbValue.Text("two") }))[0] == "2")
+        assert((try lines(ref db, "select n from t where name = ?", List<DbValue> { DbValue.Text("two") }))[0] == "2")
     }
 }
 
 test "execute gives the rows changed" {
     for address in addresses() {
-        var db = try connect(read address)
+        var db = try connect(address)
         assert(try db.execute("create table t (n)") == 0)
         for i in 0..10 {
-            assert(try db.execute("insert into t values (?)", read List<DbValue> { DbValue.Integer(i % 3) }) == 1)
+            assert(try db.execute("insert into t values (?)", List<DbValue> { DbValue.Integer(i % 3) }) == 1)
         }
         // A statement that changes no row gives 0, not the count of the one before it.
         assert(try db.execute("create table other (n)") == 0)
@@ -151,7 +151,7 @@ test "execute gives the rows changed" {
 
 test "a statement that cannot run is an error that says why" {
     for address in addresses() {
-        var db = try connect(read address)
+        var db = try connect(address)
         _ = try db.execute("create table t (a, b not null)")
         assert(isStatement(db.execute("insert into missing values (1)")))
         assert(isStatement(db.execute("insert into t values (1)")))
@@ -182,14 +182,14 @@ test "a statement that cannot run is an error that says why" {
 
 test "a value for each ?, no more and no fewer" {
     for address in addresses() {
-        var db = try connect(read address)
+        var db = try connect(address)
         _ = try db.execute("create table t (a, b)")
         var one = List<DbValue> { DbValue.Integer(1) }
         var three = List<DbValue> { DbValue.Integer(1), DbValue.Integer(2), DbValue.Integer(3) }
         assert(isStatement(db.execute("insert into t values (?, ?)")))
-        assert(isStatement(db.execute("insert into t values (?, ?)", read one)))
-        assert(isStatement(db.execute("insert into t values (?, ?)", read three)))
-        assert(isStatement(db.execute("insert into t values (1, 2)", read one)))
+        assert(isStatement(db.execute("insert into t values (?, ?)", one)))
+        assert(isStatement(db.execute("insert into t values (?, ?)", three)))
+        assert(isStatement(db.execute("insert into t values (1, 2)", one)))
         match db.query("select * from t where a = ?") {
             Error(Statement(_)) => {}
             _ => panic("a ? without a value")
@@ -200,7 +200,7 @@ test "a value for each ?, no more and no fewer" {
 
 test "one statement in a text" {
     for address in addresses() {
-        var db = try connect(read address)
+        var db = try connect(address)
         _ = try db.execute("create table t (a)")
         assert(isStatement(db.execute("insert into t values (1); insert into t values (2)")))
         assert(isStatement(db.execute("insert into t values (1); delete from t")))
@@ -210,9 +210,9 @@ test "one statement in a text" {
 
 test "a column that must hold a value refuses a null" {
     for address in addresses() {
-        var db = try connect(read address)
+        var db = try connect(address)
         _ = try db.execute("create table t (name text not null, n integer)")
-        match db.execute("insert into t values (?, 1)", read List<DbValue> { DbValue.Null }) {
+        match db.execute("insert into t values (?, 1)", List<DbValue> { DbValue.Null }) {
             Error(Constraint(message)) => assert(message == "NOT NULL constraint failed: t.name")
             _ => panic("a null where none may be")
         }
@@ -222,17 +222,17 @@ test "a column that must hold a value refuses a null" {
 
 // The rows of a query whose connection ended before they were read.
 Result<IRows*, DbError> orphans(read string address) {
-    var db = try connect(read address)
+    var db = try connect(address)
     _ = try db.execute("create table t (n)")
     for i in 0..100 {
-        _ = try db.execute("insert into t values (?)", read List<DbValue> { DbValue.Integer(i) })
+        _ = try db.execute("insert into t values (?)", List<DbValue> { DbValue.Integer(i) })
     }
     return db.query("select n from t")
 }
 
 test "rows are read after their connection ended" {
     for address in addresses() {
-        var rows = try orphans(read address)
+        var rows = try orphans(address)
         long sum = 0
         while try rows.next() {
             match rows.value(0) {
@@ -246,15 +246,15 @@ test "rows are read after their connection ended" {
 
 test "two queries of one connection are read side by side" {
     for address in addresses() {
-        var db = try connect(read address)
+        var db = try connect(address)
         _ = try db.execute("create table t (n)")
         for i in 0..5 {
-            _ = try db.execute("insert into t values (?)", read List<DbValue> { DbValue.Integer(i) })
+            _ = try db.execute("insert into t values (?)", List<DbValue> { DbValue.Integer(i) })
         }
         var outer = try db.query("select n from t")
         nint pairs = 0
         while try outer.next() {
-            var inner = try db.query("select n from t where n = ?", read List<DbValue> { outer.value(0).clone() })
+            var inner = try db.query("select n from t where n = ?", List<DbValue> { outer.value(0).clone() })
             while try inner.next() {
                 assert(identical(inner.value(0), outer.value(0)))
                 pairs += 1
@@ -266,15 +266,15 @@ test "two queries of one connection are read side by side" {
 
 test "many rows, and a wide table" {
     for address in addresses() {
-        var db = try connect(read address)
+        var db = try connect(address)
         _ = try db.execute("create table t (n, word)")
         for i in 0..20000 {
-            _ = try db.execute("insert into t values (?, ?)", read List<DbValue> { DbValue.Integer(i), DbValue.Text($"row {i}".toString()) })
+            _ = try db.execute("insert into t values (?, ?)", List<DbValue> { DbValue.Integer(i), DbValue.Text($"row {i}".toString()) })
         }
         var rows = try db.query("select word, n from t")
         long seen = 0
         while try rows.next() {
-            assert(identical(rows.value(1), read DbValue.Integer(seen)))
+            assert(identical(rows.value(1), DbValue.Integer(seen)))
             seen += 1
         }
         assert(seen == 20000)
@@ -294,13 +294,13 @@ test "many rows, and a wide table" {
         }
         create.write(")")
         insert.write(")")
-        _ = try db.execute(read create)
-        assert(try db.execute(read insert, read values) == 1)
+        _ = try db.execute(create)
+        assert(try db.execute(insert, values) == 1)
         var wide = try db.query("select * from wide")
         assert(try wide.next())
         assert(wide.columns() == 500)
         assert(wide.name(499) == "c499")
-        assert(identical(wide.value(499), read DbValue.Integer(499)))
+        assert(identical(wide.value(499), DbValue.Integer(499)))
     }
 }
 
@@ -312,7 +312,7 @@ Result<nint, DbError> counted(IConnection* db) {
 
 test "a connection goes to another task" {
     for address in addresses() {
-        var db = try connect(read address)
+        var db = try connect(address)
         _ = try db.execute("create table t (n)")
         _ = try db.execute("insert into t values (1)")
         var task = Task.run(counted, db)
@@ -323,7 +323,7 @@ test "a connection goes to another task" {
 test "an address chooses its driver by what stands before the first colon" {
     var refused = List<string> { "", "sqlite", "memory", "sqlitex:a.db", "SQLITE::memory:", "sql:memory:", ":memory:", "postgres://localhost/db" }
     for address in refused {
-        match connect(read address) {
+        match connect(address) {
             Error(NoDriver(named)) => assert(named == address)
             _ => panic($"a driver took {address}")
         }

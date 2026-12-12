@@ -35,17 +35,17 @@ async long later(read long[] xs = {}) {
 async void main() {
     var bag = Bag { words = List<string>() }
     print(bag.add())
-    print(bag.add(read string[2] { "a", "b" }))
+    print(bag.add(string[2] { "a", "b" }))
     print(bag.add())
     print(await later())
     ISum* adder = new Adder {}
     var list = List<long> { 1, 2, 3 }
     print(adder.sum())
-    print(adder.sum(read list))
+    print(adder.sum(list))
     print(adder.sum(list[1..], 10))
     var looked = read adder
     print(looked.sum())
     print(total())
-    print(total(read long[2] { 1, 2 }))
-    print(total(read long[2] { 1, 2 }, 0))
+    print(total(long[2] { 1, 2 }))
+    print(total(long[2] { 1, 2 }, 0))
 }

@@ -21,7 +21,7 @@ Result<long, IoError> search(ref StreamReader reader, read Regex regex, Options 
     long found = 0
     while try reader.readLineBytes(ref line) {
         number += 1
-        if regex.isMatchBytes(read line) == options.invert {
+        if regex.isMatchBytes(line) == options.invert {
             continue
         }
         found += 1
@@ -36,10 +36,10 @@ Result<long, IoError> search(ref StreamReader reader, read Regex regex, Options 
             if options.numbers {
                 out.write($"{number}:")
             }
-            try Stdout.write(read out)
+            try Stdout.write(out)
         }
         line.add('\n')
-        try Stdout.writeBytes(read line)
+        try Stdout.writeBytes(line)
     }
     if options.count {
         if options.names {
@@ -59,13 +59,13 @@ void main(List<string> args) {
     cl.flag("invert-match", 'v', "Print the lines that do not match")
     cl.positional("pattern", "A regular expression, RE2's syntax")
     cl.rest("files", "The files to read; the input when there is none")
-    var a = cl.parseOrExit(read args)
+    var a = cl.parseOrExit(args)
 
     string pattern = a.positional("pattern").clone()
     if a.flag("ignore-case") {
         pattern = $"(?i){pattern}".toString()
     }
-    var regex = match Regex.compile(read pattern) {
+    var regex = match Regex.compile(pattern) {
         Ok(r) => r
         Error(cause) => {
             printError($"grep: {cause}")
@@ -82,7 +82,7 @@ void main(List<string> args) {
     long found = 0
     bool failed = false
     if files.length() == 0 {
-        match search(ref Stdin, read regex, options, "") {
+        match search(ref Stdin, regex, options, "") {
             Ok(n) => found += n
             Error(cause) => {
                 printError($"grep: {cause}")
@@ -91,9 +91,9 @@ void main(List<string> args) {
         }
     }
     for name in read files {
-        match File.open(read name) {
+        match File.open(name) {
             Ok(reader) => {
-                match search(ref reader, read regex, options, read name) {
+                match search(ref reader, regex, options, name) {
                     Ok(n) => found += n
                     Error(cause) => {
                         printError($"grep: {name}: {cause}")

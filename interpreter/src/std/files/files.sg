@@ -56,7 +56,7 @@ public struct FileInfo : ICopyable, IEquatable, IFormattable {
     Result<FileInfo, IoError> of(read string path) {
         var fields = long[4]
         try System.status(path, ref fields)
-        return Ok(infoOf(read fields))
+        return Ok(infoOf(fields))
     }
 
     // `File.linkInfo(path)`: what the system knows of the path itself. A link is not followed, and
@@ -64,15 +64,15 @@ public struct FileInfo : ICopyable, IEquatable, IFormattable {
     Result<FileInfo, IoError> ofLink(read string path) {
         var fields = long[4]
         try System.linkStatus(path, ref fields)
-        return Ok(infoOf(read fields))
+        return Ok(infoOf(fields))
     }
 
     // `reader.info()`: what the system knows of the file the reader reads, asked of the open file, so
     // what it says is of that file even when its path has been given to another since (1873).
     Result<FileInfo, IoError> ofReader(read StreamReader reader) {
         var fields = long[4]
-        try System.readerStatus(read reader, ref fields)
-        return Ok(infoOf(read fields))
+        try System.readerStatus(reader, ref fields)
+        return Ok(infoOf(fields))
     }
 
     // `File.createTempPath()`: a new empty file with a name nobody else has, inside `Directory.temp()`, that
@@ -80,8 +80,8 @@ public struct FileInfo : ICopyable, IEquatable, IFormattable {
     // program's work (`File.delete`).
     Result<string, IoError> makeTemp() {
         var folder = Directory.temp()
-        var template = Path.join(read folder, "sg-XXXXXX")
-        return System.makeTempFile(read template)
+        var template = Path.join(folder, "sg-XXXXXX")
+        return System.makeTempFile(template)
     }
 
     // `File.openTemp()`: a writer of a new file that has no name, inside `Directory.temp()`, opened
@@ -90,8 +90,8 @@ public struct FileInfo : ICopyable, IEquatable, IFormattable {
     // that. On Windows a name is seen in the folder while it is open.
     Result<StreamWriter, IoError> openTemp() {
         var folder = Directory.temp()
-        var template = Path.join(read folder, "sg-XXXXXX")
-        return System.openTemp(read template)
+        var template = Path.join(folder, "sg-XXXXXX")
+        return System.openTemp(template)
     }
 
     // `File.exists(path)`: whether the path names a file, a link followed. A folder is not a file, and
@@ -104,30 +104,30 @@ public struct FileInfo : ICopyable, IEquatable, IFormattable {
     // async function, the system asked on a thread of input and output while the task waits (1871).
     async Result<FileInfo, IoError> ofAsync(read string path, read CancellationToken token = CancellationToken.None) {
         var fields = long[4]
-        try await System.statusAsync(path, ref fields, read token)
-        return Ok(infoOf(read fields))
+        try await System.statusAsync(path, ref fields, token)
+        return Ok(infoOf(fields))
     }
 
     async Result<FileInfo, IoError> ofLinkAsync(read string path, read CancellationToken token = CancellationToken.None) {
         var fields = long[4]
-        try await System.linkStatusAsync(path, ref fields, read token)
-        return Ok(infoOf(read fields))
+        try await System.linkStatusAsync(path, ref fields, token)
+        return Ok(infoOf(fields))
     }
 
     async bool isFileAsync(read string path, read CancellationToken token = CancellationToken.None) {
-        return await isKindAsync(path, 0, read token)
+        return await isKindAsync(path, 0, token)
     }
 
     async Result<string, IoError> makeTempAsync(read CancellationToken token = CancellationToken.None) {
         var folder = Directory.temp()
-        var template = Path.join(read folder, "sg-XXXXXX")
-        return await System.makeTempFileAsync(read template, read token)
+        var template = Path.join(folder, "sg-XXXXXX")
+        return await System.makeTempFileAsync(template, token)
     }
 
     async Result<StreamWriter, IoError> openTempAsync(read CancellationToken token = CancellationToken.None) {
         var folder = Directory.temp()
-        var template = Path.join(read folder, "sg-XXXXXX")
-        return await System.openTempAsync(read template, read token)
+        var template = Path.join(folder, "sg-XXXXXX")
+        return await System.openTempAsync(template, token)
     }
 }
 
@@ -141,7 +141,7 @@ bool isKind(read string path, long kind) {
 
 async bool isKindAsync(read string path, long kind, read CancellationToken token) {
     var fields = long[4]
-    if await System.statusAsync(path, ref fields, read token) is Error(_) {
+    if await System.statusAsync(path, ref fields, token) is Error(_) {
         return false
     }
     return fields[0] == kind
@@ -166,7 +166,7 @@ public struct MappedFile : IDisposable, unsafe ISendable {
 
     async Result<MappedFile, IoError> openAsync(read string path, read CancellationToken token = CancellationToken.None) {
         var length = long[1]
-        var data = try await System.mapReadAsync(path, ref length, read token)
+        var data = try await System.mapReadAsync(path, ref length, token)
         return Ok(MappedFile { data = data, length = length[0] })
     }
 
@@ -217,7 +217,7 @@ struct FileLock {
             if got {
                 return Ok()
             }
-            if await Task.delay(pause, read token) is Error(cancelled) {
+            if await Task.delay(pause, token) is Error(cancelled) {
                 return Error(IoError.Cancelled(cancelled))
             }
             pause = longer(pause)
@@ -256,7 +256,7 @@ struct FileLock {
             if got {
                 return Ok()
             }
-            if await Task.delay(pause, read token) is Error(cancelled) {
+            if await Task.delay(pause, token) is Error(cancelled) {
                 return Error(IoError.Cancelled(cancelled))
             }
             pause = longer(pause)
@@ -382,8 +382,8 @@ public struct Directory {
     // (`Directory.deleteAll`).
     public Result<string, IoError> createTemp() {
         var folder = Directory.temp()
-        var template = Path.join(read folder, "sg-XXXXXX")
-        return System.makeTemp(read template)
+        var template = Path.join(folder, "sg-XXXXXX")
+        return System.makeTemp(template)
     }
 
     // The same for an async function (1871): each asks the system on a thread of input and output
@@ -391,7 +391,7 @@ public struct Directory {
     // and `temp` ask nothing of the disk and are called as they are.
 
     public async Result<void, IoError> createAsync(read string path, read CancellationToken token = CancellationToken.None) {
-        return await System.createDirectoryAsync(path, read token)
+        return await System.createDirectoryAsync(path, token)
     }
 
     // As `createAll`, going up the path to the first folder there and making those below it in a
@@ -400,11 +400,11 @@ public struct Directory {
         var missing = List<string>()
         var at = path.clone()
         while true {
-            match await System.createDirectoryAsync(read at, read token) {
+            match await System.createDirectoryAsync(at, token) {
                 Ok => break
                 Error(cause) => {
                     if cause == IoError.AlreadyExists {
-                        if await Directory.existsAsync(read at, read token) {
+                        if await Directory.existsAsync(at, token) {
                             break
                         }
                     }
@@ -413,7 +413,7 @@ public struct Directory {
                     }
                 }
             }
-            var parent = Path.parent(read at)
+            var parent = Path.parent(at)
             if parent.length() == 0 || parent == at {
                 return Error(IoError.NotFound)
             }
@@ -424,13 +424,13 @@ public struct Directory {
         var i = missing.length()
         while i > 0 {
             i -= 1
-            match await System.createDirectoryAsync(read missing[i], read token) {
+            match await System.createDirectoryAsync(missing[i], token) {
                 Ok => {}
                 Error(cause) => {
                     if cause != IoError.AlreadyExists {
                         return Error(cause)
                     }
-                    if !await Directory.existsAsync(read missing[i], read token) {
+                    if !await Directory.existsAsync(missing[i], token) {
                         return Error(cause)
                     }
                 }
@@ -440,21 +440,21 @@ public struct Directory {
     }
 
     public async Result<void, IoError> deleteAsync(read string path, read CancellationToken token = CancellationToken.None) {
-        return await System.removeDirectoryAsync(path, read token)
+        return await System.removeDirectoryAsync(path, token)
     }
 
     public async Result<void, IoError> deleteAllAsync(read string path, read CancellationToken token = CancellationToken.None) {
-        return await System.removeAllAsync(path, read token)
+        return await System.removeAllAsync(path, token)
     }
 
     public async Result<void, IoError> syncAsync(read string path, read CancellationToken token = CancellationToken.None) {
-        return await System.syncDirectoryAsync(path, read token)
+        return await System.syncDirectoryAsync(path, token)
     }
 
     public async Result<List<DirectoryEntry>, IoError> listAsync(read string path, read CancellationToken token = CancellationToken.None) {
         var names = List<string>()
         var kinds = List<byte>()
-        try await System.listAsync(path, ref names, ref kinds, read token)
+        try await System.listAsync(path, ref names, ref kinds, token)
         var entries = List<DirectoryEntry>()
         var at = 0
         for name in names {
@@ -465,13 +465,13 @@ public struct Directory {
     }
 
     public async bool existsAsync(read string path, read CancellationToken token = CancellationToken.None) {
-        return await isKindAsync(path, 1, read token)
+        return await isKindAsync(path, 1, token)
     }
 
     public async Result<string, IoError> createTempAsync(read CancellationToken token = CancellationToken.None) {
         var folder = Directory.temp()
-        var template = Path.join(read folder, "sg-XXXXXX")
-        return await System.makeTempAsync(read template, read token)
+        var template = Path.join(folder, "sg-XXXXXX")
+        return await System.makeTempAsync(template, token)
     }
 
     // Watches the folder: from when it returns, each name made in it, deleted from it or written
@@ -495,12 +495,12 @@ public struct Directory {
     }
 
     public async Result<DirectoryWatcher, IoError> watchAsync(read string path, read CancellationToken token = CancellationToken.None) {
-        var id = try await System.watchStartAsync(path, false, read token)
+        var id = try await System.watchStartAsync(path, false, token)
         return Ok(DirectoryWatcher.of(path, id))
     }
 
     public async Result<DirectoryWatcher, IoError> watchAllAsync(read string path, read CancellationToken token = CancellationToken.None) {
-        var id = try await System.watchStartAsync(path, true, read token)
+        var id = try await System.watchStartAsync(path, true, token)
         return Ok(DirectoryWatcher.of(path, id))
     }
 
@@ -515,7 +515,7 @@ public struct Directory {
     }
 
     public async Result<DirectoryRoot, IoError> openRootAsync(read string path, read CancellationToken token = CancellationToken.None) {
-        var handle = try await System.rootOpenAsync(-1, path, read token)
+        var handle = try await System.rootOpenAsync(-1, path, token)
         return Ok(DirectoryRoot { handle = handle })
     }
 }
@@ -638,7 +638,7 @@ public struct DirectoryRoot : IDisposable {
         try DirectoryRoot.named(path)
         var fields = long[4]
         try System.rootStatus(this.handle, path, true, ref fields)
-        return Ok(infoOf(read fields))
+        return Ok(infoOf(fields))
     }
 
     // What the system knows of the path itself, a link at its end not followed, as
@@ -647,7 +647,7 @@ public struct DirectoryRoot : IDisposable {
         try DirectoryRoot.named(path)
         var fields = long[4]
         try System.rootStatus(this.handle, path, false, ref fields)
-        return Ok(infoOf(read fields))
+        return Ok(infoOf(fields))
     }
 
     // Whether the path names something inside the folder, a file or a folder, a link followed.
@@ -662,7 +662,7 @@ public struct DirectoryRoot : IDisposable {
         var names = List<string>()
         var kinds = List<byte>()
         try System.rootList(this.handle, path, ref names, ref kinds)
-        return Ok(entriesOf(read names, read kinds))
+        return Ok(entriesOf(names, kinds))
     }
 
     // Makes the folder; the one it is in must be there, as for `Directory.create`.
@@ -697,41 +697,41 @@ public struct DirectoryRoot : IDisposable {
 
     public async Result<StreamReader, IoError> openAsync(read this, read string path, read CancellationToken token = CancellationToken.None) {
         try DirectoryRoot.named(path)
-        return await System.rootReaderAsync(this.handle, path, false, read token)
+        return await System.rootReaderAsync(this.handle, path, false, token)
     }
 
     public async Result<StreamReader, IoError> openRegularAsync(read this, read string path, read CancellationToken token = CancellationToken.None) {
         try DirectoryRoot.named(path)
-        return await System.rootReaderAsync(this.handle, path, true, read token)
+        return await System.rootReaderAsync(this.handle, path, true, token)
     }
 
     public async Result<StreamWriter, IoError> createAsync(read this, read string path, read CancellationToken token = CancellationToken.None) {
         try DirectoryRoot.named(path)
-        return await System.rootWriterAsync(this.handle, path, 1, read token)
+        return await System.rootWriterAsync(this.handle, path, 1, token)
     }
 
     public async Result<StreamWriter, IoError> openAppendAsync(read this, read string path, read CancellationToken token = CancellationToken.None) {
         try DirectoryRoot.named(path)
-        return await System.rootWriterAsync(this.handle, path, 2, read token)
+        return await System.rootWriterAsync(this.handle, path, 2, token)
     }
 
     public async Result<StreamWriter, IoError> openWriteAsync(read this, read string path, read CancellationToken token = CancellationToken.None) {
         try DirectoryRoot.named(path)
-        return await System.rootWriterAsync(this.handle, path, 3, read token)
+        return await System.rootWriterAsync(this.handle, path, 3, token)
     }
 
     public async Result<FileInfo, IoError> infoAsync(read this, read string path, read CancellationToken token = CancellationToken.None) {
         try DirectoryRoot.named(path)
         var fields = long[4]
-        try await System.rootStatusAsync(this.handle, path, true, ref fields, read token)
-        return Ok(infoOf(read fields))
+        try await System.rootStatusAsync(this.handle, path, true, ref fields, token)
+        return Ok(infoOf(fields))
     }
 
     public async Result<FileInfo, IoError> linkInfoAsync(read this, read string path, read CancellationToken token = CancellationToken.None) {
         try DirectoryRoot.named(path)
         var fields = long[4]
-        try await System.rootStatusAsync(this.handle, path, false, ref fields, read token)
-        return Ok(infoOf(read fields))
+        try await System.rootStatusAsync(this.handle, path, false, ref fields, token)
+        return Ok(infoOf(fields))
     }
 
     public async bool existsAsync(read this, read string path, read CancellationToken token = CancellationToken.None) {
@@ -739,7 +739,7 @@ public struct DirectoryRoot : IDisposable {
             return false
         }
         var fields = long[4]
-        if await System.rootStatusAsync(this.handle, path, true, ref fields, read token) is Error(_) {
+        if await System.rootStatusAsync(this.handle, path, true, ref fields, token) is Error(_) {
             return false
         }
         return true
@@ -749,28 +749,28 @@ public struct DirectoryRoot : IDisposable {
         try DirectoryRoot.named(path)
         var names = List<string>()
         var kinds = List<byte>()
-        try await System.rootListAsync(this.handle, path, ref names, ref kinds, read token)
-        return Ok(entriesOf(read names, read kinds))
+        try await System.rootListAsync(this.handle, path, ref names, ref kinds, token)
+        return Ok(entriesOf(names, kinds))
     }
 
     public async Result<void, IoError> createDirectoryAsync(read this, read string path, read CancellationToken token = CancellationToken.None) {
         try DirectoryRoot.named(path)
-        return await System.rootMakeAsync(this.handle, path, read token)
+        return await System.rootMakeAsync(this.handle, path, token)
     }
 
     public async Result<void, IoError> deleteAsync(read this, read string path, read CancellationToken token = CancellationToken.None) {
         try DirectoryRoot.named(path)
-        return await System.rootRemoveAsync(this.handle, path, false, read token)
+        return await System.rootRemoveAsync(this.handle, path, false, token)
     }
 
     public async Result<void, IoError> deleteDirectoryAsync(read this, read string path, read CancellationToken token = CancellationToken.None) {
         try DirectoryRoot.named(path)
-        return await System.rootRemoveAsync(this.handle, path, true, read token)
+        return await System.rootRemoveAsync(this.handle, path, true, token)
     }
 
     public async Result<DirectoryRoot, IoError> openRootAsync(read this, read string path, read CancellationToken token = CancellationToken.None) {
         try DirectoryRoot.named(path)
-        var handle = try await System.rootOpenAsync(this.handle, path, read token)
+        var handle = try await System.rootOpenAsync(this.handle, path, token)
         return Ok(DirectoryRoot { handle = handle })
     }
 
@@ -848,14 +848,14 @@ public struct DirectoryWatcher : IDisposable {
             this.at = 0
             try System.watchNext(this.id, false, ref this.names, ref this.kinds)
             if this.names.length() == 0 {
-                try await System.watchWaitAsync(this.id, read token)
+                try await System.watchWaitAsync(this.id, token)
             }
         }
         return Ok(this.take())
     }
 
     FileChange take(ref this) {
-        var path = Path.join(read this.folder, read this.names[this.at])
+        var path = Path.join(this.folder, this.names[this.at])
         var kind = this.kinds[this.at]
         this.at += 1
         match kind {

@@ -1,4 +1,4 @@
-// What a call lends is lent again with `read` where it is passed on: the borrow the call gave is
+// What a call lends is lent again where it is passed on: the borrow the call gave is
 // the one that goes on, to a function, a name, a `return`, a receiver.
 union Shape {
     Circle(long radius)
@@ -20,31 +20,31 @@ struct Names {
 
     // The borrow of a call, lent again as what the method returns.
     public read Names first(read this) {
-        return read this.carried(0)
+        return this.carried(0)
     }
 
     public read string typeName(read this) {
-        return read this.written
+        return this.written
     }
 
     public read List<long> all(read this) {
-        return read this.numbers
+        return this.numbers
     }
 
     public read HashMap<string, long> known(read this) {
-        return read this.ages
+        return this.ages
     }
 
     public read Shape form(read this) {
-        return read this.shape
+        return this.shape
     }
 
     public read (long, string) both(read this) {
-        return read this.pair
+        return this.pair
     }
 
     public read long[] cells(read this) {
-        return read this.row
+        return this.row
     }
 }
 
@@ -68,7 +68,7 @@ long area(read Shape shape) {
 }
 
 read Names pick(read Names names) {
-    return read names
+    return names
 }
 
 read T head<T>(read List<T> items) {
@@ -96,24 +96,24 @@ void main() {
     outer.variants.add(inner)
 
     // To a function, from a method and from a function, once and in a chain.
-    show(read outer.carried(0), 0)
-    show(read pick(read outer), 1)
-    show(read outer.carried(0).carried(0), 2)
-    show(read pick(read outer.carried(0)), 3)
-    show(read outer.first(), 4)
-    show(read head<Names>(read outer.variants), 5)
+    show(outer.carried(0), 0)
+    show(pick(outer), 1)
+    show(outer.carried(0).carried(0), 2)
+    show(pick(outer.carried(0)), 3)
+    show(outer.first(), 4)
+    show(head<Names>(outer.variants), 5)
 
     // To a name.
     var held = read outer.carried(0)
-    show(read held, 6)
+    show(held, 6)
 
     // As the receiver of a call.
     print((read outer.carried(0)).typeName())
 
     // The collections, a union, a tuple and an array.
-    print(sum(read outer.carried(0).all()))
+    print(sum(outer.carried(0).all()))
     print((read outer.carried(0).known()).length())
-    print(area(read outer.carried(0).form()))
+    print(area(outer.carried(0).form()))
     var both = read outer.carried(0).both()
     print($"{both.0} {both.1}")
     var cells = read outer.carried(0).cells()

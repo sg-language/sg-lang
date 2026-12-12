@@ -47,7 +47,7 @@ void main(List<string> args) {
     bool known = args.length() == 2 && (args[0] == "lines" || args[0] == "off" || args[0] == "tasks")
     long count = -1
     if known {
-        count = long.parse(read args[1]) ?? -1
+        count = long.parse(args[1]) ?? -1
     }
     if count < 0 {
         printError("usage: log lines COUNT | off COUNT | tasks COUNT")

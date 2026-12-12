@@ -57,8 +57,8 @@ open: a bound on connections and on their life, a time on every call, and trying
    ```sg
    var pay = Url.parse("https://pay.example.com/v2/")
    var api = HttpClient(HttpClientOptions { base = pay, addresses = AddressPolicy.PublicOnly })   // proposal 11
-   Order order = try await api.getJsonAsync<Order>($"orders/{id}", read ctx.aborted)
-   var created = try await api.postJsonAsync<Charge, Receipt>($"charges", read charge, read ctx.aborted)
+   Order order = try await api.getJsonAsync<Order>($"orders/{id}", ctx.aborted)
+   var created = try await api.postJsonAsync<Charge, Receipt>($"charges", charge, ctx.aborted)
    ```
 
    Making a client for each call, which in .NET leaves sockets waiting to close, is not a mistake a program can

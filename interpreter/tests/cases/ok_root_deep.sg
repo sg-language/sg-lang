@@ -41,7 +41,7 @@ string below(nint count) {
 // What a root opened at the bottom sees.
 Result<void, IoError> atTheBottom(read DirectoryRoot root, read string path) {
     var bottom = try root.openRoot(path)
-    var text = try textOf(read bottom, "bottom.txt")
+    var text = try textOf(bottom, "bottom.txt")
     print($"a root at the bottom: {text}")
     print($"which the folders above are outside of: {bottom.info("..") is Error(OutsideRoot)}")
     return Ok()
@@ -49,22 +49,22 @@ Result<void, IoError> atTheBottom(read DirectoryRoot root, read string path) {
 
 Result<void, IoError> main() {
     var base = try Directory.createTemp()
-    var root = try Directory.openRoot(read base)
+    var root = try Directory.openRoot(base)
     var depth = 1000
-    try dig(read root, depth)
+    try dig(root, depth)
     var path = pathOf(depth)
     print($"a path of {path.length()} bytes")
 
     // A file at the bottom, by the whole path.
     var file = $"{path}/bottom.txt".toString()
-    var out = try root.create(read file)
+    var out = try root.create(file)
     try out.write("bottom")
     try out.close()
-    var text = try textOf(read root, read file)
+    var text = try textOf(root, file)
     print($"read at the bottom: {text}")
-    var info = try root.info(read file)
+    var info = try root.info(file)
     print($"{info.kind} of {info.size} bytes")
-    var entries = try root.list(read path)
+    var entries = try root.list(path)
     print($"the last folder holds {entries.length()} name(s)")
 
     // Down to the bottom and back up to the top, and one step more.
@@ -72,15 +72,15 @@ Result<void, IoError> main() {
     for _ in 1..depth {
         back.write("/..")
     }
-    var top = try root.list(read back)
+    var top = try root.list(back)
     print($"back at the top: {top.length()} name(s), {top[0].name}")
     back.write("/..")
-    var above = try root.list(read back)
+    var above = try root.list(back)
     print($"one more is the root: {above[0].name}")
     back.write("/..")
-    print($"and one more is outside: {root.list(read back) is Error(OutsideRoot)}")
+    print($"and one more is outside: {root.list(back) is Error(OutsideRoot)}")
     back.write("/top/d/d/../../d/d/d")
-    print($"and it stays so whatever comes after: {root.list(read back) is Error(OutsideRoot)}")
+    print($"and it stays so whatever comes after: {root.list(back) is Error(OutsideRoot)}")
 
     // Down, up half the way and down again, to the file.
     var wander = path.clone()
@@ -90,20 +90,20 @@ Result<void, IoError> main() {
     wander.write("/")
     wander.write(below(500))
     wander.write("/bottom.txt")
-    var found = try textOf(read root, read wander)
+    var found = try textOf(root, wander)
     print($"down, half the way up and down again: {found}")
 
-    try atTheBottom(read root, read path)
+    try atTheBottom(root, path)
 
     // Removed from the bottom up, a hundred folders at a time through a root opened above them.
-    try root.delete(read file)
+    try root.delete(file)
     var left = depth
     while left > 1 {
         var round = left - 1 < 100 ? left - 1 : 100
-        var holder = try root.openRoot(read pathOf(left - round))
+        var holder = try root.openRoot(pathOf(left - round))
         var count = round
         while count > 0 {
-            try holder.deleteDirectory(read below(count))
+            try holder.deleteDirectory(below(count))
             count -= 1
         }
         left -= round
@@ -111,6 +111,6 @@ Result<void, IoError> main() {
     try root.deleteDirectory("top")
     var rest = try root.list(".")
     print($"all removed: {rest.length()} left")
-    try Directory.delete(read base)
+    try Directory.delete(base)
     return Ok()
 }

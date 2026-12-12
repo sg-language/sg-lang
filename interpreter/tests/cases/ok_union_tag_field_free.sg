@@ -13,6 +13,6 @@ union Tagged : IEncodable {
 void main() {
     print(Plain.Kind("free", 1))
     for case in (List<NameCase> { NameCase.AsWritten, NameCase.Snake, NameCase.Kebab, NameCase.Pascal, NameCase.UpperSnake }) {
-        print(Json.encode(read Tagged.Kind("t", 2, true), JsonOptions { names = case }) ?? "-")
+        print(Json.encode(Tagged.Kind("t", 2, true), JsonOptions { names = case }) ?? "-")
     }
 }

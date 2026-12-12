@@ -2,6 +2,6 @@
 void main() {
     var into = List<string> { "a", "b" }
     var from = List<string> { "c", "d" }
-    into.copyFrom(read from)
+    into.copyFrom(from)
     print(into)
 }

@@ -227,7 +227,7 @@ int last(read List<int> xs) {
 
 void main() {
     var empty = List<int>()
-    print(last(read empty))
+    print(last(empty))
 }
 ```
 

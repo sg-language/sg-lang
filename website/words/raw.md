@@ -64,7 +64,7 @@ between them (`q - p`) need no `unsafe`. What touches the memory does: an item, 
 (`p[0].x`, not `p.x`), no `+=`, and is not printed, since an address differs from one run to the next.
 
 Reading an item copies it out. To change an item where it lies, or hand it to a function that takes `read T`
-or `ref T`, it is lent: `unsafe f(ref p[i])`, `unsafe f(read p[i].values[2])`, `unsafe p[i].grow(4)`, or `var
+or `ref T`, it is lent: `unsafe f(ref p[i])`, `unsafe f(p[i].values[2])`, `unsafe p[i].grow(4)`, or `var
 node = unsafe ref p[i]`, used with no `unsafe` after that line. The borrow borrows the variable that holds the
 pointer, so it lives no longer than that variable, and the variable is not given another address while it is
 used; several items of one pointer may be lent at once. That the memory is not given back while the borrow is
@@ -121,16 +121,16 @@ extern {
 
 void main() {
     var name = CString.from("report.final.gif") ?? panic("a zero byte inside")
-    var dot = unsafe strchr(read name, (int)'.')
+    var dot = unsafe strchr(name, (int)'.')
     if dot != null {
         print(unsafe string.fromCString(dot) ?? "not UTF-8")
     }
-    var none = unsafe strchr(read name, (int)'x')
+    var none = unsafe strchr(name, (int)'x')
     print(none == null)
 
     var line = CString.from("42 apples") ?? panic("a zero byte inside")
     raw byte rest = null
-    var count = unsafe strtol(read line, ref rest, 10)
+    var count = unsafe strtol(line, ref rest, 10)
     print(count)
     print(unsafe string.fromCString(rest) ?? "not UTF-8")
 }
@@ -534,7 +534,7 @@ error: this returns a borrow of `p`, and `p` is gone when the function returns
   hint: take `p` as `read`, so that the caller keeps it
 ```
 
-With `ref int first(read raw int p)`, called as `first(read numbers)`, the borrow lives as long as `numbers`.
+With `ref int first(read raw int p)`, called as `first(numbers)`, the borrow lives as long as `numbers`.
 
 ### An item of `raw void`
 

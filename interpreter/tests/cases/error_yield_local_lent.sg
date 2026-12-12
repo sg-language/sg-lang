@@ -1,7 +1,7 @@
 // An item is lent out of what the function was lent, not out of the function itself (choice 2873).
 yield read string name() {
     string made = "x"
-    yield read made
+    yield made
 }
 
 void main() {

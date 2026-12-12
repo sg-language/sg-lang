@@ -75,9 +75,9 @@ void main() {
     Tree? none = null
     Tree? leaf = Tree.Leaf("four")
     Tree? node = Tree.Node(null, null)
-    print(labelLength(read none))
-    print(labelLength(read leaf))
-    print(labelLength(read node))
+    print(labelLength(none))
+    print(labelLength(leaf))
+    print(labelLength(node))
     print(value(new Expr.Add(new Expr.Number(2), new Expr.Number(3))))
     print(value(new Expr.Add(new Expr.Negate(new Expr.Number(4)), new Expr.Number(3))))
     print(value(new Expr.Add(new Expr.Number(-2), new Expr.Number(3))))

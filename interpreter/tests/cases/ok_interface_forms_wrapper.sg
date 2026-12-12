@@ -122,16 +122,16 @@ void report(Result<long, ReadError> done, read IWriter target) {
 void main() {
     var source = Counter { left = 20, next = 250 }
     var memory = Memory { bytes = List<byte>() }
-    report(copy(ref source, ref memory), read memory)
+    report(copy(ref source, ref memory), memory)
     print(memory.bytes)
 
     IReader* wrapped = new Doubler(new Doubler(new Counter { left = 10, next = 1 }, "inner"), "outer")
     var sum = Sum { total = 0, count = 0 }
-    report(copy(ref wrapped, ref sum), read sum)
+    report(copy(ref wrapped, ref sum), sum)
     print(sum.total)
 
     var failing = Doubler(new Failing { after = 3 }, "failing")
     IWriter* heap = new Sum { total = 0, count = 0 }
-    report(copy(ref failing, ref heap), read heap)
+    report(copy(ref failing, ref heap), heap)
     print("end")
 }

@@ -44,7 +44,7 @@ async Result<void, IoError> answers(ref TcpStream client, List<byte> got) {
             Error(_) => break
         }
     }
-    var text = string.fromUtf8(read got) ?? "(not UTF-8)"
+    var text = string.fromUtf8(got) ?? "(not UTF-8)"
     for line in text.split("\r\n") {
         if line.startsWith("HTTP/") || line.startsWith("/") {
             print($"  {line}")
@@ -57,7 +57,7 @@ async Result<void, IoError> answers(ref TcpStream client, List<byte> got) {
 async Result<void, IoError> run(read TcpListener listener, read string name, read List<string> parts, int pause, HttpOptions options, bool readBody = true) {
     print($"{name}:")
     var address = $"127.0.0.1:{listener.port()}".toString()
-    var client = try await TcpStream.connectAsync(read address)
+    var client = try await TcpStream.connectAsync(address)
     var accepted = try await listener.acceptAsync()
     var server = TaskGroup()
     server.add(served(accepted, options, readBody))
@@ -94,11 +94,11 @@ async Result<void, IoError> main() {
     var from = head.length() + 3
     var at = from + (first[from..].indexOf("\r\n") ?? 0) - head.length() - 3
     var second = $"{head}\r\n{"0".repeat(at)}1".toString()
-    try await run(read listener, "a chunk line not ended yet, after a longer request", read List<string> { first, second, "\r\nA\r\n0\r\n\r\n" }, 200, options)
+    try await run(listener, "a chunk line not ended yet, after a longer request", List<string> { first, second, "\r\nA\r\n0\r\n\r\n" }, 200, options)
 
-    try await run(read listener, "a chunk line split between \\r and \\n", read List<string> { $"{head}Connection: close\r\n\r\n1\r".toString(), "\nA\r\n0\r\n\r\n" }, 200, options)
-    try await run(read listener, "the line after the data split", read List<string> { $"{head}Connection: close\r\n\r\n1\r\nA\r".toString(), "\n0\r\n\r\n" }, 200, options)
-    try await run(read listener, "data that ends where what has come ends", read List<string> { $"{head}Connection: close\r\n\r\n3\r\nabc".toString(), "\r\n0\r\n\r\n" }, 200, options)
+    try await run(listener, "a chunk line split between \\r and \\n", List<string> { $"{head}Connection: close\r\n\r\n1\r".toString(), "\nA\r\n0\r\n\r\n" }, 200, options)
+    try await run(listener, "the line after the data split", List<string> { $"{head}Connection: close\r\n\r\n1\r\nA\r".toString(), "\n0\r\n\r\n" }, 200, options)
+    try await run(listener, "data that ends where what has come ends", List<string> { $"{head}Connection: close\r\n\r\n3\r\nabc".toString(), "\r\n0\r\n\r\n" }, 200, options)
 
     // A head sent a byte at a time, each in less than the limit: closed once the limit has
     // passed since its first byte, with no answer.
@@ -106,7 +106,7 @@ async Result<void, IoError> main() {
     for c in "GET /slow HTTP/1.1\r\nHost: a\r\n\r\n".chars() {
         slow.add(c.toString())
     }
-    try await run(read listener, "a head a byte at a time", read slow, 50, HttpOptions { idleTimeout = 2000, headTimeout = 300 })
+    try await run(listener, "a head a byte at a time", slow, 50, HttpOptions { idleTimeout = 2000, headTimeout = 300 })
 
     // A body sent a byte at a time, each in less than the limit: closed once `bodyTimeout` has
     // passed since it was first read, with no answer; the same when nobody reads it and it is
@@ -115,12 +115,12 @@ async Result<void, IoError> main() {
     for c in "9\r\nabcdefghi\r\n0\r\n\r\n".chars() {
         trickle.add(c.toString())
     }
-    try await run(read listener, "a body a byte at a time", read trickle, 50, HttpOptions { idleTimeout = 2000, bodyTimeout = 300 })
+    try await run(listener, "a body a byte at a time", trickle, 50, HttpOptions { idleTimeout = 2000, bodyTimeout = 300 })
     var slowBody = List<string> { "POST /drop HTTP/1.1\r\nHost: a\r\nContent-Length: 20\r\n\r\n" }
     for c in "abcdefghijklmnopqrst".chars() {
         slowBody.add(c.toString())
     }
     slowBody.add("GET /after HTTP/1.1\r\nHost: a\r\n\r\n")
-    try await run(read listener, "a body let go a byte at a time", read slowBody, 50, HttpOptions { idleTimeout = 2000, bodyTimeout = 300 }, false)
+    try await run(listener, "a body let go a byte at a time", slowBody, 50, HttpOptions { idleTimeout = 2000, bodyTimeout = 300 }, false)
     return Ok()
 }

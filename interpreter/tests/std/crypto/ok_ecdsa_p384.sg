@@ -18,25 +18,25 @@ string said(read Result<void, CryptoError> result) {
 
 byte[48] scalarOf(read string hex) {
     var out = byte[48]
-    out.copyFrom(read bytesOf(hex))
+    out.copyFrom(bytesOf(hex))
     return out
 }
 
 byte[97] pointOf(read string hex) {
     var out = byte[97]
-    out.copyFrom(read bytesOf(hex))
+    out.copyFrom(bytesOf(hex))
     return out
 }
 
 void keyOf(read string name, read string hex) {
-    match PrivateKey.ecdsaP384(read scalarOf(hex)) {
+    match PrivateKey.ecdsaP384(scalarOf(hex)) {
         Ok(_) => print($"{name}: a key")
         Error(e) => print($"{name}: {e}")
     }
 }
 
 void pointCalled(read string name, read string hex) {
-    match PublicKey.ecdsaP384(read pointOf(hex)) {
+    match PublicKey.ecdsaP384(pointOf(hex)) {
         Ok(_) => print($"{name}: a key")
         Error(e) => print($"{name}: {e}")
     }
@@ -44,17 +44,17 @@ void pointCalled(read string name, read string hex) {
 
 // A message signed by the key of `secret` and checked by the public key `point`.
 Result<void, CryptoError> signedAndChecked(read string secret, read string point) {
-    var signer = try PrivateKey.ecdsaP384(read scalarOf(secret))
-    var checker = try PublicKey.ecdsaP384(read pointOf(point))
+    var signer = try PrivateKey.ecdsaP384(scalarOf(secret))
+    var checker = try PublicKey.ecdsaP384(pointOf(point))
     var message = "the end of a table".asBytes()
-    var signature = try signer.sign(Signature.EcdsaP384Sha384, read message)
-    try checker.verify(Signature.EcdsaP384Sha384, read message, read signature)
-    return signer.publicKey().verify(Signature.EcdsaP384Sha384, read message, read signature)
+    var signature = try signer.sign(Signature.EcdsaP384Sha384, message)
+    try checker.verify(Signature.EcdsaP384Sha384, message, signature)
+    return signer.publicKey().verify(Signature.EcdsaP384Sha384, message, signature)
 }
 
 Result<void, CryptoError> main() {
-    var signer = try PrivateKey.ecdsaP384(read scalarOf("6b9d3dad2e1b8c1c05b19875b6659f4de23c3b667bf297ba9aa47740787137d896d5724e4c70a825f872c9ea60d2edf5"))
-    var checker = try PublicKey.ecdsaP384(read pointOf("04ec3a4e415b4e19a4568618029f427fa5da9a8bc4ae92e02e06aae5286b300c64def8f0ea9055866064a254515480bc138015d9b72d7d57244ea8ef9ac0c621896708a59367f9dfb9f54ca84b3f1c9db1288b231c3ae0d4fe7344fd2533264720"))
+    var signer = try PrivateKey.ecdsaP384(scalarOf("6b9d3dad2e1b8c1c05b19875b6659f4de23c3b667bf297ba9aa47740787137d896d5724e4c70a825f872c9ea60d2edf5"))
+    var checker = try PublicKey.ecdsaP384(pointOf("04ec3a4e415b4e19a4568618029f427fa5da9a8bc4ae92e02e06aae5286b300c64def8f0ea9055866064a254515480bc138015d9b72d7d57244ea8ef9ac0c621896708a59367f9dfb9f54ca84b3f1c9db1288b231c3ae0d4fe7344fd2533264720"))
     var derived = signer.publicKey()
 
     // The signatures of RFC 6979, made with the nonce it fixes.
@@ -62,53 +62,53 @@ Result<void, CryptoError> main() {
     var test = "test".asBytes()
     var ofSample = bytesOf("306602310094edbb92a5ecb8aad4736e56c691916b3f88140666ce9fa73d64c4ea95ad133c81a648152e44acf96e36dd1e80fabe4602310099ef4aeb15f178cea1fe40db2603138f130e740a19624526203b6351d0a3a94fa329c145786e679e7b82c71a38628ac8")
     var ofTest = bytesOf("30660231008203b63d3c853e8d77227fb377bcf7b7b772e97892a80f36ab775d509d7a5feb0542a7f0812998da8f1dd3ca3cf023db023100ddd0760448d42d8a43af45af836fce4de8be06b485e9b61b827c2f13173923e06a739f040649a667bf3b828246baa5a5")
-    print(said(read checker.verify(Signature.EcdsaP384Sha384, read sample, read ofSample)))
-    print(said(read derived.verify(Signature.EcdsaP384Sha384, read test, read ofTest)))
-    print(said(read checker.verify(Signature.EcdsaP384Sha384, read test, read ofSample)))
+    print(said(checker.verify(Signature.EcdsaP384Sha384, sample, ofSample)))
+    print(said(derived.verify(Signature.EcdsaP384Sha384, test, ofTest)))
+    print(said(checker.verify(Signature.EcdsaP384Sha384, test, ofSample)))
 
     // 1 and n - 1: G and -G.
-    print(said(read signedAndChecked("000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001", "04aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab73617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f")))
-    print(said(read signedAndChecked("ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52972", "04aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7c9e821b569d9d390a26167406d6d23d6070be242d765eb831625ceec4a0f473ef59f4e30e2817e6285bce2846f15f1a0")))
+    print(said(signedAndChecked("000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001", "04aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab73617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f")))
+    print(said(signedAndChecked("ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52972", "04aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7c9e821b569d9d390a26167406d6d23d6070be242d765eb831625ceec4a0f473ef59f4e30e2817e6285bce2846f15f1a0")))
     // The key 1 checked against -G fails.
-    print(said(read signedAndChecked("000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001", "04aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7c9e821b569d9d390a26167406d6d23d6070be242d765eb831625ceec4a0f473ef59f4e30e2817e6285bce2846f15f1a0")))
+    print(said(signedAndChecked("000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001", "04aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7c9e821b569d9d390a26167406d6d23d6070be242d765eb831625ceec4a0f473ef59f4e30e2817e6285bce2846f15f1a0")))
 
     // Signed here: DER, checked, and never the same twice.
     var made = List<string>()
     bool allChecked = true
     bool allDer = true
     for _ in 0..20 {
-        var signature = try signer.sign(Signature.EcdsaP384Sha384, read sample)
-        allChecked = allChecked && checker.verify(Signature.EcdsaP384Sha384, read sample, read signature) is Ok
+        var signature = try signer.sign(Signature.EcdsaP384Sha384, sample)
+        allChecked = allChecked && checker.verify(Signature.EcdsaP384Sha384, sample, signature) is Ok
         allDer = allDer && signature[0] == 0x30 && signature.length() >= 8 && signature.length() <= 104 && (nint)signature[1] == signature.length() - 2
-        var hex = Hex.encode(read signature)
-        if !made.contains(read hex) {
+        var hex = Hex.encode(signature)
+        if !made.contains(hex) {
             made.add(hex)
         }
     }
     print($"20 signatures: {made.length()} different, all checked {allChecked}, all DER {allDer}")
 
     // A bit changed in the message or in s, a byte added, and r and s swapped.
-    var signature = try signer.sign(Signature.EcdsaP384Sha384, read sample)
+    var signature = try signer.sign(Signature.EcdsaP384Sha384, sample)
     var other = "samplf".asBytes()
-    print(said(read checker.verify(Signature.EcdsaP384Sha384, read other, read signature)))
+    print(said(checker.verify(Signature.EcdsaP384Sha384, other, signature)))
     signature[signature.length() - 1] ^= 1
-    print(said(read checker.verify(Signature.EcdsaP384Sha384, read sample, read signature)))
+    print(said(checker.verify(Signature.EcdsaP384Sha384, sample, signature)))
     signature[signature.length() - 1] ^= 1
     signature.add(0)
-    print(said(read checker.verify(Signature.EcdsaP384Sha384, read sample, read signature)))
+    print(said(checker.verify(Signature.EcdsaP384Sha384, sample, signature)))
     var swapped = bytesOf("306602310099ef4aeb15f178cea1fe40db2603138f130e740a19624526203b6351d0a3a94fa329c145786e679e7b82c71a38628ac802310094edbb92a5ecb8aad4736e56c691916b3f88140666ce9fa73d64c4ea95ad133c81a648152e44acf96e36dd1e80fabe46")
-    print(said(read checker.verify(Signature.EcdsaP384Sha384, read sample, read swapped)))
+    print(said(checker.verify(Signature.EcdsaP384Sha384, sample, swapped)))
 
     // An algorithm the key does not sign or check by, and a key of P-256 asked to check P-384.
-    match signer.sign(Signature.EcdsaP256Sha256, read sample) {
+    match signer.sign(Signature.EcdsaP256Sha256, sample) {
         Ok(_) => print("signed")
         Error(e) => print($"by P-256: {e}")
     }
-    print(said(read checker.verify(Signature.EcdsaP256Sha256, read sample, read ofSample)))
+    print(said(checker.verify(Signature.EcdsaP256Sha256, sample, ofSample)))
     var p256Point = byte[65]
-    p256Point.copyFrom(read bytesOf("0460fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299"))
-    var p256 = try PublicKey.ecdsaP256(read p256Point)
-    print(said(read p256.verify(Signature.EcdsaP384Sha384, read sample, read ofSample)))
+    p256Point.copyFrom(bytesOf("0460fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299"))
+    var p256 = try PublicKey.ecdsaP256(p256Point)
+    print(said(p256.verify(Signature.EcdsaP384Sha384, sample, ofSample)))
 
     // Scalars: zero and the order are not keys, the order less one is, all ones is not.
     keyOf("zero", "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000")
@@ -127,12 +127,12 @@ Result<void, CryptoError> main() {
     for i in 0..100 {
         var secret = byte[48]
         SecureRandom.fill(ref secret)
-        match PrivateKey.ecdsaP384(read secret) {
+        match PrivateKey.ecdsaP384(secret) {
             Ok(key) => {
                 var text = $"message {i}".toString()
                 var message = text.asBytes()
-                var signed = try key.sign(Signature.EcdsaP384Sha384, read message)
-                if key.publicKey().verify(Signature.EcdsaP384Sha384, read message, read signed) is Ok {
+                var signed = try key.sign(Signature.EcdsaP384Sha384, message)
+                if key.publicKey().verify(Signature.EcdsaP384Sha384, message, signed) is Ok {
                     good += 1
                 }
             }

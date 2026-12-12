@@ -174,7 +174,7 @@ request's language comes from.
     3109](../../decisions/2026-12-08.md#messages-and-their-catalogs)).* `toUpperIn(read Language)`, `toLowerIn`
     and `equalsIgnoreCaseIn` take the mappings of Turkish and Azeri (`i` to `İ`, `ı` to `I`) and of Lithuanian,
     from Unicode's `SpecialCasing`, which [the case of a text](../../rules/text.md#the-case-of-a-text) left for
-    later: `"DIŞ".toLowerIn(read tr)` is `dış`, where `toLower` gives `diş`. `toUpper` and `toLower` stay as they
+    later: `"DIŞ".toLowerIn(tr)` is `dış`, where `toLower` gives `diş`. `toUpper` and `toLower` stay as they
     are, one answer everywhere, so that a name of a protocol or a key is never turned by a language.
 
 ## Not taken

@@ -11,11 +11,12 @@ learn: ../docs/learn/book/07-ownership.md#borrowing-read-and-ref
 | Form | What it is |
 |---|---|
 | `T f(read T name)` | a parameter that borrows |
-| `f(read value)` | the call says so too |
+| `f(value)` | a call lends what such a parameter takes, with no word |
 | `T m(read this)` | a method that only looks |
 | `read T[]` | a slice: items something else owns |
 | `var b = read value` | a borrow kept in a variable |
 | `read T f(read U from)` | a borrow given back |
+| `f(read a ?? read b)` | where a value is chosen, which of them are only looked at |
 
 ## What it means
 
@@ -23,8 +24,15 @@ Every value in SG has one owner, and giving a value to a function moves it there
 to look takes a `read` borrow instead: the caller keeps the value, and nothing can be changed through the
 borrow.
 
-The word is written twice, at the parameter and at the call, so you see at the call what it may do to your
-variable.
+The word is written where the borrow is declared: at a parameter, at what a function returns, at a field. A
+value given there is lent as it is written, `greet(name)`, and `read` in front of it is an error, so a call is
+written one way. What a call may do to your variable is in the parameter: `read` only looks, `ref` may change it
+and is written at the call too, and a parameter with neither takes the value.
+
+The word stays in front of a value where nothing declares the borrow. A variable that holds a borrow is made
+with it, `var b = read value`, and a loop or a `match` that only looks says so, `for x in read xs`, `match read
+x`. Where a value is chosen from several (`a ?? b`, `c ? a : b`, `match`), the word says which of them are only
+looked at: `greet(read nick ?? read name)`.
 
 A borrow given to a call lasts for the call. A borrow kept in a variable lasts until the last use of that
 variable. While it lasts, what it borrows from cannot be changed or moved: the compiler refuses a program that
@@ -41,7 +49,7 @@ void greet(read string name) {
 
 void main() {
     var name = "Pasha".clone()
-    greet(read name)
+    greet(name)
     print(name)
 }
 ```
@@ -94,7 +102,7 @@ int sum(read int[] numbers) {
 
 void main() {
     var scores = List<int> { 3, 5, 8, 13 }
-    print(sum(read scores))
+    print(sum(scores))
     print(sum(scores[1..3]))
 }
 ```
@@ -104,7 +112,7 @@ void main() {
 13
 ```
 
-`read T[]` looks at items that something else owns. `read scores` lends the whole list, and `scores[1..3]` lends
+`read T[]` looks at items that something else owns. `sum(scores)` lends the whole list, and `scores[1..3]` lends
 the items at 1 and 2.
 
 ### A borrow kept in a variable
@@ -136,12 +144,12 @@ read string longest(read List<string> words) {
             at = i
         }
     }
-    return read words[at]
+    return words[at]
 }
 
 void main() {
     var words = List<string> { "owner".clone(), "borrow".clone() }
-    var best = longest(read words)
+    var best = longest(words)
     print(best)
 }
 ```
@@ -150,10 +158,56 @@ void main() {
 borrow
 ```
 
-A function may return a borrow of what it was lent. `best` then borrows from `words`, as if `main` had taken it
-itself.
+A function may return a borrow of what it was lent: `return words[at]` lends the item, as the type the function
+returns says. `best` then borrows from `words`, as if `main` had taken it itself.
+
+### One of two values
+
+```sg
+void greet(read string name) {
+    print($"Hello, {name}")
+}
+
+void main() {
+    var name = "Pasha".clone()
+    string? nick = null
+    greet(read nick ?? read name)
+    print(name)
+}
+```
+
+```text
+Hello, Pasha
+Pasha
+```
+
+`??` takes what a `string?` holds. With `read` in front of each side it only looks, and `main` keeps both.
 
 ## What the compiler refuses
+
+### `read` written at a call
+
+```sg error
+void greet(read string name) {
+    print($"Hello, {name}")
+}
+
+void main() {
+    var name = "Pasha".clone()
+    greet(read name)
+}
+```
+
+```text
+error: an argument given to a `read string` parameter is lent, so `read` is not written in front of it
+  --> example.sg:7:11
+ 7 |     greet(read name)
+   |           ^^^^^^^^^
+  hint: `name`
+```
+
+The parameter says that it only looks, so the call does not say it again. An editor takes the word out with
+one click.
 
 ### Changing a value through the borrow
 
@@ -164,7 +218,7 @@ void greet(read string name) {
 
 void main() {
     var name = "Pasha".clone()
-    greet(read name)
+    greet(name)
 }
 ```
 

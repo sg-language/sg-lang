@@ -13,7 +13,7 @@ Result<void, IoError> send(read UnixStream conn) {
 }
 
 async Result<void, IoError> pieces(read TcpStream conn, read List<read byte[]> pieces) {
-    try await conn.sendPiecesAsync(read pieces)
+    try await conn.sendPiecesAsync(pieces)
     return Ok()
 }
 

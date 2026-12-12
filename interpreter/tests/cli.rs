@@ -948,7 +948,7 @@ fn a_struct_of_a_c_file_goes_by_its_address() {
     assert_eq!((code, out.as_str()), (1, ""), "{err}");
     assert!(err.starts_with("error: the C function `make` of `./native.c` cannot give a `Pair`\n"), "{err}");
     assert!(err.contains("hint: let C fill one that SG lends: `ref Pair`, which C takes as a pointer to its struct"), "{err}");
-    write(&dir, "lends.sg", &format!("{pair}extern \"./native.c\" {{\n    int sump(read Pair p)\n    void fill(ref Pair p, int a)\n    raw Pair keptp()\n    int product(raw Pair p)\n}}\n\nvoid main() {{\n    var p = Pair {{ a = 1, b = 2 }}\n    unsafe {{\n        print(sump(read p))\n        fill(ref p, 4)\n        print(product(keptp()))\n    }}\n    print(p.a)\n}}\n"));
+    write(&dir, "lends.sg", &format!("{pair}extern \"./native.c\" {{\n    int sump(read Pair p)\n    void fill(ref Pair p, int a)\n    raw Pair keptp()\n    int product(raw Pair p)\n}}\n\nvoid main() {{\n    var p = Pair {{ a = 1, b = 2 }}\n    unsafe {{\n        print(sump(p))\n        fill(ref p, 4)\n        print(product(keptp()))\n    }}\n    print(p.a)\n}}\n"));
     assert_eq!(ran(&sg(&dir, &["lends.sg"])), (0, "3\n56\n4\n".into(), String::new()));
     if !has_compiler() {
         return;
@@ -967,7 +967,7 @@ fn a_struct_of_a_c_file_goes_by_its_address() {
 fn a_vector_goes_to_c_by_value() {
     let dir = work("a_vector_goes_to_c_by_value");
     write(&dir, "native.c", "#include <stdint.h>\n#if defined(__aarch64__) || defined(_M_ARM64)\n#include <arm_neon.h>\ntypedef uint8x16_t u8v;\n#else\ntypedef uint8_t u8v __attribute__((vector_size(16)));\n#endif\ntypedef float f8v __attribute__((vector_size(32)));\ntypedef double d8v __attribute__((vector_size(64)));\ntypedef int32_t i2v __attribute__((vector_size(8)));\nu8v vAnd(u8v a, u8v b) { return a & b; }\nf8v fAdd(f8v a, f8v b) { return a + b; }\nd8v dScale(d8v a, double k) { return a * k; }\ni2v iSwap(i2v a) { i2v r = { a[1], a[0] }; return r; }\nvoid vInc(u8v *o) { for (int i = 0; i < 16; i++) (*o)[i] += 1; }\nint vSum(const u8v *a) { int s = 0; for (int i = 0; i < 16; i++) s += (*a)[i]; return s; }\nint aligned(const void *p, int to) { return ((uintptr_t)p & (uintptr_t)(to - 1)) == 0; }\nf8v callBack(f8v (*f)(f8v), f8v x) { return f(x); }\n");
-    write(&dir, "lanes.sg", "extern \"./native.c\" {\n    vector byte[16] vAnd(vector byte[16] a, vector byte[16] b)\n    vector float[8] fAdd(vector float[8] a, vector float[8] b)\n    vector double[8] dScale(vector double[8] a, double k)\n    vector int[2] iSwap(vector int[2] a)\n    void vInc(ref vector byte[16] o)\n    int vSum(read vector byte[16] a)\n    int aligned(raw void p, int to)\n    vector float[8] callBack(CFunc<vector float[8], vector float[8]> f, vector float[8] x)\n}\n\nexport vector float[8] plusOne(vector float[8] x) {\n    var a = (float[8])x\n    for i in 0..8 {\n        a[i] += 1.0\n    }\n    return (vector float[8])a\n}\n\nvoid main() {\n    var a = (vector byte[16])byte[16](0xf0)\n    var b = (vector byte[16])byte[16] { 0x1f, 0x2f, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0xff }\n    var c = (byte[16])(unsafe vAnd(a, b))\n    print($\"{c[0]} {c[1]} {c[15]}\")\n    var f = (float[8])(unsafe fAdd((vector float[8])float[8](1.5), (vector float[8])float[8] { 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0 }))\n    var d = (double[8])(unsafe dScale((vector double[8])double[8](2.0), 0.25))\n    var i = (int[2])(unsafe iSwap((vector int[2])int[2] { 7, -9 }))\n    print($\"{f[0]} {f[7]} {d[3]} {i[0]} {i[1]}\")\n    var m = a\n    unsafe vInc(ref m)\n    print($\"{((byte[16])m)[0]} {unsafe vSum(read m)}\")\n    var wide = List<vector double[8]>()\n    var half = List<vector float[8]>()\n    for k in 0..9 {\n        wide.add((vector double[8])double[8]((double)k))\n        half.add((vector float[8])float[8]((float)k))\n    }\n    print($\"{unsafe aligned((raw void)wide.pointer(), 64)} {unsafe aligned((raw void)half.pointer(), 32)}\")\n    var r = (float[8])(unsafe callBack(plusOne, (vector float[8])float[8](0.5)))\n    print(r[7])\n}\n");
+    write(&dir, "lanes.sg", "extern \"./native.c\" {\n    vector byte[16] vAnd(vector byte[16] a, vector byte[16] b)\n    vector float[8] fAdd(vector float[8] a, vector float[8] b)\n    vector double[8] dScale(vector double[8] a, double k)\n    vector int[2] iSwap(vector int[2] a)\n    void vInc(ref vector byte[16] o)\n    int vSum(read vector byte[16] a)\n    int aligned(raw void p, int to)\n    vector float[8] callBack(CFunc<vector float[8], vector float[8]> f, vector float[8] x)\n}\n\nexport vector float[8] plusOne(vector float[8] x) {\n    var a = (float[8])x\n    for i in 0..8 {\n        a[i] += 1.0\n    }\n    return (vector float[8])a\n}\n\nvoid main() {\n    var a = (vector byte[16])byte[16](0xf0)\n    var b = (vector byte[16])byte[16] { 0x1f, 0x2f, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0xff }\n    var c = (byte[16])(unsafe vAnd(a, b))\n    print($\"{c[0]} {c[1]} {c[15]}\")\n    var f = (float[8])(unsafe fAdd((vector float[8])float[8](1.5), (vector float[8])float[8] { 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0 }))\n    var d = (double[8])(unsafe dScale((vector double[8])double[8](2.0), 0.25))\n    var i = (int[2])(unsafe iSwap((vector int[2])int[2] { 7, -9 }))\n    print($\"{f[0]} {f[7]} {d[3]} {i[0]} {i[1]}\")\n    var m = a\n    unsafe vInc(ref m)\n    print($\"{((byte[16])m)[0]} {unsafe vSum(m)}\")\n    var wide = List<vector double[8]>()\n    var half = List<vector float[8]>()\n    for k in 0..9 {\n        wide.add((vector double[8])double[8]((double)k))\n        half.add((vector float[8])float[8]((float)k))\n    }\n    print($\"{unsafe aligned((raw void)wide.pointer(), 64)} {unsafe aligned((raw void)half.pointer(), 32)}\")\n    var r = (float[8])(unsafe callBack(plusOne, (vector float[8])float[8](0.5)))\n    print(r[7])\n}\n");
     let said = "16 32 240\n1.5 8.5 0.5 -9 7\n241 3856\n1 1\n1.5\n";
     assert_eq!(ran(&sg(&dir, &["lanes.sg"])), (0, said.into(), String::new()));
     if !has_compiler() {
@@ -1361,7 +1361,7 @@ void main(List<string> args) {
     for _ in 0..depth {
         lists.write("]")
     }
-    tell(Json.decode<Nest>(read lists, options))
+    tell(Json.decode<Nest>(lists, options))
     var objects = string.withCapacity(depth * 10)
     for _ in 0..depth {
         objects.write("{\"next\":")
@@ -1370,7 +1370,7 @@ void main(List<string> args) {
     for _ in 0..depth {
         objects.write("}")
     }
-    tell(Json.decode<Chain>(read objects, options))
+    tell(Json.decode<Chain>(objects, options))
 }
 "#;
 
@@ -1568,7 +1568,7 @@ fn a_started_program_gets_no_other_descriptor() {
         return;
     }
     let dir = work("a_started_program_gets_no_other_descriptor");
-    write(&dir, "fds.sg", "Result<void, ProcessError> main() {\n    var ls = Command(\"ls\")\n    ls.args(read List<string> { \"/proc/self/fd\" })\n    print(try ls.output())\n    return Ok()\n}\n");
+    write(&dir, "fds.sg", "Result<void, ProcessError> main() {\n    var ls = Command(\"ls\")\n    ls.args(List<string> { \"/proc/self/fd\" })\n    print(try ls.output())\n    return Ok()\n}\n");
     assert_eq!(ran(&sg(&dir, &["build", "fds.sg", "-o", "glibc"])), (0, String::new(), String::new()));
     let mut programs = vec!["glibc"];
     // The C of the program linked with musl, statically: Debian's `musl-gcc` links a program
@@ -2045,7 +2045,7 @@ fn refuses_a_frame_no_stack_holds() {
 /// that names `--help`, and a command line that reads runs the program.
 #[test]
 fn a_command_line_read_or_exit() {
-    const GIFCROP: &str = "void main(List<string> args) {\n    var cl = CommandLine(\"gifcrop\", \"Crops GIF images.\")\n    cl.flag(\"verbose\", 'v', \"Print each step\")\n    cl.option(\"output\", 'o', \"FILE\", \"Where to write\")\n    cl.positional(\"input\", \"The GIF to read\")\n    cl.version(\"1.2.0\")\n    var a = cl.parseOrExit(read args)\n    print($\"{a.positional(\"input\")} -> {a.option(\"output\") ?? \"out.gif\"}, verbose {a.flag(\"verbose\")}\")\n}\n";
+    const GIFCROP: &str = "void main(List<string> args) {\n    var cl = CommandLine(\"gifcrop\", \"Crops GIF images.\")\n    cl.flag(\"verbose\", 'v', \"Print each step\")\n    cl.option(\"output\", 'o', \"FILE\", \"Where to write\")\n    cl.positional(\"input\", \"The GIF to read\")\n    cl.version(\"1.2.0\")\n    var a = cl.parseOrExit(args)\n    print($\"{a.positional(\"input\")} -> {a.option(\"output\") ?? \"out.gif\"}, verbose {a.flag(\"verbose\")}\")\n}\n";
     const HELP: &str = "Crops GIF images.\n\nUsage: gifcrop [options] <input>\n\nArguments:\n  <input>              The GIF to read\n\nOptions:\n  -v, --verbose        Print each step\n  -o, --output FILE    Where to write\n  -h, --help           Print this help\n      --version        Print the version\n";
     let dir = work("a_command_line_read_or_exit");
     write(&dir, "gifcrop.sg", GIFCROP);
@@ -2294,7 +2294,7 @@ fn log_level_from_the_environment() {
 /// A program that logs into the file its first word names, reads a line of its input, logs two
 /// lines more, then logs into the file of its second word, and with a third word into that one.
 #[cfg(unix)]
-const LOG_FAILS: &str = "Result<void, IoError> main(List<string> args) {\n    try Log.toFile(read args[0])\n    Log.info(\"one\")\n    var line = \"\"\n    _ = try Stdin.readLine(ref line)\n    Log.info(\"two\")\n    Log.info(\"three\")\n    try Log.toFile(read args[1])\n    Log.info(\"four\")\n    if args.length() > 2 {\n        try Log.toFile(read args[2])\n        Log.info(\"five\")\n    }\n    print(\"done\")\n    return Ok()\n}\n";
+const LOG_FAILS: &str = "Result<void, IoError> main(List<string> args) {\n    try Log.toFile(args[0])\n    Log.info(\"one\")\n    var line = \"\"\n    _ = try Stdin.readLine(ref line)\n    Log.info(\"two\")\n    Log.info(\"three\")\n    try Log.toFile(args[1])\n    Log.info(\"four\")\n    if args.length() > 2 {\n        try Log.toFile(args[2])\n        Log.info(\"five\")\n    }\n    print(\"done\")\n    return Ok()\n}\n";
 
 /// A file of the log that stops taking lines (choice 3010): its lines go to the standard error, the
 /// first of a run told there in a line of `Log`'s own that names the file, and the program goes
@@ -2397,12 +2397,12 @@ fn a_regex_dfa_that_gives_up() {
         }
     }
     var re = Regex.of("(a|b)*a(a|b){16}")
-    print($"{re.find(read text) ?? panic("a match")} {re.isMatch(read text)} {Regex.of("a(a|b){16}b").findAll(read text).length()}")
+    print($"{re.find(text) ?? panic("a match")} {re.isMatch(text)} {Regex.of("a(a|b){16}b").findAll(text).length()}")
     var later = $"xy{text}".toString()
     var groups = Regex.of("((a|b)*)a((a|b){16})")
-    var caps = groups.captures(read later) ?? panic("a match")
+    var caps = groups.captures(later) ?? panic("a match")
     print($"{caps.get(0) ?? panic("0")} {caps.get(1) ?? panic("1")} {caps.get(3) ?? panic("3")} {caps.get(4) ?? panic("4")}")
-    print(groups.replaceAll(read later, "[$3]"))
+    print(groups.replaceAll(later, "[$3]"))
 }
 "#;
     let dir = work("a_regex_dfa_that_gives_up");
@@ -3511,7 +3511,7 @@ const PORTS: &str = r#"void letGo(List<TcpStream> conns) {
 }
 
 async Result<bool, IoError> late(string address) {
-    match await TcpStream.connectAsync(read address) {
+    match await TcpStream.connectAsync(address) {
         Ok(_) => {
             print("async: connected")
             return Ok(true)
@@ -3530,7 +3530,7 @@ Result<void, IoError> main() {
     var served = List<TcpStream>()
     int refused = 0
     for _ in 0..300 {
-        match TcpStream.connect(read address) {
+        match TcpStream.connect(address) {
             Ok(conn) => {
                 clients.add(conn)
                 var other = try listener.accept()
@@ -3551,7 +3551,7 @@ Result<void, IoError> main() {
     }
     letGo(served)
     letGo(clients)
-    var again = try TcpStream.connect(read address)
+    var again = try TcpStream.connect(address)
     var other = try listener.accept()
     try again.writeBytes("ping".asBytes())
     var buffer = byte[4](0)
@@ -3665,7 +3665,7 @@ Result<void, IoError> main() {
     print("one")
     printError("two")
     var c = CString.from("three") ?? panic("zero byte")
-    _ = unsafe puts(read c)
+    _ = unsafe puts(c)
     print($"four {4} {-4} {4.5} {true} {'4'} {Point { x = 4, y = 4 }}")
     try Stdout.write("five ")
     try Stdout.writeLine(5)
@@ -4592,7 +4592,7 @@ fn opens_only_a_regular_file() {
         "open.sg",
         &format!(
             r#"void show(string path, string shown) {{
-    match File.openRegular(read path) {{
+    match File.openRegular(path) {{
         Ok(reader) => {{
             match reader.info() {{
                 Ok(info) => print($"{{shown}}: {{info.kind}} {{info.size}}")
@@ -4603,7 +4603,7 @@ fn opens_only_a_regular_file() {
     }}
 }}
 async void showAsync(string path, string shown) {{
-    match await File.openRegularAsync(read path) {{
+    match await File.openRegularAsync(path) {{
         Ok(reader) => {{
             match reader.info() {{
                 Ok(info) => print($"async {{shown}}: {{info.kind}} {{info.size}}")
@@ -4615,22 +4615,22 @@ async void showAsync(string path, string shown) {{
 }}
 Result<void, IoError> main(List<string> args) {{
     var dir = args[0]
-    var path = Path.join(read dir, "a.txt")
-    try File.writeText(read path, "hello")
+    var path = Path.join(dir, "a.txt")
+    try File.writeText(path, "hello")
     show(path.clone(), "a.txt")
-    show(Path.join(read dir, "folder"), "folder")
-    show(Path.join(read dir, "missing"), "missing")
+    show(Path.join(dir, "folder"), "folder")
+    show(Path.join(dir, "missing"), "missing")
     show("{device}", "device")
     if args.length() > 1 {{
-        show(Path.join(read dir, "fifo"), "fifo")
-        showAsync(Path.join(read dir, "fifo"), "fifo").wait()
+        show(Path.join(dir, "fifo"), "fifo")
+        showAsync(Path.join(dir, "fifo"), "fifo").wait()
     }}
     showAsync(path.clone(), "a.txt").wait()
-    showAsync(Path.join(read dir, "folder"), "folder").wait()
+    showAsync(Path.join(dir, "folder"), "folder").wait()
     showAsync("{device}", "device").wait()
-    var reader = try File.open(read path)
+    var reader = try File.open(path)
     var before = try reader.info()
-    try File.appendText(read path, " world")
+    try File.appendText(path, " world")
     var after = try reader.info()
     print($"{{before.size}} -> {{after.size}}")
     print(IoError.NotAFile)
@@ -5695,8 +5695,8 @@ fn what_stands_for_much_costs_what_is_written() {
          async int sent(Channel<P56*> jobs, Channel<E48*> others) {{\n    return 1\n}}\n\
          int raws(raw P56 p, raw Tight t, raw Either e) {{\n    return 2\n}}\n\
          void main() {{\n    List<P56> mine = List<P56>()\n    List<E48> other = List<E48>()\n\
-         \x20   for item in read mine {{\n        for e in read other {{\n            show(read item, read e)\n            print(alikeE(read e, read e))\n        }}\n\
-         \x20       print(alike(read item, read item))\n        print(first(read item))\n    }}\n\
+         \x20   for item in read mine {{\n        for e in read other {{\n            show(item, e)\n            print(alikeE(e, e))\n        }}\n\
+         \x20       print(alike(item, item))\n        print(first(item))\n    }}\n\
          \x20   var keyed = HashMap<P50, int>()\n    print(keyed.length())\n    var set = HashSet<E48>()\n    print(set.length())\n\
          \x20   for i in 0..mine.length() {{\n        change(ref mine[i])\n    }}\n    print(mine.length())\n}}\n"
     ));
@@ -6149,7 +6149,7 @@ fn what_sg_writes_of_a_file_is_plain() {
         ("panics", "void main() {\n    var name = Environment.get(\"NAME\") ?? \"x\"\n    panic($\"bad name {name}\")\n}\n"),
         ("asserts", "void main() {\n    var name = Environment.get(\"NAME\") ?? \"x\"\n    assert(name == \"y\")\n}\n"),
         ("fails", "Result<void, string> main() {\n    return Error(Environment.get(\"NAME\") ?? \"x\")\n}\n"),
-        ("reads", "Result<void, IoError> main() {\n    var name = Environment.get(\"NAME\") ?? \"x\"\n    print(try File.readText(read name))\n    return Ok()\n}\n"),
+        ("reads", "Result<void, IoError> main() {\n    var name = Environment.get(\"NAME\") ?? \"x\"\n    print(try File.readText(name))\n    return Ok()\n}\n"),
     ];
     let first_lines = [
         "panic: bad name \\u{1b}]0;mine\\u{7}\\u{1b}[2J\\r\n    error: a line\\u{9b}31m\\u{7f}\\u{202e}\"q\\\n",

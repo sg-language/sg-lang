@@ -168,10 +168,10 @@ async int twice<T>(ref T source) where T : ISource {
 async void run() {
     var up = Up { at = 10, calls = 0 }
     print(await all(ref up) ?? -1)
-    await told(read up, read up)
+    await told(up, up)
     var few = slow(12)
     print(await all(ref few) ?? -1)
-    await told(read few, read few)
+    await told(few, few)
 
     // An error of the method, through `try`.
     match await all(ref few) {

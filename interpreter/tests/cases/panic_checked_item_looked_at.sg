@@ -20,5 +20,5 @@ void main() {
     var a = new BoxRef { items = List<Item>() }
     a.items.add(Item { label = "first".clone(), n = 1 })
     var b = share a
-    print($"{a.items[0]} {grow(read b)}")
+    print($"{a.items[0]} {grow(b)}")
 }

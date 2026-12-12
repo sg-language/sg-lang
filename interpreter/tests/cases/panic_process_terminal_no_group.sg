@@ -2,7 +2,7 @@
 // does not have: its group is that of this program (2031).
 Result<void, IoError> main() {
     var process = try Command("sg-test-tool").start()
-    _ = Terminal.giveTo(read process)
+    _ = Terminal.giveTo(process)
     _ = try process.wait()
     return Ok()
 }

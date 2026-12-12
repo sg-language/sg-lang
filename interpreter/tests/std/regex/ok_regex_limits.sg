@@ -4,8 +4,8 @@
 // the bytes they hold. And a repetition after `\Q...\E` repeats its last character, as in Go.
 
 void show(read string pattern, read string text) {
-    match Regex.compile(read pattern) {
-        Ok(re) => print($"{pattern} on \"{text}\": {re.findAll(read text)}")
+    match Regex.compile(pattern) {
+        Ok(re) => print($"{pattern} on \"{text}\": {re.findAll(text)}")
         Error(e) => print($"{pattern}: {e}")
     }
 }
@@ -15,7 +15,7 @@ void main() {
     var open = List<string> { "((a{1000})*){1000}", "((a{1000}){0,}){1000}", "((a{1000})+){1000}", "((a{100})*){1000}" }
     for pattern in open {
         var made = $"{pattern}".toString()
-        match Regex.compile(read made) {
+        match Regex.compile(made) {
             Ok(_) => print($"{pattern}: compiled")
             Error(e) => print($"{pattern}: {e}")
         }
@@ -32,7 +32,7 @@ void main() {
     var empty = List<string> { """\Q\E*""", """(?i)\Q\E*""", """x|\Q\E*""" }
     for pattern in empty {
         var made = $"{pattern}".toString()
-        match Regex.compile(read made) {
+        match Regex.compile(made) {
             Ok(_) => print($"{pattern}: compiled")
             Error(e) => print($"{pattern}: {e}")
         }
@@ -45,7 +45,7 @@ void main() {
         posix.write("[:")
     }
     posix.write("x]")
-    match Regex.compile(read posix) {
+    match Regex.compile(posix) {
         Ok(re) => print($"posix: {re.isMatch(":")} {re.isMatch("a")}")
         Error(e) => print($"posix: {e}")
     }
@@ -57,7 +57,7 @@ void main() {
         folded.write("""\p{Lu}""")
     }
     folded.write("""\x{0}-\x{10FFFF}\P{Lu}\P{Lu}]""")
-    match Regex.compile(read folded) {
+    match Regex.compile(folded) {
         Ok(re) => print($"folded: {re.isMatch("a")} {re.isMatch("1")}")
         Error(e) => print($"folded: {e}")
     }
@@ -68,7 +68,7 @@ void main() {
 
     // 4,000 empty groups: the room for groups grows with the threads alive.
     var groups = "()".repeat(4000)
-    match Regex.compile(read groups) {
+    match Regex.compile(groups) {
         Ok(re) => {
             var found = re.captures("x")
             if found is not null {
@@ -86,5 +86,5 @@ void main() {
     }
     text.write("x")
     var wide = Regex.of("""(?s).{300}x""")
-    print($"wide: {wide.isMatch(read text)} {wide.findAll(read text)}")
+    print($"wide: {wide.isMatch(text)} {wide.findAll(text)}")
 }

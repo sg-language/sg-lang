@@ -1,4 +1,4 @@
 panic: compression level -1: a level is 0 (stored as it is) to 9 (smallest)
   --> compression/panic_compress_level_negative.sg:7:18
- 7 |     var writer = Zlib.writer(new (try File.create(read path)), -1)
-   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 7 |     var writer = Zlib.writer(new (try File.create(path)), -1)
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

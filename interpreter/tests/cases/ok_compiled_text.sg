@@ -54,8 +54,8 @@ void main() {
     var line = "the quick brown fox"
     print(line)
     print(line.length())
-    print(countSpaces(read line))
-    print(firstWord(read line))
+    print(countSpaces(line))
+    print(firstWord(line))
     print(line[4..9])
     print(line[10..])
     print(line[4])
@@ -66,12 +66,12 @@ void main() {
     print(owned != "slow")
     print(owned < "zebra" && "apple" < owned)
 
-    var hello = greeting(read owned, 3)
+    var hello = greeting(owned, 3)
     print(hello)
     print(greeting("grace", 1).length())
 
     var ada = User { name = "ada".clone(), age = 36 }
-    print($"{ada.name} is {ada.age}: {isAdult(read ada)}")
+    print($"{ada.name} is {ada.age}: {isAdult(ada)}")
     rename(ref ada, "ada lovelace".clone())
     print(ada.name)
     shout(ref ada.name)

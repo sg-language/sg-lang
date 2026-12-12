@@ -13,8 +13,8 @@
 // with 2.
 
 Result<void, IoError> compress(read string path, read string out) {
-    var source = try File.open(read path)
-    var writer = Gzip.writer(new (try File.create(read out)), 6)
+    var source = try File.open(path)
+    var writer = Gzip.writer(new (try File.create(out)), 6)
     var buffer = byte[65536]
     long total = 0
     while true {
@@ -31,7 +31,7 @@ Result<void, IoError> compress(read string path, read string out) {
 }
 
 Result<void, CompressError> decompress(read string path) {
-    var reader = Gzip.reader(new (try File.open(read path)), long.MaxValue)
+    var reader = Gzip.reader(new (try File.open(path)), long.MaxValue)
     var buffer = byte[65536]
     while true {
         nint count = try reader.readSome(ref buffer)
@@ -44,7 +44,7 @@ Result<void, CompressError> decompress(read string path) {
 }
 
 Result<void, CompressError> records(read string path) {
-    var reader = try File.open(read path)
+    var reader = try File.open(path)
     string line = ""
     long lines = 0
     long bytes = 0
@@ -52,7 +52,7 @@ Result<void, CompressError> records(read string path) {
     long compressed = 0
     while try reader.readLine(ref line) {
         var data = line.asBytes()
-        var packed = Zlib.compress(read data, 6)
+        var packed = Zlib.compress(data, 6)
         var opened = try Zlib.decompress(packed[..], data.length())
         lines += 1
         bytes += (long)data.length()
@@ -76,7 +76,7 @@ void main(List<string> args) {
         exit(2)
     }
     if args[0] == "compress" {
-        match compress(read args[1], read args[2]) {
+        match compress(args[1], args[2]) {
             Ok => {}
             Error(cause) => {
                 printError($"compression: {args[1]}: {cause}")
@@ -84,7 +84,7 @@ void main(List<string> args) {
             }
         }
     } else if args[0] == "decompress" {
-        match decompress(read args[1]) {
+        match decompress(args[1]) {
             Ok => {}
             Error(cause) => {
                 printError($"compression: {args[1]}: {cause}")
@@ -92,7 +92,7 @@ void main(List<string> args) {
             }
         }
     } else {
-        match records(read args[1]) {
+        match records(args[1]) {
             Ok => {}
             Error(cause) => {
                 printError($"compression: {args[1]}: {cause}")

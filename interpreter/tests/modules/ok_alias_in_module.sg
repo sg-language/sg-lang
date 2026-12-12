@@ -13,7 +13,7 @@ int length(read NodeRef? list) {
 void main() {
     var last = new NodeRef(2, null)
     links.NodeRef first = new links.NodeRef(1, share last)
-    print(length(read first))
+    print(length(first))
     NodeRef? second = share first.next
     print(second is not null && same(second, last))
 }

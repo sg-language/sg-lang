@@ -40,26 +40,26 @@ Result<void, IoError> main() {
             continue
         }
         var secret = byte[32]
-        secret.copyFrom(read bytesOf(parts[2]))
+        secret.copyFrom(bytesOf(parts[2]))
         var point = byte[65]
-        point.copyFrom(read theirs)
+        point.copyFrom(theirs)
         var expected = bytesOf(parts[4])
         var made = byte[32]
-        made.copyFrom(read List<byte>.repeat(0xAA, 32))
+        made.copyFrom(List<byte>.repeat(0xAA, 32))
         bool agreed = false
-        match P256(read secret) {
-            Ok(mine) => agreed = mine.agree(read point, ref made) is Ok
+        match P256(secret) {
+            Ok(mine) => agreed = mine.agree(point, ref made) is Ok
             Error(_) => print($"vector {parts[0]} has a secret that is not one")
         }
         if parts[1] == "valid" {
-            if agreed && Bytes.equalInConstantTime(read made, read expected) {
+            if agreed && Bytes.equalInConstantTime(made, expected) {
                 valid += 1
             } else {
                 failed += 1
                 print($"vector {parts[0]} is valid, and did not come to its shared secret")
             }
         } else {
-            if !agreed && zeros(read made) {
+            if !agreed && zeros(made) {
                 invalid += 1
             } else {
                 failed += 1

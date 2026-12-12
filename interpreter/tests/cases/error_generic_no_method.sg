@@ -4,5 +4,5 @@ long key<T>(read T a) where T : IHashable {
 }
 
 void main() {
-    print(key(read 1))
+    print(key(1))
 }

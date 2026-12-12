@@ -11,12 +11,12 @@ struct Box<from source> {
 Word first(read string s) from s {
     print(s)
     var local = "local text that is long enough for the heap".clone()
-    var c = Box { w = Word { text = read local } }
+    var c = Box { w = Word { text = local } }
     return c.w
 }
 
 void main() {
     var long = "a long text that lives on the heap outer".clone()
-    var w = first(read long)
+    var w = first(long)
     print(w.text)
 }

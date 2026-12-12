@@ -23,12 +23,12 @@ Result<long, IoError> sendAll(read string address, bool copy, nint size, long co
             out.clear()
             out.addAll(head[..])
             out.addAll(body[..])
-            try conn.writeBytes(read out)
+            try conn.writeBytes(out)
         } else {
             pieces.clear()
             pieces.add(head[..])
             pieces.add(body[..])
-            try conn.writePieces(read pieces)
+            try conn.writePieces(pieces)
         }
     }
     return Ok(start.elapsed().nanoseconds())
@@ -41,7 +41,7 @@ Result<void, IoError> main(List<string> args) {
     var listener = try TcpListener.bind("127.0.0.1:0")
     var address = $"127.0.0.1:{listener.port()}".toString()
     var server = Task.run(sink, listener)
-    var ns = try sendAll(read address, copy, size, count)
+    var ns = try sendAll(address, copy, size, count)
     try server.wait()
     print(ns / count)
     return Ok()

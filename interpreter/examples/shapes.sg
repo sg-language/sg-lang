@@ -45,16 +45,16 @@ void main() {
     var rect = Shape.Rect(3, 4)
     var empty = Shape.Empty
 
-    print(area(read circle))
-    print(area(read rect))
-    print(area(read empty))
+    print(area(circle))
+    print(area(rect))
+    print(area(empty))
 
     grow(ref rect, 1)
     grow(ref circle, 200)
-    print($"{name(read circle)}: {area(read circle)}")
-    print($"{name(read rect)}: {area(read rect)}")
-    print(name(read Shape.Rect(5, 5)))
-    print(name(read empty))
+    print($"{name(circle)}: {area(circle)}")
+    print($"{name(rect)}: {area(rect)}")
+    print(name(Shape.Rect(5, 5)))
+    print(name(empty))
 
     // `is` tests one variant; the names live in the block.
     if rect is Rect(w, h) {
@@ -67,6 +67,6 @@ void main() {
     // `match` on an owner moves the value in, like `var y = x`.
     match rect {
         Rect(w, _) => print(w)
-        var other => print(area(read other))
+        var other => print(area(other))
     }
 }

@@ -27,8 +27,8 @@ putting them in a list and sorting it.
 ## Owning and borrowing
 
 A collection owns its items. `for x in xs` hands the collection over and `x` owns each item; `for x in read
-xs` and `for x in ref xs` lend them. Passing a collection where a borrow is expected needs `read` or `ref`
-written, and through `read` nothing changes:
+xs` and `for x in ref xs` lend them. A collection given to a `read` parameter is lent as it is written, and one
+given to a `ref` parameter says `ref`; through `read` nothing changes:
 
 ```sg error
 void grow(read List<int> xs) {
@@ -37,7 +37,7 @@ void grow(read List<int> xs) {
 
 void main() {
     var xs = List<int>()
-    grow(read xs)
+    grow(xs)
 }
 ```
 
@@ -93,7 +93,7 @@ For the same reason a collection that a `for` goes over by borrowing cannot be c
 | `void clear(ref this)` | Removes every item, and keeps the memory |
 | `void reverse(ref this)` | Puts the items in the other order |
 | `nint? indexOf(read this, read T item)`, `bool contains(read this, read T item)` | Where the first equal item is; for `IEquatable` items |
-| `nint? indexOf(read this, read byte[] run)` | Of bytes: where the run of bytes first lies, as `indexOf` of a text finds a text: `data.indexOf(read "\r\n".asBytes())` |
+| `nint? indexOf(read this, read byte[] run)` | Of bytes: where the run of bytes first lies, as `indexOf` of a text finds a text: `data.indexOf("\r\n".asBytes())` |
 | `void sort(ref this)` | Puts `IComparable` items in order (numbers and text are) |
 | `void copyFrom(ref this, read T[] items)` | Copies `ICopyable` items over as many; a panic if the lengths differ. The two may look at one place, as `memmove` |
 | `nint? binarySearch(read this, read T item)` | On items in order: the place of the first equal one, or `null`, found by halving |
@@ -127,7 +127,7 @@ void main() {
     print(xs.removeLast() ?? -1)
     xs.sort()
     print(xs)
-    xs.addAll(read List<int> { 2, 2 })
+    xs.addAll(List<int> { 2, 2 })
     xs.sort()
     print(xs)
     print($"{xs.indexOf(13) ?? -1} {xs.contains(4)} {xs.binarySearch(8) ?? -1}")
@@ -219,7 +219,7 @@ void main() {
     print(people.map(p => $"{p.name} {p.age}".toString()))
     people.sortByKey(p => read p.name)
     print(people.map(p => p.name.length()))
-    print(people.binarySearchBy(read "Ada", (p, name) => p.name.compare(name)) ?? -1)
+    print(people.binarySearchBy("Ada", (p, name) => p.name.compare(name)) ?? -1)
 }
 ```
 
@@ -309,7 +309,7 @@ one, or letting it end, while the list is used later is a compile error. The bor
 cleared, and `clear()` reads none of them: a list made outside a loop is filled again in each round, with no
 memory taken for it, when it is cleared before it is used again, also after what it borrowed from has changed or
 ended. A list made inside the loop needs no `clear` at all. `get` and `removeLast` give a `read T?`, and what `removeLast` takes out
-borrows what the list borrowed, not the list. The searches take a borrow too: `numbers.indexOf(read 9)`.
+borrows what the list borrowed, not the list. The searches take a borrow too: `numbers.indexOf(9)`.
 
 ```sg
 struct Order {
@@ -354,7 +354,7 @@ It prints:
 ```
 
 In C the items are pointers, and a `read string` or a window is a start and a length, so a `List<read byte[]>`
-is laid out as the array of pieces the system's `writev` takes, and `conn.writePieces(read pieces)` gives it to
+is laid out as the array of pieces the system's `writev` takes, and `conn.writePieces(pieces)` gives it to
 the system as it is. There is no `List<ref T>`. A list of windows gives a slice that may be missing,
 `read T[]?`, from `get` and `removeLast`.
 
@@ -362,7 +362,7 @@ A `HashSet` and a `HashMap` keep values, not borrows: `HashMap<int, read string>
 goes into a map inside a struct that says what it borrows from, `struct Word<from source> { read string text }`
 kept as a `HashMap<int, Word>`, and is followed as a list's borrows are. Such a struct is a key, and an item of a
 set, when it is `IEquatable` and `IHashable`; `ICopyable`, which costs nothing for a borrow, lets a key be given
-and looked up with no `read`. A key that is not `ICopyable` is lent, `counts.getOrAdd(read word, 0)`, and the map
+and looked up as a copy. A key that is not `ICopyable` is lent, `counts.getOrAdd(word, 0)`, and the map
 keeps a copy of it, which borrows what `word` borrowed: `word` may end with its block. What it borrows is compared
 and hashed, not where that lies, so a piece of a text and a literal with the same letters are one key. A borrow
 of a number is kept as the number, and a window as a `List`, since a window is not `IHashable`; a fractional
@@ -476,7 +476,7 @@ void zero(ref int[] items) {
 void main() {
     var xs = List<int> { 1, 2, 3, 4, 5 }
     var fixed = int[3] { 10, 20, 30 }
-    print($"{sum(read xs)} {sum(xs[1..3])} {sum(read fixed)}")
+    print($"{sum(xs)} {sum(xs[1..3])} {sum(fixed)}")
     zero(ref xs[3..])
     xs[..3].reverse()
     print(xs)

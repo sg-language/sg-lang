@@ -84,8 +84,8 @@ void main() {
     print(Tag { text = "Rust" } == Tag { text = "RUST" })
     print(Tag { text = "Rust" } == Tag { text = "Go" })
     var tags = List<Tag> { Tag { text = "c" }, Tag { text = "Rust" } }
-    print(tags.indexOf(read Tag { text = "RUST" }) ?? -1)
-    print(tags.contains(read Tag { text = "go" }))
+    print(tags.indexOf(Tag { text = "RUST" }) ?? -1)
+    print(tags.contains(Tag { text = "go" }))
     print(tags)
 
     var points = List<Point> { a, b }

@@ -10,7 +10,7 @@ List<U> mapAll<T, U>(read List<T> xs, read Func<read T, U> f) {
 
 void main() {
     var xs = List<int> { 1, 2 }
-    var found = mapAll(read xs, x => {
+    var found = mapAll(xs, x => {
         if x > 1 {
             return x
         }

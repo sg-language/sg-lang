@@ -16,7 +16,7 @@ void write(read string text) {
 }
 
 void onPanic(read string message) {
-    write(read message)
+    write(message)
 }
 
 struct Heap {
@@ -46,36 +46,36 @@ void release(raw byte block, nuint size, nuint align) {
 }
 
 export void start() {
-    write(read Hex.encode("Hi".asBytes()))
-    write(read "\n")
-    write(read Base64.encode("Hi".asBytes()))
-    write(read "\n")
-    write(read Unicode.normalize("e\u{301}", NormalizationForm.C))
-    write(read "\n")
+    write(Hex.encode("Hi".asBytes()))
+    write("\n")
+    write(Base64.encode("Hi".asBytes()))
+    write("\n")
+    write(Unicode.normalize("e\u{301}", NormalizationForm.C))
+    write("\n")
     var cl = CommandLine("tool", "Does a thing.")
     cl.flag("verbose", 'v', "Says more")
-    match cl.parse(read string[2] { "-v", "file" }) {
-        Ok(_) => write(read "a word too many\n")
-        Error(e) => write(read $"{e}\n".toString())
+    match cl.parse(string[2] { "-v", "file" }) {
+        Ok(_) => write("a word too many\n")
+        Error(e) => write($"{e}\n".toString())
     }
     // The sums the processor's instructions work out are no call of the system (choice 2971).
     var crc = Crc32.of("123456789".asBytes()).toBigEndian()
-    write(read Hex.encode(crc[0..4]))
-    write(read "\n")
+    write(Hex.encode(crc[0..4]))
+    write("\n")
     var digest = Sha256.of("abc".asBytes())
-    write(read Hex.encode(digest[0..32]))
-    write(read "\n")
+    write(Hex.encode(digest[0..32]))
+    write("\n")
     // SHA-512, HMAC and HKDF ask nothing of a system either: the hashes are worked out in SG, what
     // they make from a key is wiped, and the comparison keeps its barrier (choices 3316 to 3321).
     var long = Sha512.of("abc".asBytes())
-    write(read Hex.encode(long[0..64]))
-    write(read "\n")
+    write(Hex.encode(long[0..64]))
+    write("\n")
     var tag = Hmac.sha384("Jefe".asBytes(), "what do ya want for nothing?".asBytes())
-    write(read Hex.encode(tag[0..48]))
-    write(read "\n")
+    write(Hex.encode(tag[0..48]))
+    write("\n")
     var key = byte[16]
     Hkdf.sha256("a secret".asBytes(), "a salt".asBytes(), "a text".asBytes(), ref key)
-    write(read Hex.encode(key[0..16]))
-    write(read "\n")
-    write(read $"{Bytes.equalInConstantTime(read tag, read tag)} {Bytes.equalInConstantTime(tag[0..16], read key)}\n".toString())
+    write(Hex.encode(key[0..16]))
+    write("\n")
+    write($"{Bytes.equalInConstantTime(tag, tag)} {Bytes.equalInConstantTime(tag[0..16], key)}\n".toString())
 }

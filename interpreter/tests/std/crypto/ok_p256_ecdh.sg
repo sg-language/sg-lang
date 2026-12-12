@@ -9,43 +9,43 @@ List<byte> bytesOf(read string hex) {
 
 byte[32] scalarOf(read string hex) {
     var out = byte[32]
-    out.copyFrom(read bytesOf(hex))
+    out.copyFrom(bytesOf(hex))
     return out
 }
 
 byte[65] pointOf(read string hex) {
     var out = byte[65]
-    out.copyFrom(read bytesOf(hex))
+    out.copyFrom(bytesOf(hex))
     return out
 }
 
 void refused(read string name, read string hex) {
-    var mine = P256(read scalarOf("c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721")) ?? panic("a secret")
+    var mine = P256(scalarOf("c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721")) ?? panic("a secret")
     var agreed = scalarOf("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-    match mine.agree(read pointOf(hex), ref agreed) {
+    match mine.agree(pointOf(hex), ref agreed) {
         Ok() => print($"{name}: taken")
-        Error(e) => print($"{name}: {e}, {Hex.encode(read agreed)}")
+        Error(e) => print($"{name}: {e}, {Hex.encode(agreed)}")
     }
 }
 
 void secretCalled(read string name, read string hex) {
-    match P256(read scalarOf(hex)) {
+    match P256(scalarOf(hex)) {
         Ok(_) => print($"{name}: a secret")
         Error(e) => print($"{name}: {e}")
     }
 }
 
 Result<void, CryptoError> main() {
-    var one = try P256(read scalarOf("0000000000000000000000000000000000000000000000000000000000000001"))
+    var one = try P256(scalarOf("0000000000000000000000000000000000000000000000000000000000000001"))
     var base = one.publicValue()
-    print(Hex.encode(read base))
+    print(Hex.encode(base))
 
     // The secret of RFC 6979 against the base point: the x of its public value.
-    var mine = try P256(read scalarOf("c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721"))
-    print(Hex.encode(read mine.publicValue()))
+    var mine = try P256(scalarOf("c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721"))
+    print(Hex.encode(mine.publicValue()))
     var agreed = byte[32]
-    try mine.agree(read base, ref agreed)
-    print(Hex.encode(read agreed))
+    try mine.agree(base, ref agreed)
+    print(Hex.encode(agreed))
 
     // Two sides that draw their secrets.
     int same = 0
@@ -54,17 +54,17 @@ Result<void, CryptoError> main() {
         var b = byte[32]
         SecureRandom.fill(ref a)
         SecureRandom.fill(ref b)
-        var alice = try P256(read a)
-        var bob = try P256(read b)
+        var alice = try P256(a)
+        var bob = try P256(b)
         Memory.zeroSecurely(ref a)
         Memory.zeroSecurely(ref b)
         var fromAlice = alice.publicValue()
         var fromBob = bob.publicValue()
         var hers = byte[32]
         var his = byte[32]
-        try alice.agree(read fromBob, ref hers)
-        try bob.agree(read fromAlice, ref his)
-        if Bytes.equalInConstantTime(read hers, read his) {
+        try alice.agree(fromBob, ref hers)
+        try bob.agree(fromAlice, ref his)
+        if Bytes.equalInConstantTime(hers, his) {
             same += 1
         }
     }

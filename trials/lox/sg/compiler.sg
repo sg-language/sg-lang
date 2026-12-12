@@ -164,7 +164,7 @@ bool check(read Compiler c, TokenType type) {
 }
 
 bool matchToken(ref Compiler c, TokenType type) {
-    if !check(read c, type) {
+    if !check(c, type) {
         return false
     }
     advance(ref c)
@@ -172,7 +172,7 @@ bool matchToken(ref Compiler c, TokenType type) {
 }
 
 void emitByte(ref Compiler c, byte b) {
-    var f = top(read c)
+    var f = top(c)
     c.funcs[f].code.add(b)
     c.funcs[f].lines.add(c.previous.line)
 }
@@ -187,12 +187,12 @@ void emitOpByte(ref Compiler c, Op op, byte b) {
 }
 
 nint codeLength(read Compiler c) {
-    return c.funcs[top(read c)].code.length()
+    return c.funcs[top(c)].code.length()
 }
 
 void emitLoop(ref Compiler c, nint loopStart) {
     emitOp(ref c, Op.Loop)
-    nint offset = codeLength(read c) - loopStart + 2
+    nint offset = codeLength(c) - loopStart + 2
     if offset > 65535 {
         error(ref c, "Loop body too large.")
     }
@@ -204,11 +204,11 @@ nint emitJump(ref Compiler c, Op instruction) {
     emitOp(ref c, instruction)
     emitByte(ref c, 0xff)
     emitByte(ref c, 0xff)
-    return codeLength(read c) - 2
+    return codeLength(c) - 2
 }
 
 void emitReturn(ref Compiler c) {
-    if c.funcs[top(read c)].type == FunctionType.Initializer {
+    if c.funcs[top(c)].type == FunctionType.Initializer {
         emitOpByte(ref c, Op.GetLocal, 0)
     } else {
         emitOp(ref c, Op.Nil)
@@ -217,7 +217,7 @@ void emitReturn(ref Compiler c) {
 }
 
 byte makeConstant(ref Compiler c, ulong value) {
-    var f = top(read c)
+    var f = top(c)
     c.funcs[f].constants.add(value)
     nint constant = c.funcs[f].constants.length() - 1
     if constant > 255 {
@@ -234,11 +234,11 @@ void emitConstant(ref Compiler c, ulong value) {
 
 void patchJump(ref Compiler c, nint offset) {
     // -2 to adjust for the bytecode for the jump offset itself.
-    nint jump = codeLength(read c) - offset - 2
+    nint jump = codeLength(c) - offset - 2
     if jump > 65535 {
         error(ref c, "Too much code to jump over.")
     }
-    var f = top(read c)
+    var f = top(c)
     c.funcs[f].code[offset] = ((jump >> 8) & 0xff).wrappingToByte()
     c.funcs[f].code[offset + 1] = (jump & 0xff).wrappingToByte()
 }
@@ -246,7 +246,7 @@ void patchJump(ref Compiler c, nint offset) {
 void initCompiler(ref Compiler c, ref Vm vm, read Program p, FunctionType type) {
     var name = NoObj
     if type != FunctionType.Script {
-        name = copyString(ref vm, read p, c.scanner.source[c.previous.start..c.previous.start + c.previous.length])
+        name = copyString(ref vm, p, c.scanner.source[c.previous.start..c.previous.start + c.previous.length])
     }
     var state = FuncState {
         type = type,
@@ -279,21 +279,21 @@ Ended endCompiler(ref Compiler c, ref Vm vm, ref Program p) {
         code = p.code.length(),
         constants = p.constants.length()
     })
-    p.code.addAll(read state.code)
-    p.lines.addAll(read state.lines)
-    p.constants.addAll(read state.constants)
+    p.code.addAll(state.code)
+    p.lines.addAll(state.lines)
+    p.constants.addAll(state.constants)
     // The bytes clox's chunk took, counted as it counts them.
     nint size = SizeFunction + state.code.length() * 5 + state.constants.length() * 8
-    var handle = allocate(ref vm, read p, Obj.Function(index), size)
+    var handle = allocate(ref vm, p, Obj.Function(index), size)
     return Ended { handle = handle, upvalues = state.upvalues }
 }
 
 void beginScope(ref Compiler c) {
-    c.funcs[top(read c)].scopeDepth += 1
+    c.funcs[top(c)].scopeDepth += 1
 }
 
 void endScope(ref Compiler c) {
-    var f = top(read c)
+    var f = top(c)
     c.funcs[f].scopeDepth -= 1
     while c.funcs[f].locals.length() > 0 {
         var last = c.funcs[f].locals.length() - 1
@@ -310,7 +310,7 @@ void endScope(ref Compiler c) {
 }
 
 byte identifierConstant(ref Compiler c, ref Vm vm, read Program p, Token name) {
-    var h = copyString(ref vm, read p, c.scanner.source[name.start..name.start + name.length])
+    var h = copyString(ref vm, p, c.scanner.source[name.start..name.start + name.length])
     return makeConstant(ref c, objVal(h))
 }
 
@@ -325,7 +325,7 @@ int resolveLocal(ref Compiler c, nint f, Token name) {
     var i = c.funcs[f].locals.length() - 1
     while i >= 0 {
         var local = c.funcs[f].locals[i]
-        if identifiersEqual(read c, name, local.name) {
+        if identifiersEqual(c, name, local.name) {
             if local.depth == -1 {
                 error(ref c, "Can't read local variable in its own initializer.")
             }
@@ -369,7 +369,7 @@ int resolveUpvalue(ref Compiler c, nint f, Token name) {
 }
 
 void addLocal(ref Compiler c, Token name) {
-    var f = top(read c)
+    var f = top(c)
     if c.funcs[f].locals.length() == Uint8Count {
         error(ref c, "Too many local variables in function.")
         return
@@ -378,7 +378,7 @@ void addLocal(ref Compiler c, Token name) {
 }
 
 void declareVariable(ref Compiler c) {
-    var f = top(read c)
+    var f = top(c)
     if c.funcs[f].scopeDepth == 0 {
         return
     }
@@ -389,7 +389,7 @@ void declareVariable(ref Compiler c) {
         if local.depth != -1 && local.depth < c.funcs[f].scopeDepth {
             break
         }
-        if identifiersEqual(read c, name, local.name) {
+        if identifiersEqual(c, name, local.name) {
             error(ref c, "Already a variable with this name in this scope.")
         }
         i -= 1
@@ -400,14 +400,14 @@ void declareVariable(ref Compiler c) {
 byte parseVariable(ref Compiler c, ref Vm vm, read Program p, read string errorMessage) {
     consume(ref c, TokenType.Identifier, errorMessage)
     declareVariable(ref c)
-    if c.funcs[top(read c)].scopeDepth > 0 {
+    if c.funcs[top(c)].scopeDepth > 0 {
         return 0
     }
-    return identifierConstant(ref c, ref vm, read p, c.previous)
+    return identifierConstant(ref c, ref vm, p, c.previous)
 }
 
 void markInitialized(ref Compiler c) {
-    var f = top(read c)
+    var f = top(c)
     if c.funcs[f].scopeDepth == 0 {
         return
     }
@@ -416,7 +416,7 @@ void markInitialized(ref Compiler c) {
 }
 
 void defineVariable(ref Compiler c, byte global) {
-    if c.funcs[top(read c)].scopeDepth > 0 {
+    if c.funcs[top(c)].scopeDepth > 0 {
         markInitialized(ref c)
         return
     }
@@ -425,7 +425,7 @@ void defineVariable(ref Compiler c, byte global) {
 
 byte argumentList(ref Compiler c, ref Vm vm, ref Program p) {
     int argCount = 0
-    if !check(read c, TokenType.RightParen) {
+    if !check(c, TokenType.RightParen) {
         while true {
             expression(ref c, ref vm, ref p)
             if argCount == 255 {
@@ -483,7 +483,7 @@ void call(ref Compiler c, ref Vm vm, ref Program p) {
 
 void dot(ref Compiler c, ref Vm vm, ref Program p, bool canAssign) {
     consume(ref c, TokenType.Identifier, "Expect property name after '.'.")
-    var name = identifierConstant(ref c, ref vm, read p, c.previous)
+    var name = identifierConstant(ref c, ref vm, p, c.previous)
     if canAssign && matchToken(ref c, TokenType.Equal) {
         expression(ref c, ref vm, ref p)
         emitOpByte(ref c, Op.SetProperty, name)
@@ -530,14 +530,14 @@ void orOp(ref Compiler c, ref Vm vm, ref Program p) {
 
 void stringLiteral(ref Compiler c, ref Vm vm, read Program p) {
     var t = c.previous
-    var h = copyString(ref vm, read p, c.scanner.source[t.start + 1..t.start + t.length - 1])
+    var h = copyString(ref vm, p, c.scanner.source[t.start + 1..t.start + t.length - 1])
     emitConstant(ref c, objVal(h))
 }
 
 void namedVariable(ref Compiler c, ref Vm vm, ref Program p, Token name, bool canAssign) {
     Op getOp = Op.GetLocal
     Op setOp = Op.SetLocal
-    var f = top(read c)
+    var f = top(c)
     int arg = resolveLocal(ref c, f, name)
     if arg == -1 {
         arg = resolveUpvalue(ref c, f, name)
@@ -545,7 +545,7 @@ void namedVariable(ref Compiler c, ref Vm vm, ref Program p, Token name, bool ca
             getOp = Op.GetUpvalue
             setOp = Op.SetUpvalue
         } else {
-            arg = (int)identifierConstant(ref c, ref vm, read p, name)
+            arg = (int)identifierConstant(ref c, ref vm, p, name)
             getOp = Op.GetGlobal
             setOp = Op.SetGlobal
         }
@@ -574,15 +574,15 @@ void superOp(ref Compiler c, ref Vm vm, ref Program p) {
     }
     consume(ref c, TokenType.Dot, "Expect '.' after 'super'.")
     consume(ref c, TokenType.Identifier, "Expect superclass method name.")
-    var name = identifierConstant(ref c, ref vm, read p, c.previous)
-    namedVariable(ref c, ref vm, ref p, syntheticToken(read c, SyntheticThis, 4), false)
+    var name = identifierConstant(ref c, ref vm, p, c.previous)
+    namedVariable(ref c, ref vm, ref p, syntheticToken(c, SyntheticThis, 4), false)
     if matchToken(ref c, TokenType.LeftParen) {
         var argCount = argumentList(ref c, ref vm, ref p)
-        namedVariable(ref c, ref vm, ref p, syntheticToken(read c, SyntheticSuper, 5), false)
+        namedVariable(ref c, ref vm, ref p, syntheticToken(c, SyntheticSuper, 5), false)
         emitOpByte(ref c, Op.SuperInvoke, name)
         emitByte(ref c, argCount)
     } else {
-        namedVariable(ref c, ref vm, ref p, syntheticToken(read c, SyntheticSuper, 5), false)
+        namedVariable(ref c, ref vm, ref p, syntheticToken(c, SyntheticSuper, 5), false)
         emitOpByte(ref c, Op.GetSuper, name)
     }
 }
@@ -627,7 +627,7 @@ bool prefixRule(ref Compiler c, ref Vm vm, ref Program p, TokenType type, bool c
         LeftParen => grouping(ref c, ref vm, ref p)
         Minus or Bang => unary(ref c, ref vm, ref p)
         Identifier => variable(ref c, ref vm, ref p, canAssign)
-        String => stringLiteral(ref c, ref vm, read p)
+        String => stringLiteral(ref c, ref vm, p)
         Number => numberLiteral(ref c)
         False or Nil or True => literal(ref c)
         Super => superOp(ref c, ref vm, ref p)
@@ -668,24 +668,24 @@ void expression(ref Compiler c, ref Vm vm, ref Program p) {
 }
 
 void block(ref Compiler c, ref Vm vm, ref Program p) {
-    while !check(read c, TokenType.RightBrace) && !check(read c, TokenType.Eof) {
+    while !check(c, TokenType.RightBrace) && !check(c, TokenType.Eof) {
         declaration(ref c, ref vm, ref p)
     }
     consume(ref c, TokenType.RightBrace, "Expect '}' after block.")
 }
 
 void function(ref Compiler c, ref Vm vm, ref Program p, FunctionType type) {
-    initCompiler(ref c, ref vm, read p, type)
+    initCompiler(ref c, ref vm, p, type)
     beginScope(ref c)
     consume(ref c, TokenType.LeftParen, "Expect '(' after function name.")
-    if !check(read c, TokenType.RightParen) {
+    if !check(c, TokenType.RightParen) {
         while true {
-            var f = top(read c)
+            var f = top(c)
             c.funcs[f].arity += 1
             if c.funcs[f].arity > 255 {
                 errorAtCurrent(ref c, "Can't have more than 255 parameters.")
             }
-            var constant = parseVariable(ref c, ref vm, read p, "Expect parameter name.")
+            var constant = parseVariable(ref c, ref vm, p, "Expect parameter name.")
             defineVariable(ref c, constant)
             if !matchToken(ref c, TokenType.Comma) {
                 break
@@ -710,7 +710,7 @@ void function(ref Compiler c, ref Vm vm, ref Program p, FunctionType type) {
 
 void method(ref Compiler c, ref Vm vm, ref Program p) {
     consume(ref c, TokenType.Identifier, "Expect method name.")
-    var constant = identifierConstant(ref c, ref vm, read p, c.previous)
+    var constant = identifierConstant(ref c, ref vm, p, c.previous)
     var type = FunctionType.Method
     var t = c.previous
     if c.scanner.source[t.start..t.start + t.length] == "init".asBytes() {
@@ -723,7 +723,7 @@ void method(ref Compiler c, ref Vm vm, ref Program p) {
 void classDeclaration(ref Compiler c, ref Vm vm, ref Program p) {
     consume(ref c, TokenType.Identifier, "Expect class name.")
     var className = c.previous
-    var nameConstant = identifierConstant(ref c, ref vm, read p, c.previous)
+    var nameConstant = identifierConstant(ref c, ref vm, p, c.previous)
     declareVariable(ref c)
     emitOpByte(ref c, Op.Class, nameConstant)
     defineVariable(ref c, nameConstant)
@@ -731,11 +731,11 @@ void classDeclaration(ref Compiler c, ref Vm vm, ref Program p) {
     if matchToken(ref c, TokenType.Less) {
         consume(ref c, TokenType.Identifier, "Expect superclass name.")
         variable(ref c, ref vm, ref p, false)
-        if identifiersEqual(read c, className, c.previous) {
+        if identifiersEqual(c, className, c.previous) {
             error(ref c, "A class can't inherit from itself.")
         }
         beginScope(ref c)
-        addLocal(ref c, syntheticToken(read c, SyntheticSuper, 5))
+        addLocal(ref c, syntheticToken(c, SyntheticSuper, 5))
         defineVariable(ref c, 0)
         namedVariable(ref c, ref vm, ref p, className, false)
         emitOp(ref c, Op.Inherit)
@@ -743,7 +743,7 @@ void classDeclaration(ref Compiler c, ref Vm vm, ref Program p) {
     }
     namedVariable(ref c, ref vm, ref p, className, false)
     consume(ref c, TokenType.LeftBrace, "Expect '{' before class body.")
-    while !check(read c, TokenType.RightBrace) && !check(read c, TokenType.Eof) {
+    while !check(c, TokenType.RightBrace) && !check(c, TokenType.Eof) {
         method(ref c, ref vm, ref p)
     }
     consume(ref c, TokenType.RightBrace, "Expect '}' after class body.")
@@ -755,14 +755,14 @@ void classDeclaration(ref Compiler c, ref Vm vm, ref Program p) {
 }
 
 void funDeclaration(ref Compiler c, ref Vm vm, ref Program p) {
-    var global = parseVariable(ref c, ref vm, read p, "Expect function name.")
+    var global = parseVariable(ref c, ref vm, p, "Expect function name.")
     markInitialized(ref c)
     function(ref c, ref vm, ref p, FunctionType.Function)
     defineVariable(ref c, global)
 }
 
 void varDeclaration(ref Compiler c, ref Vm vm, ref Program p) {
-    var global = parseVariable(ref c, ref vm, read p, "Expect variable name.")
+    var global = parseVariable(ref c, ref vm, p, "Expect variable name.")
     if matchToken(ref c, TokenType.Equal) {
         expression(ref c, ref vm, ref p)
     } else {
@@ -788,7 +788,7 @@ void forStatement(ref Compiler c, ref Vm vm, ref Program p) {
     } else {
         expressionStatement(ref c, ref vm, ref p)
     }
-    var loopStart = codeLength(read c)
+    var loopStart = codeLength(c)
     nint exitJump = -1
     if !matchToken(ref c, TokenType.Semicolon) {
         expression(ref c, ref vm, ref p)
@@ -800,7 +800,7 @@ void forStatement(ref Compiler c, ref Vm vm, ref Program p) {
     }
     if !matchToken(ref c, TokenType.RightParen) {
         var bodyJump = emitJump(ref c, Op.Jump)
-        var incrementStart = codeLength(read c)
+        var incrementStart = codeLength(c)
         expression(ref c, ref vm, ref p)
         emitOp(ref c, Op.Pop)
         consume(ref c, TokenType.RightParen, "Expect ')' after for clauses.")
@@ -841,7 +841,7 @@ void printStatement(ref Compiler c, ref Vm vm, ref Program p) {
 }
 
 void returnStatement(ref Compiler c, ref Vm vm, ref Program p) {
-    var type = c.funcs[top(read c)].type
+    var type = c.funcs[top(c)].type
     if type == FunctionType.Script {
         error(ref c, "Can't return from top-level code.")
     }
@@ -858,7 +858,7 @@ void returnStatement(ref Compiler c, ref Vm vm, ref Program p) {
 }
 
 void whileStatement(ref Compiler c, ref Vm vm, ref Program p) {
-    var loopStart = codeLength(read c)
+    var loopStart = codeLength(c)
     consume(ref c, TokenType.LeftParen, "Expect '(' after 'while'.")
     expression(ref c, ref vm, ref p)
     consume(ref c, TokenType.RightParen, "Expect ')' after condition.")
@@ -932,7 +932,7 @@ nint compile(ref Vm vm, ref Program p, List<byte> source) {
         funcs = List<FuncState>(),
         classes = List<bool>()
     }
-    initCompiler(ref c, ref vm, read p, FunctionType.Script)
+    initCompiler(ref c, ref vm, p, FunctionType.Script)
     advance(ref c)
     while !matchToken(ref c, TokenType.Eof) {
         declaration(ref c, ref vm, ref p)

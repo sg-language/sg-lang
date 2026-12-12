@@ -6,5 +6,5 @@ panic: this `Counter` is being changed, so it cannot be read here
    |                       ^^^^^
   it is being changed from here:
   --> panic_checked_receiver.sg:19:5
- 19 |     a.addFrom(read c)
+ 19 |     a.addFrom(c)
     |     ^

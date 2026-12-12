@@ -19,7 +19,7 @@ const uint[8] Sha256Start = {
     0x6a09_e667, 0xbb67_ae85, 0x3c6e_f372, 0xa54f_f53a, 0x510e_527f, 0x9b05_688c, 0x1f83_d9ab, 0x5be0_cd19
 }
 
-// The SHA-256 of bytes given piece by piece: `var h = Sha256()`, `h.update(read piece)` for each
+// The SHA-256 of bytes given piece by piece: `var h = Sha256()`, `h.update(piece)` for each
 // piece, `h.finish()` at the end, the same 32 bytes `Sha256.of` gives for all the bytes at once.
 public struct Sha256 {
     // The eight words of the hash so far.
@@ -71,7 +71,7 @@ nint sha256Update(ref uint[] state, ref byte[] block, nint filled, read byte[] d
         if filled + i < 64 {
             return filled + i
         }
-        sha256Blocks(ref state, read block)
+        sha256Blocks(ref state, block)
     }
     nint whole = (n - i) / 64 * 64
     if whole > 0 {
@@ -91,16 +91,16 @@ byte[32] sha256Last(ref uint[] state, read byte[] rest, ulong length) {
     block[0..filled].copyFrom(rest)
     block[filled] = 0x80
     if filled >= 56 {
-        sha256Blocks(ref state, read block)
+        sha256Blocks(ref state, block)
         block = byte[64]
     }
     var bits = length.wrappingMultiply(8).toBigEndian()
-    block[56..64].copyFrom(read bits)
-    sha256Blocks(ref state, read block)
+    block[56..64].copyFrom(bits)
+    sha256Blocks(ref state, block)
     var hash = byte[32]
     for k in 0..8 {
         var word = state[k].toBigEndian()
-        hash[k * 4..k * 4 + 4].copyFrom(read word)
+        hash[k * 4..k * 4 + 4].copyFrom(word)
     }
     return hash
 }
@@ -200,7 +200,7 @@ const ulong[8] Sha384Start = {
     0x6733_2667_ffc0_0b31, 0x8eb4_4a87_6858_1511, 0xdb0c_2e0d_64f9_8fa7, 0x47b5_481d_befa_4fa4
 }
 
-// The SHA-512 of bytes given piece by piece: `var h = Sha512()`, `h.update(read piece)` for each
+// The SHA-512 of bytes given piece by piece: `var h = Sha512()`, `h.update(piece)` for each
 // piece, `h.finish()` at the end, the same 64 bytes `Sha512.of` gives for all the bytes at once.
 public struct Sha512 {
     // The eight words of the hash so far.
@@ -300,7 +300,7 @@ nint sha512Update(ref ulong[] state, ref byte[] block, nint filled, read byte[] 
         if filled + i < 128 {
             return filled + i
         }
-        sha512Blocks(ref state, read block)
+        sha512Blocks(ref state, block)
     }
     nint whole = (n - i) / 128 * 128
     if whole > 0 {
@@ -320,20 +320,20 @@ byte[64] sha512Last(ref ulong[] state, read byte[] rest, ulong length) {
     block[0..filled].copyFrom(rest)
     block[filled] = 0x80
     if filled >= 112 {
-        sha512Blocks(ref state, read block)
+        sha512Blocks(ref state, block)
         block = byte[128]
     }
     // The length in bits is a number of 128 bits: the three bits a count of bytes loses at the
     // top when it is multiplied by eight are its higher half.
     var high = (length >> 61).toBigEndian()
     var low = length.wrappingMultiply(8).toBigEndian()
-    block[112..120].copyFrom(read high)
-    block[120..128].copyFrom(read low)
-    sha512Blocks(ref state, read block)
+    block[112..120].copyFrom(high)
+    block[120..128].copyFrom(low)
+    sha512Blocks(ref state, block)
     var hash = byte[64]
     for k in 0..8 {
         var word = state[k].toBigEndian()
-        hash[k * 8..k * 8 + 8].copyFrom(read word)
+        hash[k * 8..k * 8 + 8].copyFrom(word)
     }
     return hash
 }

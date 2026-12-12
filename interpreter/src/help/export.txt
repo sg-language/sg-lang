@@ -287,7 +287,7 @@ EXAMPLES
          void main() {
              var poem = CString.from("The cat sat\n\non the warm mat\nand slept") ?? panic("a zero byte inside")
              var stats = Stats { lines = 0, blank = 0, longest = 0 }
-             unsafe each_line(read poem, countLine, Memory.addressOf(ref stats))
+             unsafe each_line(poem, countLine, Memory.addressOf(ref stats))
              print($"{stats.lines} lines, {stats.blank} blank, the longest {stats.longest} bytes")
          }
 

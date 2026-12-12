@@ -62,13 +62,13 @@ Result<string, CalcError> fromC(read CString text) {
 
 Result<double, CalcError> evaluateText(ref Scope scope, read CString text) {
     var source = try fromC(text)
-    var tree = try parse(read source)
-    return scope.evaluate(read tree)
+    var tree = try parse(source)
+    return scope.evaluate(tree)
 }
 
 Result<Expr*, CalcError> compileText(read CString text) {
     var source = try fromC(text)
-    return parse(read source)
+    return parse(source)
 }
 
 // ---- making and ending ----
@@ -93,7 +93,7 @@ export void calc_on_close(ref Calculator calc, CFunc<raw void, long, void> hook,
 // Sets a variable; 0, or 4 for a name that is not UTF-8.
 export int calc_set(ref Calculator calc, read CString name, double value) {
     var text = fromC(name) ?? return CalcError.NotText.code()
-    calc.scope.set(read text, value)
+    calc.scope.set(text, value)
     return 0
 }
 
@@ -130,14 +130,14 @@ export void calc_expr_free(Expr*? expr) {
 // each with a copy of the variables. The parts are added in their order, so the sum is the
 // same on every run.
 export int calc_sum(ref Calculator calc, read CString text, read CString name, int from, int to, raw double out) {
-    var outcome = sumText(read calc.scope, text, name, from, to)
+    var outcome = sumText(calc.scope, text, name, from, to)
     return calc.done(outcome, out)
 }
 
 Result<double, CalcError> sumText(read Scope scope, read CString text, read CString name, int from, int to) {
     var source = try fromC(text)
     var variable = try fromC(name)
-    _ = try parse(read source)
+    _ = try parse(source)
     long count = (long)to - from + 1
     if count <= 0 {
         return Ok(0.0)
@@ -156,12 +156,12 @@ Result<double, CalcError> sumText(read Scope scope, read CString text, read CStr
 }
 
 Result<double, CalcError> sumPart(string text, string name, Scope scope, long low, long high) {
-    var tree = try parse(read text)
+    var tree = try parse(text)
     var mine = scope
     double total = 0.0
     for i in low..high {
-        mine.set(read name, (double)i)
-        total += try mine.evaluate(read tree)
+        mine.set(name, (double)i)
+        total += try mine.evaluate(tree)
     }
     return Ok(total)
 }
@@ -199,7 +199,7 @@ export void calc_each_variable(read Calculator calc, CFunc<raw void, raw byte, d
                 text[i] = bytes[i]
             }
         }
-        unsafe visit(data, text, calc.scope.get(read name) ?? 0.0)
+        unsafe visit(data, text, calc.scope.get(name) ?? 0.0)
         unsafe Memory.free(text)
     }
 }

@@ -251,7 +251,7 @@ string nameOf(read Person? person) {
 
 void main() {
     Person? ada = Person { name = "Ada" }
-    var name = nameOf(read ada)
+    var name = nameOf(ada)
     print(name)
     print(nameOf(null))
 }

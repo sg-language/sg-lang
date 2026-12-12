@@ -1,7 +1,7 @@
 // `sendPieces` takes a list of windows; one window of bytes goes out with `send`.
 Result<void, IoError> answer(TcpStream conn) {
     var bytes = List<byte> { 1, 2, 3 }
-    try conn.writePieces(read bytes)
+    try conn.writePieces(bytes)
     return Ok()
 }
 

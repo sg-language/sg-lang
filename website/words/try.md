@@ -141,8 +141,8 @@ Result<int, NumberError> sumOfX(read List<string> texts) {
 void main() {
     var good = List<string> { "1,2", "3,4" }
     var bad = List<string> { "1,2", "x,4" }
-    print(sumOfX(read good) ?? -1)
-    print(sumOfX(read bad) ?? -1)
+    print(sumOfX(good) ?? -1)
+    print(sumOfX(bad) ?? -1)
 }
 ```
 

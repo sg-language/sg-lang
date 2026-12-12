@@ -64,9 +64,9 @@ void show(read string text, int n) {
 }
 
 void main() {
-    print(area(read Shape.Circle(2)))
-    print(label(read Shape.Square(1)))
-    show(read label(read Shape.Empty), match Shape.Square(3) {
+    print(area(Shape.Circle(2)))
+    print(label(Shape.Square(1)))
+    show(label(Shape.Empty), match Shape.Square(3) {
         Square(s) => s
         _ => 0
     })

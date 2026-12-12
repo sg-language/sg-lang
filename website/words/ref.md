@@ -20,8 +20,8 @@ learn: ../docs/learn/book/07-ownership.md#borrowing-read-and-ref
 ## What it means
 
 A `ref` borrow lends a value to be changed where it lies: nothing is copied, and the caller sees the change after
-the call. As with `read`, the word is written at the parameter and at the call, so a call that may change your
-variable says so.
+the call. The word is written at the parameter and at the call, so a call that may change your variable says
+so.
 
 A `ref` borrow must be the only borrow of its value while it lasts. Two names that change the same place at once
 are how a function ends up reading what it has just overwritten; SG refuses that when the program compiles. The

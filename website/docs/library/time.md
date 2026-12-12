@@ -12,7 +12,7 @@ same moment as the clocks of a place show it. All four are `ICopyable`, `IEquata
 and all but `Instant` are printed. They are written in SG, in the language's own module `std`, which a program
 gets by naming one of them.
 
-A method that compares (`compare`) takes the other value as `read`: `a.compare(read b)`. `<`, `==` and the
+A method that compares (`compare`) takes the other value as `read`: `a.compare(b)`. `<`, `==` and the
 others need nothing written.
 
 ## `Duration`
@@ -46,7 +46,7 @@ void main() {
     var total = step.plus(Duration.fromMilliseconds(250)).times(2)
     print(total)
     print(total.minus(Duration.fromSeconds(4)))
-    print($"{step < total} {step.compare(read total)}")
+    print($"{step < total} {step.compare(total)}")
     print(Duration.parse("-1.25s") ?? Duration.fromSeconds(0))
     match Duration.parse("1m30s") {
         Ok(span) => print(span)

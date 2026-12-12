@@ -187,10 +187,10 @@ void run(read Command command) {
 }
 
 void main() {
-    run(read Command.Move(3))
-    run(read Command.Move(0))
-    run(read Command.Turn("left"))
-    run(read Command.Stop)
+    run(Command.Move(3))
+    run(Command.Move(0))
+    run(Command.Turn("left"))
+    run(Command.Stop)
 }
 ```
 

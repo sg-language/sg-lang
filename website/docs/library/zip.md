@@ -45,18 +45,18 @@ read where it lies:
 
 ```sg
 Result<void, ZipError> main() {
-    var made = Path.join(read Directory.temp(), "made.zip")
-    var zip = ZipWriter.create(new (File.create(read made) ?? panic("cannot write")))
+    var made = Path.join(Directory.temp(), "made.zip")
+    var zip = ZipWriter.create(new (File.create(made) ?? panic("cannot write")))
     try zip.add("hello.txt", "hello from memory".asBytes(), ZipMethod.Deflated, DateTime.fromUnixSeconds(0))
     try zip.close()
-    var bytes = File.readBytes(read made) ?? panic("cannot read")
-    _ = File.delete(read made)
+    var bytes = File.readBytes(made) ?? panic("cannot read")
+    _ = File.delete(made)
 
     var archive = try ZipReader.of(new MemoryReader(bytes))
     var entry = archive.entries()[0].clone()
     var kept = MemoryWriter()
-    try archive.copyTo(read entry, ref kept, 1 << 20)
-    print($"{entry.name}: {string.fromUtf8(read kept.take()) ?? "not text"}")
+    try archive.copyTo(entry, ref kept, 1 << 20)
+    print($"{entry.name}: {string.fromUtf8(kept.take()) ?? "not text"}")
     return Ok()
 }
 ```
@@ -95,19 +95,19 @@ Result<void, ZipError> write(read string path) {
 
 Result<void, ZipError> main() {
     var path = "notes.zip"
-    try write(read path)
-    var zip = try ZipReader.open(read path)
+    try write(path)
+    var zip = try ZipReader.open(path)
     for i in 0..zip.entries().length() {
         var entry = zip.entries()[i].clone()
         print($"{entry.name}: {entry.size} bytes, {entry.compressedSize} in the archive, {entry.modified}")
         if !entry.isDirectory {
-            var bytes = try zip.readBytes(read entry, 1 << 20)
-            var text = string.fromUtf8(read bytes) ?? ""
+            var bytes = try zip.readBytes(entry, 1 << 20)
+            var text = string.fromUtf8(bytes) ?? ""
             nint end = text.indexOf('\n') ?? text.length()
             print($"  the first line: {text[..end]}")
         }
     }
-    _ = File.delete(read path)
+    _ = File.delete(path)
     return Ok()
 }
 ```
@@ -174,7 +174,7 @@ Result<void, ZipError> main() {
 
     var reader = try ZipReader.open("names.zip")
     var first = reader.entries()[0].clone()
-    match reader.readBytes(read first, 1000) {
+    match reader.readBytes(first, 1000) {
         Ok(bytes) => print($"{bytes.length()} bytes")
         Error(e) => print(e)
     }

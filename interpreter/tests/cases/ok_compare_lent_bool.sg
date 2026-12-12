@@ -51,8 +51,8 @@ void main() {
     var on = Flag.On(true)
     var alsoOn = Flag.On(true)
     var off = Flag.On(false)
-    print($"{alike(read on, read alsoOn)} {alike(read on, read off)} {alike(read off, read Flag.On(false))}")
-    print($"{differ(read on, read alsoOn)} {differ(read on, read off)}")
-    print($"{alike(read Flag.Count(3), read Flag.Count(3))}")
-    print($"{lit(read Switch { lit = true }, read Switch { lit = true })} {lit(read Switch { lit = true }, read Switch { lit = false })}")
+    print($"{alike(on, alsoOn)} {alike(on, off)} {alike(off, Flag.On(false))}")
+    print($"{differ(on, alsoOn)} {differ(on, off)}")
+    print($"{alike(Flag.Count(3), Flag.Count(3))}")
+    print($"{lit(Switch { lit = true }, Switch { lit = true })} {lit(Switch { lit = true }, Switch { lit = false })}")
 }

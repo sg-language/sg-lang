@@ -2,8 +2,8 @@
 // as Rust's `regex` and PCRE have it; `\ ` and `\#` are themselves, and a class keeps its spaces.
 
 void show(read string pattern, read string text) {
-    match Regex.compile(read pattern) {
-        Ok(re) => print($"{pattern} on \"{text}\": {re.findAll(read text)}")
+    match Regex.compile(pattern) {
+        Ok(re) => print($"{pattern} on \"{text}\": {re.findAll(text)}")
         Error(e) => print($"{pattern}: {e}")
     }
 }

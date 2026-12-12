@@ -58,7 +58,7 @@ struct Words : IDecoder {
 
     public Result<int, DecodeError> readInt(ref this) {
         string word = this.next()
-        return match int.parse(read word) {
+        return match int.parse(word) {
             Ok(value) => Ok(value)
             Error(_) => Error(this.fail(DecodeError.WrongKind))
         }
@@ -141,7 +141,7 @@ struct Words : IDecoder {
     public Result<nint?, DecodeError> nextField(ref this, read TypeNames names) {
         string word = this.next()
         while word != "}" && word != "" {
-            nint? index = names.find(read word, NameCase.AsWritten, 0)
+            nint? index = names.find(word, NameCase.AsWritten, 0)
             if index is not null {
                 return Ok(index)
             }
@@ -153,7 +153,7 @@ struct Words : IDecoder {
 
     public Result<nint, DecodeError> readVariant(ref this, read TypeNames names) {
         string word = this.next()
-        nint? index = names.find(read word, NameCase.AsWritten, 0)
+        nint? index = names.find(word, NameCase.AsWritten, 0)
         if index is null {
             return Error(this.fail(DecodeError.UnknownVariant))
         }
@@ -163,7 +163,7 @@ struct Words : IDecoder {
     // A variant of a union: its name, then its fields between `{` and `}`, passed over with a name
     // the union does not have.
     public Result<nint, DecodeError> beginVariant(ref this, read TypeNames names) {
-        match this.readVariant(read names) {
+        match this.readVariant(names) {
             Ok(index) => {
                 if this.next() != "{" {
                     return Error(this.fail(DecodeError.WrongKind))
@@ -222,7 +222,7 @@ void main() {
     // The first shape names its corners alone, and its tag and its counts take their defaults;
     // the second has a corner with no `y`, and a member no shape has.
     var shapes = "{ corners [ { x 1 y 2 } { x 3 y 4 } ] } { corners [ { x 5 y 6 } { x 7 } ] tag 9,8 counts [ 1 2 ] size 3 }"
-    var from = wordsOf(read $"{shapes} {{ e [ 5 6 ] }} {{ inner {{ e [ 7 8 ] }} d 9 }} One {{ value 4 }} None {{ }} Two {{ }} 77".toString())
+    var from = wordsOf($"{shapes} {{ e [ 5 6 ] }} {{ inner {{ e [ 7 8 ] }} d 9 }} One {{ value 4 }} None {{ }} Two {{ }} 77".toString())
     for _ in 0..2 {
         match parts.Shape.decode(ref from) {
             Ok(shape) => print($"ok {shape.corners} {shape.tag} {shape.counts}")

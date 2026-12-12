@@ -11,7 +11,7 @@ void main() {
     var text = "hello world, a long text that lives on the heap".clone()
     if true {
         var w = W { items = ref all }
-        w.items.add(Word { text = read text })
+        w.items.add(Word { text = text })
     }
     text = "changed to something else entirely".clone()
     print(all[0].text)

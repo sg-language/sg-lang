@@ -117,8 +117,8 @@ export int addTen(int x) {
 
 void main() {
     for name in (List<string> { "negate", "square", "cube" }) {
-        var text = CString.from(read name) ?? panic("a zero byte inside")
-        var f = unsafe op_named(read text)
+        var text = CString.from(name) ?? panic("a zero byte inside")
+        var f = unsafe op_named(text)
         if f == null {
             print($"{name}: C has none")
             continue

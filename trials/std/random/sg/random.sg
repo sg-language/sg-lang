@@ -82,7 +82,7 @@ void main(List<string> args) {
         (args[0] == "numbers" || args[0] == "range" || args[0] == "fill" || args[0] == "tokens")
     long count = -1
     if known {
-        count = long.parse(read args[1]) ?? -1
+        count = long.parse(args[1]) ?? -1
     }
     if count < 0 {
         printError("usage: random numbers COUNT | range COUNT | fill MEGABYTES | tokens COUNT")

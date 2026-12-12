@@ -24,8 +24,8 @@ async int inner(read List<int> xs, read Func<read int, int> weigh) {
 // Passed on as it is to an awaited call, and called from a lambda given to another.
 async int outer(read List<int> xs, read Func<read int, int> weigh) {
     await Task.delay(1)
-    var a = await inner(read xs, weigh)
-    var b = await inner(read xs, x => weigh(x) * 2)
+    var a = await inner(xs, weigh)
+    var b = await inner(xs, x => weigh(x) * 2)
     return a + b
 }
 
@@ -34,7 +34,7 @@ struct Bank {
 
     async int score(ref this, read List<int> xs) {
         var bonus = 3
-        var got = await outer(read xs, x => {
+        var got = await outer(xs, x => {
             this.calls += 1
             return x + bonus
         })
@@ -47,7 +47,7 @@ async int work(int limit) {
     var xs = List<int> { 1, 5, 9, 12 }
     await Task.delay(1)
     var seen = 0
-    var a = countIf(read xs, x => {
+    var a = countIf(xs, x => {
         seen += 1
         return x > limit
     })
@@ -59,13 +59,13 @@ async void main() {
     print(await work(4))
     var xs = List<int> { 1, 2, 3 }
     var seen = List<int>()
-    var r = await outer(read xs, x => {
+    var r = await outer(xs, x => {
         seen.add(x)
         return x * x
     })
     print(r)
     print(seen.length())
     var bank = Bank { calls = 0 }
-    print(await bank.score(read xs))
+    print(await bank.score(xs))
     print(bank.calls)
 }

@@ -993,6 +993,50 @@ impl Names {
     }
 }
 
+/// A `read` written in front of a value that is lent without it where it is given (choice
+/// 3355): the value with the word, and where the value itself starts. None in front of one
+/// that chooses between values, where the word says which of them are looked at (choice 3356).
+fn read_written(arg: &Expr) -> Option<(Span, usize)> {
+    let ExprKind::Borrow { mutable: false, expr: inner } = &arg.kind else { return None };
+    // A borrow the checker made, read again, has no word in front of it.
+    let written = arg.span.start != inner.span.start && lent_whole(inner);
+    written.then_some((arg.span, inner.span.start))
+}
+
+/// Whether a value given where a `read T` is declared is lent as it is written (choice 3354):
+/// all but one that chooses between values (`a ?? b`, `c ? a : b`, `match`), where `read` says
+/// which of them are looked at, as `read a ?? b` looks at `a` and `read (a ?? b)` takes what
+/// it holds (choice 3356). A lambda goes to a `read Func` by a way of its own.
+fn lent_whole(expr: &Expr) -> bool {
+    !matches!(peel_widen(expr).kind, ExprKind::Coalesce { .. } | ExprKind::Cond { .. } | ExprKind::Match { .. } | ExprKind::Select { .. } | ExprKind::Lambda(_) | ExprKind::Return(_))
+}
+
+/// How a value is given where a type is declared for it: what the mistake of a `read` written
+/// in front of it says is lent (choice 3355).
+#[derive(Clone, Copy)]
+enum Given {
+    Arg,
+    Returned,
+    Yielded,
+    Field,
+    Carried,
+    Item,
+}
+
+impl Given {
+    /// What is lent where the type declared is `ty`, a `read T`.
+    fn lent(self, ty: &Ty) -> String {
+        match self {
+            Given::Arg => format!("an argument given to a `{ty}` parameter is lent"),
+            Given::Returned => format!("a value returned as a `{ty}` is lent"),
+            Given::Yielded => format!("a value that `yield` gives as a `{ty}` is lent"),
+            Given::Field => format!("a value given to a `{ty}` field is lent"),
+            Given::Carried => format!("a value that a variant carries as a `{ty}` is lent"),
+            Given::Item => format!("a value given as a `{ty}` item is lent"),
+        }
+    }
+}
+
 /// The `use` lines of the program's own files that brought no name, after `check` found no
 /// error on this thread: an editor shows them dimmed (choice 2256). A package's files and the
 /// language's own are left out.
@@ -1083,32 +1127,32 @@ fn std_makers(short: &str) -> &'static str {
         "Instant" => "`Instant.now()`",
         "Random" => "`Random.fromSeed(seed)` gives the same numbers for the same seed, `Random.fromSystem()` different ones on every run",
         "SecureRandom" => "nothing is made: the functions are called on the type, `SecureRandom.fill(ref bytes)`, `SecureRandom.hexString(32)`",
-        "Directory" => "nothing is made: the functions are called on the type, `Directory.list(read path)`, `Directory.create(read path)`",
-        "Path" => "nothing is made: the functions are called on the type, `Path.join(read folder, name)`",
+        "Directory" => "nothing is made: the functions are called on the type, `Directory.list(path)`, `Directory.create(path)`",
+        "Path" => "nothing is made: the functions are called on the type, `Path.join(folder, name)`",
         "Environment" => "nothing is made: the functions are called on the type, `Environment.get(\"HOME\")`",
-        "FileInfo" => "`File.info(read path)`",
-        "DirectoryEntry" => "`Directory.list(read path)` gives one for each name in the folder",
-        "DirectoryRoot" => "`Directory.openRoot(read path)`, and `root.openRoot(read path)` for a folder inside",
+        "FileInfo" => "`File.info(path)`",
+        "DirectoryEntry" => "`Directory.list(path)` gives one for each name in the folder",
+        "DirectoryRoot" => "`Directory.openRoot(path)`, and `root.openRoot(path)` for a folder inside",
         "SocketAddress" => "`SocketAddress.parse(\"127.0.0.1:53\")`, `SocketAddress.lookup(\"example.com:53\")`, `socket.localAddress()`",
         "UdpSocket" => "`UdpSocket.bind(\":0\")`",
         "Command" => "`Command(\"ls\")`, then `cmd.arg(word)`",
         "Process" => "`cmd.start()`",
         "Received" => "`socket.receiveFrom(ref buffer)`",
-        "Crc32" => "`Crc32()`, then `c.update(read bytes)` and `c.value()`; or `Crc32.of(read bytes)` at once",
-        "Sha256" => "`Sha256()`, then `h.update(read bytes)` and `h.finish()`; or `Sha256.of(read bytes)` at once",
-        "Sha384" => "`Sha384()`, then `h.update(read bytes)` and `h.finish()`; or `Sha384.of(read bytes)` at once",
-        "Sha512" => "`Sha512()`, then `h.update(read bytes)` and `h.finish()`; or `Sha512.of(read bytes)` at once",
-        "Hmac" => "nothing is made: the functions are called on the type, `Hmac.sha256(read key, read data)`",
-        "Hkdf" => "nothing is made: the functions are called on the type, `Hkdf.sha256(read secret, read salt, read info, ref target)`",
-        "Bytes" => "nothing is made: the function is called on the type, `Bytes.equalInConstantTime(read a, read b)`",
-        "ChaCha20Poly1305" => "`ChaCha20Poly1305(read secret)`, from 32 secret bytes (a `byte[32]`)",
-        "Aes128Gcm" => "`Aes128Gcm(read secret)`, from 16 secret bytes (a `byte[16]`)",
-        "Aes256Gcm" => "`Aes256Gcm(read secret)`, from 32 secret bytes (a `byte[32]`)",
-        "X25519" => "`X25519(read secret)`, from 32 secret bytes (a `byte[32]`)",
-        "P256" => "`P256(read secret)`, from 32 secret bytes (a `byte[32]`), which gives a `Result`",
-        "PublicKey" => "`PublicKey.fromPem(read pem)`, `PublicKey.ed25519(read key)`, `PublicKey.ecdsaP256(read point)`, `PublicKey.ecdsaP384(read point)`, or `signer.publicKey()`",
-        "PrivateKey" => "`PrivateKey.fromPem(read pem)`, `PrivateKey.ed25519(read seed)`, or `PrivateKey.ecdsaP256(read secret)` or `PrivateKey.ecdsaP384(read secret)`, which give a `Result`",
-        "Adler32" => "`Adler32()`, then `a.update(read bytes)` and `a.value()`; or `Adler32.of(read bytes)` at once",
+        "Crc32" => "`Crc32()`, then `c.update(bytes)` and `c.value()`; or `Crc32.of(bytes)` at once",
+        "Sha256" => "`Sha256()`, then `h.update(bytes)` and `h.finish()`; or `Sha256.of(bytes)` at once",
+        "Sha384" => "`Sha384()`, then `h.update(bytes)` and `h.finish()`; or `Sha384.of(bytes)` at once",
+        "Sha512" => "`Sha512()`, then `h.update(bytes)` and `h.finish()`; or `Sha512.of(bytes)` at once",
+        "Hmac" => "nothing is made: the functions are called on the type, `Hmac.sha256(key, data)`",
+        "Hkdf" => "nothing is made: the functions are called on the type, `Hkdf.sha256(secret, salt, info, ref target)`",
+        "Bytes" => "nothing is made: the function is called on the type, `Bytes.equalInConstantTime(a, b)`",
+        "ChaCha20Poly1305" => "`ChaCha20Poly1305(secret)`, from 32 secret bytes (a `byte[32]`)",
+        "Aes128Gcm" => "`Aes128Gcm(secret)`, from 16 secret bytes (a `byte[16]`)",
+        "Aes256Gcm" => "`Aes256Gcm(secret)`, from 32 secret bytes (a `byte[32]`)",
+        "X25519" => "`X25519(secret)`, from 32 secret bytes (a `byte[32]`)",
+        "P256" => "`P256(secret)`, from 32 secret bytes (a `byte[32]`), which gives a `Result`",
+        "PublicKey" => "`PublicKey.fromPem(pem)`, `PublicKey.ed25519(key)`, `PublicKey.ecdsaP256(point)`, `PublicKey.ecdsaP384(point)`, or `signer.publicKey()`",
+        "PrivateKey" => "`PrivateKey.fromPem(pem)`, `PrivateKey.ed25519(seed)`, or `PrivateKey.ecdsaP256(secret)` or `PrivateKey.ecdsaP384(secret)`, which give a `Result`",
+        "Adler32" => "`Adler32()`, then `a.update(bytes)` and `a.value()`; or `Adler32.of(bytes)` at once",
         "DateTime" => "`DateTime.utc(year, month, day, hour, minute, second)`, `DateTime.fromUnixSeconds(n)`",
         _ => STD_MADE_ON_THE_TYPE,
     }
@@ -1532,12 +1576,12 @@ fn text_method_hint(diag: Diag, target: &Ty, name: &str) -> Diag {
         "normalize" | "nfc" | "nfd" | "nfkc" | "nfkd" | "tonfc" | "tonfd" | "tonfkc" | "tonfkd" | "normalise" | "normalized" if text => {
             let form = lower.trim_start_matches("to").trim_start_matches("nf").to_uppercase();
             let form = if matches!(form.as_str(), "C" | "D" | "KC" | "KD") { form } else { "C".to_string() };
-            return diag.hint(format!("`Unicode.normalize(read text, NormalizationForm.{form})`")).note(UNICODE_NORMAL_FORMS);
+            return diag.hint(format!("`Unicode.normalize(text, NormalizationForm.{form})`")).note(UNICODE_NORMAL_FORMS);
         }
         "isnormalized" | "is_nfc" | "is_nfd" | "is_nfkc" | "is_nfkd" | "isnfc" | "isnfd" | "isnfkc" | "isnfkd" | "isnormalised" if text => {
             let form = lower.trim_start_matches("is").trim_start_matches('_').trim_start_matches("nf").to_uppercase();
             let form = if matches!(form.as_str(), "C" | "D" | "KC" | "KD") { form } else { "C".to_string() };
-            return diag.hint(format!("`Unicode.isNormalized(read text, NormalizationForm.{form})`")).note(UNICODE_NORMAL_FORMS);
+            return diag.hint(format!("`Unicode.isNormalized(text, NormalizationForm.{form})`")).note(UNICODE_NORMAL_FORMS);
         }
         "totitle" | "totitlecase" | "capitalize" => return diag.note("the title case is not here yet"),
         "substring" | "substr" | "slice" if text => return diag.hint("a range of the text: `text[a..b]`, `text[a..]`"),
@@ -1602,7 +1646,7 @@ fn number_error() -> EnumDecl {
     EnumDecl { public: true, name: NUMBER_ERROR.to_string(), name_span: nowhere, sources: Vec::new(), generics: Vec::new(), made_of: None, interfaces, numbers: None, flags: None, open: true, variants, methods: Vec::new(), generic_methods: Vec::new() }
 }
 
-/// What a cancelled wait gives: `token.check()`, `Task.delay(ms, read token)`.
+/// What a cancelled wait gives: `token.check()`, `Task.delay(ms, token)`.
 pub const CANCELLED: &str = "std.Cancelled";
 
 /// The built-in `struct Cancelled : ICopyable, IFormattable, IEquatable { }`: the token of the
@@ -7238,7 +7282,7 @@ thread_local! {
     /// its function the value is of: their copies read the call there as `named_of_param` says.
     static PARAM_NAMED: std::cell::RefCell<HashMap<usize, usize>> = std::cell::RefCell::new(HashMap::new());
     /// Where each `equals`, `compare`, `clone` and `encode` is called through the boxes of a value
-    /// of a type parameter (choice 3230), `a.equals(read b)` on a `read T* a`, in the generic
+    /// of a type parameter (choice 3230), `a.equals(b)` on a `read T* a`, in the generic
     /// functions read as they are written, and how many boxes the receiver was looked through.
     /// Their copies look through as many there, the type in the place of `T` being a box or not.
     static PARAM_BOXES: std::cell::RefCell<HashMap<usize, usize>> = std::cell::RefCell::new(HashMap::new());
@@ -9992,7 +10036,7 @@ struct Checker<'a> {
     /// The names of the arms being checked that take a `T?` below an arm `null` with `when`:
     /// they stay `T?`, and the message that meets one says why.
     null_under_condition: Vec<String>,
-    /// Set by `method` for `a.equals(read b)` on a type whose `equals` the language makes: the
+    /// Set by `method` for `a.equals(b)` on a type whose `equals` the language makes: the
     /// call is then written `a == b`, which is what it is short for.
     equals_made: bool,
     /// The same of a call the language answers for a `flags enum`.
@@ -10062,6 +10106,10 @@ struct Checker<'a> {
     /// The lambda whose body is being checked, the innermost (choices 3013-3017): where it is
     /// written, and how many scopes were open where its own start. `ret` is what it returns.
     lambda: Option<(Span, usize)>,
+    /// What that lambda returns was found from the first value it returns (choice 3036): no
+    /// type is declared for it, so each value it returns says how it is given, and one that
+    /// is lent has `read` in front of it.
+    ret_found: bool,
     /// The call the head of the `for` being checked is, where one of an iterator function may
     /// stand (choice 2866), until that call is met.
     iter_head: std::cell::Cell<Option<Span>>,
@@ -10079,6 +10127,11 @@ struct Checker<'a> {
     /// The call being checked is the one an `await` is written in front of: it runs as part
     /// of this task, so what it borrows stays here.
     awaiting: bool,
+    /// Where the value being read is written, when what it is given to is declared a `read T`
+    /// (a parameter, what the function returns, a field, an item): a value written there is
+    /// lent, not moved. The declaration says it, so nothing is written in front of the value
+    /// (choice 3354).
+    lent_arg: Option<Span>,
     /// The `unsafe` being checked, if any: where its word is, and whether anything in it
     /// needed it.
     unsafe_at: Option<(Span, bool)>,
@@ -10452,6 +10505,7 @@ impl<'a> Checker<'a> {
             nulls: Vec::new(),
             gives: None,
             lambda: None,
+            ret_found: false,
             iter_head: std::cell::Cell::new(None),
             iter_found: std::cell::Cell::new(false),
             iter_callee: std::cell::Cell::new(0),
@@ -10470,6 +10524,7 @@ impl<'a> Checker<'a> {
             src: sets.src,
             is_async: false,
             awaiting: false,
+            lent_arg: None,
             unsafe_at: None,
             log_guarded: HashSet::new(),
             null_under_condition: Vec::new(),
@@ -10841,7 +10896,7 @@ impl<'a> Checker<'a> {
             return diag.hint(match (self.is_async, in_lock) {
                 (true, true) => format!("a `lock` block does not wait: make `{name}` before the block, and `await {name}.whenAll()` after it"),
                 (false, true) => format!("a `lock` block does not wait: make `{name}` before the block, and `{name}.whenAll().wait()` after it"),
-                (true, false) => format!("`await {name}.whenAll()`; to cut them after a time, `await {name}.whenAll(read token)`"),
+                (true, false) => format!("`await {name}.whenAll()`; to cut them after a time, `await {name}.whenAll(token)`"),
                 (false, false) => format!("`{name}.whenAll().wait()`"),
             });
         }
@@ -10946,7 +11001,7 @@ impl<'a> Checker<'a> {
     }
 
     /// Asked what may be written at `HOLE` (choice 2527) in a lambda that is an argument of a
-    /// call cut short where it is being written, `best(read xs, x => `: the call is refused for
+    /// call cut short where it is being written, `best(xs, x => `: the call is refused for
     /// the arguments it lacks before any is read, and a lambda read alone has no types for its
     /// parameters. Its body is read first, on a copy, with the types its parameter gives them,
     /// as it is read to find what it returns, so that they are seen at the place.
@@ -11489,7 +11544,7 @@ impl<'a> Checker<'a> {
             // field of those types is.
             match read {
                 Some(found) => self.coerce(&mut init.value, found, &info.fields[position].1)?,
-                None => self.typed(&mut init.value, &info.fields[position].1)?,
+                None => self.given(&mut init.value, &info.fields[position].1, Given::Field)?,
             }
             if let Some(width) = info.shape.bits[position] {
                 fits_bits(&init.value, &info.fields[position].1, width)?;
@@ -11928,7 +11983,7 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Field { .. } | ExprKind::Index { .. } => match self.through_borrow(expr) {
                 true => self.lent_through(expr, mutable, expr.span),
-                // A part of a value with no name (`wrap(read text).text`) carries what that
+                // A part of a value with no name (`wrap(text).text`) carries what that
                 // value borrowed (choice 1592).
                 false if store_path(expr).is_none() && (expr.ty.is_borrow() || self.holds(&expr.ty)) => self.loans_of(base_of(expr), mutable),
                 // A part that only carries a borrow (`p.a`, a `Word<from source>`) is not behind
@@ -12132,7 +12187,7 @@ impl<'a> Checker<'a> {
         self.stores_loans(target, value, loans, adds)
     }
 
-    /// A copy of a value lent is put into a place (`counts.getOrAdd(read word, 0)` keeps a copy
+    /// A copy of a value lent is put into a place (`counts.getOrAdd(word, 0)` keeps a copy
     /// of `word` as the key when it is not there, choice 2988): the copy holds what the value
     /// borrowed, not the loan of the value, which ends with the call.
     fn stores_copy(&mut self, target: &Expr, value: &Expr) -> Res<()> {
@@ -12151,7 +12206,7 @@ impl<'a> Checker<'a> {
         // is held by what that place borrows from, which outlives the line or the carrier
         // (choice 1592).
         let own_borrow = store_path(target).and_then(|(name, _)| self.var_named(name)).is_some_and(|var| var.declared.is_borrow());
-        // A value that takes the place of a borrow (`w.text = read other`, `swap(ref xs[0], ref
+        // A value that takes the place of a borrow (`w.text = other`, `swap(ref xs[0], ref
         // ys[0])` in a `List<read string>`) is held where that borrow was: only a place reached
         // through a borrow puts it in what that borrow borrows. One more item for a list that a
         // field borrows (`w.items.add(x)`) goes into that list (choice 2601).
@@ -13646,6 +13701,13 @@ impl<'a> Checker<'a> {
                         look_through_boxes(value, &mut found);
                         self.coerce(value, found, &target_ty)?;
                     }
+                    // A field or an item declared a `read T` is given a value as a literal gives
+                    // it one: lent, with no word (choice 3358). A variable that holds a borrow is
+                    // pointed at another with `read`, as `var` made it one.
+                    (None, _) if !matches!(target.kind, ExprKind::Var(_)) => {
+                        let how = if matches!(target.kind, ExprKind::Index { .. }) { Given::Item } else { Given::Field };
+                        self.given(value, &target_ty, how)?;
+                    }
                     _ => {
                         self.typed(value, &target_ty)?;
                     }
@@ -14229,7 +14291,7 @@ impl<'a> Checker<'a> {
                 self.block_with(body, &[], vec![(name.clone(), ty, *name_span)])?;
             }
             StmtKind::Lock { items, when, awaited, body, token, cancelled } => {
-                // `lock (read token) ... when ... { } cancelled { }` (2386): the token is lent
+                // `lock (token) ... when ... { } cancelled { }` (2386): the token is lent
                 // before the locks are taken.
                 if let Some(token) = token {
                     if when.is_none() {
@@ -14596,7 +14658,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// `for x in items(read xs) { ... }`, the call one of an iterator function, which gives
+    /// `for x in items(xs) { ... }`, the call one of an iterator function, which gives
     /// `item` to each round. What the call is lent stays lent until the loop ends (choice
     /// 2872): the function is in the middle of its work whenever the body runs. An item it
     /// lends comes from where a returned borrow would (2870, 2871). Gives whether the loop
@@ -14949,6 +15011,9 @@ impl<'a> Checker<'a> {
         self.forget_narrowing_of_assigned(&lambda.body, None);
         let base = self.scopes.len();
         let saved_ret = std::mem::replace(&mut self.ret, (*ret).clone());
+        // Its type is being found, or was, by a reading of a copy of it (`lambda_result`).
+        let found_ret = is_to_find(&ret) || FOUND_RESULTS.with(|found| found.borrow().contains_key(&(span.start, span.end)));
+        let saved_found = std::mem::replace(&mut self.ret_found, found_ret);
         let saved_async = std::mem::replace(&mut self.is_async, waits);
         let saved_gives = self.gives.take();
         let saved_loops = std::mem::take(&mut self.loop_cx);
@@ -14964,6 +15029,7 @@ impl<'a> Checker<'a> {
         self.borrows.loops.pop();
         // The type found for what it returns (choice 3036): none, when no value is returned.
         let found = std::mem::replace(&mut self.ret, saved_ret);
+        self.ret_found = saved_found;
         if is_to_find(&ret) {
             let found = if is_to_find(&found) { Ty::Void } else { found };
             lambda.func = Ty::Func(params.clone(), Box::new(found), waits);
@@ -15069,7 +15135,7 @@ impl<'a> Checker<'a> {
                     .hint(format!("give the value itself: `yield {inner} {}(...)`", short_name(&self.func_name))));
             }
         }
-        self.typed(value, &item)?;
+        self.given(value, &item, Given::Yielded)?;
         if self.holds(&item) {
             // As a returned borrow: `ret` is what `returned_borrow` reads.
             let ret = std::mem::replace(&mut self.ret, item);
@@ -15125,7 +15191,13 @@ impl<'a> Checker<'a> {
                             .hint(format!("return the value itself: `{inner} {short}(...)`")));
                     }
                 }
-                self.typed(value, &ret)?;
+                // Where the type is declared, it says that the value is lent, as a parameter
+                // says it of an argument. A type found from a value declares nothing: each
+                // value says it, with `read` in front of it.
+                match self.ret_found {
+                    true => self.typed(value, &ret)?,
+                    false => self.given(value, &ret, Given::Returned)?,
+                }
                 match self.holds(&ret) {
                     true => self.returned_borrow(value),
                     false => Ok(()),
@@ -15628,6 +15700,99 @@ impl<'a> Checker<'a> {
 
     // ---- expressions ----
 
+    /// Checks an argument of a call and makes it fit its parameter, as `typed` does. One given
+    /// to a `read T` parameter is lent (choice 3354): the parameter says that it only looks, so
+    /// the call does not say it again.
+    fn arg(&mut self, arg: &mut Expr, param: &Ty) -> Res<()> {
+        self.given(arg, param, Given::Arg)
+    }
+
+    /// `arg` for any value given where a type is declared for it: a parameter, what the
+    /// function returns, a field, an item (choice 3357). Where the type is a `read T` the
+    /// value is lent, and a `read` written in front of it is a mistake (choice 3355): there is
+    /// one way to write it.
+    fn given(&mut self, value: &mut Expr, declared: &Ty, how: Given) -> Res<()> {
+        let lends = matches!(declared, Ty::Read(_));
+        let written = if lends { read_written(value) } else { None };
+        let outer = std::mem::replace(&mut self.lent_arg, lends.then_some(value.span));
+        let checked = self.typed(value, declared);
+        self.lent_arg = outer;
+        checked?;
+        match written {
+            Some(written) => Err(self.read_not_written(written, &how.lent(declared))),
+            None => Ok(()),
+        }
+    }
+
+    /// `expr` for an argument that says what a type parameter of its parameter is: read with
+    /// nothing expected of it, and lent as `arg` lends it.
+    fn arg_found(&mut self, arg: &mut Expr, param: &Ty, expected: Option<&Ty>) -> Res<Ty> {
+        self.given_found(arg, param, expected, Given::Arg)
+    }
+
+    /// `arg_found` for any value given where a type is declared for it, as `given` is `arg`
+    /// for any.
+    fn given_found(&mut self, value: &mut Expr, declared: &Ty, expected: Option<&Ty>, how: Given) -> Res<Ty> {
+        let lends = matches!(declared, Ty::Read(_));
+        let written = if lends { read_written(value) } else { None };
+        let outer = std::mem::replace(&mut self.lent_arg, lends.then_some(value.span));
+        let found = self.expr(value, expected);
+        self.lent_arg = outer;
+        let found = found?;
+        match written {
+            // A parameter that takes a borrow of whatever type is told by what it was given.
+            Some(written) => Err(self.read_not_written(written, &how.lent(if *declared.strip_borrow() == Ty::Void { &found } else { declared }))),
+            None => Ok(found),
+        }
+    }
+
+    /// A `read` left in front of an argument of a call that was checked: one of a function of
+    /// the language that reads its argument in a way of its own. What a call only looks at is
+    /// lent with no word, whichever function it is of (choice 3355).
+    fn no_read_at_the_call(&self, written: &[(Span, usize)]) -> Res<()> {
+        match written.first() {
+            Some(written) => Err(self.read_not_written(*written, "a call lends what its function only looks at")),
+            None => Ok(()),
+        }
+    }
+
+    /// The mistake of a `read` that `read_written` found: what follows the word is lent as it
+    /// is written, for the reason `why` gives, and the fix takes the word out.
+    fn read_not_written(&self, (span, value): (Span, usize), why: &str) -> Diag {
+        Diag::error(span, format!("{why}, so `read` is not written in front of it")).hint_fix(span, &self.src[value..span.end])
+    }
+
+    /// `coerce` for an argument read by `arg_found`, or by `expr`: one given to a `read T`
+    /// parameter is lent as `arg` lends it.
+    fn arg_fits(&mut self, arg: &mut Expr, found: Ty, param: &Ty) -> Res<()> {
+        let outer = std::mem::replace(&mut self.lent_arg, matches!(param, Ty::Read(_)).then_some(arg.span));
+        let fits = self.coerce(arg, found, param);
+        self.lent_arg = outer;
+        fits
+    }
+
+    /// `operand` for an argument that `name`, a function of the language, only looks at
+    /// (`print`, `write`, `same`, `panic`): a `read` in front of it is a mistake, as at any
+    /// call (choice 3355).
+    fn looked(&mut self, arg: &mut Expr, expected: Option<&Ty>, name: &str) -> Res<Ty> {
+        let written = read_written(arg);
+        let ty = self.operand(arg, expected)?;
+        match written {
+            Some(written) => Err(self.read_not_written(written, &format!("`{name}` only looks at what it is given"))),
+            None => Ok(ty),
+        }
+    }
+
+    /// What `read` in front of a place checks before it lends it: the place is one that has an
+    /// address of its own.
+    fn lent_as_written(&self, place: &Expr) -> Res<()> {
+        self.raw_lent(place)?;
+        match not_lent(place, self.structs, self.src, false) {
+            Some(diag) => Err(diag),
+            None => Ok(()),
+        }
+    }
+
     /// Checks `expr` and makes it fit `expected`, inserting implicit conversions.
     fn typed(&mut self, expr: &mut Expr, expected: &Ty) -> Res<()> {
         let found = self.expr(expr, Some(expected))?;
@@ -15821,7 +15986,7 @@ impl<'a> Checker<'a> {
         };
         let bare_simple = is_simple(bare_of);
         let bare = |method: bool| lent_operand(bare_of, &self.src[bare_of.span.start..bare_of.span.end], method);
-        match (&found, expected) {
+        let fits = match (&found, expected) {
             // An atomic value is read and written by its methods, each one step.
             (Ty::Atomic(_), _) if !matches!(expected.strip_borrow(), Ty::Atomic(_)) => mismatch(Some(format!("read it: `{text}.load()`"))),
             (Ty::Read(inner) | Ty::Ref(inner), _) if matches!(**inner, Ty::Atomic(_)) && !matches!(expected.strip_borrow(), Ty::Atomic(_)) => {
@@ -16027,6 +16192,9 @@ impl<'a> Checker<'a> {
             }
             (Ty::Fmt, Ty::Str) => Err(Diag::error(expr.span, "expected `string`; `$\"...\"` does not become a `string` on its own")
                 .hint("add `.toString()` at the end; that is where the allocation shows")),
+            // Given where a `read string` is declared, the `string` made is lent as it is.
+            (Ty::Fmt, Ty::Read(inner)) if **inner == Ty::Str && self.lent_arg == Some(expr.span) => Err(Diag::error(expr.span, "expected `read string`; `$\"...\"` does not become a `string` on its own")
+                .hint(format!("make the `string`: `{text}.toString()`; that is where the allocation shows"))),
             (Ty::Fmt, Ty::Read(inner)) if **inner == Ty::Str => Err(Diag::error(expr.span, "expected `read string`; `$\"...\"` does not become a `string` on its own")
                 .hint(format!("make the `string` and lend it: `read {text}.toString()`; that is where the allocation shows"))),
             // A borrow of a `T?` where a `T?` goes (`int? first = xs.get(0)`): a copyable value is
@@ -16205,7 +16373,24 @@ impl<'a> Checker<'a> {
             // `Point* p = Point { ... }`: a value is put on the heap only where `new` says so (#37).
             (_, Ty::Ptr(inner)) if found == **inner => mismatch(Some(format!("a `{expected}` is made with `new`: `new {text}`"))),
             _ => mismatch(None),
+        };
+        // An argument given to a `read T` parameter that does not go there as it is: it is
+        // lent, as `read` in front of it lends it, and goes there if the borrow does.
+        let lends = fits.is_err() && self.lent_arg == Some(expr.span) && !expr.moved && !found.is_borrow() && !matches!(found, Ty::Void | Ty::Never | Ty::Null | Ty::Fmt);
+        if lends && matches!(expected, Ty::Read(_)) && lent_whole(expr) && !matches!(expr.kind, ExprKind::FuncRef(_)) {
+            let mut lent = expr.clone();
+            let borrow = Ty::Read(Box::new(found));
+            wrap(&mut lent, |inner| ExprKind::Borrow { mutable: false, expr: inner });
+            lent.ty = borrow.clone();
+            if self.coerce(&mut lent, borrow, expected).is_ok() {
+                if expr.is_place() {
+                    self.lent_as_written(expr)?;
+                }
+                *expr = lent;
+                return Ok(());
+            }
         }
+        fits
     }
 
     /// The hint for a `T?` where a `bool` goes: a `T?` is no condition, `x is not null` is
@@ -17087,7 +17272,7 @@ impl<'a> Checker<'a> {
     }
 
     /// Checks an expression whose value is used. A variable of a non-copyable type is moved.
-    /// `a.compare(read b)` or `a.equals(read b)` that a generic function wrote on values of one of
+    /// `a.compare(b)` or `a.equals(b)` that a generic function wrote on values of one of
     /// its type parameters, in a copy of it (choice 2842), made what it means for the type of the
     /// copy. A number, a `char`, a text, a `bool`, a struct and a union or an enum have the method
     /// by name, and the call stays. A distinct type has the operators of its base and none of its
@@ -17140,25 +17325,27 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// The other value of `a.compare(read b)` or `a.equals(read b)` on a number, a `char`, a text
-    /// or a `bool`, lent in its box, an `int* b` (choice 3231): a borrow of what the box owns, as
-    /// a method of a struct is lent it. One box, and one that is lent: a box given whole is no
-    /// value, and the error says to lend it.
-    fn lent_box_opened(&mut self, other: &mut Expr, ty: &mut Ty, target: &Ty) -> Res<()> {
+    /// The other value of `a.compare(b)` or `a.equals(b)` on a number, a `char`, a text or a
+    /// `bool`, given in its box, an `int* b` (choice 3231): a borrow of what the box owns, as a
+    /// method of a struct is lent it, and with no word, as an argument given to a `read T`
+    /// parameter is lent (choice 3354). One box: a box of a box stays what it is, and the error
+    /// names it.
+    fn lent_box_opened(&mut self, other: &mut Expr, ty: &mut Ty) -> Res<()> {
+        let owned = match ty.strip_borrow() {
+            Ty::Ptr(owned) if !matches!(**owned, Ty::Ptr(_)) => (**owned).clone(),
+            _ => return Ok(()),
+        };
         if ty.is_borrow() {
-            // A box of a box stays what it is, and the error names it.
-            if matches!(ty.strip_borrow(), Ty::Ptr(inner) if !matches!(**inner, Ty::Ptr(_))) {
-                look_through_some_boxes(other, ty, 1);
-            }
+            look_through_some_boxes(other, ty, 1);
             return Ok(());
         }
-        match matches!(&*ty, Ty::Ptr(inner) if **inner == *target) {
-            true => self.coerce(other, ty.clone(), &Ty::Read(Box::new(target.clone()))),
-            false => Ok(()),
-        }
+        let lent = Ty::Read(Box::new(owned));
+        self.arg_fits(other, ty.clone(), &lent)?;
+        *ty = lent;
+        Ok(())
     }
 
-    /// The receiver of `a.equals(read b)`, `a.compare(read b)`, `a.clone()` or `a.encode(ref to)`
+    /// The receiver of `a.equals(b)`, `a.compare(b)`, `a.clone()` or `a.encode(ref to)`
     /// through the boxes of a value of a type parameter, `read T* a` (choice 3230): a `read` of
     /// the `T` they own, as these are called on what a `Square*` owns, when the `where` of `T`
     /// asks for the interface of the language that has the method. A copy looks through as many
@@ -17482,7 +17669,7 @@ impl<'a> Checker<'a> {
 
     /// The parts of a call, an index or a range are computed from left to right, and the call
     /// runs after the last one: what an earlier part lent must not be changed or moved by a
-    /// later one (`f(read xs[0], g(ref xs))`, `consume(read p, p)`, `s[change(ref s)..]`).
+    /// later one (`f(xs[0], g(ref xs))`, `consume(p, p)`, `s[change(ref s)..]`).
     /// A later part may read it.
     fn lent_to_the_end(&self, expr: &Expr, mark: usize) -> Res<()> {
         let (parts, what): (Vec<(&Expr, bool)>, &str) = match &expr.kind {
@@ -17493,7 +17680,7 @@ impl<'a> Checker<'a> {
                 (std::iter::once((&**recv, true)).chain(from.iter().chain(to.iter()).map(|bound| (&**bound, false))).collect(), "range")
             }
             // Every expression whose parts are computed one after another before it is made
-            // (choice 1592): `Word { text = read xs[0], n = g(ref xs) }`, `xs[0] == take(ref xs)`.
+            // (choice 1592): `Word { text = xs[0], n = g(ref xs) }`, `xs[0] == take(ref xs)`.
             ExprKind::StructLit { fields, .. } => (fields.iter().map(|field| (&field.value, false)).collect(), "value"),
             ExprKind::With { base, fields } => (std::iter::once((&**base, false)).chain(fields.iter().map(|field| (&field.value, false))).collect(), "value"),
             ExprKind::Variant { args, .. } | ExprKind::Tuple(args) => (args.iter().map(|arg| (arg, false)).collect(), "value"),
@@ -17699,6 +17886,13 @@ impl<'a> Checker<'a> {
             if !ty.is_copyable(self.copyable) {
                 // `xs[i]` reads the item where it is: what cannot be copied is lent.
                 if matches!(expr.kind, ExprKind::Index { .. }) {
+                    wrap(expr, |inner| ExprKind::Borrow { mutable: false, expr: inner });
+                    return Ok(Ty::Read(Box::new(ty)));
+                }
+                // An argument given to a `read T` parameter is lent, not moved: what `read`
+                // in front of it does.
+                if self.lent_arg == Some(span) && !ty.is_borrow() {
+                    self.lent_as_written(expr)?;
                     wrap(expr, |inner| ExprKind::Borrow { mutable: false, expr: inner });
                     return Ok(Ty::Read(Box::new(ty)));
                 }
@@ -18072,7 +18266,7 @@ impl<'a> Checker<'a> {
                                 return Err(Diag::error(given.span, "an item of a `List` is one value, written without braces")
                                     .hint("`List<int> { 1, 2 }`"));
                             }
-                            self.typed(&mut given.values[0], item)?;
+                            self.given(&mut given.values[0], item, Given::Item)?;
                         }
                     }
                     Ty::Set(item) => {
@@ -18081,7 +18275,7 @@ impl<'a> Checker<'a> {
                                 return Err(Diag::error(given.span, "an item of a `HashSet` is one value, written without braces")
                                     .hint("`HashSet<int> { 1, 2 }`"));
                             }
-                            self.typed(&mut given.values[0], item)?;
+                            self.given(&mut given.values[0], item, Given::Item)?;
                         }
                     }
                     Ty::Map(key, value) => {
@@ -18090,7 +18284,7 @@ impl<'a> Checker<'a> {
                                 return Err(Diag::error(given.span, "an item of a `HashMap` is a key and a value, in braces of their own")
                                     .hint("`HashMap<string, int> { {\"x\", 10}, {\"y\", 20} }`"));
                             };
-                            self.typed(key_given, key)?;
+                            self.given(key_given, key, Given::Item)?;
                             self.typed(value_given, value)?;
                         }
                     }
@@ -18136,7 +18330,7 @@ impl<'a> Checker<'a> {
                             return Err(diag);
                         }
                         for given in items.iter_mut() {
-                            self.typed(given, item)?;
+                            self.given(given, item, Given::Item)?;
                         }
                     }
                     // An array of arrays is filled item by item of the innermost array (2392).
@@ -18406,7 +18600,14 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Call { name, name_span, args, callee } => {
                 self.hole_in(args);
+                let written: Vec<(Span, usize)> = args.iter().filter_map(read_written).collect();
                 let ty = self.call(name, *name_span, args, callee, span)?;
+                // After the `...` of a function of C nothing declares how a value goes, and
+                // the word in front of it says it (choice 3360); its parameters are checked
+                // as any are.
+                if !matches!(callee, Callee::Variadic(_)) {
+                    self.no_read_at_the_call(&written)?;
+                }
                 // A generic function runs as its copy for the types of this call.
                 if let Some(copy) = self.copy_called.take() {
                     *name = copy;
@@ -18433,6 +18634,7 @@ impl<'a> Checker<'a> {
                     }
                 }
                 let mark = self.names.mark();
+                let written: Vec<(Span, usize)> = args.iter().filter_map(read_written).collect();
                 let found = self.method(recv, name, *name_span, args, callee, span);
                 // A member of the language's own in a call being written, refused for the
                 // arguments it does not have yet: what the language server shows the parameters
@@ -18445,6 +18647,7 @@ impl<'a> Checker<'a> {
                     }
                 }
                 let ty = found?;
+                self.no_read_at_the_call(&written)?;
                 // Types written after the name of a method the language has: none takes them.
                 if let Callee::Typed(types) = &*callee {
                     return Err(self.no_types_taken(name, types, *name_span));
@@ -18495,7 +18698,7 @@ impl<'a> Checker<'a> {
                     };
                     return Ok(ty);
                 }
-                // `a.equals(read b)` made by the language is `a == b` (choice 2213).
+                // `a.equals(b)` made by the language is `a == b` (choice 2213).
                 if std::mem::take(&mut self.equals_made) {
                     let ExprKind::Method { recv, mut args, .. } = std::mem::replace(&mut expr.kind, ExprKind::Null) else { unreachable!("a method call") };
                     let other = args.pop().expect("one argument");
@@ -18637,7 +18840,7 @@ impl<'a> Checker<'a> {
                                     Expr { kind, span, ty: Ty::Void, moved: false }
                                 }
                             };
-                            self.typed(&mut value, field_ty)?;
+                            self.given(&mut value, field_ty, Given::Field)?;
                             value
                         }
                     };
@@ -19324,7 +19527,7 @@ impl<'a> Checker<'a> {
             Some(args) if self.names.templates.contains_key(owner) => return self.generic_variant(owner, position, name_span, args).map(|made| (position, made)),
             Some(args) => {
                 for (arg, (_, ty)) in args.iter_mut().zip(fields) {
-                    self.typed(arg, ty)?;
+                    self.given(arg, ty, Given::Carried)?;
                 }
             }
         }
@@ -19355,11 +19558,11 @@ impl<'a> Checker<'a> {
         for (place, (_, field)) in fields.iter().enumerate() {
             let arg = &mut args[place];
             if !open_in(field, generics, &given) {
-                self.typed(arg, &of(field, &given))?;
+                self.given(arg, &of(field, &given), Given::Carried)?;
                 continue;
             }
             let before: Vec<bool> = given.iter().map(Option::is_some).collect();
-            let found = self.expr(arg, None)?;
+            let found = self.given_found(arg, field, None, Given::Carried)?;
             infer(field, &found, generics, &mut given);
             for (at, was) in before.iter().enumerate() {
                 if !was && given[at].is_some() {
@@ -19369,7 +19572,7 @@ impl<'a> Checker<'a> {
             self.found_refused(short, generics, &before, &given, arg.span, false)?;
             match open_in(field, generics, &given) {
                 true => waiting.push((place, found)),
-                false => self.coerce(arg, found, &of(field, &given))?,
+                false => self.arg_fits(arg, found, &of(field, &given))?,
             }
         }
         if let Some(place) = given.iter().position(Option::is_none) {
@@ -19387,7 +19590,7 @@ impl<'a> Checker<'a> {
         let made = instance(owner, &types);
         let fields = &enums[made.as_str()].variants[position].1;
         for (place, found) in waiting {
-            self.coerce(&mut args[place], found, &fields[place].1)?;
+            self.arg_fits(&mut args[place], found, &fields[place].1)?;
         }
         Ok(Ty::Enum(made))
     }
@@ -19416,8 +19619,8 @@ impl<'a> Checker<'a> {
             (true, _) if ok == Ty::Void => {
                 return Err(Diag::error(span, format!("success carries no value in `Result<void, {error}>`")).hint_fix(span, "Ok()"));
             }
-            (true, [value]) => self.typed(value, &ok)?,
-            (false, [cause]) => self.typed(cause, &error)?,
+            (true, [value]) => self.given(value, &ok, Given::Carried)?,
+            (false, [cause]) => self.given(cause, &error, Given::Carried)?,
             (true, args) => {
                 return Err(Diag::error(span, format!("`Ok` carries one value, the `{ok}`; {} given", args.len())));
             }
@@ -20521,7 +20724,7 @@ impl<'a> Checker<'a> {
             }
             (false, Some(at)) => {
                 return Err(Diag::error(at, "a `cancelled` arm runs once the token of the `select` is cancelled, and this `select` is given none")
-                    .hint("`select (read token) { ... }`, or leave the arm out"));
+                    .hint("`select (token) { ... }`, or leave the arm out"));
             }
             _ => {}
         }
@@ -20625,7 +20828,7 @@ impl<'a> Checker<'a> {
         let not_channel = |span: Span| {
             Diag::error(span, "an arm of a `select` receives from a channel or sends into one")
                 .hint("`jobs.receive() as job => ...`, `results.send(value) => ...`, `ended => ...`")
-                .note("a task is waited for with `Task.whenAny`, and a time limit is a token: `select (read token) { ... cancelled => ... }`")
+                .note("a task is waited for with `Task.whenAny`, and a time limit is a token: `select (token) { ... cancelled => ... }`")
         };
         if !matches!(&call.kind, ExprKind::Method { name, .. } if matches!(name.as_str(), "receive" | "send" | "receiveAsync" | "sendAsync")) {
             // `jobs.` being written (choice 2527): the type of what is in front is noted.
@@ -20654,7 +20857,7 @@ impl<'a> Checker<'a> {
             Callee::Chan(_, true) => {
                 let token = args.last().map_or(call.span, |token| token.span);
                 Err(Diag::error(token, "an arm of a `select` takes no token: the `select` takes one for all of its arms")
-                    .hint("`select (read token) { ... cancelled => ... }`"))
+                    .hint("`select (token) { ... cancelled => ... }`"))
             }
             Callee::Chan(ChanCall::Receive, false) | Callee::ChanAsync(ChanCall::Receive, false) if receives => Ok(()),
             Callee::Chan(ChanCall::Send, false) | Callee::ChanAsync(ChanCall::Send, false) if !receives => Ok(()),
@@ -21717,7 +21920,7 @@ impl<'a> Checker<'a> {
     fn args(&mut self, name: &str, args: &mut [Expr], params: &[Ty], span: Span) -> Res<()> {
         takes(name, params.len(), args.len(), span)?;
         for (arg, param) in args.iter_mut().zip(params) {
-            self.typed(arg, param)?;
+            self.arg(arg, param)?;
         }
         self.lent_twice(None, args, params)
     }
@@ -21770,7 +21973,7 @@ impl<'a> Checker<'a> {
             // `printError(x)` writes like `print`, to the standard error.
             "print" | "printError" => {
                 arity(1)?;
-                let ty = self.operand(&mut args[0], None)?;
+                let ty = self.looked(&mut args[0], None, name)?;
                 self.printable(&ty, args[0].span)?;
                 Ok(Ty::Void)
             }
@@ -21778,7 +21981,7 @@ impl<'a> Checker<'a> {
             // system would cut to its last eight bits (`exit(256)` is 0) is a compile error.
             "exit" => {
                 arity(1)?;
-                self.typed(&mut args[0], &Ty::Int(IntTy::Byte)).map_err(|diag| diag.note("an exit code is a `byte`: the system keeps eight bits, so 256 would end as 0"))?;
+                self.arg(&mut args[0], &Ty::Int(IntTy::Byte)).map_err(|diag| diag.note("an exit code is a `byte`: the system keeps eight bits, so 256 would end as 0"))?;
                 self.unclosed(0, Some((span, "exit")))?;
                 Ok(Ty::Never)
             }
@@ -21790,7 +21993,7 @@ impl<'a> Checker<'a> {
                     arity(1).map_err(|diag| diag.note("`assert` writes the condition as its message").hint(format!("for a message of your own: `if !({condition}) {{ panic({message}) }}`")))?;
                 }
                 arity(1)?;
-                self.typed(&mut args[0], &Ty::Bool)?;
+                self.arg(&mut args[0], &Ty::Bool)?;
                 self.shown_by_assert(&mut args[0]);
                 Ok(Ty::Void)
             }
@@ -21809,7 +22012,7 @@ impl<'a> Checker<'a> {
                 }
                 let limited = args.len() == 1;
                 if limited {
-                    self.typed(&mut args[0], &Ty::Int(IntTy::Int)).map_err(|diag| diag.note("the limit of a group is an `int`: how many of its tasks may run before `whenRoom` waits"))?;
+                    self.arg(&mut args[0], &Ty::Int(IntTy::Int)).map_err(|diag| diag.note("the limit of a group is an `int`: how many of its tasks may run before `whenRoom` waits"))?;
                     let written = match &args[0].kind {
                         ExprKind::Int(value, _) => Some(*value),
                         ExprKind::Unary(UnOp::Neg, inner) => match &inner.kind {
@@ -21834,7 +22037,7 @@ impl<'a> Checker<'a> {
                 arity(2)?;
                 let mut found = Vec::new();
                 for arg in args.iter_mut() {
-                    let ty = self.operand(arg, None)?;
+                    let ty = self.looked(arg, None, "same")?;
                     match ty.strip_borrow() {
                         Ty::Shared(behind, _) => found.push((**behind).clone()),
                         Ty::Nullable(inner) if matches!(**inner, Ty::Shared(..)) => {
@@ -21868,7 +22071,7 @@ impl<'a> Checker<'a> {
             }
             "panic" => {
                 arity(1)?;
-                let ty = self.operand(&mut args[0], None)?;
+                let ty = self.looked(&mut args[0], None, "panic")?;
                 if !matches!(ty.strip_borrow(), Ty::Str | Ty::Fmt) {
                     return Err(Diag::error(args[0].span, format!("`panic` needs a string, found `{ty}`")));
                 }
@@ -22033,11 +22236,11 @@ impl<'a> Checker<'a> {
             }
             if !open_in(param, generics, &given) {
                 let expected = of(param, &given);
-                self.typed(arg, &expected).map_err(|diag| self.other_types(diag, short, generics, &given, &from_arg, arg.span, param, Span::new(name_span.end, span.end)))?;
+                self.arg(arg, &expected).map_err(|diag| self.other_types(diag, short, generics, &given, &from_arg, arg.span, param, Span::new(name_span.end, span.end)))?;
                 continue;
             }
             let before: Vec<bool> = given.iter().map(Option::is_some).collect();
-            let found = self.expr(arg, None)?;
+            let found = self.arg_found(arg, param, None)?;
             infer(param, &found, generics, &mut given);
             for (at, was) in before.iter().enumerate() {
                 if !was && given[at].is_some() {
@@ -22047,7 +22250,7 @@ impl<'a> Checker<'a> {
             self.found_refused(short, generics, &before, &given, arg.span, true)?;
             match open_in(param, generics, &given) {
                 true => waiting.push((place, found)),
-                false => self.coerce(arg, found, &of(param, &given))?,
+                false => self.arg_fits(arg, found, &of(param, &given))?,
             }
         }
         self.lambda_results(short, args, &lambdas, &sig.params, generics, &mut given, true, &mut |at, span| from_arg[at] = Some(span))?;
@@ -22061,10 +22264,10 @@ impl<'a> Checker<'a> {
         let types: Vec<Ty> = given.into_iter().map(|ty| ty.expect("every one is found")).collect();
         let given: Vec<Option<Ty>> = types.iter().cloned().map(Some).collect();
         for (place, found) in waiting {
-            self.coerce(&mut args[place], found, &of(&sig.params[place], &given))?;
+            self.arg_fits(&mut args[place], found, &of(&sig.params[place], &given))?;
         }
         for place in lambdas {
-            self.typed(&mut args[place], &of(&sig.params[place], &given))?;
+            self.arg(&mut args[place], &of(&sig.params[place], &given))?;
         }
         let params: Vec<Ty> = sig.params.iter().map(|param| of(param, &given)).collect();
         self.defaults_left_out(&mut args[written_args..], &params[written_args..], generics, &types)?;
@@ -22792,7 +22995,7 @@ impl<'a> Checker<'a> {
                 ExprKind::RawCast { expr, .. } => pointer(expr),
                 _ => pointer(arg),
             };
-            let checked = self.typed(arg, param);
+            let checked = self.arg(arg, param);
             self.extern_arg = false;
             checked?;
         }
@@ -22879,7 +23082,7 @@ impl<'a> Checker<'a> {
                 false => diag.hint(format!("make `{}` async (`async` in front of it), or wait for the task here: `{text}.wait()`", short_name(&self.func_name))),
             });
         }
-        // `await stock.load(read xs)`: the function of a module is a call too.
+        // `await stock.load(xs)`: the function of a module is a call too.
         self.unqualify(inner);
         let (ty, is_place) = match self.place(inner)? {
             Some((ty, _)) => (ty, true),
@@ -23029,11 +23232,11 @@ impl<'a> Checker<'a> {
                 continue;
             }
             if !open_in(param, generics, &given) {
-                self.typed(arg, &of(param, &given))?;
+                self.arg(arg, &of(param, &given))?;
                 continue;
             }
             let before: Vec<bool> = given.iter().map(Option::is_some).collect();
-            let found = self.expr(arg, None)?;
+            let found = self.arg_found(arg, param, None)?;
             infer(param, &found, generics, &mut given);
             for (at, was) in before.iter().enumerate() {
                 if !was && given[at].is_some() {
@@ -23043,7 +23246,7 @@ impl<'a> Checker<'a> {
             self.found_refused(short, generics, &before, &given, arg.span, false)?;
             match open_in(param, generics, &given) {
                 true => waiting.push((place, found)),
-                false => self.coerce(arg, found, &of(param, &given))?,
+                false => self.arg_fits(arg, found, &of(param, &given))?,
             }
         }
         self.lambda_results(short, args, &lambdas, &sig.params, generics, &mut given, false, &mut |at, span| from[at] = span)?;
@@ -23084,10 +23287,10 @@ impl<'a> Checker<'a> {
             }
         };
         for (place, found) in waiting {
-            self.coerce(&mut args[place], found, &sig.params[place])?;
+            self.arg_fits(&mut args[place], found, &sig.params[place])?;
         }
         for place in lambdas {
-            self.typed(&mut args[place], &sig.params[place])?;
+            self.arg(&mut args[place], &sig.params[place])?;
         }
         for (value, param) in args.iter_mut().zip(&sig.params).skip(written_args) {
             self.typed(value, param)?;
@@ -23266,14 +23469,14 @@ impl<'a> Checker<'a> {
     /// `Task.run(work, a, b)`: starts `work(a, b)` as a task of its own. The arguments are
     /// checked as in a call; what the function takes and gives follows the thread rule.
     fn task_run(&mut self, name: &str, name_span: Span, args: &mut [Expr], callee: &mut Callee, span: Span, awaited: bool) -> Res<Ty> {
-        // `Task.delay(ms)`: a task that only lets time go by. `Task.delay(ms, read token)`
+        // `Task.delay(ms)`: a task that only lets time go by. `Task.delay(ms, token)`
         // ends early when the token is cancelled, and says which way it ended.
         if name == "delay" {
             if args.is_empty() || args.len() > 2 {
                 return Err(Diag::error(span, format!("`Task.delay` takes 1 or 2 arguments, {} given", args.len()))
-                    .hint("`Task.delay(100)` ends after 100 milliseconds; `Task.delay(100, read token)` ends early when the token is cancelled"));
+                    .hint("`Task.delay(100)` ends after 100 milliseconds; `Task.delay(100, token)` ends early when the token is cancelled"));
             }
-            self.typed(&mut args[0], &Ty::Int(IntTy::Int)).map_err(|diag| {
+            self.arg(&mut args[0], &Ty::Int(IntTy::Int)).map_err(|diag| {
                 // `Duration` is the language's own type, so the message names no other.
                 let span_given = diag.msg.ends_with("found `Duration`");
                 let diag = diag.note("`Task.delay(ms)` takes the milliseconds as an `int`");
@@ -23510,7 +23713,7 @@ impl<'a> Checker<'a> {
         }
         let orders = self.orders(op, args, values, most, span)?;
         for arg in args.iter_mut() {
-            self.typed(arg, item)?;
+            self.arg(arg, item)?;
         }
         let order = orders.first().map_or(Order::SequentiallyConsistent, |(order, _)| *order);
         let refused = match op {
@@ -23580,7 +23783,7 @@ impl<'a> Checker<'a> {
         Ok(Ty::Void)
     }
 
-    /// `CancellationSource.after(ms)` and `CancellationSource.linked(read token)` (1775):
+    /// `CancellationSource.after(ms)` and `CancellationSource.linked(token)` (1775):
     /// functions of the source type. The token type has only its constant, `CancellationToken.None`.
     fn cancel_static(&mut self, owner: &str, name: &str, name_span: Span, args: &mut [Expr], callee: &mut Callee, span: Span) -> Res<Ty> {
         if owner == "CancellationToken" {
@@ -23599,14 +23802,14 @@ impl<'a> Checker<'a> {
             let diag = Diag::error(name_span, format!("`CancellationSource` has the functions `after` and `linked`, not `{name}`"));
             return Err(match name {
                 "create" | "new" => diag.hint("`CancellationSource()` makes a source"),
-                "createLinkedTokenSource" | "child" | "childOf" | "withParent" => diag.hint("`CancellationSource.linked(read token)` is cancelled when the token's source is"),
+                "createLinkedTokenSource" | "child" | "childOf" | "withParent" => diag.hint("`CancellationSource.linked(token)` is cancelled when the token's source is"),
                 _ => diag.hint("`CancellationSource.after(ms)` cancels itself after that many milliseconds"),
             });
         }
         if args.len() != 1 {
             return Err(Diag::error(span, format!("`CancellationSource.after` takes 1 argument, {} given", args.len())));
         }
-        self.typed(&mut args[0], &Ty::Int(IntTy::Int)).map_err(|diag| diag.note("`CancellationSource.after(ms)` takes the milliseconds as an `int`"))?;
+        self.arg(&mut args[0], &Ty::Int(IntTy::Int)).map_err(|diag| diag.note("`CancellationSource.after(ms)` takes the milliseconds as an `int`"))?;
         *callee = Callee::Cancel(CancelCall::After);
         Ok(Ty::Source)
     }
@@ -23647,7 +23850,7 @@ impl<'a> Checker<'a> {
                 return Err(Diag::error(span, format!("`cancelAfter` takes 1 argument, {} given", args.len()))
                     .hint(format!("`{}.cancelAfter(30000)` cancels it 30 seconds from now", &self.src[recv.span.start..recv.span.end])));
             }
-            self.typed(&mut args[0], &Ty::Int(IntTy::Int)).map_err(|diag| diag.note("`cancelAfter(ms)` takes the milliseconds as an `int`"))?;
+            self.arg(&mut args[0], &Ty::Int(IntTy::Int)).map_err(|diag| diag.note("`cancelAfter(ms)` takes the milliseconds as an `int`"))?;
         } else if !args.is_empty() {
             return Err(Diag::error(span, format!("`{name}` takes 0 arguments, {} given", args.len())));
         }
@@ -23759,7 +23962,7 @@ impl<'a> Checker<'a> {
                         true => format!("`await {text}.whenAll()` waits for its tasks"),
                         false => format!("`{text}.whenAll().wait()` waits for its tasks"),
                     }),
-                    "cancel" => diag.note("a group's tasks are cut where it is waited for: `whenAll(read token)` lets them go once the token is cancelled, and still waits for them"),
+                    "cancel" => diag.note("a group's tasks are cut where it is waited for: `whenAll(token)` lets them go once the token is cancelled, and still waits for them"),
                     "length" | "size" => diag.hint("`count()`"),
                     _ => meant_among(diag, name, &known, "methods"),
                 });
@@ -24711,10 +24914,11 @@ impl<'a> Checker<'a> {
         self.args(name, args, params, span)
     }
 
-    /// The token a built-in function looks at: `read token`. The function keeps a token of
-    /// its own for as long as it needs one, so the borrow ends with the call.
+    /// The token a built-in function looks at, lent as an argument given to a `read
+    /// CancellationToken` parameter is. The function keeps a token of its own for as long as
+    /// it needs one, so the borrow ends with the call.
     fn token_arg(&mut self, arg: &mut Expr) -> Res<()> {
-        self.typed(arg, &Ty::Read(Box::new(Ty::Token))).map_err(|diag| diag.note("a token is lent: `read token`, or `read source.token()`"))?;
+        self.arg(arg, &Ty::Read(Box::new(Ty::Token))).map_err(|diag| diag.note("a token is lent: `token`, or `source.token()`"))?;
         Ok(())
     }
 
@@ -25104,7 +25308,7 @@ impl<'a> Checker<'a> {
 
     /// `reader.info()`: what the system knows of the file a reader reads (`fstat`), done by the
     /// language's own module, which is given the reader through a `read` borrow
-    /// (`FileInfo.ofReader(read reader)`, choice 1873). No path is walked, so nothing waits, and it
+    /// (`FileInfo.ofReader(reader)`, choice 1873). No path is walked, so nothing waits, and it
     /// has no async version. Only a reader of a file has one: not the input of the program, nor
     /// the reader of a connection.
     fn reader_info(&mut self, recv: &mut Expr, target: &Ty, args: &mut Vec<Expr>, callee: &mut Callee, span: Span) -> Res<Ty> {
@@ -25407,7 +25611,7 @@ impl<'a> Checker<'a> {
                     *callee = Callee::ToCString;
                     return Ok(Ty::Result(Box::new(Ty::CString), Box::new(Ty::Struct(TEXT_ERROR.to_string()))));
                 }
-                // `string.join(", ", read names)`
+                // `string.join(", ", names)`
                 // `string.fromUtf8(bytes)`: the bytes looked at as text, if they are text.
                 if owner == "string" && name == "fromUtf8" {
                     let bytes = Ty::Read(Box::new(Ty::Slice(Box::new(Ty::Int(IntTy::Byte)))));
@@ -25420,12 +25624,14 @@ impl<'a> Checker<'a> {
                     if args.len() != 1 {
                         return Err(Diag::error(span, format!("`fromCString` takes 1 argument, {} given", args.len())));
                     }
-                    let found = self.expr(&mut args[0], None)?;
+                    let lent = Ty::Read(Box::new(Ty::CString));
+                    let found = self.arg_found(&mut args[0], &lent, None)?;
                     // A `CString` is a text with its zero byte: reading it needs no `unsafe`. One
-                    // C lends an `export` function is one C promised.
+                    // C lends an `export` function is one C promised. It is lent, as an argument
+                    // given to a `read CString` parameter is.
                     if *found.strip_borrow() == Ty::CString {
-                        if !matches!(found, Ty::Read(_) | Ty::Ref(_)) {
-                            return Err(Diag::error(args[0].span, "`string.fromCString` reads a `CString` it is lent").hint("lend it: `read text`"));
+                        if !found.is_borrow() {
+                            self.arg_fits(&mut args[0], found, &lent)?;
                         }
                         *callee = Callee::FromCString;
                         return Ok(Ty::Result(Box::new(Ty::Str), Box::new(Ty::Struct(TEXT_ERROR.to_string()))));
@@ -25651,7 +25857,7 @@ impl<'a> Checker<'a> {
                 return Ok(Ty::Void);
             }
         }
-        // `a.compare(read b)` and `a.equals(read b)` of a value of a type parameter (choice 2842):
+        // `a.compare(b)` and `a.equals(b)` of a value of a type parameter (choice 2842):
         // what `<` and `==` are short for, written as every type that has them by name takes
         // them, the other value lent. Where a generic function wrote the call is kept with the
         // type parameter, and its copies read it there (`named_of_param`).
@@ -25672,7 +25878,7 @@ impl<'a> Checker<'a> {
                 let own = recv_ty.strip_borrow().clone();
                 self.args(name, args, &[Ty::Read(Box::new(own))], span)?;
                 PARAM_NAMED.with(|named| named.borrow_mut().insert(name_span.start, place));
-                // A `T*` lent as the `T` it owns, `a.equals(read b)`: each copy lends it so,
+                // A `T*` lent as the `T` it owns, `a.equals(b)`: each copy lends it so,
                 // whatever the type in the place of `T` takes (choice 3230).
                 if matches!(args[0].kind, ExprKind::Unbox(_)) {
                     PARAM_UNBOXED.with(|found| found.borrow_mut().insert((args[0].span.start, args[0].span.end), 1));
@@ -26236,8 +26442,8 @@ impl<'a> Checker<'a> {
             (Ty::Char, "compare" | "equals") => {
                 arity(1)?;
                 self.coerce(recv, recv_ty.clone(), target)?;
-                let mut other = self.operand(&mut args[0], Some(&Ty::Char))?;
-                self.lent_box_opened(&mut args[0], &mut other, &Ty::Char)?;
+                let mut other = self.looked(&mut args[0], Some(&Ty::Char), name)?;
+                self.lent_box_opened(&mut args[0], &mut other)?;
                 self.coerce(&mut args[0], other, &Ty::Char)?;
                 Ok(if name == "compare" { Ty::Int(IntTy::Int) } else { Ty::Bool })
             }
@@ -26294,7 +26500,7 @@ impl<'a> Checker<'a> {
                         .hint("take the text as `ref string` instead of `read string`")));
                 }
                 if name == "write" {
-                    let ty = self.operand(&mut args[0], None)?;
+                    let ty = self.looked(&mut args[0], None, "write")?;
                     self.printable(&ty, args[0].span)?;
                     self.written_into_itself(recv, &args[0])?;
                 }
@@ -26309,8 +26515,8 @@ impl<'a> Checker<'a> {
             // What `==` and `<` are short for, on the built-in types too.
             (Ty::Int(ty), "compare" | "equals") => {
                 arity(1)?;
-                let mut other = self.operand(&mut args[0], Some(&Ty::Int(*ty)))?;
-                self.lent_box_opened(&mut args[0], &mut other, &Ty::Int(*ty))?;
+                let mut other = self.looked(&mut args[0], Some(&Ty::Int(*ty)), name)?;
+                self.lent_box_opened(&mut args[0], &mut other)?;
                 let other = self.int_found(&mut args[0], other, "the argument", false)?;
                 self.common_int(recv, recv_ty.clone(), &mut args[0], Ty::Int(other))?;
                 Ok(if name == "compare" { Ty::Int(IntTy::Int) } else { Ty::Bool })
@@ -26319,8 +26525,8 @@ impl<'a> Checker<'a> {
             // `-0.0` equals `0.0`. The operators stay as the hardware has them.
             (Ty::Float(ty), "compare" | "equals") => {
                 arity(1)?;
-                let mut found = self.operand(&mut args[0], Some(&Ty::Float(*ty)))?;
-                self.lent_box_opened(&mut args[0], &mut found, &Ty::Float(*ty))?;
+                let mut found = self.looked(&mut args[0], Some(&Ty::Float(*ty)), name)?;
+                self.lent_box_opened(&mut args[0], &mut found)?;
                 if !found.strip_borrow().is_number() {
                     return Err(Diag::error(args[0].span, format!("expected `{target}`, found `{found}`")));
                 }
@@ -26488,8 +26694,8 @@ impl<'a> Checker<'a> {
             }
             (Ty::Str | Ty::Bool, "compare" | "equals") if name == "equals" || *target == Ty::Str => {
                 arity(1)?;
-                let mut other = self.operand(&mut args[0], None)?;
-                self.lent_box_opened(&mut args[0], &mut other, &target.clone())?;
+                let mut other = self.looked(&mut args[0], None, name)?;
+                self.lent_box_opened(&mut args[0], &mut other)?;
                 if other.strip_borrow() != target {
                     return Err(Diag::error(args[0].span, format!("expected `{target}`, found `{other}`")));
                 }
@@ -26528,7 +26734,7 @@ impl<'a> Checker<'a> {
             }
             (Ty::Str, "equalsIgnoreAsciiCase" | "equalsIgnoreCase") => {
                 arity(1)?;
-                self.typed(&mut args[0], &Ty::Read(Box::new(Ty::Str)))?;
+                self.arg(&mut args[0], &Ty::Read(Box::new(Ty::Str)))?;
                 Ok(Ty::Bool)
             }
             (Ty::Str, "chars" | "splitWhitespace" | "lines") => {
@@ -26550,10 +26756,14 @@ impl<'a> Checker<'a> {
                 }
                 self.needle(&mut args[0], false, name)?;
                 let text = Ty::Read(Box::new(Ty::Str));
+                let written = read_written(&args[1]);
                 let found = self.operand(&mut args[1], Some(&text))?;
+                if let Some(written) = written {
+                    return Err(self.read_not_written(written, "`replaceAll` only looks at what it is given"));
+                }
                 match found.strip_borrow() {
                     Ty::Char => self.coerce(&mut args[1], found, &Ty::Char)?,
-                    Ty::Str => self.coerce(&mut args[1], found, &text)?,
+                    Ty::Str => self.arg_fits(&mut args[1], found, &text)?,
                     _ => return Err(Diag::error(args[1].span, format!("`replaceAll` puts in a `char` or a `read string`, found `{found}`"))),
                 }
                 Ok(Ty::Str)
@@ -26564,7 +26774,7 @@ impl<'a> Checker<'a> {
                 if matches!(args[0].kind, ExprKind::Unary(UnOp::Neg, _)) || matches!(args[0].kind, ExprKind::Int(value, _) if value < 0) {
                     return Err(Diag::error(args[0].span, "a text cannot be repeated a negative number of times"));
                 }
-                self.typed(&mut args[0], &Ty::Int(IntTy::Nint))?;
+                self.arg(&mut args[0], &Ty::Int(IntTy::Nint))?;
                 Ok(Ty::Str)
             }
             (Ty::Str, "split") => {
@@ -26600,7 +26810,7 @@ impl<'a> Checker<'a> {
                 if !writable {
                     return Err(Diag::error(recv.span, "`write` needs the `Formatter` as `ref`"));
                 }
-                let ty = self.operand(&mut args[0], None)?;
+                let ty = self.looked(&mut args[0], None, "write")?;
                 self.printable(&ty, args[0].span)?;
                 Ok(Ty::Void)
             }
@@ -26746,19 +26956,23 @@ impl<'a> Checker<'a> {
     /// a position comes back.
     fn needle(&mut self, arg: &mut Expr, bytes: bool, method: &str) -> Res<()> {
         let text = Ty::Read(Box::new(Ty::Str));
+        let written = read_written(arg);
         let found = self.operand(arg, Some(&text))?;
+        if let Some(written) = written {
+            return Err(self.read_not_written(written, &format!("`{method}` only looks at what it is given")));
+        }
         match found.strip_borrow() {
             Ty::Char => self.coerce(arg, found, &Ty::Char),
             Ty::Int(IntTy::Byte) if bytes => self.coerce(arg, found.clone(), &Ty::Int(IntTy::Byte)),
-            Ty::Str => self.coerce(arg, found, &text),
+            Ty::Str => self.arg_fits(arg, found, &text),
             // A `shared string` lent with `read` is looked at where it lies, as a parameter takes it
             // (choice 1816).
-            Ty::Shared(inner, _) if **inner == Ty::Str => self.coerce(arg, found, &text),
+            Ty::Shared(inner, _) if **inner == Ty::Str => self.arg_fits(arg, found, &text),
             Ty::Int(IntTy::Byte) => Err(Diag::error(arg.span, format!("`{method}` looks for a `char` or a `read string`, found `byte`"))
                 .hint("the character of an ASCII byte: `(char)b`")),
             // `$"..."` does not become a `string` on its own, here as where a `read string` goes.
             Ty::Fmt => Err(Diag::error(arg.span, format!("`{method}` looks for a `char` or a `read string`, found `{found}`"))
-                .hint(format!("make the `string` and lend it: `read {}.toString()`; that is where the allocation shows", &self.src[arg.span.start..arg.span.end]))),
+                .hint(format!("make the `string`: `{}.toString()`; that is where the allocation shows", &self.src[arg.span.start..arg.span.end]))),
             _ => Err(Diag::error(arg.span, format!("`{method}` looks for a `char` or a `read string`, found `{found}`"))),
         }
     }
@@ -26846,7 +27060,7 @@ impl<'a> Checker<'a> {
             (Ty::List(item), "add") => {
                 arity(1)?;
                 changes()?;
-                self.typed(&mut args[0], item)?;
+                self.arg(&mut args[0], item)?;
                 if self.holds(item) {
                     self.stores(recv, &args[0], true)?;
                 }
@@ -26920,19 +27134,20 @@ impl<'a> Checker<'a> {
                 // `data.indexOf(read "\r\n".asBytes())` (choice 1843).
                 let byte = Ty::Int(IntTy::Byte);
                 if **item == byte {
-                    let found = self.expr(&mut args[0], Some(&byte))?;
+                    let lent = Ty::Read(Box::new(Ty::Slice(Box::new(byte.clone()))));
+                    let found = self.arg_found(&mut args[0], &lent, Some(&byte))?;
                     let run = matches!(found.strip_borrow(), Ty::List(of) | Ty::Array(of, _) | Ty::Slice(of) if **of == byte);
-                    let wanted = if run { Ty::Read(Box::new(Ty::Slice(Box::new(byte)))) } else { byte };
-                    self.coerce(&mut args[0], found, &wanted)?;
+                    let wanted = if run { lent } else { byte };
+                    self.arg_fits(&mut args[0], found, &wanted)?;
                     return Ok(nullable(&Ty::Int(IntTy::Nint)));
                 }
-                self.typed(&mut args[0], &self.key_param(item))?;
+                self.arg(&mut args[0], &self.key_param(item))?;
                 Ok(nullable(&Ty::Int(IntTy::Nint)))
             }
             (Ty::List(item), "contains") => {
                 arity(1)?;
                 compares(item, "IEquatable")?;
-                self.typed(&mut args[0], &self.key_param(item))?;
+                self.arg(&mut args[0], &self.key_param(item))?;
                 Ok(Ty::Bool)
             }
             // A search that halves the items each time: they are in order (`sort`), and that is
@@ -26941,7 +27156,7 @@ impl<'a> Checker<'a> {
             (Ty::List(item), "binarySearch" | "lowerBound" | "upperBound") => {
                 arity(1)?;
                 compares(item, "IComparable")?;
-                self.typed(&mut args[0], &self.key_param(item))?;
+                self.arg(&mut args[0], &self.key_param(item))?;
                 Ok(match name {
                     "binarySearch" => nullable(&Ty::Int(IntTy::Nint)),
                     _ => Ty::Int(IntTy::Nint),
@@ -27062,13 +27277,13 @@ impl<'a> Checker<'a> {
             // given (choice 3035).
             (Ty::List(item), "binarySearchBy" | "lowerBoundBy" | "upperBoundBy") if matches!(args.get(1).map(|arg| &arg.kind), Some(ExprKind::Lambda(_))) => {
                 arity(2)?;
-                let found = self.expr(&mut args[0], None)?;
+                let found = self.arg_found(&mut args[0], &Ty::Read(Box::new(Ty::Void)), None)?;
                 if matches!(found, Ty::Null | Ty::Void | Ty::Never | Ty::Fmt) {
                     return Err(Diag::error(args[0].span, format!("`{name}` finds the type of the key the lambda takes from the key, and this one has no type of its own"))
                         .hint("give a value of the key's type, or a function of the program that names the type"));
                 }
                 let key = self.key_param(found.strip_borrow());
-                self.coerce(&mut args[0], found, &key)?;
+                self.arg_fits(&mut args[0], found, &key)?;
                 let param = self.key_param(item);
                 self.item_func(&mut args[1], vec![param, key], Ty::Int(IntTy::Int), name, shown)?;
                 Ok(match name {
@@ -27081,7 +27296,7 @@ impl<'a> Checker<'a> {
             (Ty::List(item), "binarySearchBy" | "lowerBoundBy" | "upperBoundBy") => {
                 arity(2)?;
                 let key = self.order_func(&mut args[1], item, name, shown, true)?;
-                self.typed(&mut args[0], &key)?;
+                self.arg(&mut args[0], &key)?;
                 Ok(match name {
                     "binarySearchBy" => nullable(&Ty::Int(IntTy::Nint)),
                     _ => Ty::Int(IntTy::Nint),
@@ -27091,7 +27306,7 @@ impl<'a> Checker<'a> {
             (Ty::Set(item), "add") => {
                 arity(1)?;
                 changes()?;
-                self.typed(&mut args[0], item)?;
+                self.arg(&mut args[0], item)?;
                 if self.holds(item) {
                     self.stores(recv, &args[0], true)?;
                 }
@@ -27099,21 +27314,21 @@ impl<'a> Checker<'a> {
             }
             (Ty::Set(item), "contains") => {
                 arity(1)?;
-                self.typed(&mut args[0], &self.table_key_param(item))?;
+                self.arg(&mut args[0], &self.table_key_param(item))?;
                 Ok(Ty::Bool)
             }
             // `true` if the item was there.
             (Ty::Set(item), "remove") => {
                 arity(1)?;
                 changes()?;
-                self.typed(&mut args[0], &self.table_key_param(item))?;
+                self.arg(&mut args[0], &self.table_key_param(item))?;
                 Ok(Ty::Bool)
             }
             (Ty::Map(key, value), "add") => {
                 arity(2)?;
                 changes()?;
-                self.typed(&mut args[0], key)?;
-                self.typed(&mut args[1], value)?;
+                self.arg(&mut args[0], key)?;
+                self.arg(&mut args[1], value)?;
                 if self.holds(key) {
                     self.stores(recv, &args[0], true)?;
                 }
@@ -27124,25 +27339,25 @@ impl<'a> Checker<'a> {
             }
             (Ty::Map(key, value), "get") => {
                 arity(1)?;
-                self.typed(&mut args[0], &self.table_key_param(key))?;
+                self.arg(&mut args[0], &self.table_key_param(key))?;
                 Ok(lent_or_null(value))
             }
             (Ty::Map(key, _), "contains") => {
                 arity(1)?;
-                self.typed(&mut args[0], &self.table_key_param(key))?;
+                self.arg(&mut args[0], &self.table_key_param(key))?;
                 Ok(Ty::Bool)
             }
             (Ty::Map(key, value), "remove") => {
                 arity(1)?;
                 changes()?;
-                self.typed(&mut args[0], &self.table_key_param(key))?;
+                self.arg(&mut args[0], &self.table_key_param(key))?;
                 Ok(nullable(value))
             }
             (Ty::Map(key, value), "getOrAdd") => {
                 arity(2)?;
                 changes()?;
-                self.typed(&mut args[0], &self.table_key_param(key))?;
-                self.typed(&mut args[1], value)?;
+                self.arg(&mut args[0], &self.table_key_param(key))?;
+                self.arg(&mut args[1], value)?;
                 // A key that is lent is copied in when it is not there (choice 2988).
                 if self.holds(key) {
                     self.stores_copy(recv, &args[0])?;
@@ -27421,7 +27636,7 @@ impl<'a> Checker<'a> {
             }
             StreamCall::Write | StreamCall::WriteLine => {
                 arity(1)?;
-                let ty = self.operand(&mut args[0], None)?;
+                let ty = self.looked(&mut args[0], None, shown)?;
                 self.printable(&ty, args[0].span)?;
                 result(Ty::Void)
             }
@@ -27542,7 +27757,7 @@ impl<'a> Checker<'a> {
         }
         self.not_locked(recv, Access::Write)?;
         let slot = recv_ty.strip_borrow().clone();
-        self.typed(&mut args[0], &slot)?;
+        self.arg(&mut args[0], &slot)?;
         if self.holds(&slot) {
             self.stores(recv, &args[0], false)?;
         }

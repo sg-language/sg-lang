@@ -10,10 +10,10 @@ T passed<T>(T value) {
 
 void main(List<string> args) {
     var path = $"{args[0]}/generic.txt".toString()
-    var writer = File.create(read path) ?? panic("no file")
+    var writer = File.create(path) ?? panic("no file")
     _ = writer.write("kept\n")
     var same = passed(writer)
     _ = same.write("too\n")
     drop(same)
-    print(File.readText(read path) ?? "unread")
+    print(File.readText(path) ?? "unread")
 }

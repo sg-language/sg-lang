@@ -31,7 +31,7 @@ union Jv : IClonable, IComparable {
 
     // jq's order, so that an array held once is sorted where it lies.
     int compare(read this, read Jv other) {
-        return compareValues(read this, read other)
+        return compareValues(this, other)
     }
 }
 
@@ -117,7 +117,7 @@ bool orderedByDouble(read string text) {
     if i < b.length() {
         // `d.dddE+n`: the exponent is the adjusted one.
         var rest = text[i + 1..text.length()]
-        long adjusted = long.parse(read rest) ?? 1000
+        long adjusted = long.parse(rest) ?? 1000
         return adjusted >= -307 && adjusted <= 307
     }
     // Plain: digits before the point, or zeros after it before the first digit.
@@ -200,7 +200,7 @@ nint? objectFind(read JvObject o, read string name) {
 
 // The member named `name` set to `value`: in its place when it is there, at the end when not.
 void objectSet(ref JvObject o, read string name, Jv value) {
-    var at = objectFind(read o, name)
+    var at = objectFind(o, name)
     if at is not null {
         o.values[at] = value
         return
@@ -219,7 +219,7 @@ void objectSet(ref JvObject o, read string name, Jv value) {
 
 // The object without the member named `name`; the others keep their order.
 void objectRemove(ref JvObject o, read string name) {
-    var at = objectFind(read o, name)
+    var at = objectFind(o, name)
     if at is null {
         return
     }
@@ -228,7 +228,7 @@ void objectRemove(ref JvObject o, read string name) {
     for i in 0..o.keys.length() {
         if i != at {
             keys.add(o.keys[i].clone())
-            values.add(dup(read o.values[i]))
+            values.add(dup(o.values[i]))
         }
     }
     var places = HashMap<string, nint>()
@@ -247,7 +247,7 @@ JvObject objectCopy(read JvObject o) {
     var c = objectWithCapacity(o.keys.length() + 1)
     for i in 0..o.keys.length() {
         c.keys.add(o.keys[i].clone())
-        c.values.add(dup(read o.values[i]))
+        c.values.add(dup(o.values[i]))
     }
     if c.keys.length() > ObjectIndexAfter {
         for i in 0..c.keys.length() {
@@ -260,7 +260,7 @@ JvObject objectCopy(read JvObject o) {
 List<Jv> arrayCopy(read List<Jv> xs, nint extra) {
     var c = List<Jv>.withCapacity(xs.length() + extra)
     for i in 0..xs.length() {
-        c.add(dup(read xs[i]))
+        c.add(dup(xs[i]))
     }
     return c
 }
@@ -319,7 +319,7 @@ int compareNumbers(read Jv x, read Jv y) {
     // The same `double`: two numbers read are compared exactly when one keeps its text, but two of
     // at most 15 digits, whose `double`s keep them apart, are equal.
     if isRead(x) && isRead(y) && (lx || ly) && !(orderedAsDouble(x) && orderedAsDouble(y)) {
-        return compareLiterals(read literalText(x), read literalText(y))
+        return compareLiterals(literalText(x), literalText(y))
     }
     // A literal is finite however large: `1E+999999999` is below the infinity it rounds to.
     if !a.isFinite() && lx != ly {
@@ -367,7 +367,7 @@ bool isLiteral(read Jv v) {
 bool orderedAsDouble(read Jv v) {
     match v {
         Exact(_) => return true
-        Literal(n) => return orderedByDouble(read n.text)
+        Literal(n) => return orderedByDouble(n.text)
         _ => return false
     }
 }
@@ -416,7 +416,7 @@ int compareAt(read Jv a, read Jv b, int depth) {
         Number(_) or Exact(_) or Literal(_) => return compareNumbers(a, b)
         String(s) => {
             match b {
-                String(t) => return compareBytes(read s, read t)
+                String(t) => return compareBytes(s, t)
                 _ => return 0
             }
         }
@@ -429,7 +429,7 @@ int compareAt(read Jv a, read Jv b, int depth) {
                         return 0
                     }
                     for i in 0..n {
-                        int c = compareAt(read xs[i], read ys[i], depth + 1)
+                        int c = compareAt(xs[i], ys[i], depth + 1)
                         if c != 0 {
                             return c
                         }
@@ -453,15 +453,15 @@ int compareAt(read Jv a, read Jv b, int depth) {
                         return 0
                     }
                     // The sorted names are compared as an array of their own, one level further in.
-                    var ka = sortedKeys(read o)
-                    var kb = sortedKeys(read p)
+                    var ka = sortedKeys(o)
+                    var kb = sortedKeys(p)
                     nint n = ka.length().min(kb.length())
                     if n > 0 && depth + 1 > CompareDepthLimit {
                         CompareTooDeep.store(DeepOrder)
                         return 0
                     }
                     for i in 0..n {
-                        int c = compareBytes(read ka[i], read kb[i])
+                        int c = compareBytes(ka[i], kb[i])
                         if c != 0 {
                             return c
                         }
@@ -473,9 +473,9 @@ int compareAt(read Jv a, read Jv b, int depth) {
                         return 1
                     }
                     for i in 0..ka.length() {
-                        var x = objectFind(read o, read ka[i]) ?? panic("a name of the object")
-                        var y = objectFind(read p, read kb[i]) ?? panic("a name of the object")
-                        int c = compareAt(read o.values[x], read p.values[y], depth + 1)
+                        var x = objectFind(o, ka[i]) ?? panic("a name of the object")
+                        var y = objectFind(p, kb[i]) ?? panic("a name of the object")
+                        int c = compareAt(o.values[x], p.values[y], depth + 1)
                         if c != 0 {
                             return c
                         }
@@ -515,7 +515,7 @@ bool equalAt(read Jv a, read Jv b, int depth) {
                         return false
                     }
                     for i in 0..xs.length() {
-                        if !equalAt(read xs[i], read ys[i], depth + 1) {
+                        if !equalAt(xs[i], ys[i], depth + 1) {
                             return false
                         }
                     }
@@ -538,11 +538,11 @@ bool equalAt(read Jv a, read Jv b, int depth) {
                         return false
                     }
                     for i in 0..o.keys.length() {
-                        var at = objectFind(read p, read o.keys[i])
+                        var at = objectFind(p, o.keys[i])
                         if at is null {
                             return false
                         }
-                        if !equalAt(read o.values[i], read p.values[at], depth + 1) {
+                        if !equalAt(o.values[i], p.values[at], depth + 1) {
                             return false
                         }
                     }
@@ -561,7 +561,7 @@ struct Keyed : IComparable {
     Jv value
 
     int compare(read this, read Keyed other) {
-        return compareValues(read this.key, read other.key)
+        return compareValues(this.key, other.key)
     }
 }
 
@@ -570,7 +570,7 @@ struct Sorted : IComparable {
     Jv value
 
     int compare(read this, read Sorted other) {
-        return compareValues(read this.value, read other.value)
+        return compareValues(this.value, other.value)
     }
 }
 

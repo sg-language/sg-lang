@@ -89,7 +89,7 @@ void main() {
     print(p)
     print(p == Pixel { x = 65535, y = 2, depth = -3 })
     var points = HashSet<Pixel> { p }
-    print(points.contains(read Pixel { x = 65535, y = 2, depth = -3 }))
+    print(points.contains(Pixel { x = 65535, y = 2, depth = -3 }))
     for i in (ushort)65533..widest {
         print(i)
     }

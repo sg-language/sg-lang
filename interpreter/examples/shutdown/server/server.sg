@@ -34,10 +34,10 @@ async void connection(TcpStream conn) {
 // Waits for the signals: the first cancels `stop`, the second `cut`. It ends early when `done`
 // is cancelled, which `serve` does once it has nothing more to wait for.
 async void watch(SignalListener signals, CancellationSource stop, CancellationSource cut, CancellationToken done) {
-    if await signals.nextAsync(read done) is Ok(first) {
+    if await signals.nextAsync(done) is Ok(first) {
         say($"{first}: no new connections, waiting for the open ones".toString())
         stop.cancel()
-        if await signals.nextAsync(read done) is Ok(second) {
+        if await signals.nextAsync(done) is Ok(second) {
             say($"{second} again: cutting the open connections".toString())
             cut.cancel()
         }
@@ -59,7 +59,7 @@ public async Result<int, IoError> serve(TcpListener listener, SignalListener sig
     var served = 0
     IoError? failed = null
     while true {
-        match await listener.acceptAsync(read accepting) {
+        match await listener.acceptAsync(accepting) {
             Ok(conn) => {
                 open.add(connection(conn))
                 served += 1
@@ -71,7 +71,7 @@ public async Result<int, IoError> serve(TcpListener listener, SignalListener sig
             }
         }
     }
-    _ = await open.whenAll(read cutting)
+    _ = await open.whenAll(cutting)
     done.cancel()
     await watching
     if failed is not null {

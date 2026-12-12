@@ -33,7 +33,7 @@ extern {
 }
 
 void readsBack(read JsonValue value, read string written, read string how) {
-    match Json.parse(read written) {
+    match Json.parse(written) {
         Ok(again) => {
             if again != value {
                 panic($"what {how} wrote reads back as another value: {written}")
@@ -47,7 +47,7 @@ void readsBack(read JsonValue value, read string written, read string how) {
 // read its text: `Json.parse` goes over its digits its own way (choice 3244).
 void sameNumber(read string written) {
     string alone = $"[{written}]".toString()
-    match Json.parse(read alone) {
+    match Json.parse(alone) {
         Ok(value) => {
             var item = value.at(0) ?? panic("an array of one number has an item")
             var whole = item.asLong()
@@ -65,7 +65,7 @@ void sameNumber(read string written) {
         }
         Error(e) => {
             // Refused only when no `long` holds a whole number, or no `double` the others.
-            if !pastRange(read e) {
+            if !pastRange(e) {
                 panic($"{written} is a number among the tokens, and Json.parse says {e}")
             }
             bool past = long.parse(written) is Error(_)
@@ -84,7 +84,7 @@ void sameNumber(read string written) {
 // escape is in it.
 void sameText(read JsonText lent) {
     var text = lent.toString()
-    if !lent.equalsText(read text) {
+    if !lent.equalsText(text) {
         panic($"a text of the tokens is not equal to itself: {lent.written}")
     }
     if !lent.escaped && lent.written != text {
@@ -101,7 +101,7 @@ long tokens(read byte[] bytes) {
     var reader = JsonReader()
     long values = 0
     while true {
-        match reader.next(read bytes) {
+        match reader.next(bytes) {
             Ok(token) => {
                 if token == JsonToken.End {
                     return values
@@ -109,9 +109,9 @@ long tokens(read byte[] bytes) {
                 _ = $"{token}".toString()
                 match token {
                     BeginArray or BeginObject => {}
-                    Name(name) => sameText(read name)
+                    Name(name) => sameText(name)
                     String(text) => {
-                        sameText(read text)
+                        sameText(text)
                         if reader.depth() == 0 {
                             values += 1
                         }
@@ -167,7 +167,7 @@ bool leftToTheProgram(read JsonError e) {
 // `double` `Json.parse` makes of it.
 void writesBack(read string text, read JsonValue value) {
     string line = $"{value}".toString()
-    match Json.encode(read value) {
+    match Json.encode(value) {
         Ok(whole) => {
             if whole != line {
                 panic($"Json.encode writes {whole}, and the value as a text is {line}")
@@ -175,16 +175,16 @@ void writesBack(read string text, read JsonValue value) {
         }
         Error(e) => panic($"Json.encode refuses a value that was read ({e}): {line}")
     }
-    match Json.encode(read value, JsonOptions { escapeHtml = false, indent = 1 }) {
-        Ok(plain) => readsBack(read value, read plain, "Json.encode with HTML as it is")
+    match Json.encode(value, JsonOptions { escapeHtml = false, indent = 1 }) {
+        Ok(plain) => readsBack(value, plain, "Json.encode with HTML as it is")
         Error(e) => panic($"Json.encode refuses a value that was read ({e}): {line}")
     }
     var stream = MemoryWriter.create()
-    if Json.encodeTo(ref stream, read value) is Error(e) {
+    if Json.encodeTo(ref stream, value) is Error(e) {
         panic($"Json.encodeTo refuses a value that was read ({e}): {line}")
     }
     var sent = stream.take()
-    match string.fromUtf8(read sent) {
+    match string.fromUtf8(sent) {
         Ok(passed) => {
             if passed != line {
                 panic($"Json.encodeTo passes on {passed}, and the value as a text is {line}")
@@ -203,8 +203,8 @@ void writesBack(read string text, read JsonValue value) {
                     EndArray => writer.endArray()
                     BeginObject => writer.beginObject()
                     EndObject => writer.endObject()
-                    Name(name) => writer.name(read name.toString())
-                    String(lent) => writer.writeString(read lent.toString())
+                    Name(name) => writer.name(name.toString())
+                    String(lent) => writer.writeString(lent.toString())
                     Number(written) => {
                         // `-0` is a `Number` to `Json.parse`, the zero with its sign, and no `long`.
                         match long.parse(written) {
@@ -228,7 +228,7 @@ void writesBack(read string text, read JsonValue value) {
         }
     }
     match writer.take() {
-        Ok(tokens) => readsBack(read value, read tokens, "a JsonWriter given the tokens")
+        Ok(tokens) => readsBack(value, tokens, "a JsonWriter given the tokens")
         Error(e) => panic($"a JsonWriter given the tokens of a value that was read keeps {e}: {line}")
     }
 }
@@ -260,13 +260,13 @@ void amongFields(read JsonValue value) {
     }
     for options in each {
         string written = ""
-        match Json.encode(read held, options) {
+        match Json.encode(held, options) {
             Ok(text) => written = text
             Error(e) => panic($"Json.encode refuses a value that was read, among the fields of a type: {e}")
         }
         if options.sortKeys {
             // In order, the same value gives the same text.
-            match Json.encode(read held, options) {
+            match Json.encode(held, options) {
                 Ok(again) => {
                     if again != written {
                         panic($"with its keys in order a value is written as {written} and then as {again}")
@@ -276,33 +276,33 @@ void amongFields(read JsonValue value) {
             }
         }
         var stream = MemoryWriter.create()
-        if Json.encodeTo(ref stream, read held, options) is Error(e) {
+        if Json.encodeTo(ref stream, held, options) is Error(e) {
             panic($"Json.encodeTo refuses a value that was read, among the fields of a type: {e}")
         }
         var sent = stream.take()
-        match string.fromUtf8(read sent) {
+        match string.fromUtf8(sent) {
             Ok(passed) => {
                 // Without an order asked for, a map gives its keys in the order of each walk.
                 if options.sortKeys && passed != written {
                     panic($"Json.encodeTo passes on {passed}, and Json.encode writes {written}")
                 }
-                sameFields(read value, read passed, options)
+                sameFields(value, passed, options)
             }
             Error(_) => panic($"Json.encodeTo passes on bytes that are not a text: {written}")
         }
-        sameFields(read value, read written, options)
+        sameFields(value, written, options)
     }
 }
 
 // The text of a `Held` reads back with `value` in each of its places; a member that is `null` is
 // left out where the options say so.
 void sameFields(read JsonValue value, read string written, JsonOptions options) {
-    match Json.parse(read written, JsonOptions { maxDepth = options.maxDepth }) {
+    match Json.parse(written, JsonOptions { maxDepth = options.maxDepth }) {
         Ok(back) => {
             bool upper = options.names == NameCase.UpperSnake
             bool left = !options.writeNulls && value.isNull()
             for name in (List<string> { upper ? "VALUE" : "value", upper ? "MAYBE" : "maybe" }) {
-                var member = back.get(read name)
+                var member = back.get(name)
                 if member is not null {
                     if left || member != value {
                         panic($"the member {name} is another value than the one written: {written}")
@@ -404,7 +404,7 @@ JsonOptions widened(JsonOptions options) {
 string outcome(read Result<Every, JsonError> found, JsonOptions options) {
     match found {
         Ok(value) => {
-            match Json.encode(read value, widened(options)) {
+            match Json.encode(value, widened(options)) {
                 Ok(written) => return written
                 Error(e) => panic($"Json.encode refuses a value Json.decode read: {e}")
             }
@@ -416,7 +416,7 @@ string outcome(read Result<Every, JsonError> found, JsonOptions options) {
 // `bytes` read into a type with `options`. `values`: how many values the tokens take them as, -1
 // after an error of theirs; `text`: the bytes as a text, when they are one.
 void readsType(read byte[] bytes, long values, read string? text, JsonOptions options) {
-    var found = Json.decodeBytes<Every>(read bytes, options)
+    var found = Json.decodeBytes<Every>(bytes, options)
     match read found {
         Ok(value) => {
             if values != 1 {
@@ -424,7 +424,7 @@ void readsType(read byte[] bytes, long values, read string? text, JsonOptions op
             }
             // What was read is written, and reads back as what writes the same text.
             string written = ""
-            match Json.encode(read value, widened(options)) {
+            match Json.encode(value, widened(options)) {
                 Ok(whole) => written = whole
                 Error(e) => panic($"Json.encode refuses a value Json.decodeBytes read: {e}")
             }
@@ -433,9 +433,9 @@ void readsType(read byte[] bytes, long values, read string? text, JsonOptions op
             // another form).
             var unheld = widened(options)
             unheld.maxMemory = null
-            match Json.decode<Every>(read written, unheld) {
+            match Json.decode<Every>(written, unheld) {
                 Ok(again) => {
-                    match Json.encode(read again, widened(options)) {
+                    match Json.encode(again, widened(options)) {
                         Ok(second) => {
                             if second != written {
                                 panic($"a value read is written as {written}, and that reads back as {second}")
@@ -497,8 +497,8 @@ void readsType(read byte[] bytes, long values, read string? text, JsonOptions op
     }
     // A text is read as its bytes are.
     if text is not null {
-        string fromBytes = outcome(read found, options)
-        string fromText = outcome(read Json.decode<Every>(read text, options), options)
+        string fromBytes = outcome(found, options)
+        string fromText = outcome(Json.decode<Every>(text, options), options)
         if fromBytes != fromText {
             panic($"a text is read as {fromText}, and its bytes as {fromBytes}")
         }
@@ -509,20 +509,20 @@ void readsType(read byte[] bytes, long values, read string? text, JsonOptions op
 // the type does not have refused and three errors kept; and four levels deep.
 void readsTypes(read byte[] bytes, long values, read string? text) {
     bool passed = false
-    match Json.decodeBytes<Passed>(read bytes) {
+    match Json.decodeBytes<Passed>(bytes) {
         Ok(_) => passed = true
         Error(e) => _ = $"{e}".toString()
     }
     if passed != (values == 1) {
         panic($"the decoder passes over a value: {passed}, and the tokens take {values} values")
     }
-    readsType(read bytes, values, read text, JsonOptions {})
-    readsType(read bytes, values, read text, JsonOptions { names = NameCase.Snake, refuseUnknown = true, maxErrors = 3 })
-    readsType(read bytes, values, read text, JsonOptions { maxDepth = 4, maxErrors = 1 })
+    readsType(bytes, values, text, JsonOptions {})
+    readsType(bytes, values, text, JsonOptions { names = NameCase.Snake, refuseUnknown = true, maxErrors = 3 })
+    readsType(bytes, values, text, JsonOptions { maxDepth = 4, maxErrors = 1 })
     // With as much memory as twice the bytes, and with none: the value, or too large, and what
     // was half made is let go.
-    readsType(read bytes, values, read text, JsonOptions { maxMemory = (long)bytes.length() * 2 })
-    readsType(read bytes, values, read text, JsonOptions { maxMemory = 0, maxErrors = 2 })
+    readsType(bytes, values, text, JsonOptions { maxMemory = (long)bytes.length() * 2 })
+    readsType(bytes, values, text, JsonOptions { maxMemory = 0, maxErrors = 2 })
 }
 
 // A text read into a `JsonValue` with as much memory as it has bytes, and with four times as
@@ -530,7 +530,7 @@ void readsTypes(read byte[] bytes, long values, read string? text) {
 // another value, and what was half made is let go.
 void heldToMemory(read string text) {
     string whole = ""
-    match Json.parse(read text) {
+    match Json.parse(text) {
         Ok(value) => whole = $"{value}".toString()
         Error(e) => {
             // Without a limit said no text is too large for a `JsonValue`: it takes at most 32
@@ -547,7 +547,7 @@ void heldToMemory(read string text) {
             continue
         }
         long most = (long)text.length() * times
-        match Json.parse(read text, JsonOptions { maxMemory = most }) {
+        match Json.parse(text, JsonOptions { maxMemory = most }) {
             Ok(value) => {
                 if $"{value}".toString() != whole {
                     panic($"with {most} bytes of memory {value} is read, and without a limit {whole}")
@@ -563,34 +563,34 @@ void heldToMemory(read string text) {
 }
 
 void readAll(read string text, long values) {
-    match Json.parse(read text) {
+    match Json.parse(text) {
         Ok(value) => {
             if values != 1 {
                 panic($"Json.parse reads what the tokens do not take as one value ({values})")
             }
-            readsBack(read value, read $"{value}".toString(), "the value as a text")
-            match Json.encode(read value, JsonOptions { indent = 2 }) {
-                Ok(lines) => readsBack(read value, read lines, "Json.encode with an indent")
+            readsBack(value, $"{value}".toString(), "the value as a text")
+            match Json.encode(value, JsonOptions { indent = 2 }) {
+                Ok(lines) => readsBack(value, lines, "Json.encode with an indent")
                 Error(e) => panic($"Json.encode with an indent refuses a value that was read: {e}")
             }
-            writesBack(read text, read value)
-            amongFields(read value)
+            writesBack(text, value)
+            amongFields(value)
         }
         Error(e) => {
-            if values == 1 && !leftToTheProgram(read e) {
+            if values == 1 && !leftToTheProgram(e) {
                 panic($"the tokens are one value, and Json.parse says {e}")
             }
             _ = $"{e}".toString()
         }
     }
-    heldToMemory(read text)
-    match Json.parse(read text, JsonOptions { maxDepth = 4 }) {
+    heldToMemory(text)
+    match Json.parse(text, JsonOptions { maxDepth = 4 }) {
         Ok(value) => {
-            if Json.encode(read value, JsonOptions { maxDepth = 4 }) is Error(e) {
+            if Json.encode(value, JsonOptions { maxDepth = 4 }) is Error(e) {
                 panic($"Json.encode refuses with a depth of 4 what was read with it: {e}")
             }
             // One level less, and what is nested four deep is an error and no panic.
-            _ = Json.encode(read value, JsonOptions { maxDepth = 3 })
+            _ = Json.encode(value, JsonOptions { maxDepth = 3 })
         }
         Error(e) => _ = $"{e}".toString()
     }
@@ -650,7 +650,7 @@ string streamed<T>(ref Parts reader, JsonOptions options, read string how) where
                     if over {
                         panic($"JsonValues gives a value after an error that ends the reading ({how})")
                     }
-                    match Json.encode(read value, widened(options)) {
+                    match Json.encode(value, widened(options)) {
                         Ok(text) => all.write($"{text}\n")
                         Error(e) => panic($"Json.encode refuses a value JsonValues read: {e} ({how})")
                     }
@@ -701,12 +701,12 @@ void sameValues<T>(read byte[] bytes, JsonOptions options) where T : IDecodable,
 // longer than that between its spaces is read as its bytes are, a value that is longer is
 // `TooLong`, and a text that is no value is the one or the other.
 void sameFrom(read byte[] bytes, JsonOptions options) {
-    var known = Json.decodeBytes<Every>(read bytes, options)
-    string want = outcome(read known, options)
+    var known = Json.decodeBytes<Every>(bytes, options)
+    string want = outcome(known, options)
     var ragged = parts(bytes, 0)
     var found = Json.decodeFrom<Every>(ref ragged, options)
-    string got = outcome(read found, options)
-    if got != want && !ownMemory(read found, read known, options) {
+    string got = outcome(found, options)
+    if got != want && !ownMemory(found, known, options) {
         panic($"Json.decodeFrom gives {got}, and Json.decodeBytes {want}")
     }
     nint from = 0
@@ -723,11 +723,11 @@ void sameFrom(read byte[] bytes, JsonOptions options) {
     if known is Ok(_) {
         longest = inside
     }
-    fromWithin(read bytes, options, bytes.length(), longest, read known, read want)
-    fromWithin(read bytes, options, inside, longest, read known, read want)
+    fromWithin(bytes, options, bytes.length(), longest, known, want)
+    fromWithin(bytes, options, inside, longest, known, want)
     if inside > 0 {
-        fromWithin(read bytes, options, inside - 1, longest, read known, read want)
-        fromWithin(read bytes, options, inside / 2, longest, read known, read want)
+        fromWithin(bytes, options, inside - 1, longest, known, want)
+        fromWithin(bytes, options, inside / 2, longest, known, want)
     }
 }
 
@@ -738,7 +738,7 @@ bool ownMemory(read Result<Every, JsonError> found, read Result<Every, JsonError
     if options.maxMemory is not null {
         return false
     }
-    return tooLarge(read found) || tooLarge(read known)
+    return tooLarge(found) || tooLarge(known)
 }
 
 bool tooLarge(read Result<Every, JsonError> found) {
@@ -774,8 +774,8 @@ void fromWithin(read byte[] bytes, JsonOptions options, nint most, nint inside, 
     if inside > most && known is Ok(_) {
         panic($"Json.decodeFrom reads a value of {inside} bytes with maxBytes {most}")
     }
-    string got = outcome(read found, options)
-    if got != want && !ownMemory(read found, read known, options) {
+    string got = outcome(found, options)
+    if got != want && !ownMemory(found, known, options) {
         panic($"Json.decodeFrom with maxBytes {most} gives {got}, and Json.decodeBytes {want}")
     }
 }
@@ -803,7 +803,7 @@ string before(read List<JsonValueError> errors) {
     }
     var item = path[..close + 1]
     for error in errors {
-        if !error.path.startsWith(read item) {
+        if !error.path.startsWith(item) {
             all.write($"{error.path} {error.line}:{error.column}\n")
         }
     }
@@ -839,7 +839,7 @@ void sameItems(read byte[] bytes) {
                 if value is null {
                     more = false
                 } else {
-                    match Json.encode(read value) {
+                    match Json.encode(value) {
                         Ok(text) => items.write($"{text}\n")
                         Error(e) => panic($"Json.encode refuses an item JsonValues read: {e}")
                     }
@@ -847,17 +847,17 @@ void sameItems(read byte[] bytes) {
             }
             Error(e) => {
                 match read e.kind {
-                    InvalidValue(errors) => wrong.write(faults(read errors))
+                    InvalidValue(errors) => wrong.write(faults(errors))
                     _ => last = $"{e}".toString()
                 }
             }
         }
     }
-    match Json.decodeBytes<List<JsonValue>>(read bytes) {
+    match Json.decodeBytes<List<JsonValue>>(bytes) {
         Ok(list) => {
             var want = string.withCapacity(256)
             for item in list {
-                match Json.encode(read item) {
+                match Json.encode(item) {
                     Ok(text) => want.write($"{text}\n")
                     Error(e) => panic($"Json.encode refuses a value Json.decodeBytes read: {e}")
                 }
@@ -869,7 +869,7 @@ void sameItems(read byte[] bytes) {
         Error(e) => {
             match read e.kind {
                 InvalidValue(errors) => {
-                    string want = faults(read errors)
+                    string want = faults(errors)
                     // The whole stops at a hundred errors, and each item of a stream at its own
                     // hundred: the stream reads on, to more errors or to where the text is no JSON,
                     // which may be in the item of the hundredth error, past where the whole
@@ -879,9 +879,9 @@ void sameItems(read byte[] bytes) {
                     // the hundred they are.
                     bool same = wrong == want && last.length() == 0
                     if errors.length() >= 100 {
-                        same = wrong.startsWith(read want)
+                        same = wrong.startsWith(want)
                         if !same && last.length() > 0 {
-                            same = wrong == before(read errors)
+                            same = wrong == before(errors)
                         }
                     }
                     if !same {
@@ -901,14 +901,14 @@ void sameItems(read byte[] bytes) {
 // Any bytes read as a stream (choices 3241 and 3289 to 3292): values of any kind and of a type,
 // with the default options, four levels deep, and with other names and members refused.
 void readsStreams(read byte[] bytes) {
-    sameValues<JsonValue>(read bytes, JsonOptions {})
-    sameValues<JsonValue>(read bytes, JsonOptions { maxDepth = 4, maxBytes = 64 })
-    sameValues<Every>(read bytes, JsonOptions {})
-    sameValues<Every>(read bytes, JsonOptions { names = NameCase.Snake, refuseUnknown = true, maxErrors = 3, maxDepth = 4 })
-    sameValues<long>(read bytes, JsonOptions {})
-    sameFrom(read bytes, JsonOptions {})
-    sameFrom(read bytes, JsonOptions { maxDepth = 4, maxErrors = 1 })
-    sameItems(read bytes)
+    sameValues<JsonValue>(bytes, JsonOptions {})
+    sameValues<JsonValue>(bytes, JsonOptions { maxDepth = 4, maxBytes = 64 })
+    sameValues<Every>(bytes, JsonOptions {})
+    sameValues<Every>(bytes, JsonOptions { names = NameCase.Snake, refuseUnknown = true, maxErrors = 3, maxDepth = 4 })
+    sameValues<long>(bytes, JsonOptions {})
+    sameFrom(bytes, JsonOptions {})
+    sameFrom(bytes, JsonOptions { maxDepth = 4, maxErrors = 1 })
+    sameItems(bytes)
 }
 
 // What borrows from its input: each kind of field the compiler reads from what a decoder lends,
@@ -991,7 +991,7 @@ KeptFigure ownFigure(read LentFigure lent) {
     match lent {
         Circle(radius) => return KeptFigure.Circle(radius.clone())
         Rect(width, height) => return KeptFigure.Rect(copied(width), ownText(height))
-        Group(figures) => return KeptFigure.Group(ownInside(read figures))
+        Group(figures) => return KeptFigure.Group(ownInside(figures))
         Empty => return KeptFigure.Empty
     }
 }
@@ -1000,12 +1000,12 @@ Kept own(read Lent lent) {
     KeptFigure? w = null
     var figure = read lent.w
     if figure is not null {
-        w = ownFigure(read figure)
+        w = ownFigure(figure)
     }
     KeptInside? y = null
     var inside = read lent.y
     if inside is not null {
-        y = ownInside(read inside)
+        y = ownInside(inside)
     }
     JsonValue? any = null
     var value = read lent.any
@@ -1040,16 +1040,16 @@ List<byte> copied(read byte[] bytes) {
 string placedEvery(ref List<byte> body, JsonOptions options) {
     var reader = Json.inPlace(ref body, options)
     match Every.decode(ref reader) {
-        Ok(value) => return Json.encode(read value, widened(options)) ?? panic("Json.encode refuses a value read in place")
-        Error(code) => return said(read reader.error(code))
+        Ok(value) => return Json.encode(value, widened(options)) ?? panic("Json.encode refuses a value read in place")
+        Error(code) => return said(reader.error(code))
     }
 }
 
 string placedLent(ref List<byte> body, JsonOptions options) {
     var reader = Json.inPlace(ref body, options)
     match Lent.decode(ref reader) {
-        Ok(value) => return Json.encode(read own(read value), widened(options)) ?? panic("Json.encode refuses a value lent in place")
-        Error(code) => return said(read reader.error(code))
+        Ok(value) => return Json.encode(own(value), widened(options)) ?? panic("Json.encode refuses a value lent in place")
+        Error(code) => return said(reader.error(code))
     }
 }
 
@@ -1057,7 +1057,7 @@ string placedText(ref List<byte> body, JsonOptions options) {
     var reader = Json.inPlace(ref body, options)
     match reader.readLentString() {
         Ok(text) => return $"text {text}".toString()
-        Error(code) => return said(read reader.error(code))
+        Error(code) => return said(reader.error(code))
     }
 }
 
@@ -1065,7 +1065,7 @@ string placedBytes(ref List<byte> body, JsonOptions options) {
     var reader = Json.inPlace(ref body, options)
     match reader.readLentBytes() {
         Ok(bytes) => return $"bytes {Hex.encode(bytes)}".toString()
-        Error(code) => return said(read reader.error(code))
+        Error(code) => return said(reader.error(code))
     }
 }
 
@@ -1074,9 +1074,9 @@ string placedBytes(ref List<byte> body, JsonOptions options) {
 // (a text lent is not counted, one written over is), so not where the options set a limit.
 void readsInPlace(read byte[] bytes, JsonOptions options, bool lends) {
     string want = ""
-    match Json.decodeBytes<Every>(read bytes, options) {
-        Ok(value) => want = Json.encode(read value, widened(options)) ?? panic("Json.encode refuses a value Json.decodeBytes read")
-        Error(e) => want = said(read e)
+    match Json.decodeBytes<Every>(bytes, options) {
+        Ok(value) => want = Json.encode(value, widened(options)) ?? panic("Json.encode refuses a value Json.decodeBytes read")
+        Error(e) => want = said(e)
     }
     var body = copied(bytes)
     string got = placedEvery(ref body, options)
@@ -1086,27 +1086,27 @@ void readsInPlace(read byte[] bytes, JsonOptions options, bool lends) {
     if !lends {
         return
     }
-    match Json.decodeBytes<Kept>(read bytes, options) {
-        Ok(value) => want = Json.encode(read value, widened(options)) ?? panic("Json.encode refuses a value Json.decodeBytes read")
-        Error(e) => want = said(read e)
+    match Json.decodeBytes<Kept>(bytes, options) {
+        Ok(value) => want = Json.encode(value, widened(options)) ?? panic("Json.encode refuses a value Json.decodeBytes read")
+        Error(e) => want = said(e)
     }
     body = copied(bytes)
     got = placedLent(ref body, options)
     if got != want {
         panic($"a type that borrows read in place gives {got}, and Json.decodeBytes of the one that owns {want}")
     }
-    match Json.decodeBytes<string>(read bytes, options) {
+    match Json.decodeBytes<string>(bytes, options) {
         Ok(text) => want = $"text {text}".toString()
-        Error(e) => want = said(read e)
+        Error(e) => want = said(e)
     }
     body = copied(bytes)
     got = placedText(ref body, options)
     if got != want {
         panic($"a text lent in place is {got}, and Json.decodeBytes gives {want}")
     }
-    match Json.decodeBytes<List<byte>>(read bytes, options) {
-        Ok(found) => want = $"bytes {Hex.encode(read found)}".toString()
-        Error(e) => want = said(read e)
+    match Json.decodeBytes<List<byte>>(bytes, options) {
+        Ok(found) => want = $"bytes {Hex.encode(found)}".toString()
+        Error(e) => want = said(e)
     }
     body = copied(bytes)
     got = placedBytes(ref body, options)
@@ -1119,10 +1119,10 @@ export int sgFuzz(nint length) {
     var bytes = List<byte>.repeat(0, length)
     unsafe sgFuzzInput(bytes.pointer())
     long values = tokens(bytes[..])
-    match string.fromUtf8(read bytes) {
+    match string.fromUtf8(bytes) {
         Ok(text) => {
-            readAll(read text, values)
-            readsTypes(bytes[..], values, read text)
+            readAll(text, values)
+            readsTypes(bytes[..], values, text)
         }
         Error(_) => {
             if values >= 0 {

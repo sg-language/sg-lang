@@ -25,8 +25,8 @@ void main(List<string> args) {
         printError("usage: time MEGABYTES SEED")
         exit(2)
     }
-    long megabytes = long.parse(read args[0]) ?? -1
-    long seed = long.parse(read args[1]) ?? -1
+    long megabytes = long.parse(args[0]) ?? -1
+    long seed = long.parse(args[1]) ?? -1
     if megabytes < 0 || seed < 0 {
         printError("usage: time MEGABYTES SEED")
         exit(2)

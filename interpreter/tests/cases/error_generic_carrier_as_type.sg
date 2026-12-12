@@ -9,6 +9,6 @@ T pass<T>(T value) {
 
 void main() {
     var text = "word"
-    var token = pass(Token { text = read text })
+    var token = pass(Token { text = text })
     print(token.text)
 }

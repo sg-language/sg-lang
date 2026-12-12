@@ -74,9 +74,9 @@ Result<void, IoError> report(ref StreamWriter out, read List<int> scores) {
 
 Result<void, IoError> main() {
     var scores = List<int> { 7, 9 }
-    try report(ref Stdout, read scores)
+    try report(ref Stdout, scores)
     var file = try File.create("report.txt")
-    try report(ref file, read scores)
+    try report(ref file, scores)
     try file.close()
     try Stdout.write(try File.readText("report.txt"))
     return Ok()

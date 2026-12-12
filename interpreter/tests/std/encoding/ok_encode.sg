@@ -24,99 +24,99 @@ struct Lines : IEncoder {
     }
 
     public void writeNull(ref this) {
-        this.put(read "null")
+        this.put("null")
     }
 
     public void writeNotNull(ref this) {
-        this.put(read "not null")
+        this.put("not null")
     }
 
     public void writeBool(ref this, bool value) {
-        this.put(read $"bool {value}".toString())
+        this.put($"bool {value}".toString())
     }
 
     public void writeSbyte(ref this, sbyte value) {
-        this.put(read $"sbyte {value}".toString())
+        this.put($"sbyte {value}".toString())
     }
 
     public void writeByte(ref this, byte value) {
-        this.put(read $"byte {value}".toString())
+        this.put($"byte {value}".toString())
     }
 
     public void writeShort(ref this, short value) {
-        this.put(read $"short {value}".toString())
+        this.put($"short {value}".toString())
     }
 
     public void writeUshort(ref this, ushort value) {
-        this.put(read $"ushort {value}".toString())
+        this.put($"ushort {value}".toString())
     }
 
     public void writeInt(ref this, int value) {
-        this.put(read $"int {value}".toString())
+        this.put($"int {value}".toString())
     }
 
     public void writeUint(ref this, uint value) {
-        this.put(read $"uint {value}".toString())
+        this.put($"uint {value}".toString())
     }
 
     public void writeLong(ref this, long value) {
-        this.put(read $"long {value}".toString())
+        this.put($"long {value}".toString())
     }
 
     public void writeUlong(ref this, ulong value) {
-        this.put(read $"ulong {value}".toString())
+        this.put($"ulong {value}".toString())
     }
 
     public void writeFloat(ref this, float value) {
-        this.put(read $"float {value}".toString())
+        this.put($"float {value}".toString())
     }
 
     public void writeDouble(ref this, double value) {
-        this.put(read $"double {value}".toString())
+        this.put($"double {value}".toString())
     }
 
     public void writeChar(ref this, char value) {
-        this.put(read $"char {value}".toString())
+        this.put($"char {value}".toString())
     }
 
     public void writeString(ref this, read string value) {
-        this.put(read $"string {value}".toString())
+        this.put($"string {value}".toString())
     }
 
     public void writeBytes(ref this, read byte[] value) {
-        this.put(read $"bytes {value}".toString())
+        this.put($"bytes {value}".toString())
     }
 
     public void writeSpecial(ref this, read SpecialValue value) {
         match value {
-            DateTime(at) => this.put(read $"date-time {at}".toString())
-            DateTimeOffset(at) => this.put(read $"date-time-offset {at}".toString())
-            _ => this.put(read "special")
+            DateTime(at) => this.put($"date-time {at}".toString())
+            DateTimeOffset(at) => this.put($"date-time-offset {at}".toString())
+            _ => this.put("special")
         }
     }
 
     public void beginList(ref this, nint count) {
-        this.put(read $"list of {count}".toString())
+        this.put($"list of {count}".toString())
         this.depth += 1
     }
 
     public void endList(ref this) {
         this.depth -= 1
-        this.put(read "end list")
+        this.put("end list")
     }
 
     public void beginMap(ref this, nint count) {
-        this.put(read $"map of {count}".toString())
+        this.put($"map of {count}".toString())
         this.depth += 1
     }
 
     public void endMap(ref this) {
         this.depth -= 1
-        this.put(read "end map")
+        this.put("end map")
     }
 
     public void beginStruct(ref this, read TypeNames names) {
-        this.put(read $"struct {names.typeName()} of {names.count()}".toString())
+        this.put($"struct {names.typeName()} of {names.count()}".toString())
         this.depth += 1
     }
 
@@ -126,12 +126,12 @@ struct Lines : IEncoder {
             cases.write(" ")
             cases.write(names.name(index, case))
         }
-        this.put(read cases)
+        this.put(cases)
     }
 
     public void endStruct(ref this) {
         this.depth -= 1
-        this.put(read "end struct")
+        this.put("end struct")
     }
 
     public void writeVariant(ref this, read TypeNames names, nint index) {
@@ -139,17 +139,17 @@ struct Lines : IEncoder {
         if names.unsigned() {
             number = $"{names.number(index).wrappingToUlong()} unsigned".toString()
         }
-        this.put(read $"variant {names.typeName()}.{names.name(index, NameCase.AsWritten)} {names.name(index, NameCase.UpperSnake)} = {number}".toString())
+        this.put($"variant {names.typeName()}.{names.name(index, NameCase.AsWritten)} {names.name(index, NameCase.UpperSnake)} = {number}".toString())
     }
 
     public void beginVariant(ref this, read TypeNames names, nint index) {
-        this.put(read $"union {names.typeName()}.{names.name(index, NameCase.Kebab)} of {names.carried(index).count()}".toString())
+        this.put($"union {names.typeName()}.{names.name(index, NameCase.Kebab)} of {names.carried(index).count()}".toString())
         this.depth += 1
     }
 
     public void endVariant(ref this) {
         this.depth -= 1
-        this.put(read "end union")
+        this.put("end union")
     }
 }
 
@@ -282,8 +282,8 @@ struct Secret : IEncodable {
     string password
 
     public void encode<E>(read this, ref E to) where E : IEncoder {
-        to.beginStruct(read SecretNames)
-        to.field(read SecretNames, 0)
+        to.beginStruct(SecretNames)
+        to.field(SecretNames, 0)
         this.name.encode(ref to)
         to.endStruct()
     }
@@ -360,14 +360,14 @@ void main() {
     var local = day.withOffset(Duration.fromSeconds(3 * 60 * 60)) ?? panic("an offset of three hours")
     Moment { at = day, local = local }.encode(ref to)
     Secret { name = "ada", password = "hidden" }.encode(ref to)
-    writeAll(read 5, ref to)
-    writeAll(read "text", ref to)
-    writeAll(read List<Shape> { Shape.Circle(1) }, ref to)
-    writeAll(read Status.Open, ref to)
-    writeBoxed(read new 6, ref to)
-    writeBoxed(read new "boxed", ref to)
-    writeBoxed(read new Status.Open, ref to)
-    writeBoxed(read new new 7, ref to)
+    writeAll(5, ref to)
+    writeAll("text", ref to)
+    writeAll(List<Shape> { Shape.Circle(1) }, ref to)
+    writeAll(Status.Open, ref to)
+    writeBoxed(new 6, ref to)
+    writeBoxed(new "boxed", ref to)
+    writeBoxed(new Status.Open, ref to)
+    writeBoxed(new new 7, ref to)
     for line in to.lines {
         print(line)
     }

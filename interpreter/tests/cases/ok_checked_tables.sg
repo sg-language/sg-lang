@@ -15,7 +15,7 @@ void main() {
     var index = new shared checked Index { counts = HashMap<string, nint>(), seen = HashSet<nint>(), order = List<nint>() }
     var other = share index
     index.counts.add("a", other.order.length())
-    index.counts.add("b", size(read other) + 1)
+    index.counts.add("b", size(other) + 1)
     print(index.seen.add(other.counts.length()))
     print(index.seen.add(2))
     print(index.seen.remove(other.counts.length()))

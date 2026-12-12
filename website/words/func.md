@@ -14,8 +14,8 @@ learn: ../docs/learn/book/04-functions.md#functions-as-values
 | `Func<int, bool>` | a function that takes an `int` and returns a `bool`: the parameters, then what it returns |
 | `Func<void>`, `Func<int, void>` | one that takes nothing, and one that returns nothing |
 | `Func<read string, nint>`, `Func<ref List<int>, void>` | one that is lent its arguments |
-| `Func<int, bool> keep = isEven`, `count(read xs, isEven)` | the name of a function at the top level, as a value |
-| `count(read xs, x => x > limit)`, `fold(read xs, 0, (a, b) => a + b)` | a lambda, written where a `read Func<...>` parameter takes it |
+| `Func<int, bool> keep = isEven`, `count(xs, isEven)` | the name of a function at the top level, as a value |
+| `count(xs, x => x > limit)`, `fold(xs, 0, (a, b) => a + b)` | a lambda, written where a `read Func<...>` parameter takes it |
 | `int count(read List<int> xs, read Func<read int, bool> keep)` | a parameter lent a function for the call: a lambda or a named one |
 | `async int retry(int times, read async Func<int, int?> attempt)` | a parameter of an async function lent one that may wait, called as `await attempt(i)` |
 | `keep(4)`, `rule.check(x)` | a call through the variable or the field that holds it |
@@ -27,7 +27,7 @@ learn: ../docs/learn/book/04-functions.md#functions-as-values
 A `Func` is the address of a function written at the top level of a file, and nothing more. No data is kept
 with it, so it is `ICopyable` and needs no heap: it is copied, kept in a field, a list or a `static`, and given
 to another task as freely as a number. It is made by naming the function where a `Func` is expected
-(`Func<int, bool> keep = isEven`, `count(read xs, isEven)`), and called as the function is, by the name of the
+(`Func<int, bool> keep = isEven`, `count(xs, isEven)`), and called as the function is, by the name of the
 variable or the field that holds it. One given by another expression, `steps[0]`, is kept in a variable first.
 
 Its types are written in the order of the function's parameters, and the last one is what it returns, `void`
@@ -48,7 +48,7 @@ call where the `Func` returns nothing, `o => total += o.amount`) or a block that
 variables around it, and `this`, for as long as the call runs: a variable it only reads is lent to the call as
 `read`, one it changes as `ref`, as if it were one more argument, so nothing else changes them meanwhile and the
 lambda moves none of them out. `return` and `try` leave the lambda, `break` and `continue` only a loop of its
-own, and it does not `await` (one given to a `read async Func` may, below). A named function goes to such a parameter by its name, `count(read xs, isOdd)`; a
+own, and it does not `await` (one given to a `read async Func` may, below). A named function goes to such a parameter by its name, `count(xs, isOdd)`; a
 `Func` in a variable is lent, `read f`. The function given one calls it, or gives it on as it is to another
 `read Func` parameter, and does nothing else with it, since it cannot tell a lambda from a named function.
 
@@ -98,8 +98,8 @@ int countWhere(read List<int> items, Func<int, bool> keep) {
 
 void main() {
     var numbers = List<int> { 4, 7, 120, 99, 256, 3 }
-    print(countWhere(read numbers, isEven))
-    print(countWhere(read numbers, isLarge))
+    print(countWhere(numbers, isEven))
+    print(countWhere(numbers, isLarge))
     Func<int, bool> test = isEven
     print(test(10))
     test = isLarge
@@ -139,11 +139,11 @@ void each(read List<int> items, read Func<read int, void> does) {
 void main() {
     var numbers = List<int> { 4, 7, 120, 99, 256, 3 }
     var limit = 100
-    print(countWhere(read numbers, x => x > limit))
+    print(countWhere(numbers, x => x > limit))
     int total = 0
-    each(read numbers, x => total += x)
+    each(numbers, x => total += x)
     print(total)
-    print(countWhere(read numbers, x => {
+    print(countWhere(numbers, x => {
         if x % 2 == 0 {
             return x < limit
         }
@@ -219,7 +219,7 @@ void main() {
         print($"running {job.name}")
         match job.onDone {
             null => print("  nobody waits for it")
-            var done => done(read job.name)
+            var done => done(job.name)
         }
     }
 }
@@ -271,7 +271,7 @@ void main() {
         Rule { name = "small", check = small },
     }
     for x in (List<int> { 7, 700, -1 }) {
-        match checkAll(read rules, x) {
+        match checkAll(rules, x) {
             Ok(v) => print($"{v} passes")
             Error(why) => print(why)
         }
@@ -320,7 +320,7 @@ void main() {
 
     Func<read string, nint> measure = lengthOf
     var name = "wildcat"
-    print(measure(read name))
+    print(measure(name))
 
     Func<long, long> work = sumTo
     var task = Task.run(work, 1000000)
@@ -338,7 +338,7 @@ void main() {
 hello
 ```
 
-`ref` and `read` are written in the `Func` and at the call, as for the function itself. `Task.run` takes a
+`ref` and `read` are written in the `Func`, and `ref` at the call, as for the function itself. `Task.run` takes a
 `Func` where it takes the name of a function, and runs it on another thread.
 
 ## What the compiler refuses
@@ -473,7 +473,7 @@ struct Counter {
 
 int apply(Func<read Counter, int, int> f) {
     var counter = Counter { n = 1 }
-    return f(read counter, 2)
+    return f(counter, 2)
 }
 
 void main() {
@@ -506,19 +506,19 @@ void announce(read string name) {
 
 void main() {
     var job = Job { name = "backup", onDone = announce }
-    job.onDone(read job.name)
+    job.onDone(job.name)
 }
 ```
 
 ```text
 error: `onDone` is a `Func<read string, void>?` and may be `null`; a call needs a function
   --> example.sg:12:9
- 12 |     job.onDone(read job.name)
+ 12 |     job.onDone(job.name)
     |         ^^^^^^
-  hint: a field is not narrowed: copy it and test the copy: `var onDone = job.onDone`, then `if onDone is not null { onDone(read job.name) }`
+  hint: a field is not narrowed: copy it and test the copy: `var onDone = job.onDone`, then `if onDone is not null { onDone(job.name) }`
 ```
 
-A `Func` field that is never `null` is called as it is: `job.onDone(read job.name)`.
+A `Func` field that is never `null` is called as it is: `job.onDone(job.name)`.
 
 ### An async function
 

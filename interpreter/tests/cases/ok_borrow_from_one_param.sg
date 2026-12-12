@@ -17,9 +17,9 @@ read string first(read string a, read string b) from a {
 void main() {
     var a = "kept".clone()
     var b = "looked at".clone()
-    var x = first(read a, read b)
+    var x = first(a, b)
     b = "changed".clone()
-    var view = View(read a, read b)
+    var view = View(a, b)
     b = "changed again".clone()
     print($"{x} {view.text} {b}")
 }

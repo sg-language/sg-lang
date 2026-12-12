@@ -10,9 +10,9 @@ void write(read string text) {
 }
 
 export void start() {
-    write(read Hex.encode("Hi".asBytes()))
+    write(Hex.encode("Hi".asBytes()))
 }
 
 void onPanic(read string message) {
-    write(read message)
+    write(message)
 }

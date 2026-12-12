@@ -772,7 +772,7 @@ enum Outside {
 
 /// What the clock of a run ends when its time comes.
 enum Timer {
-    /// `Task.delay(ms)`, and with a token, `Task.delay(ms, read token)`: the task then gives
+    /// `Task.delay(ms)`, and with a token, `Task.delay(ms, token)`: the task then gives
     /// `Ok()`, and the source no longer has to end it.
     Delay { task: std::rc::Weak<RefCell<Task>>, token: Option<std::rc::Weak<RefCell<Cancel>>> },
     /// `CancellationSource.after(ms)`: the source is cancelled, if it is still there.
@@ -886,7 +886,7 @@ struct State {
     /// What chooses among the arms of a `select` that are ready together: the same numbers on
     /// every run, so a run goes the same way every time (1988).
     select_seed: u64,
-    /// The fibers that wait in `group.whenRoom(read token)` or `group.whenAll(read token)`:
+    /// The fibers that wait in `group.whenRoom(token)` or `group.whenAll(token)`:
     /// a cancel, or the task being let go, makes them look again.
     group_waits: BTreeSet<usize>,
     /// The fibers of the async tasks an exit with an error let go (1691): every wait in them
@@ -1175,7 +1175,7 @@ impl Sched {
                 state.cut.insert(fiber);
                 state.ready.push_back(fiber);
             } else if let Some(at) = state.lock_waits.iter().position(|wait| wait.fiber == fiber) {
-                // `lock (read token) ... when`: it looks at its condition again, then gives up.
+                // `lock (token) ... when`: it looks at its condition again, then gives up.
                 state.lock_waits.remove(at);
                 state.ready.push_back(fiber);
             } else if state.group_waits.remove(&fiber) {
@@ -11044,7 +11044,7 @@ impl<'a, 'e> Interp<'a, 'e> {
         Ok(())
     }
 
-    /// `await System.waitAsync(pid, read token, ref ended)`: a thread waits for the end of the
+    /// `await System.waitAsync(pid, token, ref ended)`: a thread waits for the end of the
     /// program without taking it away while this fiber gives the turn away; a cancel ends the
     /// wait, and leaves the program to whoever stops it.
     fn wait_async(&mut self, args: &'a [Expr], frame: &mut Frame) -> Res<Value> {

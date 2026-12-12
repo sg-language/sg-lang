@@ -137,7 +137,7 @@ packed struct BmpHeader : ICopyable, IFormattable, IEquatable {
 
 void main() {
     var file = List<byte> { 0x42, 0x4d, 0x36, 0x00, 0x0c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x36, 0x00, 0x00, 0x00 }
-    var header = BmpHeader.fromBytes(read file)
+    var header = BmpHeader.fromBytes(file)
     print(header)
     print(header.kind == 0x4d42)
     print($"{header.size - header.offset} bytes of pixels")
@@ -184,7 +184,7 @@ void main() {
     var frame = Frame { flags = 1, length = 100, mark = byte[4] { 83, 71, 33, 0 } }
     frame.grow(20)
     var length = frame.length
-    show(read length)
+    show(length)
     raise(ref frame.flags)
     print(frame.flags)
     print(string.fromUtf8(frame.mark[0..3]) ?? "not UTF-8")
@@ -324,15 +324,15 @@ void show(read uint size) {
 
 void main() {
     var header = Header { kind = 1, size = 2 }
-    show(read header.size)
+    show(header.size)
 }
 ```
 
 ```text
 error: a field of a `packed` struct is not lent: `header.size` may lie where a `uint` cannot be reached
-  --> example.sg:12:15
- 12 |     show(read header.size)
-    |               ^^^^^^^^^^^
+  --> example.sg:12:10
+ 12 |     show(header.size)
+    |          ^^^^^^^^^^^
   hint: copy it out: `var part = header.size`
 ```
 

@@ -60,12 +60,12 @@ void main() {
 
     var id = byte[4] { 0xde, 0xad, 0xbe, 0xef }
     var text = byte[8]
-    toHex(read id, ref text)
-    print(string.fromUtf8(read text) ?? panic("hex is ASCII"))
+    toHex(id, ref text)
+    print(string.fromUtf8(text) ?? panic("hex is ASCII"))
 
     var mask = byte[4](0xff)
-    toHex(read mask, ref text)
-    print(string.fromUtf8(read text) ?? panic("hex is ASCII"))
+    toHex(mask, ref text)
+    print(string.fromUtf8(text) ?? panic("hex is ASCII"))
 
     // An array of numbers is copied like a number.
     var copy = id

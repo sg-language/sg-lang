@@ -16,9 +16,9 @@ read string? lastWord(read string text) from text {
 
 void main() {
     var names = List<string> { "ada".clone(), "grace".clone() }
-    print(second(read names) ?? "none")
+    print(second(names) ?? "none")
     var one = List<string> { "ada".clone() }
-    print(second(read one) ?? "none")
+    print(second(one) ?? "none")
     print(lastWord("  to be or not ") ?? "none")
     print(lastWord("   ") ?? "none")
 }

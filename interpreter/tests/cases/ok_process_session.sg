@@ -12,11 +12,11 @@ Command tool(read string[] steps) {
 }
 
 Result<void, ProcessError> main() {
-    var front = try tool(read List<string> { "front" }).output()
+    var front = try tool(List<string> { "front" }).output()
     print(front.trim())
-    var foreground = try tool(read List<string> { "foreground" }).output()
+    var foreground = try tool(List<string> { "foreground" }).output()
     print(foreground.trim())
-    var alone = try tool(read List<string> { "sleep=10" }).start()
+    var alone = try tool(List<string> { "sleep=10" }).start()
     var group = alone.groupId()
     print($"in a group of its own: {group is not null && group == alone.id()}")
     var ended = try alone.wait()

@@ -29,7 +29,7 @@ bool refused(read ChaCha20Poly1305 key, read byte[12] nonce, read byte[] sealed,
         length = 0
     }
     var plain = List<byte>.repeat(0xAA, length)
-    return key.open(nonce, sealed, extra, ref plain) is Error(Invalid) && zeros(read plain)
+    return key.open(nonce, sealed, extra, ref plain) is Error(Invalid) && zeros(plain)
 }
 
 void main() {
@@ -37,16 +37,16 @@ void main() {
     for i in 0..32 {
         secret[i] = (byte)(0x80 + i)
     }
-    var key = ChaCha20Poly1305(read secret)
+    var key = ChaCha20Poly1305(secret)
     var nonce = byte[12] { 0x07, 0, 0, 0, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47 }
     var extra = byte[12] { 0x50, 0x51, 0x52, 0x53, 0xC0, 0xC1, 0xC2, 0xC3, 0xC4, 0xC5, 0xC6, 0xC7 }
     var text = "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it."
     var sealed = List<byte>.repeat(0, text.length() + 16)
-    key.seal(read nonce, text.asBytes(), read extra, ref sealed)
-    print(Hex.encode(read sealed))
+    key.seal(nonce, text.asBytes(), extra, ref sealed)
+    print(Hex.encode(sealed))
     var plain = List<byte>.repeat(0xAA, text.length())
-    print(key.open(read nonce, read sealed, read extra, ref plain) is Ok)
-    print(string.fromUtf8(read plain) ?? "not a text")
+    print(key.open(nonce, sealed, extra, ref plain) is Ok)
+    print(string.fromUtf8(plain) ?? "not a text")
 
     // Every length: what is sealed goes into one hash, worked out apart from SG.
     var all = Sha256()
@@ -57,71 +57,71 @@ void main() {
         nonce[0] = (byte)(length % 256)
         nonce[1] = (byte)(length >> 8)
         var made = List<byte>.repeat(0, length + 16)
-        key.seal(read nonce, read message, read beside, ref made)
-        all.update(read made)
+        key.seal(nonce, message, beside, ref made)
+        all.update(made)
         var back = List<byte>.repeat(0xAA, length)
-        if key.open(read nonce, read made, read beside, ref back) is Ok && Bytes.equalInConstantTime(read back, read message) {
+        if key.open(nonce, made, beside, ref back) is Ok && Bytes.equalInConstantTime(back, message) {
             same += 1
         }
     }
-    print($"{same} of 301 opened to what was sealed; all of them hash to {Hex.encode(read all.finish())}")
+    print($"{same} of 301 opened to what was sealed; all of them hash to {Hex.encode(all.finish())}")
 
     // One bit changed, anywhere in the text or the tag.
     var message = counted(100, 24)
     var beside = counted(1, 5)
     var made = List<byte>.repeat(0, 40)
-    key.seal(read nonce, read message, read beside, ref made)
+    key.seal(nonce, message, beside, ref made)
     int bits = 0
     for bit in 0..made.length() * 8 {
         made[bit / 8] ^= (byte)(1 << (bit % 8))
-        if refused(read key, read nonce, read made, read beside) {
+        if refused(key, nonce, made, beside) {
             bits += 1
         }
         made[bit / 8] ^= (byte)(1 << (bit % 8))
     }
     print($"{bits} of {made.length() * 8} changed bits refused")
-    print($"unchanged, it is refused: {refused(read key, read nonce, read made, read beside)}")
+    print($"unchanged, it is refused: {refused(key, nonce, made, beside)}")
 
     // The same bytes under another nonce, another key, with other bytes beside them, or with none.
     var other = nonce
     other[11] ^= 1
-    print($"another nonce: {refused(read key, read other, read made, read beside)}")
+    print($"another nonce: {refused(key, other, made, beside)}")
     secret[31] ^= 1
-    var wrong = ChaCha20Poly1305(read secret)
-    print($"another key: {refused(read wrong, read nonce, read made, read beside)}")
-    print($"other bytes beside it: {refused(read key, read nonce, read made, read counted(1, 6))}")
-    print($"none beside it: {refused(read key, read nonce, read made, read counted(0, 0))}")
+    var wrong = ChaCha20Poly1305(secret)
+    print($"another key: {refused(wrong, nonce, made, beside)}")
+    print($"other bytes beside it: {refused(key, nonce, made, counted(1, 6))}")
+    print($"none beside it: {refused(key, nonce, made, counted(0, 0))}")
 
     // Shorter than a tag: nothing to check, so it is refused, and it is not a panic.
     int short = 0
     for length in 0..16 {
-        if refused(read key, read nonce, made[0..length], read beside) {
+        if refused(key, nonce, made[0..length], beside) {
             short += 1
         }
     }
     print($"{short} of 16 messages shorter than a tag refused")
-    print($"cut by one byte: {refused(read key, read nonce, made[0..39], read beside)}")
+    print($"cut by one byte: {refused(key, nonce, made[0..39], beside)}")
 
     // An empty text is a tag alone, and opens to nothing.
     var empty = List<byte>()
     var tag = List<byte>.repeat(0, 16)
-    key.seal(read nonce, read empty, read beside, ref tag)
-    print($"{Hex.encode(read tag)} {key.open(read nonce, read tag, read beside, ref empty) is Ok}")
+    key.seal(nonce, empty, beside, ref tag)
+    print($"{Hex.encode(tag)} {key.open(nonce, tag, beside, ref empty) is Ok}")
 
     // A tag alone is checked as the tag of any text is: each of its bits changed in turn, a tag
     // of zeros, and the right tag beside other bytes or under another nonce, are refused.
     int tagBits = 0
     for bit in 0..128 {
         tag[bit / 8] ^= (byte)(1 << (bit % 8))
-        if refused(read key, read nonce, read tag, read beside) {
+        if refused(key, nonce, tag, beside) {
             tagBits += 1
         }
         tag[bit / 8] ^= (byte)(1 << (bit % 8))
     }
     print($"{tagBits} of 128 changed bits of a tag alone refused")
     var noTag = List<byte>.repeat(0, 16)
-    print($"a tag of zeros: {refused(read key, read nonce, read noTag, read beside)}, and with nothing beside it: {refused(read key, read nonce, read noTag, read counted(0, 0))}")
-    print($"a tag alone beside other bytes: {refused(read key, read nonce, read tag, read counted(1, 6))}, under another nonce: {refused(read key, read other, read tag, read beside)}")
+    print($"a tag of zeros: {refused(key, nonce, noTag, beside)}, and with nothing beside it: {refused(key, nonce, noTag, counted(0, 0))}")
+    print($"a tag alone beside other bytes: {refused(key, nonce, tag, counted(1, 6))}, under another nonce: {refused(key, other, tag, beside)}")
 
     // A key is never written, and an error says nothing of the bytes.
     print(key)

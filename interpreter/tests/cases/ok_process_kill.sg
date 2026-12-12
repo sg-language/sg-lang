@@ -9,7 +9,7 @@ Command tool(read string[] steps) {
 }
 
 Result<void, ProcessError> main() {
-    var sleep = tool(read List<string> { "sleep=10000" })
+    var sleep = tool(List<string> { "sleep=10000" })
     var killed = try sleep.start()
     killed.kill()
     print(try killed.wait())
@@ -18,13 +18,13 @@ Result<void, ProcessError> main() {
     print(try asked.wait())
 
     // The first has ended by the time the other one has; `kill` then does nothing.
-    var done = try tool(read List<string> {}).start()
-    try tool(read List<string> { "sleep=200" }).run()
+    var done = try tool(List<string> {}).start()
+    try tool(List<string> { "sleep=200" }).run()
     done.kill()
     print(try done.wait())
 
     // A program that catches the polite stop, once it says it is ready for it.
-    var listening = tool(read List<string> { "listen" })
+    var listening = tool(List<string> { "listen" })
     listening.pipeOutput()
     var listener = try listening.start()
     var output = listener.takeOutput() ?? panic("the output was asked for")

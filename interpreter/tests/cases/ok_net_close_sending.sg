@@ -21,7 +21,7 @@ Result<void, IoError> main() {
     var listener = try TcpListener.bind("127.0.0.1:0")
     var address = $"127.0.0.1:{listener.port()}".toString()
     var server = Task.run(serve, listener)
-    var conn = try TcpStream.connect(read address)
+    var conn = try TcpStream.connect(address)
     try conn.setNoDelay(true)
     try conn.setNoDelay(false)
     try conn.setKeepAlive(Duration.fromSeconds(30))

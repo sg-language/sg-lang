@@ -33,7 +33,7 @@ void main() {
     var list = List<byte>()
     list.addAll(bytes[8..])
     list.add('!')
-    print(string.fromUtf8(read list) ?? "?")
+    print(string.fromUtf8(list) ?? "?")
     var copy = byte[5] { 0, 0, 0, 0, 0 }
     copy[..].copyFrom(bytes[8..])
     print(copy)

@@ -203,8 +203,8 @@ int parsedOr(read string text) {
 }
 
 void main() {
-    print(area(read Shape.Circle(2.0)))
-    print(area(read Shape.Square(1.5)))
+    print(area(Shape.Circle(2.0)))
+    print(area(Shape.Square(1.5)))
     print(parsedOr("42"))
     print(parsedOr("4x"))
     string? name = null
@@ -239,7 +239,7 @@ void main() {
     var shown = cat.length() > 9 ? read cat : read other
     print(shown)
     print(cat)
-    print(longer(read cat, read other))
+    print(longer(cat, other))
     var first = true
     var kept = first ? cat : other
     print(kept)
@@ -338,7 +338,7 @@ int firstOr(read List<int> numbers) {
 }
 
 void main() {
-    print(firstOr(read List<int> { 4 }))
+    print(firstOr(List<int> { 4 }))
 }
 ```
 

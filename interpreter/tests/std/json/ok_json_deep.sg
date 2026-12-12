@@ -27,7 +27,7 @@ string nested(nint depth, bool objects) {
 bool streamed(read JsonValue value, read string text, JsonOptions options) {
     var stream = MemoryWriter.create()
     bool written = false
-    match Json.encodeTo(ref stream, read value, options) {
+    match Json.encodeTo(ref stream, value, options) {
         Ok => written = true
         Error(_) => {}
     }
@@ -35,7 +35,7 @@ bool streamed(read JsonValue value, read string text, JsonOptions options) {
     if !written {
         return false
     }
-    match Json.encode(read value, options) {
+    match Json.encode(value, options) {
         Ok(whole) => {
             if whole != text {
                 return false
@@ -43,7 +43,7 @@ bool streamed(read JsonValue value, read string text, JsonOptions options) {
         }
         Error(_) => return false
     }
-    match string.fromUtf8(read sent) {
+    match string.fromUtf8(sent) {
         Ok(passed) => return passed == text
         Error(_) => return false
     }
@@ -54,12 +54,12 @@ void main() {
     var options = JsonOptions { maxDepth = 5001 }
     for objects in (List<bool> { false, true }) {
         var text = nested(depth, objects)
-        var value = Json.parse(read text, options) ?? JsonValue.Null
-        var back = (Json.encode(read value, options) ?? "")
-        print($"{text.length()} {back == text && streamed(read value, read text, options)} {back[0..30]}")
+        var value = Json.parse(text, options) ?? JsonValue.Null
+        var back = (Json.encode(value, options) ?? "")
+        print($"{text.length()} {back == text && streamed(value, text, options)} {back[0..30]}")
         // One level deeper than the limit, read and written.
         var tight = JsonOptions { maxDepth = (int)depth }
-        match Json.parse(read text, tight) {
+        match Json.parse(text, tight) {
             Ok(_) => print("read")
             Error(e) => print(e)
         }

@@ -11,6 +11,6 @@ void main() {
     }
     // A part is a view of the path: nothing is copied.
     var path = "notes/2026/today.md"
-    var name = Path.fileName(read path)
+    var name = Path.fileName(path)
     print(name)
 }

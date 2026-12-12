@@ -102,7 +102,7 @@ int total(read List<int> numbers) {
 
 void main() {
     var numbers = List<int> { 1, 2, 3 }
-    var task = Task.run(total, read numbers)
+    var task = Task.run(total, numbers)
     print(task.wait())
 }
 ```
@@ -110,8 +110,8 @@ void main() {
 ```text
 error: `total` takes a `read List<int>` here, which cannot go to another task: a `read List<int>` is a borrow, and the task could outlive what it borrows from
   --> example.sg:11:32
- 11 |     var task = Task.run(total, read numbers)
-    |                                ^^^^^^^^^^^^
+ 11 |     var task = Task.run(total, numbers)
+    |                                ^^^^^^^
   hint: give the task a value of its own: a `List<int>` to own, or a `shared List<int>` that both keep
 ```
 
@@ -291,7 +291,7 @@ struct Queue {
 void main() {
     var queue = new shared locked Queue { items = List<int>(), done = false }
     var limit = CancellationSource.after(100)
-    lock (read limit.token()) queue as q when q.items.length() > 0 || q.done {
+    lock (limit.token()) queue as q when q.items.length() > 0 || q.done {
         print(q.items.length())
     } cancelled {
         print("no item within 100 ms")
@@ -305,7 +305,7 @@ It prints:
 no item within 100 ms
 ```
 
-In an async function it is `await lock (read token) ...`. Any token will do: a time limit, or a source that
+In an async function it is `await lock (token) ...`. Any token will do: a time limit, or a source that
 another task cancels.
 
 ## Channels
@@ -448,7 +448,7 @@ It prints:
 ```
 
 A `select` gives a value as a `match` does, and `break` in an arm leaves the loop around it. With a token,
-`select (read token) { ... cancelled => ... }` gives up once the token is cancelled; in an async function it is
+`select (token) { ... cancelled => ... }` gives up once the token is cancelled; in an async function it is
 `await select`.
 
 ### When tasks wait for each other
@@ -533,7 +533,7 @@ error: `File.readText` holds the thread until it is done, and an async function 
   hint: `await File.readTextAsync("notes.txt")` does the same work without holding the thread
 ```
 
-`await f(read xs)` runs `f` as part of the awaiting task, so it may borrow; work that must hold a thread runs
+`await f(xs)` runs `f` as part of the awaiting task, so it may borrow; work that must hold a thread runs
 apart with `await Task.run(work, x)`. Channels have `sendAsync` and `receiveAsync`, a locked value
 `await lock ... when`. Tasks kept in a `List<Task<R>>` are awaited together with `Task.whenAll(tasks)`, which
 gives their values in the order of the list, or one at a time as they end with `Task.whenAny(ref tasks)`.
@@ -621,7 +621,7 @@ async int save(read string page) {
 async void main() {
     var saved = 0
     await for page in pages() {
-        saved += await save(read page)
+        saved += await save(page)
         print(page)
     }
     print($"{saved} bytes")
@@ -645,13 +645,13 @@ call does. A `for` over `pages` would be an error that shows the `await for`.
 
 A `CancellationSource` cancels; its `token()` is handed to the work, which looks at it where it chooses:
 `token.isCancelled()`, or `try token.check()`, which gives `Error(Cancelled { })`. `CancellationSource.after(ms)`
-cancels itself on the clock, and `Task.delay(ms, read token)` ends early when its token is cancelled.
+cancels itself on the clock, and `Task.delay(ms, token)` ends early when its token is cancelled.
 
 ```sg
 async Result<void, Cancelled> ticker(int every, CancellationToken token) {
     var count = 0
     while true {
-        try await Task.delay(every, read token)
+        try await Task.delay(every, token)
         count += 1
         print($"tick {count}")
     }
@@ -676,9 +676,9 @@ async void main() {
 
     var source = CancellationSource()
     var token = source.token()
-    print(sumUpTo(10000, read token) ?? -1)
+    print(sumUpTo(10000, token) ?? -1)
     source.cancel()
-    print(sumUpTo(10000, read token) ?? -1)
+    print(sumUpTo(10000, token) ?? -1)
 }
 ```
 
@@ -694,21 +694,21 @@ the ticker stopped: Cancelled
 
 A token may also come last on a channel's `send` and `receive`, which then give a `Result` whose error is
 `Cancelled`, and on the async calls of files, the network and other programs, where a cancel ends the wait. `source.cancelAfter(ms)` sets the time a source cancels itself again, from now: set before each read of a
-connection, it closes one that stays silent too long. `CancellationSource.linked(read token)` makes a source that is
+connection, it closes one that stays silent too long. `CancellationSource.linked(token)` makes a source that is
 cancelled when the token's source is, and by itself: a function given its caller's token sets a limit of its
 own beside it.
 
 ```sg
 async Result<void, Cancelled> waitWithin(read CancellationToken token, int limit) {
-    var mine = CancellationSource.linked(read token)
+    var mine = CancellationSource.linked(token)
     mine.cancelAfter(limit)
-    try await Task.delay(10000, read mine.token())
+    try await Task.delay(10000, mine.token())
     return Ok()
 }
 
 async Result<void, IoError> main() {
     var caller = CancellationSource()
-    match await waitWithin(read caller.token(), 10) {
+    match await waitWithin(caller.token(), 10) {
         Ok => print("waited")
         Error(_) => print($"its own limit ended the wait; the caller's source is cancelled: {caller.isCancelled()}")
     }
@@ -820,10 +820,10 @@ void give(read atomic int permits) {
 
 void work(shared atomic int permits, shared atomic int inside, shared atomic int most) {
     for _ in 0..100 {
-        take(read permits)
+        take(permits)
         _ = most.fetchMax(inside.fetchAdd(1) + 1)
         _ = inside.fetchSub(1)
-        give(read permits)
+        give(permits)
     }
 }
 

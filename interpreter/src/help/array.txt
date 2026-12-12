@@ -135,7 +135,7 @@ EXAMPLES
              var a = new shared Node { value = 1 }
              var b = new shared Node { value = 2 }
              var two = (shared Node)[2] { share a, b }
-             print($"{total(read two)} {same(two[0], a)}")
+             print($"{total(two)} {same(two[0], a)}")
              var pointers = (raw int)[4]
              print($"{pointers[3] == null} {Memory.sizeOf<(raw int)[4]>()} {Memory.sizeOf<raw int[4]>()}")
          }

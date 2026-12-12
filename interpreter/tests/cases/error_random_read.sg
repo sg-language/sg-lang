@@ -4,5 +4,5 @@ int pick(read Random r) {
 
 void main() {
     var r = Random.fromSeed(1)
-    print(pick(read r))
+    print(pick(r))
 }

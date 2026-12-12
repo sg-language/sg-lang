@@ -1,14 +1,14 @@
 error: `??` takes the value out of the `Result`, and this `read Result<List<byte>, EncodingError>` is only borrowed
   --> error_lend_before_coalesce.sg:11:10
- 11 |     show(read Hex.decode(read hex) ?? List<byte>())
-    |          ^^^^^^^^^^^^^^^^^^^^^^^^^
-  hint: `read` lends `Hex.decode(read hex)` alone; to lend the value `??` gives: `read (Hex.decode(read hex) ?? List<byte>())`
+ 11 |     show(read Hex.decode(hex) ?? List<byte>())
+    |          ^^^^^^^^^^^^^^^^^^^^
+  hint: `read` lends `Hex.decode(hex)` alone; to lend the value `??` gives: `read (Hex.decode(hex) ?? List<byte>())`
 
 error: `??` takes the value out of the `Result`, and this `read Result<List<byte>, EncodingError>` is only borrowed
   --> error_lend_before_coalesce.sg:15:17
- 15 |     var bytes = read Hex.decode(read hex) ?? List<byte>()
-    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^
-  hint: `read` lends `Hex.decode(read hex)` alone; `??` takes the value out of it as it is: `Hex.decode(read hex) ?? List<byte>()`
+ 15 |     var bytes = read Hex.decode(hex) ?? List<byte>()
+    |                 ^^^^^^^^^^^^^^^^^^^^
+  hint: `read` lends `Hex.decode(hex)` alone; `??` takes the value out of it as it is: `Hex.decode(hex) ?? List<byte>()`
 
 error: `??` takes the value out of the `Result`, and this `read Result<List<byte>, EncodingError>` is only borrowed
   --> error_lend_before_coalesce.sg:22:10

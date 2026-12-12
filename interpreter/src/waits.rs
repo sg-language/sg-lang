@@ -716,7 +716,7 @@ fn holding(expr: &Expr) -> Option<(Span, String)> {
 }
 
 /// The async call that does what a call of input or output that holds the thread does:
-/// `File.readTextAsync(read path)` for `File.readText(read path)`.
+/// `File.readTextAsync(path)` for `File.readText(path)`.
 fn async_version(expr: &Expr) -> Option<String> {
     let (written, args) = match &expr.kind {
         ExprKind::Call { callee: Callee::Io(call), args, .. } | ExprKind::Method { callee: Callee::Io(call), args, .. } => (format!("File.{}Async", call.name()), args),
@@ -750,14 +750,17 @@ fn short_reader(expr: &Expr) -> Option<String> {
     }
 }
 
-/// An argument as the hint writes it: a variable with the borrow in front of it, anything
-/// else as `...`.
+/// An argument as the hint writes it: a variable, with `ref` in front of one that is changed
+/// (one that is only looked at is lent as it is written, choice 3354), anything else as `...`.
 fn written_arg(arg: &Expr) -> String {
     match &arg.kind {
         ExprKind::Borrow { expr: inner, mutable } => match &inner.kind {
-            ExprKind::Var(name) => format!("{} {name}", if *mutable { "ref" } else { "read" }),
-            ExprKind::AsSlice(array) if matches!(&array.kind, ExprKind::Var(_)) => format!("{} {}", if *mutable { "ref" } else { "read" }, written_arg(array)),
-            // A text written where a `read string` goes is lent without `read`.
+            ExprKind::Var(name) if *mutable => format!("ref {name}"),
+            ExprKind::Var(name) => name.clone(),
+            ExprKind::AsSlice(array) if matches!(&array.kind, ExprKind::Var(_)) => match mutable {
+                true => format!("ref {}", written_arg(array)),
+                false => written_arg(array),
+            },
             ExprKind::Str(_) => written_arg(inner),
             _ => "...".to_string(),
         },

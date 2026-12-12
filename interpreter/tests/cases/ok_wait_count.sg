@@ -42,7 +42,7 @@ void main() {
     var c = Channel<int>(1)
     var keepC = c.sender()
     var source = CancellationSource.after(30)
-    match c.receive(read source.token()) {
+    match c.receive(source.token()) {
         Ok(value) => print($"got {value ?? -1}")
         Error(_) => print("the clock cancelled the receive")
     }
@@ -53,7 +53,7 @@ void main() {
     var keepD = d.sender()
     var late = CancellationSource()
     late.cancelAfter(30)
-    var chosen = select (read late.token()) {
+    var chosen = select (late.token()) {
         d.receive() as n => n
         ended => -1
         cancelled => -2

@@ -11,17 +11,17 @@ void counted(read byte[] bytes) {
 
 void longer() {
     var point = byte[64]
-    var checker = PublicKey.ecdsaP256(read point)
+    var checker = PublicKey.ecdsaP256(point)
 }
 
 void shorter384() {
     var point = byte[65]
-    var checker = PublicKey.ecdsaP384(read point)
+    var checker = PublicKey.ecdsaP384(point)
 }
 
 void scalar384() {
     var secret = byte[32]
-    var signer = PrivateKey.ecdsaP384(read secret)
+    var signer = PrivateKey.ecdsaP384(secret)
 }
 
 void fields() {
@@ -31,23 +31,23 @@ void fields() {
 
 void compared() {
     var seed = byte[32]
-    var a = PrivateKey.ed25519(read seed)
-    var b = PrivateKey.ed25519(read seed)
+    var a = PrivateKey.ed25519(seed)
+    var b = PrivateKey.ed25519(seed)
     print(a == b)
 }
 
 void printed() {
     var seed = byte[32]
-    var signer = PrivateKey.ed25519(read seed)
+    var signer = PrivateKey.ed25519(seed)
     print(signer.publicKey())
 }
 
 Result<void, CryptoError> again() {
     var secret = byte[32]
-    var mine = X25519(read secret)
+    var mine = X25519(secret)
     var agreed = byte[32]
-    try mine.agree(read secret, ref agreed)
-    try mine.agree(read secret, ref agreed)
+    try mine.agree(secret, ref agreed)
+    try mine.agree(secret, ref agreed)
     return Ok()
 }
 
@@ -57,7 +57,7 @@ void taken(PrivateKey key) {
 
 void twice() {
     var seed = byte[32]
-    var a = PrivateKey.ed25519(read seed)
+    var a = PrivateKey.ed25519(seed)
     taken(a)
     print(a)
 }

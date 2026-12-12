@@ -1,0 +1,8 @@
+// A key is lent to a method that looks it up, and is the caller's after the call.
+void main() {
+    var ages = HashMap<string, int> { {"ada", 36} }
+    string name = "ada"
+    print(ages.get(name) ?? 0)
+    print(ages.contains(name))
+    print(name)
+}

@@ -98,11 +98,11 @@ List<short> undo(short first, read List<sbyte> steps) {
 
 void main() {
     var tenths = List<short> { 215, 218, 221, 219, 190, 185 }
-    var small = steps(read tenths) ?? panic("a step too large")
+    var small = steps(tenths) ?? panic("a step too large")
     print(small)
-    print(undo(tenths[0], read small))
+    print(undo(tenths[0], small))
     var wide = List<short> { 30000, -30000 }
-    print(steps(read wide) is null)
+    print(steps(wide) is null)
 }
 ```
 
@@ -181,7 +181,7 @@ extern {
 
 void main() {
     var path = CString.from("/tmp/notes.txt") ?? panic("a zero byte inside")
-    var dot = unsafe strrchr(read path, (int)'.')
+    var dot = unsafe strrchr(path, (int)'.')
     if dot != null {
         sbyte first = unsafe dot[0]
         print(first)
@@ -204,7 +204,7 @@ well as a `raw byte`, copies the bytes up to the zero and checks that they are U
 ```sg
 void main() {
     for text in (List<string> { "-12", "127", "128", "+5", "1_0" }) {
-        match sbyte.parse(read text) {
+        match sbyte.parse(text) {
             Ok(n) => print($"{text}: {n}")
             Error(e) => print($"{text}: {e}")
         }
@@ -240,7 +240,7 @@ sbyte total(read List<sbyte> steps) {
 
 void main() {
     var steps = List<sbyte> { 100, 20, 10 }
-    print(total(read steps))
+    print(total(steps))
 }
 ```
 

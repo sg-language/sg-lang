@@ -12,6 +12,6 @@ void main() {
     var xs = List<string> { "a long text that lives on the heap one".clone() }
     var w = W { items = ref xs }
     var v = read w.items[0]
-    wipe(read w)
+    wipe(w)
     print(v)
 }

@@ -1,7 +1,7 @@
 error: `show` asks for an `IFormattable` type as `T`, and `Plain` is not `IFormattable`
   --> error_generic_method_where_not_met.sg:17:20
- 17 |     print(box.show(read Plain { x = 1 }))
-    |                    ^^^^^^^^^^^^^^^^^^^^
+ 17 |     print(box.show(Plain { x = 1 }))
+    |                    ^^^^^^^^^^^^^^^
   asked for here:
   --> error_generic_method_where_not_met.sg:6:44
  6 |     string show<T>(read this, read T with) where T : IFormattable {

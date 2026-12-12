@@ -3,7 +3,7 @@
 // word of the command line.
 
 void main(List<string> args) {
-    var re = Regex.of(read args[0])
+    var re = Regex.of(args[0])
     print(re.isMatch("x"))
     print(re.isMatch("y"))
 }

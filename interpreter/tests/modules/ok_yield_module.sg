@@ -20,7 +20,7 @@ void main() {
     print(firstSquareAbove(50))
     var prices = List<int> { 3, 5, 8 }
     int sum = 0
-    for price in series.each(read prices) {
+    for price in series.each(prices) {
         sum += price
     }
     print(sum)

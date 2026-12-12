@@ -11,7 +11,7 @@ struct Pair {
     }
 
     read string left(read this) {
-        return read this.first.text
+        return this.first.text
     }
 
     void setLeft(ref this, string value) {

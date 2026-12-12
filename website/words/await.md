@@ -30,7 +30,7 @@ does not hold the thread meanwhile: the thread runs other tasks until this one c
 async waits with `t.wait()` instead.
 
 `await f(x)` runs `f` as part of the task that awaits it, with no task of its own, so `f` may borrow:
-`await total(read numbers)`. `await t` takes the task kept in `t`, which cannot be awaited again. What it
+`await total(numbers)`. `await t` takes the task kept in `t`, which cannot be awaited again. What it
 gives is used, or dropped with `_ =`; a `Task<void>` gives nothing to drop. A `read async Func` parameter is
 called only this way, `await attempt(i)`: what it was lent ends with the call, so no task of it is kept.
 
@@ -83,9 +83,9 @@ async int total(read List<int> numbers) {
 
 async void main() {
     var numbers = List<int> { 1, 2, 3, 4 }
-    print(await total(read numbers))
+    print(await total(numbers))
     numbers.add(5)
-    print(await total(read numbers))
+    print(await total(numbers))
 }
 ```
 
@@ -135,7 +135,7 @@ Each `await` is an operand, a condition or an argument like any other value.
 ```sg
 async Result<int, string> parseLater(string text) {
     await Task.delay(5)
-    if int.parse(read text) is Ok(n) {
+    if int.parse(text) is Ok(n) {
         return Ok(n)
     }
     return Error($"not a number: {text}".toString())
@@ -209,7 +209,7 @@ takes the first task to end out of the list, so the loop empties it: `quick` com
 async void main() {
     var limit = CancellationSource.after(20)
     var token = limit.token()
-    match await Task.delay(1000, read token) {
+    match await Task.delay(1000, token) {
         Ok => print("waited the whole second")
         Error(cause) => print($"cut short: {cause}")
     }

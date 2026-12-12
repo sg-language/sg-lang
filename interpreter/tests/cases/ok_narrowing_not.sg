@@ -19,9 +19,9 @@ void main() {
     }
     var long = !(name is null) && name.length() > 2
     print(long)
-    print(lengthOf(read name))
+    print(lengthOf(name))
     string? none = null
-    print(lengthOf(read none))
+    print(lengthOf(none))
 
     int? a = 3
     int? b = 4

@@ -74,7 +74,7 @@ Result<bool, string> maybe(read Noisy n, bool give) {
 }
 
 Result<void, string> coalesce(bool give) {
-    var b = maybe(read Noisy.make("left of ??"), give) ?? try there(give)
+    var b = maybe(Noisy.make("left of ??"), give) ?? try there(give)
     print(b)
     return Ok()
 }

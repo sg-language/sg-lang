@@ -43,7 +43,7 @@ void main() {
 
     // A real program passes `args`; here the words are written out.
     var args = List<string> { "in.gif", "-vo", "small.gif", "more.gif", "--dry-run" }
-    var a = cl.parseOrExit(read args)
+    var a = cl.parseOrExit(args)
     print(a.positional("input"))
     print(a.option("output") ?? "out.gif")
     print(a.flag("verbose"))
@@ -115,7 +115,7 @@ void main() {
         for word in line.splitWhitespace() {
             words.add(word.clone())
         }
-        match cl.parse(read words) {
+        match cl.parse(words) {
             Ok(a) => print($"{a.positional("from")} -> {a.positional("to")}")
             Error(HelpAsked(_)) => print("help")
             Error(cause) => print($"copy: {cause}")

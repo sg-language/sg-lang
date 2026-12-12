@@ -11,7 +11,7 @@ async Result<void, IoError> main(List<string> args) {
     }
     var listener = try TcpListener.bind(args[0])
     // Listening starts before the port is shown: a signal sent once it is seen is never missed.
-    var signals = Signals.listen(read List<Signal> { Signal.Interrupt, Signal.Terminate })
+    var signals = Signals.listen(List<Signal> { Signal.Interrupt, Signal.Terminate })
     say($"listening on port {listener.port()}".toString())
     var served = try await serve(listener, signals)
     say($"stopped cleanly after {served} connection(s)".toString())

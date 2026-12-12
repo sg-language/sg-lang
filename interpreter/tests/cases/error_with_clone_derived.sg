@@ -10,5 +10,5 @@ Label bigger(read Label label) {
 
 void main() {
     var l = Label { text = "a".clone(), size = 1 }
-    print(bigger(read l))
+    print(bigger(l))
 }

@@ -62,7 +62,7 @@ terminal is `IoError.NotATerminal`, and a group with no program left is `NotFoun
 ```sg
 Result<void, IoError> main() {
     var command = Command("sh")
-    command.args(read List<string> { "-c", "sleep 30 & sleep 30" })
+    command.args(List<string> { "-c", "sleep 30 & sleep 30" })
     command.newGroup()
     var job = try command.start()
     print((job.groupId() ?? 0) == job.id())
@@ -101,7 +101,7 @@ Result<void, IoError> main() {
             Stopped(_) => {
                 try Terminal.takeBack()
                 print("paused; going on")      // a shell would read `fg` here
-                try Terminal.giveTo(read job)
+                try Terminal.giveTo(job)
                 job.signalGroup(Signal.Continue)
             }
             Continued => {}

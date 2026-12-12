@@ -178,7 +178,7 @@ string show(read Expr e) {
 
 void main() {
     var e = Expr.Add(new Expr.Number(2), new Expr.Mul(new Expr.Number(-3), new Expr.Number(4)))
-    print($"{show(read e)} = {eval(read e)}")
+    print($"{show(e)} = {eval(e)}")
 }
 ```
 
@@ -236,7 +236,7 @@ int sides(read Shape shape) {
 }
 
 void main() {
-    print(sides(read Shape.Empty))
+    print(sides(Shape.Empty))
 }
 ```
 

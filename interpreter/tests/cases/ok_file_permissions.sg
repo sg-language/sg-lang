@@ -11,7 +11,7 @@ void told(read string root, read IoError cause) {
 void said(read string root, Result<void, IoError> result) {
     match result {
         Ok => print("ok")
-        Error(cause) => told(root, read cause)
+        Error(cause) => told(root, cause)
     }
 }
 
@@ -22,11 +22,11 @@ Result<bool, IoError> writable(read string path) {
 }
 
 async Result<void, IoError> asynchronous(string file) {
-    try await File.setPermissionsAsync(read file, 0o444)
-    var info = try await File.infoAsync(read file)
+    try await File.setPermissionsAsync(file, 0o444)
+    var info = try await File.infoAsync(file)
     print((info.permissions & 0o200) != 0)
-    try await File.setPermissionsAsync(read file, 0o644)
-    info = try await File.linkInfoAsync(read file)
+    try await File.setPermissionsAsync(file, 0o644)
+    info = try await File.linkInfoAsync(file)
     print((info.permissions & 0o200) != 0)
     return Ok()
 }
@@ -41,30 +41,30 @@ Result<void, IoError> main() {
     print(large)
 
     var root = try Directory.createTemp()
-    var file = Path.join(read root, "a.txt")
-    try File.writeText(read file, "hello")
-    print(try writable(read file))
+    var file = Path.join(root, "a.txt")
+    try File.writeText(file, "hello")
+    print(try writable(file))
 
     // Only read, and written again. (Whether a write is refused depends on who runs the test: the
     // owner of every file, root, is not refused on Linux.)
-    try File.setPermissions(read file, 0o444)
-    print(try writable(read file))
-    print(try File.readText(read file))
-    try File.setPermissions(read file, 0o644)
-    print(try writable(read file))
-    said(read root, File.writeText(read file, "again"))
+    try File.setPermissions(file, 0o444)
+    print(try writable(file))
+    print(try File.readText(file))
+    try File.setPermissions(file, 0o644)
+    print(try writable(file))
+    said(root, File.writeText(file, "again"))
 
     // What Linux and macOS keep of every bit.
     if !OperatingSystem.isWindows() {
-        try File.setPermissions(read file, 0o640)
-        var info = try File.info(read file)
+        try File.setPermissions(file, 0o640)
+        var info = try File.info(file)
         print(info.permissions == 0o640)
-        try File.setPermissions(read file, 0o1755)
-        info = try File.info(read file)
+        try File.setPermissions(file, 0o1755)
+        info = try File.info(file)
         print(info.permissions == 0o1755)
-        var folder = try File.info(read root)
+        var folder = try File.info(root)
         print(folder.permissions == 0o700)
-        try File.setPermissions(read file, 0o600)
+        try File.setPermissions(file, 0o600)
     } else {
         print(true)
         print(true)
@@ -72,19 +72,19 @@ Result<void, IoError> main() {
     }
 
     // Through a link, the file it points at.
-    var link = Path.join(read root, "a.link")
-    try File.createLink("a.txt", read link)
-    try File.setPermissions(read link, 0o444)
-    print(try writable(read file))
-    try File.setPermissions(read file, 0o644)
+    var link = Path.join(root, "a.link")
+    try File.createLink("a.txt", link)
+    try File.setPermissions(link, 0o444)
+    print(try writable(file))
+    try File.setPermissions(file, 0o644)
 
     // A mode outside the bits, and a path that is not there.
-    said(read root, File.setPermissions(read file, 0o10000))
-    said(read root, File.setPermissions(read file, -1))
-    said(read root, File.setPermissions(read Path.join(read root, "missing"), 0o644))
-    said(read root, File.setPermissions("zero\0byte", 0o644))
+    said(root, File.setPermissions(file, 0o10000))
+    said(root, File.setPermissions(file, -1))
+    said(root, File.setPermissions(Path.join(root, "missing"), 0o644))
+    said(root, File.setPermissions("zero\0byte", 0o644))
 
     try asynchronous(file.clone()).wait()
-    try Directory.deleteAll(read root)
+    try Directory.deleteAll(root)
     return Ok()
 }

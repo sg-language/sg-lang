@@ -107,7 +107,7 @@ struct Tokens : IDecoder {
     public Result<long, DecodeError> readLong(ref this) {
         string written = this.all[this.at].text.clone()
         this.at += 1
-        match long.parse(read written) {
+        match long.parse(written) {
             Ok(whole) => return Ok(whole)
             Error(_) => return Error(this.fail(DecodeError.OutOfRange))
         }
@@ -124,7 +124,7 @@ struct Tokens : IDecoder {
     public Result<double, DecodeError> readDouble(ref this) {
         string written = this.all[this.at].text.clone()
         this.at += 1
-        double number = double.parse(read written) ?? panic($"{written} is no double")
+        double number = double.parse(written) ?? panic($"{written} is no double")
         if number.isInfinite() {
             return Error(this.fail(DecodeError.OutOfRange))
         }
@@ -262,9 +262,9 @@ string codesOf(read JsonError e) {
 
 // What `Json.parse` gives of `text`: the value written again, or the codes of its errors.
 string parsed(read string text, JsonOptions options) {
-    match Json.parse(read text, options) {
-        Ok(value) => return Json.encode(read value) ?? panic("not written")
-        Error(e) => return codesOf(read e)
+    match Json.parse(text, options) {
+        Ok(value) => return Json.encode(value) ?? panic("not written")
+        Error(e) => return codesOf(e)
     }
 }
 
@@ -275,21 +275,21 @@ string placed(read string text, JsonOptions options) {
     body.addAll(text.asBytes())
     var reader = Json.inPlace(ref body, options)
     match JsonValue.decode(ref reader) {
-        Ok(value) => return Json.encode(read value) ?? panic("not written")
-        Error(code) => return codesOf(read reader.error(code))
+        Ok(value) => return Json.encode(value) ?? panic("not written")
+        Error(code) => return codesOf(reader.error(code))
     }
 }
 
 // A line where reading in place gives another value, other errors or counts other bytes.
 void alsoInPlace(read string text, long used) {
-    if placed(read text, JsonOptions {}) != parsed(read text, JsonOptions {}) {
-        print($"DIFFERENT IN PLACE: {placed(read text, JsonOptions {})}")
+    if placed(text, JsonOptions {}) != parsed(text, JsonOptions {}) {
+        print($"DIFFERENT IN PLACE: {placed(text, JsonOptions {})}")
     }
-    if placed(read text, JsonOptions { maxMemory = used }) != parsed(read text, JsonOptions { maxMemory = used }) {
-        print($"DIFFERENT IN PLACE with {used} bytes: {placed(read text, JsonOptions { maxMemory = used })}")
+    if placed(text, JsonOptions { maxMemory = used }) != parsed(text, JsonOptions { maxMemory = used }) {
+        print($"DIFFERENT IN PLACE with {used} bytes: {placed(text, JsonOptions { maxMemory = used })}")
     }
-    if used > 0 && placed(read text, JsonOptions { maxMemory = used - 1 }) != parsed(read text, JsonOptions { maxMemory = used - 1 }) {
-        print($"DIFFERENT IN PLACE with {used - 1} bytes: {placed(read text, JsonOptions { maxMemory = used - 1 })}")
+    if used > 0 && placed(text, JsonOptions { maxMemory = used - 1 }) != parsed(text, JsonOptions { maxMemory = used - 1 }) {
+        print($"DIFFERENT IN PLACE with {used - 1} bytes: {placed(text, JsonOptions { maxMemory = used - 1 })}")
     }
 }
 
@@ -297,16 +297,16 @@ void alsoInPlace(read string text, long used) {
 // kind from `Tokens`: the same value or the same errors, and the same bytes counted, to the byte.
 // Read in place it is the same again.
 void bothWays(read string text) {
-    var tokens = Tokens { all = tokensOf(read text), at = 0, used = 0, kept = List<DecodeError>() }
+    var tokens = Tokens { all = tokensOf(text), at = 0, used = 0, kept = List<DecodeError>() }
     var slow = JsonValue.decode(ref tokens)
     var codes = string.withCapacity(32)
     for code in read tokens.kept {
         codes.write($" {code}")
     }
     long used = tokens.used
-    alsoInPlace(read text, used)
+    alsoInPlace(text, used)
     string same = "DIFFERENT"
-    match Json.parse(read text) {
+    match Json.parse(text) {
         Ok(fast) => {
             match slow {
                 Ok(value) => {
@@ -318,14 +318,14 @@ void bothWays(read string text) {
             }
         }
         Error(e) => {
-            if slow is Error(_) && codesOf(read e) == codes {
+            if slow is Error(_) && codesOf(e) == codes {
                 same = $"the same errors,{codes}".toString()
             }
         }
     }
     // With as many bytes as were counted the text is read, and with one less it is not.
     bool fits = true
-    match Json.parse(read text, JsonOptions { maxMemory = used }) {
+    match Json.parse(text, JsonOptions { maxMemory = used }) {
         Ok(_) => {}
         Error(e) => {
             match read e.kind {
@@ -337,7 +337,7 @@ void bothWays(read string text) {
     string less = "nothing to take away"
     if used > 0 {
         less = "one less is read: DIFFERENT"
-        match Json.parse(read text, JsonOptions { maxMemory = used - 1 }) {
+        match Json.parse(text, JsonOptions { maxMemory = used - 1 }) {
             Ok(_) => {}
             Error(e) => {
                 if e.kind == JsonErrorKind.TooLarge(used - 1) {
@@ -392,15 +392,15 @@ void wrong(read JsonError e) {
 }
 
 void event(read string text, JsonOptions options = JsonOptions {}) {
-    match Json.decode<Event>(read text, options) {
+    match Json.decode<Event>(text, options) {
         Ok(value) => {
             string more = "null"
             if value.more is not null {
                 more = "held"
             }
-            print($"ok {Json.encode(read value) ?? "not written"} (more is {more})")
+            print($"ok {Json.encode(value) ?? "not written"} (more is {more})")
         }
-        Error(e) => wrong(read e)
+        Error(e) => wrong(e)
     }
 }
 
@@ -415,7 +415,7 @@ void wide(nint count, JsonOptions options = JsonOptions {}) {
         text.write("{}")
     }
     text.write(']')
-    match Json.decode<List<Wide>>(read text, options) {
+    match Json.decode<List<Wide>>(text, options) {
         Ok(items) => print($"{count} of Wide in {text.length()} bytes: read, {items.length()}")
         Error(e) => print($"{count} of Wide in {text.length()} bytes: {e}")
     }
@@ -492,31 +492,31 @@ void main() {
     bad.addAll("{\"name\":\"bytes\",\"data\":{\"ok\":[\"é\"],\"k".asBytes())
     bad.add(0xFF)
     bad.addAll("\":1},\"items\":[],\"named\":{}}".asBytes())
-    match Json.decodeBytes<Event>(read bad) {
+    match Json.decodeBytes<Event>(bad) {
         Ok(_) => print("read")
-        Error(e) => wrong(read e)
+        Error(e) => wrong(e)
     }
     var badText = List<byte>()
     badText.addAll("[\"a\",\"".asBytes())
     badText.add(0xC3)
     badText.addAll("\"]".asBytes())
-    match Json.decodeBytes<JsonValue>(read badText) {
+    match Json.decodeBytes<JsonValue>(badText) {
         Ok(_) => print("read")
-        Error(e) => wrong(read e)
+        Error(e) => wrong(e)
     }
     var goodBytes = """{"é":["é",-0,{"é":null}]}""".asBytes()
-    match Json.decodeBytes<JsonValue>(read goodBytes) {
+    match Json.decodeBytes<JsonValue>(goodBytes) {
         Ok(value) => print($"read {value}")
-        Error(e) => wrong(read e)
+        Error(e) => wrong(e)
     }
 
     // The limit of memory inside a type: the text of `name` 4, an item of `items` 32 and its
     // text 3, an entry of `named` 24 and 32 and the text of its name 1; `data` is held in the
     // value, and counts what it holds.
     string counted = """{"name":"four","data":[1,"ab"],"items":["abc"],"named":{"k":null}}"""
-    event(read counted, JsonOptions { maxMemory = 162 })
-    event(read counted, JsonOptions { maxMemory = 161 })
-    event(read counted, JsonOptions { maxMemory = 0 })
+    event(counted, JsonOptions { maxMemory = 162 })
+    event(counted, JsonOptions { maxMemory = 161 })
+    event(counted, JsonOptions { maxMemory = 0 })
     // With 0 a value that holds nothing outside itself is read.
     match Json.parse("12", JsonOptions { maxMemory = 0 }) {
         Ok(value) => print($"read {value}")
@@ -561,12 +561,12 @@ void main() {
         }
     }
     dense.write(']')
-    match Json.parse(read dense) {
+    match Json.parse(dense) {
         Ok(value) => print($"{dense.length()} bytes of objects in objects: read, {(value.asArray() ?? panic("no array")).length()} items")
         Error(e) => print($"{dense.length()} bytes of objects in objects: {e}")
     }
     // With 31 times its bytes the same text is too large.
-    match Json.parse(read dense, JsonOptions { maxMemory = (long)dense.length() * 31 }) {
+    match Json.parse(dense, JsonOptions { maxMemory = (long)dense.length() * 31 }) {
         Ok(_) => print("read with 31 times its bytes")
         Error(e) => print(e)
     }

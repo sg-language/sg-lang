@@ -48,7 +48,7 @@ async void sleeper(int ms) {
 }
 
 async void waiter(CancellationToken token) {
-    match await Task.delay(60000, read token) {
+    match await Task.delay(60000, token) {
         Ok => print("waiter: the minute went by")
         Error(_) => print("waiter: cancelled")
     }
@@ -94,7 +94,7 @@ async Result<void, IoError> firstError() {
 
 // A wait on a channel given a token ends.
 async void listens(Channel<int> channel, CancellationToken token) {
-    match await channel.receiveAsync(read token) {
+    match await channel.receiveAsync(token) {
         Ok(_) => print("listens: an item came")
         Error(_) => print("listens: cancelled")
     }

@@ -142,10 +142,10 @@ async void main() {
     print(sum)
 
     var words = List<string> { "ada", "grace", "al" }
-    await for word in each(read words) {
+    await for word in each(words) {
         print(word)
     }
-    await for word in longer(read words, 2) {
+    await for word in longer(words, 2) {
         print(word.length())
     }
 

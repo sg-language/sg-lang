@@ -7,18 +7,18 @@
 // against Go's `regexp`.
 
 void show(read string pattern, read string text) {
-    var re = Regex.compile(read pattern) ?? panic("a pattern")
+    var re = Regex.compile(pattern) ?? panic("a pattern")
     var first = "none"
-    var found = re.find(read text)
+    var found = re.find(text)
     if found is not null {
         first = $"{found}".toString()
     }
-    print($"{pattern}: {re.findAll(read text)} first {first} isMatch {re.isMatch(read text)}")
+    print($"{pattern}: {re.findAll(text)} first {first} isMatch {re.isMatch(text)}")
 }
 
 void main() {
     var log = "2026-11-01T00:00:02Z INFO  barbara39@example.com PUT /api/items/710\n2026-11-01T00:00:03Z TRACE ada46@example.com GET /login3497\nx alan7@example.com DELETE /a"
-    show("""[a-z]+[0-9]+@example\.com (PUT|DELETE)""", read log)
+    show("""[a-z]+[0-9]+@example\.com (PUT|DELETE)""", log)
     show("""[a-z]+[0-9]+@example\.com (PUT|DELETE)""", "ada46@example.com GET")
     show("""\bcache\b""", "cache xcache cache_ cache. (cache)")
     show("""(?m)^\w+: error$""", "disk: error\nnet: error!\n x: error\nio: error")
@@ -47,5 +47,5 @@ void main() {
         long.write("a@x ")
     }
     long.write("\nb@xy")
-    show("""[a-z]+@x[^\n]*y""", read long)
+    show("""[a-z]+@x[^\n]*y""", long)
 }

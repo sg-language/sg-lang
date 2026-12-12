@@ -5,6 +5,6 @@ async void wait(read TaskGroup group) {
 
 async void main() {
     var group = TaskGroup()
-    await wait(read group)
+    await wait(group)
     await group.whenAll()
 }

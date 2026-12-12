@@ -3,6 +3,6 @@ use counting
 
 async void main() {
     var xs = List<int> { 1, 2, 3 }
-    print(await counting.total(read xs))
-    print(await total(read xs))
+    print(await counting.total(xs))
+    print(await total(xs))
 }

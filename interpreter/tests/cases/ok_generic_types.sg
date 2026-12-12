@@ -67,7 +67,7 @@ read T chosen<T>(read T first, read T second, bool takeFirst) from first, second
 }
 
 read T itemAt<T>(read List<T> items, int at) {
-    return read items[at]
+    return items[at]
 }
 
 void main() {
@@ -111,8 +111,8 @@ void main() {
     print(found(List<Point> { Point { x = 9, y = 9 } }, 3) is null)
     var left = "left"
     var right = "right"
-    print(chosen(read left, read right, false))
+    print(chosen(left, right, false))
     var points = List<Point> { Point { x = 1, y = 2 }, Point { x = 3, y = 4 } }
-    print(itemAt(read points, 1).y)
-    print(itemAt(read List<List<string>> { List<string> { "deep" } }, 0))
+    print(itemAt(points, 1).y)
+    print(itemAt(List<List<string>> { List<string> { "deep" } }, 0))
 }

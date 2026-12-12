@@ -9,14 +9,14 @@
 // is told on the standard error, with exit code 1; a wrong use, with 2.
 
 Result<void, ZipError> write(read string path, read string out) {
-    var data = try File.readBytes(read path)
+    var data = try File.readBytes(path)
     var when = DateTime.utc(2026, 11, 20, 13, 45, 30) ?? panic("a time of 2026")
-    var zip = ZipWriter.create(new (try File.create(read out)))
+    var zip = ZipWriter.create(new (try File.create(out)))
     nint entries = 0
     nint at = 0
     while at < data.length() {
         nint end = (at + 10000).min(data.length())
-        try zip.add(read $"logs/part-{entries:d5}.txt".toString(), data[at..end], ZipMethod.Deflated, when)
+        try zip.add($"logs/part-{entries:d5}.txt".toString(), data[at..end], ZipMethod.Deflated, when)
         entries += 1
         at = end
     }
@@ -27,13 +27,13 @@ Result<void, ZipError> write(read string path, read string out) {
 }
 
 Result<void, ZipError> readAll(read string path) {
-    var zip = try ZipReader.open(read path)
+    var zip = try ZipReader.open(path)
     long entries = 0
     long bytes = 0
     // The reader keeps the entries and changes as it reads, so each is copied out first (1650).
     for i in 0..zip.entries().length() {
         var entry = zip.entries()[i].clone()
-        var data = try zip.readBytes(read entry, (nint)entry.size)
+        var data = try zip.readBytes(entry, (nint)entry.size)
         entries += 1
         bytes += (long)data.length()
     }
@@ -43,7 +43,7 @@ Result<void, ZipError> readAll(read string path) {
 }
 
 Result<void, ZipError> list(read string path) {
-    var zip = try ZipReader.open(read path)
+    var zip = try ZipReader.open(path)
     for entry in zip.entries() {
         print($"{entry.name} {entry.size}")
     }
@@ -59,11 +59,11 @@ void main(List<string> args) {
     }
     Result<void, ZipError> result = Ok()
     if args[0] == "write" {
-        result = write(read args[1], read args[2])
+        result = write(args[1], args[2])
     } else if args[0] == "read" {
-        result = readAll(read args[1])
+        result = readAll(args[1])
     } else {
-        result = list(read args[1])
+        result = list(args[1])
     }
     match result {
         Ok => {}

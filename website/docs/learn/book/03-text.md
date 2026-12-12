@@ -328,7 +328,7 @@ nint vowels(read string text) {
 
 void main() {
     var name = "Ada Lovelace".clone()
-    print(vowels(read name))
+    print(vowels(name))
     print(vowels("Grace"))
     string first = name[0..3].clone()
     name.clear()

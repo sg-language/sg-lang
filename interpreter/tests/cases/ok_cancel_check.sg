@@ -29,20 +29,20 @@ void main() {
     xs.add(1)
     xs.add(2)
     xs.add(3)
-    report(sum(read xs, read token))
+    report(sum(xs, token))
     print(source.isCancelled())
     print(copy.isCancelled())
     source.cancel()
     source.cancel()
-    report(sum(read xs, read token))
+    report(sum(xs, token))
     print(source.isCancelled())
     print(copy.isCancelled())
-    print(look(read copy) is Error(_))
+    print(look(copy) is Error(_))
     Result<void, Cancelled> written = Error(Cancelled { })
     if written is Error(cause) {
         print(cause)
         print(cause == Cancelled { })
     }
     var none = CancellationToken.None
-    print(look(read none) is Ok)
+    print(look(none) is Ok)
 }

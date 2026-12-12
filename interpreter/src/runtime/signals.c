@@ -232,7 +232,7 @@ static int64_t sg_sig_next(int64_t id) {
     return k;
 }
 #if SG_SIGNALS_ASYNC
-/* `await System.signalNextAsync(listener, read token, ref kind)`, in the frame of the task:
+/* `await System.signalNextAsync(listener, token, ref kind)`, in the frame of the task:
    `state` is SG_WAITING, SG_OVER (`kind` then the kind) or SG_CANCELLED. */
 typedef struct sg_sig_wait { sg_wait w; sg_sig_listener* l; int state; int kind; } sg_sig_wait;
 /* `sg_sig_lock` is held, and a signal came: the task that awaits one goes on. */

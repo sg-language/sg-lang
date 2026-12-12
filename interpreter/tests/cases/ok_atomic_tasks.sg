@@ -31,7 +31,7 @@ void main() {
         tasks.add(Task.run(record, share stats, (long)part * 1000, (long)part * 1000 + 1000))
     }
     Task.whenAll(tasks).wait()
-    add(read stats, 1)
+    add(stats, 1)
     print($"{stats.count.load()} numbers, {stats.sum.load()} in all")
 
     var data = new shared atomic 0

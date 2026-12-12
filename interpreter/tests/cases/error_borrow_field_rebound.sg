@@ -5,10 +5,10 @@ struct Word<from source> {
 }
 void main() {
     var long = "a long text that lives on the heap outer".clone()
-    var w = Word { text = read long }
+    var w = Word { text = long }
     if true {
         var inner_src = "a long text that lives on the heap inner".clone()
-        w.text = read inner_src
+        w.text = inner_src
     }
     print(w.text)
 }

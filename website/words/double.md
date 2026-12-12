@@ -93,7 +93,7 @@ double average(read List<double> values) {
 
 void main() {
     var temperatures = List<double> { 21.5, 23.0, 19.25, 22.75 }
-    print($"{average(read temperatures):F2} degrees")
+    print($"{average(temperatures):F2} degrees")
     int passed = 7
     int total = 8
     double dropped = (double)(passed / total)

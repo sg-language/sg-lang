@@ -235,14 +235,14 @@ public union AppError : IFormattable {
 
 Result<int, AppError> run(read string source, read HashMap<string, int> vars) {
     var tree = try parse(source)         // SyntaxError becomes AppError.Syntax
-    return Ok(try eval(read tree, vars)) // EvalError becomes AppError.Eval
+    return Ok(try eval(tree, vars)) // EvalError becomes AppError.Eval
 }
 
 Result<void, AppError> main() {
     var source = try File.readText("input.txt")
     var vars = HashMap<string, int> { {"x", 10} }
 
-    print(try run(read source, read vars))
+    print(try run(source, vars))
     return Ok()
 }                                        // on error it is printed, exit code 1
 ```
@@ -272,7 +272,7 @@ panic stops the process, there is no equivalent of Rust's `.join().unwrap()`.
 
 ```
 Result<void, IoError> countLines(string path, shared locked int total) {
-    var text = try File.readText(read path)
+    var text = try File.readText(path)
     int lines = 0
     for line in text.lines() {
         lines += 1
@@ -355,7 +355,7 @@ public struct List<T> : IDisposable {
         if i < 0 || i >= this.count {
             return null
         }
-        unsafe { return read this.items[i] }
+        unsafe { return this.items[i] }
     }
 
     public read T at(read this, nint i) {             // reading xs[i] calls this
@@ -457,7 +457,7 @@ Result<HashMap<string, Stats>, LogError> summarize(read string path) {
 
     while try reader.readLine(ref line) {
         number += 1
-        var entry = parseLine(read line) ?? return Error(LogError.BadLine(number, line.clone()))
+        var entry = parseLine(line) ?? return Error(LogError.BadLine(number, line.clone()))
         var item = stats.getOrAdd(entry.level, Stats { count = 0, totalMs = 0 })
         item.count += 1
         item.totalMs += entry.ms
@@ -476,7 +476,7 @@ Result<void, IoError> writeReport(read HashMap<string, Stats> stats, read string
 
 Result<void, LogError> main() {
     var stats = try summarize("app.log")
-    try writeReport(read stats, "summary.txt")
+    try writeReport(stats, "summary.txt")
     return Ok()
 }
 ```
@@ -501,7 +501,7 @@ Compile errors of this example:
 ```
 var last = ""
 while try reader.readLine(ref line) {
-    var entry = try parseLine(read line)
+    var entry = try parseLine(line)
     last = entry.level
 }                                        // error: readLine changes line, last borrows from it
 print(last)
@@ -578,7 +578,7 @@ public struct Folder {
             cur = share cur.parent
         }
         names.reverse()
-        return string.join("/", read names)
+        return string.join("/", names)
     }
 }
 
@@ -639,13 +639,13 @@ void report(read TopList top) {
 
 void main() {
     var root = new FolderRef("root", null)
-    addFile(read root, "docs/2026", 1200)
-    addFile(read root, "docs/2025", 800)
-    addFile(read root, "photos", 5000)
+    addFile(root, "docs/2026", 1200)
+    addFile(root, "docs/2025", 800)
+    addFile(root, "photos", 5000)
 
     var top = TopList(3)
-    collect(read root, ref top)
-    report(read top)
+    collect(root, ref top)
+    report(top)
 }                                        // root drops to zero, the tree is freed, weak does not get in the way
 ```
 
@@ -863,8 +863,8 @@ List<string>? route(read CityRef start, read CityRef goal) {
     while next < waiting.length() {
         var cur = share waiting[next]
         next += 1
-        if same(read cur, goal) {
-            return pathTo(read cameFrom, goal)
+        if same(cur, goal) {
+            return pathTo(cameFrom, goal)
         }
         for road in read cur.roads {         // cur is being read for the whole loop
             var city = share road            // CityRef?, null if the city was removed
@@ -894,7 +894,7 @@ void show(read CityRef start, read CityRef goal) {
     if path is null {
         print("no route")
     } else {
-        print(string.join(" > ", read path))
+        print(string.join(" > ", path))
     }
 }
 
@@ -905,14 +905,14 @@ void main() {
     var konya = map.addCity("Konya")
     var adana = map.addCity("Adana")
 
-    connect(read izmir, read konya)
-    connect(read konya, read ankara)
-    connect(read konya, read adana)
+    connect(izmir, konya)
+    connect(konya, ankara)
+    connect(konya, adana)
 
-    show(read izmir, read ankara)            // Izmir > Konya > Ankara
+    show(izmir, ankara)                      // Izmir > Konya > Ankara
 
     map.remove(konya)                        // konya was moved, the city is dead
-    show(read izmir, read ankara)            // no route: the roads that look at Konya give null
+    show(izmir, ankara)                      // no route: the roads that look at Konya give null
 }                                            // the map is dropped, the cities are freed
 ```
 
@@ -952,10 +952,10 @@ leak: the program ended with 4 `shared` values still alive, which hold each othe
 Errors seen at compile time:
 
 ```
-if cur == goal { }                           // error: City is not IEquatable. Hint: same(read cur, goal)
+if cur == goal { }                           // error: City is not IEquatable. Hint: same(cur, goal)
 
 map.remove(konya)
-show(read izmir, read konya)                 // error: konya was moved at line 61
+show(izmir, konya)                           // error: konya was moved at line 61
 
 var seen = HashSet<CityRef>()                    // error: CityRef is not IHashable. Hint: HashSet<int>, city.id
 ```
@@ -1035,13 +1035,13 @@ public struct Warehouse {
     }
 
     public Result<void, StockError> receive(ref this, read string code, int count) {
-        var i = indexOf(read this.products, code) ?? return Error(StockError.UnknownProduct(code.clone()))
+        var i = indexOf(this.products, code) ?? return Error(StockError.UnknownProduct(code.clone()))
         this.products[i].quantity += count   // same module: quantity is visible
         return Ok()
     }
 
     public Result<void, StockError> ship(ref this, read string code, int count) {
-        var i = indexOf(read this.products, code) ?? return Error(StockError.UnknownProduct(code.clone()))
+        var i = indexOf(this.products, code) ?? return Error(StockError.UnknownProduct(code.clone()))
         var have = this.products[i].quantity
         if have < count {
             return Error(StockError.NotEnough(code.clone(), count, have))
@@ -1051,8 +1051,8 @@ public struct Warehouse {
     }
 
     public read Product? get(read this, read string code) {
-        var i = indexOf(read this.products, code) ?? return null
-        return read this.products[i]
+        var i = indexOf(this.products, code) ?? return null
+        return this.products[i]
     }
 }
 ```
@@ -1130,7 +1130,7 @@ var p = Product { code = "X", name = "x", price = 1, quantity = 9 }
                                              // error: quantity is not visible, so Product cannot be built field by field here.
                                              // Hint: Product("X", "x", 1)
 
-var i = indexOf(read items, "K-1")           // error: indexOf exists in the stock module but is not public
+var i = indexOf(items, "K-1")                // error: indexOf exists in the stock module but is not public
 
 product.name = "eraser"                      // error: name is readonly
 
@@ -1284,13 +1284,13 @@ Result<void, HttpError> main() {
     var buffer = List<byte>()
     buffer.addAll("POST /orders HTTP/1.1\r\nHost: exa".asBytes())
 
-    if parse(read buffer) is Error(e) {
+    if parse(buffer) is Error(e) {
         print(e)                             // Incomplete
     }
 
     buffer.addAll("mple.com\r\nContent-Length: 5\r\n\r\nhello".asBytes())
 
-    var request = try parse(read buffer)
+    var request = try parse(buffer)
     print($"{request.method} {request.path}")        // POST /orders
     print(request.header("host") ?? "none")          // example.com
     print(request.body.length())                     // 5
@@ -1302,13 +1302,13 @@ The result of the first `parse` call ends together with the `if`, so the buffer 
 request is alive the buffer cannot be changed; the compiler checks this:
 
 ```
-var request = try parse(read buffer)
+var request = try parse(buffer)
 buffer.clear()                               // error: buffer is borrowed, request reads from it
 print(request.path)
 
 Request load() {
     var buffer = readAll()
-    return parse(read buffer) ?? panic("bad request")   // error: the request borrows from buffer, buffer dies here
+    return parse(buffer) ?? panic("bad request")        // error: the request borrows from buffer, buffer dies here
 }
 
 parse(buffer)                                // error: List<byte> cannot be used as read byte[]. Hint: read buffer
@@ -1402,8 +1402,8 @@ void main() {
 
     var id = byte[4] { 0xde, 0xad, 0xbe, 0xef }
     var text = byte[8]                               // 8 bytes, on the stack, all 0
-    toHex(read id, ref text)                         // an array is lent where a slice is expected, like List
-    print(string.fromUtf8(read text) ?? panic("hex is ASCII"))       // deadbeef
+    toHex(id, ref text)                              // an array is lent where a slice is expected, like List
+    print(string.fromUtf8(text) ?? panic("hex is ASCII"))            // deadbeef
 }
 ```
 
@@ -1424,7 +1424,7 @@ var letters = char[2]                        // error: char has no zero value. S
 
 read byte[] make() {
     var buf = byte[16]
-    return read buf                          // error: the slice borrows from buf, buf dies here
+    return buf                               // error: the slice borrows from buf, buf dies here
 }
 ```
 
@@ -1483,8 +1483,8 @@ Result<Warehouse, StockError> penStock(int count) {
 
 test "indexOf returns null for an unknown code" {
     var products = List<Product> { Product("K-1", "pen", 1500) }
-    assert(indexOf(read products, "K-1") is not null)
-    assert(indexOf(read products, "X-9") is null)
+    assert(indexOf(products, "K-1") is not null)
+    assert(indexOf(products, "X-9") is null)
 }
 
 test "received goods are added to stock" {
@@ -1651,7 +1651,7 @@ long firstAbove(read Node root, long limit) {
 ```
 Expr* load() {
     string source = "1 + 2"
-    return parse(read source) ?? panic("bad input")     // error: the tree borrows from source, source dies here
+    return parse(source) ?? panic("bad input")          // error: the tree borrows from source, source dies here
 }
 
 int sides(read Shape s) {
@@ -1661,7 +1661,7 @@ int sides(read Shape s) {
     }
 }
 
-parse(read source)                       // error: Result was not used. To discard it on purpose: _ = parse(read source)
+parse(source)                       // error: Result was not used. To discard it on purpose: _ = parse(source)
 
 void addAll(ref List<int> xs) {
     for x in read xs {

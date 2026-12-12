@@ -7,6 +7,6 @@ string make() {
 }
 
 void main() {
-    var letter = first(read make())
+    var letter = first(make())
     print(letter)
 }

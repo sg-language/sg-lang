@@ -17,13 +17,13 @@ struct Node {
         if left is not null {
             for v in left.values() { yield v }
         }
-        yield read this.value
+        yield this.value
     }
 }
 
 void main() {
     var xs = List<long> { 3, 4, 9 }
-    for x in multiples(read xs) {
+    for x in multiples(xs) {
         print(x)
     }
 }

@@ -11,6 +11,6 @@ void show(read uint word) {
 void main() {
     var bits = Bits { number = 1.0 }
     unsafe {
-        show(read bits.word)
+        show(bits.word)
     }
 }

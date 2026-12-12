@@ -34,7 +34,7 @@ Result<HashMap<string, Stats>, LogError> summarize(read string path) {
     int number = 0
     while try reader.readLine(ref line) {
         number += 1
-        var entry = parseLine(read line) ?? return Error(LogError.BadLine(number, line.clone()))
+        var entry = parseLine(line) ?? return Error(LogError.BadLine(number, line.clone()))
         var item = stats.getOrAdd(entry.level, Stats { count = 0, totalMs = 0 })
         item.count += 1
         item.totalMs += entry.ms
@@ -52,9 +52,9 @@ Result<void, IoError> writeReport(read HashMap<string, Stats> stats, read string
 }
 
 Result<void, LogError> main(List<string> args) {
-    var stats = try summarize(read args[0])
-    try writeReport(read stats, read args[2])
-    var report = try File.readText(read args[2])
+    var stats = try summarize(args[0])
+    try writeReport(stats, args[2])
+    var report = try File.readText(args[2])
     try Stdout.write(report)  // the report ends with its own line end
 
     // The slowest level, found by going over the map once more.
@@ -68,6 +68,6 @@ Result<void, LogError> main(List<string> args) {
     }
     print($"slowest: {slowest}")
 
-    _ = try summarize(read args[1])
+    _ = try summarize(args[1])
     return Ok()
 }

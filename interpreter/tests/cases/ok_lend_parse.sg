@@ -1,0 +1,6 @@
+// A text is lent to `int.parse`, and is the caller's after the call.
+void main() {
+    string text = "12"
+    print(int.parse(text) ?? 0)
+    print(text)
+}

@@ -2,4 +2,4 @@ error: a `DirectoryRoot` is made by its functions, not field by field
   --> error_root_handle.sg:3:16
  3 |     var root = DirectoryRoot { handle = 3 }
    |                ^^^^^^^^^^^^^
-  hint: `Directory.openRoot(read path)`, and `root.openRoot(read path)` for a folder inside
+  hint: `Directory.openRoot(path)`, and `root.openRoot(path)` for a folder inside

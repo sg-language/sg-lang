@@ -27,9 +27,9 @@ void main() {
     deposit(ref account, 400)
     print($"{account.owner}: {account.balance}")
 
-    print(canWithdraw(read account, 500))
+    print(canWithdraw(account, 500))
     account.limit = 200
-    print(canWithdraw(read account, 500))
+    print(canWithdraw(account, 500))
 
     addInterest(ref account.balance, 10)
     print(account.balance)

@@ -30,99 +30,99 @@ struct Lines : IEncoder {
     }
 
     public void writeNull(ref this) {
-        this.put(read "null")
+        this.put("null")
     }
 
     public void writeNotNull(ref this) {
-        this.put(read "not null")
+        this.put("not null")
     }
 
     public void writeBool(ref this, bool value) {
-        this.put(read $"bool {value}".toString())
+        this.put($"bool {value}".toString())
     }
 
     public void writeSbyte(ref this, sbyte value) {
-        this.put(read $"sbyte {value}".toString())
+        this.put($"sbyte {value}".toString())
     }
 
     public void writeByte(ref this, byte value) {
-        this.put(read $"byte {value}".toString())
+        this.put($"byte {value}".toString())
     }
 
     public void writeShort(ref this, short value) {
-        this.put(read $"short {value}".toString())
+        this.put($"short {value}".toString())
     }
 
     public void writeUshort(ref this, ushort value) {
-        this.put(read $"ushort {value}".toString())
+        this.put($"ushort {value}".toString())
     }
 
     public void writeInt(ref this, int value) {
-        this.put(read $"int {value}".toString())
+        this.put($"int {value}".toString())
     }
 
     public void writeUint(ref this, uint value) {
-        this.put(read $"uint {value}".toString())
+        this.put($"uint {value}".toString())
     }
 
     public void writeLong(ref this, long value) {
-        this.put(read $"long {value}".toString())
+        this.put($"long {value}".toString())
     }
 
     public void writeUlong(ref this, ulong value) {
-        this.put(read $"ulong {value}".toString())
+        this.put($"ulong {value}".toString())
     }
 
     public void writeFloat(ref this, float value) {
-        this.put(read $"float {value}".toString())
+        this.put($"float {value}".toString())
     }
 
     public void writeDouble(ref this, double value) {
-        this.put(read $"double {value}".toString())
+        this.put($"double {value}".toString())
     }
 
     public void writeChar(ref this, char value) {
-        this.put(read $"char {value}".toString())
+        this.put($"char {value}".toString())
     }
 
     public void writeString(ref this, read string value) {
-        this.put(read $"string {value}".toString())
+        this.put($"string {value}".toString())
     }
 
     public void writeBytes(ref this, read byte[] value) {
-        this.put(read $"bytes {value}".toString())
+        this.put($"bytes {value}".toString())
     }
 
     public void writeSpecial(ref this, read SpecialValue value) {
         match value {
-            DateTime(at) => this.put(read $"date-time {at}".toString())
-            DateTimeOffset(at) => this.put(read $"date-time-offset {at}".toString())
-            _ => this.put(read "special")
+            DateTime(at) => this.put($"date-time {at}".toString())
+            DateTimeOffset(at) => this.put($"date-time-offset {at}".toString())
+            _ => this.put("special")
         }
     }
 
     public void beginList(ref this, nint count) {
-        this.put(read $"list of {count}".toString())
+        this.put($"list of {count}".toString())
         this.depth += 1
     }
 
     public void endList(ref this) {
         this.depth -= 1
-        this.put(read "end list")
+        this.put("end list")
     }
 
     public void beginMap(ref this, nint count) {
-        this.put(read $"map of {count}".toString())
+        this.put($"map of {count}".toString())
         this.depth += 1
     }
 
     public void endMap(ref this) {
         this.depth -= 1
-        this.put(read "end map")
+        this.put("end map")
     }
 
     public void beginStruct(ref this, read TypeNames names) {
-        this.put(read $"struct {names.typeName()} of {names.count()}".toString())
+        this.put($"struct {names.typeName()} of {names.count()}".toString())
         this.depth += 1
     }
 
@@ -132,12 +132,12 @@ struct Lines : IEncoder {
             cases.write(" ")
             cases.write(names.name(index, case))
         }
-        this.put(read cases)
+        this.put(cases)
     }
 
     public void endStruct(ref this) {
         this.depth -= 1
-        this.put(read "end struct")
+        this.put("end struct")
     }
 
     public void writeVariant(ref this, read TypeNames names, nint index) {
@@ -145,17 +145,17 @@ struct Lines : IEncoder {
         if names.unsigned() {
             number = $"{names.number(index).wrappingToUlong()} unsigned".toString()
         }
-        this.put(read $"variant {names.typeName()}.{names.name(index, NameCase.AsWritten)} {names.name(index, NameCase.UpperSnake)} = {number}".toString())
+        this.put($"variant {names.typeName()}.{names.name(index, NameCase.AsWritten)} {names.name(index, NameCase.UpperSnake)} = {number}".toString())
     }
 
     public void beginVariant(ref this, read TypeNames names, nint index) {
-        this.put(read $"union {names.typeName()}.{names.name(index, NameCase.Kebab)} of {names.carried(index).count()}".toString())
+        this.put($"union {names.typeName()}.{names.name(index, NameCase.Kebab)} of {names.carried(index).count()}".toString())
         this.depth += 1
     }
 
     public void endVariant(ref this) {
         this.depth -= 1
-        this.put(read "end union")
+        this.put("end union")
     }
 }
 
@@ -276,7 +276,7 @@ struct LineReader : IDecoder {
     Result<long, DecodeError> signed(ref this) {
         bool fits = this.integer()
         string text = try this.take(fits)
-        return match long.parse(read text) {
+        return match long.parse(text) {
             Ok(value) => Ok(value)
             Error(_) => Error(this.fail(DecodeError.OutOfRange))
         }
@@ -359,7 +359,7 @@ struct LineReader : IDecoder {
     public Result<ulong, DecodeError> readUlong(ref this) {
         bool fits = this.integer()
         string text = try this.take(fits)
-        return match ulong.parse(read text) {
+        return match ulong.parse(text) {
             Ok(value) => Ok(value)
             Error(_) => Error(this.fail(DecodeError.OutOfRange))
         }
@@ -373,7 +373,7 @@ struct LineReader : IDecoder {
     public Result<double, DecodeError> readDouble(ref this) {
         string word = this.word()
         string text = try this.take(word == "float" || word == "double")
-        return match double.parse(read text) {
+        return match double.parse(text) {
             Ok(value) => Ok(value)
             Error(_) => Error(this.fail(DecodeError.WrongKind))
         }
@@ -417,14 +417,14 @@ struct LineReader : IDecoder {
         }
         if kind == SpecialKind.DateTime && word == "date-time" {
             string text = try this.take(true)
-            return match DateTime.parse(read text) {
+            return match DateTime.parse(text) {
                 Ok(at) => Ok(SpecialValue.DateTime(at))
                 Error(_) => Error(this.fail(DecodeError.InvalidText))
             }
         }
         if kind == SpecialKind.DateTimeOffset && word == "date-time-offset" {
             string text = try this.take(true)
-            return match DateTimeOffset.parse(read text) {
+            return match DateTimeOffset.parse(text) {
                 Ok(at) => Ok(SpecialValue.DateTimeOffset(at))
                 Error(_) => Error(this.fail(DecodeError.InvalidText))
             }
@@ -474,7 +474,7 @@ struct LineReader : IDecoder {
     }
 
     public Result<nint, DecodeError> beginList(ref this) {
-        return this.begin(read "list", 1)
+        return this.begin("list", 1)
     }
 
     public Result<bool, DecodeError> nextItem(ref this) {
@@ -482,7 +482,7 @@ struct LineReader : IDecoder {
     }
 
     public Result<nint, DecodeError> beginMap(ref this) {
-        return this.begin(read "map", 2)
+        return this.begin("map", 2)
     }
 
     public Result<bool, DecodeError> nextEntry(ref this) {
@@ -490,7 +490,7 @@ struct LineReader : IDecoder {
     }
 
     public Result<void, DecodeError> beginStruct(ref this, read TypeNames names) {
-        _ = try this.begin(read "struct", 1)
+        _ = try this.begin("struct", 1)
         return Ok()
     }
 
@@ -552,7 +552,7 @@ struct LineReader : IDecoder {
             this.pass()
             return Error(code)
         }
-        _ = try this.begin(read "union", 1)
+        _ = try this.begin("union", 1)
         return Ok(index)
     }
 
@@ -798,8 +798,8 @@ void roundTrip() {
     nested.encode(ref to)
     var moment = DateTime.utc(2024, 2, 29, 12, 30, 0) ?? DateTime.utc(2000, 1, 1, 0, 0, 0) ?? panic("no moment")
     moment.encode(ref to)
-    show(read to)
-    var from = readerOf(read to)
+    show(to)
+    var from = readerOf(to)
     got(Pair.decode(ref from))
     got(Eight.decode(ref from))
     match MaybeInt.decode(ref from) {
@@ -882,13 +882,13 @@ void errors() {
     to.writeNull()
     var corner = List<int> { 4, 5 }
     corner.encode(ref to)
-    to.put(read "date-time not a moment")
+    to.put("date-time not a moment")
     "after".encode(ref to)
     77.encode(ref to)
     for line in read to.lines {
         print(line)
     }
-    var from = readerOf(read to)
+    var from = readerOf(to)
     got(int.decode(ref from))
     got(byte.decode(ref from))
     got(List<int>.decode(ref from))
@@ -961,8 +961,8 @@ void made() {
     Access.All.encode(ref to)
     Access.none().encode(ref to)
     Color.Red.encode(ref to)
-    show(read to)
-    var from = readerOf(read to)
+    show(to)
+    var from = readerOf(to)
     showNote(Note.decode(ref from))
     match Labeled<int?>.decode(ref from) {
         Ok(labeled) => print($"ok {labeled.label} {labeled.value ?? -1}")
@@ -994,7 +994,7 @@ void made() {
 
 // A field of a struct, or of a variant, as `Lines` writes it.
 void fieldOf(ref Lines to, read string name) {
-    to.put(read $"field {name}".toString())
+    to.put($"field {name}".toString())
 }
 
 // Errors of the reading the compiler writes: each kept with its line, and the first given once the
@@ -1004,48 +1004,48 @@ void madeErrors() {
     // `text` and a member `Note` does not have: each field with no default is missing.
     Short { text = "short".clone(), extra = 1 }.encode(ref to)
     // A field twice, one null that cannot be, and one of another kind.
-    to.put(read "struct Note of 8")
+    to.put("struct Note of 8")
     to.depth += 1
-    fieldOf(ref to, read "text")
+    fieldOf(ref to, "text")
     "one".encode(ref to)
-    fieldOf(ref to, read "text")
+    fieldOf(ref to, "text")
     "two".encode(ref to)
-    fieldOf(ref to, read "size")
+    fieldOf(ref to, "size")
     to.writeNull()
-    fieldOf(ref to, read "weight")
+    fieldOf(ref to, "weight")
     "heavy".encode(ref to)
-    fieldOf(ref to, read "color")
+    fieldOf(ref to, "color")
     Color.Red.encode(ref to)
-    fieldOf(ref to, read "access")
+    fieldOf(ref to, "access")
     Access.none().encode(ref to)
-    fieldOf(ref to, read "shapes")
+    fieldOf(ref to, "shapes")
     List<Shape>().encode(ref to)
-    fieldOf(ref to, read "spots")
+    fieldOf(ref to, "spots")
     HashMap<string, Spot>().encode(ref to)
     to.depth -= 1
-    to.put(read "end struct")
+    to.put("end struct")
     // A variant no union has, and a variant with one of its fields left out, each in turn.
-    to.put(read "union Shape.square of 1")
+    to.put("union Shape.square of 1")
     to.depth += 1
-    fieldOf(ref to, read "side")
+    fieldOf(ref to, "side")
     2.encode(ref to)
     to.depth -= 1
-    to.put(read "end union")
+    to.put("end union")
     for name in (List<string> { "width", "height" }) {
-        to.put(read "union Shape.rect of 1")
+        to.put("union Shape.rect of 1")
         to.depth += 1
-        fieldOf(ref to, read name)
+        fieldOf(ref to, name)
         5.encode(ref to)
         to.depth -= 1
-        to.put(read "end union")
+        to.put("end union")
     }
     // A variant no enum has.
-    to.put(read "variant Color.Blue BLUE = 2")
+    to.put("variant Color.Blue BLUE = 2")
     // Flags: one twice, one with another inside it, and one no flag is.
     for second in (List<string> { "Read", "All", "Other" }) {
         to.beginList(2)
-        to.put(read "variant Access.Read READ = 1 unsigned")
-        to.put(read $"variant Access.{second} OTHER = 0 unsigned".toString())
+        to.put("variant Access.Read READ = 1 unsigned")
+        to.put($"variant Access.{second} OTHER = 0 unsigned".toString())
         to.endList()
     }
     // A member the format refuses: the decoder keeps it, and the value is read.
@@ -1055,8 +1055,8 @@ void madeErrors() {
     moment.encode(ref to)
     "not a moment".encode(ref to)
     77.encode(ref to)
-    show(read to)
-    var from = readerOf(read to)
+    show(to)
+    var from = readerOf(to)
     showNote(Note.decode(ref from))
     showNote(Note.decode(ref from))
     for _ in 0..3 {
@@ -1117,8 +1117,8 @@ void arrays() {
     Packet.Empty.encode(ref to)
     Grid<string> { row = int[2] { 7, 8 }, value = "g".clone() }.encode(ref to)
     77.encode(ref to)
-    show(read to)
-    var from = readerOf(read to)
+    show(to)
+    var from = readerOf(to)
     showArrays(Arrays.decode(ref from))
     showArrays(Arrays.decode(ref from))
     showArrays(Arrays.decode(ref from))
@@ -1170,10 +1170,10 @@ void timing() {
         sample.encode(ref to)
         Wrong { wait = "1.5x".clone(), peer = "nowhere".clone() }.encode(ref to)
         Duration.fromMilliseconds(-2).encode(ref to)
-        give(read peer, ref to)
-        give(read Duration.fromSeconds(5), ref to)
-        show(read to)
-        var from = readerOf(read to)
+        give(peer, ref to)
+        give(Duration.fromSeconds(5), ref to)
+        show(to)
+        var from = readerOf(to)
         showTiming(Timing.decode(ref from))
         showTiming(Timing.decode(ref from))
         got(Duration.decode(ref from))
@@ -1222,23 +1222,23 @@ void words() {
     cache.encode(ref to)
     // A `Token` as another program writes it: a member `secret` and one `reads` are passed over, as
     // members it does not have, and `expires_in` is left out, so it takes its default.
-    to.put(read "struct Token of 4")
+    to.put("struct Token of 4")
     to.depth += 1
-    fieldOf(ref to, read "access_token")
+    fieldOf(ref to, "access_token")
     "def".encode(ref to)
-    fieldOf(ref to, read "secret")
+    fieldOf(ref to, "secret")
     "given".encode(ref to)
-    fieldOf(ref to, read "reads")
+    fieldOf(ref to, "reads")
     3.encode(ref to)
-    fieldOf(ref to, read "scope")
+    fieldOf(ref to, "scope")
     to.writeNull()
     to.depth -= 1
-    to.put(read "end struct")
-    show(read to)
+    to.put("end struct")
+    show(to)
     // Read in each case: a name outside is the same in all of them. What another program wrote has
     // its names as written alone.
     for column in (List<nint> { 0, 1, 4 }) {
-        var from = readerOf(read to)
+        var from = readerOf(to)
         from.case = AllCases[column]
         from.column = column
         print($"in {from.case}")

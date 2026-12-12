@@ -42,7 +42,7 @@ Result<void, CryptoError> main() {
     // A key of Ed25519 from 32 random bytes, which the program then wipes.
     var seed = byte[32]
     SecureRandom.fill(ref seed)
-    var signer = PrivateKey.ed25519(read seed)
+    var signer = PrivateKey.ed25519(seed)
     Memory.zeroSecurely(ref seed)
 
     var message = "pay 10 to Ada".asBytes()
@@ -51,12 +51,12 @@ Result<void, CryptoError> main() {
 
     // Whoever has the public key checks the signature.
     var checker = signer.publicKey()
-    try checker.verify(Signature.Ed25519, message, read signature)
+    try checker.verify(Signature.Ed25519, message, signature)
     print("signed by the key")
 
     // One byte of the message changed: the signature does not hold.
     var other = "pay 90 to Ada".asBytes()
-    match checker.verify(Signature.Ed25519, other, read signature) {
+    match checker.verify(Signature.Ed25519, other, signature) {
         Ok() => print("signed")
         Error(error) => print(error)
     }
@@ -100,21 +100,21 @@ number twice; and two signatures of one message differ:
 Result<void, CryptoError> main() {
     var secret = byte[32]
     SecureRandom.fill(ref secret)
-    var signer = try PrivateKey.ecdsaP256(read secret)
+    var signer = try PrivateKey.ecdsaP256(secret)
     Memory.zeroSecurely(ref secret)
 
     var message = "a token".asBytes()
     var first = try signer.sign(Signature.EcdsaP256Sha256, message)
     var second = try signer.sign(Signature.EcdsaP256Sha256, message)
-    print(Hex.encode(read first) == Hex.encode(read second))
+    print(Hex.encode(first) == Hex.encode(second))
 
     var checker = signer.publicKey()
-    try checker.verify(Signature.EcdsaP256Sha256, message, read first)
-    try checker.verify(Signature.EcdsaP256Sha256, message, read second)
+    try checker.verify(Signature.EcdsaP256Sha256, message, first)
+    try checker.verify(Signature.EcdsaP256Sha256, message, second)
     print("both hold")
 
     // A key checks by the algorithm of its kind only.
-    match checker.verify(Signature.Ed25519, message, read first) {
+    match checker.verify(Signature.Ed25519, message, first) {
         Ok() => print("checked")
         Error(error) => print(error)
     }
@@ -151,8 +151,8 @@ Result<void, CryptoError> main() {
     var b = byte[32]
     SecureRandom.fill(ref a)
     SecureRandom.fill(ref b)
-    var alice = X25519(read a)
-    var bob = X25519(read b)
+    var alice = X25519(a)
+    var bob = X25519(b)
     Memory.zeroSecurely(ref a)
     Memory.zeroSecurely(ref b)
     var fromAlice = alice.publicValue()
@@ -161,14 +161,14 @@ Result<void, CryptoError> main() {
     // Each comes to the same 32 bytes from the other's value; `agree` ends the secret.
     var hers = byte[32]
     var his = byte[32]
-    try alice.agree(read fromBob, ref hers)
-    try bob.agree(read fromAlice, ref his)
-    print(Bytes.equalInConstantTime(read hers, read his))
+    try alice.agree(fromBob, ref hers)
+    try bob.agree(fromAlice, ref his)
+    print(Bytes.equalInConstantTime(hers, his))
 
     // The shared bytes are not a key yet: HKDF makes keys of them.
     var secret = byte[32]
-    Hkdf.sha256(read hers, "".asBytes(), "messages".asBytes(), ref secret)
-    var key = ChaCha20Poly1305(read secret)
+    Hkdf.sha256(hers, "".asBytes(), "messages".asBytes(), ref secret)
+    var key = ChaCha20Poly1305(secret)
     Memory.zeroSecurely(ref secret)
     Memory.zeroSecurely(ref hers)
     Memory.zeroSecurely(ref his)
@@ -212,24 +212,24 @@ write, and read back with `fromPem`:
 Result<void, CryptoError> main() {
     var seed = byte[32]
     SecureRandom.fill(ref seed)
-    var signer = PrivateKey.ed25519(read seed)
+    var signer = PrivateKey.ed25519(seed)
     Memory.zeroSecurely(ref seed)
 
     // The key as OpenSSL writes it, which another program reads.
     string pem = signer.toPem()
     print(pem.startsWith("-----BEGIN PRIVATE KEY-----"))
-    var again = try PrivateKey.fromPem(read pem)
+    var again = try PrivateKey.fromPem(pem)
 
     // Its public key, to publish, read and used to check a signature of the first key.
     string published = again.publicKey().toPem()
-    var checker = try PublicKey.fromPem(read published)
+    var checker = try PublicKey.fromPem(published)
     var message = "a message".asBytes()
-    List<byte> signature = try signer.sign(Signature.Ed25519, read message)
-    try checker.verify(Signature.Ed25519, read message, read signature)
+    List<byte> signature = try signer.sign(Signature.Ed25519, message)
+    try checker.verify(Signature.Ed25519, message, signature)
     print("checked")
 
     // A text that holds no private key says so.
-    match PrivateKey.fromPem(read published) {
+    match PrivateKey.fromPem(published) {
         Ok(_) => print("read")
         Error(e) => print(e)
     }

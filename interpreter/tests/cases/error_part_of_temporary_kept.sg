@@ -10,6 +10,6 @@ Word wrap(read string s) from s {
     return Word { text = s }
 }
 void main() {
-    var r = wrap(read make()).text
+    var r = wrap(make()).text
     print(r)
 }

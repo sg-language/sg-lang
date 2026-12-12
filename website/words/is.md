@@ -67,10 +67,10 @@ void describe(read Shape shape) {
 }
 
 void main() {
-    describe(read Shape.Circle(3))
-    describe(read Shape.Rect(12, 2))
-    describe(read Shape.Rect(4, 2))
-    describe(read Shape.Empty)
+    describe(Shape.Circle(3))
+    describe(Shape.Rect(12, 2))
+    describe(Shape.Rect(4, 2))
+    describe(Shape.Empty)
 }
 ```
 
@@ -180,7 +180,7 @@ void main() {
     var fields = List<string> { "12", "30", "x7", "5" }
     nint i = 0
     var total = 0
-    while i < fields.length() && int.parse(read fields[i]) is Ok(n) {
+    while i < fields.length() && int.parse(fields[i]) is Ok(n) {
         total += n
         i += 1
     }

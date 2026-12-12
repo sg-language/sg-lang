@@ -148,7 +148,7 @@ void main() {
     mine.points.add(mine.points.length())
     team.points.add(mine.points.length() * 4)
     print(mine.points)
-    print(best(read mine, read team))
+    print(best(mine, team))
 }
 ```
 
@@ -361,7 +361,7 @@ void walk(read shared checked Node head, shared checked Node other) {
 void main() {
     var tail = new shared checked Node { items = List<int> { 1, 2, 3 }, next = null }
     var head = new shared checked Node { items = List<int>(), next = tail }
-    walk(read head, share head)
+    walk(head, share head)
 }
 ```
 

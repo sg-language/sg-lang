@@ -277,7 +277,7 @@ struct LentLines<from source> : ILendingDecoder {
     }
 
     public Result<nint, DecodeError> beginList(ref this) {
-        return this.begin(read "list", 1)
+        return this.begin("list", 1)
     }
 
     public Result<bool, DecodeError> nextItem(ref this) {
@@ -285,7 +285,7 @@ struct LentLines<from source> : ILendingDecoder {
     }
 
     public Result<nint, DecodeError> beginMap(ref this) {
-        return this.begin(read "map", 2)
+        return this.begin("map", 2)
     }
 
     public Result<bool, DecodeError> nextEntry(ref this) {
@@ -293,7 +293,7 @@ struct LentLines<from source> : ILendingDecoder {
     }
 
     public Result<void, DecodeError> beginStruct(ref this, read TypeNames names) {
-        _ = try this.begin(read "struct", 1)
+        _ = try this.begin("struct", 1)
         return Ok()
     }
 
@@ -334,7 +334,7 @@ struct LentLines<from source> : ILendingDecoder {
             this.pass()
             return Error(code)
         }
-        _ = try this.begin(read "union", 1)
+        _ = try this.begin("union", 1)
         return Ok(index)
     }
 
@@ -462,9 +462,9 @@ void main() {
           null
         end
         """
-    var lines = linesOf(read text)
+    var lines = linesOf(text)
     match Login.decode(ref lines) {
-        Ok(login) => showLogin(read login)
+        Ok(login) => showLogin(login)
         Error(code) => print($"error {code}")
     }
 
@@ -496,9 +496,9 @@ void main() {
           end
         end
         """
-    var second = linesOf(read again)
+    var second = linesOf(again)
     match loginOf(ref second) {
-        Ok(login) => showLogin(read login)
+        Ok(login) => showLogin(login)
         Error(code) => print($"error {code}")
     }
 
@@ -516,12 +516,12 @@ void main() {
           null
         end
         """
-    var third = linesOf(read wrong)
+    var third = linesOf(wrong)
     match Login.decode(ref third) {
         Ok(_) => print("read")
         Error(code) => print($"error {code}")
     }
-    showErrors(read third)
+    showErrors(third)
 
     // A union, each of its variants.
     var tokens = """
@@ -545,7 +545,7 @@ void main() {
           end
         end
         """
-    var fourth = linesOf(read tokens)
+    var fourth = linesOf(tokens)
     _ = fourth.beginList()
     while fourth.nextItem() ?? false {
         match Token.decode(ref fourth) {
@@ -571,7 +571,7 @@ void main() {
           string broken
         end
         """
-    var fifth = linesOf(read mixed)
+    var fifth = linesOf(mixed)
     _ = fifth.beginList()
     _ = fifth.nextItem()
     match Setting.decode(ref fifth) {
@@ -588,7 +588,7 @@ void main() {
         Ok(_) => print("setting")
         Error(code) => print($"error {code}")
     }
-    showErrors(read fifth)
+    showErrors(fifth)
 
     // The decoder goes on while what it gave is in use: what it lends borrows the text, not the
     // decoder.
@@ -608,7 +608,7 @@ void main() {
           end
         end
         """
-    var sixth = linesOf(read people)
+    var sixth = linesOf(people)
     var all = List<Name>()
     _ = sixth.beginList()
     while sixth.nextItem() ?? false {

@@ -148,7 +148,7 @@ bool valid(read string line) {
 
 void main() {
     var body = "GPGLL,4916.45,N,12311.12,W,225444,A,"
-    print($"${body}*{checksum(read body):X2}")
+    print($"${body}*{checksum(body):X2}")
     print(valid("$GPGLL,4916.45,N,12311.12,W,225444,A,*1D"))
     print(valid("$GPGLL,4916.45,N,12311.12,W,225445,A,*1D"))
 }
@@ -202,9 +202,9 @@ widens to a `uint` in `hash ^= b`. `wrappingToByte` keeps the low 8 bits of 300:
 ```sg
 Result<void, IoError> main() {
     var folder = try Directory.createTemp()
-    var path = Path.join(read folder, "notes.txt")
-    try File.writeText(read path, "one\r\ntwo\nnaïve\n")
-    var bytes = try File.readBytes(read path)
+    var path = Path.join(folder, "notes.txt")
+    try File.writeText(path, "one\r\ntwo\nnaïve\n")
+    var bytes = try File.readBytes(path)
     nint lines = 0
     nint returns = 0
     for b in read bytes {
@@ -219,7 +219,7 @@ Result<void, IoError> main() {
     bytes[0] = bytes[0].toAsciiUpper()
     print(string.fromUtf8(bytes[..3]) ?? "not UTF-8")
     print(string.fromUtf8(bytes[..12]) ?? "not UTF-8")
-    try Directory.deleteAll(read folder)
+    try Directory.deleteAll(folder)
     return Ok()
 }
 ```

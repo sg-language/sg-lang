@@ -92,9 +92,9 @@ server, which `TestServer` does not.
 
    async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
        var settings = try host.settings<ShopSettings>()
-       var db = try await DbSource.openAsync(read drivers, read settings.database.url, PoolOptions {})
+       var db = try await DbSource.openAsync(drivers, settings.database.url, PoolOptions {})
        var shop = new shared Shop { settings = settings, db = db }
-       var app = HttpApp(read host, share shop)
+       var app = HttpApp(host, share shop)
        app.use(Audit { shop = share shop })
        app.routes.get("/orders/{id}", getOrder)
        app.routes.post("/orders", placeOrder)
@@ -166,7 +166,7 @@ server, which `TestServer` does not.
    ```sg
    async Result<void, HttpError> echo(ref HttpContext ctx) {
        var type = ctx.request.contentType() ?? "application/octet-stream"
-       try await ctx.response.beginAsync(200, read type)
+       try await ctx.response.beginAsync(200, type)
        var body = ctx.request.bodyReader()
        var buffer = byte[16384](0)
        while true {
@@ -174,7 +174,7 @@ server, which `TestServer` does not.
            if n == 0 {
                break
            }
-           try await ctx.response.writeAsync(read buffer[0..n])
+           try await ctx.response.writeAsync(buffer[0..n])
        }
        return await ctx.response.endAsync()
    }
@@ -230,7 +230,7 @@ server, which `TestServer` does not.
 
    async Result<void, HttpError> logIn(ref HttpContext ctx, read Shop shop) {
        var login = try await ctx.request.readJsonInPlaceAsync<Login>()
-       var session = try await shop.users.check(read login.user, read login.password, read ctx.aborted)
+       var session = try await shop.users.check(login.user, login.password, ctx.aborted)
        ...
    }
    ```
@@ -498,7 +498,7 @@ server, which `TestServer` does not.
         string email
 
         void validate(read this, ref Checks check) {
-            check.length("name", read this.name, 1, 100)
+            check.length("name", this.name, 1, 100)
             check.range("age", this.age, 13, 120)
             if !this.email.contains("@") {
                 check.fail("email", "email", "is not an address")
@@ -650,7 +650,7 @@ server, which `TestServer` does not.
     ```sg
     async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
         var settings = try host.settings<ShopSettings>()
-        return build(read host, new shared Shop { settings = settings, db = try await DbSource.openAsync(...) })
+        return build(host, new shared Shop { settings = settings, db = try await DbSource.openAsync(...) })
     }
 
     Result<HttpApp<Shop>, AppError> build(read AppHost host, shared Shop shop) { ... }

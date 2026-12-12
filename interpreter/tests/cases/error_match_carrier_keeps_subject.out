@@ -4,6 +4,6 @@ error: `s` cannot be changed here: `word` borrows from it and is used again late
     |     ^
   `word` borrowed it here:
   --> error_match_carrier_keeps_subject.sg:14:28
- 14 |     var token = Token.Name(read s)
-    |                            ^^^^^^
+ 14 |     var token = Token.Name(s)
+    |                            ^
   hint: finish with `word` before this line: a borrow ends at its last use

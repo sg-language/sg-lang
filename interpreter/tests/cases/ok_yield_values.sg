@@ -42,7 +42,7 @@ Node*? build(long low, long high) {
 }
 
 long firstAbove(read List<long> xs, long limit) {
-    for x in multiples(read xs) {
+    for x in multiples(xs) {
         if x > limit {
             return x
         }
@@ -81,14 +81,14 @@ yield T twice<T>(read List<T> xs) where T : ICopyable {
 void main() {
     var xs = List<long> { 3, 4, 9, 12 }
     long total = 0
-    for x in multiples(read xs) {
+    for x in multiples(xs) {
         if x > 10 {
             break
         }
         total += x
     }
     print(total)
-    print(firstAbove(read xs, 5))
+    print(firstAbove(xs, 5))
     var built = build(0, 10)
     var root = read built
     if root is not null {
@@ -109,14 +109,14 @@ void main() {
     print(xs)
     var names = List<string> { "ada", "grace", "al" }
     var best = read names[0]
-    for w in words(read names) {
+    for w in words(names) {
         if w.length() > best.length() {
             best = w
         }
     }
     print(best)
     var kept = List<string>()
-    for w in owned(read names) {
+    for w in owned(names) {
         kept.add(w)
     }
     print(kept)
@@ -124,7 +124,7 @@ void main() {
     // A loop around the loop is left, and gone on with, by its name.
     long counted = 0
     outer: for i in 0..3 {
-        for x in twice(read xs) {
+        for x in twice(xs) {
             if x == 5 {
                 continue outer
             }

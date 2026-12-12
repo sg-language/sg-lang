@@ -23,7 +23,7 @@ void main(List<string> args) {
     cl.positional("format", "The kind of archive: zip or tar")
     cl.positional("folder", "The folder to pack")
     cl.rest("files", "Files to pack besides the folder")
-    var a = cl.parseOrExit(read args)
+    var a = cl.parseOrExit(args)
 
     var out = string.withCapacity(256)
     out.write($"verbose {a.flag("verbose")}\nquiet {a.flag("quiet")}\n")

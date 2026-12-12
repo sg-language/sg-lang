@@ -9,10 +9,10 @@ struct Pair<from source> {
 
 void main() {
     var long = "a long text that lives on the heap outer".clone()
-    var outer = Word { text = read long }
+    var outer = Word { text = long }
     if true {
         var inner_src = "a long text that lives on the heap inner".clone()
-        var p = Pair { a = Word { text = read inner_src } }
+        var p = Pair { a = Word { text = inner_src } }
         outer = p.a
     }
     print(outer.text)

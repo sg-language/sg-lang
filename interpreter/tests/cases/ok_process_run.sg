@@ -36,13 +36,13 @@ Command shell(read string script) {
 }
 
 Command exits(int code) {
-    return tool(read List<string> { $"exit={code}".toString() })
+    return tool(List<string> { $"exit={code}".toString() })
 }
 
 Result<void, ProcessError> main(List<string> args) {
     var dir = args[0].clone()
     print("printed before the program writes")
-    try tool(read List<string> { "args", "two words", "$HOME", "*", "; ls", "`id`", "%PATH%", "a\"b" }).run()
+    try tool(List<string> { "args", "two words", "$HOME", "*", "; ls", "`id`", "%PATH%", "a\"b" }).run()
 
     show("exit 3", exits(3).run())
     show("exit 0", exits(0).run())
@@ -68,21 +68,21 @@ Result<void, ProcessError> main(List<string> args) {
     show("missing path", Command("/no/such/program").run())
     show("empty", Command("").run())
     if OperatingSystem.isWindows() {
-        var script = Path.join(read dir, "hello.bat")
-        _ = File.writeText(read script, "@echo hello from a script\n")
+        var script = Path.join(dir, "hello.bat")
+        _ = File.writeText(script, "@echo hello from a script\n")
         // `cmd.exe` ends its lines with `\r\n`.
-        match Command(read script).output() {
+        match Command(script).output() {
             Ok(text) => print($"{text.trimEnd()}\nrunnable: done")
             Error(cause) => print($"runnable: {cause}")
         }
     } else {
-        var script = Path.join(read dir, "hello.sh")
-        _ = File.writeText(read script, "#!/bin/sh\necho hello from a script\n")
-        show("not runnable", Command(read script).run())
-        var name = CString.from(read script) ?? panic("zero byte")
-        _ = unsafe chmod(read name, 0x1ed)
-        show("runnable", Command(read script).run())
+        var script = Path.join(dir, "hello.sh")
+        _ = File.writeText(script, "#!/bin/sh\necho hello from a script\n")
+        show("not runnable", Command(script).run())
+        var name = CString.from(script) ?? panic("zero byte")
+        _ = unsafe chmod(name, 0x1ed)
+        show("runnable", Command(script).run())
     }
-    show("folder", Command(read dir).run())
+    show("folder", Command(dir).run())
     return Ok()
 }

@@ -31,7 +31,7 @@ void run(ref IStep step, read shared locked int total) {
 void main() {
     var total = new shared locked 0
     var quick = Quick { n = 0 }
-    run(ref quick, read total)
+    run(ref quick, total)
     var slow = Slow { count = new shared locked 0 }
-    run(ref slow, read total)
+    run(ref slow, total)
 }

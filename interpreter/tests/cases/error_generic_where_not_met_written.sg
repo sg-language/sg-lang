@@ -8,5 +8,5 @@ void show<T>(read T value) where T : IFormattable, IEquatable {
 }
 
 void main() {
-    show<Point>(read Point { x = 1 })
+    show<Point>(Point { x = 1 })
 }

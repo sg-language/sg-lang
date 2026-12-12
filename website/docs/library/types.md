@@ -39,9 +39,9 @@ struct Pair : ICopyable, IFormattable {
 void main() {
     var title = Label { text = "Ownership".clone(), size = 24 }
     var copy = title.clone()
-    print($"{copy} {copy.equals(read title)} {copy == title}")
+    print($"{copy} {copy.equals(title)} {copy == title}")
     var bytes = byte[4] { 1, 0, 2, 0 }
-    print(Pair.fromBytes(read bytes))
+    print(Pair.fromBytes(bytes))
 }
 ```
 
@@ -80,7 +80,7 @@ flags enum Access : byte {
 void main() {
     print(Level.fromValue(5) ?? Level.Low)
     print(Level.fromValue(2) is null)
-    print(Level.Low.compare(read Level.High) < 0)
+    print(Level.Low.compare(Level.High) < 0)
     var access = Access.fromValue(3) ?? Access.none()
     print($"{access}: {access.has(Access.Write)} {access.isEmpty()} {Access.fromValue(4) is null}")
 }

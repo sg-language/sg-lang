@@ -30,5 +30,5 @@ void shout(read Bag bag) {
 
 void main() {
     var bag = Bag { names = List<string> { "ada" } }
-    shout(read bag)
+    shout(bag)
 }

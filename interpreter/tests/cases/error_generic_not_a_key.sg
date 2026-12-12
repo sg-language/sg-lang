@@ -5,5 +5,5 @@ void count<K>(read List<K> keys) where K : IEquatable {
 }
 
 void main() {
-    count(read List<int> { 1 })
+    count(List<int> { 1 })
 }

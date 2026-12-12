@@ -58,9 +58,9 @@ void main() {
     var a = new shared Node { value = 1 }
     var b = new shared Node { value = 2 }
     (shared Node)[2] two = (shared Node)[2] { share a, share b }
-    print($"{two[0].value} {two[1].value} {total(read two)} {same(two[0], a)}")
+    print($"{two[0].value} {two[1].value} {total(two)} {same(two[0], a)}")
     shared Node[2] one = new shared Node[2] { Node { value = 3 }, Node { value = 4 } }
-    print($"{one[1].value} {total(read twins(5))}")
+    print($"{one[1].value} {total(twins(5))}")
 
     // The alias and the parentheses name one type.
     Held[2] named = two
@@ -69,12 +69,12 @@ void main() {
 
     // Looks, which keep nothing alive.
     (weak Node)[2] looks = (weak Node)[2] { weak a, weak b }
-    print(alive(read looks))
+    print(alive(looks))
     b = new shared Node { value = 6 }
     back[1] = share a
-    print(alive(read looks))
+    print(alive(looks))
     Look[2] lookNamed = looks
-    print(alive(read lookNamed))
+    print(alive(lookNamed))
 
     // Owners that may be missing, written either way, and an array that may be missing.
     (shared Node)?[2] maybe = shared Node?[2] { share a, null }
@@ -86,7 +86,7 @@ void main() {
     var grid = (shared Node)[2][2] { {share a, share b}, {share b, share a} }
     print($"{grid[0][1].value} {grid[1][1].value}")
     var family = Family { name = "f", children = twins(7), seen = (weak Node)[2] { weak a, weak a } }
-    print($"{family.name} {family.children[1].value} {alive(read family.seen)}")
+    print($"{family.name} {family.children[1].value} {alive(family.seen)}")
     var list = List<(shared Node)[2]>()
     for k in 0..3 {
         list.add(twins(k))
@@ -96,7 +96,7 @@ void main() {
     var (nodes, count) = pair
     print($"{nodes[0].value} {count}")
     var held = Pair<Node> { both = (shared Node)[2] { share a, share b } }
-    print($"{held.both[1].value} {first<Node>(read held.both).value}")
+    print($"{held.both[1].value} {first<Node>(held.both).value}")
 
     // Raw pointers: four of them, and one pointer to four `int`.
     var block = Memory.allocate<int>(4)

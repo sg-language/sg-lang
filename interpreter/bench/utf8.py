@@ -57,12 +57,12 @@ List<byte> make(read string kind, nint size) {{
 }}
 
 void main(List<string> args) {{
-    var data = make(read args[0], (nint)(long.parse(args[1]) ?? 0))
+    var data = make(args[0], (nint)(long.parse(args[1]) ?? 0))
     long reps = long.parse(args[2]) ?? 1
     long ok = 0
     var start = Instant.now()
     for _ in 0..reps {{
-        if valid(read data) {{
+        if valid(data) {{
             ok += 1
         }}
     }}

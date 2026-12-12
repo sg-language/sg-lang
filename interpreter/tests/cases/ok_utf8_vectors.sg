@@ -58,7 +58,7 @@ nint slowValid(read List<byte> b) {
 }
 
 nint fast(read List<byte> b) {
-    return match string.fromUtf8(read b) {
+    return match string.fromUtf8(b) {
         Ok(_) => b.length()
         Error(cause) => cause.position
     }
@@ -92,13 +92,13 @@ void main() {
     long wrong = 0
     for t in read texts {
         for n in read lengths {
-            var bytes = first(read t, n)
-            nint whole = fast(read bytes)
+            var bytes = first(t, n)
+            nint whole = fast(bytes)
             checks += 1
             if whole == n {
                 text += 1
             }
-            if whole != slowValid(read bytes) {
+            if whole != slowValid(bytes) {
                 wrong += 1
             }
             nint step = 1
@@ -110,8 +110,8 @@ void main() {
                 byte kept = bytes[at]
                 for b in read breaking {
                     bytes[at] = b
-                    nint expected = slowValid(read bytes)
-                    nint got = fast(read bytes)
+                    nint expected = slowValid(bytes)
+                    nint got = fast(bytes)
                     checks += 1
                     if got != expected {
                         wrong += 1

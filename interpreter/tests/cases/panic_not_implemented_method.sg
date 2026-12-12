@@ -26,5 +26,5 @@ void show(read IShape shape) {
 }
 
 void main() {
-    show(read Circle { radius = 2.0 })
+    show(Circle { radius = 2.0 })
 }

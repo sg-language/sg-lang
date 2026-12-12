@@ -4,7 +4,7 @@ struct Word<from source> : ICopyable {
 
 void main() {
     var text = "abc".clone()
-    var word = Word { text = read text }
+    var word = Word { text = text }
     var piece = word.text
     text = "changed".clone()
     print(piece)

@@ -53,7 +53,7 @@ void main() {
     other.at.y = 50
     print(pixel.at.y)
     print(other.at.y)
-    print(first(read pixel))
+    print(first(pixel))
 
     Point? maybe = a
     var again = maybe

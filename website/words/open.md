@@ -56,8 +56,8 @@ string told(read IoError cause) {
 }
 
 void main() {
-    print(told(read IoError.NotFound))
-    print(told(read IoError.NoSpace))
+    print(told(IoError.NotFound))
+    print(told(IoError.NoSpace))
 }
 ```
 
@@ -128,13 +128,13 @@ use faults
 void tell(read Fault fault) {
     match fault {
         Busy(seconds) => print($"try again in {seconds} s")
-        _ => print(describe(read fault))
+        _ => print(describe(fault))
     }
 }
 
 void main() {
-    tell(read Fault.Busy(3))
-    tell(read Fault.Missing("disk"))
+    tell(Fault.Busy(3))
+    tell(Fault.Missing("disk"))
 }
 ```
 
@@ -176,7 +176,7 @@ int area(read Shape shape) {
 }
 
 void main() {
-    print(area(read Shape.Square(4)))
+    print(area(Shape.Square(4)))
 }
 ```
 
@@ -203,7 +203,7 @@ string kind(read FileKind kind) {
 }
 
 void main() {
-    print(kind(read FileKind.File))
+    print(kind(FileKind.File))
 }
 ```
 

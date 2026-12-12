@@ -1,6 +1,6 @@
 // An owner of an `IAsyncWriter` is closed before it ends, with its `closeAsync` (choice 2947).
 async Result<void, IoError> run(string path) {
-    IAsyncWriter* out = new (try await File.createAsync(read path))
+    IAsyncWriter* out = new (try await File.createAsync(path))
     try await out.writeBytesAsync("kept".asBytes())
     return Ok()
 }

@@ -27,7 +27,7 @@ void whole(read string what, Result<string, IoError> result) {
 }
 
 async Result<void, IoError> asynchronous(string path) {
-    var out = try await File.openUpdateAsync(read path)
+    var out = try await File.openUpdateAsync(path)
     try await out.writeAsync("ASYNC")
     try await out.flushAsync()
     var reader = try out.openReader()
@@ -37,7 +37,7 @@ async Result<void, IoError> asynchronous(string path) {
     try await out.closeAsync()
     var source = CancellationSource()
     source.cancel()
-    match await File.openUpdateAsync(read path, read source.token()) {
+    match await File.openUpdateAsync(path, source.token()) {
         Ok(_) => print("opened?")
         Error(cause) => print($"a token cancelled before: {cause}")
     }
@@ -46,15 +46,15 @@ async Result<void, IoError> asynchronous(string path) {
 
 Result<void, IoError> main() {
     var folder = try Directory.createTemp()
-    var path = Path.join(read folder, "data.txt")
+    var path = Path.join(folder, "data.txt")
 
     // The file must be there, and is not emptied.
-    print($"a missing file: {File.openUpdate(read path) is Error(NotFound)}")
-    print($"a folder: {File.openUpdate(read folder) is Error(IsDirectory)}")
-    try File.writeText(read path, "one\ntwo\nthree\n")
-    var out = try File.openUpdate(read path)
+    print($"a missing file: {File.openUpdate(path) is Error(NotFound)}")
+    print($"a folder: {File.openUpdate(folder) is Error(IsDirectory)}")
+    try File.writeText(path, "one\ntwo\nthree\n")
+    var out = try File.openUpdate(path)
     at("the writer starts at", out.position())
-    whole("the file is as it was", File.readText(read path))
+    whole("the file is as it was", File.readText(path))
 
     // A reader of the same file, at a place of its own.
     var reader = try out.openReader()
@@ -66,10 +66,10 @@ Result<void, IoError> main() {
     // What the writer holds is counted in its place, and is not in the file until it is flushed.
     try out.write("ONE")
     at("the writer holds three bytes", out.position())
-    whole("not written yet", File.readText(read path))
+    whole("not written yet", File.readText(path))
     try out.flush()
     at("the writer after the flush", out.position())
-    whole("written", File.readText(read path))
+    whole("written", File.readText(path))
 
     // The reader reads again what was written once it seeks, also to where it stands.
     _ = try reader.seek(SeekFrom.Start(0))
@@ -109,7 +109,7 @@ Result<void, IoError> main() {
     // More than the block of the writer holds.
     _ = try out.seek(SeekFrom.Start(0))
     var big = List<byte>.repeat((byte)'x', 100000)
-    try out.writeBytes(read big)
+    try out.writeBytes(big)
     at("after a hundred thousand bytes", out.position())
     try out.flush()
     _ = try reader.seek(SeekFrom.Start(99990))
@@ -123,23 +123,23 @@ Result<void, IoError> main() {
     whole("after the writer is closed", reader.readText())
 
     // Only a file opened to be read too gives a reader.
-    var plain = try File.create(read Path.join(read folder, "plain.txt"))
+    var plain = try File.create(Path.join(folder, "plain.txt"))
     print($"create gives no reader: {plain.openReader() is Error(InvalidInput)}")
     at("but has a place", plain.position())
     try plain.write("abc")
     at("which counts what it holds", plain.position())
     try plain.close()
-    var onto = try File.openWrite(read Path.join(read folder, "plain.txt"))
+    var onto = try File.openWrite(Path.join(folder, "plain.txt"))
     print($"openWrite gives no reader: {onto.openReader() is Error(InvalidInput)}")
     at("openWrite starts at", onto.position())
     try onto.close()
-    var after = try File.openAppend(read Path.join(read folder, "plain.txt"))
+    var after = try File.openAppend(Path.join(folder, "plain.txt"))
     print($"openAppend gives no reader: {after.openReader() is Error(InvalidInput)}")
     at("a writer at the end has no place", after.position())
     try after.close()
 
     // A reader of `File.open`.
-    var text = try File.open(read Path.join(read folder, "plain.txt"))
+    var text = try File.open(Path.join(folder, "plain.txt"))
     at("open starts at", text.position())
     var two = byte[2]
     _ = try text.readBytes(ref two)
@@ -147,10 +147,10 @@ Result<void, IoError> main() {
     _ = try text.seek(SeekFrom.End(0))
     at("at the end", text.position())
 
-    try File.writeText(read path, "first line\nsecond line\n")
+    try File.writeText(path, "first line\nsecond line\n")
     try asynchronous(path.clone()).wait()
-    whole("after the async part", File.readText(read path))
+    whole("after the async part", File.readText(path))
 
-    try Directory.deleteAll(read folder)
+    try Directory.deleteAll(folder)
     return Ok()
 }

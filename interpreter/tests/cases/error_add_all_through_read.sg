@@ -3,5 +3,5 @@ void fill(read List<byte> buffer) {
 }
 
 void main() {
-    fill(read List<byte>())
+    fill(List<byte>())
 }

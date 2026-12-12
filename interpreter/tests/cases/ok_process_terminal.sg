@@ -64,7 +64,7 @@ Result<string, IoError> until(ref StreamReader screen, read string want) {
         if !try screen.readLine(ref line) {
             break
         }
-        var shown = plain(read line)
+        var shown = plain(line)
         if shown.length() > 0 {
             seen = $"{seen}{shown}\n".toString()
         }
@@ -82,7 +82,7 @@ Result<string, IoError> rest(ref StreamReader screen) {
 
 Result<void, IoError> main() {
     // What the program sees: a terminal of the size asked for, as its input and its output.
-    var process = try tool(read List<string> { "tty", "out=hello" }).start()
+    var process = try tool(List<string> { "tty", "out=hello" }).start()
     var screen = process.takeTerminalReader() ?? panic("asked for with terminal")
     var first = try rest(ref screen)
     print(first)
@@ -92,7 +92,7 @@ Result<void, IoError> main() {
     print($"a group where there is one: {(processGroup() is not null) != OperatingSystem.isWindows()}")
 
     // Keys written are read as typed, and shown back.
-    var typing = try tool(read List<string> { "line" }).start()
+    var typing = try tool(List<string> { "line" }).start()
     var shown = typing.takeTerminalReader() ?? panic("asked for")
     var keys = typing.takeTerminalWriter() ?? panic("asked for")
     try keys.write("hi there\r")
@@ -108,7 +108,7 @@ Result<void, IoError> main() {
     print($"ended: {typed}")
 
     // Ctrl-C (the byte 3) is `Signal.Interrupt` to the program in front at its terminal.
-    var listening = try tool(read List<string> { "listen" }).start()
+    var listening = try tool(List<string> { "listen" }).start()
     var heard = listening.takeTerminalReader() ?? panic("asked for")
     var pressed = listening.takeTerminalWriter() ?? panic("asked for")
     _ = try until(ref heard, "ready")
@@ -122,7 +122,7 @@ Result<void, IoError> main() {
 
     // Ctrl-D at the start of a line ends the input, on Linux and macOS.
     if !OperatingSystem.isWindows() {
-        var cat = try tool(read List<string> { "cat" }).start()
+        var cat = try tool(List<string> { "cat" }).start()
         var copied = cat.takeTerminalReader() ?? panic("asked for")
         var typedIn = cat.takeTerminalWriter() ?? panic("asked for")
         try typedIn.write("abc\r\u{4}")
@@ -138,7 +138,7 @@ Result<void, IoError> main() {
     }
 
     // Another size: the program sees it.
-    var sized = try tool(read List<string> { "tty", "line", "tty" }).start()
+    var sized = try tool(List<string> { "tty", "line", "tty" }).start()
     var drawn = sized.takeTerminalReader() ?? panic("asked for")
     var enter = sized.takeTerminalWriter() ?? panic("asked for")
     var before = try until(ref drawn, "size")
@@ -174,7 +174,7 @@ Result<void, IoError> main() {
     _ = enter.close()
 
     // A program whose reader is never taken: `wait` lets it go.
-    var unread = try tool(read List<string> { "out=nobody reads this" }).start()
+    var unread = try tool(List<string> { "out=nobody reads this" }).start()
     var left = try unread.wait()
     print($"unread: {left}")
 
@@ -188,7 +188,7 @@ Result<void, IoError> main() {
 
     // A stream sent elsewhere stays there on Linux and macOS; on Windows, whose pseudo console
     // takes all three, it is `InvalidInput`.
-    var apart = tool(read List<string> { "out=to the screen", "err=to the pipe" })
+    var apart = tool(List<string> { "out=to the screen", "err=to the pipe" })
     apart.pipeError()
     match apart.start() {
         Ok(started) => {
@@ -207,7 +207,7 @@ Result<void, IoError> main() {
 
 // The group of a program at a terminal of its own, or `null`.
 int? processGroup() {
-    var process = tool(read List<string> { "out=x" }).start() ?? panic("starts")
+    var process = tool(List<string> { "out=x" }).start() ?? panic("starts")
     var group = process.groupId()
     _ = process.wait()
     return group

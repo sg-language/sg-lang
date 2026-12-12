@@ -1,0 +1,11 @@
+// A list is lent to a function that only looks at it.
+int count(read List<int> xs) {
+    return (int)xs.length()
+}
+
+void main() {
+    var xs = List<int> { 1 }
+    print(count(xs))
+    xs.add(2)
+    print(count(xs))
+}

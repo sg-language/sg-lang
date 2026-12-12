@@ -25,7 +25,7 @@ void main() {
     _ = gauge.counts[1].fetchAdd(5)
     gauge.cells.add(atomic 4)
     _ = gauge.hits.fetchAdd(9)
-    print($"{gauge.counts[1].load()} {gauge.cells[0].load()} {gauge.hits.load()} {sum(read gauge.counts)}")
+    print($"{gauge.counts[1].load()} {gauge.cells[0].load()} {gauge.hits.load()} {sum(gauge.counts)}")
 
     atomic int[3] counts = atomic int[3] { atomic 1, atomic 2, atomic 3 }
     _ = counts[2].fetchAdd(40)

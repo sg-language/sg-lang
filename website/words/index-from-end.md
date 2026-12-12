@@ -198,7 +198,7 @@ void main() {
     var xs = List<int> { 5, 6, 7, 8 }
     var front = xs[..2]
     print(lastOf(front))
-    print(lastOf(read xs))
+    print(lastOf(xs))
 }
 ```
 

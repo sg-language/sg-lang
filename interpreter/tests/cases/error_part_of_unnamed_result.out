@@ -4,6 +4,6 @@ error: `text` cannot be changed here: `r` borrows from it and is used again late
     |     ^^^^
   `r` borrowed it here:
   --> error_part_of_unnamed_result.sg:10:18
- 10 |     var r = wrap(read text).text
-    |                  ^^^^^^^^^
+ 10 |     var r = wrap(text).text
+    |                  ^^^^
   hint: finish with `r` before this line: a borrow ends at its last use

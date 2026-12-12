@@ -1,0 +1,140 @@
+// An argument given to a `read T` parameter is lent: the parameter says that it only looks, so
+// the call does not say it again. Every way a value is written there, and it is the caller's
+// after the call.
+interface INamed {
+    read string name(read this)
+}
+
+struct Tag : INamed {
+    string text
+    int weight
+
+    read string name(read this) {
+        return this.text
+    }
+
+    bool heavier(read this, read Tag other) {
+        return this.weight > other.weight
+    }
+
+    // A field reached through `this`, lent on.
+    nint size(read this) {
+        return length(this.text)
+    }
+
+    void rename(ref this, read string text) {
+        this.text.clear()
+        this.text.write(text)
+        print(length(this.text))
+    }
+}
+
+const int[3] Primes = { 2, 3, 5 }
+
+nint length(read string text) {
+    return text.length()
+}
+
+int sum(read int[] numbers) {
+    var total = 0
+    for n in numbers {
+        total += n
+    }
+    return total
+}
+
+int twice(read int n) {
+    return n * 2
+}
+
+int orZero(read int? n) {
+    return n ?? 0
+}
+
+read string longer(read string a, read string b) from a, b {
+    return a.length() > b.length() ? a : b
+}
+
+string made() {
+    return "made".clone()
+}
+
+nint named(read INamed thing) {
+    return thing.name().length()
+}
+
+nint weightOf<T>(read T thing) where T : INamed {
+    return thing.name().length()
+}
+
+nint pair(read (int, string) both) {
+    return both.1.length() + both.0
+}
+
+nint apply(read Func<read string, nint> measure, read string text) {
+    return measure(text)
+}
+
+// A borrow handed on is lent again.
+nint again(read string text, ref string other) {
+    return length(text) + length(other)
+}
+
+async nint later(read string text) {
+    return text.length()
+}
+
+async void main() {
+    // A name, a field, an item, a field of an item.
+    string s = "name"
+    var tag = Tag { text = "field".clone(), weight = 2 }
+    var tags = List<Tag> { Tag { text = "item".clone(), weight = 3 } }
+    print((length(s), length(tag.text), length(tags[0].text), tag.heavier(tags[0])))
+    print((length(s), tag.size(), tags[0].size()))
+
+    // What a call gives, a call in a call, a value written out, a number.
+    print((length(made()), length(longer(s, made())), twice(21), twice(tag.weight)))
+    print((sum(List<int> { 1, 2, 3 }), sum(int[2] { 4, 5 }), sum(Primes), pair((1, "two".clone()))))
+    print((orZero(7), orZero(tag.weight), orZero(null)))
+
+    // A list and an array where a slice is looked at, a box, a shared owner.
+    var numbers = List<int> { 1, 2 }
+    var fixed = int[3] { 1, 2, 3 }
+    var boxed = new Tag { text = "box".clone(), weight = 1 }
+    var held = new shared Tag { text = "shared".clone(), weight = 1 }
+    print((sum(numbers), sum(fixed), named(boxed), tag.heavier(boxed), tag.heavier(held)))
+
+    // Through an interface, and as a type parameter found from the argument or written.
+    print((named(tag), weightOf(tag), weightOf<Tag>(tags[0])))
+
+    // A function of the program by its name, a lambda, a function kept in a variable.
+    Func<read string, nint> measure = length
+    print((apply(length, s), apply(text => text.length() * 2, s), apply(measure, s), measure(s)))
+
+    // A borrow that is kept comes from what the call was lent.
+    var kept = longer(s, tag.text)
+    print(kept)
+    var other = "other".clone()
+    print(again(kept, ref other))
+
+    // The methods of the language: a key looked up, a text looked for, a list added to.
+    var names = List<string> { "name".clone() }
+    var ages = HashMap<string, int> { {"name", 36} }
+    print((names.contains(s), names.indexOf(s) ?? -1, ages.get(s) ?? 0, ages.contains(s)))
+    print((s.startsWith(s), s.contains(tag.text), s.indexOf(made()) ?? -1, string.join("+", names)))
+    numbers.addAll(fixed)
+    numbers.addAll(List<int> { 9 })
+    print(numbers)
+
+    // A function of the library, and one that is awaited.
+    print((Path.join(s, tag.text), await later(s), await later(made())))
+
+    // Where the argument chooses between values, `read` says which are looked at.
+    string? maybe = null
+    print((length(read maybe ?? read s), length(tag.weight > 1 ? read s : read other)))
+
+    // A `ref` is written at the call as before, and a value given to a parameter that owns moves.
+    tag.rename(s)
+    names.add(s)
+    print((names.length(), tag.text, tags.length(), other, fixed.length(), boxed.weight, held.weight))
+}

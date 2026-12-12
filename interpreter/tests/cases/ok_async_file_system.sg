@@ -2,49 +2,49 @@
 // does, and a cancelled token does nothing.
 async Result<void, IoError> main() {
     var root = try await Directory.createTempAsync()
-    var nested = Path.join(read root, "a/b/c")
-    try await Directory.createAllAsync(read nested)
-    try await Directory.createAllAsync(read nested)
-    var file = Path.join(read root, "a/one.txt")
-    try await File.writeTextAsync(read file, "hello")
-    var info = try await File.infoAsync(read file)
+    var nested = Path.join(root, "a/b/c")
+    try await Directory.createAllAsync(nested)
+    try await Directory.createAllAsync(nested)
+    var file = Path.join(root, "a/one.txt")
+    try await File.writeTextAsync(file, "hello")
+    var info = try await File.infoAsync(file)
     print($"{info.kind} {info.size}")
-    print(await File.existsAsync(read file))
-    print(await File.existsAsync(read nested))
-    print(await Directory.existsAsync(read nested))
-    var other = Path.join(read root, "a/two.txt")
-    try await File.copyAsync(read file, read other)
-    try await File.moveAsync(read other, read Path.join(read root, "a/three.txt"))
-    try await File.replaceAsync(read Path.join(read root, "a/three.txt"), read file)
-    for entry in try await Directory.listAsync(read Path.join(read root, "a")) {
+    print(await File.existsAsync(file))
+    print(await File.existsAsync(nested))
+    print(await Directory.existsAsync(nested))
+    var other = Path.join(root, "a/two.txt")
+    try await File.copyAsync(file, other)
+    try await File.moveAsync(other, Path.join(root, "a/three.txt"))
+    try await File.replaceAsync(Path.join(root, "a/three.txt"), file)
+    for entry in try await Directory.listAsync(Path.join(root, "a")) {
         print($"{entry.name} {entry.kind}")
     }
-    try await Directory.syncAsync(read root)
+    try await Directory.syncAsync(root)
     // The error names the path it was given (2443), here inside a folder of its own.
-    match await File.infoAsync(read Path.join(read root, "none")) {
+    match await File.infoAsync(Path.join(root, "none")) {
         Ok(_) => print("found?")
-        Error(e) => print($"{e}".toString().replaceAll(read root, "{root}").replaceAll("\\", "/"))
+        Error(e) => print($"{e}".toString().replaceAll(root, "{root}").replaceAll("\\", "/"))
     }
-    try await File.deleteAsync(read file)
-    match await Directory.deleteAsync(read Path.join(read root, "a")) {
+    try await File.deleteAsync(file)
+    match await Directory.deleteAsync(Path.join(root, "a")) {
         Ok => print("deleted?")
-        Error(e) => print($"{e}".toString().replaceAll(read root, "{root}").replaceAll("\\", "/"))
+        Error(e) => print($"{e}".toString().replaceAll(root, "{root}").replaceAll("\\", "/"))
     }
     var temp = try await File.createTempPathAsync()
-    var made = try await File.infoAsync(read temp)
+    var made = try await File.infoAsync(temp)
     print(made.size)
-    try await File.deleteAsync(read temp)
+    try await File.deleteAsync(temp)
     var source = CancellationSource()
     source.cancel()
-    match await File.infoAsync(read root, read source.token()) {
+    match await File.infoAsync(root, source.token()) {
         Ok(_) => print("not cancelled?")
         Error(e) => print(e)
     }
-    match await Directory.listAsync(read root, read source.token()) {
+    match await Directory.listAsync(root, source.token()) {
         Ok(_) => print("not cancelled?")
         Error(e) => print(e)
     }
-    try await Directory.deleteAllAsync(read root)
-    print(await Directory.existsAsync(read root))
+    try await Directory.deleteAllAsync(root)
+    print(await Directory.existsAsync(root))
     return Ok()
 }

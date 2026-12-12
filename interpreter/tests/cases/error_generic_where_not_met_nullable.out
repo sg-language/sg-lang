@@ -1,8 +1,8 @@
 error: `show` asks for an `IFormattable` type as `T`, and `int?` is not `IFormattable`
   this is `int?` and may be `null`; a `T?` alone is not written as text
   --> error_generic_where_not_met_nullable.sg:8:10
- 8 |     show(read missing)
-   |          ^^^^^^^^^^^^
+ 8 |     show(missing)
+   |          ^^^^^^^
   asked for here:
   --> error_generic_where_not_met_nullable.sg:2:28
  2 | void show<T>(read T value) where T : IFormattable {

@@ -20,7 +20,7 @@ SYNOPSIS
             the arm that runs once every channel of the select has ended;
             every select has it
 
-     select (read token) { ... cancelled => ... }
+     select (token) { ... cancelled => ... }
             gives up once the token is cancelled, and runs cancelled
 
      await select { ... }
@@ -64,11 +64,11 @@ DESCRIPTION
      A select gives a value as a match does: the value of an arm is its last
      line, and the arms have one type.
 
-     A token written after the word, select (read token), lets the wait give
-     up: once the token is cancelled before an arm can go on, the arm
-     cancelled runs. A time limit is a token of CancellationSource.after(ms).
-     There is no arm that runs when nothing is ready: a loop that asks again
-     and again without waiting would hold its thread.
+     A token written after the word, select (token), lets the wait give up:
+     once the token is cancelled before an arm can go on, the arm cancelled
+     runs. A time limit is a token of CancellationSource.after(ms). There is
+     no arm that runs when nothing is ready: a loop that asks again and again
+     without waiting would hold its thread.
 
      In an async function it is written await select, with the same arms: the
      task waits, and its thread goes on with other tasks. A select is not
@@ -220,7 +220,7 @@ EXAMPLES
              var answers = Channel<string>(1)
              var giver = Task.run(slow, answers.sender())
              var limit = CancellationSource.after(20)
-             select (read limit.token()) {
+             select (limit.token()) {
                  answers.receive() as text => print(text)
                  ended => print("nobody will answer")
                  cancelled => print("no answer in 20 ms")
@@ -335,7 +335,7 @@ WHAT THE COMPILER REFUSES
              var toJobs = jobs.sender()
              _ = toJobs.send(7)
              var limit = CancellationSource.after(20)
-             select (read limit.token()) {
+             select (limit.token()) {
                  jobs.receive() as job => print(job)
                  ended => print("ended")
              }
@@ -343,7 +343,7 @@ WHAT THE COMPILER REFUSES
 
          error: this `select` is given a token, and has no `cancelled` arm, which runs once the token is cancelled first
            --> example.sg:6:5
-          6 |     select (read limit.token()) {
+          6 |     select (limit.token()) {
             |     ^^^^^^
            hint: add `cancelled => ...`
 
@@ -456,7 +456,7 @@ WHAT THE COMPILER REFUSES
          }
 
          error: an arm of a `select` receives from a channel or sends into one
-           a task is waited for with `Task.whenAny`, and a time limit is a token: `select (read token) { ... cancelled => ... }`
+           a task is waited for with `Task.whenAny`, and a time limit is a token: `select (token) { ... cancelled => ... }`
            --> example.sg:11:9
           11 |         next() as n => print(n)
              |         ^^^^^^

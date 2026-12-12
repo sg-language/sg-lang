@@ -11,5 +11,5 @@ void sortedByAge(read List<Person> people) {
 
 void main() {
     var people = List<Person> { Person { name = "Ada", age = 36 } }
-    sortedByAge(read people)
+    sortedByAge(people)
 }

@@ -22,15 +22,15 @@ void main(List<string> args) {
     var other = "plain".clone()
     var person = make("named".clone())
     bool first = args.length() == 0
-    print(read make("in its own line".clone()).name)
+    print(make("in its own line".clone()).name)
     print(first ? read person.name : read other)
     print(first ? make("counted".clone()).name.length() : 0)
-    _ = show(read make("an argument".clone()).name)
+    _ = show(make("an argument".clone()).name)
     var answer = Answer.Some("ada".clone())
     print(match read answer {
         Some(text) => read text
         None => read other
     })
     print(answer is Some(text) ? read text : read other)
-    print(first ? show(read make("inside the arm".clone()).name) : 0)
+    print(first ? show(make("inside the arm".clone()).name) : 0)
 }

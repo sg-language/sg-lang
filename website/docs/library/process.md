@@ -419,7 +419,7 @@ void main() {
     }
     print(Environment.get("SG_NO_SUCH_VARIABLE") ?? "/")
 
-    var signals = Signals.listen(read List<Signal> { Signal.User1, Signal.Interrupt })
+    var signals = Signals.listen(List<Signal> { Signal.User1, Signal.Interrupt })
     Signals.raise(Signal.User1)
     Signals.raise(Signal.User1)
     Signals.raise(Signal.Interrupt)

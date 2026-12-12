@@ -28,7 +28,7 @@ void main() {
     var lengths = Lengths { each = List<int>(), longest = 0 }
     unsafe listen(heard, Memory.addressOf(ref lengths))
     var text = CString.from("a callback reaches   its state") ?? panic("no zero byte in it")
-    var words = unsafe feed(read text)
+    var words = unsafe feed(text)
     print($"{words} words: {lengths.each}, the longest {lengths.longest}")
     print(unsafe sum_scaled(4))
     print(stats.calls())

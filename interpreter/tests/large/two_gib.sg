@@ -51,24 +51,24 @@ Result<void, IoError> main(List<string> args) {
     for which in read args {
         if which == "file" {
             var b = List<byte>.repeat(0, big)
-            try File.writeBytes("/dev/null", read b)
+            try File.writeBytes("/dev/null", b)
             print("file: wrote")
         }
         if which == "writer" {
             var b = List<byte>.repeat(0, big)
             var w = try File.create("/dev/null")
-            try w.writeBytes(read b)
+            try w.writeBytes(b)
             try w.close()
             print("writer: wrote")
         }
         if which == "pieces" {
             var half = List<byte>.repeat(0, big / 2 + 8)
             var pieces = List<read byte[]>()
-            pieces.add(read half)
-            pieces.add(read half)
-            pieces.add(read half)
+            pieces.add(half)
+            pieces.add(half)
+            pieces.add(half)
             var w = try File.create("/dev/null")
-            try w.writePieces(read pieces)
+            try w.writePieces(pieces)
             try w.close()
             print("pieces: wrote")
         }
@@ -86,7 +86,7 @@ Result<void, IoError> main(List<string> args) {
         }
         if which == "receive" || which == "reader" || which == "send" || which == "sendPieces" {
             var l = try TcpListener.bind("127.0.0.1:0")
-            var c = try TcpStream.connect(read $"127.0.0.1:{l.port()}".toString())
+            var c = try TcpStream.connect($"127.0.0.1:{l.port()}".toString())
             var s = try l.accept()
             if which == "receive" {
                 try c.writeBytes("hi".asBytes())
@@ -102,16 +102,16 @@ Result<void, IoError> main(List<string> args) {
             } else if which == "send" {
                 var t = Task.run(drain, s)
                 var b = List<byte>.repeat(0, big)
-                try sent(c, read b)
+                try sent(c, b)
                 print($"send: the other side got {t.wait() - (long)big} more than was sent")
             } else if which == "sendPieces" {
                 var t = Task.run(drain, s)
                 var half = List<byte>.repeat(0, big / 2 + 8)
                 var pieces = List<read byte[]>()
-                pieces.add(read half)
-                pieces.add(read half)
-                pieces.add(read half)
-                try sentPieces(c, read pieces)
+                pieces.add(half)
+                pieces.add(half)
+                pieces.add(half)
+                try sentPieces(c, pieces)
                 print($"sendPieces: the other side got {t.wait() - (long)(half.length() * 3)} more than was sent")
             }
         }
@@ -128,7 +128,7 @@ Result<void, IoError> main(List<string> args) {
         if which == "datagram" {
             var a = try UdpSocket.bind("127.0.0.1:0")
             var b = List<byte>.repeat(0, big)
-            match a.sendTo(read b, a.localAddress()) {
+            match a.sendTo(b, a.localAddress()) {
                 Ok() => print("datagram: sent")
                 Error(cause) => print($"datagram: {cause}")
             }

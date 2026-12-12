@@ -1,5 +1,0 @@
-void main() {
-    var ages = HashMap<string, int> { {"ada", 36} }
-    string name = "ada"
-    print(ages.get(name) ?? 0)
-}

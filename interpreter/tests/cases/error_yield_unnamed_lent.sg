@@ -8,7 +8,7 @@ yield long multiples(read List<long> xs) {
 }
 
 void main() {
-    for x in multiples(read List<long> { 3, 6 }) {
+    for x in multiples(List<long> { 3, 6 }) {
         print(x)
     }
 }

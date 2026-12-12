@@ -4,7 +4,7 @@ error: a `break` in a lambda leaves only a loop inside the lambda
  13 |                 break
     |                 ^^^^^
   the lambda is written here:
-  --> error_lambda_break.sg:11:23
- 11 |         each(read xs, x => {
-    |                       ^^^^^^
+  --> error_lambda_break.sg:11:18
+ 11 |         each(xs, x => {
+    |                  ^^^^^^
   hint: to stop at the first that fits, give the lambda to `any` or `find`, or go over the items with a `for`; `return` ends one run of the lambda

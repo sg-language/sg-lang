@@ -101,7 +101,7 @@ async void main(List<string> args) {
 
     // Items of a list of structs, and fields of two of them.
     var people = List<Person> { Person { name = "Ada", age = 36 }, Person { name = "Linus", age = 21 } }
-    rename(ref people[0].name, read people[1].name)
+    rename(ref people[0].name, people[1].name)
     var first = ref people[0].age
     var second = ref people[1].age
     first += second
@@ -123,7 +123,7 @@ async void main(List<string> args) {
     var rows = List<List<int>> { List<int> { 1, 2 }, List<int> { 3 } }
     var top = ref rows[0]
     var bottom = ref rows[1]
-    top.addAll(read bottom)
+    top.addAll(bottom)
     print(rows[0].length())
 
     // Through `this`, in place, in a loop, and across an `await`.

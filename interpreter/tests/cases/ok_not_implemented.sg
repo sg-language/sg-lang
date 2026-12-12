@@ -73,7 +73,7 @@ double total(read IShape shape) {
 
 void main() {
     var circle = Circle { radius = 2.0 }
-    print(total(read circle))
+    print(total(circle))
     print(price("tea") + price("coffee"))
     int? found = 7
     print(found ?? notImplemented())

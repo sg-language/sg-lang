@@ -29,7 +29,7 @@ void main() {
     // A key compared without case: fold it.
     var counts = HashMap<string, int>()
     for name in "Straße STRASSE strasse Weg WEG".splitWhitespace() {
-        var slot = counts.getOrAdd(read name.foldCase(), 0)
+        var slot = counts.getOrAdd(name.foldCase(), 0)
         slot += 1
     }
     print(counts.get("strasse") ?? 0)

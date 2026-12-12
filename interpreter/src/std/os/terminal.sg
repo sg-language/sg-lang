@@ -73,12 +73,12 @@ public struct RawMode : IDisposable {
     // Puts the terminal back as it was before `rawMode`: lines, echo, signals of keys.
     public Result<void, IoError> restore(this) {
         this.done = true
-        return System.terminalRestore(read this.saved)
+        return System.terminalRestore(this.saved)
     }
 
     void dispose(ref this) {
         if !this.done {
-            _ = System.terminalRestore(read this.saved)
+            _ = System.terminalRestore(this.saved)
         }
     }
 }

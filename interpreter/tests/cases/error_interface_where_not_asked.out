@@ -1,7 +1,7 @@
 error: `twice` asks for an `IShape` type as `T`, and `T` is not `IShape`
   --> error_interface_where_not_asked.sg:12:18
- 12 |     return twice(read shape) * 2.0
-    |                  ^^^^^^^^^^
+ 12 |     return twice(shape) * 2.0
+    |                  ^^^^^
   asked for here:
   --> error_interface_where_not_asked.sg:7:31
  7 | double twice<T>(read T shape) where T : IShape {

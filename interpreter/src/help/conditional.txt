@@ -205,8 +205,8 @@ EXAMPLES
          }
 
          void main() {
-             print(area(read Shape.Circle(2.0)))
-             print(area(read Shape.Square(1.5)))
+             print(area(Shape.Circle(2.0)))
+             print(area(Shape.Square(1.5)))
              print(parsedOr("42"))
              print(parsedOr("4x"))
              string? name = null
@@ -237,7 +237,7 @@ EXAMPLES
              var shown = cat.length() > 9 ? read cat : read other
              print(shown)
              print(cat)
-             print(longer(read cat, read other))
+             print(longer(cat, other))
              var first = true
              var kept = first ? cat : other
              print(kept)
@@ -316,7 +316,7 @@ WHAT THE COMPILER REFUSES
          }
 
          void main() {
-             print(firstOr(read List<int> { 4 }))
+             print(firstOr(List<int> { 4 }))
          }
 
          error: an arm of `?:` gives a value; it cannot leave the function

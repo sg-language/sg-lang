@@ -5,5 +5,5 @@ T* twin<T>(read T* a) where T : IClonable {
 }
 
 void main() {
-    print(twin(read new 1))
+    print(twin(new 1))
 }

@@ -100,7 +100,7 @@ void main() {
         if step(ref state) % 4 != 0 {
             text.write($"e{(long)(step(ref state) % 700) - 360}")
         }
-        match double.parse(read text) {
+        match double.parse(text) {
             Ok(value) => {
                 parsed += 1
                 if value.isInfinite() {
@@ -119,7 +119,7 @@ void main() {
             continue
         }
         string written = $"{value}".toString()
-        if (double.parse(read written) ?? 0.0).toBits() == value.toBits() {
+        if (double.parse(written) ?? 0.0).toBits() == value.toBits() {
             back += 1
         } else {
             print($"{value} is not read back")

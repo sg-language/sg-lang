@@ -75,7 +75,7 @@ nint tableGrowth(nint count) {
 // A new object, in a free place when there is one. The collector may run first, as clox's runs
 // in `reallocate` before the memory is taken: what the object refers to must be reachable already.
 nint allocate(ref Vm vm, read Program p, Obj obj, nint size) {
-    countBytes(ref vm, read p, size)
+    countBytes(ref vm, p, size)
     if vm.free != NoObj {
         var h = vm.free
         if vm.objects[h] is Free(next) {
@@ -98,7 +98,7 @@ nint allocate(ref Vm vm, read Program p, Obj obj, nint size) {
 void countBytes(ref Vm vm, read Program p, nint size) {
     vm.bytesAllocated += size
     if size > 0 && !vm.compiling && (vm.stressGC || vm.bytesAllocated > vm.nextGC) {
-        collectGarbage(ref vm, read p)
+        collectGarbage(ref vm, p)
     }
 }
 
@@ -110,24 +110,24 @@ nint copyString(ref Vm vm, read Program p, read byte[] chars) {
     }
     var own = List<byte>.withCapacity(chars.length())
     own.addAll(chars)
-    return addString(ref vm, read p, own)
+    return addString(ref vm, p, own)
 }
 
 // The interned string of bytes made here (`takeString`): the one already there when there is one.
 nint takeString(ref Vm vm, read Program p, List<byte> chars) {
-    var found = vm.strings.get(read chars)
+    var found = vm.strings.get(chars)
     if found is not null {
         return found
     }
-    return addString(ref vm, read p, chars)
+    return addString(ref vm, p, chars)
 }
 
 nint addString(ref Vm vm, read Program p, List<byte> chars) {
     var key = chars.clone()
-    var h = allocate(ref vm, read p, Obj.String(chars), SizeString + key.length() + 1)
+    var h = allocate(ref vm, p, Obj.String(chars), SizeString + key.length() + 1)
     // The table of strings grows as clox's does, and the string is on the stack meanwhile.
     push(ref vm, objVal(h))
-    countBytes(ref vm, read p, tableGrowth(vm.strings.length()))
+    countBytes(ref vm, p, tableGrowth(vm.strings.length()))
     vm.strings.add(key, h)
     _ = pop(ref vm)
     return h
@@ -164,9 +164,9 @@ void markRoots(ref Vm vm, read Program p) {
     var upvalue = vm.openUpvalues
     while upvalue != NoObj {
         markObject(ref vm.marks, ref vm.gray, upvalue)
-        upvalue = nextUpvalue(read vm, upvalue)
+        upvalue = nextUpvalue(vm, upvalue)
     }
-    markTable(ref vm.marks, ref vm.gray, read vm.globals)
+    markTable(ref vm.marks, ref vm.gray, vm.globals)
     // What the compiler's functions hold: their names and constants (in place of
     // `markCompilerRoots` and of the functions closures reach).
     for f in read p.functions {
@@ -236,7 +236,7 @@ void sweep(ref Vm vm) {
             kept += 1
             continue
         }
-        vm.bytesAllocated -= sizeOf(read vm.objects[h])
+        vm.bytesAllocated -= sizeOf(vm.objects[h])
         // A string no longer reached leaves the table of strings (`tableRemoveWhite`).
         if vm.objects[h] is String(chars) {
             _ = vm.strings.remove(chars)
@@ -250,7 +250,7 @@ void sweep(ref Vm vm) {
 }
 
 void collectGarbage(ref Vm vm, read Program p) {
-    markRoots(ref vm, read p)
+    markRoots(ref vm, p)
     while vm.gray.length() > 0 {
         var h = vm.gray.removeLast() ?? NoObj
         blacken(ref vm, h)

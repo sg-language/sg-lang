@@ -34,7 +34,7 @@ void main() {
 
     // A text of the program, lent as any `read string` is.
     var name = "settings.json"
-    Log.info(read name)
+    Log.info(name)
     match name.length() {
         13 => Log.info("thirteen")
         _ => {}

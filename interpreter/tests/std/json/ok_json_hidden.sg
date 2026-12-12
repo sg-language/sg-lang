@@ -6,7 +6,7 @@
 void main() {
     var key = "a\u{61c}b\u{e0041}c\u{206a}d\u{ad}e\u{180e}f\u{fff9}g\u{34f}h\u{3164}i\u{2066}j\u{85}k\u{2028}l\u{263a}\u{fe0f}"
     var json = $"{{\"{key}\": 1, \"{key}\": 2}}".toString()
-    match Json.parse(read json) {
+    match Json.parse(json) {
         Ok(_) => print("parsed")
         Error(e) => print(e)
     }

@@ -8,7 +8,7 @@ void main() {
     }
     var crc = Crc32()
     for _ in 0..65536 {
-        crc.update(read block)
+        crc.update(block)
     }
     print(crc.value())
 }

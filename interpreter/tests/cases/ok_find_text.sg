@@ -43,7 +43,7 @@ void main() {
         var parts = List<string>()
         for _ in 0..count {
             var piece = pieces[(nint)(next(ref seed) % kinds)].clone()
-            text.write(read piece)
+            text.write(piece)
             parts.add(piece)
         }
         for j in 0..4 {
@@ -54,20 +54,20 @@ void main() {
                 nint from = (nint)(next(ref seed) % (long)parts.length())
                 nint until = (from + (nint)want).min(parts.length())
                 for p in from..until {
-                    needle.write(read parts[p])
+                    needle.write(parts[p])
                 }
             } else {
                 for _ in 0..want {
-                    needle.write(read pieces[(nint)(next(ref seed) % kinds)])
+                    needle.write(pieces[(nint)(next(ref seed) % kinds)])
                 }
             }
-            nint expected = slowFind(read text, read needle) ?? -1
-            nint got = text.indexOf(read needle) ?? -1
+            nint expected = slowFind(text, needle) ?? -1
+            nint got = text.indexOf(needle) ?? -1
             checks += 1
             if got >= 0 {
                 found += 1
             }
-            if got != expected || text.contains(read needle) != (expected >= 0) {
+            if got != expected || text.contains(needle) != (expected >= 0) {
                 wrong += 1
                 if wrong <= 3 {
                     print($"wrong: \"{needle}\" in \"{text}\": {got}, not {expected}")

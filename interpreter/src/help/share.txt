@@ -170,10 +170,10 @@ EXAMPLES
              var home = new shared Folder { name = "home", parent = null }
              var docs = new shared Folder { name = "docs", parent = weak home }
              var notes = new shared Folder { name = "notes", parent = weak docs }
-             print(pathOf(read notes))
+             print(pathOf(notes))
              docs = new shared Folder { name = "papers", parent = weak home }
-             print(pathOf(read notes))
-             print(pathOf(read docs))
+             print(pathOf(notes))
+             print(pathOf(docs))
          }
 
          home/docs/notes

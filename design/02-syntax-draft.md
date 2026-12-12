@@ -61,7 +61,7 @@ void main() {
     Node*? list = null
     list = push(list, 1)
     list = push(list, 2)
-    print(sum(read list))
+    print(sum(list))
 }                               // list is freed automatically here
 ```
 
@@ -70,7 +70,7 @@ void main() {
 ```
 Node* first = push(null, 1)
 Node* second = push(first, 2)
-print(sum(read first))          // error: first was moved on the previous line
+print(sum(first))               // error: first was moved on the previous line
 
 var items = List<int>()
 items.add(1)
@@ -343,7 +343,7 @@ void main() {
 var tx = jobs.sender()
 for job in jobs { }                              // error: `tx` lives on in this function, so the loop would never end
 int? next = jobs.receive()                       // `null` at the end, so no `int?` or `CFunc` items
-var got = jobs.receive(read token)               // Result<int?, Cancelled>
+var got = jobs.receive(token)                    // Result<int?, Cancelled>
 var item = await jobs.receiveAsync()             // in an async function; `await tx.sendAsync(x)` sends
 ```
 
@@ -368,7 +368,7 @@ var next = select {                              // a value, as a `match` gives
     results.send(last) => -1                     // chosen once `last` went in; elsewhere `last` is still ours
     ended => 0
 }
-var got = select (read token) { ... cancelled => ... }  // gives up on a cancel; no `default` arm
+var got = select (token) { ... cancelled => ... }       // gives up on a cancel; no `default` arm
 await select { ... }                             // in an async function
 ```
 
@@ -459,7 +459,7 @@ No task and no channel stand between the function and the loop. The row ["An ite
 > }
 >
 > var circle = Circle { radius = 1.0 }
-> print(twice(read circle))                    // a read Circle goes where a read IShape goes
+> print(twice(circle))                         // a read Circle goes where a read IShape goes
 > var shapes = List<IShape*>()                 // owned, on the heap, each of its own type
 > shapes.add(new circle)                       // a Circle* goes where an IShape* goes
 > ```
@@ -501,7 +501,7 @@ public struct Pair<A, B> {
     B second
 
     public read A left(read this) {              // Rust: &self
-        return read this.first
+        return this.first
     }
 
     public void setLeft(ref this, A value) {     // Rust: &mut self
@@ -840,7 +840,7 @@ narrows `x` the same way, and `x is null` narrows it on the right of `||`, which
 
 ```
 int firstPositive(read string text) {
-    if int.parse(read text) is Ok(value) && value > 0 {    // `value` on the right and in the block
+    if int.parse(text) is Ok(value) && value > 0 {         // `value` on the right and in the block
         return value
     }
     return 0
@@ -871,7 +871,7 @@ int firstFound(read List<int> xs) {
     var wanted = 0
     while found is null {                                  // ends only when `found` is there
         wanted += 1
-        found = find(read xs, wanted)
+        found = find(xs, wanted)
     }
     return found                                           // not `null` here: no `break` in the loop
 }
@@ -883,14 +883,14 @@ and after a `while` that only its test ends. This is C#'s `if (o is not int n) r
 
 ```
 int doubled(read string text) {
-    if int.parse(read text) is not Ok(value) {             // `value` is seen where the test fails
+    if int.parse(text) is not Ok(value) {                  // `value` is seen where the test fails
         return -1
     }
     return value * 2                                       // the block left: `value` is here
 }
 
 int sum(read string a, read string b) {
-    if int.parse(read a) is not Ok(x) || int.parse(read b) is not Ok(y) {
+    if int.parse(a) is not Ok(x) || int.parse(b) is not Ok(y) {
         return 0
     }
     return x + y                                           // both tests failed: both names are here
@@ -947,7 +947,7 @@ string describe((int, bool) pair) {
 }
 
 void main() {
-    match (find(read items, 7), 7) {                       // a tuple made for the `match`
+    match (find(items, 7), 7) {                            // a tuple made for the `match`
         (null, wanted) => print($"{wanted} is not there")
         (at, wanted) => print($"{wanted} at {at}")         // below `(null, _)`, `at` is not `null`
     }
@@ -1068,7 +1068,7 @@ public union AppError {
 
 Result<int, AppError> load(read string path) {
     var text = try File.readText(path)           // IoError becomes AppError.Io
-    return Ok(try parse(read text))              // ParseError becomes AppError.Parse
+    return Ok(try parse(text))                   // ParseError becomes AppError.Parse
 }
 ```
 
@@ -1608,7 +1608,7 @@ var key = name.foldCase()                        // a key that does not care abo
 b.toUpper()                                      // error on a byte. Hint: toAsciiUpper()
 Unicode.normalize("e\u{301}", NormalizationForm.C)  // "é"; of `std.unicode`, with no `use`; D, KC, KD
 Unicode.normalize("ﬁ²", NormalizationForm.KC)       // "fi2": what differs only in how it is shown made one
-Unicode.isNormalized(read text, NormalizationForm.C) // the quick check, then the text normalized if unsure
+Unicode.isNormalized(text, NormalizationForm.C) // the quick check, then the text normalized if unsure
 ```
 
 ### Raw text
@@ -1748,11 +1748,11 @@ public open union IoError : IFormattable, IEquatable {  // built in, open (3181)
 }
 
 Result<void, IoError> main(List<string> args) {  // the words after the program's name
-    var text = try File.readText(read args[0])   // checked to be UTF-8
+    var text = try File.readText(args[0])        // checked to be UTF-8
     var bytes = try File.readBytes("data.bin")   // List<byte>
-    try File.writeText("out.txt", read text)     // made, or emptied, and written
+    try File.writeText("out.txt", text)          // made, or emptied, and written
     try File.appendText("log.txt", "done\n")      // added at the end, made if missing
-    try File.writeBytes("copy.bin", read bytes)
+    try File.writeBytes("copy.bin", bytes)
 
     string line = ""                             // one text for every line
     while try Stdin.readLine(ref line) {         // false at the end of the input
@@ -1798,7 +1798,7 @@ seek:
 ```
 var writer = try File.create("table.bin")
 try writer.write("size=????\n")                  // the size is known only at the end
-try writer.write(read body)
+try writer.write(body)
 var size = try writer.seek(SeekFrom.End(0))      // what the buffer held is written first
 _ = try writer.seek(SeekFrom.Start(5))           // the place is a value: dropped on purpose
 try writer.write($"{size:D4}")
@@ -1975,7 +1975,7 @@ int count(read List<Order> orders, Func<read Order, bool> test) {
     return n
 }
 
-print(count(read orders, isPaid))                // the name of the function is the value
+print(count(orders, isPaid))                     // the name of the function is the value
 Func<read Order, bool> rule = isPaid             // kept in a variable or a field, copied freely
 ```
 
@@ -2008,17 +2008,17 @@ int count(read List<Order> orders, read Func<read Order, bool> test) {
 }
 
 long limit = 100
-print(count(read orders, o => o.amount > limit))   // reads `limit` while the call runs
+print(count(orders, o => o.amount > limit))        // reads `limit` while the call runs
 long total = 0
-each(read orders, o => total += o.amount)           // changes `total`, lent as `ref`
-print(fold(read xs, 0, (a, b) => a + b))            // two parameters
-print(count(read orders, o => {                     // a block, which returns on every path
+each(orders, o => total += o.amount)                // changes `total`, lent as `ref`
+print(fold(xs, 0, (a, b) => a + b))                 // two parameters
+print(count(orders, o => {                          // a block, which returns on every path
     if o.paid {
         return o.amount > limit
     }
     return false
 }))
-print(count(read orders, isPaid))                   // a named function, by its name
+print(count(orders, isPaid))                        // a named function, by its name
 ```
 
 The parameters and their types come from the `Func`. The lambda reaches the variables around it, and `this`, as more
@@ -2060,7 +2060,7 @@ A window onto someone else's data: pointer + length. What `read string` is for t
 Result<Request, HttpError> parse(read byte[] data) from data    // Rust: &[u8], C#: ReadOnlySpan<byte>
 void fill(ref byte[] target, byte value)                        // Rust: &mut [u8], C#: Span<byte>
 
-parse(read buffer)                               // a List<byte> is passed as a slice, like string → read string
+parse(buffer)                                    // a List<byte> is passed as a slice, like string → read string
 var part = data[..4]                             // slice of a slice, no copy. Ends may be omitted: [..b], [a..], [..]
 var last = data[^1]                              // counted from the end: data[data.length() - 1]. C#: data[^1]
 var body = line[1..^1]                           // without the first and the last; ^0 is the end itself
@@ -2077,9 +2077,9 @@ byte[] copy = data                               // error: byte[] is not a type 
 
 buffer.addAll(block[..size])                     // the items copied to the end of a list: one memcpy.
                                                  // Rust: extend_from_slice, C#: AddRange
-buffer.addAll(read buffer)                       // error: buffer is added to itself; it may move while it grows.
+buffer.addAll(buffer)                            // error: buffer is added to itself; it may move while it grows.
                                                  // Hint: buffer.add(buffer[i])
-names.addAll(read others)                        // error: addAll copies the items, and string is not ICopyable
+names.addAll(others)                             // error: addAll copies the items, and string is not ICopyable
 scores[2..5].sort()                              // a range in front of sort or reverse is lent as ref:
                                                  // those items are put in order where they are
 void sortAll(ref int[] items) { items.sort() }   // sort and reverse through a ref T[] and on an array;
@@ -2112,7 +2112,7 @@ var size = uint.fromBigEndian(data[at..at + 4])  // the highest first; the count
 var bad = ulong.fromLittleEndian(data[at..at + 4])
                                                  // error: ulong.fromLittleEndian reads 8 bytes, and this window has 4.
                                                  // Hint: data[at..at + 8]. A width that depends on data panics
-buffer.addAll(read length.toBigEndian())         // the bytes of a number: a byte[4] for a uint, where the value is
+buffer.addAll(length.toBigEndian())              // the bytes of a number: a byte[4] for a uint, where the value is
 ```
 
 ### Fixed-size arrays
@@ -2132,7 +2132,7 @@ var mask = byte[16](255)                         // all 255; the value must be I
 buffer[4096] = 1                                 // error: index 4096, length 4096
 buffer[i] = 1                                    // i depends on data: panics if out of bounds
 var copy = readings                              // 5 elements are copied because int is ICopyable
-toHex(read id, ref text)                         // lent where a slice is expected, like List
+toHex(id, ref text)                              // lent where a slice is expected, like List
 ```
 
 The full example is in the [example programs](05-examples.md) file.
@@ -2216,7 +2216,7 @@ static locked Config Settings = Config.defaults()        // changed inside a `lo
 
 _ = Requests.fetchAdd(1)
 lock Settings as s { s.port = 8080 }
-var sum = crc(read data)                                 // Crc[i] in there: a `read` borrow of the one table
+var sum = crc(data)                                      // Crc[i] in there: a `read` borrow of the one table
 Requests = 0                                             // error: a static is never assigned
 
 int nextId() {
@@ -2259,7 +2259,7 @@ CULong size = room
 var code = unsafe compress(packed, ref size, data.pointer(), (CULong)data.length())
                                                  // pointer() only as an argument of a C function
 var name = try CString.from("tea")               // a zero byte inside is a TextError
-var length = unsafe strlen(read name)
+var length = unsafe strlen(name)
 var text = try unsafe string.fromCString(p)      // copies up to the zero byte, checks the UTF-8
 unsafe {
     packed[0] = 1                                // an item of raw memory
@@ -2337,7 +2337,7 @@ extern {
 
 var bits = unsafe count_bits(0xff)
 var value = try unsafe string.fromCString(optarg)   // read inside unsafe
-int fd = unsafe open(read path, 0)
+int fd = unsafe open(path, 0)
 if fd < 0 {
     return Error(IoError.fromErrno(C.errno()))   // NotFound, PermissionDenied, ... or Other(code)
 }
@@ -2362,9 +2362,9 @@ extern {
     int sscanf(read CString text, read CString format, ...)
 }
 
-var length = unsafe snprintf(buffer.pointer(), 64, read format, count, (double)ratio, read name)
-var found = unsafe sscanf(read input, read pattern, ref count, ref total)   // the places it writes
-_ = unsafe snprintf(buffer.pointer(), 64, read format, 30)    // error: (int)30, or (long)30 for %ld
+var length = unsafe snprintf(buffer.pointer(), 64, format, count, (double)ratio, read name)
+var found = unsafe sscanf(input, pattern, ref count, ref total)             // the places it writes
+_ = unsafe snprintf(buffer.pointer(), 64, format, 30)         // error: (int)30, or (long)30 for %ld
 ```
 
 A function of SG that C calls is written with `export`: it takes and gives only what C has, and C sees its
@@ -2407,7 +2407,7 @@ unsafe qsort((raw void)items, count, 4, compareInts)
 var tally = Tally { calls = 0 }
 unsafe listen(heard, Memory.addressOf(ref tally))   // the address of the value, for C to keep
 CFunc<int, int> f = abs                          // a function of C, by its address
-var g = unsafe (CFunc<int, int>)dlsym(library, read name)
+var g = unsafe (CFunc<int, int>)dlsym(library, name)
 if g != null {
     print(unsafe g(-3))
 }
@@ -2469,7 +2469,7 @@ align(64) struct Counter {                       // at a multiple of 64 bytes, o
 var address = Address { octets = byte[4] { 10, 0, 0, 1 } }
 print(unsafe address.value)                      // which field it holds is not known
 address.value = 0x08080808                       // written whole: no unsafe
-var ip = Ipv4.fromBytes(read packet)             // the bytes as they are; a wrong length is a panic
+var ip = Ipv4.fromBytes(packet)                  // the bytes as they are; a wrong length is a panic
 var header = BmpHeader.fromBytes(bytes[..6])
 var size = header.size                           // copied out; `read header.size` is an error
 print(Memory.sizeOf<BmpHeader>())                // 6, what C has
@@ -2547,37 +2547,37 @@ apart paths, which are plain text; `Environment` reads the variables the program
 of the system gives a `Result` with an `IoError`.
 
 ```
-try File.move(read draft, read final)          // AlreadyExists if final is there: never written over
-try File.replace(read temp, read config)       // takes the place of config in one step
-try File.copy(read a, read b)                  // a new file; AlreadyExists if b is there
-try File.delete(read old)                      // NotFound if it is not there
+try File.move(draft, final)                    // AlreadyExists if final is there: never written over
+try File.replace(temp, config)                 // takes the place of config in one step
+try File.copy(a, b)                            // a new file; AlreadyExists if b is there
+try File.delete(old)                           // NotFound if it is not there
 
-try Directory.createAll(read Path.join(read root, "logs/2026"))
-for entry in try Directory.list(read root) {   // sorted by the bytes of the names
+try Directory.createAll(Path.join(root, "logs/2026"))
+for entry in try Directory.list(root) {        // sorted by the bytes of the names
     print($"{entry.name} {entry.kind}")        // File, Directory, Link or Other
 }
-var info = try File.info(read final)           // info.kind, info.size, info.modified (a DateTime)
-try Directory.deleteAll(read scratch)          // a link inside is removed, not followed
+var info = try File.info(final)                // info.kind, info.size, info.modified (a DateTime)
+try Directory.deleteAll(scratch)               // a link inside is removed, not followed
 
 var work = try Directory.createTemp()          // a new folder only this user can go into
 var scratch = try File.createTempPath()            // a new empty file only this user can open; deleting it is ours
 var home = Environment.get("HOME") ?? "/"      // a Result<string, VariableError>
 
-try File.createLink("notes-2026.txt", read latest)  // ln -s: the target as it is given
-var target = try File.readLink(read latest)    // "notes-2026.txt"; InvalidInput for what is no link
-var itself = try File.linkInfo(read latest)    // the link, not followed: itself.kind is Link
-try File.createHardLink(read final, read copy) // one more name of the same file
-try File.setPermissions(read script, 0o755)    // info.permissions holds the same bits
+try File.createLink("notes-2026.txt", latest)       // ln -s: the target as it is given
+var target = try File.readLink(latest)         // "notes-2026.txt"; InvalidInput for what is no link
+var itself = try File.linkInfo(latest)         // the link, not followed: itself.kind is Link
+try File.createHardLink(final, copy) // one more name of the same file
+try File.setPermissions(script, 0o755)         // info.permissions holds the same bits
 
-var db = try File.openWrite(read store)
+var db = try File.openWrite(store)
 if !try db.tryLock() {                         // lock, lockShared, tryLockShared, unlock; lockAsync waits
     printError("another program has the store")
 }
-var map = try unsafe File.mapRead(read big)    // the file where the system keeps it, until map ends
+var map = try unsafe File.mapRead(big)         // the file where the system keeps it, until map ends
 var bytes = map.bytes()                        // a read byte[]
 
-var watcher = try Directory.watchAll(read root) // watch for Directory.watch: what is in it alone
-match try watcher.next() {                     // await watcher.nextAsync(read token) in an async function
+var watcher = try Directory.watchAll(root) // watch for Directory.watch: what is in it alone
+match try watcher.next() {                     // await watcher.nextAsync(token) in an async function
     Created(path) => print($"new {path}")      // made, or a rename's new name
     Deleted(path) => print($"gone {path}")     // deleted, or a rename's old name
     Changed(path) => print($"written {path}")  // a file; a folder is never changed
@@ -2591,7 +2591,7 @@ match site.openRegular(name) {                 // name came from outside: "css/m
     Error(cause) => missing(cause)
 }
 
-var out = try File.openUpdate(read store)      // read and written; must be there, is not emptied
+var out = try File.openUpdate(store)           // read and written; must be there, is not emptied
 var reader = try out.openReader()              // the same open file, from a place of its own
 var at = try out.position()                    // where the next write starts; nothing moves
 var temp = try File.openTemp()                 // no name; gone when closed, and when the program ends
@@ -2610,7 +2610,7 @@ among them), a control character (C0, DEL or C1), the name of a device of Window
 folder is still followed.
 
 ```
-var saved = try Path.joinInside(read uploads, read request.name)   // "../etc/passwd" is an InvalidInput
+var saved = try Path.joinInside(uploads, request.name)             // "../etc/passwd" is an InvalidInput
 ```
  The variables of the environment are only read, and the folder the
 program works in is not changed: both would be state that every thread sees change. `File.exists` and
@@ -2645,20 +2645,20 @@ words go on one command line, quoted so that the program reads them back as they
 
 ```
 var git = Command("git")
-git.args(read List<string> { "log", "-1", "--format=%s" })
-git.directory(read repo)                       // the folder it works in; ours stays
+git.args(List<string> { "log", "-1", "--format=%s" })
+git.directory(repo)                            // the folder it works in; ours stays
 git.setVariable("LANG", "C")                   // its environment is a table of its own
 var subject = try git.output()                 // what it wrote, as text; its errors go to ours
 
 var tar = Command("tar")
-tar.args(read List<string> { "-czf", "backup.tgz", "notes" })
+tar.args(List<string> { "-czf", "backup.tgz", "notes" })
 try tar.run()                                  // our output and input; Failed unless it ends with 0
 
 var grep = Command("grep")
-grep.args(read List<string> { "-q", "TODO", "notes.txt" })
+grep.args(List<string> { "-q", "TODO", "notes.txt" })
 var found = try grep.status()                  // ExitStatus.Code(1) is no error here
 var sort = Command("sort")
-sort.input(read lines)                         // written while the output is read
+sort.input(lines)                              // written while the output is read
 var sorted = try sort.output()
 ```
 
@@ -2701,7 +2701,7 @@ program:
 
 ```
 var subject = try await git.outputAsync()      // also runAsync(), statusAsync()
-var status = try await process.waitAsync(read source.token())
+var status = try await process.waitAsync(source.token())
 ```
 
 A stream goes into a file, comes from one, goes nowhere, or the standard error goes where the output goes, as a
@@ -2719,7 +2719,7 @@ try build.run()
 var pipeline = Pipeline()
 pipeline.add(Command("yes"))                   // add takes the Command
 var head = Command("head")
-head.args(read List<string> { "-n", "3" })
+head.args(List<string> { "-n", "3" })
 pipeline.add(head)
 var three = try pipeline.output()              // yes, stopped by SIGPIPE, did not fail
 var ends = try pipeline.status()               // List<ExitStatus>, in order
@@ -2744,7 +2744,7 @@ var editor = try job.start()                   // also newGroup(), newSession();
 match try editor.waitChange() {                // also tryWaitChange(), waitChangeAsync(token)
     Stopped(number) => {                       // Ctrl-Z: was paused by signal 20
         try Terminal.takeBack()                // this program in front again
-        try Terminal.giveTo(read editor)       // fg
+        try Terminal.giveTo(editor)            // fg
         editor.signalGroup(Signal.Continue)    // killGroup() sends 9 to the whole group
     }
     Continued => {}
@@ -2781,9 +2781,9 @@ for some signals and takes them one at a time, as in Go and Tokio; while a liste
 end the program:
 
 ```
-var signals = Signals.listen(read List<Signal> { Signal.Interrupt, Signal.Terminate })
+var signals = Signals.listen(List<Signal> { Signal.Interrupt, Signal.Terminate })
 var first = signals.next()                     // waits: Signal.Interrupt when Ctrl-C is pressed
-var next = await signals.nextAsync(read token) // Result<Signal, Cancelled>, without holding the thread
+var next = await signals.nextAsync(token) // Result<Signal, Cancelled>, without holding the thread
 Signals.raise(Signal.User1)                    // to this program, as C's raise
 waiting.signal(Signal.Hangup)                  // to a program started with Command
 ```
@@ -2979,11 +2979,11 @@ var pieces = List<read byte[]>()               // made once, cleared in every ro
 pieces.clear()
 pieces.add(head.asBytes())
 pieces.add(body)
-try conn.writePieces(read pieces)               // writev: all of them, in order, with no copy
+try conn.writePieces(pieces)                    // writev: all of them, in order, with no copy
 try conn.closeSending()                        // the other side reads the end; this side still receives
 try conn.setNoDelay(false)                     // TCP_NODELAY is on by default; this asks for Nagle's wait
 try conn.setKeepAlive(Duration.fromSeconds(30))  // null turns it off
-try log.writePieces(read pieces)               // the same pieces into a file, one writev past the block
+try log.writePieces(pieces)                    // the same pieces into a file, one writev past the block
 ```
 
 `[::]:8080` takes v4 too on every system, and gives a v4 peer as `127.0.0.1:port`.

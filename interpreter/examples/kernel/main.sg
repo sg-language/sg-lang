@@ -45,7 +45,7 @@ export void kernelMain() {
     var size = unsafe machine_heap_size()
     uart.say($"the heap has {size / 1024 / 1024} MB\n".toString())
     if unsafe Memory.readVolatile(machine_asked()[0]) == 1 {
-        fault(read uart)
+        fault(uart)
     }
     var kernel = Kernel { timer = Timer.ofMachine(100_000) }
     unsafe machine_set_trap_state(Memory.addressOf(ref kernel))

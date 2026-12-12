@@ -10,7 +10,7 @@ Packet split(read byte[] data) from data {
 
 void main() {
     var data = byte[5] { 1, 2, 3, 4, 5 }
-    var packet = split(read data)
+    var packet = split(data)
     print(packet.header)
     print(packet.body.length())
     for b in packet.body {

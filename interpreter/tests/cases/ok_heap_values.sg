@@ -41,7 +41,7 @@ int total(read Tree*? tree) {
     if tree is null {
         return 0
     }
-    return tree.value + total(read tree.left) + total(read tree.right)
+    return tree.value + total(tree.left) + total(tree.right)
 }
 
 int depth(read Tree tree) {
@@ -49,10 +49,10 @@ int depth(read Tree tree) {
     var right = read tree.right
     var deepest = 0
     if left is not null {
-        deepest = depth(read left)      // a borrow of a `Tree*` stands in for a borrow of the `Tree`
+        deepest = depth(left)           // a borrow of a `Tree*` stands in for a borrow of the `Tree`
     }
     if right is not null {
-        var other = depth(read right)
+        var other = depth(right)
         if other > deepest {
             deepest = other
         }
@@ -96,7 +96,7 @@ void main() {
     p.shift(10)
     p.x += 1
     print(p.sum())
-    print(twice(read p))
+    print(twice(p))
     print(p.area())                     // `this` by value: the pointer is used up
 
     // A new value in the place of the old one: the old one is freed.
@@ -119,10 +119,10 @@ void main() {
     print(at.y)
 
     var tree = new Tree { value = 1, left = leaf(2), right = new Tree { value = 3, left = leaf(4), right = null } }
-    print(total(read tree.left))
-    print(depth(read tree))
+    print(total(tree.left))
+    print(depth(tree))
     Tree*? whole = tree
-    print(total(read whole))
+    print(total(whole))
     whole = null                        // the whole tree is freed here
-    print(total(read whole))
+    print(total(whole))
 }

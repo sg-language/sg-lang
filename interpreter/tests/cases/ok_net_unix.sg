@@ -48,7 +48,7 @@ async Result<void, IoError> talkAsync(read string path) {
     var pieces = List<read byte[]>()
     pieces.add("async ".asBytes())
     pieces.add("pieces".asBytes())
-    try await conn.writePiecesAsync(read pieces)
+    try await conn.writePiecesAsync(pieces)
     try conn.closeSending()
     var buffer = byte[64](0)
     nint got = 0
@@ -64,9 +64,9 @@ async Result<void, IoError> talkAsync(read string path) {
 }
 
 async Result<void, IoError> both(string path) {
-    var listener = try UnixListener.bind(read path)
+    var listener = try UnixListener.bind(path)
     var server = echoAsync(listener)
-    try await talkAsync(read path)
+    try await talkAsync(path)
     try await server
     return Ok()
 }
@@ -75,25 +75,25 @@ async Result<void, IoError> both(string path) {
 // the folder a test runs in may be too deep for one.
 Result<void, IoError> main() {
     var folder = try Directory.createTemp()
-    try run(read folder)
-    try Directory.deleteAll(read folder)
+    try run(folder)
+    try Directory.deleteAll(folder)
     return Ok()
 }
 
 Result<void, IoError> run(read string folder) {
     var path = $"{folder}/s.sock".toString()
-    var listener = try UnixListener.bind(read path)
-    print($"at the path: {at(read path)}")
-    match UnixListener.bind(read path) {
+    var listener = try UnixListener.bind(path)
+    print($"at the path: {at(path)}")
+    match UnixListener.bind(path) {
         Ok(_) => print("bound twice")
         Error(error) => print($"bound again: {error}")
     }
     var server = Task.run(serve, listener)
-    var conn = try UnixStream.connect(read path)
+    var conn = try UnixStream.connect(path)
     var pieces = List<read byte[]>()
     pieces.add("one\n".asBytes())
     pieces.add("two\n".asBytes())
-    try conn.writePieces(read pieces)
+    try conn.writePieces(pieces)
     try conn.closeSending()
     var reader = conn.reader()
     var line = ""
@@ -101,29 +101,29 @@ Result<void, IoError> run(read string folder) {
         print(line)
     }
     try server.wait()
-    print($"at the path once the listener is gone: {at(read path)}")
+    print($"at the path once the listener is gone: {at(path)}")
 
-    var again = try UnixListener.bind(read path)
-    print($"bound again once it was gone: {at(read path)}")
+    var again = try UnixListener.bind(path)
+    print($"bound again once it was gone: {at(path)}")
     _ = again
 
     var long = $"{folder}/{"x".repeat(120)}.sock".toString()
-    match UnixListener.bind(read long) {
+    match UnixListener.bind(long) {
         Ok(_) => print("a long path was bound")
         Error(error) => print($"a long path: {error}")
     }
-    tell("a long path", UnixStream.connect(read long))
+    tell("a long path", UnixStream.connect(long))
     tell("no path", UnixStream.connect(""))
     tell("a zero byte", UnixStream.connect("a\0b"))
     var missing = $"{folder}/missing.sock".toString()
-    tell("nothing there", UnixStream.connect(read missing))
+    tell("nothing there", UnixStream.connect(missing))
     var plain = $"{folder}/plain.txt".toString()
-    try File.writeText(read plain, "not a socket")
-    tell("a plain file", UnixStream.connect(read plain))
+    try File.writeText(plain, "not a socket")
+    tell("a plain file", UnixStream.connect(plain))
 
     var other = $"{folder}/a.sock".toString()
     var task = both(other.clone())
     try task.wait()
-    print($"at the path of the async listener: {at(read other)}")
+    print($"at the path of the async listener: {at(other)}")
     return Ok()
 }

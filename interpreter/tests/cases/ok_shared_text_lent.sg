@@ -11,7 +11,7 @@ int size(read string s) {
 
 int sizeOf(read Value v) {
     match v {
-        Text(s) => return size(read s)
+        Text(s) => return size(s)
         Nothing => return 0
     }
 }
@@ -19,7 +19,7 @@ int sizeOf(read Value v) {
 void main() {
     string t = "hello"
     var v = Value.Text(new shared t)
-    print(sizeOf(read v))
+    print(sizeOf(v))
     shared string direct = new shared "abc"
-    print(size(read direct))
+    print(size(direct))
 }

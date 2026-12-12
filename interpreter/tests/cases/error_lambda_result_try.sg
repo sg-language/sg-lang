@@ -14,7 +14,7 @@ Result<int, string> parsed(int x) {
 
 void main() {
     var xs = List<int> { 1, 2 }
-    var found = mapAll(read xs, x => {
+    var found = mapAll(xs, x => {
         var v = try parsed(x)
         return v
     })

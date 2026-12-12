@@ -55,7 +55,7 @@ struct Script : IStream {
     }
 
     public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
-        return this.writePieces(read pieces)
+        return this.writePieces(pieces)
     }
 
     public Result<void, IoError> flush(ref this) {
@@ -78,7 +78,7 @@ struct Script : IStream {
     // length. A body ends with no line break, so the status line of the answer after it follows it.
     Result<void, IoError> closing(this, read string how) {
         print($"  {how} of the stream: {this.writes} writes, {this.pieces} of pieces, {this.output.length()} bytes")
-        var text = string.fromUtf8(read this.output) ?? "(not UTF-8)"
+        var text = string.fromUtf8(this.output) ?? "(not UTF-8)"
         for line in text.split("\r\n") {
             if line.startsWith("HTTP/") || line.startsWith("/") {
                 print($"    {line}")
@@ -109,7 +109,7 @@ struct AnyStream : IStream {
     }
 
     public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
-        return await this.inner.readBytesAsync(ref buffer, read token)
+        return await this.inner.readBytesAsync(ref buffer, token)
     }
 
     public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
@@ -117,15 +117,15 @@ struct AnyStream : IStream {
     }
 
     public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
-        return await this.inner.writeBytesAsync(bytes, read token)
+        return await this.inner.writeBytesAsync(bytes, token)
     }
 
     public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
-        return this.inner.writePieces(read pieces)
+        return this.inner.writePieces(pieces)
     }
 
     public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
-        return await this.inner.writePiecesAsync(read pieces, read token)
+        return await this.inner.writePiecesAsync(pieces, token)
     }
 
     public Result<void, IoError> flush(ref this) {
@@ -133,7 +133,7 @@ struct AnyStream : IStream {
     }
 
     public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
-        return await this.inner.flushAsync(read token)
+        return await this.inner.flushAsync(token)
     }
 
     public Result<void, IoError> close(this) {
@@ -194,8 +194,8 @@ Result<void, IoError> waiting() {
 // HTTP over a socket of the machine: the client sends two requests and reads to the end.
 async Result<void, IoError> overUnix(read string folder) {
     var path = $"{folder}/http.sock".toString()
-    var listener = try UnixListener.bind(read path)
-    var client = try await UnixStream.connectAsync(read path)
+    var listener = try UnixListener.bind(path)
+    var client = try await UnixStream.connectAsync(path)
     var accepted = try await listener.acceptAsync()
     // A stream goes to another task, and so does the connection that holds it (choice 3005).
     var server = serve(accepted)
@@ -210,7 +210,7 @@ async Result<void, IoError> overUnix(read string folder) {
         got.addAll(buffer[0..n])
     }
     try await server
-    var text = string.fromUtf8(read got) ?? "(not UTF-8)"
+    var text = string.fromUtf8(got) ?? "(not UTF-8)"
     for line in text.split("\r\n") {
         if line.startsWith("HTTP/") || line.startsWith("/") {
             print($"  {line}")
@@ -243,7 +243,7 @@ async Result<void, IoError> main() {
 
     print("over a UnixStream:")
     var folder = try await Directory.createTempAsync()
-    try await overUnix(read folder)
-    try await Directory.deleteAllAsync(read folder)
+    try await overUnix(folder)
+    try await Directory.deleteAllAsync(folder)
     return Ok()
 }

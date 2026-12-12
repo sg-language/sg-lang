@@ -81,27 +81,27 @@ Result<int, string> fails(read Res r) {
 
 Result<int, string> withTry() {
     var local = make("local of try")
-    var v = try fails(read make("try")) + note("never")
+    var v = try fails(make("try")) + note("never")
     return Ok(v)
 }
 
 int withReturn() {
     var local = make("local of return")
-    return look(read make("return")) + note("after return")
+    return look(make("return")) + note("after return")
 }
 
 async int later(string s) {
-    return look(read make(read s)) + await waitNote(read s)
+    return look(make(s)) + await waitNote(s)
 }
 
 async int waitNote(read string s) {
     await Task.delay(1)
-    return note(read $"after await {s}".toString())
+    return note($"after await {s}".toString())
 }
 
 void main() {
     print("a call after a lent one")
-    var total = look(read make("lent")) + note("after lent")
+    var total = look(make("lent")) + note("after lent")
     print("a method on one, then a call")
     total += make("receiver").size() + note("after receiver")
     print("a field of one")
@@ -112,7 +112,7 @@ void main() {
     make("handed").finish()
     total += make("passed").pass().size() + note("after passed")
     print("three, newest first")
-    total += look(read make("first")) + look(read make("second")) + look(read make("third"))
+    total += look(make("first")) + look(make("second")) + look(make("third"))
     print("a formatted text")
     print($"  {make("formatted").label()} and {note("after formatted")}")
     print("return and try")
@@ -122,22 +122,22 @@ void main() {
     total += later("awaited").wait()
 
     print("the test of an if")
-    if look(read make("if test")) == 1 {
+    if look(make("if test")) == 1 {
         print("  in the block")
     }
     print("the test of a while")
     var rounds = 0
-    while look(read make("while test")) == 1 && rounds < 2 {
+    while look(make("while test")) == 1 && rounds < 2 {
         print("  in the round")
         rounds += 1
     }
     print("the right side of &&")
     var both = note("left") > 0 && make("right").size() > 0 && note("after right") > 0
     print("an arm of ?:")
-    total += (both ? look(read make("then")) : look(read make("else"))) + note("after the arm")
+    total += (both ? look(make("then")) : look(make("else"))) + note("after the arm")
     print("an arm of a match")
     total += match rounds {
-        2 => look(read make("arm"))
+        2 => look(make("arm"))
         _ => 0
     } + note("after the match")
     print("the subject of a match")
@@ -146,7 +146,7 @@ void main() {
         _ => print("  other")
     }
     print("the right side of ??")
-    total += (maybe("left of ??")?.size() ?? look(read make("never"))) + note("after ??")
+    total += (maybe("left of ??")?.size() ?? look(make("never"))) + note("after ??")
     print("what a for goes over")
     for item in make("for").items() {
         print($"  item {item}")

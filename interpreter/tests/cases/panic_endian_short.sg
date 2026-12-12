@@ -3,5 +3,5 @@ void main() {
     data.add(1)
     data.add(2)
     print("start")
-    print(uint.fromLittleEndian(read data))
+    print(uint.fromLittleEndian(data))
 }

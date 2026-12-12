@@ -261,7 +261,7 @@ WHAT THE COMPILER REFUSES
 
          void main() {
              var xs = List<int> { 3, 8, 12 }
-             print(firstOver(read xs, 5))
+             print(firstOver(xs, 5))
          }
 
          error: `firstOver` does not return a value on every path; it must return `int`
@@ -293,7 +293,7 @@ WHAT THE COMPILER REFUSES
 
      keep takes the text, so the second round would have none.
      keep(name.clone()) gives each round a copy; a keep(read string s), called
-     keep(read name), would only borrow it.
+     keep(name), would only borrow it.
 
    { on a line of its own
          void main() {

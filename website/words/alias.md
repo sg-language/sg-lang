@@ -32,7 +32,7 @@ An alias builds what its type builds. For a struct that is `P { ... }`, `P(args)
 `shared` type, `new NodeRef { ... }` or `new NodeRef(args)`. A collection is the exception: it is built by the
 name of its type, `List<int> { 1, 2 }`, not by its alias. In a pattern a variant is named alone, as always.
 An alias of a number type, `char`, `bool` or `string` is that type in a cast and in front of a dot: `(Big)n`,
-`Count.parse(text)`, `Big.MaxValue`, `Text.join(", ", read parts)`.
+`Count.parse(text)`, `Big.MaxValue`, `Text.join(", ", parts)`.
 
 An alias is written at the top level of a file, one on a line, and is seen by every file of its module, in any
 order. Like a type, it stays in its module unless it is written `public alias`, and a `public` alias cannot
@@ -67,7 +67,7 @@ void main() {
     board.add("ada", List<int> { 36, 41 })
     board.add("grace", List<int> { 45 })
     List<int> plain = List<int> { 7, 3 }
-    print(best(read plain))
+    print(best(plain))
     var mine = board.get("ada")
     if mine is not null {
         print(best(mine))
@@ -110,7 +110,7 @@ P mirror(read P p) {
 void main() {
     var a = P { x = 1, y = 2 }
     var b = P(3, 4)
-    Point c = mirror(read b)
+    Point c = mirror(b)
     print(a)
     print(c)
     print(P.origin() == Point.origin())
@@ -140,7 +140,7 @@ void main() {
     print(Big.MaxValue)
     print(Count.parse("12") ?? 0)
     var parts = List<string> { "a", "b" }
-    print(Text.join(", ", read parts))
+    print(Text.join(", ", parts))
 }
 ```
 
@@ -177,8 +177,8 @@ int fold(read List<int> xs, Op op, int start) {
 void main() {
     var xs = List<int> { 1, 2, 3, 4 }
     var ops = List<Op> { add, times }
-    print(fold(read xs, ops[0], 0))
-    print(fold(read xs, ops[1], 1))
+    print(fold(xs, ops[0], 0))
+    print(fold(xs, ops[1], 1))
 }
 ```
 
@@ -213,8 +213,8 @@ int sum(read Link list) {
 void main() {
     var last = new NodeRef { value = 2, next = null }
     Link first = new NodeRef { value = 1, next = share last }
-    print(sum(read first))
-    print(sum(read last))
+    print(sum(first))
+    print(sum(last))
 }
 ```
 
@@ -306,7 +306,7 @@ void main() {
     Stops stops = List<Stop> { Stop { name = "mill".clone(), minutes = 12 }, Stop { name = "bridge".clone(), minutes = 30 } }
     route.Stops same = stops
     print(same)
-    int minutes = total(read same)
+    int minutes = total(same)
     print(minutes)
 }
 ```

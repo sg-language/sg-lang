@@ -14,5 +14,5 @@ int first(read Node* list) {
 void main() {
     Node* a = push(null, 1)
     Node* b = push(a, 2)
-    print(first(read a))
+    print(first(a))
 }

@@ -13,7 +13,7 @@ struct Noisy : IHeld, IDisposable {
     List<int> numbers
 
     read string name(read this) {
-        return read this.label
+        return this.label
     }
 
     int item(read this, int at) {

@@ -142,7 +142,7 @@ EXAMPLES
 
          void main() {
              var p = Point { x = 1, y = 2 }
-             print(shifted(read p))
+             print(shifted(p))
              print(p)
          }
 
@@ -366,7 +366,7 @@ WHAT THE COMPILER REFUSES
 
          void main() {
              var title = Label { text = "Report", size = 12 }
-             print(bigger(read title).size)
+             print(bigger(title).size)
          }
 
          error: `with` takes the value of `label`, which is lent here, and a `Label` is not `ICopyable`

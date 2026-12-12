@@ -20,11 +20,11 @@ void told(read CryptoError e) {
 // A private key read writes itself again as DER and as PEM, and reads back as itself from each.
 void privateBack(read PrivateKey key) {
     var der = key.toDer()
-    match PrivateKey.fromDer(read der) {
+    match PrivateKey.fromDer(der) {
         Ok(again) => assert(again.toDer() == der)
         Error(e) => panic($"a private key written as DER does not read back: {e}")
     }
-    match PrivateKey.fromPem(read key.toPem()) {
+    match PrivateKey.fromPem(key.toPem()) {
         Ok(again) => assert(again.toDer() == der)
         Error(e) => panic($"a private key written as PEM does not read back: {e}")
     }
@@ -33,11 +33,11 @@ void privateBack(read PrivateKey key) {
 
 void publicBack(read PublicKey key) {
     var der = key.toDer()
-    match PublicKey.fromDer(read der) {
+    match PublicKey.fromDer(der) {
         Ok(again) => assert(again.toDer() == der)
         Error(e) => panic($"a public key written as DER does not read back: {e}")
     }
-    match PublicKey.fromPem(read key.toPem()) {
+    match PublicKey.fromPem(key.toPem()) {
         Ok(again) => assert(again.toDer() == der)
         Error(e) => panic($"a public key written as PEM does not read back: {e}")
     }
@@ -46,7 +46,7 @@ void publicBack(read PublicKey key) {
 // `bytes` in a block of PEM labelled `label`, in lines of 64 characters.
 string block(read string label, read List<byte> bytes) {
     var text = $"-----BEGIN {label}-----\n".toString()
-    var base64 = Base64.encode(read bytes)
+    var base64 = Base64.encode(bytes)
     nint at = 0
     while at < base64.length() {
         nint end = (at + 64).min(base64.length())
@@ -65,41 +65,41 @@ export int sgFuzz(nint length) {
     // As DER, and in a block of PEM of each label: a key the block gives is the one the DER gives
     // (`fromDer` tells PKCS #8 from SEC 1 by its shape, where the label of a block says which).
     List<byte>? privateDer = null
-    match PrivateKey.fromDer(read bytes) {
+    match PrivateKey.fromDer(bytes) {
         Ok(key) => {
-            privateBack(read key)
+            privateBack(key)
             privateDer = key.toDer()
         }
-        Error(e) => told(read e)
+        Error(e) => told(e)
     }
     for label in (List<string> { "PRIVATE KEY", "EC PRIVATE KEY" }) {
-        match PrivateKey.fromPem(read block(read label, read bytes)) {
+        match PrivateKey.fromPem(block(label, bytes)) {
             Ok(key) => {
-                privateBack(read key)
+                privateBack(key)
                 if privateDer is null || key.toDer() != privateDer {
                     panic($"a block `{label}` gives a key its DER does not")
                 }
             }
-            Error(e) => told(read e)
+            Error(e) => told(e)
         }
     }
     List<byte>? publicDer = null
-    match PublicKey.fromDer(read bytes) {
+    match PublicKey.fromDer(bytes) {
         Ok(key) => {
-            publicBack(read key)
+            publicBack(key)
             publicDer = key.toDer()
         }
-        Error(e) => told(read e)
+        Error(e) => told(e)
     }
-    match PublicKey.fromPem(read block("PUBLIC KEY", read bytes)) {
+    match PublicKey.fromPem(block("PUBLIC KEY", bytes)) {
         Ok(key) => {
-            publicBack(read key)
+            publicBack(key)
             if publicDer is null || key.toDer() != publicDer {
                 panic("a block `PUBLIC KEY` gives a key its DER does not")
             }
         }
         Error(e) => {
-            told(read e)
+            told(e)
             if publicDer is not null {
                 panic($"a block `PUBLIC KEY` refuses a key its DER gives: {e}")
             }
@@ -107,15 +107,15 @@ export int sgFuzz(nint length) {
     }
 
     // As a text of PEM.
-    match string.fromUtf8(read bytes) {
+    match string.fromUtf8(bytes) {
         Ok(text) => {
-            match PrivateKey.fromPem(read text) {
-                Ok(key) => privateBack(read key)
-                Error(e) => told(read e)
+            match PrivateKey.fromPem(text) {
+                Ok(key) => privateBack(key)
+                Error(e) => told(e)
             }
-            match PublicKey.fromPem(read text) {
-                Ok(key) => publicBack(read key)
-                Error(e) => told(read e)
+            match PublicKey.fromPem(text) {
+                Ok(key) => publicBack(key)
+                Error(e) => told(e)
             }
         }
         Error(_) => {}

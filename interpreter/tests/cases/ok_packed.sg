@@ -19,11 +19,11 @@ void main() {
     print(Memory.alignOf<BmpHeader>())
     print(Memory.sizeOf<Record>())
     var bytes = List<byte> { 0x42, 0x4d, 0x36, 0x00, 0x0c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x36, 0x00, 0x00, 0x00 }
-    var header = BmpHeader.fromBytes(read bytes)
+    var header = BmpHeader.fromBytes(bytes)
     print(header)
     header.size += 1
     print(header.size)
-    print(header == BmpHeader.fromBytes(read bytes))
+    print(header == BmpHeader.fromBytes(bytes))
     var record = Record { tag = 1, header = header, weight = 0.5 }
     record.weight *= 3.0
     print(record.weight)

@@ -1,4 +1,4 @@
 error: the argument must be an integer, found `int**`
   --> error_by_name_two_boxes.sg:6:20
- 6 |     print(x.equals(read y))
-   |                    ^^^^^^
+ 6 |     print(x.equals(y))
+   |                    ^

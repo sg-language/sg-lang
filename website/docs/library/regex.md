@@ -16,10 +16,10 @@ static Regex Date = Regex.of("""(?<year>\d{4})-(?<month>\d\d)-(?<day>\d\d)""")
 
 void main() {
     var text = "from 2026-11-20 to 2027-01-05"
-    for m in Date.findAll(read text) {
-        print(m.of(read text))
+    for m in Date.findAll(text) {
+        print(m.of(text))
     }
-    print(Date.replaceAll(read text, "$day.$month.$year"))
+    print(Date.replaceAll(text, "$day.$month.$year"))
 }
 ```
 
@@ -61,7 +61,7 @@ characters from 1, and its `kind`, a `RegexErrorKind` such as `MissingParenthesi
 void main() {
     var patterns = List<string> { """\w+@\w+\.com""", "a{2,1}", "(?=x)" }
     for pattern in patterns {
-        match Regex.compile(read pattern) {
+        match Regex.compile(pattern) {
             Ok(re) => print($"{re}: {re.isMatch("mail ada@example.com")}")
             Error(e) => print($"{pattern}: {e}")
         }
@@ -102,10 +102,10 @@ part in the match.
 void main() {
     var pair = Regex.of("""(?<key>\w+)\s*=\s*(?<value>\w+)?""")
     var line = "retries = 3"
-    var caps = pair.captures(read line) ?? panic("no match")
+    var caps = pair.captures(line) ?? panic("no match")
     print(caps.get(0)?.length() ?? 0)
-    print(caps.named("key")?.of(read line) ?? "-")
-    print(caps.named("value")?.of(read line) ?? "-")
+    print(caps.named("key")?.of(line) ?? "-")
+    print(caps.named("value")?.of(line) ?? "-")
     var empty = pair.captures("retries =") ?? panic("no match")
     print(empty.named("value") is null)
 }
@@ -161,10 +161,10 @@ letter; an empty match is never inside a character. A text that is UTF-8 gives w
 void main() {
     var line = Hex.decode("6b65793dff2076616c75653d3432") ?? panic("hex")
     var pair = Regex.of("""(\w+)=(\S+)""")
-    for m in pair.findAllBytes(read line) {
+    for m in pair.findAllBytes(line) {
         print($"{m}: {Hex.encode(line[m.start..m.end])}")
     }
-    print(Regex.of("key=.").isMatchBytes(read line))
+    print(Regex.of("key=.").isMatchBytes(line))
 }
 ```
 
@@ -257,9 +257,9 @@ void main() {
     var text = "go 2 the store"
     var out = string.withCapacity(text.length())
     nint last = 0
-    for found in word.findAll(read text) {
+    for found in word.findAll(text) {
         out.write(text[last..found.start])
-        out.write(found.of(read text).toUpper())
+        out.write(found.of(text).toUpper())
         last = found.end
     }
     out.write(text[last..])

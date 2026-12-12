@@ -100,7 +100,7 @@ nint vowels(read string text) {
 
 void main() {
     var name = "Ada Lovelace".clone()
-    print(vowels(read name))
+    print(vowels(name))
     print(vowels("Grace"))
     print(vowels(name[4..]))
     string first = name[0..3].clone()
@@ -145,11 +145,11 @@ Every part, trimmed or not, looks at `line`.
 void main() {
     var good = List<byte> { 0x53, 0x47, 0x21 }
     var bad = List<byte> { 0x53, 0xff, 0x21 }
-    match string.fromUtf8(read good) {
+    match string.fromUtf8(good) {
         Ok(text) => print(text)
         Error(e) => print($"not text from byte {e.position}")
     }
-    match string.fromUtf8(read bad) {
+    match string.fromUtf8(bad) {
         Ok(text) => print(text)
         Error(e) => print($"not text from byte {e.position}")
     }

@@ -8,19 +8,19 @@
 
 // What reading `text` into a `T` gives: the value, or the error with each error of the value.
 void got<T>(read string text, JsonOptions options = JsonOptions {}) where T : IDecodable, IFormattable {
-    match Json.decode<T>(read text, options) {
+    match Json.decode<T>(text, options) {
         Ok(value) => print($"ok {value}")
-        Error(e) => wrong(read e)
+        Error(e) => wrong(e)
     }
-    inPlace<T>(read text.asBytes(), options)
+    inPlace<T>(text.asBytes(), options)
 }
 
 void gotBytes<T>(read byte[] bytes, JsonOptions options = JsonOptions {}) where T : IDecodable, IFormattable {
-    match Json.decodeBytes<T>(read bytes, options) {
+    match Json.decodeBytes<T>(bytes, options) {
         Ok(value) => print($"ok {value}")
-        Error(e) => wrong(read e)
+        Error(e) => wrong(e)
     }
-    inPlace<T>(read bytes, options)
+    inPlace<T>(bytes, options)
 }
 
 // An error in a line: its place, and each error of a value with its code.
@@ -43,9 +43,9 @@ string told(read JsonError e) {
 // leaves a list open and gives no error, which no call of a reading in place finds out.
 void inPlace<T>(read byte[] bytes, JsonOptions options) where T : IDecodable, IFormattable {
     string whole = ""
-    match Json.decodeBytes<T>(read bytes, options) {
+    match Json.decodeBytes<T>(bytes, options) {
         Ok(value) => whole.write($"ok {value}")
-        Error(e) => whole.write(told(read e))
+        Error(e) => whole.write(told(e))
     }
     var body = List<byte>.withCapacity(bytes.length())
     body.addAll(bytes)
@@ -53,7 +53,7 @@ void inPlace<T>(read byte[] bytes, JsonOptions options) where T : IDecodable, IF
     string here = ""
     match T.decode(ref reader) {
         Ok(value) => here.write($"ok {value}")
-        Error(code) => here.write(told(read reader.error(code)))
+        Error(code) => here.write(told(reader.error(code)))
     }
     if here != whole {
         print($"read in place: {here}")
@@ -61,7 +61,7 @@ void inPlace<T>(read byte[] bytes, JsonOptions options) where T : IDecodable, IF
 }
 
 void gotMaybe(read string text) {
-    match Json.decode<int?>(read text) {
+    match Json.decode<int?>(text) {
         Ok(found) => {
             if found is null {
                 print("ok null")
@@ -69,7 +69,7 @@ void gotMaybe(read string text) {
                 print($"ok {found}")
             }
         }
-        Error(e) => wrong(read e)
+        Error(e) => wrong(e)
     }
 }
 
@@ -87,27 +87,27 @@ void wrong(read JsonError e) {
 
 // `value` written, read back and written again: the two texts are the same.
 void back<T>(read T value, JsonOptions options = JsonOptions {}) where T : IEncodable, IDecodable, IFormattable {
-    string text = Json.encode(read value, options) ?? panic("not written")
+    string text = Json.encode(value, options) ?? panic("not written")
     print(text)
-    match Json.decode<T>(read text, options) {
+    match Json.decode<T>(text, options) {
         Ok(found) => {
             print($"ok {found}")
-            string again = Json.encode(read found, options) ?? panic("not written again")
+            string again = Json.encode(found, options) ?? panic("not written again")
             if again != text {
                 print($"DIFFERENT: {again}")
             }
         }
-        Error(e) => wrong(read e)
+        Error(e) => wrong(e)
     }
     // The same from bytes.
-    match Json.decodeBytes<T>(read text.asBytes(), options) {
+    match Json.decodeBytes<T>(text.asBytes(), options) {
         Ok(found) => {
-            string again = Json.encode(read found, options) ?? panic("not written again")
+            string again = Json.encode(found, options) ?? panic("not written again")
             if again != text {
                 print($"DIFFERENT FROM BYTES: {again}")
             }
         }
-        Error(e) => wrong(read e)
+        Error(e) => wrong(e)
     }
 }
 
@@ -355,8 +355,8 @@ struct Even : IDecodable, IFormattable {
 
 void main() {
     print("-- every row of the table, written and read back")
-    back(read Numbers { tiny = -128, octet = 255, small = -32768, smallUnsigned = 65535, whole = -2147483648, wholeUnsigned = 4294967295, large = long.MinValue, largeUnsigned = 18446744073709551615, index = -1, count = 7, half = 0.1, quarter = 0.25, letter = 'é', done = true, owner = (UserId)42 })
-    back(read Numbers { tiny = 127, octet = 0, small = 32767, smallUnsigned = 0, whole = 2147483647, wholeUnsigned = 0, large = long.MaxValue, largeUnsigned = 0, index = 0, count = 0, half = 3.4028235e38, quarter = 1.7976931348623157e308, letter = '"', done = false, owner = (UserId)(-1) })
+    back(Numbers { tiny = -128, octet = 255, small = -32768, smallUnsigned = 65535, whole = -2147483648, wholeUnsigned = 4294967295, large = long.MinValue, largeUnsigned = 18446744073709551615, index = -1, count = 7, half = 0.1, quarter = 0.25, letter = 'é', done = true, owner = (UserId)42 })
+    back(Numbers { tiny = 127, octet = 0, small = 32767, smallUnsigned = 0, whole = 2147483647, wholeUnsigned = 0, large = long.MaxValue, largeUnsigned = 0, index = 0, count = 0, half = 3.4028235e38, quarter = 1.7976931348623157e308, letter = '"', done = false, owner = (UserId)(-1) })
     var tags = HashSet<string>()
     _ = tags.add("a")
     _ = tags.add("two words")
@@ -388,26 +388,26 @@ void main() {
     var holes = List<int?>()
     holes.add(1)
     holes.add(null)
-    back(read Holder { bytes = bytes, fixedBytes = byte[3] { 1, 2, 3 }, numbers = numbers, pair = int[2] { 5, 6 }, tags = tags, counts = counts, byNumber = byNumber, byLarge = byLarge, byStatus = byStatus, byBig = byBig, byLetter = byLetter, byUser = byUser, note = "a \"note\"\n", missing = null, holes = holes, tuple = (1, "one"), named = (7, 1), eight = (1, -2, 3, -4, true, 'c', "s", 0.5) })
-    back(read Node { value = 1, next = new Node { value = 2, next = new Node { value = 3, next = null } } })
-    back(read Kept { name = new shared "Ada", count = new shared checked 3, one = new 1, numbers = new List<int>(), shape = new shared Shape.Rect(2.0, 3.5) })
+    back(Holder { bytes = bytes, fixedBytes = byte[3] { 1, 2, 3 }, numbers = numbers, pair = int[2] { 5, 6 }, tags = tags, counts = counts, byNumber = byNumber, byLarge = byLarge, byStatus = byStatus, byBig = byBig, byLetter = byLetter, byUser = byUser, note = "a \"note\"\n", missing = null, holes = holes, tuple = (1, "one"), named = (7, 1), eight = (1, -2, 3, -4, true, 'c', "s", 0.5) })
+    back(Node { value = 1, next = new Node { value = 2, next = new Node { value = 3, next = null } } })
+    back(Kept { name = new shared "Ada", count = new shared checked 3, one = new 1, numbers = new List<int>(), shape = new shared Shape.Rect(2.0, 3.5) })
     var at = DateTime.parse("2026-12-10T08:30:00.25Z") ?? panic("no moment")
     var local = DateTimeOffset.parse("2026-12-10T11:30:00+03:00") ?? panic("no moment")
-    back(read Moment { at = at, local = local, wait = Duration.fromMilliseconds(1500), limit = null, peer = SocketAddress.parse("127.0.0.1:8080") ?? panic("no address") })
-    back(read Empty {})
-    back(read Pair<int> { first = 1, second = 2 })
-    back(read Pair<Maybe<string>> { first = Maybe<string>.Some("x"), second = Maybe<string>.Nothing })
+    back(Moment { at = at, local = local, wait = Duration.fromMilliseconds(1500), limit = null, peer = SocketAddress.parse("127.0.0.1:8080") ?? panic("no address") })
+    back(Empty {})
+    back(Pair<int> { first = 1, second = 2 })
+    back(Pair<Maybe<string>> { first = Maybe<string>.Some("x"), second = Maybe<string>.Nothing })
 
     print("-- the names in each case")
     var perStatus = HashMap<Status, int>()
     perStatus.add(Status.PaidLate, 2)
     var session = Session { accessToken = "t", httpPort = 80, userId = 7, uses = 5, paidStatus = Status.PaidLate, fileAccess = Access.Read | Access.Exec, lastShape = Shape.Circle(1.5), perStatus = perStatus }
-    back(read session)
-    back(read session, JsonOptions { names = NameCase.Snake })
-    back(read session, JsonOptions { names = NameCase.Kebab })
-    back(read session, JsonOptions { names = NameCase.Pascal })
-    back(read session, JsonOptions { names = NameCase.UpperSnake })
-    back(read session, JsonOptions { names = NameCase.Snake, indent = 2 })
+    back(session)
+    back(session, JsonOptions { names = NameCase.Snake })
+    back(session, JsonOptions { names = NameCase.Kebab })
+    back(session, JsonOptions { names = NameCase.Pascal })
+    back(session, JsonOptions { names = NameCase.UpperSnake })
+    back(session, JsonOptions { names = NameCase.Snake, indent = 2 })
     // A name in another case than the options ask for names no member.
     got<Session>("""{"access_token":"t","httpPort":80,"uid":7,"paidStatus":"PaidLate","fileAccess":[],"lastShape":{"type":"Empty"},"perStatus":{}}""")
 
@@ -532,9 +532,9 @@ void main() {
           "shape": {"type": "Rect", "width": []}
         }
         """
-    got<Order>(read spread)
-    got<Order>(read spread, JsonOptions { maxErrors = 3 })
-    got<Order>(read spread, JsonOptions { maxErrors = 1 })
+    got<Order>(spread)
+    got<Order>(spread, JsonOptions { maxErrors = 3 })
+    got<Order>(spread, JsonOptions { maxErrors = 1 })
     // A name of the input is cut in a path, and what cannot be seen in it is written escaped.
     var long = string.withCapacity(400)
     long.write("{\"id\":1,\"customer\":\"a\",\"counts\":{\"")
@@ -542,7 +542,7 @@ void main() {
         long.write("0123456789")
     }
     long.write("\":null,\"a\\u200bb\\u0007\":null,\"\\u00e9\\\"\\\\\":null}}")
-    got<Order>(read long)
+    got<Order>(long)
     got<List<List<List<int>>>>("""[[[1,2],[3,"x"]],[],[[],[null,4,5.5]]]""")
     got<HashMap<string, List<Line>>>("""{"a":[],"b":[{"sku":"x","price":1},{"price":2}],"c d":[{"sku":"y"}]}""")
 
@@ -556,7 +556,7 @@ void main() {
         many.write("\"x\"")
     }
     many.write("]")
-    match Json.decode<List<int>>(read many) {
+    match Json.decode<List<int>>(many) {
         Ok(_) => print("read")
         Error(e) => {
             match read e.kind {
@@ -565,7 +565,7 @@ void main() {
             }
         }
     }
-    match Json.decode<List<int>>(read many, JsonOptions { maxErrors = 1000 }) {
+    match Json.decode<List<int>>(many, JsonOptions { maxErrors = 1000 }) {
         Ok(_) => print("read")
         Error(e) => {
             match read e.kind {
@@ -610,21 +610,21 @@ void main() {
     for _ in 0..64 {
         deep.write("]}")
     }
-    match Json.decode<Tree>(read deep) {
+    match Json.decode<Tree>(deep) {
         Ok(tree) => print($"128 levels read, {tree.kids.length()} at the top")
-        Error(e) => wrong(read e)
+        Error(e) => wrong(e)
     }
-    match Json.decode<Tree>(read deep, JsonOptions { maxDepth = 127 }) {
+    match Json.decode<Tree>(deep, JsonOptions { maxDepth = 127 }) {
         Ok(_) => print("read")
-        Error(e) => wrong(read e)
+        Error(e) => wrong(e)
     }
     var deeper = string.withCapacity(600)
     deeper.write("{\"kids\":[")
     deeper.write(deep)
     deeper.write("]}")
-    match Json.decode<Tree>(read deeper) {
+    match Json.decode<Tree>(deeper) {
         Ok(_) => print("read")
-        Error(e) => wrong(read e)
+        Error(e) => wrong(e)
     }
     // A member the type does not have is passed over, and counted as deep as it goes.
     var passed = string.withCapacity(600)
@@ -636,13 +636,13 @@ void main() {
         passed.write("]")
     }
     passed.write("}")
-    match Json.decode<Tree>(read passed) {
+    match Json.decode<Tree>(passed) {
         Ok(_) => print("read")
-        Error(e) => wrong(read e)
+        Error(e) => wrong(e)
     }
-    match Json.decode<Tree>(read passed, JsonOptions { maxDepth = 129 }) {
+    match Json.decode<Tree>(passed, JsonOptions { maxDepth = 129 }) {
         Ok(tree) => print($"passed over, {tree.kids.length()} kids")
-        Error(e) => wrong(read e)
+        Error(e) => wrong(e)
     }
 
     print("-- bytes")
@@ -651,52 +651,52 @@ void main() {
     bytesOf.addAll("""{"id":1,"customer":"A""".asBytes())
     bytesOf.add(0xFF)
     bytesOf.addAll("""da"}""".asBytes())
-    gotBytes<Order>(read bytesOf)
+    gotBytes<Order>(bytesOf)
     // In a name, in a member passed over, in the key of a map, where a number is read, in a
     // member looked past for the variant of a union, and outside every string.
     var inName = List<byte>()
     inName.addAll("""{"id":1,"customer":"Ada","n""".asBytes())
     inName.add(0xC3)
     inName.addAll("\":1}".asBytes())
-    gotBytes<Order>(read inName)
+    gotBytes<Order>(inName)
     var inPassed = List<byte>()
     inPassed.addAll("""{"id":1,"customer":"Ada","extra":[1,{"deep":"x""".asBytes())
     inPassed.add(0x80)
     inPassed.addAll("\"}]}".asBytes())
-    gotBytes<Order>(read inPassed)
+    gotBytes<Order>(inPassed)
     var inKey = List<byte>()
     inKey.addAll("""{"id":1,"customer":"Ada","counts":{"k""".asBytes())
     inKey.add(0xE2)
     inKey.add(0x82)
     inKey.addAll("\":1}}".asBytes())
-    gotBytes<Order>(read inKey)
+    gotBytes<Order>(inKey)
     var inWrong = List<byte>()
     inWrong.addAll("""{"id":"x""".asBytes())
     inWrong.add(0xF0)
     inWrong.addAll("\",\"customer\":\"Ada\"}".asBytes())
-    gotBytes<Order>(read inWrong)
+    gotBytes<Order>(inWrong)
     var inAhead = List<byte>()
     inAhead.addAll("""{"radius":3,"note":"x""".asBytes())
     inAhead.add(0xFF)
     inAhead.addAll("\",\"type\":\"Circle\"}".asBytes())
-    gotBytes<Shape>(read inAhead)
+    gotBytes<Shape>(inAhead)
     var inNoVariant = List<byte>()
     inNoVariant.addAll("""{"radius":3,"note":"x""".asBytes())
     inNoVariant.add(0xFF)
     inNoVariant.addAll("\"}".asBytes())
-    gotBytes<Shape>(read inNoVariant)
+    gotBytes<Shape>(inNoVariant)
     var outside = List<byte>()
     outside.addAll("""{"id":1,""".asBytes())
     outside.add(0xC3)
     outside.add(0xA9)
     outside.addAll("\"customer\":\"Ada\"}".asBytes())
-    gotBytes<Order>(read outside)
+    gotBytes<Order>(outside)
     var mark = List<byte>()
     mark.add(0xEF)
     mark.add(0xBB)
     mark.add(0xBF)
     mark.addAll("""{"id":1,"customer":"Ada"}""".asBytes())
-    gotBytes<Order>(read mark)
+    gotBytes<Order>(mark)
     // The column of an error counts characters, from bytes as from a text.
     gotBytes<Order>("""{"customer":"çöş","id":"é","note":7}""".asBytes())
 

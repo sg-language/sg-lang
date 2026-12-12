@@ -1,5 +1,5 @@
 error: `PrivateKey.ed25519` needs an operating system: its arithmetic is the C of HACL*, which is written over C's library, and this program is built without one
   a program built with `--freestanding` runs where there is no operating system: what needs one is done through the machine itself, with raw memory and `Memory.writeVolatile`, or through a C file beside the program
   --> error_signature.sg:9:29
- 9 |     var signer = PrivateKey.ed25519(read seed)
+ 9 |     var signer = PrivateKey.ed25519(seed)
    |                             ^^^^^^^

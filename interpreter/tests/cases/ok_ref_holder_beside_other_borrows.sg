@@ -19,9 +19,9 @@ void main() {
     var body = List<byte> { 1, 2, 3 }
     var other = List<byte> { 9 }
     var w = Window { bytes = ref body, at = 2 }
-    put(ref w, read other, w.at)
+    put(ref w, other, w.at)
     put(ref w, w.bytes.clone()[1..2], 0)
-    var both = Both { window = Window { bytes = ref body, at = 0 }, other = read other }
+    var both = Both { window = Window { bytes = ref body, at = 0 }, other = other }
     both.window.bytes[1] = both.other[0]
     print(body)
 }

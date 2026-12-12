@@ -6,5 +6,5 @@ void grow(read shared List<int> xs) {
 
 void main() {
     var xs = new shared List<int>()
-    grow(read xs)
+    grow(xs)
 }

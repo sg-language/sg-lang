@@ -31,5 +31,5 @@ void show(read IShape shape) {
 
 void main() {
     var other = Other { n = 1 }
-    show(read other)
+    show(other)
 }

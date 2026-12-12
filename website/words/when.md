@@ -64,11 +64,11 @@ string describe(read Shape shape) {
 }
 
 void main() {
-    print(describe(read Shape.Circle(20)))
-    print(describe(read Shape.Circle(2)))
-    print(describe(read Shape.Rect(3, 3)))
-    print(describe(read Shape.Rect(3, 4)))
-    print(describe(read Shape.Empty))
+    print(describe(Shape.Circle(20)))
+    print(describe(Shape.Circle(2)))
+    print(describe(Shape.Rect(3, 3)))
+    print(describe(Shape.Rect(3, 4)))
+    print(describe(Shape.Empty))
 }
 ```
 
@@ -185,9 +185,9 @@ string describe(read Shape shape) {
 }
 
 void main() {
-    print(describe(read Shape.Square(12)))
-    print(describe(read Shape.Circle(3)))
-    print(describe(read Shape.Empty))
+    print(describe(Shape.Square(12)))
+    print(describe(Shape.Circle(3)))
+    print(describe(Shape.Empty))
 }
 ```
 
@@ -243,7 +243,7 @@ void keep(string body) {
 void main() {
     var m = Message.Text("hello".clone())
     match m {
-        Text(body) when isLong(read body) => keep(body)
+        Text(body) when isLong(body) => keep(body)
         Text(body) => print(body)
         Quit => print("quit")
     }
@@ -331,7 +331,7 @@ string describe(read Shape shape) {
 }
 
 void main() {
-    print(describe(read Shape.Empty))
+    print(describe(Shape.Empty))
 }
 ```
 

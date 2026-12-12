@@ -1,4 +1,4 @@
-// `lock (read token) ... when ... { } cancelled { }`: the wait gives up when the token is
+// `lock (token) ... when ... { } cancelled { }`: the wait gives up when the token is
 // cancelled before the condition holds, and `cancelled` runs instead, without the locks. The
 // condition is looked at first, so one that holds runs the block even with a cancelled token. A
 // wait whose token can cancel never waits alone: the clock ends it.
@@ -10,7 +10,7 @@ struct Queue {
 // Takes an item, or gives up when the token is cancelled first.
 int? take(shared locked Queue queue, CancellationToken token) {
     int? item = null
-    lock (read token) queue as q when q.items.length() > 0 || q.done {
+    lock (token) queue as q when q.items.length() > 0 || q.done {
         if q.items.length() > 0 {
             item = q.items.removeLast()
         }
@@ -31,7 +31,7 @@ void stop(CancellationSource source) {
 }
 
 async void waitDone(shared locked Queue queue, CancellationToken token) {
-    await lock (read token) queue as q when q.done {
+    await lock (token) queue as q when q.done {
         print("done")
     } cancelled {
         print("the async wait gave up")
@@ -40,7 +40,7 @@ async void waitDone(shared locked Queue queue, CancellationToken token) {
 
 // Waits for what never comes; an exit with an error lets it go, and its wait ends there.
 async void waitLetGo(shared locked Queue queue) {
-    await lock (read CancellationToken.None) queue as q when q.done {
+    await lock (CancellationToken.None) queue as q when q.done {
         print("done")
     } cancelled {
         print("let go")

@@ -176,7 +176,7 @@ struct StreamReaderAs {
     }
 
     async Result<nint, IoError> readBytesAsync(ref StreamReader reader, ref byte[] buffer, read CancellationToken token) {
-        return await reader.readSomeAsync(ref buffer, read token)
+        return await reader.readSomeAsync(ref buffer, token)
     }
 }
 
@@ -195,11 +195,11 @@ struct StreamWriterAs {
     }
 
     async Result<void, IoError> writeBytesAsync(ref StreamWriter writer, read byte[] bytes, read CancellationToken token) {
-        return await writer.writeBytesAsync(bytes, read token)
+        return await writer.writeBytesAsync(bytes, token)
     }
 
     async Result<void, IoError> flushAsync(ref StreamWriter writer, read CancellationToken token) {
-        return await writer.flushAsync(read token)
+        return await writer.flushAsync(token)
     }
 
     async Result<void, IoError> closeAsync(StreamWriter writer) {
@@ -216,7 +216,7 @@ struct TcpStreamAs {
     }
 
     async Result<nint, IoError> readBytesAsync(ref TcpStream stream, ref byte[] buffer, read CancellationToken token) {
-        return await stream.readBytesAsync(ref buffer, read token)
+        return await stream.readBytesAsync(ref buffer, token)
     }
 
     Result<void, IoError> writeBytes(ref TcpStream stream, read byte[] bytes) {
@@ -224,11 +224,11 @@ struct TcpStreamAs {
     }
 
     Result<void, IoError> writePieces(ref TcpStream stream, read List<read byte[]> pieces) {
-        return stream.writePieces(read pieces)
+        return stream.writePieces(pieces)
     }
 
     async Result<void, IoError> writePiecesAsync(ref TcpStream stream, read List<read byte[]> pieces, read CancellationToken token) {
-        return await stream.writePiecesAsync(read pieces, read token)
+        return await stream.writePiecesAsync(pieces, token)
     }
 
     Result<void, IoError> flush(ref TcpStream stream) {
@@ -240,7 +240,7 @@ struct TcpStreamAs {
     }
 
     async Result<void, IoError> writeBytesAsync(ref TcpStream stream, read byte[] bytes, read CancellationToken token) {
-        return await stream.writeBytesAsync(bytes, read token)
+        return await stream.writeBytesAsync(bytes, token)
     }
 
     async Result<void, IoError> flushAsync(ref TcpStream stream, read CancellationToken token = CancellationToken.None) {
@@ -259,7 +259,7 @@ struct UnixStreamAs {
     }
 
     async Result<nint, IoError> readBytesAsync(ref UnixStream stream, ref byte[] buffer, read CancellationToken token) {
-        return await stream.readBytesAsync(ref buffer, read token)
+        return await stream.readBytesAsync(ref buffer, token)
     }
 
     Result<void, IoError> writeBytes(ref UnixStream stream, read byte[] bytes) {
@@ -267,11 +267,11 @@ struct UnixStreamAs {
     }
 
     Result<void, IoError> writePieces(ref UnixStream stream, read List<read byte[]> pieces) {
-        return stream.writePieces(read pieces)
+        return stream.writePieces(pieces)
     }
 
     async Result<void, IoError> writePiecesAsync(ref UnixStream stream, read List<read byte[]> pieces, read CancellationToken token) {
-        return await stream.writePiecesAsync(read pieces, read token)
+        return await stream.writePiecesAsync(pieces, token)
     }
 
     Result<void, IoError> flush(ref UnixStream stream) {
@@ -283,7 +283,7 @@ struct UnixStreamAs {
     }
 
     async Result<void, IoError> writeBytesAsync(ref UnixStream stream, read byte[] bytes, read CancellationToken token) {
-        return await stream.writeBytesAsync(bytes, read token)
+        return await stream.writeBytesAsync(bytes, token)
     }
 
     async Result<void, IoError> flushAsync(ref UnixStream stream, read CancellationToken token = CancellationToken.None) {

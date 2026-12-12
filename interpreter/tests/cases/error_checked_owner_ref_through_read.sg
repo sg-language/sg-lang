@@ -14,6 +14,6 @@ void charge(read shared checked Account account) {
 
 void main() {
     var account = new shared checked Account { balance = 100 }
-    charge(read account)
+    charge(account)
     print(account.balance)
 }

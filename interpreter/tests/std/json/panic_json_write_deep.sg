@@ -11,9 +11,9 @@ void main() {
         text.write(']')
     }
     var options = JsonOptions { maxDepth = 129 }
-    var value = Json.parse(read text, options) ?? JsonValue.Null
-    print((Json.encode(read value, options) ?? "not written").length())
-    match Json.encode(read value) {
+    var value = Json.parse(text, options) ?? JsonValue.Null
+    print((Json.encode(value, options) ?? "not written").length())
+    match Json.encode(value) {
         Ok(written) => print(written.length())
         Error(error) => print(error.kind)
     }

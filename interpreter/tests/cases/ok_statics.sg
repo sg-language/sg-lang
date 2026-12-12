@@ -126,8 +126,8 @@ void main() {
 
     // Found here, once.
     var hello = byte[5] { 104, 101, 108, 108, 111 }
-    print(crc(read hello))
-    print(crc(read hello))
+    print(crc(hello))
+    print(crc(hello))
 
     print(Words.length())
     print(longest(Words))

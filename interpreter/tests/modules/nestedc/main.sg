@@ -14,7 +14,7 @@ extern "./native.c" {
 
 void main() {
     var g = Grid { tag = 7, cells = int[2][3] { {1, 2, 3}, {4, 5, 6} } }
-    print(unsafe sumGrid(read g))
+    print(unsafe sumGrid(g))
     unsafe bumpGrid(ref g)
     print(g.cells)
     var m = int[4][3] { {1, 1, 1}, {2, 2, 2}, {3, 3, 3}, {4, 4, 4} }

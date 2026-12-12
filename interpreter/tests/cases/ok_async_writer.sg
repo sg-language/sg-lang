@@ -2,7 +2,7 @@
 // methods without `Async`, awaited where they are written.
 async Result<void, IoError> main(List<string> args) {
     var path = $"{args[0]}/notes.txt".toString()
-    var w = try await File.createAsync(read path)
+    var w = try await File.createAsync(path)
     try await w.writeLineAsync("one")
     try await w.writeAsync(2)
     try await w.writeAsync('\n')
@@ -15,19 +15,19 @@ async Result<void, IoError> main(List<string> args) {
     }
     try await w.closeAsync()
 
-    var more = try await File.openAppendAsync(read path)
+    var more = try await File.openAppendAsync(path)
     // Bytes of 64 KB or more go out straight, after what the block holds.
     try await more.writeAsync("big:")
     var big = List<byte>()
     for _ in 0..70000 {
         big.add(120)
     }
-    try await more.writeBytesAsync(read big)
+    try await more.writeBytesAsync(big)
     try await more.writeLineAsync("")
     try await more.writeLineAsync("last")
     try await more.closeAsync()
 
-    var reader = try await File.openAsync(read path)
+    var reader = try await File.openAsync(path)
     var text = try await reader.readTextAsync()
     var count = 0
     nint longest = 0
@@ -51,26 +51,26 @@ async Result<void, IoError> main(List<string> args) {
     source.cancel()
     var token = source.token()
     var other = $"{args[0]}/other.txt".toString()
-    var o = try await File.createAsync(read other)
-    if await o.writeLineAsync("never", read token) is Error(cause) {
+    var o = try await File.createAsync(other)
+    if await o.writeLineAsync("never", token) is Error(cause) {
         print(cause)
     }
-    if await o.flushAsync(read token) is Error(cause) {
+    if await o.flushAsync(token) is Error(cause) {
         print(cause)
     }
-    if await o.writeBytesAsync(bytes, read token) is Error(cause) {
+    if await o.writeBytesAsync(bytes, token) is Error(cause) {
         print(cause)
     }
     try await o.writeLineAsync("kept")
     try await o.closeAsync()
-    print(try await File.readTextAsync(read other))
+    print(try await File.readTextAsync(other))
 
     // A missing folder.
     var missing = $"{args[0]}/no/such.txt".toString()
-    if await File.createAsync(read missing) is Error(cause) {
+    if await File.createAsync(missing) is Error(cause) {
         print(cause)
     }
-    if await File.openAsync(read missing) is Error(cause) {
+    if await File.openAsync(missing) is Error(cause) {
         print(cause)
     }
 

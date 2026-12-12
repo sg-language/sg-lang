@@ -25,6 +25,6 @@ List<byte> made() {
 
 void main() {
     var data = made()
-    var packed = Gzip.compress(read data, 6)
-    print($"{packed.length()} {Crc32.of(read packed)}")
+    var packed = Gzip.compress(data, 6)
+    print($"{packed.length()} {Crc32.of(packed)}")
 }

@@ -6,7 +6,7 @@ union Option<T> {
 
     bool has(read this, read T other) where T : IEquatable {
         match this {
-            Some(value) => { return value.equals(read other) }
+            Some(value) => { return value.equals(other) }
             None => { return false }
         }
     }
@@ -18,5 +18,5 @@ struct Plain {
 
 void main() {
     var a = Option.Some(Plain { x = 1 })
-    print(a.has(read Plain { x = 1 }))
+    print(a.has(Plain { x = 1 }))
 }

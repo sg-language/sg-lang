@@ -116,7 +116,7 @@ Result<Jv?, string> nextValue(ref Reader r) {
     while true {
         if !r.needMore {
             nint pending = r.text.length() - r.json.position()
-            match r.json.next(read r.text.asBytes(), !r.sourceDone) {
+            match r.json.next(r.text.asBytes(), !r.sourceDone) {
                 Ok(lent) => {
                     // The token lends from the text, which grows: what it holds is taken first.
                     var token = taken(lent)
@@ -193,7 +193,7 @@ Taken taken(JsonToken token) {
         EndObject => return Taken.EndObject
         Name(name) => return Taken.Name(name.toString())
         String(text) => return Taken.String(text.toString())
-        Number(text) => return Taken.Number(numberFromLiteral(read text))
+        Number(text) => return Taken.Number(numberFromLiteral(text))
         True => return Taken.True
         False => return Taken.False
         Null => return Taken.Null
@@ -211,8 +211,8 @@ Result<Jv?, string> take(ref Reader r, Taken token) {
             // jq counts the name of a member as a level while its value is read.
             r.levels += 1
             var text = name
-            if r.marked && hasMarker(read text) {
-                text = restored(read text)
+            if r.marked && hasMarker(text) {
+                text = restored(text)
             }
             r.building[^1].name = text
             return Ok(null)
@@ -228,8 +228,8 @@ Result<Jv?, string> take(ref Reader r, Taken token) {
         }
         String(s) => {
             var text = s
-            if r.marked && hasMarker(read text) {
-                text = restored(read text)
+            if r.marked && hasMarker(text) {
+                text = restored(text)
             }
             value = Jv.String(new shared text)
         }
@@ -245,7 +245,7 @@ Result<Jv?, string> take(ref Reader r, Taken token) {
     if r.building[top].isObject {
         r.levels -= 1
         var name = r.building[top].name.replace("")
-        objectSet(ref r.building[top].members, read name, value)
+        objectSet(ref r.building[top].members, name, value)
     } else {
         r.building[top].items.add(value)
     }
@@ -289,7 +289,7 @@ Result<void, string> readMore(ref Reader r) {
                 r.stdinOpen = true
                 continue
             }
-            match File.open(read name) {
+            match File.open(name) {
                 Ok(f) => r.file = f
                 Error(cause) => {
                     printError($"jq: error: Could not open {cause}")
@@ -399,7 +399,7 @@ string restored(read string s) {
             i += 1
         }
     }
-    return repairUtf8(read original)
+    return repairUtf8(original)
 }
 
 bool hasMarker(read string s) {
@@ -510,7 +510,7 @@ Jv numberFromLiteral(read string text) {
             return Jv.Exact((double)n)
         }
     }
-    if writtenAsDecNumber(read bytes) {
+    if writtenAsDecNumber(bytes) {
         return jvLiteral(text.clone())
     }
     var literal = canonicalLiteral(text)
@@ -620,7 +620,7 @@ Jv? numberFromText(read string s) {
     }
     if fraction.length() > 0 {
         json.write('.')
-        json.write(read fraction)
+        json.write(fraction)
     }
     if i < b.length() && (b[i] == 'e' || b[i] == 'E') {
         nint start = i
@@ -642,7 +642,7 @@ Jv? numberFromText(read string s) {
         return null
     }
     // Leading zeros are no part of decNumber's form.
-    return numberFromLiteral(read json)
+    return numberFromLiteral(json)
 }
 
 // `fromjson` and `--argjson`: the one value a text holds.
@@ -724,8 +724,8 @@ double doubleOfLiteral(read string text) {
     if parts.negative {
         rounded.write('-')
     }
-    rounded.write(read digits)
+    rounded.write(digits)
     rounded.write('e')
     rounded.write(exponent)
-    return double.parse(read rounded) ?? 0.0
+    return double.parse(rounded) ?? 0.0
 }

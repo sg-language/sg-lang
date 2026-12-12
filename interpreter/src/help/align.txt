@@ -276,10 +276,10 @@ EXAMPLES
                  slots.add(Slot { count = i })
              }
              var holders = List<Holder> { Holder { tag = 1, slot = Slot { count = 3 } } }
-             print(unsafe past(read local, 64))
-             print(unsafe past(read boxed, 64))
-             print(unsafe past(read slots[7], 64))
-             print(unsafe past(read holders[0].slot, 64))
+             print(unsafe past(local, 64))
+             print(unsafe past(boxed, 64))
+             print(unsafe past(slots[7], 64))
+             print(unsafe past(holders[0].slot, 64))
          }
 
          $ cd slots

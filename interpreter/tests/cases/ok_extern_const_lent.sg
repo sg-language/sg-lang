@@ -13,6 +13,6 @@ const Pair Fixed = Pair { a = 5, b = 6 }
 void main() {
     var same = Pair { a = 5, b = 6 }
     var other = Pair { a = 5, b = 7 }
-    print(unsafe memcmp(read Fixed, read same, 16))
-    print(unsafe memcmp(read Fixed, read other, 16) != 0)
+    print(unsafe memcmp(Fixed, same, 16))
+    print(unsafe memcmp(Fixed, other, 16) != 0)
 }

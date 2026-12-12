@@ -210,7 +210,7 @@ void main() {
     float root = unsafe sqrtf(side)
     print($"{root} {root == side.sqrt()} {unsafe hypotf(3, 4)}")
     var format = CString.from("%.9f\n") ?? panic("a zero byte inside")
-    _ = unsafe printf(read format, (double)root)
+    _ = unsafe printf(format, (double)root)
 }
 ```
 
@@ -408,16 +408,16 @@ extern {
 void main() {
     var format = CString.from("%f\n") ?? panic("a zero byte inside")
     float x = 1.5
-    _ = unsafe printf(read format, x)
+    _ = unsafe printf(format, x)
 }
 ```
 
 ```text
 error: a `float` does not go to C after `...`
   C reads it there as a `double`, made wider without a word
-  --> example.sg:8:36
- 8 |     _ = unsafe printf(read format, x)
-   |                                    ^
+  --> example.sg:8:31
+ 8 |     _ = unsafe printf(format, x)
+   |                               ^
   hint: `(double)x`
 ```
 

@@ -9,13 +9,13 @@ struct Named {
 }
 
 nuint measure(read CString text) {
-    return unsafe strlen(read text)
+    return unsafe strlen(text)
 }
 
 void main() {
     var made = CString.from("caf\u{e9}")
     if made is Ok(text) {
-        print(measure(read text))
+        print(measure(text))
     }
     if CString.from("a\u{0}b") is Error(cause) {
         print($"a zero byte at {cause.position}")
@@ -23,9 +23,9 @@ void main() {
 
     // A `CString` is owned: it moves, and it is freed where its owner ends.
     var named = Named { name = CString.from("tea") ?? panic("zero byte"), count = 2 }
-    print(unsafe strlen(read named.name))
+    print(unsafe strlen(named.name))
     var moved = named.name
-    print(measure(read moved))
+    print(measure(moved))
 
     // Bytes that end in a zero byte, read as text: copied, and checked.
     var bytes = Memory.allocate<byte>(4)

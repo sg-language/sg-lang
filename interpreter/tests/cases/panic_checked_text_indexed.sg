@@ -14,5 +14,5 @@ nint grow(read BoxRef b) {
 void main() {
     var a = new BoxRef { name = "n".clone() }
     var b = share a
-    print(a.name[grow(read b)])
+    print(a.name[grow(b)])
 }

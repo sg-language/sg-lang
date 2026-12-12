@@ -12,7 +12,7 @@ void each(read List<int> xs, read Func<read int, void> does, shared locked int g
 void main() {
     var xs = List<int> { 1, 2 }
     var b = new shared locked 0
-    each(read xs, x => {
+    each(xs, x => {
         lock b as n {
             n += x
         }

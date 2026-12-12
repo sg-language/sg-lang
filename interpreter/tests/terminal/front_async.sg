@@ -5,7 +5,7 @@
 // Whether the group of the program `id` is the one in front at its terminal.
 async bool inFront(int id) {
     var look = Command("sh")
-    look.args(read List<string> { "-c", $"ps -o pgid= -o tpgid= -p {id}".toString() })
+    look.args(List<string> { "-c", $"ps -o pgid= -o tpgid= -p {id}".toString() })
     var seen = await look.outputAsync() ?? ""
     var words = List<string>()
     for word in seen.split(' ') {
@@ -21,12 +21,12 @@ async Result<void, IoError> main() {
     var me = Process.currentId()
     var job = Command("sh")
     _ = await File.deleteAsync("front-async-went-on")
-    job.args(read List<string> { "-c", "kill -TSTP $$; echo resumed again; while [ ! -e front-async-went-on ]; do sleep 0.01; done" })
+    job.args(List<string> { "-c", "kill -TSTP $$; echo resumed again; while [ ! -e front-async-went-on ]; do sleep 0.01; done" })
     job.foreground()
     var process = try job.start()
     var paused = try await process.waitChangeAsync()
     print(paused is Stopped(_))
-    try Terminal.giveTo(read process)
+    try Terminal.giveTo(process)
     process.signalGroup(Signal.Continue)
     // The job writes `resumed again` at the same terminal once it goes on; the change it made
     // is printed only after the job has ended, so that the two lines always come in one order.

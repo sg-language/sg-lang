@@ -19,9 +19,9 @@ learn: ../docs/learn/book/04-functions.md#functions-for-any-type
 | `U pass<U>(read this, U item) where T : IEquatable where U : IClonable {` | of a type parameter of the method's own too |
 | `where T : ICopyable` | a value of `T` is copied, and used again after it was given away |
 | `where T : IClonable` | `.clone()`: a copy of the whole value |
-| `where T : IEquatable` | `==` and `!=`, and `a.equals(read b)`; `contains` and `indexOf` of a `List<T>` |
+| `where T : IEquatable` | `==` and `!=`, and `a.equals(b)`; `contains` and `indexOf` of a `List<T>` |
 | `where T : IHashable` | a key of a `HashMap`, an item of a `HashSet`; it is `IEquatable` too |
-| `where T : IComparable` | `<`, `<=`, `>`, `>=`, and `a.compare(read b)`; `sort` and `binarySearch` of a `List<T>` |
+| `where T : IComparable` | `<`, `<=`, `>`, `>=`, and `a.compare(b)`; `sort` and `binarySearch` of a `List<T>` |
 | `where T : IFormattable` | `print` and `$"..."` write it |
 | `where T : IEncodable` | `value.encode(ref to)` writes it into a format, through an encoder |
 | `where T : IDecodable` | `T.decode(ref from)` reads one from a format, through a decoder |
@@ -90,8 +90,8 @@ void sorted<T>(ref List<T> items) where T : IComparable {
 }
 
 void main() {
-    print(least(read List<int> { 3, 1, 2 }))
-    print(least(read List<double> { 2.5, 0.5 }))
+    print(least(List<int> { 3, 1, 2 }))
+    print(least(List<double> { 2.5, 0.5 }))
     var words = List<string> { "pear", "apple" }
     sorted(ref words)
     print(words)
@@ -113,7 +113,7 @@ HashMap<K, List<V>> grouped<K, V>(List<V> items, Func<read V, K> keyOf)
     var groups = HashMap<K, List<V>>()
     for item in read items {
         var key = keyOf(item)
-        groups.getOrAdd(read key, List<V>()).add(item.clone())
+        groups.getOrAdd(key, List<V>()).add(item.clone())
     }
     return groups
 }
@@ -172,8 +172,8 @@ string labelled<T>(read string label, read T value) where T : IFormattable {
 }
 
 void main() {
-    print(labelled("count", read 3))
-    print(labelled("names", read List<string> { "a", "b" }))
+    print(labelled("count", 3))
+    print(labelled("names", List<string> { "a", "b" }))
 }
 ```
 
@@ -225,7 +225,7 @@ bool alike<T>(read T a, read T b) {
 }
 
 void main() {
-    print(alike(read 1, read 2))
+    print(alike(1, 2))
 }
 ```
 
@@ -245,7 +245,7 @@ bool before<T>(read T a, read T b) where T : IEquatable {
 }
 
 void main() {
-    print(before(read 1, read 2))
+    print(before(1, 2))
 }
 ```
 
@@ -426,7 +426,7 @@ read T pick<T>(read T a, read T b) where T : IComparable from a, b {
 }
 
 void main() {
-    print(pick(read 1, read 2))
+    print(pick(1, 2))
 }
 ```
 

@@ -25,7 +25,7 @@ Result<void, IoError> main() {
     print($"then: {got.count} {string.fromUtf8(room[..got.count]) ?? "not text"}")
 
     // No bytes into no room.
-    try there.sendTo(read none, me)
+    try there.sendTo(none, me)
     var empty = try here.peekFrom(ref none)
     print($"a datagram of no bytes, peeked: {empty.count} {empty.from == there.localAddress()}")
     empty = try here.receiveFrom(ref none)

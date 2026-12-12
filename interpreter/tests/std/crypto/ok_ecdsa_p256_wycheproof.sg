@@ -23,12 +23,12 @@ Result<void, IoError> main() {
             parts.add(part.clone())
         }
         var point = byte[65]
-        point.copyFrom(read bytesOf(parts[2]))
+        point.copyFrom(bytesOf(parts[2]))
         var message = bytesOf(parts[3])
         var signature = bytesOf(parts[4])
         bool taken = false
-        match PublicKey.ecdsaP256(read point) {
-            Ok(checker) => taken = checker.verify(Signature.EcdsaP256Sha256, read message, read signature) is Ok
+        match PublicKey.ecdsaP256(point) {
+            Ok(checker) => taken = checker.verify(Signature.EcdsaP256Sha256, message, signature) is Ok
             Error(_) => taken = false
         }
         if parts[1] == "valid" {

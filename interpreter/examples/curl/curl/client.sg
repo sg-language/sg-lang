@@ -81,7 +81,7 @@ public struct Response {
 
     // The body as text, if it is UTF-8.
     public Result<string, TextError> text(read this) {
-        var text = try string.fromUtf8(read this.body)
+        var text = try string.fromUtf8(this.body)
         return Ok(text.clone())
     }
 
@@ -150,7 +150,7 @@ struct HeaderList : IDisposable {
 
     Result<void, CurlError> add(ref this, read string line) {
         var text = try cText(line)
-        var longer = unsafe curl_slist_append(this.items, read text)
+        var longer = unsafe curl_slist_append(this.items, text)
         if longer == null {
             // 27: CURLE_OUT_OF_MEMORY.
             return Error(codeError(27))
@@ -251,7 +251,7 @@ public struct Client : IDisposable {
                 return Error(CurlError { code = 43, message = "a line break inside the type of the body" })
             }
             var line = $"Content-Type: {contentType}".toString()
-            try headers.add(read line)
+            try headers.add(line)
             // 10023: CURLOPT_HTTPHEADER, read during the request.
             try succeeded(unsafe curl_easy_setopt(this.handle, 10023, headers.items))
             // 30120: CURLOPT_POSTFIELDSIZE_LARGE, then 10165: CURLOPT_COPYPOSTFIELDS, which

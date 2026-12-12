@@ -91,7 +91,7 @@ int total(read int[] values) {
 
 void main() {
     var xs = List<int> { 5, 3, 8, 1 }
-    print(total(read xs))
+    print(total(xs))
     print(total(xs[1..3]))
 }
 ```
@@ -237,14 +237,14 @@ panic: index 3 is out of range: the length is 3
 void main() {
     var names = List<string> { "Ada".clone() }
     var more = List<string>()
-    more.addAll(read names)
+    more.addAll(names)
 }
 ```
 
 ```text
 error: `addAll` copies the items, and `string` is not `ICopyable`
   --> example.sg:4:10
- 4 |     more.addAll(read names)
+ 4 |     more.addAll(names)
    |          ^^^^^^
   hint: add them one by one, each a copy: `more.add(item.clone())`
 ```

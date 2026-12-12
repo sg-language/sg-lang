@@ -12,7 +12,7 @@ void main() {
     var text = "hello world"
     print(text[0])
     print(text[^1])
-    print(count(read text, 'o'))
+    print(count(text, 'o'))
 
     print(text[0..5])
     print(text[6..])

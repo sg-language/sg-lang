@@ -5,13 +5,13 @@
 
 // Its text, as `format` writes it (`1.2.3.4:53`, `[::1]:53`), into every format.
 void encodeSocketAddress<E>(read SocketAddress value, ref E to) where E : IEncoder {
-    to.writeString(read $"{value}".toString())
+    to.writeString($"{value}".toString())
 }
 
 // A text `SocketAddress.parse` reads, or `InvalidText`.
 Result<SocketAddress, DecodeError> decodeSocketAddress<D>(ref D from) where D : IDecoder {
     string text = try from.readString()
-    return match SocketAddress.parse(read text) {
+    return match SocketAddress.parse(text) {
         Ok(address) => Ok(address)
         Error(_) => Error(from.fail(DecodeError.InvalidText))
     }

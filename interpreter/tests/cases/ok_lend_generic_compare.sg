@@ -1,0 +1,11 @@
+// The other value is lent to `compare`, as a struct takes it: a value of a type parameter may be
+// one that is moved, and it is the caller's after the call.
+int order<T>(T a, T b) where T : IComparable {
+    var first = a.compare(b)
+    return first * 2 + b.compare(a)
+}
+
+void main() {
+    print(order(1, 2))
+    print(order("b".clone(), "a".clone()))
+}

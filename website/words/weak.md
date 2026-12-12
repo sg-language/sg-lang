@@ -98,8 +98,8 @@ shared checked Folder folder(string name, read shared checked Folder? parent) {
 
 void main() {
     var home = folder("home".clone(), null)
-    var docs = folder("docs".clone(), read home)
-    var notes = folder("notes".clone(), read docs)
+    var docs = folder("docs".clone(), home)
+    var notes = folder("notes".clone(), docs)
     shared checked Folder? at = share notes
     while at is not null {
         print(at.name)
@@ -213,7 +213,7 @@ struct Image {
 }
 
 shared Image load(ref HashMap<string, weak Image> cache, string name) {
-    var kept = cache.get(read name)
+    var kept = cache.get(name)
     if kept is not null {
         var image = share kept
         if image is not null {
@@ -223,7 +223,7 @@ shared Image load(ref HashMap<string, weak Image> cache, string name) {
     }
     print($"{name}: loaded")
     var image = new shared Image { name = name.clone(), size = name.length() }
-    _ = cache.remove(read name)
+    _ = cache.remove(name)
     cache.add(name, weak image)
     return image
 }

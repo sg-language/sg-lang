@@ -1,6 +1,6 @@
 error: `Hex.encode` allocates memory, and this program has no `allocate`
   a program built with `--freestanding` takes memory from its `allocate` and gives it back through its `release`: a text that is made, a `List`, `new`, a `shared` value, `Memory.allocate` and `Memory.reallocate`, and what writes a struct into a text take some
   --> error_core_allocates.sg:13:5
- 13 |     write(read Hex.encode("Hi".asBytes()))
-    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 13 |     write(Hex.encode("Hi".asBytes()))
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   hint: `raw byte allocate(nuint size, nuint align)` and `void release(raw byte block, nuint size, nuint align)` give it memory

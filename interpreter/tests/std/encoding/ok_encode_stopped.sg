@@ -176,20 +176,20 @@ void main() {
     var a = new shared checked Ring { next = null, value = 1 }
     var b = new shared checked Ring { next = share a, value = 2 }
     a.next = share b
-    told(read a, 1)
-    told(read a, 128)
+    told(a, 1)
+    told(a, 128)
     a.next = null
     // Not held by itself, a value is told whole, and nothing stops.
-    told(read a, 128)
+    told(a, 128)
 
     var first = new shared checked Holder { link = Link.End, value = 1 }
     var second = new shared checked Holder { link = Link.More(share first, 2), value = 2 }
     first.link = Link.More(share second, 1)
     // The level past the limit is a struct for one limit and a union for the next.
-    told(read first, 10)
-    told(read first, 11)
-    told(read first.link, 10)
-    told(read first.link, 11)
+    told(first, 10)
+    told(first, 11)
+    told(first.link, 10)
+    told(first.link, 11)
     first.link = Link.End
-    told(read first, 10)
+    told(first, 10)
 }
