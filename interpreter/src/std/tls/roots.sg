@@ -282,12 +282,22 @@ KeyOf keyOf(read byte[] spki) {
 }
 
 // The algorithm of `crypto` that checks a signature `by` made with a key of the kind `key`, or
-// null for a pairing SG does not check: ECDSA's hash goes with its curve, SHA-256 with P-256 and
-// SHA-384 with P-384, as TLS 1.3 pairs them.
+// null for a pairing SG does not check. ECDSA's hash goes with either curve (choice 3387), as Go
+// and webpki take it.
 Signature? algorithmOf(SignedBy by, KeyOf key) {
     match by {
-        EcdsaSha256 => return key == KeyOf.P256 ? Signature.EcdsaP256Sha256 : null
-        EcdsaSha384 => return key == KeyOf.P384 ? Signature.EcdsaP384Sha384 : null
+        EcdsaSha256 => {
+            if key == KeyOf.P256 {
+                return Signature.EcdsaP256Sha256
+            }
+            return key == KeyOf.P384 ? Signature.EcdsaP384Sha256 : null
+        }
+        EcdsaSha384 => {
+            if key == KeyOf.P384 {
+                return Signature.EcdsaP384Sha384
+            }
+            return key == KeyOf.P256 ? Signature.EcdsaP256Sha384 : null
+        }
         Ed25519 => return key == KeyOf.Ed25519 ? Signature.Ed25519 : null
         RsaPkcs1Sha256 => return key == KeyOf.Rsa ? Signature.RsaPkcs1Sha256 : null
         RsaPkcs1Sha384 => return key == KeyOf.Rsa ? Signature.RsaPkcs1Sha384 : null

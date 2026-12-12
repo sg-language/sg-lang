@@ -1,0 +1,16 @@
+p256-sha384, a message of 0 bytes: taken true, changed false, forged false, by EcdsaP256Sha256 false
+p256-sha384, a message of 3 bytes: taken true, changed false, forged false, by EcdsaP256Sha256 false
+p256-sha384, a message of 19 bytes: taken true, changed false, forged false, by EcdsaP256Sha256 false
+p256-sha384, a message of 300 bytes: taken true, changed false, forged false, by EcdsaP256Sha256 false
+p384-sha256, a message of 0 bytes: taken true, changed false, forged false, by EcdsaP384Sha384 false
+p384-sha256, a message of 3 bytes: taken true, changed false, forged false, by EcdsaP384Sha384 false
+p384-sha256, a message of 19 bytes: taken true, changed false, forged false, by EcdsaP384Sha384 false
+p384-sha256, a message of 300 bytes: taken true, changed false, forged false, by EcdsaP384Sha384 false
+P-256 with SHA-384: true, by SHA-256 false
+P-384 with SHA-256: true, by SHA-384 false
+P-256 with SHA-384: true, by SHA-256 false
+P-384 with SHA-256: true, by SHA-384 false
+P-256 with SHA-384: true, by SHA-256 false
+P-384 with SHA-256: true, by SHA-384 false
+a key of P-256 by P-384 with SHA-256: Invalid
+a key of P-384 by P-256 with SHA-384: Invalid

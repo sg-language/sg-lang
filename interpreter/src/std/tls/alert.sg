@@ -1,8 +1,9 @@
 // What ends a connection of TLS: the alerts of the protocol (RFC 8446 section 6) and `TlsError`, the
 // reason a handshake failed or a connection broke (choices 3374 and 3381).
 
-// An alert of TLS, by its name in RFC 8446, its number its code on the wire. A code that is none of
-// these is `Unknown`. More may come, so a `match` outside `std` ends in `_`.
+// An alert of TLS, by its name in RFC 8446 (RFC 5246 for one of TLS 1.2 alone), its number its
+// code on the wire. A code that is none of these is `Unknown`. More may come, so a `match` outside
+// `std` ends in `_`.
 public open enum TlsAlert : byte, ICopyable, IEquatable, IFormattable {
     // The other side ends the connection, and sends nothing more.
     CloseNotify = 0
@@ -25,6 +26,8 @@ public open enum TlsAlert : byte, ICopyable, IEquatable, IFormattable {
     InternalError = 80
     InappropriateFallback = 86
     UserCanceled = 90
+    // TLS 1.2 alone (RFC 5246): a warning that a request to renegotiate is refused.
+    NoRenegotiation = 100
     MissingExtension = 109
     UnsupportedExtension = 110
     UnrecognizedName = 112
@@ -32,7 +35,7 @@ public open enum TlsAlert : byte, ICopyable, IEquatable, IFormattable {
     UnknownPskIdentity = 115
     CertificateRequired = 116
     NoApplicationProtocol = 120
-    // A code TLS 1.3 does not name.
+    // A code neither RFC names.
     Unknown = 255
 
     // The name, as it is written here: `HandshakeFailure`.
@@ -58,6 +61,7 @@ public open enum TlsAlert : byte, ICopyable, IEquatable, IFormattable {
             InternalError => f.write("InternalError")
             InappropriateFallback => f.write("InappropriateFallback")
             UserCanceled => f.write("UserCanceled")
+            NoRenegotiation => f.write("NoRenegotiation")
             MissingExtension => f.write("MissingExtension")
             UnsupportedExtension => f.write("UnsupportedExtension")
             UnrecognizedName => f.write("UnrecognizedName")

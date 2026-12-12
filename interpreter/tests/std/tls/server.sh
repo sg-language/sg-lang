@@ -1,11 +1,13 @@
 #!/bin/sh
-# Writes ok_tls_client.in: the certificates and keys of the server `ok_tls_client.sg` plays, made by
+# Writes ok_tls_client.in, which ok_tls12_client.in copies: the certificates and keys of the servers
+# `ok_tls_client.sg` and `ok_tls12_client.sg` play, made by
 # OpenSSL 3.4 or later, each a line `== name` and its PEM. A root of P-256 signs three servers for
 # `server.example.com` and 127.0.0.1, of P-256, RSA-2048 and Ed25519, valid from 2026 to 2036. The
 # keys are for this test alone; their label is written `TESTING KEY`, as Go's tests write theirs,
 # so that a scanner of secrets does not take them for keys.
 #
 #   sh tests/std/tls/server.sh > tests/std/tls/ok_tls_client.in
+#   cp tests/std/tls/ok_tls_client.in tests/std/tls/ok_tls12_client.in
 set -eu
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

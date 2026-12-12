@@ -25,6 +25,12 @@ public open enum Signature : ICopyable, IEquatable, IFormattable {
     // ECDSA over P-384 with SHA-384, TLS's `ecdsa_secp384r1_sha384` and JWT's `ES384`. A
     // signature is DER: 102 to 104 bytes, seldom fewer (choice 3343).
     EcdsaP384Sha384
+    // ECDSA over P-256 with SHA-384, the hash cut to its first 32 bytes, and over P-384 with
+    // SHA-256, the hash taken as a number of 48 bytes (FIPS 186-5, section 6.4.1): the pairings
+    // of a hash and a curve that TLS 1.2 (where `ecdsa_secp256r1_sha256` means SHA-256 over any
+    // curve) and certificates allow besides the two above (choice 3387). DER, as above.
+    EcdsaP256Sha384
+    EcdsaP384Sha256
     // RSA with PKCS #1 v1.5 (RFC 8017, section 8.2) and SHA-256, TLS's `rsa_pkcs1_sha256` and
     // JWT's `RS256`; SHA-384 and SHA-512 the same (`RS384`, `RS512`). A signature has as many
     // bytes as the modulus, and the same message is signed the same way each time (choice 3369).
@@ -160,6 +166,23 @@ public struct PublicKey {
                 if this.kind == KeyKind.EcdsaP384 && fromDer(signature, ref r, ref s) {
                     var hash = Sha384.of(message)
                     p384BelowOrder(ref hash)
+                    right = p384Verify(this.held[..], hash, r, s)
+                }
+            }
+            EcdsaP256Sha384 => {
+                var r = byte[32]
+                var s = byte[32]
+                if this.kind == KeyKind.EcdsaP256 && fromDer(signature, ref r, ref s) {
+                    var hash = Sha384.of(message)
+                    right = unsafe Hacl_P256_ecdsa_verif_without_hash(32, hash.pointer(), this.held.pointer(), r.pointer(), s.pointer())
+                }
+            }
+            EcdsaP384Sha256 => {
+                var r = byte[48]
+                var s = byte[48]
+                if this.kind == KeyKind.EcdsaP384 && fromDer(signature, ref r, ref s) {
+                    var hash = byte[48]
+                    hash[16..].copyFrom(Sha256.of(message))
                     right = p384Verify(this.held[..], hash, r, s)
                 }
             }
@@ -373,6 +396,34 @@ public struct PrivateKey : IDisposable, IFormattable {
                 var noise = byte[48]
                 SecureRandom.fill(ref noise)
                 var hash = Sha384.of(message)
+                bool was = System.timingBegin()
+                var signature = signP384(this.held, hash, noise)
+                System.timingEnd(was)
+                Memory.zeroSecurely(ref noise)
+                return Ok(signature)
+            }
+            EcdsaP256Sha384 => {
+                if this.kind != KeyKind.EcdsaP256 {
+                    return Error(CryptoError.Invalid)
+                }
+                var noise = byte[32]
+                SecureRandom.fill(ref noise)
+                var hash = byte[32]
+                hash.copyFrom(Sha384.of(message)[..32])
+                bool was = System.timingBegin()
+                var signature = signP256(this.held, hash, noise)
+                System.timingEnd(was)
+                Memory.zeroSecurely(ref noise)
+                return Ok(signature)
+            }
+            EcdsaP384Sha256 => {
+                if this.kind != KeyKind.EcdsaP384 {
+                    return Error(CryptoError.Invalid)
+                }
+                var noise = byte[48]
+                SecureRandom.fill(ref noise)
+                var hash = byte[48]
+                hash[16..].copyFrom(Sha256.of(message))
                 bool was = System.timingBegin()
                 var signature = signP384(this.held, hash, noise)
                 System.timingEnd(was)

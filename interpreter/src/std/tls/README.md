@@ -1,15 +1,18 @@
 # tls
 
 The module `std.tls`, inside the language's own module (see [`std`](../README.md)): TLS, built in four pieces on
-the client's side ([choice 3372](../../../../design/decisions/2026-12-12.md#tls-the-client-and-certificates)). Two
+the client's side ([choice 3372](../../../../design/decisions/2026-12-12.md#tls-the-client-and-certificates)). Three
 are here. The first: certificates of X.509 (RFC 5280) read from PEM and DER, and SG's own check of a chain of them
 against the roots a program names ([choices 3376 to 3378](../../../../design/decisions/2026-12-12.md#tls-the-client-and-certificates)).
 The second: the client of TLS 1.3 (RFC 8446) and `TlsStream`, which wraps any stream and is one
-([choices 3379 to 3382](../../../../design/decisions/2026-12-12.md#tls-the-client-of-tls-13)). TLS 1.2, and the
-check of the system on macOS and Windows, come next, as the
+([choices 3379 to 3382](../../../../design/decisions/2026-12-12.md#tls-the-client-of-tls-13)). The third: TLS 1.2
+(RFC 5246) with ECDHE, an AEAD and the extended master secret alone, and what a program reads of a connection
+([choices 3383 to 3387](../../../../design/decisions/2026-12-12.md#tls-the-client-of-tls-12-and-bogo)). The
+check of the system on macOS and Windows comes next, as the
 [page of TLS](../../../../design/directions/foundation/tls.md#the-slices) says.
 
-Types: `Certificate`, `CertificateError`, `Roots`, `TlsStream`, `TlsClientOptions`, `TlsError`, `TlsAlert`. Every
+Types: `Certificate`, `CertificateError`, `Roots`, `TlsStream`, `TlsClientOptions`, `TlsVersion`, `TlsCipher`,
+`TlsGroup`, `TlsError`, `TlsAlert`. Every
 function, with a program that runs: [Certificates](https://sg-lang.org/library/certificates) and
 [TLS](https://sg-lang.org/library/tls) on the site.
 
@@ -30,20 +33,22 @@ The types are seen from every file of a program, with no `require` line and no `
   of issuers, byte for byte, roots tried first, a search of 100 certificates and a path of 8 at most; each
   certificate is held to its time, its uses and what it does not know, each CA to being one whose key signs
   certificates, to the length of path it allows and to the constraints of names it puts below it (250,000
-  comparisons at most), and each signature to its issuer's key, by an algorithm of TLS 1.3. The name is checked
+  comparisons at most), and each signature to its issuer's key, ECDSA's hash with either curve. The name is checked
   against the alternative names alone, a wildcard standing for one label.
 
-- `alert.sg`: `TlsAlert`, the alerts of RFC 8446 by their codes, and `TlsError`.
+- `alert.sg`: `TlsAlert`, the alerts of RFC 8446 and TLS 1.2's `NoRenegotiation` by their codes, and `TlsError`.
 - `records.sg`: the records and their keys. The hash of the handshake (SHA-256 and SHA-384 both, until the
-  server's hello names its suite), the schedule of secrets by HKDF-Expand-Label, and a direction's protection:
-  its key of AES-GCM or ChaCha20-Poly1305, its nonce made of the sequence number, and the next secret of a key
-  update. A record is sealed and opened in blocks of fixed size, with no list that grows; every secret is wiped
+  server's hello names its suite), the schedule of secrets by HKDF-Expand-Label, TLS 1.2's PRF, and a
+  direction's protection: its key of AES-GCM or ChaCha20-Poly1305, its nonce made of the sequence number (and in
+  TLS 1.2 the explicit nonce of GCM, RFC 5288), and the next secret of a key update. A record is sealed and opened in blocks of fixed size, with no list that grows; every secret is wiped
   where it ends.
-- `client.sg`: the client without its stream. It writes its hello (X25519's share, P-256 when the server asks
-  again), takes the bytes the stream read, and reads each record and each message of the handshake as it comes:
-  the server's hello, its extensions, its certificates, checked by `Roots.check` or the key pinned, its
-  signature, its Finished, then its own Finished. After the handshake: application data, alerts, tickets
-  passed over, key updates. Every vector is read by `Wire`, which gives 0 past its end and remembers it; the
+- `client.sg`: the client without its stream. It writes its hello (X25519's share, P-256 or P-384 when the server
+  asks again; TLS 1.2's suites and extensions unless `lowest` is `Tls13`), takes the bytes the stream read, and
+  reads each record and each message of the handshake as it comes: the server's hello, which chooses the
+  version, its extensions, its certificates, checked by `Roots.check` or the key pinned, its signature (in
+  TLS 1.2 over its share of ECDHE), its Finished, then its own Finished. After the handshake: application data,
+  alerts (four warnings of TLS 1.2 in a row at most), tickets passed over, key updates in TLS 1.3, a request to
+  renegotiate answered with the warning `NoRenegotiation` in TLS 1.2. Every vector is read by `Wire`, which gives 0 past its end and remembers it; the
   limits (64 KB a message, 10 certificates, 16 empty records, key updates for each gigabyte) are its constants.
   What it is to send waits in its block until the stream sends it.
 - `stream.sg`: `TlsClientOptions` and `TlsStream<S>`, which moves the bytes between the stream and the client:
@@ -64,6 +69,11 @@ The types are seen from every file of a program, with no `require` line and no `
   HKDF, ciphers and signatures of `std`: the handshake with each suite, asked again for P-256 or with a cookie,
   servers of P-256, RSA-2048 and Ed25519, and the server breaking the protocol in each place a client checks.
   Its certificates and keys are those `server.sh` makes.
-- `tools/tls_live/run.sh`: the client against servers of OpenSSL and Go on the machine, interpreted and built;
-  run on Linux each week by the workflow `tls`, with all of x509-limbo.
+- `tests/std/tls/ok_tls12_client`: the same for TLS 1.2, with a PRF of its own: each of the six suites, X25519,
+  P-256 and P-384, servers of P-256, RSA (PKCS #1 v1.5 and PSS) and Ed25519, warnings, a request to renegotiate,
+  and the server breaking the protocol in each place.
+- `tools/tls_live/run.sh`: the client against servers of OpenSSL and Go on the machine, in TLS 1.3 and 1.2,
+  interpreted and built; run on Linux each week by the workflow `tls`, with all of x509-limbo and BoGo.
+- `tools/bogo/run.sh`: BoGo, BoringSSL's tests of TLS, at a pinned commit, with `tools/bogo/shim.sg` as its
+  shim; `tools/bogo/config.json` names each test SG answers otherwise on purpose, with its reason.
 - The fuzz targets `tls` and `tlsclient` ([`fuzz/README.md`](../../../../fuzz/README.md)).

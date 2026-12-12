@@ -11,7 +11,7 @@ the key as a type, the errors, the DER of a signature, the points of P-384, the 
 keys) is SG. A key is read from PEM and from DER (PKCS #8, SEC 1, PKCS #1, SPKI) and written to them.
 
 Types: `ChaCha20Poly1305`, `Aes128Gcm`, `Aes256Gcm`, `CryptoError`, `Signature`, `PrivateKey`, `PublicKey`,
-`X25519`, `P256`. Every function, with a program that runs: [Encryption](https://sg-lang.org/library/crypto) and
+`X25519`, `P256`, `P384`. Every function, with a program that runs: [Encryption](https://sg-lang.org/library/crypto) and
 [Signatures and key exchange](https://sg-lang.org/library/signatures) on the site.
 
 ## Naming its types
@@ -170,7 +170,7 @@ Each file is read for a program that names one of its types.
 - `keys.sg`: the keys read from PKCS #8, SEC 1, PKCS #1 and SPKI, and written to PKCS #8 and SPKI.
 - `rsa.sg`: RSA's keys, its paddings, its signatures and its DER. `hacl/bignum.c`: `Hacl_Bignum64` and the
   functions of `std` that keep the numbers of a modulus.
-- `p384.sg`: the field, the scalars and the points of P-384, the tables of the generator, and ECDSA over it.
+- `p384.sg`: the field, the scalars and the points of P-384, the tables of the generator, ECDSA over it, and `P384`, ECDH over it (choice 3386).
 - `fiat/p384.c`: the two files of fiat-crypto, its licence (they carry none of their own), and the functions
   of `std` over them.
 - `hacl/x25519.c`, `hacl/p256.c`, `hacl/ed25519.c`: the files of HACL\* of Curve25519, of P-256 and of Ed25519,

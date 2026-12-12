@@ -7,8 +7,8 @@ sidebar_position: 11.7
 # Signatures and key exchange
 
 A `PrivateKey` signs a message, and anyone with its `PublicKey` checks that the message is the one it signed
-and that no one else signed it: a certificate of TLS, a token of JWT, a file a program downloads. `X25519` and
-`P256` are the other half of a connection's security: two sides that have never met each send a public value,
+and that no one else signed it: a certificate of TLS, a token of JWT, a file a program downloads. `X25519`,
+`P256` and `P384` are the other half of a connection's security: two sides that have never met each send a public value,
 and both come to the same secret, which no one who saw the two values can make. They are in `std.crypto`,
 inside the module `std`, beside the [keys that seal messages](crypto.md); a certificate is read and its chain
 checked on [its own page](certificates.md).
@@ -30,11 +30,12 @@ checked on [its own page](certificates.md).
 | `string key.toPem()`, `List<byte> key.toDer()` | A private key as PKCS #8 and a public key as SPKI, in PEM or in DER, as OpenSSL writes them |
 | `X25519 X25519(read byte[32] secret)` | A secret of a key exchange over Curve25519 |
 | `Result<P256, CryptoError> P256(read byte[32] secret)` | A secret of a key exchange over P-256; `Invalid` when it is zero or not below the order of the curve |
-| `byte[32] x.publicValue()`, `byte[65] p.publicValue()` | The public value sent to the other side |
-| `Result<void, CryptoError> x.agree(read byte[32] theirs, ref byte[32] agreed)` | The secret both sides share, from the other side's public value (65 bytes for `P256`); it ends the secret. `Invalid`, and zeros, when the value is not one |
+| `Result<P384, CryptoError> P384(read byte[48] secret)` | The same over P-384, whose secret both sides share is 48 bytes |
+| `byte[32] x.publicValue()`, `byte[65] p.publicValue()`, `byte[97] q.publicValue()` | The public value sent to the other side |
+| `Result<void, CryptoError> x.agree(read byte[32] theirs, ref byte[32] agreed)` | The secret both sides share, from the other side's public value (65 bytes for `P256`, 97 for `P384`, which gives 48 bytes); it ends the secret. `Invalid`, and zeros, when the value is not one |
 
 `Signature` is an `open` enum of the algorithms: `Ed25519`, `EcdsaP256Sha256`, `EcdsaP384Sha384`,
-`RsaPkcs1Sha256`, `RsaPkcs1Sha384`, `RsaPkcs1Sha512`, `RsaPssSha256`, `RsaPssSha384` and `RsaPssSha512`. More
+`EcdsaP256Sha384`, `EcdsaP384Sha256`, `RsaPkcs1Sha256`, `RsaPkcs1Sha384`, `RsaPkcs1Sha512`, `RsaPssSha256`, `RsaPssSha384` and `RsaPssSha512`. More
 may come, so a `match` on it ends in `_`.
 
 ## Signing and checking
@@ -91,6 +92,9 @@ key was the wrong one.
 - **ECDSA over P-384 with SHA-384**, `EcdsaP384Sha384`, is the same over a larger curve: the roots and the
   intermediate certificates of many chains of TLS are signed with it, and JWT calls it `ES384`. Its signature is
   102 to 104 bytes of DER, seldom fewer.
+- **ECDSA with the other hash**, `EcdsaP256Sha384` (SHA-384 cut to its first 32 bytes) and `EcdsaP384Sha256`
+  (SHA-256 taken as a number of 48 bytes), as FIPS 186-5 pairs them: a certificate may be signed so, and in
+  TLS 1.2 a server of P-384 may sign with SHA-256. Choose the matched pairs where a program decides.
 - **RSA with PKCS #1 v1.5** (RFC 8017), `RsaPkcs1Sha256`, `RsaPkcs1Sha384` and `RsaPkcs1Sha512`, is what most
   certificates of RSA are signed with and what JWT calls `RS256`, `RS384` and `RS512`. It signs the same way each
   time. A check makes the bytes the signature must hold again, the hash's DigestInfo with its NULL, and compares

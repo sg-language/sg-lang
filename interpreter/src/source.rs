@@ -248,11 +248,11 @@ pub static STD_MODULES: &[StdModule] = &[
             ("crypto/x25519.sg", include_str!("std/crypto/x25519.sg"), &["X25519"]),
             ("crypto/p256.sg", include_str!("std/crypto/p256.sg"), &["P256", "Signature", "PublicKey", "PrivateKey"]),
             ("crypto/signature.sg", include_str!("std/crypto/signature.sg"), &["Signature", "PublicKey", "PrivateKey"]),
-            ("crypto/p384.sg", include_str!("std/crypto/p384.sg"), &["Signature", "PublicKey", "PrivateKey"]),
+            ("crypto/p384.sg", include_str!("std/crypto/p384.sg"), &["Signature", "PublicKey", "PrivateKey", "P384"]),
             ("crypto/keys.sg", include_str!("std/crypto/keys.sg"), &["PublicKey", "PrivateKey"]),
             ("crypto/rsa.sg", include_str!("std/crypto/rsa.sg"), &["Signature", "PublicKey", "PrivateKey"]),
         ],
-        types: &["ChaCha20Poly1305", "CryptoError", "Aes128Gcm", "Aes256Gcm", "X25519", "P256", "Signature", "PublicKey", "PrivateKey"],
+        types: &["ChaCha20Poly1305", "CryptoError", "Aes128Gcm", "Aes256Gcm", "X25519", "P256", "P384", "Signature", "PublicKey", "PrivateKey"],
     },
     StdModule {
         name: "tls",
@@ -261,11 +261,11 @@ pub static STD_MODULES: &[StdModule] = &[
             ("tls/certificate.sg", include_str!("std/tls/certificate.sg"), &["Certificate", "CertificateError"]),
             ("tls/roots.sg", include_str!("std/tls/roots.sg"), &["Roots", "TlsStream"]),
             ("tls/alert.sg", include_str!("std/tls/alert.sg"), &["TlsAlert", "TlsError", "TlsStream"]),
-            ("tls/stream.sg", include_str!("std/tls/stream.sg"), &["TlsStream", "TlsClientOptions"]),
+            ("tls/stream.sg", include_str!("std/tls/stream.sg"), &["TlsStream", "TlsClientOptions", "TlsVersion", "TlsCipher", "TlsGroup"]),
             ("tls/client.sg", include_str!("std/tls/client.sg"), &["TlsStream"]),
             ("tls/records.sg", include_str!("std/tls/records.sg"), &["TlsStream"]),
         ],
-        types: &["Certificate", "CertificateError", "Roots", "TlsAlert", "TlsClientOptions", "TlsError", "TlsStream"],
+        types: &["Certificate", "CertificateError", "Roots", "TlsAlert", "TlsCipher", "TlsClientOptions", "TlsError", "TlsGroup", "TlsStream", "TlsVersion"],
     },
     // Kept for the modules of `std` (choices 1561 and 3350): a program does not see its types.
     StdModule {

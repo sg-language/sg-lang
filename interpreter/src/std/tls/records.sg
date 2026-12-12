@@ -1,6 +1,7 @@
-// The records of TLS 1.3 and the keys that protect them (RFC 8446 sections 5 and 7): the hash of
-// the handshake, the schedule of secrets HKDF makes from it, and the sealing of a record under the
-// key and the nonce of its direction. Every secret is wiped where it ends.
+// The records of TLS 1.3 and 1.2 and the keys that protect them (RFC 8446 sections 5 and 7): the
+// hash of the handshake, the schedule of secrets HKDF makes from it, the PRF of TLS 1.2, and the
+// sealing of a record under the key and the nonce of its direction. Every secret is wiped where it
+// ends.
 
 // The kinds of record (RFC 8446 section 5.1).
 const byte RecordChangeCipherSpec = 20
@@ -152,6 +153,42 @@ nint emptyHash(bool wide, ref byte[48] into) {
     return 32
 }
 
+// The PRF of TLS 1.2 (RFC 5246 section 5), P_SHA256 or P_SHA384 by the suite: `target` filled
+// from `secret`, the label and `seed`.
+void prf12(bool wide, read byte[] secret, read string label, read byte[] seed, ref byte[] target) {
+    var labelled = List<byte>.withCapacity(label.length() + seed.length())
+    labelled.addAll(label.asBytes())
+    labelled.addAll(seed)
+    nint size = hashBytes(wide)
+    // A(1) = HMAC(secret, seed), A(i + 1) = HMAC(secret, A(i)); each block HMAC(secret, A(i) + seed).
+    var a = byte[48]
+    hmac12(wide, secret, labelled, ref a)
+    var input = List<byte>.repeat(0, size + labelled.length())
+    input[size..].copyFrom(labelled)
+    var block = byte[48]
+    nint at = 0
+    while at < target.length() {
+        input[..size].copyFrom(a[..size])
+        hmac12(wide, secret, input, ref block)
+        nint count = (target.length() - at).min(size)
+        target[at..at + count].copyFrom(block[..count])
+        at += count
+        input[..size].copyFrom(a[..size])
+        hmac12(wide, secret, input[..size], ref a)
+    }
+    Memory.zeroSecurely(ref a)
+    Memory.zeroSecurely(ref block)
+    Memory.zeroSecurely(ref input[..size])
+}
+
+void hmac12(bool wide, read byte[] key, read byte[] data, ref byte[48] into) {
+    if wide {
+        into.copyFrom(Hmac.sha384(key, data))
+        return
+    }
+    into[..32].copyFrom(Hmac.sha256(key, data))
+}
+
 // The key of one direction's records.
 union RecordKey {
     Clear
@@ -162,15 +199,22 @@ union RecordKey {
 
 // What protects the records of one direction: the key and the nonce of its traffic secret, the
 // number of the next record, and the secret itself, from which a key update makes the next.
+//
+// TLS 1.2 (`legacy`, RFC 5246 section 6.2.3.3) has no traffic secret: its keys come from the key
+// block, a record's kind is in its header, and what is sealed with the text is the sequence
+// number, the kind, the version and the length. AES-GCM's nonce is the 4 bytes of the key block
+// and 8 sent before the text (RFC 5288), the sequence number here; ChaCha20-Poly1305's is made as
+// TLS 1.3 makes it (RFC 7905).
 struct Protection {
     RecordKey key
     byte[12] iv
     ulong sequence
     Suite suite
     Secret traffic
+    bool legacy
 
     Protection clear() {
-        return Protection { key = RecordKey.Clear, iv = byte[12], sequence = 0, suite = Suite.Aes128GcmSha256, traffic = Secret.none() }
+        return Protection { key = RecordKey.Clear, iv = byte[12], sequence = 0, suite = Suite.Aes128GcmSha256, traffic = Secret.none(), legacy = false }
     }
 
     // The protection of a traffic secret of the suite: its key and its nonce, as RFC 8446 section
@@ -188,21 +232,51 @@ struct Protection {
                 expandLabel(wide, traffic, "key", List<byte>(), ref secret)
                 var key = Aes128Gcm(secret)
                 Memory.zeroSecurely(ref secret)
-                return Protection { key = RecordKey.Aes128(key), iv = iv, sequence = 0, suite = suite, traffic = held }
+                return Protection { key = RecordKey.Aes128(key), iv = iv, sequence = 0, suite = suite, traffic = held, legacy = false }
             }
             Aes256GcmSha384 => {
                 var secret = byte[32]
                 expandLabel(wide, traffic, "key", List<byte>(), ref secret)
                 var key = Aes256Gcm(secret)
                 Memory.zeroSecurely(ref secret)
-                return Protection { key = RecordKey.Aes256(key), iv = iv, sequence = 0, suite = suite, traffic = held }
+                return Protection { key = RecordKey.Aes256(key), iv = iv, sequence = 0, suite = suite, traffic = held, legacy = false }
             }
             ChaCha20Poly1305Sha256 => {
                 var secret = byte[32]
                 expandLabel(wide, traffic, "key", List<byte>(), ref secret)
                 var key = ChaCha20Poly1305(secret)
                 Memory.zeroSecurely(ref secret)
-                return Protection { key = RecordKey.ChaCha(key), iv = iv, sequence = 0, suite = suite, traffic = held }
+                return Protection { key = RecordKey.ChaCha(key), iv = iv, sequence = 0, suite = suite, traffic = held, legacy = false }
+            }
+        }
+    }
+
+    // The protection of TLS 1.2 of the suite, from its key and its nonce of the key block (4 bytes
+    // for AES-GCM, 12 for ChaCha20-Poly1305).
+    Protection of12(Suite suite, read byte[] secret, read byte[] iv) {
+        var nonce = byte[12]
+        nonce[..iv.length()].copyFrom(iv)
+        match suite {
+            Aes128GcmSha256 => {
+                var bytes = byte[16]
+                bytes.copyFrom(secret)
+                var key = Aes128Gcm(bytes)
+                Memory.zeroSecurely(ref bytes)
+                return Protection { key = RecordKey.Aes128(key), iv = nonce, sequence = 0, suite = suite, traffic = Secret.none(), legacy = true }
+            }
+            Aes256GcmSha384 => {
+                var bytes = byte[32]
+                bytes.copyFrom(secret)
+                var key = Aes256Gcm(bytes)
+                Memory.zeroSecurely(ref bytes)
+                return Protection { key = RecordKey.Aes256(key), iv = nonce, sequence = 0, suite = suite, traffic = Secret.none(), legacy = true }
+            }
+            ChaCha20Poly1305Sha256 => {
+                var bytes = byte[32]
+                bytes.copyFrom(secret)
+                var key = ChaCha20Poly1305(bytes)
+                Memory.zeroSecurely(ref bytes)
+                return Protection { key = RecordKey.ChaCha(key), iv = nonce, sequence = 0, suite = suite, traffic = Secret.none(), legacy = true }
             }
         }
     }
@@ -239,6 +313,9 @@ struct Protection {
             out[RecordHeaderBytes..RecordHeaderBytes + length].copyFrom(text)
             return RecordHeaderBytes + length
         }
+        if this.legacy {
+            return this.seal12(kind, text, ref out)
+        }
         nint sealedLength = length + 1 + TagBytes
         writeHeader(RecordApplicationData, sealedLength, ref out)
         scratch[..length].copyFrom(text)
@@ -263,6 +340,10 @@ struct Protection {
     // is `BadRecordMac`; one that holds no kind, or more text than a record holds,
     // `UnexpectedMessage` and `RecordOverflow`.
     Result<nint, TlsAlert> open(ref this, read byte[] header, read byte[] sealed, ref byte[] plain, ref byte kind) {
+        if this.legacy {
+            kind = header[0]
+            return this.open12(header, sealed, ref plain)
+        }
         if sealed.length() < TagBytes + 1 {
             return Error(TlsAlert.BadRecordMac)
         }
@@ -288,10 +369,90 @@ struct Protection {
             return Error(TlsAlert.UnexpectedMessage)
         }
         kind = plain[end - 1]
-        if end - 1 > MostPlainBytes {
+        // The text, its kind and its padding together are 2^14 + 1 bytes at most (RFC 8446
+        // section 5.4).
+        if length > MostPlainBytes + 1 {
             return Error(TlsAlert.RecordOverflow)
         }
         return Ok(end - 1)
+    }
+
+    // What TLS 1.2 seals with a record's text: the sequence number, the kind, the version and the
+    // length of the text.
+    byte[13] additional12(read this, byte kind, nint length) {
+        var data = byte[13]
+        for i in 0..8 {
+            data[7 - i] = (byte)(this.sequence >> (8 * i) & 0xff)
+        }
+        data[8] = kind
+        data[9] = 3
+        data[10] = 3
+        data[11] = (byte)(length >> 8 & 0xff)
+        data[12] = (byte)(length & 0xff)
+        return data
+    }
+
+    // The 8 bytes AES-GCM sends before the text in TLS 1.2, none for ChaCha20-Poly1305.
+    nint explicitBytes(read this) {
+        match read this.key {
+            ChaCha(_) => return 0
+            _ => return 8
+        }
+    }
+
+    // The nonce of TLS 1.2 for the record whose explicit part (AES-GCM) is `explicit`.
+    byte[12] nonce12(read this, read byte[] explicit) {
+        if explicit.length() == 0 {
+            return this.nonce()
+        }
+        var nonce = this.iv
+        nonce[4..].copyFrom(explicit)
+        return nonce
+    }
+
+    nint seal12(ref this, byte kind, read byte[] text, ref byte[] out) {
+        nint length = text.length()
+        nint prefix = this.explicitBytes()
+        nint sealedLength = prefix + length + TagBytes
+        writeHeader(kind, sealedLength, ref out)
+        var additional = this.additional12(kind, length)
+        out[RecordHeaderBytes..RecordHeaderBytes + prefix].copyFrom(additional[..prefix])
+        var nonce = this.nonce12(additional[..prefix])
+        nint from = RecordHeaderBytes + prefix
+        nint to = RecordHeaderBytes + sealedLength
+        match read this.key {
+            Clear => {}
+            Aes128(key) => key.seal(nonce, text, additional, ref out[from..to])
+            Aes256(key) => key.seal(nonce, text, additional, ref out[from..to])
+            ChaCha(key) => key.seal(nonce, text, additional, ref out[from..to])
+        }
+        this.sequence += 1
+        return RecordHeaderBytes + sealedLength
+    }
+
+    Result<nint, TlsAlert> open12(ref this, read byte[] header, read byte[] sealed, ref byte[] plain) {
+        nint prefix = this.explicitBytes()
+        if sealed.length() < prefix + TagBytes {
+            return Error(TlsAlert.BadRecordMac)
+        }
+        nint length = sealed.length() - prefix - TagBytes
+        var additional = this.additional12(header[0], length)
+        var nonce = this.nonce12(sealed[..prefix])
+        Result<void, CryptoError> opened = Ok()
+        match read this.key {
+            Clear => return Error(TlsAlert.InternalError)
+            Aes128(key) => opened = key.open(nonce, sealed[prefix..], additional, ref plain[..length])
+            Aes256(key) => opened = key.open(nonce, sealed[prefix..], additional, ref plain[..length])
+            ChaCha(key) => opened = key.open(nonce, sealed[prefix..], additional, ref plain[..length])
+        }
+        if opened is Error(_) {
+            return Error(TlsAlert.BadRecordMac)
+        }
+        this.sequence += 1
+        if length > MostPlainBytes {
+            return Error(TlsAlert.RecordOverflow)
+        }
+        return Ok(length)
     }
 }
 

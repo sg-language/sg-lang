@@ -47,6 +47,11 @@ struct Plan : IClonable {
     int emptyRecords = 0
     bool ticket = false
     bool keyUpdate = false
+    bool twoUpdateRequests = false
+    bool twoChanges = false
+    bool padded = false
+    bool oddAlert = false
+    nint userCanceled = 0
     bool echo = false
     nint bulk = 0
     bool closeNotify = true
@@ -56,6 +61,7 @@ struct Plan : IClonable {
     // The client's side: the name it reaches, and how it checks.
     string host = "server.example.com"
     bool roots = true
+    bool only13 = false
     string pin = ""
     List<string> protocols = List<string>()
 }
@@ -182,6 +188,9 @@ struct Server {
     Direction? writing
     List<byte> transcript
     bool wide
+    // The version the client's first record says, and the changes of cipher spec it sent.
+    byte firstVersion
+    nint changes
 
     async Result<void, IoError> readExactly(ref this, ref byte[] into) {
         nint got = 0
@@ -204,7 +213,11 @@ struct Server {
             nint length = (nint)header[3] << 8 | (nint)header[4]
             var body = List<byte>.repeat(0, length)
             try await this.readExactly(ref body[..])
+            if this.firstVersion == 0 {
+                this.firstVersion = header[2]
+            }
             if header[0] == 20 {
+                this.changes += 1
                 continue
             }
             match this.reading.take() {
@@ -236,7 +249,7 @@ struct Server {
     }
 
     // `text` as one record of the kind `kind`, sealed once the server's keys are set.
-    async Result<void, IoError> send(ref this, byte kind, read byte[] text) {
+    async Result<void, IoError> send(ref this, byte kind, read byte[] text, nint padding = 0) {
         var record = List<byte>()
         match this.writing.take() {
             null => {
@@ -249,6 +262,7 @@ struct Server {
                 var inner = List<byte>()
                 inner.addAll(text)
                 inner.add(kind)
+                inner.addAll(List<byte>.repeat(0, padding))
                 record.add(23)
                 put16(ref record, 0x0303)
                 put16(ref record, inner.length() + 16)
@@ -374,7 +388,7 @@ List<byte> extension(nint type, read byte[] data) {
 // client.
 async Result<string, IoError> serve(TcpListener listener, Plan plan, HashMap<string, string> pems) {
     var conn = try await listener.acceptAsync()
-    var server = Server { conn = conn, reading = null, writing = null, transcript = List<byte>(), wide = wideOf(plan.suite) }
+    var server = Server { conn = conn, reading = null, writing = null, transcript = List<byte>(), wide = wideOf(plan.suite), firstVersion = 0, changes = 0 }
     var said = await play(ref server, plan, pems)
     match said {
         Ok(text) => return Ok(text)
@@ -603,6 +617,9 @@ async Result<string, IoError> play(ref Server server, read Plan plan, read HashM
     var finished = messageOf(20, verifyData)
     server.transcript.addAll(finished)
     flight.addAll(finished)
+    if plan.twoChanges {
+        try await server.conn.writeBytesAsync(byte[12] { 20, 3, 3, 0, 1, 1, 20, 3, 3, 0, 1, 1 })
+    }
     if plan.hugeRecord {
         // The header of a sealed record of 16,640 bytes of text, alone: the client refuses it by
         // its length, and a body it would not read could make its end a reset that the alert is
@@ -637,6 +654,9 @@ async Result<string, IoError> play(ref Server server, read Plan plan, read HashM
     }
     server.reading = directionOf(plan.suite, clientApp)
     server.writing = directionOf(plan.suite, serverApp)
+    if server.firstVersion != 1 {
+        return Ok("the client's first record does not say TLS 1.0")
+    }
     said = $"{said}the client's Finished is right".toString()
     // After the handshake.
     if plan.changeAfter {
@@ -645,9 +665,19 @@ async Result<string, IoError> play(ref Server server, read Plan plan, read HashM
     for _ in 0..plan.emptyRecords {
         try await server.send(23, List<byte>())
     }
+    if plan.padded {
+        // A byte of text, its kind and 16,384 bytes of padding: one byte past what TLS allows.
+        try await server.send(23, "x".asBytes(), 16384)
+    }
+    if plan.oddAlert {
+        try await server.send(21, byte[2] { 0x42, 10 })
+    }
+    for _ in 0..plan.userCanceled {
+        try await server.send(21, byte[2] { 1, 90 })
+    }
     // After a record the client refuses, nothing more is sent: what it would not read could make its end a
     // reset, which may come before its alert is read.
-    if !plan.changeAfter && plan.emptyRecords <= 16 {
+    if !plan.changeAfter && plan.emptyRecords <= 16 && !plan.padded && !plan.oddAlert && plan.userCanceled <= 4 {
         said = try await afterHandshake(ref server, plan, said, wide, size, serverApp, clientApp)
         if !plan.closeNotify {
             return Ok($"{said}, then closed the connection".toString())
@@ -657,6 +687,9 @@ async Result<string, IoError> play(ref Server server, read Plan plan, read HashM
     // What the client sends last: its CloseNotify, an alert, or nothing.
     match await server.next() {
         Ok(last) => {
+            if last.kind == 21 && server.reading is not null && server.changes == 0 {
+                return Ok("a sealed alert with no change of cipher spec before it")
+            }
             if last.kind == 21 {
                 return Ok($"{said}, then the alert {TlsAlert.fromValue(last.text[1]) ?? TlsAlert.Unknown}".toString())
             }
@@ -685,7 +718,13 @@ async Result<string, IoError> afterHandshake(ref Server server, read Plan plan, 
     }
     if plan.keyUpdate {
         try await server.send(22, messageOf(24, byte[1] { 1 }))
-        server.writing = directionOf(plan.suite, expandLabel(wide, serverApp, "traffic upd", List<byte>(), size))
+        var updated = expandLabel(wide, serverApp, "traffic upd", List<byte>(), size)
+        server.writing = directionOf(plan.suite, updated)
+        if plan.twoUpdateRequests {
+            // Two requests before the client writes: it answers both with one update.
+            try await server.send(22, messageOf(24, byte[1] { 1 }))
+            server.writing = directionOf(plan.suite, expandLabel(wide, updated, "traffic upd", List<byte>(), size))
+        }
         try await server.send(23, "after the update".asBytes())
         // The client's key update comes before any text under its next key.
         var update = try await server.next()
@@ -741,6 +780,9 @@ PrivateKey keyOf(read string pem) {
 async Result<string, IoError> connect(string address, Plan plan, HashMap<string, string> pems) {
     var tcp = try await TcpStream.connectAsync(address)
     var options = TlsClientOptions { protocols = plan.protocols.clone() }
+    if plan.only13 {
+        options.lowest = TlsVersion.Tls13
+    }
     if plan.roots {
         match Roots.fromPem(pems["root"]) {
             Ok(roots) => options.roots = roots
@@ -762,7 +804,8 @@ async Result<string, IoError> connect(string address, Plan plan, HashMap<string,
         Ok(opened) => opened
         Error(e) => return Ok($"refused: {e}".toString())
     }
-    var said = $"connected, protocol {tls.protocol() ?? "none"}".toString()
+    nint certificates = tls.peerCertificates().length()
+    var said = $"connected ({tls.version()}, {tls.cipher()}, {tls.group()}, {tls.signature()}, a chain of {certificates}), protocol {tls.protocol() ?? "none"}".toString()
     if plan.echo {
         var text = List<byte>()
         for i in 0..40000 {
@@ -845,13 +888,19 @@ async Result<void, IoError> main() {
     try await run(Plan { name = "a byte to each record", oneByteRecords = true, retry = true }, pems)
     try await run(Plan { name = "a ticket passed over", ticket = true }, pems)
     try await run(Plan { name = "a key update asked for", keyUpdate = true }, pems)
+    try await run(Plan { name = "two key updates asked for before the client writes", keyUpdate = true, twoUpdateRequests = true }, pems)
+    try await run(Plan { name = "two changes of cipher spec", twoChanges = true }, pems)
+    try await run(Plan { name = "a record padded one byte past 2^14 + 1", padded = true }, pems)
+    try await run(Plan { name = "an alert of level 0x42", oddAlert = true }, pems)
+    try await run(Plan { name = "four alerts UserCanceled", userCanceled = 4 }, pems)
+    try await run(Plan { name = "five alerts UserCanceled", userCanceled = 5 }, pems)
     try await run(Plan { name = "40,000 bytes each way", echo = true }, pems)
     try await run(Plan { name = "100,000 bytes in records of 16 KB", bulk = 100000 }, pems)
     try await run(Plan { name = "sixteen empty records", emptyRecords = 16 }, pems)
     try await run(Plan { name = "a key pinned, no roots", roots = false, pin = "p256", host = "anything.example" }, pems)
     try await run(Plan { name = "a key pinned, and roots", pin = "p256" }, pems)
     // The server breaks the protocol.
-    try await run(Plan { name = "a hello of TLS 1.2", tls12 = true }, pems)
+    try await run(Plan { name = "a hello of TLS 1.2 to a client of 1.3 alone", tls12 = true, only13 = true }, pems)
     try await run(Plan { name = "another session", wrongSession = true }, pems)
     try await run(Plan { name = "a suite not offered", otherSuite = true }, pems)
     try await run(Plan { name = "a message past the change of keys", helloWithMore = true }, pems)

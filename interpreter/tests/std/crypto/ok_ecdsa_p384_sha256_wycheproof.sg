@@ -1,0 +1,52 @@
+// ECDSA over P-384 with SHA-256 (choice 3387) against the vectors of Wycheproof
+// (`ecdsa_secp384r1_sha256_test.json` of github.com/C2SP/wycheproof at c0cfeee0, under the Apache
+// licence 2.0), a line of the input each: its number, `valid` or `invalid`, then the public key
+// uncompressed, the message and the signature in DER, in hex, `-` for no bytes. A valid
+// signature is taken; an invalid one is refused, among them every form of BER that is not DER
+// (a long length, a zero too many or too few, an INTEGER of another tag, bytes after).
+
+List<byte> bytesOf(read string hex) {
+    if hex == "-" {
+        return List<byte>()
+    }
+    return Hex.decode(hex) ?? List<byte>()
+}
+
+Result<void, IoError> main() {
+    string line = ""
+    int valid = 0
+    int invalid = 0
+    int failed = 0
+    while try Stdin.readLine(ref line) {
+        var parts = List<string>()
+        for part in line.split(" ") {
+            parts.add(part.clone())
+        }
+        var point = byte[97]
+        point.copyFrom(bytesOf(parts[2]))
+        var message = bytesOf(parts[3])
+        var signature = bytesOf(parts[4])
+        bool taken = false
+        match PublicKey.ecdsaP384(point) {
+            Ok(checker) => taken = checker.verify(Signature.EcdsaP384Sha256, message, signature) is Ok
+            Error(_) => taken = false
+        }
+        if parts[1] == "valid" {
+            if taken {
+                valid += 1
+            } else {
+                failed += 1
+                print($"vector {parts[0]} is valid, and was refused")
+            }
+        } else {
+            if !taken {
+                invalid += 1
+            } else {
+                failed += 1
+                print($"vector {parts[0]} is invalid, and was taken")
+            }
+        }
+    }
+    print($"{valid} valid signatures taken, {invalid} invalid ones refused, {failed} failed")
+    return Ok()
+}

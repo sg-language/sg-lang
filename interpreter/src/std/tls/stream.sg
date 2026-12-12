@@ -1,5 +1,5 @@
-// The stream of TLS (choices 3373, 3374 and 3379 to 3381): any stream wrapped, a client's side of
-// TLS 1.3 spoken over it, and an `IStream` itself, so what reads and writes a connection reads and
+// The stream of TLS (choices 3373, 3374, 3379 to 3381 and 3383 to 3385): any stream wrapped, a
+// client's side of TLS 1.3 or 1.2 spoken over it, and an `IStream` itself, so what reads and writes a connection reads and
 // writes it the same way.
 
 // What a client of TLS checks the server by, and the protocols it offers. A program names its
@@ -18,12 +18,65 @@ public struct TlsClientOptions {
     // The protocols offered by ALPN (RFC 7301), as `h2` and `http/1.1`, the one preferred first;
     // `tls.protocol()` gives the one the server chose. Each is 1 to 255 bytes.
     public List<string> protocols = List<string>()
+    // The oldest version the client speaks: TLS 1.2 by default, `TlsVersion.Tls13` for 1.3
+    // alone. 1.3 is preferred whenever the server speaks it.
+    public TlsVersion lowest = TlsVersion.Tls12
+}
+
+// A version of TLS (choice 3383). More may come, so a `match` outside `std` ends in `_`.
+public open enum TlsVersion : ICopyable, IEquatable, IFormattable {
+    // TLS 1.2 (RFC 5246), spoken only with ECDHE, an AEAD and the extended master secret.
+    Tls12
+    // TLS 1.3 (RFC 8446).
+    Tls13
+
+    // The name, as it is written here: `Tls13`.
+    public void format(read this, ref Formatter f) {
+        match this {
+            Tls12 => f.write("Tls12")
+            Tls13 => f.write("Tls13")
+        }
+    }
+}
+
+// The cipher that protects the records of a connection (choice 3384). More may come, so a `match`
+// outside `std` ends in `_`.
+public open enum TlsCipher : ICopyable, IEquatable, IFormattable {
+    Aes128Gcm
+    Aes256Gcm
+    ChaCha20Poly1305
+
+    // The name, as it is written here: `Aes128Gcm`.
+    public void format(read this, ref Formatter f) {
+        match this {
+            Aes128Gcm => f.write("Aes128Gcm")
+            Aes256Gcm => f.write("Aes256Gcm")
+            ChaCha20Poly1305 => f.write("ChaCha20Poly1305")
+        }
+    }
+}
+
+// The group of the key exchange of a connection (choice 3384). More may come, so a `match`
+// outside `std` ends in `_`.
+public open enum TlsGroup : ICopyable, IEquatable, IFormattable {
+    X25519
+    P256
+    P384
+
+    // The name, as it is written here: `X25519`.
+    public void format(read this, ref Formatter f) {
+        match this {
+            X25519 => f.write("X25519")
+            P256 => f.write("P256")
+            P384 => f.write("P384")
+        }
+    }
 }
 
 // The time a handshake may take when no token is given, as Kestrel's.
 const int HandshakeMilliseconds = 10000
 
-// A connection of TLS 1.3 over the stream `S`: what is written is sealed and sent, what is read
+// A connection of TLS 1.3 or 1.2 over the stream `S`: what is written is sealed and sent, what is read
 // was opened and checked. It is opened by `TlsStream.connectAsync`, which checks the server, and
 // is an `IStream` itself. A read or a write after the connection broke gives `IoError.InvalidData`,
 // and `error()` gives why; a read after the server's `CloseNotify` gives 0, the end. The stream
@@ -88,6 +141,31 @@ public struct TlsStream<S> : IStream where S : IStream {
     // none was offered.
     public read string? protocol(read this) from this {
         return this.client.chosenProtocol()
+    }
+
+    // The version of TLS spoken.
+    public TlsVersion version(read this) {
+        return this.client.chosenVersion()
+    }
+
+    // The cipher that protects the records.
+    public TlsCipher cipher(read this) {
+        return this.client.chosenCipher()
+    }
+
+    // The group of the key exchange.
+    public TlsGroup group(read this) {
+        return this.client.chosenGroup()
+    }
+
+    // The algorithm the server signed the handshake with, by the key of its certificate.
+    public Signature signature(read this) {
+        return this.client.serverSignature
+    }
+
+    // The certificates the server sent, its own first, as it sent them.
+    public read List<Certificate> peerCertificates(read this) from this {
+        return this.client.chain
     }
 
     // Why the connection broke, or `null` while it has not.
