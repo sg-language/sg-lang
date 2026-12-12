@@ -1,0 +1,40 @@
+// What a `weak` value looks at is lent through an owner asked for first, as the hints of
+// `error_lend_weak` write it: to be read, to be changed, and in a `lock` block.
+struct Tag {
+    string text
+}
+
+void show(read Tag tag) {
+    print(tag.text)
+}
+
+void change(ref Tag tag) {
+    tag.text.write("!")
+}
+
+void main() {
+    var tag = new shared Tag { text = "kept" }
+    var look = weak tag
+    var owner = share look
+    if owner is not null {
+        show(owner)
+    }
+
+    var changing = new shared checked Tag { text = "checked" }
+    var checkedLook = weak changing
+    var checkedOwner = share checkedLook
+    if checkedOwner is not null {
+        change(ref checkedOwner)
+        show(checkedOwner)
+    }
+
+    var held = new shared locked Tag { text = "locked" }
+    var heldLook = weak held
+    var heldOwner = share heldLook
+    if heldOwner is not null {
+        lock heldOwner as v {
+            change(ref v)
+            show(v)
+        }
+    }
+}

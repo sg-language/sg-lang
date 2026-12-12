@@ -1,0 +1,35 @@
+// A `weak` value only looks at a `shared` one, which may be gone, so it is not lent as what it
+// looks at. The hint asks for an owner first, which is `null` if it is gone, and lends that
+// (`ok_lend_weak_owner`); what a `weak locked` value looks at is reached in a `lock` block.
+struct Tag {
+    string text
+}
+
+void show(read Tag tag) {
+    print(tag.text)
+}
+
+void change(ref Tag tag) {
+    tag.text = "changed"
+}
+
+void looked() {
+    var tag = new shared Tag { text = "a" }
+    var look = weak tag
+    show(look)
+}
+
+void changed() {
+    var tag = new shared checked Tag { text = "a" }
+    var look = weak tag
+    change(ref look)
+}
+
+void heldLocked() {
+    var tag = new shared locked Tag { text = "a" }
+    var look = weak tag
+    show(look)
+}
+
+void main() {
+}

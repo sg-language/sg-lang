@@ -31,10 +31,11 @@ DESCRIPTION
      same value.
 
      A look is never followed by itself, since what it looks at may be gone. A
-     weak value is not printed, compared or reached into, and it is not opened
-     with read ... as or lock. share w asks for an owner first: a shared T?,
-     which is the value while it is alive and null once it is gone. Once
-     tested, that owner keeps the value alive for as long as it lives.
+     weak value is not printed, compared, reached into or lent as what it
+     looks at, and it is not opened with read ... as or lock. share w asks for
+     an owner first: a shared T?, which is the value while it is alive and
+     null once it is gone. Once tested, that owner keeps the value alive for
+     as long as it lives.
 
      A weak T? may also be missing. There is one null for both cases: w is
      null asks whether it looks at anything, and share w is null whether what
