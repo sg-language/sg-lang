@@ -328,7 +328,7 @@ Calls, fields, methods and chains
 void main() {
     f()
     f(1, 2)
-    f(a, read b, ref c)
+    f(a, b, ref c)
     a.b
     a.b.c
     a.b()
@@ -338,7 +338,7 @@ void main() {
     file.lock()
     double(5)
     int.parse(text)
-    string.join(", ", read parts)
+    string.join(", ", parts)
     this.items.add(x)
 }
 
@@ -362,8 +362,7 @@ void main() {
         function: (identifier)
         arguments: (argument_list
           (identifier)
-          (borrow_expression
-            value: (identifier))
+          (identifier)
           (borrow_expression
             value: (identifier))))
       (member_expression
@@ -424,8 +423,7 @@ void main() {
         arguments: (argument_list
           (string_literal
             (string_content))
-          (borrow_expression
-            value: (identifier))))
+          (identifier)))
       (call_expression
         function: (member_expression
           object: (member_expression
@@ -1598,7 +1596,7 @@ async int f() {
         results.send(1) => 0
         ended => -1
     }
-    var b = await select (read token) {
+    var b = await select (token) {
         never.receive() as n => Ok(n)
         ticks.receive() as _ => {
             count += 1
@@ -1650,8 +1648,7 @@ async int f() {
         name: (identifier)
         value: (await_expression
           value: (select_expression
-            token: (borrow_expression
-              value: (identifier))
+            token: (identifier)
             body: (select_block
               (select_arm
                 operation: (call_expression
@@ -2004,9 +2001,9 @@ Lambdas given to calls
 ================================================================================
 
 void main() {
-    print(countIf(read xs, x => x > limit))
-    each(read xs, x => total += x)
-    print(fold(read xs, 0, (a, b) => a + b))
+    print(countIf(xs, x => x > limit))
+    each(xs, x => total += x)
+    print(fold(xs, 0, (a, b) => a + b))
     print(twice(() => {
         return 1
     }))
@@ -2026,8 +2023,7 @@ void main() {
           (call_expression
             (identifier)
             (argument_list
-              (borrow_expression
-                (identifier))
+              (identifier)
               (lambda
                 (identifier)
                 (binary_expression
@@ -2036,8 +2032,7 @@ void main() {
       (call_expression
         (identifier)
         (argument_list
-          (borrow_expression
-            (identifier))
+          (identifier)
           (lambda
             (identifier)
             (assignment_statement
@@ -2049,8 +2044,7 @@ void main() {
           (call_expression
             (identifier)
             (argument_list
-              (borrow_expression
-                (identifier))
+              (identifier)
               (integer_literal)
               (lambda
                 (lambda_parameters

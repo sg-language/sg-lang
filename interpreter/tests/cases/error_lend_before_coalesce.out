@@ -32,7 +32,7 @@ error: expected `read List<byte>`, found `List<byte>`
   --> error_lend_before_coalesce.sg:41:20
  41 |     show(read m ?? List<byte>())
     |                    ^^^^^^^^^^^^
-  hint: lend it with `read`: `read List<byte>()`
+  hint: give the value a name first: `var value = List<byte>()`, then lend it: `read value`
 
 error: expected `read List<byte>`, found `List<byte>`
   --> error_lend_before_coalesce.sg:46:26

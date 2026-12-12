@@ -532,12 +532,12 @@ await lock, and a lock that a token can cancel
 async void run(read CancellationToken token) {
     await lock queue as q when q.done {
     }
-    await lock (read token) queue as q when q.done {
+    await lock (token) queue as q when q.done {
         q.take()
     } cancelled {
         return
     }
-    lock (read token) a as x, b as y when x.ready {
+    lock (token) a as x, b as y when x.ready {
     } cancelled {
     }
 }
@@ -563,8 +563,7 @@ async void run(read CancellationToken token) {
           property: (field_identifier))
         body: (block))
       (lock_statement
-        token: (borrow_expression
-          value: (identifier))
+        token: (identifier)
         (lock_item
           value: (identifier)
           name: (identifier))
@@ -580,8 +579,7 @@ async void run(read CancellationToken token) {
         cancelled: (block
           (return_statement)))
       (lock_statement
-        token: (borrow_expression
-          value: (identifier))
+        token: (identifier)
         (lock_item
           value: (identifier)
           name: (identifier))
@@ -816,7 +814,7 @@ yield long multiples(read List<long> xs) {
 }
 
 void main() {
-    for x in multiples(read xs) {
+    for x in multiples(xs) {
         total += x
     }
 }
@@ -860,8 +858,7 @@ void main() {
         (call_expression
           (identifier)
           (argument_list
-            (borrow_expression
-              (identifier))))
+            (identifier)))
         (block
           (assignment_statement
             (identifier)

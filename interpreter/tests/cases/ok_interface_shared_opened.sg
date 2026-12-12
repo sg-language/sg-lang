@@ -1,0 +1,57 @@
+// What a `shared` value holds is lent as an interface its type has in a block that opens the
+// value: `read ... as` to look at it, `ref ... as` to change what a `shared checked` value
+// holds, and `lock ... as` for a `shared locked` one. It is what the hints of
+// `error_interface_shared_lent` write.
+interface INamed {
+    string name(read this)
+    void rename(ref this)
+}
+
+struct Tag : INamed {
+    string text
+
+    string name(read this) {
+        return this.text.clone()
+    }
+
+    void rename(ref this) {
+        this.text.write("!")
+    }
+}
+
+void show(read INamed named) {
+    print(named.name())
+}
+
+void change(ref INamed named) {
+    named.rename()
+}
+
+shared Tag make() {
+    return new shared Tag { text = "made" }
+}
+
+void main() {
+    var tag = new shared Tag { text = "shared" }
+    read tag as value {
+        show(value)
+    }
+    read make() as value {
+        show(value)
+    }
+
+    var counted = new shared checked Tag { text = "checked" }
+    ref counted as value {
+        change(value)
+    }
+    read counted as value {
+        show(value)
+    }
+
+    var guarded = new shared locked Tag { text = "locked" }
+    lock guarded as value {
+        show(value)
+        change(ref value)
+        show(value)
+    }
+}

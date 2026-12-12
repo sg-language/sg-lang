@@ -1,0 +1,47 @@
+error: expected `read string`, found `string`
+  --> error_lend_unnamed_in_arm.sg:24:18
+ 24 |     show(n > 2 ? make(n) : name)
+    |                  ^^^^^^^
+  hint: give the value a name first: `var value = make(n)`, then lend it: `read value`
+
+error: expected `read string`, found `string`
+  --> error_lend_unnamed_in_arm.sg:29:14
+ 29 |         1 => make(n)
+    |              ^^^^^^^
+  hint: give the value a name first: `var value = make(n)`, then lend it: `read value`
+
+error: expected `read string`, found `string`
+  --> error_lend_unnamed_in_arm.sg:36:24
+ 36 |     show(read maybe ?? make(n))
+    |                        ^^^^^^^
+  hint: give the value a name first: `var value = make(n)`, then lend it: `read value`
+
+error: expected `ref string`, found `string`
+  --> error_lend_unnamed_in_arm.sg:41:20
+ 41 |     change(n > 2 ? make(n) : ref name)
+    |                    ^^^^^^^
+  hint: give the value a name first: `var value = make(n)`, then lend it: `ref value`
+
+error: expected `read string`, found `string`
+  --> error_lend_unnamed_in_arm.sg:47:18
+ 47 |     show(n > 2 ? perhaps(n) ?? other : name)
+    |                  ^^^^^^^^^^^^^^^^^^^
+  hint: give the value a name first: `var value = perhaps(n)`, then lend each value: `read value ?? read other`
+
+error: expected `read string`, found `string`
+  --> error_lend_unnamed_in_arm.sg:54:10
+ 54 |     show(maybe ?? perhaps(n) ?? other)
+    |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  hint: give the value a name first: `var value = perhaps(n)`, then lend each value: `read maybe ?? read value ?? read other`
+
+error: expected `read string`, found `string`
+  --> error_lend_unnamed_in_arm.sg:61:18
+ 61 |     show(n > 2 ? maybe ?? other : name)
+    |                  ^^^^^^^^^^^^^^
+  hint: lend each value with `read`: `read maybe ?? read other`
+
+error: expected `read string`, found `string`
+  --> error_lend_unnamed_in_arm.sg:66:18
+ 66 |     show(n > 2 ? value : name)
+    |                  ^^^^^
+  hint: lend it with `read`: `read value`
