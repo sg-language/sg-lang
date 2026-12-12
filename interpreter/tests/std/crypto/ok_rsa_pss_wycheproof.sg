@@ -1,0 +1,90 @@
+// RSA with PSS against the vectors of Wycheproof (`rsa_pss_*_test.json` of
+// github.com/C2SP/wycheproof, under the Apache licence 2.0: 2,048 to 4,096 bits, and the groups of
+// `rsa_pss_misc` with SHA-256, SHA-384 and SHA-512). A line `key` gives the public key of the
+// lines after it as SPKI in hex, the bits of its hash, and `ours` where its salt is as long as
+// the hash and MGF1 is by the same hash, as SG signs and checks (choice 3369), or `other`; a line
+// of a vector its name, `valid` or `invalid`, then the message and the signature in hex, `-` for
+// no bytes. Under a key of `ours` a valid signature is taken and an invalid one refused; under
+// `other` every signature is refused, the valid ones too, but one marked `ours`, whose salt
+// Wycheproof changed to the length of the hash: that is a signature as SG makes it.
+
+List<byte> bytesOf(read string hex) {
+    if hex == "-" {
+        return List<byte>()
+    }
+    return Hex.decode(hex) ?? List<byte>()
+}
+
+Signature algorithmOf(read string bits) {
+    if bits == "256" {
+        return Signature.RsaPssSha256
+    }
+    if bits == "384" {
+        return Signature.RsaPssSha384
+    }
+    return Signature.RsaPssSha512
+}
+
+Result<void, IoError> main() {
+    string line = ""
+    PublicKey? checker = null
+    Signature algorithm = Signature.RsaPssSha256
+    bool ours = true
+    int valid = 0
+    int invalid = 0
+    int other = 0
+    int changed = 0
+    int failed = 0
+    while try Stdin.readLine(ref line) {
+        var parts = List<string>()
+        for part in line.split(" ") {
+            parts.add(part.clone())
+        }
+        if parts[0] == "key" {
+            algorithm = algorithmOf(parts[2])
+            ours = parts[3] == "ours"
+            match PublicKey.fromDer(bytesOf(parts[1])) {
+                Ok(key) => checker = key
+                Error(e) => {
+                    checker = null
+                    failed += 1
+                    print($"a key is not read: {e}")
+                }
+            }
+            continue
+        }
+        bool taken = false
+        if checker is not null {
+            taken = checker.verify(algorithm, bytesOf(parts[2]), bytesOf(parts[3])) is Ok
+        }
+        if parts[1] == "ours" {
+            if taken {
+                changed += 1
+            } else {
+                failed += 1
+                print($"vector {parts[0]} has a salt as long as the hash, and was refused")
+            }
+        } else if !ours {
+            if taken {
+                failed += 1
+                print($"vector {parts[0]} has another salt or MGF1, and was taken")
+            } else {
+                other += 1
+            }
+        } else if parts[1] == "valid" {
+            if taken {
+                valid += 1
+            } else {
+                failed += 1
+                print($"vector {parts[0]} is valid, and was refused")
+            }
+        } else if !taken {
+            invalid += 1
+        } else {
+            failed += 1
+            print($"vector {parts[0]} is invalid, and was taken")
+        }
+    }
+    print($"{valid} valid signatures taken, {invalid} invalid ones refused, {other} of another salt or MGF1 refused, {changed} changed to a salt as long as the hash taken, {failed} failed")
+    return Ok()
+}

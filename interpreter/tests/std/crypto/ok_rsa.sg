@@ -1,0 +1,196 @@
+// RSA signatures (choices 3368 to 3371) with keys of odd shapes, made for the test: a modulus of
+// 2,049 bits, whose encoded message for PSS has a byte fewer than the modulus; primes of 1,000 and
+// 1,048 bits, whose halves of a signature have words of their own; and e = 3, read with its public
+// key of PKCS #1 (`RSA PUBLIC KEY`). Each key signs and checks by the six algorithms; a signature
+// is refused for another message, a bit changed, another length, a number not below the modulus,
+// another algorithm, and a key of another kind; PKCS #1 v1.5 signs the same way twice and PSS
+// does not. A key is written as PKCS #8 and SPKI and read again. Labels of private keys are
+// written `TESTING KEY` and made `PRIVATE KEY` as they are read, as Go's tests do, so that a
+// scanner of secrets does not take them for keys.
+
+string testing(read string text) {
+    return text.replaceAll("TESTING KEY", "PRIVATE KEY")
+}
+
+const string OddKey = """
+    -----BEGIN RSA TESTING KEY-----
+    MIIEpQIBAAKCAQEBnFuzEHH3pqDHVglUmNpO/+FnUqhhvvyl2Aq5Psz1X/hIgdq6
+    1SGsUUcExTXr8+JLmq4GCuLuNFdlcxMw9xqUq5p48oMqU3KDw5X4hz/56HDLOPIt
+    6pNFqsj9blX7lpg5Pte1UehtwDjdET0hmQfp+H4VD4HkGVhFsGmzDS4nUc00fRro
+    XVKCGLqznEu7LYg0I9JMl9pv2e4ZE6INzHLNPUWDxooroGV0uSoIBwvvGMahzdGm
+    SLKuVUDLV9XuArPPj1XVtFkXMiEOx9+7tXj9e8vQz6T0OhTsRNy8XdBy5s/H+QoB
+    nDGGTaTMsWUxg6f7z75NTvn9wlwTl0FH4vir1wIDAQABAoIBAQD4Y5BQZqYr3AtW
+    +xXXYSFXJzqq4rzGY7+ujH8bojBoV9GtTsleGwOGjgYEmT+BUB4ElbEUG7ArHT4B
+    /FxxbLSDTfBu/K2hSIiwZwUmy1XJOzBfJBqeg4nin2Fxdh+vjhBll2Akb6K0uEwJ
+    104GtWqtgZ1EExUIY1DPPExbsyKCNUYLePU7BNiKA1JLq/jZbINrpaz4DEp4CMv4
+    trsTRCnSZ9EBhQJCTTqMJYLuduOIquCytWgvqzQdyM/OF8GX18rxObzpdIwbjEZ7
+    nG7T3iuRJdWZztRCUrSchYn1OJqKISrY0WxO8p43qoAUgVEALKOOIBwCwxkAT/oB
+    8gpB/9U5AoGBAbU3fUdtIHhAXH87aumx3v/3nzUFuIRXBna7i77l6DQk4K8iMzQW
+    QYW/jpg3+lIXVZoTBaWQnC6ta9mn9kpT7gUjYHnMWF5vm2PyXCOYg36Q7H8l3qIR
+    YiOwBxQTlseDmOhu1cetVzMPIV39J5EzLtGpsxj3ADkxDJgkNVduc4FzAoGBAPFx
+    3IbMWNinCgK2I3I0ul0SOIxbcCfUq3ffNMTEoYIaX8Nqimsv9AgF+SkwjkiLTIm0
+    /F+fnJypgV7shASRa4LIvQZWlb64AFcBg41smut/KEtAhhay71HHUVUIhjRawOvp
+    tdFHctBcH/HH87CbgTAmCHDpk/H6WeoHTTNsXkMNAoGAQ0Da237UzMqRr9yS8Im0
+    1MjhS4WqwWiljOQCdgXldwfpK+dl2vBFee5iX9XUgoYmW8HrT3F0JNX2Tg/BGePZ
+    LB8p+vJM8ZHXZENmmu8d4v0l89T+bw2fe//axuLQgbYjcjWCWum2DRuZtVx4lqQ5
+    4nRpIUD1XtbFqi1/qwhJajMCgYEAnwRJpLITVeV1z2FcKQyXLVMh0Tcrv9/uao2k
+    OG/0mzZ5mb+imIPFqj8c4cbr/tVXvF5p1STPRdLRtM37CPMppsJE1FbUWv7eom8J
+    0GwWAEIILL+7UFnbCrZGV8W8deDLrNSI/eObt6TlGR2C3u8b/7Uc3BjKapVjAKJ8
+    cwDNeEUCgYEBJ/yIxxg0RSAlvry7Y1vF9NtHs93IcoioVzopEROetKwdF9Nk3VEh
+    D1wwG/xyJ2rFSWpCbEwh/wyV+jgz3KkIKvWJVJEQ+MsymXW5yBJ+H+cZ4OYmgBx7
+    jMObBDqt+Z3qAR1uU+EAW+dkfZNGIv7+86sVfEuSDQhz9moIX9V8gv4=
+    -----END RSA TESTING KEY-----
+
+    """
+const string UnequalKey = """
+    -----BEGIN RSA TESTING KEY-----
+    MIIEnQIBAAKCAQEAvtJcZuIZcNLqBa8BUaPjeV737B1ra9IeCCwO3DdUHfEe3f3Y
+    SzQ1ZBDpqDjamzld3VjBEaUAA6FXiPIj3zHuOYc8SxGVupbwc9E+Zh9I6e01ceZD
+    IC2IF6EW8RvJCbCHAB81vJld8y+nL4pEUeoOnD07eaNrujSmlS08xLrzV1AVt1MW
+    8VI0GYkpY0z2Sa97NnQY0THUo6HE7qQTHje3OTW46iqZlmzAfeW1KPnon+IB5ChP
+    npr6U2aPVY7XDrq2cx4c4C6pLFu8cWuTjwPY43VZqrPDR4BjmmpwxWHT1F2RA805
+    TyTFa3wjQ8TFTLevW09RwaRG5KIwvbmj4wQ/rQIDAQABAoIBAFO4FUQqNIE0d+oQ
+    cuKvpbBtQxZ7fdKrN/Pb6JUjTStpy2IX6dpsyHPjm6/rabWqgI0JUIN+QbhWBAKY
+    Qba9wEfLFl/VEjzv1gTqK5dAaIwBP25+WLr4XvoG+frEdvpiUYhzKO9a1kZIhPAt
+    mHXb25ceokZmtW/Xg7J1S3EAKjIn1sTN/jyL1LLZqbsb71OzB9NL/ChW7+CDzsu6
+    1hnegTcCrYPPF1jY8aJbfvHFzfvtct+lliuYubWuQyMCwpigWob8pU5c8YHhJZAx
+    PZpAlzQhkhSXx2FtKiP/+0aEksZog39oi+H5V9vsdiRK7cE98BBniz1D70u2i/7W
+    froLDaECfgDCGnoYtuJyEfGBhRF68PvAg3J85FVZEGkQaDq0fE/ZydbbQefBnsNP
+    FrlVMCgfVWxxAjMnaDv5DKhWwDcAzm9u/aR2+JH3sZC6RsfuYMtjL6B4eXV//BEi
+    UUlkAO0CiC7iRpK6uU1BLdd5BUzOAhLhgdQKzxr7DDY3wO1n5QKBhAD7q/vpnuJD
+    giU1Wb6d2N7JXNg70IQ30jYvBN0d8MnbyasbfmNTMiDpl6hYxpGU+Nynr2iN1O7n
+    1VEwTY7r2mRfUOs6bQRBnEEHaf7I0v11StmVJ+L8wZd4/CzZwtDwcl6aIFFwoWLs
+    xDwW9CMF8SDkkgfoOlX3vkIavCp7tNtP2eJsKQJ9ZSh9V2IAs+hMD+80w/jRi2w1
+    /4bUQB2AU++uIJ/k0aESW6SGTu8Z5J74KcB2OJZBdMfrtu7oyovhM4zrXX04sAR6
+    cRJsqEUfIyV+TuqdNOz+WasbJH9Owq7Qa9DbtIUawgx7rdqiu4RTlpu/gmGsS2Bp
+    DNUQv6OGohnm4E0CgYQAk8Pb6cRG1xo/3H4v5B/kVtgzgZMhPmEnPR4e8ahh7LEQ
+    zNi9WqixGFXaGx2jdpNTgwUDX1spVmcx/ylag/I7QpeRNUGy4Q7sQ30hgioXdNmY
+    vPGpXXwRApEViFnRMYwFLXtSNc4b9iYVneiD88Yq6OkwyVIPDaHg0C+wxedfaRfl
+    0FkCfWTcMuiqtoqzrqXkaz5k5uxwXXlG9tsrYFRIvAyyJ+SuXupXGu2Z58zPhak8
+    ZT39xSZN5c9ZgGvZYSKAdAcMoiMeu1bNw+w4Wyv2ezmSX1XsjJFL+rcBDXfLgpxj
+    jWnHJcx2FLA+cRWahFyPg77PzyxXLF4L+qEgV2EUPCW6
+    -----END RSA TESTING KEY-----
+
+    """
+const string ThreeKey = """
+    -----BEGIN RSA TESTING KEY-----
+    MIIEowIBAAKCAQEAo1k95WiSy7uWEvFKgi96yqmyl/X2wUsfczvVJHXlAt8auxwN
+    +KjJ1PTL9WfvwibeiBKbSrJqBQo+LqqRW8yYKX/72bmhwG3ZPTA1/wxnyZXVt5bf
+    KKP2/Zj6aZZP3+TclRN66l4TnQKXwZpvdY9KgUh5W+4nXLjZUxpbselHvfMScjaj
+    15dPwhSk/LPuA6Q/FoW8YCtcJNR4zaNZW31H8l/g9RODflqyMZRh8ieEpznlvVbU
+    sLrfOz4Nv27LabFwwNC85f8zzuqpp0HYeL6kzNbClgLn1i6uO7Wjp3UIjNL6cWYx
+    VkIp25aZUors6026LLsyVCoayhffyej6mJ9duQIBAwKCAQBs5ilDmwyH0mQMoNxW
+    ylHccSG6o/nWMhT3fTjC+UNXP2cnaAlQcIaN+If47/UsGemwDGeHIZwDXCl0cbY9
+    MxAbqqfme8Eq8+Yoys6qCEUxDo56ZJTFwqSpEKbxDt/qmJMODPycPre+AbqBEZ+j
+    tNxWMFDn9Bo90JDiEZJ2m4UpS6ZNv6o/jfLlzz86EPY5r+wYqCZr368VvhNNlYo+
+    FCm7Rd6kJz1AJvNue2lpruBLhWLIQU9D9dfnbdtANrN/CwFefH/CMiYlTEVGQeHl
+    xGcj0R9LKC2WU+zfQaTcbxxZdaQj46IcISPYbcehfJEttvi8Xpz0FMaxOyI0q0+2
+    ATWjAoGBAM2JQTVgtT0YXyts/nmijLpeeI/NFKX9y71iS8os0f0qeps4IXOit0/r
+    iOg4oxKx8okEusJcoWS+DuaCDCUPI0AbkJqfKzOz8L5SpptU1S1eVvbYD8ad1dES
+    DZibWcCuMgHmg3UoEPLmNoaZ2FE6ynHnt+MQ2KaviVIlier5FapnAoGBAMt0Ve8X
+    jSZQ/pq4nAMKj6KTEPLxRy+Ga5529z/RjQwu/HfGtzP7aPUgUlua/iGD/0iMOhtu
+    KLaiCl5dEJkb/a6XhWKjiMbjB4NrOGpLQty4xhzNNtzW2vnaxZPBdJ1YcIJVDUkD
+    /4Ewu2dGd8Hr8NMqdWPVMkoQtdpVXhgOh+LfAoGBAIkGK3jrI34QP3JIqaZsXdGU
+    UF/eDcP+h9OW3TFzNqjG/Gd6wPfBz4qdBfAlwgx2obCt0dboa5h+tJmsCBi0wiq9
+    CxG/ciJ39dQ3GbzjOMjpj086tS8T4+C2s7sSO9XJdqvvAk4atfdEJFm75Yt8hvaa
+    epdgkG8fsOFuW/H7Y8bvAoGBAIei4/S6XhmLVGclvVdcX8G3YKH2L3UER775+iqL
+    s110qE/Zz3f88KNq4ZJnVBZX/4Wy0Weexc8WsZQ+CxC9U8m6WOxtBdnsr6zyJZwy
+    LJMl2WiIzz3kkfvnLmKA+GjloFbjXjCtVQDLJ5ou+oFH9eIcTkKOIYa1zpGOPrq0
+    Wpc/AoGBAJVqBELMqSfI+umPrOLE52iTTCBfSsTZUMFzaim17re/6qW9IgmVtJ6w
+    Dph36QWJhsi1SoN4fJP4z8OtIb5I6p9sE4W9WJrbRC+USbhjFuYt6GVNupXOfddU
+    OemloO9uExF6ZjuuuTuX+PHRuVJbD7GKMNZBMeafwVr+0CbodaU0
+    -----END RSA TESTING KEY-----
+
+    """
+const string ThreePublicKey = """
+    -----BEGIN RSA PUBLIC KEY-----
+    MIIBCAKCAQEAo1k95WiSy7uWEvFKgi96yqmyl/X2wUsfczvVJHXlAt8auxwN+KjJ
+    1PTL9WfvwibeiBKbSrJqBQo+LqqRW8yYKX/72bmhwG3ZPTA1/wxnyZXVt5bfKKP2
+    /Zj6aZZP3+TclRN66l4TnQKXwZpvdY9KgUh5W+4nXLjZUxpbselHvfMScjaj15dP
+    whSk/LPuA6Q/FoW8YCtcJNR4zaNZW31H8l/g9RODflqyMZRh8ieEpznlvVbUsLrf
+    Oz4Nv27LabFwwNC85f8zzuqpp0HYeL6kzNbClgLn1i6uO7Wjp3UIjNL6cWYxVkIp
+    25aZUors6026LLsyVCoayhffyej6mJ9duQIBAw==
+    -----END RSA PUBLIC KEY-----
+
+    """
+
+const Signature[6] Algorithms = { Signature.RsaPkcs1Sha256, Signature.RsaPkcs1Sha384, Signature.RsaPkcs1Sha512, Signature.RsaPssSha256, Signature.RsaPssSha384, Signature.RsaPssSha512 }
+
+bool takes(read PublicKey key, Signature algorithm, read byte[] message, read byte[] signature) {
+    return key.verify(algorithm, message, signature) is Ok
+}
+
+void signs(read string name, read PrivateKey signer) {
+    var checker = signer.publicKey()
+    var message = "a message of the test".asBytes()
+    var other = "another message".asBytes()
+    for algorithm in Algorithms {
+        match (signer.sign(algorithm, message), signer.sign(algorithm, message)) {
+            (Ok(signature), Ok(again)) => {
+                var changed = List<byte>.repeat(0, signature.length())
+                changed.copyFrom(signature)
+                changed[signature.length() / 2] ^= 0x10
+                var longer = List<byte> { 0 }
+                longer.addAll(signature)
+                bool pss = algorithm == Signature.RsaPssSha256 || algorithm == Signature.RsaPssSha384 || algorithm == Signature.RsaPssSha512
+                var crossed = pss ? Signature.RsaPkcs1Sha256 : Signature.RsaPssSha256
+                print($"{name}, {algorithm}: {signature.length()} bytes, taken {takes(checker, algorithm, message, signature)}, the same twice {Hex.encode(signature) == Hex.encode(again)}; refused for another message {!takes(checker, algorithm, other, signature)}, a bit changed {!takes(checker, algorithm, message, changed)}, a byte more {!takes(checker, algorithm, message, longer)}, the other padding {!takes(checker, crossed, message, signature)}")
+            }
+            _ => print($"{name}, {algorithm}: not signed")
+        }
+    }
+}
+
+Result<void, CryptoError> main() {
+    var odd = try PrivateKey.fromPem(testing(OddKey))
+    var unequal = try PrivateKey.fromPem(testing(UnequalKey))
+    var three = try PrivateKey.fromPem(testing(ThreeKey))
+    print($"a key is written {odd}")
+    signs("2,049 bits", odd)
+    signs("primes of 1,000 and 1,048 bits", unequal)
+    signs("e = 3", three)
+
+    // The public key of PKCS #1 is e = 3's.
+    var published = try PublicKey.fromPem(ThreePublicKey)
+    var message = "a message of the test".asBytes()
+    var signature = try three.sign(Signature.RsaPssSha384, message)
+    print($"`RSA PUBLIC KEY` takes the signature of its private key: {takes(published, Signature.RsaPssSha384, message, signature)}")
+    print($"it is written as SPKI: {published.toPem() == three.publicKey().toPem()}")
+
+    // A signature that is the modulus itself, or all ones, is not below it.
+    var ones = List<byte>.repeat(0xff, signature.length())
+    print($"a signature not below the modulus is refused: {!takes(published, Signature.RsaPkcs1Sha256, message, ones)}")
+    print($"an empty signature is refused: {!takes(published, Signature.RsaPkcs1Sha256, message, List<byte>())}")
+
+    // Keys of other kinds.
+    var seed = byte[32]
+    var edwards = PrivateKey.ed25519(seed)
+    match edwards.sign(Signature.RsaPkcs1Sha256, message) {
+        Ok(_) => print("Ed25519 signs by RSA")
+        Error(e) => print($"Ed25519 does not sign by RSA: {e}")
+    }
+    match three.sign(Signature.Ed25519, message) {
+        Ok(_) => print("RSA signs by Ed25519")
+        Error(e) => print($"RSA does not sign by Ed25519: {e}")
+    }
+    match three.sign(Signature.EcdsaP256Sha256, message) {
+        Ok(_) => print("RSA signs by ECDSA")
+        Error(e) => print($"RSA does not sign by ECDSA: {e}")
+    }
+    var edwardsSignature = try edwards.sign(Signature.Ed25519, message)
+    print($"an RSA key does not check Ed25519: {!takes(published, Signature.Ed25519, message, edwardsSignature)}")
+    print($"an Ed25519 key does not check RSA: {!takes(edwards.publicKey(), Signature.RsaPssSha384, message, signature)}")
+
+    // Written and read again: PKCS #8 and SPKI.
+    for key in (List<string> { OddKey, UnequalKey, ThreeKey }) {
+        var signer = try PrivateKey.fromPem(testing(key))
+        string written = signer.toPem()
+        var again = try PrivateKey.fromPem(written)
+        var der = signer.toDer()
+        var fromDer = try PrivateKey.fromDer(der)
+        var publicAgain = try PublicKey.fromPem(signer.publicKey().toPem())
+        print($"written as PKCS #8: {written.startsWith("-----BEGIN PRIVATE KEY-----\n")}, read again from PEM {again.toPem() == written} and from DER {fromDer.toPem() == written}, its public key as SPKI {publicAgain.toPem() == signer.publicKey().toPem()}")
+        Memory.zeroSecurely(ref der)
+    }
+    return Ok()
+}

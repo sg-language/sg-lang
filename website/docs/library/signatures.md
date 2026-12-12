@@ -23,8 +23,8 @@ inside the module `std`, beside the [keys that seal messages](crypto.md).
 | `Result<PublicKey, CryptoError> PublicKey.ecdsaP256(read byte[65] point)` | A public key of ECDSA over P-256, from its point uncompressed (`0x04`, then x and y); `Invalid` when it is not a point of the curve |
 | `Result<PublicKey, CryptoError> PublicKey.ecdsaP384(read byte[97] point)` | The same over P-384, x and y of 48 bytes each |
 | `Result<void, CryptoError> key.verify(Signature algorithm, read byte[] message, read byte[] signature)` | `Ok` when `signature` is one the private key made over `message` by `algorithm`, else `Invalid` |
-| `Result<PrivateKey, CryptoError> PrivateKey.fromPem(read string pem)` | The private key of the first block of PEM that holds one: `PRIVATE KEY` (PKCS #8) or `EC PRIVATE KEY` (SEC 1); `Key`, with what is wrong, when there is none, two, or one SG does not read |
-| `Result<PublicKey, CryptoError> PublicKey.fromPem(read string pem)` | The public key of the first `PUBLIC KEY` block (SPKI) |
+| `Result<PrivateKey, CryptoError> PrivateKey.fromPem(read string pem)` | The private key of the first block of PEM that holds one: `PRIVATE KEY` (PKCS #8), `EC PRIVATE KEY` (SEC 1) or `RSA PRIVATE KEY` (PKCS #1); `Key`, with what is wrong, when there is none, two, or one SG does not read |
+| `Result<PublicKey, CryptoError> PublicKey.fromPem(read string pem)` | The public key of the first `PUBLIC KEY` (SPKI) or `RSA PUBLIC KEY` (PKCS #1) block |
 | `Result<PrivateKey, CryptoError> PrivateKey.fromDer(read byte[] der)`, `PublicKey.fromDer(read byte[] der)` | The same key from its DER, without the lines of PEM |
 | `string key.toPem()`, `List<byte> key.toDer()` | A private key as PKCS #8 and a public key as SPKI, in PEM or in DER, as OpenSSL writes them |
 | `X25519 X25519(read byte[32] secret)` | A secret of a key exchange over Curve25519 |
@@ -32,8 +32,9 @@ inside the module `std`, beside the [keys that seal messages](crypto.md).
 | `byte[32] x.publicValue()`, `byte[65] p.publicValue()` | The public value sent to the other side |
 | `Result<void, CryptoError> x.agree(read byte[32] theirs, ref byte[32] agreed)` | The secret both sides share, from the other side's public value (65 bytes for `P256`); it ends the secret. `Invalid`, and zeros, when the value is not one |
 
-`Signature` is an `open` enum of the algorithms: `Ed25519`, `EcdsaP256Sha256` and `EcdsaP384Sha384`. More come
-(RSA), so a `match` on it ends in `_`.
+`Signature` is an `open` enum of the algorithms: `Ed25519`, `EcdsaP256Sha256`, `EcdsaP384Sha384`,
+`RsaPkcs1Sha256`, `RsaPkcs1Sha384`, `RsaPkcs1Sha512`, `RsaPssSha256`, `RsaPssSha384` and `RsaPssSha512`. More
+may come, so a `match` on it ends in `_`.
 
 ## Signing and checking
 
@@ -89,6 +90,17 @@ key was the wrong one.
 - **ECDSA over P-384 with SHA-384**, `EcdsaP384Sha384`, is the same over a larger curve: the roots and the
   intermediate certificates of many chains of TLS are signed with it, and JWT calls it `ES384`. Its signature is
   102 to 104 bytes of DER, seldom fewer.
+- **RSA with PKCS #1 v1.5** (RFC 8017), `RsaPkcs1Sha256`, `RsaPkcs1Sha384` and `RsaPkcs1Sha512`, is what most
+  certificates of RSA are signed with and what JWT calls `RS256`, `RS384` and `RS512`. It signs the same way each
+  time. A check makes the bytes the signature must hold again, the hash's DigestInfo with its NULL, and compares
+  them all, so a signature that holds anything else is refused.
+- **RSA with PSS** (RFC 8017), `RsaPssSha256`, `RsaPssSha384` and `RsaPssSha512`, is what TLS 1.3 signs with when
+  the key is RSA's, and what JWT calls `PS256`, `PS384` and `PS512`. Its mask is MGF1 with the same hash, and its
+  salt is as long as the hash, as TLS 1.3 and JWT have it: random bytes for each signature, so two differ. A
+  signature with a salt of another length is refused.
+
+A signature of RSA is as long as the modulus of its key, in bytes (256 for a key of 2,048 bits), and a check
+takes no other length.
 
 ECDSA needs a number of its own for each signature, which must never be used twice nor be guessed: one that is
 lets anyone work the key out. Here it is made as RFC 6979 makes it, from the key and the message, and as many
@@ -133,7 +145,8 @@ Invalid
 ## A key knows its kind
 
 A key is of one kind, the one it was made as, and signs and checks by the algorithms of that kind alone: a
-key of Ed25519 asked for an ECDSA signature, or checked by one, gives `Invalid`. A token or a message that names
+key of Ed25519 asked for an ECDSA signature, or checked by one, gives `Invalid`. A key of RSA signs and checks by
+both paddings of RSA and every hash of them. A token or a message that names
 its own algorithm cannot turn a key into another kind, which is how tokens have been forged elsewhere (`alg:
 none`, or a public key of RSA taken as the secret of HMAC).
 
@@ -141,6 +154,19 @@ The keys are types with nothing of their own to show: a program makes one from b
 to check, and does not take it apart. They are made from bytes the program has: random bytes from
 `SecureRandom`, or a key it was given. A number of P-256 drawn at random is not below the order of the curve
 about once in 2³² draws: `Invalid`, and the program draws again. One of P-384 is not about once in 2¹⁹⁰.
+
+## Keys of RSA
+
+A key of RSA is read from a file, never made: a program that signs with one is given it, by `openssl genpkey`
+or by whoever issued its certificate, and one that checks reads the public key of a certificate or of a JWK.
+A key is read whose modulus has 2,048 to 8,192 bits and whose public exponent is odd, at least 3 and below 2³²
+(65,537 nearly always). A key of more than two primes, and one that names the algorithm RSASSA-PSS in place of
+RSA, are not read.
+
+A private key is checked as it is read: its primes make its modulus, its exponents agree with them, and a
+signature it makes checks with its public key. One that does not is refused with what is wrong, before it signs
+anything. Each signature is checked with the public key too before it is given, so a fault in the processor
+while it signs cannot give a wrong signature that would let anyone work the key out.
 
 ## Key exchange
 
@@ -249,7 +275,9 @@ the key cannot be read: the PEM holds no private key, only `PUBLIC KEY`
 |---|---|---|
 | `PRIVATE KEY` | A private key of PKCS #8 (RFC 5958), what `openssl genpkey` writes and `toPem` writes | `PrivateKey.fromPem` |
 | `EC PRIVATE KEY` | A private key of P-256 or P-384 in SEC 1's own form (RFC 5915), what `openssl ecparam -genkey` and certbot write | `PrivateKey.fromPem` |
+| `RSA PRIVATE KEY` | A private key of RSA in PKCS #1's own form (RFC 8017), what `openssl genrsa -traditional` and older tools write | `PrivateKey.fromPem` |
 | `PUBLIC KEY` | A public key of SPKI (RFC 5280), what `openssl pkey -pubout` writes and `toPem` writes | `PublicKey.fromPem` |
+| `RSA PUBLIC KEY` | A public key of RSA in PKCS #1's own form, its modulus and its exponent | `PublicKey.fromPem` |
 
 `fromPem` reads the first block of its kind and passes over the blocks of other labels before and after it,
 so a file that holds a chain of certificates and a key, or the `EC PARAMETERS` that `openssl ecparam` writes
@@ -258,9 +286,10 @@ known. Lines may end in a carriage return, and text between the blocks is passed
 
 Every way a key is not read is `CryptoError.Key`, whose message says what is wrong and never holds a byte of
 the key: no block, a block that is not PEM, a key sealed with a password (`ENCRYPTED PRIVATE KEY`, which SG does
-not read: a program's secrets reach it through its settings), a key of another kind (RSA, which comes later,
-P-521, Ed448), a curve given by its numbers rather than its name, a point compressed, bytes that are not a
-point of the curve, or a public key in the file that is not the one of its private key. The DER inside is read
+not read: a program's secrets reach it through its settings), a key of another kind (P-521, Ed448, DSA), a
+curve given by its numbers rather than its name, a point compressed, bytes that are not a point of the curve,
+a key of RSA of a size or exponent SG does not read or whose numbers do not agree, or a public key in the file
+that is not the one of its private key. The DER inside is read
 strictly: one way of writing each key, and nothing looser.
 
 `fromDer` and `toDer` are the same without the lines of PEM: the bytes some settings keep in Base64. The bytes
@@ -270,7 +299,8 @@ and the text `toPem` gives, are the program's own to keep where only it reads th
 ## Time that does not depend on a secret
 
 How long signing, an exchange and making a key take says nothing of a key, in a program built with
-`--release`. A build without optimisation does not promise it. On an ARM64 processor that has it, the library
+`--release`. A signature of RSA is made from its two primes apart, each with its exponent blinded by a random
+multiple of the prime less one, so that no two signatures raise to the same exponent. A build without optimisation does not promise it. On an ARM64 processor that has it, the library
 sets the processor's bit for time that does not depend on data (DIT) while it works with a key, as it does for
 [encryption](crypto.md#time-that-does-not-depend-on-a-secret).
 
@@ -278,7 +308,9 @@ sets the processor's bit for time that does not depend on data (DIT) while it wo
 
 The arithmetic of the curves is the C of [HACL\*](https://hacl-star.github.io), proven to be memory safe, to
 compute what the standards say, and to take a time that does not depend on a secret: Curve25519 for `X25519`
-and for Ed25519, P-256 for ECDSA and for `P256`, and its SHA-512 inside Ed25519. HACL\* has no P-384: its
+and for Ed25519, P-256 for ECDSA and for `P256`, its SHA-512 inside Ed25519, and its arithmetic of large numbers
+for RSA, which raises a number to a power modulo another. The paddings of RSA, its blinding and the sum of its
+two halves are SG's own. HACL\* has no P-384: its
 field and its scalars are the C that [fiat-crypto](https://github.com/mit-plv/fiat-crypto) generates, proven
 correct and free of branches on what it computes, as Go and RustCrypto take it, and its points are SG's own, by
 the complete formulas of Renes, Costello and Batina, which add any two points with no branch. A program that
@@ -286,7 +318,8 @@ signs or checks over P-384 works out the multiples of the generator the first ti
 keeps. The hash of ECDSA, the number of each signature, the DER and every check of a length are SG's own. As
 with [encryption](crypto.md), a program that uses a key of this page carries that C, under the MIT licence of
 HACL\* and of fiat-crypto; one that does not carries none of it, and a program built with `--freestanding`
-cannot sign, check or exchange with these keys.
+cannot sign, check or exchange with these keys. A key of RSA works out a few numbers of its modulus and its primes
+once, as it is read, and keeps them.
 
 An Ed25519 key of small or mixed order, which RFC 8032 lets a verifier take or refuse, is taken, as by a verifier
 that does not multiply by the cofactor.

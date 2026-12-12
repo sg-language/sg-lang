@@ -1,0 +1,43 @@
+// RSA keys in DER that are read and that are refused, each with the message it is refused with
+// (choices 3117 and 3370). The lines of the input are `read` or `refused`, `private` or `public`,
+// a name, and the DER in hex; a key of 2,048 bits made for the test is read, and each refused one
+// is made from it or from a key of its own: a modulus out of 2,048 to 8,192 bits or even, a public
+// exponent that is not odd, at least 3 and below 2³², RSASSA-PSS and a NULL missing, more than two
+// primes, numbers missing or too many, and numbers that do not agree. A message never holds a byte
+// of a key.
+
+Result<void, IoError> main() {
+    string line = ""
+    while try Stdin.readLine(ref line) {
+        var parts = List<string>()
+        for part in line.split(" ") {
+            parts.add(part.clone())
+        }
+        var name = ""
+        for i in 2..parts.length() - 1 {
+            if i > 2 {
+                name.write(" ")
+            }
+            name.write(parts[i])
+        }
+        var der = Hex.decode(parts[parts.length() - 1]) ?? List<byte>()
+        string told = "read"
+        if parts[1] == "private" {
+            match PrivateKey.fromDer(der) {
+                Ok(_) => told = "read"
+                Error(e) => told = $"{e}".toString()
+            }
+        } else {
+            match PublicKey.fromDer(der) {
+                Ok(_) => told = "read"
+                Error(e) => told = $"{e}".toString()
+            }
+        }
+        if (parts[0] == "read") != (told == "read") {
+            print($"WRONG, {parts[0]} expected: {name}: {told}")
+        } else {
+            print($"{name}: {told}")
+        }
+    }
+    return Ok()
+}

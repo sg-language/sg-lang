@@ -3,7 +3,7 @@
 // the key or a `CryptoError.Key` that says what is wrong, never a panic. A key read is written again
 // and reads back as itself. The input is also put in a block of PEM of each label a key is read from,
 // as its Base64: what the block gives is what its DER gives, so the reader of PEM and the reader of
-// DER are held to each other.
+// DER are held to each other. RSA's keys (choice 3371) are among them: PKCS #1 in its own blocks.
 
 extern {
     void sgFuzzInput(raw byte target)
@@ -72,7 +72,7 @@ export int sgFuzz(nint length) {
         }
         Error(e) => told(e)
     }
-    for label in (List<string> { "PRIVATE KEY", "EC PRIVATE KEY" }) {
+    for label in (List<string> { "PRIVATE KEY", "EC PRIVATE KEY", "RSA PRIVATE KEY" }) {
         match PrivateKey.fromPem(block(label, bytes)) {
             Ok(key) => {
                 privateBack(key)
@@ -91,19 +91,23 @@ export int sgFuzz(nint length) {
         }
         Error(e) => told(e)
     }
-    match PublicKey.fromPem(block("PUBLIC KEY", bytes)) {
-        Ok(key) => {
-            publicBack(key)
-            if publicDer is null || key.toDer() != publicDer {
-                panic("a block `PUBLIC KEY` gives a key its DER does not")
+    // SPKI in a block `PUBLIC KEY`, RSA's own in a block `RSA PUBLIC KEY`: a key the DER gives is
+    // given by one of the two.
+    int givenBy = 0
+    for label in (List<string> { "PUBLIC KEY", "RSA PUBLIC KEY" }) {
+        match PublicKey.fromPem(block(label, bytes)) {
+            Ok(key) => {
+                publicBack(key)
+                if publicDer is null || key.toDer() != publicDer {
+                    panic($"a block `{label}` gives a key its DER does not")
+                }
+                givenBy += 1
             }
+            Error(e) => told(e)
         }
-        Error(e) => {
-            told(e)
-            if publicDer is not null {
-                panic($"a block `PUBLIC KEY` refuses a key its DER gives: {e}")
-            }
-        }
+    }
+    if publicDer is not null && givenBy != 1 {
+        panic($"a public key its DER gives is given by {givenBy} blocks of PEM, not by one")
     }
 
     // As a text of PEM.

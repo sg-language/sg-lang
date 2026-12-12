@@ -238,6 +238,13 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
    multiples read whole for each four bits of a scalar, and the multiples of the generator for its 96 places,
    about 203 KB, found the first time a program needs them.
 
+   *Built with the other half of the fourth slice ([choices 3368 to
+   3371](../../decisions/2026-12-12.md#signatures-rsa)):* `Signature.RsaPkcs1Sha256`, `RsaPkcs1Sha384`,
+   `RsaPkcs1Sha512`, `RsaPssSha256`, `RsaPssSha384` and `RsaPssSha512`, a key of RSA signing and checking by all
+   six. No SHA-1 and no SHA-224. PSS takes a salt as long as the hash and MGF1 with the same hash, and refuses
+   any other; PKCS #1 v1.5 is checked by writing the bytes again, with the NULL in its DigestInfo, and comparing
+   them all. A signature is as long as the modulus.
+
 10. **`ISigner`, for a key that is not in memory:** TLS and JWT sign through an interface that `PrivateKey`
     implements, so that a key kept by a cloud's key service or a hardware module signs without leaving it.
 
@@ -249,6 +256,13 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
     3117](../../decisions/2026-12-08.md#where-the-arithmetic-of-secrets-comes-from)).* A modulus has 2,048 to 8,192
     bits, the largest Go's TLS takes since 2023, since checking a larger one costs a server its time. Signing uses
     the constant-time exponentiation of HACL\* with the key blinded.
+
+    *Built with the other half of the fourth slice ([choice
+    3368](../../decisions/2026-12-12.md#signatures-rsa)):* HACL\*'s `Hacl_Bignum64` and no other of its files of
+    RSA; the paddings are SG's. A signature is made from the two primes apart (the Chinese remainder theorem),
+    each exponent blinded as dP + r·(p − 1) with r of 64 random bits, and is checked with the public exponent
+    before it is given. The numbers HACL\* works out of a modulus before each power are worked out once, when a
+    key is read, and kept with it. The public exponent is odd, at least 3 and below 2³² (choice 3370).
 
 12. **Key exchange:** `X25519` and `P256`, each a key made for one exchange and wiped after it; a public value
     from the other side that is not on its curve, or is the point of no value, is `Invalid`. The hybrid
@@ -278,8 +292,13 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
     `fromDer(read byte[] der)` reads the same, the form known by its shape (choice 3353), and `toPem()` and
     `toDer()` write a private key as PKCS #8 and a public key as SPKI, as OpenSSL writes them (choice 3352). The
     reader of DER and the reader and writer of PEM are `std.internal`, a module inside `std` that only its other
-    modules see (choice 3350); its Base64 has no branch and no table that depends on the bytes. PKCS #1
-    (`RSA PRIVATE KEY`) comes with RSA, in the other half.
+    modules see (choice 3350); its Base64 has no branch and no table that depends on the bytes.
+
+    *Built with the other half ([choice 3370](../../decisions/2026-12-12.md#signatures-rsa)):* PKCS #1's own
+    files of RSA (`RSA PRIVATE KEY`, `RSA PUBLIC KEY`), and RSA in PKCS #8 and SPKI. A key of more than two primes,
+    and one that names RSASSA-PSS in place of RSA, are not read. A private key is checked as it is read: its
+    primes make its modulus, qInv·q is 1 modulo p, and a signature it makes checks. A key of RSA is written as
+    PKCS #8 and SPKI, and is made from no parts: that comes with JWK.
 
 ## Passwords
 
@@ -392,7 +411,9 @@ time that does not depend on a secret is a test of safety, and runs from the sli
   with the other tests, for the comparison and for AES-GCM with and without the instructions of the processor;
   *with the third slice,* for a signature of ECDSA under two keys, which times the number SG makes from the key,
   over P-256 and over P-384, and for the public key of a key of P-384, which times SG's points with the key as
-  the scalar: a signature does not show them, its nonce being drawn afresh under either key.
+  the scalar: a signature does not show them, its nonce being drawn afresh under either key; *with the fourth,*
+  for a signature of RSA-2048 under two keys made for the test, measured a fiftieth as often as the others
+  ([choice 3371](../../decisions/2026-12-12.md#signatures-rsa)).
   It holds for a release build: a debug build makes no such promise ([choice 3334](../../decisions/2026-12-11.md#encryption-aes-gcm)).
 - **The bit of the processor for such time:** on ARM64 from ARMv8.4 (DIT), `std` sets it for the length of each
   operation on a secret and puts back what was there after it: HMAC and HKDF, `Bytes.equalInConstantTime`, the
@@ -428,8 +449,9 @@ The first four are built before the preview, the fifth after it (choices
 4. **Keys in files and RSA,** in two halves ([choice
    3347](../../decisions/2026-12-11.md#keys-in-files-pem-pkcs-8-sec-1-and-spki)). The first, *built on 11 December
    2026 (choices 3347 to 3353):* the reader of DER, PEM, PKCS #8, SEC 1 and SPKI for the keys of the third
-   slice, read and written. The other: RSA's signatures, its arithmetic and its own files of keys. `ISigner`
-   moved to the server of TLS (choice 3351).
+   slice, read and written. The other, *built on 12 December 2026 ([choices 3368 to
+   3371](../../decisions/2026-12-12.md#signatures-rsa)):* RSA's signatures, its arithmetic and its own files of
+   keys. `ISigner` moved to the server of TLS (choice 3351).
 5. **Passwords,** after the preview: Argon2id on its threads, PBKDF2 verified, a verification against nothing.
 
 With the part that needs each: SHA-1, PBKDF2, JWK, and ML-KEM-768 with the hybrid.

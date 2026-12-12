@@ -2,14 +2,13 @@
 
 The module `std.crypto`, inside the language's own module (see [`std`](../README.md)). A message sealed under a
 key both sides hold, with a tag that says nothing of it was changed: ChaCha20-Poly1305 (RFC 8439) and AES-GCM
-(NIST SP 800-38D). A message signed by a private key and checked by its public key: Ed25519 (RFC 8032) and ECDSA
-over P-256 and P-384 (FIPS 186-5). A secret two sides come to over the open network: X25519 (RFC 7748) and ECDH
+(NIST SP 800-38D). A message signed by a private key and checked by its public key: Ed25519 (RFC 8032), ECDSA
+over P-256 and P-384 (FIPS 186-5), and RSA with PKCS #1 v1.5 and PSS (RFC 8017). A secret two sides come to over the open network: X25519 (RFC 7748) and ECDH
 over P-256. The arithmetic is HACL\*'s where there is some, and fiat-crypto's for P-384, both proven correct
 ([choices 3115](../../../../design/decisions/2026-12-08.md#where-the-arithmetic-of-secrets-comes-from) and
 [3344](../../../../design/decisions/2026-12-11.md#signatures-ecdsa-over-p-384)); what is around it (the lengths,
-the key as a type, the errors, the DER of a signature, the points of P-384, the files of keys) is SG. A key is
-read from PEM and from DER (PKCS #8, SEC 1, SPKI) and written to them. RSA is the next half-slice of [the part of
-cryptography](../../../../design/directions/foundation/crypto.md).
+the key as a type, the errors, the DER of a signature, the points of P-384, the paddings of RSA, the files of
+keys) is SG. A key is read from PEM and from DER (PKCS #8, SEC 1, PKCS #1, SPKI) and written to them.
 
 Types: `ChaCha20Poly1305`, `Aes128Gcm`, `Aes256Gcm`, `CryptoError`, `Signature`, `PrivateKey`, `PublicKey`,
 `X25519`, `P256`. Every function, with a program that runs: [Encryption](https://sg-lang.org/library/crypto) and
@@ -25,7 +24,7 @@ The types are seen from every file of a program, with no `require` line and no `
 `crypto.sg` reaches HACL\* as a program reaches a C file of its own: an `extern "./hacl/chacha20poly1305.c"`
 block declares the two functions it calls, inside `unsafe`, and nothing outside the file sees them; `aes.sg`
 does the same with `extern "./hacl/aesgcm.c"`, `x25519.sg` with `x25519.c`, `p256.sg` with `p256.c`,
-`signature.sg` with `ed25519.c`, and `p384.sg` with `extern "./fiat/p384.c"`. A C file
+`signature.sg` with `ed25519.c`, `rsa.sg` with `bignum.c`, and `p384.sg` with `extern "./fiat/p384.c"`. A C file
 is a few `#include` lines that name the files of HACL\* or of fiat-crypto it is made of; those are in
 [`src/runtime/hacl/`](../../runtime/hacl/README.md) and [`src/runtime/fiat/`](../../runtime/fiat/README.md),
 byte for byte as their commits have them. No such file is on
@@ -116,6 +115,29 @@ a multiple of G is 96 additions and no doubling. An inverse is a power by Fermat
 itself is the scalar: the key 1 takes the point at infinity from 95 of the 96 tables. A choice of the entry
 that branched on it was found there at once (|t| = 54, then 132).
 
+## RSA
+
+`rsa.sg` signs and checks by RSA ([choices 3368 to
+3371](../../../../design/decisions/2026-12-12.md#signatures-rsa)). Its arithmetic is HACL\*'s `Hacl_Bignum64`,
+through `hacl/bignum.c`: a power modulo a number, in time that does not depend on the exponent where it is a
+secret, the reduction of a number, and the product, sum, difference and comparisons of numbers. A number is a
+`List<ulong>` of words of 64 bits, the lowest first. HACL\*'s functions that take a modulus work out a few
+numbers of it first (R² modulo it, and the inverse of its lowest word), which was most of the time of a check;
+`bignum.c` has the functions of `std` that work them out once (`sg_rsa_prepare`) and give them to the
+`_precomp` functions of HACL\* after (`sg_rsa_reduce`, `sg_rsa_power`, `sg_rsa_power_public`), so a key keeps
+them for its modulus and for each of its primes (`RsaModulus`).
+
+A signature is made from the two primes apart (the Chinese remainder theorem) and put together with Garner's
+formula; each exponent is blinded, dP + r·(p − 1) with r of 64 random bits, so that no two signatures raise to
+the same exponent. Each is raised to the public exponent and compared with what was signed before it is given:
+a fault while it was made (the attack of Boneh, DeMillo and Lipton) gives `Invalid`, not a signature that
+gives the key away. The paddings are SG's: PKCS #1 v1.5 is checked by writing the bytes the signature must hold
+again, its DigestInfo with the NULL, and comparing them all; PSS takes a salt as long as the hash and MGF1 with
+the same hash, and refuses any other. A key is read from PKCS #1 (`RSA PRIVATE KEY`, `RSA PUBLIC KEY`), from
+PKCS #8 and from SPKI, and is checked as it is: a modulus of 2,048 to 8,192 bits, a public exponent odd, at least
+3 and below 2³², primes whose product is the modulus, exponents below their numbers, qInv·q = 1 modulo p, and a
+signature it makes that checks, raised again by d itself. A key is written as PKCS #8 and SPKI.
+
 ## Keys in files
 
 `keys.sg` reads a private key from PKCS #8 and from SEC 1, and a public key from SPKI, and writes them as
@@ -145,7 +167,9 @@ Each file is read for a program that names one of its types.
   nothing (EverCrypt gives such an address to `memcpy`, and a NULL is not to be given it).
 - `x25519.sg`: `X25519`. `p256.sg`: `P256`, and the functions of C over P-256 the signatures call too.
 - `signature.sg`: `Signature`, `PublicKey`, `PrivateKey`, the number of RFC 6979, and DER.
-- `keys.sg`: the keys read from PKCS #8, SEC 1 and SPKI, and written to PKCS #8 and SPKI.
+- `keys.sg`: the keys read from PKCS #8, SEC 1, PKCS #1 and SPKI, and written to PKCS #8 and SPKI.
+- `rsa.sg`: RSA's keys, its paddings, its signatures and its DER. `hacl/bignum.c`: `Hacl_Bignum64` and the
+  functions of `std` that keep the numbers of a modulus.
 - `p384.sg`: the field, the scalars and the points of P-384, the tables of the generator, and ECDSA over it.
 - `fiat/p384.c`: the two files of fiat-crypto, its licence (they carry none of their own), and the functions
   of `std` over them.
@@ -156,8 +180,10 @@ Each file is read for a program that names one of its types.
 - `hacl/config.h`: where the assembly of HACL\* is compiled.
 
 The tests are in [`tests/std/crypto/`](../../../tests/std/crypto): the examples of RFC 8439, RFC 7748, RFC 8032
-and RFC 6979 (P-256 and P-384) and of the paper of GCM, the vectors of Wycheproof, every length of text up to 300 bytes (200 for AES-GCM, and longer ones) against
+and RFC 6979 (P-256 and P-384) and of the paper of GCM, the vectors of Wycheproof (RSA's signatures of PKCS #1
+v1.5 and of PSS, and its signing keys, whose PKCS #8 and SPKI are written again byte for byte), keys of RSA of
+odd shapes and every way one is refused, every length of text up to 300 bytes (200 for AES-GCM, and longer ones) against
 a hash worked out apart from SG, every bit of a sealed message changed in turn, the first keys of a program
 made by eight tasks at once, the lengths that are a panic, and what does not compile. `tests/golden.rs` runs
 those of AES-GCM once more without the instructions of the processor, and `tests/constant_time.rs` the test of
-time, which measures the signatures of ECDSA and the public key of P-384 too.
+time, which measures the signatures of ECDSA and of RSA and the public key of P-384 too.

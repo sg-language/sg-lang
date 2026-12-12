@@ -250,6 +250,7 @@ pub static STD_MODULES: &[StdModule] = &[
             ("crypto/signature.sg", include_str!("std/crypto/signature.sg"), &["Signature", "PublicKey", "PrivateKey"]),
             ("crypto/p384.sg", include_str!("std/crypto/p384.sg"), &["Signature", "PublicKey", "PrivateKey"]),
             ("crypto/keys.sg", include_str!("std/crypto/keys.sg"), &["PublicKey", "PrivateKey"]),
+            ("crypto/rsa.sg", include_str!("std/crypto/rsa.sg"), &["Signature", "PublicKey", "PrivateKey"]),
         ],
         types: &["ChaCha20Poly1305", "CryptoError", "Aes128Gcm", "Aes256Gcm", "X25519", "P256", "Signature", "PublicKey", "PrivateKey"],
     },

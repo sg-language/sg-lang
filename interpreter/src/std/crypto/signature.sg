@@ -2,7 +2,8 @@
 // 3335 to 3338, 3341 and 3342). A key knows its kind, and signs and checks by the algorithms of
 // its kind only: a token that names its own algorithm cannot turn a key of one kind into another.
 // The arithmetic is HACL*'s, and over P-384 fiat-crypto's with points of SG's own (choices 3115
-// and 3344); the hash of ECDSA, the nonce of RFC 6979 and the DER of its signature are SG's own.
+// and 3344); the hash of ECDSA, the nonce of RFC 6979 and the DER of its signature are SG's own,
+// as are the paddings of RSA and the sum of the halves of its signature (`rsa.sg`, choice 3368).
 
 // `sg_ed25519_sign` and `sg_ed25519_verify` are HACL*'s `Hacl_Ed25519_sign_expanded` and
 // `Hacl_Ed25519_verify`, with an address for a message that holds nothing (see `hacl/ed25519.c`).
@@ -13,7 +14,7 @@ extern "./hacl/ed25519.c" {
     bool Hacl_Impl_Ed25519_PointDecompress_point_decompress(raw ulong point, raw byte encoded)
 }
 
-// An algorithm of signature. More come (RSA), so a `match` outside `std` ends in `_`.
+// An algorithm of signature. More may come, so a `match` outside `std` ends in `_`.
 public open enum Signature : ICopyable, IEquatable, IFormattable {
     // Ed25519 (RFC 8032), pure: the message itself is signed. A signature is 64 bytes.
     Ed25519
@@ -24,6 +25,19 @@ public open enum Signature : ICopyable, IEquatable, IFormattable {
     // ECDSA over P-384 with SHA-384, TLS's `ecdsa_secp384r1_sha384` and JWT's `ES384`. A
     // signature is DER: 102 to 104 bytes, seldom fewer (choice 3343).
     EcdsaP384Sha384
+    // RSA with PKCS #1 v1.5 (RFC 8017, section 8.2) and SHA-256, TLS's `rsa_pkcs1_sha256` and
+    // JWT's `RS256`; SHA-384 and SHA-512 the same (`RS384`, `RS512`). A signature has as many
+    // bytes as the modulus, and the same message is signed the same way each time (choice 3369).
+    RsaPkcs1Sha256
+    RsaPkcs1Sha384
+    RsaPkcs1Sha512
+    // RSA with PSS (RFC 8017, section 8.1), SHA-256 and MGF1 over SHA-256, with a salt as long
+    // as the hash: TLS's `rsa_pss_rsae_sha256` and JWT's `PS256`; SHA-384 and SHA-512 the same
+    // (`PS384`, `PS512`). A signature with a salt of another length is `CryptoError.Invalid`
+    // (choice 3369).
+    RsaPssSha256
+    RsaPssSha384
+    RsaPssSha512
 }
 
 // The kind of a key, which says by which algorithms it signs.
@@ -31,6 +45,7 @@ enum KeyKind : ICopyable, IEquatable {
     Ed25519
     EcdsaP256
     EcdsaP384
+    Rsa
 }
 
 // A key that checks signatures. It is made from the bytes of a public key, which are checked to
@@ -40,6 +55,8 @@ public struct PublicKey {
     // Ed25519: the 32 bytes of the key; P-256: x and y, 32 bytes each; P-384: x and y, 48 bytes
     // each.
     List<byte> held
+    // RSA: the modulus and the exponent (`rsa.sg`).
+    RsaKey rsa
 
     // A key of Ed25519, from its 32 bytes (RFC 8032). Bytes that are not a point of the curve
     // are `CryptoError.Invalid`.
@@ -111,6 +128,7 @@ public struct PublicKey {
             Ed25519 => out.addAll(Ed25519Public[..])
             EcdsaP256 => out.addAll(P256Public[..])
             EcdsaP384 => out.addAll(P384Public[..])
+            Rsa => return rsaSpki(this.rsa)
         }
         out.addAll(this.held[..])
         return out
@@ -145,6 +163,12 @@ public struct PublicKey {
                     right = p384Verify(this.held[..], hash, r, s)
                 }
             }
+            RsaPkcs1Sha256 => right = this.kind == KeyKind.Rsa && rsaVerify(this.rsa, algorithm, message, signature)
+            RsaPkcs1Sha384 => right = this.kind == KeyKind.Rsa && rsaVerify(this.rsa, algorithm, message, signature)
+            RsaPkcs1Sha512 => right = this.kind == KeyKind.Rsa && rsaVerify(this.rsa, algorithm, message, signature)
+            RsaPssSha256 => right = this.kind == KeyKind.Rsa && rsaVerify(this.rsa, algorithm, message, signature)
+            RsaPssSha384 => right = this.kind == KeyKind.Rsa && rsaVerify(this.rsa, algorithm, message, signature)
+            RsaPssSha512 => right = this.kind == KeyKind.Rsa && rsaVerify(this.rsa, algorithm, message, signature)
         }
         if !right {
             return Error(CryptoError.Invalid)
@@ -171,6 +195,8 @@ public struct PrivateKey : IDisposable, IFormattable {
     // the seed, which a file holds; P-256 and P-384: the scalar, 32 or 48 bytes big-endian. In
     // memory of their own, as a key's are (choice 3329).
     List<byte> held
+    // RSA: n, e, d, p, q, dP, dQ and qInv (`rsa.sg`).
+    RsaKey rsa
 
     // A key of Ed25519, from its seed of 32 bytes (RFC 8032): every 32 bytes are one.
     public PrivateKey ed25519(read byte[32] seed) {
@@ -240,6 +266,10 @@ public struct PrivateKey : IDisposable, IFormattable {
                 out.addAll(PublicPrefix384[..])
                 out.addAll(this.publicKey().held[..])
             }
+            Rsa => {
+                System.timingEnd(was)
+                return rsaPkcs8(this.rsa)
+            }
         }
         System.timingEnd(was)
         return out
@@ -297,6 +327,7 @@ public struct PrivateKey : IDisposable, IFormattable {
                 System.timingEnd(was)
                 return PublicKey { kind = KeyKind.EcdsaP384, held = held }
             }
+            Rsa => return PublicKey { kind = KeyKind.Rsa, held = List<byte>(), rsa = rsaPublicOf(this.rsa) }
         }
     }
 
@@ -305,7 +336,10 @@ public struct PrivateKey : IDisposable, IFormattable {
     // bytes as its scalar has (32 over P-256, 48 over P-384) from `SecureRandom` for each
     // signature and mixes them into a nonce made from the key and
     // the message (choice 3338), so that neither a weak source of random bytes nor a fault that
-    // makes one nonce twice gives the key away.
+    // makes one nonce twice gives the key away. RSA signs by its two primes, each exponent
+    // blinded for the signature, and checks the signature with its public exponent before it is
+    // given (choice 3368); PKCS #1 v1.5 signs a message the same way each time, PSS draws a salt
+    // as long as its hash.
     public Result<List<byte>, CryptoError> sign(read this, Signature algorithm, read byte[] message) {
         match algorithm {
             Ed25519 => {
@@ -345,7 +379,21 @@ public struct PrivateKey : IDisposable, IFormattable {
                 Memory.zeroSecurely(ref noise)
                 return Ok(signature)
             }
+            RsaPkcs1Sha256 => return this.rsaSigned(algorithm, message)
+            RsaPkcs1Sha384 => return this.rsaSigned(algorithm, message)
+            RsaPkcs1Sha512 => return this.rsaSigned(algorithm, message)
+            RsaPssSha256 => return this.rsaSigned(algorithm, message)
+            RsaPssSha384 => return this.rsaSigned(algorithm, message)
+            RsaPssSha512 => return this.rsaSigned(algorithm, message)
         }
+    }
+
+    // The signature of RSA by `algorithm`, or `CryptoError.Invalid` for a key of another kind.
+    Result<List<byte>, CryptoError> rsaSigned(read this, Signature algorithm, read byte[] message) {
+        if this.kind != KeyKind.Rsa {
+            return Error(CryptoError.Invalid)
+        }
+        return rsaSign(this.rsa, algorithm, message)
     }
 
     // `***`: a key is never written.
@@ -355,6 +403,7 @@ public struct PrivateKey : IDisposable, IFormattable {
 
     void dispose(ref this) {
         Memory.zeroSecurely(ref this.held)
+        rsaWipe(ref this.rsa)
     }
 }
 

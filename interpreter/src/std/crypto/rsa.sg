@@ -1,0 +1,744 @@
+// RSA (RFC 8017): the signatures of PKCS #1 v1.5 and of PSS with SHA-256, SHA-384 and SHA-512, by
+// keys read from files and never made (choices 3117 and 3368 to 3371). The arithmetic is HACL*'s
+// (`Hacl_Bignum64`, proven correct, its exponentiation of a secret free of branches and of reads
+// of memory that depend on it); the paddings, MGF1, the checks of a key, the blinding of its
+// exponents and the sum of the two halves of a signature (the Chinese remainder theorem) are SG's.
+//
+// A number is its words of 64 bits, the lowest first; in a file and in a signature it is bytes,
+// big-endian.
+
+extern "./hacl/bignum.c" {
+    void sg_rsa_prepare(uint length, raw ulong modulus, raw ulong r2, raw ulong mu)
+    void sg_rsa_reduce(uint length, raw ulong modulus, raw ulong r2, ulong mu, raw ulong number, raw ulong out)
+    void sg_rsa_power(uint length, raw ulong modulus, raw ulong r2, ulong mu, raw ulong number, uint bits, raw ulong exponent, raw ulong out)
+    void sg_rsa_power_public(uint length, raw ulong modulus, raw ulong r2, ulong mu, raw ulong number, uint bits, raw ulong exponent, raw ulong out)
+    void Hacl_Bignum64_mul(uint length, raw ulong a, raw ulong b, raw ulong out)
+    ulong Hacl_Bignum64_add(uint length, raw ulong a, raw ulong b, raw ulong out)
+    void Hacl_Bignum64_sub_mod(uint length, raw ulong modulus, raw ulong a, raw ulong b, raw ulong out)
+    ulong Hacl_Bignum64_lt_mask(uint length, raw ulong a, raw ulong b)
+    ulong Hacl_Bignum64_eq_mask(uint length, raw ulong a, raw ulong b)
+}
+
+// What comes before the hash in the DigestInfo of PKCS #1 v1.5 (RFC 8017, section 9.2, note 1):
+// the algorithm with its NULL, and the tag and length of the hash.
+const byte[19] Sha256Info = { 0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20 }
+const byte[19] Sha384Info = { 0x30, 0x41, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02, 0x05, 0x00, 0x04, 0x30 }
+const byte[19] Sha512Info = { 0x30, 0x51, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03, 0x05, 0x00, 0x04, 0x40 }
+
+// The algorithm of an RSA key in SPKI and PKCS #8, `rsaEncryption` with its NULL (RFC 3279).
+const byte[15] RsaAlgorithm = { 0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00 }
+
+// The bits of a modulus SG reads (choice 3117).
+const nint RsaFewestBits = 2048
+const nint RsaMostBits = 8192
+
+// An odd modulus, with what HACL*'s arithmetic of Montgomery needs of it, found once when the key
+// is read (`sg_rsa_prepare`).
+struct RsaModulus {
+    List<ulong> n
+    List<ulong> r2
+    ulong mu
+}
+
+// The numbers of a key of RSA. A public key has n and e; a private key d, the primes p and q,
+// dP, dQ and qInv too, the last five in as many words as the larger prime needs.
+struct RsaKey {
+    RsaModulus n
+    ulong e
+    List<ulong> d
+    RsaModulus p
+    RsaModulus q
+    List<ulong> dP
+    List<ulong> dQ
+    List<ulong> qInv
+}
+
+// The modulus `n`, odd, with what its arithmetic needs.
+RsaModulus rsaModulus(List<ulong> n) {
+    nint length = n.length()
+    var r2 = List<ulong>.repeat(0, length)
+    var mu = ulong[1]
+    unsafe sg_rsa_prepare((uint)length, n.pointer(), r2.pointer(), mu.pointer())
+    return RsaModulus { n = n, r2 = r2, mu = mu[0] }
+}
+
+// A copy of a modulus, for a public key made of a private one.
+RsaModulus rsaCopy(read RsaModulus modulus) {
+    var n = List<ulong>.repeat(0, modulus.n.length())
+    n.copyFrom(modulus.n)
+    var r2 = List<ulong>.repeat(0, modulus.r2.length())
+    r2.copyFrom(modulus.r2)
+    return RsaModulus { n = n, r2 = r2, mu = modulus.mu }
+}
+
+// The public key of a key of RSA.
+RsaKey rsaPublicOf(read RsaKey key) {
+    return RsaKey { n = rsaCopy(key.n), e = key.e }
+}
+
+// Wipes the secrets of a private key.
+void rsaWipe(ref RsaKey key) {
+    Memory.zeroSecurely(ref key.d)
+    Memory.zeroSecurely(ref key.p.n)
+    Memory.zeroSecurely(ref key.p.r2)
+    Memory.zeroSecurely(ref key.q.n)
+    Memory.zeroSecurely(ref key.q.r2)
+    Memory.zeroSecurely(ref key.dP)
+    Memory.zeroSecurely(ref key.dQ)
+    Memory.zeroSecurely(ref key.qInv)
+    key.p.mu = 0
+    key.q.mu = 0
+}
+
+// --- Numbers ------------------------------------------------------------------------------------
+
+// The number of `bytes`, big-endian, in `count` words.
+List<ulong> rsaWords(read byte[] bytes, nint count) {
+    var out = List<ulong>.repeat(0, count)
+    nint length = bytes.length()
+    for i in 0..length {
+        out[i / 8] |= (ulong)bytes[length - 1 - i] << (int)(8 * (i % 8))
+    }
+    return out
+}
+
+// The bytes of `number`, big-endian, into all of `out`, which has room for every word of it that
+// is not zero.
+void rsaBytes(read ulong[] number, ref byte[] out) {
+    nint length = out.length()
+    for i in 0..length {
+        out[length - 1 - i] = (byte)(number[i / 8] >> (int)(8 * (i % 8)) & 0xff)
+    }
+}
+
+// The count of bits of `number`, which is not a secret.
+nint rsaBits(read ulong[] number) {
+    nint top = number.length()
+    while top > 0 && number[top - 1] == 0 {
+        top -= 1
+    }
+    if top == 0 {
+        return 0
+    }
+    ulong word = number[top - 1]
+    nint bits = 0
+    while word != 0 {
+        word >>= 1
+        bits += 1
+    }
+    return (top - 1) * 64 + bits
+}
+
+// The count of bits of a number of `bytes`, big-endian, with no zero before it.
+nint rsaBitsOfBytes(read byte[] bytes) {
+    if bytes.length() == 0 {
+        return 0
+    }
+    nint bits = 0
+    byte top = bytes[0]
+    while top != 0 {
+        top >>= 1
+        bits += 1
+    }
+    return (bytes.length() - 1) * 8 + bits
+}
+
+// Whether `a` and `b`, of `length` words each, are the same number, found in time that does not
+// depend on them.
+bool rsaSame(nint length, read List<ulong> a, read List<ulong> b) {
+    return unsafe Hacl_Bignum64_eq_mask((uint)length, a.pointer(), b.pointer()) != 0
+}
+
+// Whether `a` is below `b`, of `length` words each, found in time that does not depend on them.
+bool rsaBelow(nint length, read List<ulong> a, read List<ulong> b) {
+    return unsafe Hacl_Bignum64_lt_mask((uint)length, a.pointer(), b.pointer()) != 0
+}
+
+// `a` mod the modulus, `a` of twice its words.
+List<ulong> rsaReduced(read RsaModulus modulus, read List<ulong> a) {
+    nint length = modulus.n.length()
+    var out = List<ulong>.repeat(0, length)
+    unsafe sg_rsa_reduce((uint)length, modulus.n.pointer(), modulus.r2.pointer(), modulus.mu, a.pointer(), out.pointer())
+    return out
+}
+
+// `a` to the power of the secret `exponent`, below 2 to the `bits`, mod the modulus: `a` is below
+// it. The time does not depend on the exponent.
+List<ulong> rsaPower(read RsaModulus modulus, read List<ulong> a, nint bits, read List<ulong> exponent) {
+    nint length = modulus.n.length()
+    var out = List<ulong>.repeat(0, length)
+    unsafe sg_rsa_power((uint)length, modulus.n.pointer(), modulus.r2.pointer(), modulus.mu, a.pointer(), (uint)bits, exponent.pointer(), out.pointer())
+    return out
+}
+
+// `a` to the power of the public exponent `e` mod the modulus: `a` is below it.
+List<ulong> rsaPowerPublic(read RsaModulus modulus, read List<ulong> a, ulong e) {
+    nint length = modulus.n.length()
+    var out = List<ulong>.repeat(0, length)
+    var exponent = ulong[1] { e }
+    unsafe sg_rsa_power_public((uint)length, modulus.n.pointer(), modulus.r2.pointer(), modulus.mu, a.pointer(), 32, exponent.pointer(), out.pointer())
+    return out
+}
+
+// `a` · `b`, of the same count of words, in twice that count.
+List<ulong> rsaProduct(read List<ulong> a, read List<ulong> b) {
+    nint length = a.length()
+    var out = List<ulong>.repeat(0, 2 * length)
+    unsafe Hacl_Bignum64_mul((uint)length, a.pointer(), b.pointer(), out.pointer())
+    return out
+}
+
+// `a` + `b`, of the same count of words, in that count; the sum fits.
+List<ulong> rsaSum(read List<ulong> a, read List<ulong> b) {
+    nint length = a.length()
+    var out = List<ulong>.repeat(0, length)
+    _ = unsafe Hacl_Bignum64_add((uint)length, a.pointer(), b.pointer(), out.pointer())
+    return out
+}
+
+// The number of `length` words in twice as many, zeros above it.
+List<ulong> rsaWide(read List<ulong> number) {
+    nint length = number.length()
+    var out = List<ulong>.repeat(0, 2 * length)
+    out[..length].copyFrom(number)
+    return out
+}
+
+// --- Hashes and paddings ------------------------------------------------------------------------
+
+// The count of bytes of the hash of an algorithm of RSA: 32, 48 or 64; 0 for another algorithm.
+nint rsaHashSize(Signature algorithm) {
+    match algorithm {
+        RsaPkcs1Sha256 => return 32
+        RsaPssSha256 => return 32
+        RsaPkcs1Sha384 => return 48
+        RsaPssSha384 => return 48
+        RsaPkcs1Sha512 => return 64
+        RsaPssSha512 => return 64
+        _ => return 0
+    }
+}
+
+// Whether an algorithm of RSA is PSS's.
+bool rsaPss(Signature algorithm) {
+    return algorithm == Signature.RsaPssSha256 || algorithm == Signature.RsaPssSha384 || algorithm == Signature.RsaPssSha512
+}
+
+// The hash of `data` into `out`: SHA-256, SHA-384 or SHA-512 by its length, 32, 48 or 64 bytes.
+void rsaHash(read byte[] data, ref byte[] out) {
+    nint size = out.length()
+    if size == 32 {
+        out.copyFrom(Sha256.of(data))
+    } else if size == 48 {
+        out.copyFrom(Sha384.of(data))
+    } else {
+        out.copyFrom(Sha512.of(data))
+    }
+}
+
+// The hash of `message` by an algorithm of RSA, whose size `size` is.
+List<byte> rsaDigest(nint size, read byte[] message) {
+    var hash = List<byte>.repeat(0, size)
+    rsaHash(message, ref hash)
+    return hash
+}
+
+// `mask` XORed with the MGF1 of `seed` (RFC 8017, appendix B.2.1), by the hash whose size the
+// seed's is.
+void rsaMgf1(read byte[] seed, ref byte[] mask) {
+    nint size = seed.length()
+    var input = List<byte>.repeat(0, size + 4)
+    input[..size].copyFrom(seed)
+    var block = List<byte>.repeat(0, size)
+    nint done = 0
+    uint counter = 0
+    while done < mask.length() {
+        input[size] = (byte)(counter >> 24)
+        input[size + 1] = (byte)(counter >> 16 & 0xff)
+        input[size + 2] = (byte)(counter >> 8 & 0xff)
+        input[size + 3] = (byte)(counter & 0xff)
+        rsaHash(input, ref block)
+        nint take = size.min(mask.length() - done)
+        for i in 0..take {
+            mask[done + i] ^= block[i]
+        }
+        done += take
+        counter += 1
+    }
+}
+
+// The bytes PKCS #1 v1.5 signs for `hash` (EMSA-PKCS1-v1_5, RFC 8017, section 9.2), as many as
+// the modulus has, `length`: 0x00, 0x01, bytes 0xff, 0x00, then the DigestInfo of the hash.
+List<byte> rsaPkcs1Encoded(read byte[] hash, nint length) {
+    var out = List<byte>.repeat(0xff, length)
+    out[0] = 0
+    out[1] = 1
+    nint info = length - hash.length() - 19
+    out[info - 1] = 0
+    if hash.length() == 32 {
+        out[info..info + 19].copyFrom(Sha256Info)
+    } else if hash.length() == 48 {
+        out[info..info + 19].copyFrom(Sha384Info)
+    } else {
+        out[info..info + 19].copyFrom(Sha512Info)
+    }
+    out[info + 19..].copyFrom(hash)
+    return out
+}
+
+// The hash PSS makes of a message's `hash` and `salt` (RFC 8017, section 9.1.1, steps 5 and 6):
+// the hash of eight zeros, the message's hash and the salt.
+List<byte> rsaPssHash(read byte[] hash, read byte[] salt) {
+    nint size = hash.length()
+    var prefixed = List<byte>.repeat(0, 8 + size + salt.length())
+    prefixed[8..8 + size].copyFrom(hash)
+    prefixed[8 + size..].copyFrom(salt)
+    var out = List<byte>.repeat(0, size)
+    rsaHash(prefixed, ref out)
+    return out
+}
+
+// The bytes PSS signs for `hash` with `salt` (EMSA-PSS-ENCODE, RFC 8017, section 9.1.1), in
+// `length` bytes, the modulus's, of `bits` bits: the encoded message has `bits - 1` bits, so the
+// number is below the modulus, with a zero before it where it has a byte fewer.
+List<byte> rsaPssEncoded(read byte[] hash, read byte[] salt, nint bits, nint length) {
+    nint size = hash.length()
+    nint used = bits - 1
+    nint encoded = (used + 7) / 8
+    nint start = length - encoded
+    nint block = encoded - size - 1
+    var h = rsaPssHash(hash, salt)
+    var data = List<byte>.repeat(0, block)
+    data[block - salt.length() - 1] = 1
+    data[block - salt.length()..].copyFrom(salt)
+    rsaMgf1(h, ref data)
+    data[0] &= (byte)(0xff >> (int)(8 * encoded - used))
+    var out = List<byte>.repeat(0, length)
+    out[start..start + block].copyFrom(data)
+    out[start + block..start + block + size].copyFrom(h)
+    out[length - 1] = 0xbc
+    return out
+}
+
+// Whether `recovered`, the number a signature gives back in the bytes of the modulus, of `bits`
+// bits, is what PSS signs for `hash` with a salt as long as the hash (EMSA-PSS-VERIFY, RFC 8017,
+// section 9.1.2, choice 3369). Nothing here is secret.
+bool rsaPssHolds(read byte[] hash, read byte[] recovered, nint bits) {
+    nint size = hash.length()
+    nint used = bits - 1
+    nint encoded = (used + 7) / 8
+    nint start = recovered.length() - encoded
+    nint block = encoded - size - 1
+    if start == 1 && recovered[0] != 0 {
+        return false
+    }
+    if recovered[recovered.length() - 1] != 0xbc {
+        return false
+    }
+    byte kept = (byte)(0xff >> (int)(8 * encoded - used))
+    if (recovered[start] & ~kept) != 0 {
+        return false
+    }
+    var data = List<byte>.repeat(0, block)
+    data.copyFrom(recovered[start..start + block])
+    var h = List<byte>.repeat(0, size)
+    h.copyFrom(recovered[start + block..start + block + size])
+    rsaMgf1(h, ref data)
+    data[0] &= kept
+    nint zeros = block - size - 1
+    for i in 0..zeros {
+        if data[i] != 0 {
+            return false
+        }
+    }
+    if data[zeros] != 1 {
+        return false
+    }
+    var again = rsaPssHash(hash, data[zeros + 1..])
+    for i in 0..size {
+        if again[i] != h[i] {
+            return false
+        }
+    }
+    return true
+}
+
+// --- Signing and checking -----------------------------------------------------------------------
+
+// The signature of `message` by `algorithm` under the private key of RSA `key`: PKCS #1 v1.5
+// signs the same bytes each time, PSS draws a salt as long as the hash from `SecureRandom`
+// (choice 3369).
+Result<List<byte>, CryptoError> rsaSign(read RsaKey key, Signature algorithm, read byte[] message) {
+    nint size = rsaHashSize(algorithm)
+    nint bits = rsaBits(key.n.n)
+    nint bytes = (bits + 7) / 8
+    var hash = rsaDigest(size, message)
+    var encoded = List<byte>()
+    if rsaPss(algorithm) {
+        var salt = List<byte>.repeat(0, size)
+        SecureRandom.fill(ref salt)
+        encoded = rsaPssEncoded(hash, salt, bits, bytes)
+    } else {
+        encoded = rsaPkcs1Encoded(hash, bytes)
+    }
+    bool was = System.timingBegin()
+    var signature = rsaSigned(key, encoded)
+    System.timingEnd(was)
+    return signature
+}
+
+// The signature of `encoded`, as many bytes as the modulus has and a number below it, under the
+// private key `key`: m^d mod n, found by the Chinese remainder theorem (RFC 8017, section 5.1.2,
+// 2.b) as m^dP mod p and m^dQ mod q, each exponent blinded with a multiple of p − 1 (or q − 1)
+// chosen at random for this signature, so that what the time and the power of the machine give
+// away of one signature is of no use with another (choice 3368). The signature is checked with
+// the public exponent before it is given: one that a fault of the machine made would give the
+// primes away, and is `CryptoError.Invalid` instead. Every number made on the way is wiped.
+Result<List<byte>, CryptoError> rsaSigned(read RsaKey key, read byte[] encoded) {
+    nint length = key.n.n.length()
+    nint half = key.p.n.length()
+    // The message in twice the words of a prime: the modulus has no more.
+    var m = rsaWords(encoded, 2 * half)
+    var noise = byte[16]
+    SecureRandom.fill(ref noise)
+    var m1 = rsaHalf(key.p, m, key.dP, noise[..8])
+    var m2 = rsaHalf(key.q, m, key.dQ, noise[8..])
+    Memory.zeroSecurely(ref noise)
+    // h = qInv · (m1 − m2) mod p, and s = m2 + h · q, below n.
+    var wide = rsaWide(m2)
+    var m2p = rsaReduced(key.p, wide)
+    var difference = List<ulong>.repeat(0, half)
+    unsafe Hacl_Bignum64_sub_mod((uint)half, key.p.n.pointer(), m1.pointer(), m2p.pointer(), difference.pointer())
+    var product = rsaProduct(difference, key.qInv)
+    var h = rsaReduced(key.p, product)
+    var scaled = rsaProduct(h, key.q.n)
+    var s = rsaSum(scaled, wide)
+    var signature = List<ulong>.repeat(0, length)
+    signature.copyFrom(s[..length])
+    Memory.zeroSecurely(ref m1)
+    Memory.zeroSecurely(ref m2)
+    Memory.zeroSecurely(ref wide)
+    Memory.zeroSecurely(ref m2p)
+    Memory.zeroSecurely(ref difference)
+    Memory.zeroSecurely(ref product)
+    Memory.zeroSecurely(ref h)
+    Memory.zeroSecurely(ref scaled)
+    Memory.zeroSecurely(ref s)
+    // The check: s^e mod n is the message.
+    var message = List<ulong>.repeat(0, length)
+    message.copyFrom(m[..length])
+    var back = rsaPowerPublic(key.n, signature, key.e)
+    if !rsaSame(length, back, message) {
+        return Error(CryptoError.Invalid)
+    }
+    var out = List<byte>.repeat(0, encoded.length())
+    rsaBytes(signature, ref out)
+    return Ok(out)
+}
+
+// m^d mod the prime for the message `m` (in twice the words of the prime) and the exponent `d`
+// (dP or dQ), the exponent blinded: d + r · (prime − 1) gives the same power, for r the eight
+// random bytes of `noise`.
+List<ulong> rsaHalf(read RsaModulus prime, read List<ulong> m, read List<ulong> d, read byte[] noise) {
+    nint half = prime.n.length()
+    var reduced = rsaReduced(prime, m)
+    var below = List<ulong>.repeat(0, half)
+    below.copyFrom(prime.n)
+    below[0] -= 1
+    var r = rsaWords(noise, half)
+    var multiple = rsaProduct(below, r)
+    var wide = rsaWide(d)
+    var blinded = rsaSum(multiple, wide)
+    var out = rsaPower(prime, reduced, 64 * half + 64, blinded)
+    Memory.zeroSecurely(ref reduced)
+    Memory.zeroSecurely(ref below)
+    Memory.zeroSecurely(ref r)
+    Memory.zeroSecurely(ref multiple)
+    Memory.zeroSecurely(ref wide)
+    Memory.zeroSecurely(ref blinded)
+    return out
+}
+
+// Whether `signature` is one the private key of the public key of RSA `key` made over `message`
+// by `algorithm`: as long as the modulus, below it, and what its power by e gives back is what
+// the algorithm signs for the message's hash (choice 3369). PKCS #1 v1.5 writes the bytes it
+// signs again and compares them all, so no reading of them can take a forged one (Bleichenbacher,
+// 2006); PSS takes a salt as long as the hash, and no other.
+bool rsaVerify(read RsaKey key, Signature algorithm, read byte[] message, read byte[] signature) {
+    nint length = key.n.n.length()
+    nint bits = rsaBits(key.n.n)
+    nint bytes = (bits + 7) / 8
+    if signature.length() != bytes {
+        return false
+    }
+    var s = rsaWords(signature, length)
+    if !rsaBelow(length, s, key.n.n) {
+        return false
+    }
+    var m = rsaPowerPublic(key.n, s, key.e)
+    var recovered = List<byte>.repeat(0, bytes)
+    rsaBytes(m, ref recovered)
+    var hash = rsaDigest(rsaHashSize(algorithm), message)
+    if rsaPss(algorithm) {
+        return rsaPssHolds(hash, recovered, bits)
+    }
+    var expected = rsaPkcs1Encoded(hash, bytes)
+    for i in 0..bytes {
+        if expected[i] != recovered[i] {
+            return false
+        }
+    }
+    return true
+}
+
+// --- Keys -------------------------------------------------------------------------------------
+
+// A public key of RSA from its modulus and exponent as DER's INTEGERs hold them (`magnitude`,
+// big-endian with no zero before): a modulus that is odd, of 2,048 to 8,192 bits, and an exponent
+// that is odd, at least 3 and below 2³² (choices 3117 and 3370).
+Result<RsaKey, CryptoError> rsaPublicKey(read byte[] modulus, read byte[] exponent) {
+    nint bits = rsaBitsOfBytes(modulus)
+    if bits < RsaFewestBits || bits > RsaMostBits {
+        return Error(CryptoError.Key($"the modulus of the RSA key has {bits} bits, and SG reads one of 2,048 to 8,192".toString()))
+    }
+    if (modulus[modulus.length() - 1] & 1) == 0 {
+        return Error(CryptoError.Key("the modulus of the RSA key is even"))
+    }
+    if exponent.length() > 4 {
+        return Error(CryptoError.Key("the public exponent of the RSA key has more than 32 bits, and SG reads one below 2³²"))
+    }
+    ulong e = 0
+    for b in exponent {
+        e = e << 8 | b
+    }
+    if e < 3 || (e & 1) == 0 {
+        return Error(CryptoError.Key($"the public exponent of the RSA key is {e}, and SG reads one that is odd and at least 3".toString()))
+    }
+    return Ok(RsaKey { n = rsaModulus(rsaWords(modulus, (bits + 63) / 64)), e = e })
+}
+
+// The bytes a reader of DER holds.
+read byte[] rsaHeld(read byte[] der, DerReader reader) {
+    return der[reader.start()..reader.start() + reader.length()]
+}
+
+// A public key of RSA from PKCS #1 (RFC 8017, appendix A.1.1), whose bytes `reader` holds: a
+// SEQUENCE of the modulus and the public exponent, and nothing after it.
+Result<PublicKey, CryptoError> rsaPublicFromDer(read byte[] der, DerReader reader) {
+    var top = reader
+    var key = reader
+    var modulus = reader
+    var exponent = reader
+    if !top.next(der, DerSequence, ref key) || !top.isEmpty() || !key.unsigned(der, ref modulus) || !key.unsigned(der, ref exponent) || !key.isEmpty() {
+        return Error(CryptoError.Key("the RSA public key is not a SEQUENCE of two INTEGERs, its modulus and its exponent, in DER"))
+    }
+    var rsa = try rsaPublicKey(rsaHeld(der, modulus), rsaHeld(der, exponent))
+    return Ok(PublicKey { kind = KeyKind.Rsa, held = List<byte>(), rsa = rsa })
+}
+
+const string RsaPrimes = "the primes of the RSA key do not make its modulus"
+const string RsaBelowPrime = "an exponent or the coefficient of the RSA key is not below its prime"
+const string RsaBelowModulus = "the private exponent of the RSA key is not below its modulus"
+
+// A private key of RSA from PKCS #1 (RFC 8017, appendix A.1.2), whose bytes `reader` holds: its
+// version (0: two primes, choice 3370), n, e, d, p, q, dP, dQ and qInv. The key is checked before
+// it is taken: the public part as a public key's, p and q odd and their product n, d below n,
+// dP and qInv below p, dQ below q, qInv · q = 1 mod p, and a signature made with it, checked by e
+// and found again with d, so that a key whose numbers do not agree is refused here and not at
+// the first signature. Each check takes a time that does not depend on the secrets.
+Result<PrivateKey, CryptoError> rsaPrivateFromDer(read byte[] der, DerReader reader) {
+    var top = reader
+    var sequence = reader
+    int version = 0
+    if !top.next(der, DerSequence, ref sequence) || !top.isEmpty() || !sequence.small(der, ref version) {
+        return Error(CryptoError.Key("the RSA private key is not a SEQUENCE of DER that starts with its version"))
+    }
+    if version == 1 {
+        return Error(CryptoError.Key("the RSA key has more than two primes, and SG reads keys of two"))
+    }
+    if version != 0 {
+        return Error(CryptoError.Key($"the version of the RSA private key is {version}, not 0".toString()))
+    }
+    var parts = List<DerReader>()
+    for _ in 0..8 {
+        var part = reader
+        if !sequence.unsigned(der, ref part) {
+            return Error(CryptoError.Key("the RSA private key does not hold its eight numbers as INTEGERs of DER"))
+        }
+        parts.add(part)
+    }
+    if !sequence.isEmpty() {
+        return Error(CryptoError.Key("the RSA private key has more after its eight numbers"))
+    }
+    var key = try rsaPublicKey(rsaHeld(der, parts[0]), rsaHeld(der, parts[1]))
+    nint length = key.n.n.length()
+    nint pBits = rsaBitsOfBytes(rsaHeld(der, parts[3]))
+    nint qBits = rsaBitsOfBytes(rsaHeld(der, parts[4]))
+    nint half = (pBits.max(qBits) + 63) / 64
+    // Neither prime is 1, nor so small that n has more words than the two halves.
+    if 2 * half < length || pBits < 2 || qBits < 2 {
+        return Error(CryptoError.Key(RsaPrimes))
+    }
+    if parts[2].length() > 8 * length {
+        return Error(CryptoError.Key(RsaBelowModulus))
+    }
+    for i in 5..8 {
+        if parts[i].length() > 8 * half {
+            return Error(CryptoError.Key(RsaBelowPrime))
+        }
+    }
+    key.d = rsaWords(rsaHeld(der, parts[2]), length)
+    var p = rsaWords(rsaHeld(der, parts[3]), half)
+    var q = rsaWords(rsaHeld(der, parts[4]), half)
+    key.dP = rsaWords(rsaHeld(der, parts[5]), half)
+    key.dQ = rsaWords(rsaHeld(der, parts[6]), half)
+    key.qInv = rsaWords(rsaHeld(der, parts[7]), half)
+    // p and q odd and their product n, before their arithmetic is made, which asks for an odd
+    // modulus.
+    var product = rsaProduct(p, q)
+    bool primes = (p[0] & q[0] & 1) == 1 && rsaSame(2 * half, product, rsaPadded(key.n.n, 2 * half))
+    Memory.zeroSecurely(ref product)
+    if !primes {
+        Memory.zeroSecurely(ref p)
+        Memory.zeroSecurely(ref q)
+        rsaWipe(ref key)
+        return Error(CryptoError.Key(RsaPrimes))
+    }
+    key.p = rsaModulus(p)
+    key.q = rsaModulus(q)
+    var made = PrivateKey { kind = KeyKind.Rsa, held = List<byte>(), rsa = key }
+    try rsaConsistent(made.rsa)
+    return Ok(made)
+}
+
+// The number of `length` words in `count`, zeros above it.
+List<ulong> rsaPadded(read List<ulong> number, nint count) {
+    var out = List<ulong>.repeat(0, count)
+    out[..number.length()].copyFrom(number)
+    return out
+}
+
+// Whether the numbers of a private key of RSA whose primes make its modulus agree, as
+// `rsaPrivateFromDer` says.
+Result<void, CryptoError> rsaConsistent(read RsaKey key) {
+    nint length = key.n.n.length()
+    nint half = key.p.n.length()
+    if !rsaBelow(length, key.d, key.n.n) {
+        return Error(CryptoError.Key(RsaBelowModulus))
+    }
+    if !(rsaBelow(half, key.dP, key.p.n) && rsaBelow(half, key.dQ, key.q.n) && rsaBelow(half, key.qInv, key.p.n)) {
+        return Error(CryptoError.Key(RsaBelowPrime))
+    }
+    var one = List<ulong>.repeat(0, half)
+    one[0] = 1
+    var times = rsaProduct(key.qInv, key.q.n)
+    var reduced = rsaReduced(key.p, times)
+    bool inverse = rsaSame(half, reduced, one)
+    Memory.zeroSecurely(ref times)
+    Memory.zeroSecurely(ref reduced)
+    if !inverse {
+        return Error(CryptoError.Key("the coefficient of the RSA key is not the inverse of q modulo p"))
+    }
+    // A signature of PKCS #1 v1.5 over SHA-256 of no bytes, by the primes and checked by e, then
+    // found again with d.
+    nint bytes = (rsaBits(key.n.n) + 7) / 8
+    var hash = Sha256.of(List<byte>())
+    var encoded = rsaPkcs1Encoded(hash, bytes)
+    bool signs = false
+    match rsaSigned(key, encoded) {
+        Ok(signature) => {
+            var m = rsaWords(encoded, length)
+            var again = rsaPower(key.n, m, 64 * length, key.d)
+            signs = rsaSame(length, again, rsaWords(signature, length))
+        }
+        Error(_) => signs = false
+    }
+    if !signs {
+        return Error(CryptoError.Key("the exponents of the RSA key do not agree: a signature made with it does not check"))
+    }
+    return Ok()
+}
+
+// The DER of an element: its tag, its length in the fewest bytes, and `contents`.
+void rsaElement(ref List<byte> out, byte tag, read byte[] contents) {
+    nint length = contents.length()
+    out.add(tag)
+    if length < 0x80 {
+        out.add((byte)length)
+    } else if length < 0x100 {
+        out.add(0x81)
+        out.add((byte)length)
+    } else {
+        out.add(0x82)
+        out.add((byte)(length >> 8))
+        out.add((byte)(length & 0xff))
+    }
+    out.addAll(contents)
+}
+
+// The DER of an INTEGER that is not negative, of the words `number`: the fewest bytes, with a
+// zero before a first byte of 0x80 or more. The bytes it is made of are wiped.
+void rsaInteger(ref List<byte> out, read ulong[] number) {
+    var bytes = List<byte>.repeat(0, 8 * number.length() + 1)
+    rsaBytes(number, ref bytes[1..])
+    nint start = 0
+    while start < bytes.length() - 1 && bytes[start] == 0 && bytes[start + 1] < 0x80 {
+        start += 1
+    }
+    rsaElement(ref out, 0x02, bytes[start..])
+    Memory.zeroSecurely(ref bytes)
+}
+
+// A public key of RSA as PKCS #1 in DER: a SEQUENCE of its modulus and exponent.
+List<byte> rsaPublicDer(read RsaKey key) {
+    var inner = List<byte>()
+    rsaInteger(ref inner, key.n.n)
+    rsaInteger(ref inner, ulong[1] { key.e })
+    var out = List<byte>()
+    rsaElement(ref out, DerSequence, inner)
+    return out
+}
+
+// A public key of RSA as SPKI in DER (RFC 3279): the algorithm with its NULL, and the key of
+// PKCS #1 in a BIT STRING.
+List<byte> rsaSpki(read RsaKey key) {
+    var bits = List<byte> { 0 }
+    bits.addAll(rsaPublicDer(key))
+    var inner = List<byte>()
+    inner.addAll(RsaAlgorithm)
+    rsaElement(ref inner, 0x03, bits)
+    var out = List<byte>()
+    rsaElement(ref out, DerSequence, inner)
+    return out
+}
+
+// A private key of RSA as PKCS #8 in DER, as OpenSSL writes it: version 0, the algorithm, and
+// the key of PKCS #1 in an OCTET STRING. Each list a secret goes through has room for all of it
+// from the start, so none is moved and left behind, and each but the last is wiped.
+List<byte> rsaPkcs8(read RsaKey key) {
+    nint length = key.n.n.length()
+    nint half = key.p.n.length()
+    nint room = 2 * (8 * length + 4) + 5 * (8 * half + 4) + 64
+    var inner = List<byte>.withCapacity(room)
+    inner.addAll(byte[3] { 0x02, 0x01, 0x00 })
+    rsaInteger(ref inner, key.n.n)
+    rsaInteger(ref inner, ulong[1] { key.e })
+    rsaInteger(ref inner, key.d)
+    rsaInteger(ref inner, key.p.n)
+    rsaInteger(ref inner, key.q.n)
+    rsaInteger(ref inner, key.dP)
+    rsaInteger(ref inner, key.dQ)
+    rsaInteger(ref inner, key.qInv)
+    var sequence = List<byte>.withCapacity(room + 4)
+    rsaElement(ref sequence, DerSequence, inner)
+    Memory.zeroSecurely(ref inner)
+    var body = List<byte>.withCapacity(room + 32)
+    body.addAll(byte[3] { 0x02, 0x01, 0x00 })
+    body.addAll(RsaAlgorithm)
+    rsaElement(ref body, DerOctets, sequence)
+    Memory.zeroSecurely(ref sequence)
+    var out = List<byte>.withCapacity(room + 40)
+    rsaElement(ref out, DerSequence, body)
+    Memory.zeroSecurely(ref body)
+    return out
+}
