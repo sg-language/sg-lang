@@ -1,0 +1,170 @@
+---
+title: TLS
+description: TlsStream and TlsClientOptions, a client's connection of TLS 1.3 over any stream, the server checked by the roots a program trusts or a key it pins, and TlsError and TlsAlert.
+sidebar_position: 11.9
+---
+
+# TLS
+
+`TlsStream` speaks TLS 1.3 on the client's side over a stream that is open, a `TcpStream` as a rule. It
+checks the server's certificates the way [`Roots`](./certificates.md) checks a chain, and the stream it gives
+is an `IStream` itself. What is written goes out sealed, and what is read was opened and checked. It is in
+`std.tls`, inside the module `std`, and written in SG over the hashes, ciphers and signatures of `std`.
+
+| Signature | What it does |
+|---|---|
+| `async Result<TlsStream<S>, TlsError> TlsStream.connectAsync(S stream, read string host, read TlsClientOptions options, read CancellationToken token)` | Opens TLS over the stream to `host`, a name of DNS or an address, and checks the server as the options say; within 10 seconds when no token is given. A handshake that fails closes the stream and says why |
+| `read string? tls.protocol()` | The protocol the server chose by ALPN, or `null` |
+| `read TlsError? tls.error()` | Why the connection broke, once a read or a write gave `IoError.InvalidData` |
+| `readBytesAsync`, `writeBytesAsync`, `writePiecesAsync`, `flushAsync`, `closeAsync` | Those of [`IStream`](./files.md#the-contracts-of-a-stream), and the same without `Async`, on the thread |
+
+The stream wrapped is any `IStream`, and is the `S` of `TlsStream<S>`: a `TcpStream`, a `UnixStream`, or a
+stream a program wrote, as one that sends a message first and then the handshake on the same connection.
+
+`TlsClientOptions` is built field by field:
+
+| Field | What it says |
+|---|---|
+| `Roots? roots` | The roots the server's chain must lead to, its first certificate being for `host`, at this time |
+| `PublicKey? pinnedKey` | The key the server's first certificate must hold. Alone, it is the whole check, with no time, name or path, for a server whose certificate cannot be checked otherwise; with `roots`, both are checked |
+| `List<string> protocols` | The protocols offered by ALPN (RFC 7301), the one preferred first: `h2`, `http/1.1`. Each is 1 to 255 bytes |
+
+Options with neither `roots` nor `pinnedKey` are `TlsError.Io(IoError.InvalidInput)`, and nothing is sent.
+There is no option that takes any certificate: a test reaches a server of its own by naming its certificate
+as the root.
+
+`TlsError` is an `open` union, so a `match` on it ends in `_`:
+
+| Variant | What it says |
+|---|---|
+| `Io(IoError error)` | The stream failed; a token was cancelled or the handshake took 10 seconds (`Cancelled`); the options or the name cannot be used (`InvalidInput`); the stream ended without the server's `CloseNotify` (`InvalidData`) |
+| `AlertSent(TlsAlert alert)` | The server broke the protocol, and the client ended the connection with this alert |
+| `AlertReceived(TlsAlert alert)` | The server ended the connection with this alert |
+| `Certificate(CertificateError error)` | The server's certificate is refused, as `roots.check` says; a pinned key it does not hold is `NoPathToRoot` |
+
+`TlsAlert` is an `open` enum of the alerts of RFC 8446 by their names, `CloseNotify`, `UnexpectedMessage`,
+`BadRecordMac`, `HandshakeFailure`, `BadCertificate`, `DecodeError`, `DecryptError`, `ProtocolVersion`,
+`NoApplicationProtocol` and the others, their codes their numbers; a code TLS 1.3 does not name is `Unknown`.
+
+## Opening a connection
+
+The program asks a server for its page and prints the first line of the answer. Given a file of roots and a
+name (`sg example.sg roots.pem example.com`), it reaches that server on the internet, as a client of HTTP
+would. Without them it reaches a server of its own that answers in plain text, as one that does not speak TLS,
+and the handshake ends there.
+
+```sg
+// The first line of the answer to `GET /` over HTTPS.
+async Result<string, IoError> firstLine(string address, string host, read TlsClientOptions options) {
+    var tcp = try await TcpStream.connectAsync(address)
+    var tls = match await TlsStream.connectAsync(tcp, host, options) {
+        Ok(opened) => opened
+        Error(e) => return Ok($"refused: {e}".toString())
+    }
+    try await tls.writeBytesAsync($"GET / HTTP/1.1\r\nhost: {host}\r\nconnection: close\r\n\r\n".toString().asBytes())
+    var answer = List<byte>()
+    var buffer = byte[4096]
+    while true {
+        var n = try await tls.readBytesAsync(ref buffer)
+        if n == 0 {
+            break
+        }
+        answer.addAll(buffer[..n])
+    }
+    try await tls.closeAsync()
+    var end = answer.indexOf("\r\n".asBytes()) ?? answer.length()
+    return Ok((string.fromUtf8(answer[..end]) ?? "not text").clone())
+}
+
+// A server here that answers in plain text, as one that does not speak TLS: it reads the client's
+// hello, answers, and waits for the client to go.
+async Result<void, IoError> plainServer(TcpListener listener) {
+    var conn = try await listener.acceptAsync()
+    var buffer = byte[1024]
+    _ = try await conn.readBytesAsync(ref buffer)
+    try await conn.writeBytesAsync("HTTP/1.1 400 Bad Request\r\n\r\n".asBytes())
+    while try await conn.readBytesAsync(ref buffer) > 0 {
+    }
+    return Ok()
+}
+
+async Result<void, IoError> main(List<string> args) {
+    // `sg example.sg roots.pem example.com` reaches a server of the internet, checked by the
+    // roots of the file.
+    if args.length() == 2 {
+        var roots = match Roots.fromPem(try await File.readTextAsync(args[0])) {
+            Ok(given) => given
+            Error(e) => {
+                print(e)
+                return Ok()
+            }
+        }
+        var options = TlsClientOptions { roots = roots, protocols = List<string> { "http/1.1" } }
+        print(try await firstLine($"{args[1]}:443".toString(), args[1].clone(), options))
+        return Ok()
+    }
+    // Without them, a server here that does not speak TLS.
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var server = plainServer(listener)
+    var options = TlsClientOptions {}
+    match PublicKey.ed25519(byte[32](1)) {
+        Ok(key) => options.pinnedKey = key
+        Error(e) => print(e)
+    }
+    print(try await firstLine(address, "localhost", options))
+    try await server
+    return Ok()
+}
+```
+
+It prints:
+
+```text
+refused: this side sent the alert UnexpectedMessage
+```
+
+and, given Mozilla's roots (the file `cacert.pem` that curl publishes) and `example.com`, `HTTP/1.1 200 OK`.
+The options are made once and lent to each connection.
+
+## What the client speaks
+
+- **TLS 1.3 alone, for now.** A server that answers with TLS 1.2 is refused with `ProtocolVersion`; TLS 1.2
+  comes next, with ECDHE and an AEAD only. Nothing older is ever spoken.
+- **The suites** TLS_AES_128_GCM_SHA256, TLS_AES_256_GCM_SHA384 and TLS_CHACHA20_POLY1305_SHA256, AES first
+  where the processor has its instructions, ChaCha20 first where it has not; the server chooses.
+- **The key exchange** X25519, its share in the first hello, and P-256 when the server asks for it.
+- **The signatures** of a server, ECDSA over P-256 and P-384, Ed25519, and RSA-PSS; RSA with PKCS #1 v1.5 for
+  the certificates alone, as TLS 1.3 says.
+- **SNI and ALPN.** The name reached goes in the hello, unless it is an address. A protocol the server chooses
+  that was not offered ends the handshake.
+- **No early data and no resuming.** A ticket the server sends is passed over; each connection makes its own
+  keys.
+- **Key updates.** The client takes the server's, and updates its own when asked and after 2^24 records
+  under one key.
+- **A certificate asked of the client.** The client has none to give, and says so with an empty one, as
+  TLS 1.3 allows; the server then goes on or ends the connection.
+
+## The limits
+
+Nothing the server sends is read without a bound:
+
+| What | Most |
+|---|---|
+| The handshake, when no token is given | 10 seconds |
+| A message of the handshake | 64 KB |
+| Certificates in a chain | 10 |
+| A record | 16 KB of text, as TLS says |
+| Records with nothing in them, in a row | 16 |
+| Key updates from the server | 32 for each gigabyte read |
+
+A server past one is sent its alert, and the connection ends.
+
+## The end of a connection
+
+`closeAsync` sends the client's `CloseNotify` and closes the stream under it. A read after the server's
+`CloseNotify` gives 0, the end. A stream that ends without it gives `IoError.InvalidData`, with
+`TlsError.Io(IoError.InvalidData)` from `error()`: what came may have been cut short by someone between, and a
+client cannot tell. Some servers close that way after an answer (Google's front ends, as OpenSSL reports
+too). A client of HTTP reads an answer by its length or its chunks, so it stops at the answer's end and never
+reads to the close.

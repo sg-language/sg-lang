@@ -1,0 +1,64 @@
+// The client of `run.sh`: opens TLS to a server of OpenSSL or Go and says in one line what came.
+//   sg client.sg get <roots.pem> <address> <name> [protocol...]    a request of HTTP/1.0, its answer read to the end
+//   sg client.sg echo <roots.pem> <address> <name> [protocol...]   1 MiB written and read back
+async Result<void, IoError> main(List<string> args) {
+    var pem = try await File.readTextAsync(args[1])
+    var roots = match Roots.fromPem(pem) {
+        Ok(given) => given
+        Error(e) => {
+            print($"roots: {e}")
+            return Ok()
+        }
+    }
+    var options = TlsClientOptions { roots = roots }
+    for protocol in args[4..] {
+        options.protocols.add(protocol.clone())
+    }
+    var tcp = try await TcpStream.connectAsync(args[2])
+    var tls = match await TlsStream.connectAsync(tcp, args[3], options) {
+        Ok(opened) => opened
+        Error(e) => {
+            print($"refused: {e}")
+            return Ok()
+        }
+    }
+    var said = $"connected, protocol {tls.protocol() ?? "none"}".toString()
+    if args[0] == "get" {
+        try await tls.writeBytesAsync("GET / HTTP/1.0\r\n\r\n".asBytes())
+        var all = List<byte>()
+        var buffer = byte[4096]
+        while true {
+            var n = try await tls.readBytesAsync(ref buffer)
+            if n == 0 {
+                break
+            }
+            all.addAll(buffer[..n])
+        }
+        var text = string.fromUtf8(all) ?? ""
+        print($"{said}, {(text.startsWith("HTTP/1.0 200 ok") ? "200" : "no answer")}, then the end")
+    } else {
+        nint size = 1048576
+        var data = List<byte>.withCapacity(size)
+        for i in 0..size {
+            data.add((byte)(i * 7 % 251))
+        }
+        var back = List<byte>.repeat(0, size)
+        nint written = 0
+        nint got = 0
+        while got < size {
+            if written < size {
+                nint count = (size - written).min(70001)
+                try await tls.writeBytesAsync(data[written..written + count])
+                written += count
+            }
+            var n = try await tls.readBytesAsync(ref back[got..])
+            if n == 0 {
+                break
+            }
+            got += n
+        }
+        print($"{said}, {got} bytes back, {(back[..] == data[..] ? "the same" : "not the same")}")
+    }
+    try await tls.closeAsync()
+    return Ok()
+}

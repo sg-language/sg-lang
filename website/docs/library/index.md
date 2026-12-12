@@ -126,6 +126,7 @@ with neither is called on the type (`Duration.fromSeconds(1)`). A `Result<T, E>`
 - [Encryption](./crypto.md): `ChaCha20Poly1305`, `Aes128Gcm` and `Aes256Gcm`, a message sealed under a key and opened only when nothing of it was changed, and `CryptoError`.
 - [Signatures and key exchange](./signatures.md): `PrivateKey`, `PublicKey` and `Signature`, a message signed by one key and checked by another, and `X25519` and `P256`, a secret two sides come to over the open network.
 - [Certificates](./certificates.md): `Certificate`, `Roots` and `CertificateError`, certificates of X.509 read from PEM and DER, and a chain of them checked against the roots a program trusts.
+- [TLS](./tls.md): `TlsStream` and `TlsClientOptions`, a client's connection of TLS 1.3 over any stream, the server checked by the roots a program trusts or a key it pins, and `TlsError` and `TlsAlert`.
 - [Log](./log.md): `Log` and `LogLevel`, lines of a log to the standard error, never read for anything in them.
 - [The network](./network.md): `TcpListener` and `TcpStream`, `UnixListener` and `UnixStream` for sockets of
   the machine, `UdpSocket` and `Received` for datagrams, and `SocketAddress`.

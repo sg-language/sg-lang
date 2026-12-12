@@ -1,0 +1,878 @@
+// The client of TLS 1.3 (choices 3372 to 3374 and 3379 to 3382) against a server this test plays,
+// written here with the hashes, HKDF, ciphers and signatures of `std`, over a connection of the
+// loopback. The server's certificates and keys are those `server.sh` made, given on the input.
+//
+// Each case is a plan for the server: the handshake as it should be, with each suite, a request to
+// try again with P-256 or with a cookie, servers of P-256, RSA-2048 and Ed25519, a certificate asked
+// of the client, the messages one byte to a record, a ticket, a key update, text both ways; and the
+// server breaking the protocol in one place each: a hello of TLS 1.2, another session, a suite not
+// offered, a message that runs past the change of keys, an extension not asked for (the
+// EncryptedExtensions of RFC 8448, with its `record_size_limit`), a protocol not offered, a
+// certificate with an extension, eleven certificates, a signature or a Finished changed, a scheme
+// of PKCS #1 v1.5, a message longer than 64 KB, a record longer than TLS allows, text before the
+// handshake ends, a change of cipher spec after it, seventeen empty records, an alert, the stream
+// ended without `CloseNotify`. And the client's own checks: the roots, a pinned key alone, a wrong
+// one, the name, options that check nothing, a name that is not one, a token cancelled.
+
+const byte[32] RetryRandom = { 0xcf, 0x21, 0xad, 0x74, 0xe5, 0x9a, 0x61, 0x11, 0xbe, 0x1d, 0x8c, 0x02, 0x1e, 0x65, 0xb8, 0x91, 0xc2, 0xa2, 0x11, 0x16, 0x7a, 0xbb, 0x8c, 0x5e, 0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c }
+
+// The EncryptedExtensions of RFC 8448 section 3: supported_groups, record_size_limit, server_name.
+const byte[40] Rfc8448Extensions = { 0x00, 0x0a, 0x00, 0x14, 0x00, 0x12, 0x00, 0x1d, 0x00, 0x17, 0x00, 0x18, 0x00, 0x19, 0x01, 0x00, 0x01, 0x01, 0x01, 0x02, 0x01, 0x03, 0x01, 0x04, 0x00, 0x1c, 0x00, 0x02, 0x40, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 }
+
+// What the server does, and breaks.
+struct Plan : IClonable {
+    string name = ""
+    ushort suite = 0x1301
+    string server = "p256"
+    bool retry = false
+    bool retryCookie = false
+    bool retryTwice = false
+    bool tls12 = false
+    bool wrongSession = false
+    bool otherSuite = false
+    bool helloWithMore = false
+    string alpn = ""
+    bool rfc8448Extensions = false
+    bool askCertificate = false
+    nint certificates = 1
+    bool certificateExtension = false
+    bool badSignature = false
+    bool pkcs1Verify = false
+    bool badFinished = false
+    bool oneByteRecords = false
+    bool hugeMessage = false
+    bool hugeRecord = false
+    bool textEarly = false
+    bool changeAfter = false
+    int emptyRecords = 0
+    bool ticket = false
+    bool keyUpdate = false
+    bool echo = false
+    nint bulk = 0
+    bool closeNotify = true
+    bool alert = false
+    bool silent = false
+    bool plainHttp = false
+    // The client's side: the name it reaches, and how it checks.
+    string host = "server.example.com"
+    bool roots = true
+    string pin = ""
+    List<string> protocols = List<string>()
+}
+
+// ---- the server's records
+
+union Aead {
+    A128(Aes128Gcm key)
+    A256(Aes256Gcm key)
+    Cc(ChaCha20Poly1305 key)
+}
+
+struct Direction {
+    Aead key
+    byte[12] iv
+    ulong sequence
+
+    byte[12] nonce(read this) {
+        var nonce = this.iv
+        for i in 0..8 {
+            nonce[11 - i] ^= (byte)(this.sequence >> (8 * i) & 0xff)
+        }
+        return nonce
+    }
+}
+
+bool wideOf(ushort suite) {
+    return suite == 0x1302
+}
+
+List<byte> extract(bool wide, read byte[] salt, read byte[] input) {
+    var out = List<byte>()
+    if wide {
+        out.addAll(Hkdf.sha384Extract(salt, input))
+    } else {
+        out.addAll(Hkdf.sha256Extract(salt, input))
+    }
+    return out
+}
+
+List<byte> expandLabel(bool wide, read byte[] secret, read string label, read byte[] context, nint length) {
+    var info = List<byte>()
+    info.add((byte)(length >> 8))
+    info.add((byte)(length & 0xff))
+    info.add((byte)(6 + label.length()))
+    info.addAll("tls13 ".asBytes())
+    info.addAll(label.asBytes())
+    info.add((byte)context.length())
+    info.addAll(context)
+    var out = List<byte>.repeat(0, length)
+    if wide {
+        Hkdf.sha384Expand(secret, info, ref out[..])
+    } else {
+        Hkdf.sha256Expand(secret, info, ref out[..])
+    }
+    return out
+}
+
+List<byte> hashOf(bool wide, read byte[] data) {
+    var out = List<byte>()
+    if wide {
+        out.addAll(Sha384.of(data))
+    } else {
+        out.addAll(Sha256.of(data))
+    }
+    return out
+}
+
+List<byte> hmacOf(bool wide, read byte[] key, read byte[] data) {
+    var out = List<byte>()
+    if wide {
+        out.addAll(Hmac.sha384(key, data))
+    } else {
+        out.addAll(Hmac.sha256(key, data))
+    }
+    return out
+}
+
+Direction directionOf(ushort suite, read byte[] secret) {
+    bool wide = wideOf(suite)
+    var iv = byte[12]
+    iv.copyFrom(expandLabel(wide, secret, "iv", List<byte>(), 12))
+    if suite == 0x1301 {
+        var key = byte[16]
+        key.copyFrom(expandLabel(wide, secret, "key", List<byte>(), 16))
+        return Direction { key = Aead.A128(Aes128Gcm(key)), iv = iv, sequence = 0 }
+    }
+    var key = byte[32]
+    key.copyFrom(expandLabel(wide, secret, "key", List<byte>(), 32))
+    if suite == 0x1302 {
+        return Direction { key = Aead.A256(Aes256Gcm(key)), iv = iv, sequence = 0 }
+    }
+    return Direction { key = Aead.Cc(ChaCha20Poly1305(key)), iv = iv, sequence = 0 }
+}
+
+void put16(ref List<byte> m, nint value) {
+    m.add((byte)(value >> 8 & 0xff))
+    m.add((byte)(value & 0xff))
+}
+
+void put24(ref List<byte> m, nint value) {
+    m.add((byte)(value >> 16 & 0xff))
+    m.add((byte)(value >> 8 & 0xff))
+    m.add((byte)(value & 0xff))
+}
+
+List<byte> messageOf(byte kind, read byte[] body) {
+    var m = List<byte>()
+    m.add(kind)
+    put24(ref m, body.length())
+    m.addAll(body)
+    return m
+}
+
+struct Received {
+    byte kind
+    List<byte> text
+}
+
+// The server's side of one connection.
+struct Server {
+    TcpStream conn
+    Direction? reading
+    Direction? writing
+    List<byte> transcript
+    bool wide
+
+    async Result<void, IoError> readExactly(ref this, ref byte[] into) {
+        nint got = 0
+        while got < into.length() {
+            var n = try await this.conn.readBytesAsync(ref into[got..])
+            if n == 0 {
+                return Error(IoError.ConnectionReset)
+            }
+            got += n
+        }
+        return Ok()
+    }
+
+    // The next record, opened when the client's keys are set; a change of cipher spec is passed
+    // over.
+    async Result<Received, IoError> next(ref this) {
+        while true {
+            var header = byte[5]
+            try await this.readExactly(ref header)
+            nint length = (nint)header[3] << 8 | (nint)header[4]
+            var body = List<byte>.repeat(0, length)
+            try await this.readExactly(ref body[..])
+            if header[0] == 20 {
+                continue
+            }
+            match this.reading.take() {
+                null => return Ok(Received { kind = header[0], text = body })
+                var direction => {
+                    var plain = List<byte>.repeat(0, length - 16)
+                    var nonce = direction.nonce()
+                    Result<void, CryptoError> opened = Ok()
+                    match read direction.key {
+                        A128(key) => opened = key.open(nonce, body, header, ref plain[..])
+                        A256(key) => opened = key.open(nonce, body, header, ref plain[..])
+                        Cc(key) => opened = key.open(nonce, body, header, ref plain[..])
+                    }
+                    direction.sequence += 1
+                    this.reading = direction
+                    if opened is Error(_) {
+                        return Error(IoError.InvalidData)
+                    }
+                    nint end = plain.length()
+                    while end > 0 && plain[end - 1] == 0 {
+                        end -= 1
+                    }
+                    var text = List<byte>()
+                    text.addAll(plain[..end - 1])
+                    return Ok(Received { kind = plain[end - 1], text = text })
+                }
+            }
+        }
+    }
+
+    // `text` as one record of the kind `kind`, sealed once the server's keys are set.
+    async Result<void, IoError> send(ref this, byte kind, read byte[] text) {
+        var record = List<byte>()
+        match this.writing.take() {
+            null => {
+                record.add(kind)
+                put16(ref record, 0x0303)
+                put16(ref record, text.length())
+                record.addAll(text)
+            }
+            var direction => {
+                var inner = List<byte>()
+                inner.addAll(text)
+                inner.add(kind)
+                record.add(23)
+                put16(ref record, 0x0303)
+                put16(ref record, inner.length() + 16)
+                var header = byte[5]
+                header.copyFrom(record[..5])
+                var sealed = List<byte>.repeat(0, inner.length() + 16)
+                var nonce = direction.nonce()
+                match read direction.key {
+                    A128(key) => key.seal(nonce, inner, header, ref sealed[..])
+                    A256(key) => key.seal(nonce, inner, header, ref sealed[..])
+                    Cc(key) => key.seal(nonce, inner, header, ref sealed[..])
+                }
+                direction.sequence += 1
+                this.writing = direction
+                record.addAll(sealed)
+            }
+        }
+        try await this.conn.writeBytesAsync(record)
+        return Ok()
+    }
+
+    // Messages of the handshake: one record for all, or a record for each byte.
+    async Result<void, IoError> sendHandshake(ref this, read byte[] messages, bool oneByte) {
+        if !oneByte {
+            nint at = 0
+            while at < messages.length() {
+                nint count = (messages.length() - at).min(16384)
+                try await this.send(22, messages[at..at + count])
+                at += count
+            }
+            return Ok()
+        }
+        for i in 0..messages.length() {
+            try await this.send(22, messages[i..i + 1])
+        }
+        return Ok()
+    }
+
+    // The next message of the handshake, from records of the kind 22.
+    async Result<List<byte>, IoError> message(ref this, ref List<byte> pending) {
+        while true {
+            if pending.length() >= 4 {
+                nint size = (nint)pending[1] << 16 | (nint)pending[2] << 8 | (nint)pending[3]
+                if pending.length() >= 4 + size {
+                    var message = List<byte>()
+                    message.addAll(pending[..4 + size])
+                    var rest = List<byte>()
+                    rest.addAll(pending[4 + size..])
+                    pending = rest
+                    return Ok(message)
+                }
+            }
+            var record = try await this.next()
+            if record.kind == 21 {
+                return Error(IoError.Other(1000 + (int)record.text[1]))
+            }
+            if record.kind != 22 {
+                return Error(IoError.InvalidData)
+            }
+            pending.addAll(record.text)
+        }
+    }
+}
+
+// What a client's hello offers: its session, the keyShare of X25519 or P-256, and the protocols.
+struct Hello {
+    List<byte> session
+    ushort group
+    List<byte> keyShare
+    nint protocols
+}
+
+Hello helloOf(read byte[] message) {
+    var hello = Hello { session = List<byte>(), group = 0, keyShare = List<byte>(), protocols = 0 }
+    nint at = 4 + 2 + 32
+    nint session = (nint)message[at]
+    hello.session.addAll(message[at + 1..at + 1 + session])
+    at += 1 + session
+    at += 2 + ((nint)message[at] << 8 | (nint)message[at + 1])
+    at += 1 + (nint)message[at]
+    nint end = at + 2 + ((nint)message[at] << 8 | (nint)message[at + 1])
+    at += 2
+    while at < end {
+        nint type = (nint)message[at] << 8 | (nint)message[at + 1]
+        nint length = (nint)message[at + 2] << 8 | (nint)message[at + 3]
+        var data = message[at + 4..at + 4 + length]
+        if type == 51 {
+            hello.group = (ushort)((nint)data[2] << 8 | (nint)data[3])
+            nint size = (nint)data[4] << 8 | (nint)data[5]
+            hello.keyShare.addAll(data[6..6 + size])
+        }
+        if type == 16 {
+            hello.protocols = length
+        }
+        at += 4 + length
+    }
+    return hello
+}
+
+// A server's hello, or a request to try again: its extensions given whole.
+List<byte> serverHello(read byte[] random, read byte[] session, ushort suite, read byte[] extensions) {
+    var body = List<byte>()
+    put16(ref body, 0x0303)
+    body.addAll(random)
+    body.add((byte)session.length())
+    body.addAll(session)
+    put16(ref body, suite)
+    body.add(0)
+    put16(ref body, extensions.length())
+    body.addAll(extensions)
+    return messageOf(2, body)
+}
+
+List<byte> extension(nint type, read byte[] data) {
+    var out = List<byte>()
+    put16(ref out, type)
+    put16(ref out, data.length())
+    out.addAll(data)
+    return out
+}
+
+// Plays the server of `plan` on the first connection of `listener`, and says what it saw of the
+// client.
+async Result<string, IoError> serve(TcpListener listener, Plan plan, HashMap<string, string> pems) {
+    var conn = try await listener.acceptAsync()
+    var server = Server { conn = conn, reading = null, writing = null, transcript = List<byte>(), wide = wideOf(plan.suite) }
+    var said = await play(ref server, plan, pems)
+    match said {
+        Ok(text) => return Ok(text)
+        Error(Other(code)) => {
+            if code >= 1000 {
+                return Ok($"the client sent the alert {TlsAlert.fromValue((byte)(code - 1000)) ?? TlsAlert.Unknown}".toString())
+            }
+            return Ok($"the server stopped: {IoError.Other(code)}".toString())
+        }
+        Error(ConnectionReset) => return Ok("the client closed the connection")
+        Error(e) => return Ok($"the server stopped: {e}".toString())
+    }
+}
+
+async Result<string, IoError> play(ref Server server, read Plan plan, read HashMap<string, string> pems) {
+    var pending = List<byte>()
+    var first = try await server.message(ref pending)
+    if plan.silent {
+        _ = try await server.next()
+        return Ok("silent")
+    }
+    if plan.plainHttp {
+        // A server that does not speak TLS: its answer starts with no type of a record, its "length" past any.
+        try await server.conn.writeBytesAsync("HTTP/1.1 400 Bad Request\r\n\r\n".asBytes())
+        _ = try await server.next()
+        return Ok("answered in HTTP")
+    }
+    if plan.alert {
+        try await server.send(21, byte[2] { 2, 40 })
+        return Ok("sent HandshakeFailure")
+    }
+    var hello = helloOf(first)
+    bool wide = server.wide
+    var random = byte[32]
+    random[0] = 7
+    if plan.retry || plan.retryCookie || plan.retryTwice {
+        var extensions = extension(43, byte[2] { 3, 4 })
+        if plan.retryCookie {
+            var cookie = List<byte>()
+            put16(ref cookie, 5)
+            cookie.addAll("crumb".asBytes())
+            extensions.addAll(extension(44, cookie))
+        } else {
+            extensions.addAll(extension(51, byte[2] { 0, 0x17 }))
+        }
+        var retry = serverHello(RetryRandom, hello.session, plan.suite, extensions)
+        var hash = hashOf(wide, first)
+        server.transcript.add(254)
+        put24(ref server.transcript, hash.length())
+        server.transcript.addAll(hash)
+        server.transcript.addAll(retry)
+        try await server.sendHandshake(retry, false)
+        var second = try await server.message(ref pending)
+        if plan.retryTwice {
+            try await server.sendHandshake(retry, false)
+            _ = try await server.next()
+            return Ok("asked twice")
+        }
+        server.transcript.addAll(second)
+        hello = helloOf(second)
+        if plan.retryCookie && second.indexOf("crumb".asBytes()) is null {
+            return Ok("the second hello has no cookie")
+        }
+    } else {
+        server.transcript.addAll(first)
+    }
+    // The server's keyShare, and the secret both sides agree on.
+    var agreed = byte[32]
+    var extensions = List<byte>()
+    extensions.addAll(extension(43, byte[2] { 3, 4 }))
+    if plan.tls12 {
+        extensions.clear()
+    }
+    var secret = byte[32]
+    secret[31] = 5
+    var keyShare = List<byte>()
+    if hello.group == 0x001d {
+        var mine = X25519(secret)
+        put16(ref keyShare, 0x001d)
+        put16(ref keyShare, 32)
+        keyShare.addAll(mine.publicValue())
+        var theirs = byte[32]
+        theirs.copyFrom(hello.keyShare)
+        _ = mine.agree(theirs, ref agreed)
+    } else {
+        var mine = match P256(secret) {
+            Ok(key) => key
+            Error(_) => return Ok("no P-256")
+        }
+        put16(ref keyShare, 0x0017)
+        put16(ref keyShare, 65)
+        keyShare.addAll(mine.publicValue())
+        var theirs = byte[65]
+        theirs.copyFrom(hello.keyShare)
+        _ = mine.agree(theirs, ref agreed)
+    }
+    extensions.addAll(extension(51, keyShare))
+    var session = List<byte>()
+    session.addAll(hello.session)
+    if plan.wrongSession {
+        session[0] ^= 1
+    }
+    ushort suite = plan.otherSuite ? 0x1304 : plan.suite
+    var sh = serverHello(random, session, suite, extensions)
+    server.transcript.addAll(sh)
+    if plan.helloWithMore {
+        var both = List<byte>()
+        both.addAll(sh)
+        both.addAll(messageOf(8, byte[2] { 0, 0 }))
+        try await server.sendHandshake(both, false)
+    } else {
+        try await server.sendHandshake(sh, plan.oneByteRecords)
+    }
+    if plan.tls12 || plan.wrongSession || plan.otherSuite || plan.helloWithMore {
+        _ = try await server.next()
+        return Ok("broke the hello")
+    }
+    try await server.send(20, byte[1] { 1 })
+    // The schedule, as RFC 8446 section 7.1 makes it.
+    nint size = wide ? 48 : 32
+    var zeros = List<byte>.repeat(0, size)
+    var early = extract(wide, zeros, zeros)
+    var derived = expandLabel(wide, early, "derived", hashOf(wide, List<byte>()), size)
+    var handshake = extract(wide, derived, agreed)
+    var helloHash = hashOf(wide, server.transcript)
+    var clientSecret = expandLabel(wide, handshake, "c hs traffic", helloHash, size)
+    var serverSecret = expandLabel(wide, handshake, "s hs traffic", helloHash, size)
+    server.reading = directionOf(plan.suite, clientSecret)
+    server.writing = directionOf(plan.suite, serverSecret)
+    // The flight of the server, in one record or a byte to each.
+    var flight = List<byte>()
+    var ee = List<byte>()
+    if plan.alpn.length() > 0 {
+        var alpn = List<byte>()
+        put16(ref alpn, plan.alpn.length() + 1)
+        alpn.add((byte)plan.alpn.length())
+        alpn.addAll(plan.alpn.asBytes())
+        ee.addAll(extension(16, alpn))
+    }
+    if plan.rfc8448Extensions {
+        ee.addAll(Rfc8448Extensions)
+    }
+    var eeBody = List<byte>()
+    put16(ref eeBody, ee.length())
+    eeBody.addAll(ee)
+    flight.addAll(messageOf(8, eeBody))
+    if plan.askCertificate {
+        var request = List<byte>()
+        request.add(0)
+        var algorithms = List<byte>()
+        put16(ref algorithms, 2)
+        put16(ref algorithms, 0x0403)
+        var requested = extension(13, algorithms)
+        put16(ref request, requested.length())
+        request.addAll(requested)
+        flight.addAll(messageOf(13, request))
+    }
+    if plan.textEarly {
+        server.transcript.addAll(flight)
+        try await server.sendHandshake(flight, false)
+        try await server.send(23, "early".asBytes())
+        _ = try await server.next()
+        return Ok("sent text early")
+    }
+    var chain = certificatesOf(pems[plan.server])
+    var root = certificatesOf(pems["root"])
+    var list = List<byte>()
+    for i in 0..plan.certificates {
+        var der = i == 0 ? chain[0].toDer() : root[0].toDer()
+        put24(ref list, der.length())
+        list.addAll(der)
+        if plan.certificateExtension && i == 0 {
+            put16(ref list, 6)
+            put16(ref list, 5)
+            put16(ref list, 2)
+            put16(ref list, 0)
+        } else {
+            put16(ref list, 0)
+        }
+    }
+    var certificate = List<byte>()
+    certificate.add(0)
+    if plan.hugeMessage {
+        put24(ref certificate, 70000)
+        certificate.addAll(List<byte>.repeat(0, 70000))
+    } else {
+        put24(ref certificate, list.length())
+        certificate.addAll(list)
+    }
+    flight.addAll(messageOf(11, certificate))
+    server.transcript.addAll(flight)
+    // The signature over the handshake so far.
+    var signed = List<byte>.repeat(0x20, 64)
+    signed.addAll("TLS 1.3, server CertificateVerify".asBytes())
+    signed.add(0)
+    signed.addAll(hashOf(wide, server.transcript))
+    var key = keyOf(pems[$"{plan.server} key".toString()])
+    ushort scheme = 0x0403
+    Signature algorithm = Signature.EcdsaP256Sha256
+    if plan.server == "rsa" {
+        scheme = plan.pkcs1Verify ? 0x0401 : 0x0804
+        algorithm = plan.pkcs1Verify ? Signature.RsaPkcs1Sha256 : Signature.RsaPssSha256
+    } else if plan.server == "ed25519" {
+        scheme = 0x0807
+        algorithm = Signature.Ed25519
+    }
+    var signature = match key.sign(algorithm, signed) {
+        Ok(made) => made
+        Error(e) => panic($"{e}")
+    }
+    if plan.badSignature {
+        signature[signature.length() - 1] ^= 1
+    }
+    var verify = List<byte>()
+    put16(ref verify, scheme)
+    put16(ref verify, signature.length())
+    verify.addAll(signature)
+    var cv = messageOf(15, verify)
+    server.transcript.addAll(cv)
+    flight.addAll(cv)
+    var finishedKey = expandLabel(wide, serverSecret, "finished", List<byte>(), size)
+    var verifyData = hmacOf(wide, finishedKey, hashOf(wide, server.transcript))
+    if plan.badFinished {
+        verifyData[0] ^= 1
+    }
+    var finished = messageOf(20, verifyData)
+    server.transcript.addAll(finished)
+    flight.addAll(finished)
+    if plan.hugeRecord {
+        try await server.send(23, List<byte>.repeat(1, 16640))
+    } else if plan.hugeMessage {
+        // The first record alone: the client stops at the length of the message, and a record
+        // it does not read would make its end a reset that the alert is lost in.
+        try await server.send(22, flight[..16384])
+    } else {
+        try await server.sendHandshake(flight, plan.oneByteRecords)
+    }
+    // The client's flight: its certificate when asked, and its Finished.
+    var masterDerived = expandLabel(wide, handshake, "derived", hashOf(wide, List<byte>()), size)
+    var master = extract(wide, masterDerived, zeros)
+    var finishedHash = hashOf(wide, server.transcript)
+    var clientApp = expandLabel(wide, master, "c ap traffic", finishedHash, size)
+    var serverApp = expandLabel(wide, master, "s ap traffic", finishedHash, size)
+    var said = ""
+    if plan.askCertificate {
+        var theirs = try await server.message(ref pending)
+        server.transcript.addAll(theirs)
+        said = theirs.length() == 8 && theirs[0] == 11 ? "an empty certificate, " : "a wrong certificate, "
+    }
+    var clientFinished = try await server.message(ref pending)
+    var clientKey = expandLabel(wide, clientSecret, "finished", List<byte>(), size)
+    var expected = messageOf(20, hmacOf(wide, clientKey, hashOf(wide, server.transcript)))
+    if clientFinished[..] != expected[..] {
+        return Ok("the client's Finished is wrong")
+    }
+    server.reading = directionOf(plan.suite, clientApp)
+    server.writing = directionOf(plan.suite, serverApp)
+    said = $"{said}the client's Finished is right".toString()
+    // After the handshake.
+    if plan.changeAfter {
+        try await server.send(20, byte[1] { 1 })
+    }
+    for _ in 0..plan.emptyRecords {
+        try await server.send(23, List<byte>())
+    }
+    // After a record the client refuses, nothing more is sent: what it would not read could make its end a
+    // reset, which may come before its alert is read.
+    if !plan.changeAfter && plan.emptyRecords <= 16 {
+        said = try await afterHandshake(ref server, plan, said, wide, size, serverApp, clientApp)
+        if !plan.closeNotify {
+            return Ok($"{said}, then closed the connection".toString())
+        }
+        try await server.send(21, byte[2] { 1, 0 })
+    }
+    // What the client sends last: its CloseNotify, an alert, or nothing.
+    match await server.next() {
+        Ok(last) => {
+            if last.kind == 21 {
+                return Ok($"{said}, then the alert {TlsAlert.fromValue(last.text[1]) ?? TlsAlert.Unknown}".toString())
+            }
+            return Ok($"{said}, then a record of kind {last.kind}".toString())
+        }
+        Error(_) => return Ok($"{said}, then the end".toString())
+    }
+}
+
+// The server's part once the handshake is done and nothing was refused: a ticket, a key update, the echo, and
+// its text.
+async Result<string, IoError> afterHandshake(ref Server server, read Plan plan, string said, bool wide, nint size, read List<byte> serverApp, read List<byte> clientApp) {
+    if plan.ticket {
+        var ticket = List<byte>()
+        put24(ref ticket, 0)
+        ticket.addAll(byte[4] { 0, 0, 1, 0 })
+        ticket.addAll(byte[4] { 1, 2, 3, 4 })
+        ticket.add(1)
+        ticket.add(9)
+        put16(ref ticket, 3)
+        ticket.addAll("abc".asBytes())
+        put16(ref ticket, 0)
+        var ticketBody = List<byte>()
+        ticketBody.addAll(ticket[3..])
+        try await server.send(22, messageOf(4, ticketBody))
+    }
+    if plan.keyUpdate {
+        try await server.send(22, messageOf(24, byte[1] { 1 }))
+        server.writing = directionOf(plan.suite, expandLabel(wide, serverApp, "traffic upd", List<byte>(), size))
+        try await server.send(23, "after the update".asBytes())
+        // The client's key update comes before any text under its next key.
+        var update = try await server.next()
+        if update.kind != 22 || update.text[..] != messageOf(24, byte[1] { 0 })[..] {
+            return Ok("no key update from the client")
+        }
+        server.reading = directionOf(plan.suite, expandLabel(wide, clientApp, "traffic upd", List<byte>(), size))
+        said = $"{said}, it updated its key".toString()
+    }
+    if plan.echo {
+        nint echoed = 0
+        while echoed < 40000 {
+            var got = try await server.next()
+            try await server.send(23, got.text)
+            echoed += got.text.length()
+        }
+        said = $"{said}, echoed {echoed} bytes".toString()
+    }
+    if plan.bulk > 0 {
+        var data = List<byte>()
+        for i in 0..plan.bulk {
+            data.add((byte)(i % 253))
+        }
+        nint at = 0
+        while at < data.length() {
+            nint count = (data.length() - at).min(16384)
+            try await server.send(23, data[at..at + count])
+            at += count
+        }
+    } else {
+        try await server.send(23, "hello from the server".asBytes())
+    }
+    return Ok(said)
+}
+
+// ---- the client
+
+List<Certificate> certificatesOf(read string pem) {
+    match Certificate.fromPem(pem) {
+        Ok(certificates) => return certificates
+        Error(e) => panic($"{e}")
+    }
+}
+
+// A key of `server.sh`, its label made `PRIVATE KEY` again.
+PrivateKey keyOf(read string pem) {
+    match PrivateKey.fromPem(pem.replaceAll("TESTING KEY", "PRIVATE KEY")) {
+        Ok(key) => return key
+        Error(e) => panic($"{e}")
+    }
+}
+
+async Result<string, IoError> connect(string address, Plan plan, HashMap<string, string> pems) {
+    var tcp = try await TcpStream.connectAsync(address)
+    var options = TlsClientOptions { protocols = plan.protocols.clone() }
+    if plan.roots {
+        match Roots.fromPem(pems["root"]) {
+            Ok(roots) => options.roots = roots
+            Error(e) => panic($"{e}")
+        }
+    }
+    if plan.pin.length() > 0 {
+        var pinned = certificatesOf(pems[plan.pin])
+        match pinned[0].publicKey() {
+            Ok(key) => options.pinnedKey = key
+            Error(e) => panic($"{e}")
+        }
+    }
+    var token = CancellationSource()
+    if plan.silent {
+        token.cancelAfter(300)
+    }
+    var tls = match await TlsStream.connectAsync(tcp, plan.host, options, token.token()) {
+        Ok(opened) => opened
+        Error(e) => return Ok($"refused: {e}".toString())
+    }
+    var said = $"connected, protocol {tls.protocol() ?? "none"}".toString()
+    if plan.echo {
+        var text = List<byte>()
+        for i in 0..40000 {
+            text.add((byte)(i % 199))
+        }
+        try await tls.writeBytesAsync(text)
+    }
+    var all = List<byte>()
+    var buffer = byte[1000]
+    while true {
+        match await tls.readBytesAsync(ref buffer) {
+            Ok(n) => {
+                if n == 0 {
+                    said = $"{said}, read {all.length()} bytes, then the end".toString()
+                    break
+                }
+                all.addAll(buffer[..n])
+            }
+            Error(e) => {
+                var why = ""
+                match tls.error() {
+                    null => {}
+                    var error => why = $"{error}".toString()
+                }
+                said = $"{said}, read {all.length()} bytes, then {e} ({why})".toString()
+                break
+            }
+        }
+    }
+    if plan.bulk == 0 && !plan.echo && all.length() > 0 {
+        said = $"{said}: {string.fromUtf8(all) ?? "?"}".toString()
+    }
+    _ = await tls.closeAsync()
+    return Ok(said)
+}
+
+async Result<void, IoError> run(Plan plan, read HashMap<string, string> pems) {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var name = plan.name.clone()
+    var server = serve(listener, plan.clone(), pems.clone())
+    var client = connect(address, plan, pems.clone())
+    print($"{name}")
+    print($"  client: {try await client}")
+    print($"  server: {try await server}")
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var pems = HashMap<string, string>()
+    string line = ""
+    string name = ""
+    var pem = ""
+    while try await Stdin.readLineAsync(ref line) {
+        if line.startsWith("== ") {
+            if name.length() > 0 {
+                pems.add(name, pem)
+            }
+            name = line[3..].clone()
+            pem = ""
+            continue
+        }
+        pem.write(line)
+        pem.write("\n")
+    }
+    pems.add(name, pem)
+
+    // As it should be.
+    try await run(Plan { name = "AES-128-GCM, P-256 server" }, pems)
+    try await run(Plan { name = "AES-256-GCM", suite = 0x1302 }, pems)
+    try await run(Plan { name = "ChaCha20-Poly1305", suite = 0x1303 }, pems)
+    try await run(Plan { name = "tried again with P-256", retry = true }, pems)
+    try await run(Plan { name = "tried again with P-256 and AES-256", retry = true, suite = 0x1302 }, pems)
+    try await run(Plan { name = "tried again with a cookie", retryCookie = true }, pems)
+    try await run(Plan { name = "an RSA-2048 server, PSS", server = "rsa" }, pems)
+    try await run(Plan { name = "an Ed25519 server", server = "ed25519" }, pems)
+    try await run(Plan { name = "reached by address", host = "127.0.0.1" }, pems)
+    try await run(Plan { name = "a protocol chosen", alpn = "http/1.1", protocols = List<string> { "h2", "http/1.1" } }, pems)
+    try await run(Plan { name = "a certificate asked of the client", askCertificate = true }, pems)
+    try await run(Plan { name = "a byte to each record", oneByteRecords = true, retry = true }, pems)
+    try await run(Plan { name = "a ticket passed over", ticket = true }, pems)
+    try await run(Plan { name = "a key update asked for", keyUpdate = true }, pems)
+    try await run(Plan { name = "40,000 bytes each way", echo = true }, pems)
+    try await run(Plan { name = "100,000 bytes in records of 16 KB", bulk = 100000 }, pems)
+    try await run(Plan { name = "sixteen empty records", emptyRecords = 16 }, pems)
+    try await run(Plan { name = "a key pinned, no roots", roots = false, pin = "p256", host = "anything.example" }, pems)
+    try await run(Plan { name = "a key pinned, and roots", pin = "p256" }, pems)
+    // The server breaks the protocol.
+    try await run(Plan { name = "a hello of TLS 1.2", tls12 = true }, pems)
+    try await run(Plan { name = "another session", wrongSession = true }, pems)
+    try await run(Plan { name = "a suite not offered", otherSuite = true }, pems)
+    try await run(Plan { name = "a message past the change of keys", helloWithMore = true }, pems)
+    try await run(Plan { name = "asked twice to try again", retryTwice = true }, pems)
+    try await run(Plan { name = "the extensions of RFC 8448", rfc8448Extensions = true }, pems)
+    try await run(Plan { name = "a protocol not offered", alpn = "spdy/3", protocols = List<string> { "h2" } }, pems)
+    try await run(Plan { name = "a protocol never offered", alpn = "h2" }, pems)
+    try await run(Plan { name = "a certificate with an extension", certificateExtension = true }, pems)
+    try await run(Plan { name = "eleven certificates", certificates = 11 }, pems)
+    try await run(Plan { name = "a signature changed", badSignature = true }, pems)
+    try await run(Plan { name = "a signature of PKCS #1 v1.5", server = "rsa", pkcs1Verify = true }, pems)
+    try await run(Plan { name = "a Finished changed", badFinished = true }, pems)
+    try await run(Plan { name = "a message of 70,000 bytes", hugeMessage = true }, pems)
+    try await run(Plan { name = "a record of 16,640 bytes of text", hugeRecord = true }, pems)
+    try await run(Plan { name = "text before the handshake ends", textEarly = true }, pems)
+    try await run(Plan { name = "a change of cipher spec after the handshake", changeAfter = true }, pems)
+    try await run(Plan { name = "seventeen empty records", emptyRecords = 17 }, pems)
+    try await run(Plan { name = "an alert instead of a hello", alert = true }, pems)
+    try await run(Plan { name = "the end without CloseNotify", closeNotify = false }, pems)
+    // The client's own checks.
+    try await run(Plan { name = "another name", host = "other.example.com" }, pems)
+    try await run(Plan { name = "a wrong key pinned", roots = false, pin = "rsa" }, pems)
+    try await run(Plan { name = "a token cancelled", silent = true }, pems)
+    try await run(Plan { name = "a server of HTTP", plainHttp = true }, pems)
+    try await run(Plan { name = "nothing to check by", roots = false }, pems)
+    try await run(Plan { name = "a name that is not one", host = "bad name" }, pems)
+    try await run(Plan { name = "an empty protocol", protocols = List<string> { "" } }, pems)
+    return Ok()
+}

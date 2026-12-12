@@ -10,7 +10,9 @@ marked where it stands: TLS 1.2 kept beside 1.3 (proposal 1, choice 3120), how a
 (proposals 12 to 14, choice 3119), and no checking turned off (proposal 15, choice 3121). The part started on 12
 December 2026 with its client ([choices 3372 to 3378](../../decisions/2026-12-12.md#tls-the-client-and-certificates)):
 four pieces, a module of its own, its errors, and certificates; the first piece, certificates and SG's own check,
-is built. Each is marked where it stands.*
+is built, and the second, the client of TLS 1.3 and `TlsStream`
+([choices 3379 to 3382](../../decisions/2026-12-12.md#tls-the-client-of-tls-13)), the same day. Each is marked where
+it stands.*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [What it speaks](#what-it-speaks) · [The stream](#the-stream) ·
@@ -84,7 +86,7 @@ roots where it has not.
 
    ```sg
    var tcp = try await TcpStream.connectAsync(address, token)
-   var tls = try await TlsStream.connectAsync(move tcp, "db.example.com", options, token)
+   var tls = try await TlsStream.connectAsync(tcp, "db.example.com", options, token)
    ```
 
    Wrapping a stream that is already open is how PostgreSQL asks for TLS (a message, then the handshake on the same
@@ -96,6 +98,12 @@ roots where it has not.
    types are in a module of their own, `std.tls`, and the stream is `TlsStream<S> where S : IStream`, generic as
    `HttpConnection<S>` is and an `IStream` itself; the protocol chosen by ALPN is `tls.protocol()`. Options that
    name no roots check by the system once proposal 12 is built.
+
+   *Built with the second piece ([choices 3379 and 3381](../../decisions/2026-12-12.md#tls-the-client-of-tls-13)),
+   the client's side:* `TlsClientOptions` names `roots`, a `pinnedKey`, or both, and the `protocols` of ALPN; until
+   proposal 12 is built, options that name neither are refused before anything is sent. `tls.protocol()` is a
+   `string?`. A ticket is passed over, a key update answered, and the records are each of 16 KB of text at most;
+   proposals 6 to 8 come with the server.
 
 6. **An idle connection holds its keys and no buffer.** A record is read into a block of the pool of
    [part 5](http-server.md#the-memory-of-a-connection) when its bytes come, and the block goes back when the record
@@ -195,6 +203,10 @@ roots where it has not.
     A handshake past its time or its limit ends with its alert, is counted for
     [`observability.md`](observability.md), and the listener's log names the reason, not the bytes.
 
+    *Built on the client's side with the second piece
+    ([3379 to 3382](../../decisions/2026-12-12.md#tls-the-client-of-tls-13)):* all but the handshakes at once,
+    which are a server's; the time is 10 s when the token given cannot be cancelled.
+
 ## Errors
 
 18. **`TlsError`:** the alert sent or received (its name from RFC 8446), and for a certificate, why it was refused
@@ -208,7 +220,9 @@ roots where it has not.
     and `Certificate(CertificateError)`; after the handshake, `tls.error()` gives it. `CertificateError` is an
     `open` union too, built with the first piece: `Unreadable(string)`, `Expired`, `NotYetValid`, `NotForName`,
     `NoPathToRoot`, `NotForServers`, `ConstraintBroken`, `BadSignature`, `AlgorithmRefused` and
-    `UnknownCriticalExtension`.
+    `UnknownCriticalExtension`. *Built with the second piece
+    ([3380 and 3381](../../decisions/2026-12-12.md#tls-the-client-of-tls-13)):* `TlsAlert` is an `open enum` of
+    RFC 8446's alerts and `Unknown`, and a stream that ends without `CloseNotify` is `Io(IoError.InvalidData)`.
 
 ## Not taken
 
@@ -245,7 +259,8 @@ the kernel's TLS on Linux, are calls of C that only `std` makes, as its other ca
 
 *The client's side in four pieces, in order ([choice 3372](../../decisions/2026-12-12.md#tls-the-client-and-certificates)):
 (a) certificates and SG's check with given roots, held to x509-limbo, built on 12 December 2026; (b) the client of TLS
-1.3 and `TlsStream`, held to the handshakes of RFC 8448 and to servers of OpenSSL and Go; (c) TLS 1.2 and BoGo, on
+1.3 and `TlsStream`, held to a server the test plays and to servers of OpenSSL and Go (each week on Linux in CI, with
+the whole of x509-limbo), built the same day; (c) TLS 1.2 and BoGo, on
 Linux in CI ([choice 3375](../../decisions/2026-12-12.md#tls-the-client-and-certificates)); (d) the system's check,
 the roots of Linux and `Roots.mozilla()`.*
 

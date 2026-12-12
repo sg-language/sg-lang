@@ -133,6 +133,11 @@ pub fn check(prog: &Program, fields: &Fields) -> Res<()> {
                 when.get_or_insert(stmt.span);
             }
         });
+        // The C that the language's own module calls (HACL*, fiat, its runtime) calls no function
+        // of a program back: only a program's own call of C may reach one it exports.
+        if crate::source::names_std(module_of(name)) {
+            scan.calls_c = false;
+        }
         if let Some(span) = when {
             if scan.holds.as_ref().is_none_or(|(other, _)| span.start < other.start) {
                 scan.holds = Some((span, "`lock ... when`".to_string()));

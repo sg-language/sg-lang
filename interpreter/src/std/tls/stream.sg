@@ -1,0 +1,252 @@
+// The stream of TLS (choices 3373, 3374 and 3379 to 3381): any stream wrapped, a client's side of
+// TLS 1.3 spoken over it, and an `IStream` itself, so what reads and writes a connection reads and
+// writes it the same way.
+
+// What a client of TLS checks the server by, and the protocols it offers. A program names its
+// roots, a key it pins, or both:
+//
+// - `roots`: the server's chain must lead to one of them, and its first certificate be for the
+//   name reached, at this time.
+// - `pinnedKey`: the server's first certificate must hold this key. Alone, it is the whole check:
+//   no time, no name, no path, for a server whose certificate cannot be checked otherwise. With
+//   `roots`, both checks are made.
+//
+// Until SG checks by the system's roots, options with neither are `InvalidInput`.
+public struct TlsClientOptions {
+    public Roots? roots = null
+    public PublicKey? pinnedKey = null
+    // The protocols offered by ALPN (RFC 7301), as `h2` and `http/1.1`, the one preferred first;
+    // `tls.protocol()` gives the one the server chose. Each is 1 to 255 bytes.
+    public List<string> protocols = List<string>()
+}
+
+// The time a handshake may take when no token is given, as Kestrel's.
+const int HandshakeMilliseconds = 10000
+
+// A connection of TLS 1.3 over the stream `S`: what is written is sealed and sent, what is read
+// was opened and checked. It is opened by `TlsStream.connectAsync`, which checks the server, and
+// is an `IStream` itself. A read or a write after the connection broke gives `IoError.InvalidData`,
+// and `error()` gives why; a read after the server's `CloseNotify` gives 0, the end. The stream
+// under it is closed when it is.
+public struct TlsStream<S> : IStream where S : IStream {
+    S stream
+    TlsClient client
+    // A read that finds nothing gives the end once the other side said so.
+
+    // Opens TLS over `stream` to `host`, a name of DNS or an address, checked as `options` say,
+    // within 10 seconds when no token is given. A handshake that fails closes `stream`, and gives
+    // why.
+    public async Result<TlsStream<S>, TlsError> connectAsync(S stream, read string host, read TlsClientOptions options, read CancellationToken token = CancellationToken.None) {
+        var client = match TlsClient.start(host, options) {
+            Ok(started) => started
+            Error(e) => {
+                _ = await stream.closeAsync()
+                return Error(e)
+            }
+        }
+        var limit = CancellationSource.linked(token)
+        if !token.canBeCancelled() {
+            limit.cancelAfter(HandshakeMilliseconds)
+        }
+        while true {
+            if client.waiting().length() > 0 {
+                match await stream.writeBytesAsync(client.waiting(), limit.token()) {
+                    Ok() => client.sent()
+                    Error(e) => {
+                        _ = await stream.closeAsync()
+                        return Error(TlsError.Io(e))
+                    }
+                }
+            }
+            if client.failed() || client.closed() {
+                _ = await stream.closeAsync()
+                return Error(client.takeFailure())
+            }
+            if client.connected() {
+                break
+            }
+            client.compact()
+            match await stream.readBytesAsync(ref client.received[client.receivedEnd..], limit.token()) {
+                Ok(count) => {
+                    if count == 0 {
+                        client.ended()
+                    } else {
+                        client.took(count)
+                        client.process(options)
+                    }
+                }
+                Error(e) => {
+                    _ = await stream.closeAsync()
+                    return Error(TlsError.Io(e))
+                }
+            }
+        }
+        return Ok(TlsStream { stream = stream, client = client })
+    }
+
+    // The protocol the server chose of those the options offered, or `null` when it chose none or
+    // none was offered.
+    public read string? protocol(read this) from this {
+        return this.client.chosenProtocol()
+    }
+
+    // Why the connection broke, or `null` while it has not.
+    public read TlsError? error(read this) from this {
+        return this.client.failure
+    }
+
+    // What came of the server's text, as much as the buffer holds: 0 at the end, which the
+    // server's `CloseNotify` is; a stream that ends without it, or a record that breaks the
+    // protocol, is `IoError.InvalidData`.
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        if buffer.length() == 0 {
+            return Ok(0)
+        }
+        while true {
+            if this.client.readable() > 0 {
+                return Ok(this.client.give(ref buffer))
+            }
+            // Records that came with the last read are taken before the stream is read again.
+            this.client.process(TlsClientOptions {})
+            try await this.sendWaitingAsync(token)
+            if this.client.readable() > 0 {
+                continue
+            }
+            if this.client.failed() {
+                return Error(IoError.InvalidData)
+            }
+            if this.client.closed() {
+                return Ok(0)
+            }
+            this.client.compact()
+            var count = try await this.stream.readBytesAsync(ref this.client.received[this.client.receivedEnd..], token)
+            if count == 0 {
+                this.client.ended()
+            } else {
+                this.client.took(count)
+            }
+        }
+    }
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        if buffer.length() == 0 {
+            return Ok(0)
+        }
+        while true {
+            if this.client.readable() > 0 {
+                return Ok(this.client.give(ref buffer))
+            }
+            // Records that came with the last read are taken before the stream is read again.
+            this.client.process(TlsClientOptions {})
+            try this.sendWaiting()
+            if this.client.readable() > 0 {
+                continue
+            }
+            if this.client.failed() {
+                return Error(IoError.InvalidData)
+            }
+            if this.client.closed() {
+                return Ok(0)
+            }
+            this.client.compact()
+            var count = try this.stream.readBytes(ref this.client.received[this.client.receivedEnd..])
+            if count == 0 {
+                this.client.ended()
+            } else {
+                this.client.took(count)
+            }
+        }
+    }
+
+    // Seals `bytes` in records of 16 KB at most and sends them.
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        if !this.client.connected() {
+            return Error(IoError.InvalidData)
+        }
+        nint at = 0
+        while at < bytes.length() {
+            nint count = (bytes.length() - at).min(MostPlainBytes)
+            this.client.seal(bytes[at..at + count])
+            at += count
+            try await this.sendWaitingAsync(token)
+        }
+        return Ok()
+    }
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        if !this.client.connected() {
+            return Error(IoError.InvalidData)
+        }
+        nint at = 0
+        while at < bytes.length() {
+            nint count = (bytes.length() - at).min(MostPlainBytes)
+            this.client.seal(bytes[at..at + count])
+            at += count
+            try this.sendWaiting()
+        }
+        return Ok()
+    }
+
+    // The bytes of every piece in turn, as one write of them all.
+    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        for piece in pieces {
+            try await this.writeBytesAsync(piece, token)
+        }
+        return Ok()
+    }
+
+    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        for piece in pieces {
+            try this.writeBytes(piece)
+        }
+        return Ok()
+    }
+
+    // Each write is sent as it is made: nothing waits to be flushed but what the stream under it
+    // holds.
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return await this.stream.flushAsync(token)
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return this.stream.flush()
+    }
+
+    // Sends the `CloseNotify` of this side, then closes the stream under it; the first error of
+    // the two.
+    public async Result<void, IoError> closeAsync(this) {
+        this.client.closeNotify()
+        var sent = await this.sendWaitingAsync(CancellationToken.None)
+        var closed = await this.stream.closeAsync()
+        if sent is Error(_) {
+            return sent
+        }
+        return closed
+    }
+
+    public Result<void, IoError> close(this) {
+        this.client.closeNotify()
+        var sent = this.sendWaiting()
+        var closed = this.stream.close()
+        if sent is Error(_) {
+            return sent
+        }
+        return closed
+    }
+
+    async Result<void, IoError> sendWaitingAsync(ref this, read CancellationToken token) {
+        if this.client.waiting().length() > 0 {
+            try await this.stream.writeBytesAsync(this.client.waiting(), token)
+            this.client.sent()
+        }
+        return Ok()
+    }
+
+    Result<void, IoError> sendWaiting(ref this) {
+        if this.client.waiting().length() > 0 {
+            try this.stream.writeBytes(this.client.waiting())
+            this.client.sent()
+        }
+        return Ok()
+    }
+}
