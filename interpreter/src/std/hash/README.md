@@ -30,7 +30,8 @@ wiped: a hash does not know whether what it hashes is a secret.
 
 `Bytes.equalInConstantTime` gives its answer through `System.barrier` (choice 3316), a call only `std` makes: the
 value it is given, as one the C compiler knows nothing of, so the loop over the bytes is not ended at the first
-that differs.
+that differs. It, `Hmac` and `Hkdf` set the bit of ARM64 for time that does not depend on data while they work
+(`System.timingBegin`, choice 3363), as `std.crypto` does.
 
 ## What is here
 

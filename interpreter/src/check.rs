@@ -24945,6 +24945,8 @@ impl<'a> Checker<'a> {
             ),
             "ghashHardware" => (SystemCall::GhashHardware, vec![bytes(), Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int(IntTy::Byte))))), bytes()], Ty::Bool),
             "barrier" => (SystemCall::Barrier, vec![Ty::Int(IntTy::Ulong)], Ty::Int(IntTy::Ulong)),
+            "timingBegin" => (SystemCall::TimingBegin, Vec::new(), Ty::Bool),
+            "timingEnd" => (SystemCall::TimingEnd, vec![Ty::Bool], Ty::Void),
             "executable" => (SystemCall::Executable, vec![text()], Ty::Int(IntTy::Long)),
             "errorAt" => (SystemCall::ErrorAt, vec![Ty::Enum(IO_ERROR.to_string()), text()], Ty::Enum(IO_ERROR.to_string())),
             "run" => {

@@ -404,12 +404,15 @@ public struct Bytes {
         if a.length() != b.length() {
             return false
         }
+        bool was = System.timingBegin()
         byte difference = 0
         for i in 0..a.length() {
             difference |= a[i] ^ b[i]
         }
         // The C compiler is not told that only whether this is zero is asked: a loop it knew that
         // of, it could end at the first byte that differs (choice 3316).
-        return System.barrier(difference) == 0
+        bool same = System.barrier(difference) == 0
+        System.timingEnd(was)
+        return same
     }
 }

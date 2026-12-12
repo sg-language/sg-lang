@@ -25,7 +25,9 @@ public struct P256 : IDisposable, IFormattable {
     // has no more use for them. A scalar that is zero or not below the order of the curve is
     // `CryptoError.Invalid`: 32 random bytes are one about once in 2³² tries, and are drawn again.
     public Result<P256, CryptoError> create(read byte[32] secret) {
+        bool was = System.timingBegin()
         bool right = unsafe Hacl_P256_validate_private_key(secret.pointer())
+        System.timingEnd(was)
         if !right {
             return Error(CryptoError.Invalid)
         }
@@ -37,7 +39,9 @@ public struct P256 : IDisposable, IFormattable {
     // The public value sent to the other side: 65 bytes, `0x04`, x and y.
     public byte[65] publicValue(read this) {
         var point = byte[64]
+        bool was = System.timingBegin()
         _ = unsafe Hacl_P256_dh_initiator(point.pointer(), this.secret.pointer())
+        System.timingEnd(was)
         var value = byte[65]
         unsafe Hacl_P256_raw_to_uncompressed(point.pointer(), value.pointer())
         return value
@@ -52,7 +56,9 @@ public struct P256 : IDisposable, IFormattable {
         var both = byte[64]
         bool right = unsafe Hacl_P256_uncompressed_to_raw(theirs.pointer(), point.pointer())
         if right {
+            bool was = System.timingBegin()
             right = unsafe Hacl_P256_dh_responder(both.pointer(), point.pointer(), this.secret.pointer())
+            System.timingEnd(was)
         }
         if !right {
             Memory.zeroSecurely(ref agreed)

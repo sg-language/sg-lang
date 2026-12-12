@@ -147,6 +147,10 @@ How long sealing, opening and making a key take says nothing of a key or of a te
 in the same time whichever of its bytes is wrong. That holds for a program built with `--release`. A build
 without optimisation does not promise it: a program that works with secrets is built with `--release`.
 
+On an ARM64 processor that has it (ARMv8.4 and later, every Apple processor), the library also sets the
+processor's bit for time that does not depend on data (DIT) while it works with a key, and puts it back as it was
+after. x86-64 has a bit of the same kind that only the operating system can set.
+
 ## Where the arithmetic comes from
 
 The arithmetic of ChaCha20-Poly1305 is not written in SG: it is the C of [HACL\*](https://hacl-star.github.io),

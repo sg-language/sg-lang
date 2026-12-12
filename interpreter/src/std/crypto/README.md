@@ -56,6 +56,13 @@ answers of the proven code, and their time to not depending on a key or a text:
 [`tests/timing/constant_time.sg`](../../../tests/timing/constant_time.sg) measures it as dudect does, in a
 release build, with and without the instructions. A debug build makes no such promise.
 
+Each operation on a secret here (a key made, read or written, sealing and opening, an exchange, a signature)
+sets the bit of ARM64 that holds the time of an instruction to the instruction alone (DIT) while it works, and
+puts back what was there after it: `System.timingBegin()` and `System.timingEnd(was)`, calls only `std` makes
+([choices 3363 to 3366](../../../../design/decisions/2026-12-12.md#the-bit-of-time-that-does-not-depend-on-data)).
+x86-64 has no such bit a program can set. Built with `-DSG_NO_DIT`, a program leaves the bit alone, for the
+measurement that compares the two.
+
 `hacl/config.h` is what HACL\*'s `configure` would write: it says where the assembly is compiled. A program
 built with `-DSG_NO_HARDWARE` (`sg build file.sg -- -DSG_NO_HARDWARE`) compiles none of it and finds none of
 the instructions of the processor: the tests build the third piece that way on a machine that has them.

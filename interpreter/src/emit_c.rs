@@ -366,6 +366,21 @@ const CLOCK_RUNTIME: &str = concat!("\n", include_str!("runtime/clock.c"));
 const HARDWARE_HASH_RUNTIME: &str = concat!("\n", include_str!("runtime/hardware_hash.c"));
 const HARDWARE_AES_RUNTIME: &str = concat!("\n", include_str!("runtime/hardware_aes.c"));
 
+/// The bit of ARM64 that holds the time of an instruction to the instruction alone and not to
+/// the values it is given (FEAT_DIT, ARMv8.4), which `std` sets for the length of each operation
+/// that works with a secret and puts back as it was after it (choice 3363): `sg_dit_begin` says
+/// whether it was set already, `sg_dit_end` is given that answer. The bit belongs to the thread,
+/// and the system keeps it across a switch of threads. Whether the processor has it is asked
+/// once: `AT_HWCAP` on Linux, `hw.optional.arm.FEAT_DIT` on macOS, and on Windows, which has no
+/// call for it and whose copy of the register of features can say no where the processor has it,
+/// by reading the bit under a handler that passes over the instruction a processor refuses
+/// (choice 3367).
+/// On Apple's processors a barrier to speculation follows the bit when it is set, as Apple asks.
+/// x86-64's bit of the same kind (DOITM) only the operating system can set (choice 3364): there,
+/// on a processor without the bit, and in a program built with `-DSG_NO_DIT` the two do nothing
+/// and `sg_dit_begin` answers 0. They are not `static`: the test of time calls them.
+const TIMING_RUNTIME: &str = concat!("\n", include_str!("runtime/timing.c"));
+
 /// The nearest `double` to a decimal number by Eisel and Lemire's way (choice 3244), with its
 /// table of the powers of five in 128 bits: what `double.parse` asks before the C library, in a
 /// program that reads a `double` (`SG_FRACTIONS`).
@@ -1212,6 +1227,9 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     // After the sums: it asks which instructions the processor has as they do.
     if emitter.made.contains("hardware aes") {
         out.push_str(HARDWARE_AES_RUNTIME);
+    }
+    if emitter.made.contains("timing") {
+        out.push_str(TIMING_RUNTIME);
     }
     if floats {
         out.push_str(crate::shortest::tables());
@@ -12327,7 +12345,15 @@ impl<'a> Emitter<'a> {
         // system: a program built without an operating system has them too (choice 2971).
         let hardware = matches!(
             call,
-            SystemCall::Crc32Hardware | SystemCall::Sha256Hardware | SystemCall::Sha512Hardware | SystemCall::AesKeyHardware | SystemCall::AesCounterHardware | SystemCall::GhashHardware | SystemCall::Barrier
+            SystemCall::Crc32Hardware
+                | SystemCall::Sha256Hardware
+                | SystemCall::Sha512Hardware
+                | SystemCall::AesKeyHardware
+                | SystemCall::AesCounterHardware
+                | SystemCall::GhashHardware
+                | SystemCall::Barrier
+                | SystemCall::TimingBegin
+                | SystemCall::TimingEnd
         );
         if !hardware {
             self.made.insert("files".to_string());
@@ -12886,6 +12912,18 @@ impl<'a> Emitter<'a> {
             // The value through an empty piece of assembly that is said to change it: what comes
             // out is a value the compiler knows nothing of (choice 3316).
             SystemCall::Barrier => ("sg_system_barrier", vec![Ty::Int(IntTy::Ulong)], "__asm__(\"\" : \"+r\"(a0)); return a0;".to_string()),
+            // The bit of time that does not depend on data (choice 3363): none in a program built
+            // without an operating system, which has no system to ask whether the processor has it.
+            SystemCall::TimingBegin if self.written_stmts.is_some() => ("sg_system_timing_begin", Vec::new(), "return false;".to_string()),
+            SystemCall::TimingEnd if self.written_stmts.is_some() => ("sg_system_timing_end", vec![Ty::Bool], "(void)a0;".to_string()),
+            SystemCall::TimingBegin => {
+                self.made.insert("timing".to_string());
+                ("sg_system_timing_begin", Vec::new(), "return sg_dit_begin() != 0;".to_string())
+            }
+            SystemCall::TimingEnd => {
+                self.made.insert("timing".to_string());
+                ("sg_system_timing_end", vec![Ty::Bool], "sg_dit_end(a0);".to_string())
+            }
             SystemCall::Variable => (
                 "sg_system_variable",
                 vec![text(), bytes()],

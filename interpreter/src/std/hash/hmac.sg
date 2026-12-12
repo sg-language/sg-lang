@@ -2,30 +2,37 @@
 // hashes of `hash.sg` (choices 3318 and 3319). Each is named by its hash, so a program writes no
 // generic. What they make from a key on the way (the key padded to a block, the words of a hash
 // that took it in, the inner hash, the blocks of HKDF) is wiped before they return (choice 3321);
-// the words a hash itself works with are not.
+// the words a hash itself works with are not. Each sets the bit of the processor for time that
+// does not depend on data while it works (choice 3363).
 
 public struct Hmac {
     // The HMAC-SHA-256 of `data` under `key` (RFC 2104): a key longer than a block of 64 bytes is
     // hashed first, as the RFC says. A tag is checked with `Bytes.equalInConstantTime`, never `==`.
     public byte[32] sha256(read byte[] key, read byte[] data) {
+        bool was = System.timingBegin()
         var tag = byte[32]
         hmacSha256(key, data, ref tag)
+        System.timingEnd(was)
         return tag
     }
 
     // The HMAC-SHA-384 of `data` under `key`: 48 bytes; a key longer than a block of 128 bytes is
     // hashed first.
     public byte[48] sha384(read byte[] key, read byte[] data) {
+        bool was = System.timingBegin()
         var tag = byte[48]
         hmacSha512Family(Sha384Start, key, data, ref tag)
+        System.timingEnd(was)
         return tag
     }
 
     // The HMAC-SHA-512 of `data` under `key`: 64 bytes; a key longer than a block of 128 bytes is
     // hashed first.
     public byte[64] sha512(read byte[] key, read byte[] data) {
+        bool was = System.timingBegin()
         var tag = byte[64]
         hmacSha512Family(Sha512Start, key, data, ref tag)
+        System.timingEnd(was)
         return tag
     }
 }
@@ -46,16 +53,20 @@ public struct Hkdf {
     // and `info`. Panics when `target` is longer than 255 × 32 bytes.
     public void sha256Expand(read byte[] key, read byte[] info, ref byte[] target) {
         hkdfLength(target.length(), 32)
+        bool was = System.timingBegin()
         hkdfSha256Expand(key, info, ref target)
+        System.timingEnd(was)
     }
 
     // Fills `target` from `secret`, `salt` and `info`: the two steps, one after the other.
     public void sha256(read byte[] secret, read byte[] salt, read byte[] info, ref byte[] target) {
         hkdfLength(target.length(), 32)
+        bool was = System.timingBegin()
         var key = byte[32]
         hmacSha256(salt, secret, ref key)
         hkdfSha256Expand(key, info, ref target)
         Memory.zeroSecurely(ref key)
+        System.timingEnd(was)
     }
 
     // The key of 48 bytes HKDF makes of `secret` and `salt`: `Hmac.sha384(salt, secret)`.
@@ -66,16 +77,20 @@ public struct Hkdf {
     // Fills `target` from `key` and `info`. Panics when `target` is longer than 255 × 48 bytes.
     public void sha384Expand(read byte[] key, read byte[] info, ref byte[] target) {
         hkdfLength(target.length(), 48)
+        bool was = System.timingBegin()
         hkdfSha512FamilyExpand(Sha384Start, 48, key, info, ref target)
+        System.timingEnd(was)
     }
 
     // Fills `target` from `secret`, `salt` and `info`: the two steps, one after the other.
     public void sha384(read byte[] secret, read byte[] salt, read byte[] info, ref byte[] target) {
         hkdfLength(target.length(), 48)
+        bool was = System.timingBegin()
         var key = byte[48]
         hmacSha512Family(Sha384Start, salt, secret, ref key)
         hkdfSha512FamilyExpand(Sha384Start, 48, key, info, ref target)
         Memory.zeroSecurely(ref key)
+        System.timingEnd(was)
     }
 
     // The key of 64 bytes HKDF makes of `secret` and `salt`: `Hmac.sha512(salt, secret)`.
@@ -86,16 +101,20 @@ public struct Hkdf {
     // Fills `target` from `key` and `info`. Panics when `target` is longer than 255 × 64 bytes.
     public void sha512Expand(read byte[] key, read byte[] info, ref byte[] target) {
         hkdfLength(target.length(), 64)
+        bool was = System.timingBegin()
         hkdfSha512FamilyExpand(Sha512Start, 64, key, info, ref target)
+        System.timingEnd(was)
     }
 
     // Fills `target` from `secret`, `salt` and `info`: the two steps, one after the other.
     public void sha512(read byte[] secret, read byte[] salt, read byte[] info, ref byte[] target) {
         hkdfLength(target.length(), 64)
+        bool was = System.timingBegin()
         var key = byte[64]
         hmacSha512Family(Sha512Start, salt, secret, ref key)
         hkdfSha512FamilyExpand(Sha512Start, 64, key, info, ref target)
         Memory.zeroSecurely(ref key)
+        System.timingEnd(was)
     }
 }
 
