@@ -1,0 +1,7 @@
+// A client with no `base` sends only to an absolute address (choice 3415): a relative one is a
+// panic, before any handler sees it.
+
+async void main() {
+    var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any })
+    _ = await api.sendAsync(HttpRequestMessage(HttpMethod.Get, $"orders"), CancellationToken.None)
+}

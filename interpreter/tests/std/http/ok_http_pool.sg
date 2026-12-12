@@ -1,0 +1,299 @@
+// `HttpClient` against the server of `std.http` over TCP (choices 3414 to 3418): a connection is
+// used again for the next call, one origin waits for its one connection, an idle connection and
+// an old one are let go, a connection the server left is tried again for a request that may be
+// repeated and not for another, the policy of addresses and the list of hosts refuse before any
+// connection, handlers change a request and answer one in memory, a call ends with `Timeout` past
+// its time and with `Cancelled` when its token is, and the twins wait on the thread.
+
+struct Order : IEncodable, IDecodable {
+    int id
+    string name
+}
+
+struct Counts {
+    int connections
+}
+
+async Result<void, IoError> serve(TcpStream stream, int number) {
+    var conn = HttpConnection(stream)
+    var asked = 0
+    while try await conn.receiveHeadAsync() {
+        asked += 1
+        var target = conn.request().target().clone()
+        var step = (string.fromUtf8(conn.request().header("x-step") ?? "".asBytes()) ?? "").clone()
+        _ = try await conn.receiveBodyAsync()
+        var body = List<byte>()
+        body.addAll(conn.request().body())
+        if target == "/n" {
+            try await conn.respondAsync(200, "text/plain", $"connection {number}, request {asked}".toString().asBytes())
+        } else if target == "/slow" {
+            await Task.delay(300)
+            try await conn.respondAsync(200, "text/plain", $"slow on connection {number}".toString().asBytes())
+        } else if target == "/drop" {
+            try await conn.respondAsync(200, "text/plain", "dropped".asBytes())
+            break
+        } else if target == "/order" {
+            try await conn.respondAsync(200, "application/json", "{\"id\": 7, \"name\": \"tea\"}".asBytes())
+        } else if target == "/echo" {
+            try await conn.respondAsync(200, "application/json", body[..])
+        } else if target == "/step" {
+            try await conn.respondAsync(200, "text/plain", step.asBytes())
+        } else if target == "/big" {
+            var big = List<byte>.repeat('b', 100000)
+            try await conn.respondAsync(200, "application/octet-stream", big[..])
+        } else {
+            try await conn.respondAsync(404, "text/plain", "no such page".asBytes())
+        }
+    }
+    try await conn.closeAsync()
+    return Ok()
+}
+
+async Result<void, IoError> serveAll(TcpListener listener, shared locked Counts counts, CancellationToken stop) {
+    var tasks = List<Task<Result<void, IoError>>>()
+    while true {
+        match await listener.acceptAsync(stop) {
+            Ok(stream) => {
+                var number = 0
+                lock counts as c {
+                    c.connections += 1
+                    number = c.connections
+                }
+                tasks.add(serve(stream, number))
+            }
+            Error(_) => break
+        }
+    }
+    while tasks.length() > 0 {
+        _ = await Task.whenAny(ref tasks)
+    }
+    return Ok()
+}
+
+Url at(read string base, read string path) {
+    return Url.parse($"{base}{path}".toString()) ?? panic("not an address")
+}
+
+async void get(read HttpClient api, read string base, read string path, read CancellationToken token) {
+    match await api.sendAsync(HttpRequestMessage(HttpMethod.Get, at(base, path)), token) {
+        Ok(answer) => {
+            var status = answer.status()
+            match await answer.readAllTextAsync(token) {
+                Ok(text) => print($"  GET {path}: {status} \"{text}\"")
+                Error(e) => print($"  GET {path}: {status}, the body failed: {e}")
+            }
+        }
+        Error(e) => print($"  GET {path}: {e}")
+    }
+}
+
+async void post(read HttpClient api, read string base, read string path, bool key, read CancellationToken token) {
+    var request = HttpRequestMessage(HttpMethod.Post, at(base, path))
+    if key {
+        _ = request.headers.add("idempotency-key", "k1")
+    }
+    match await api.sendAsync(request, token) {
+        Ok(answer) => print($"  POST {path}: {answer.status()} \"{(await answer.readAllTextAsync(token)) ?? "-"}\"")
+        Error(Io(_)) => print($"  POST {path}: the connection broke, and it is not sent again")
+        Error(e) => print($"  POST {path}: {e}")
+    }
+}
+
+int connections(read shared locked Counts counts) {
+    var n = 0
+    lock counts as c {
+        n = c.connections
+    }
+    return n
+}
+
+// Two calls at once through a client of one connection: the second waits for it.
+async string slowly(shared HttpClient api, string base) {
+    match await api.sendAsync(HttpRequestMessage(HttpMethod.Get, at(base, "/slow")), CancellationToken.None) {
+        Ok(answer) => return (await answer.readAllTextAsync(CancellationToken.None)) ?? "the body failed"
+        Error(e) => return $"{e}".toString()
+    }
+}
+
+// Writes the step of the chain it is into `x-step`.
+struct Step : IHttpClientHandler {
+    string name
+
+    public async Result<HttpAnswer, HttpClientError> sendAsync(read this, ref HttpRequestMessage request, read NextHandler next, read CancellationToken token) {
+        var before = (request.headers.get("x-step") ?? "").clone()
+        _ = request.headers.set("x-step", $"{before}{this.name}".toString())
+        return await next.sendAsync(ref request, token)
+    }
+}
+
+// Answers `/memory` itself, with no connection.
+struct InMemory : IHttpClientHandler {
+    public async Result<HttpAnswer, HttpClientError> sendAsync(read this, ref HttpRequestMessage request, read NextHandler next, read CancellationToken token) {
+        if request.url.path() == "/memory" {
+            var headers = HttpHeaders()
+            _ = headers.add("x-from", "memory")
+            var body = List<byte>()
+            body.addAll((request.headers.get("x-step") ?? "").asBytes())
+            return Ok(HttpAnswer(203, headers, body))
+        }
+        return await next.sendAsync(ref request, token)
+    }
+}
+
+// Says each address it is asked for, and connects to none.
+struct Recorder : IConnector {
+    public async Result<IStream*, IoError> connectAsync(read this, SocketAddress to, read Url origin, read CancellationToken token) {
+        print($"  the connector is asked for {to}")
+        return Error(IoError.ConnectionRefused)
+    }
+}
+
+Result<Order, HttpClientError> twins(shared HttpClient api, string base) {
+    var order = try api.getJson<Order>(at(base, "/order"), CancellationToken.None)
+    print($"  getJson: {order.id} {order.name}")
+    Order back = try api.postJson<Order, Order>(at(base, "/echo"), Order { id = 8, name = "coffee" }, CancellationToken.None)
+    print($"  postJson: {back.id} {back.name}")
+    var answer = try api.send(HttpRequestMessage(HttpMethod.Get, at(base, "/n")), CancellationToken.None)
+    print($"  send: {answer.status()} \"{try answer.readAllText()}\"")
+    return Ok(order)
+}
+
+async Result<void, HttpClientError> talk(read string base, read shared locked Counts counts) {
+    var none = CancellationToken.None
+    var api = new shared HttpClient(HttpClientOptions { base = at(base, "/"), addresses = AddressPolicy.Any })
+
+    print("one connection carries the calls one after another:")
+    await get(api, base, "/n", none)
+    await get(api, base, "/n", none)
+    await get(api, base, "/missing", none)
+    await get(api, base, "/n", none)
+
+    print("JSON:")
+    Order order = try await api.getJsonAsync<Order>($"order", none)
+    print($"  getJsonAsync: {order.id} {order.name}")
+    Order back = try await api.postJsonAsync<Order, Order>($"echo", Order { id = 9, name = "milk" }, none)
+    print($"  postJsonAsync: {back.id} {back.name}")
+    match await api.getJsonAsync<Order>($"missing", none) {
+        Ok(_) => print("  an order?")
+        Error(e) => print($"  getJsonAsync of a page that is not there: {e}")
+    }
+    match await api.getJsonAsync<Order>($"n", none) {
+        Ok(_) => print("  an order?")
+        Error(Json(_)) => print("  getJsonAsync of a text: Json")
+        Error(e) => print($"  getJsonAsync of a text: {e}")
+    }
+
+    print("a body read by parts, and one closed unread:")
+    var answer = try await api.sendAsync(HttpRequestMessage(HttpMethod.Get, $"big"), none)
+    var buffer = byte[1000](0)
+    nint total = 0
+    while true {
+        var n = (await answer.readBytesAsync(ref buffer[..], none)) ?? 0
+        if n == 0 {
+            break
+        }
+        total += n
+    }
+    _ = await answer.closeAsync()
+    print($"  {total} bytes read")
+    answer = try await api.sendAsync(HttpRequestMessage(HttpMethod.Get, $"n"), none)
+    _ = await answer.closeAsync()
+    await get(api, base, "/n", none)
+    var bigOne = try await api.sendAsync(HttpRequestMessage(HttpMethod.Get, $"big"), none)
+    _ = await bigOne.closeAsync()
+    await get(api, base, "/n", none)
+    print($"  {connections(counts)} connection so far")
+
+    print("a connection the server left, with a request that may be repeated:")
+    await get(api, base, "/drop", none)
+    await get(api, base, "/n", none)
+    print("and with one that may not:")
+    await get(api, base, "/drop", none)
+    await post(api, base, "/n", false, none)
+    print("and with a POST that carries idempotency-key:")
+    await get(api, base, "/drop", none)
+    await post(api, base, "/n", true, none)
+
+    print("one connection for the origin, two calls at once:")
+    var one = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, maxConnectionsPerOrigin = 1 })
+    var before = connections(counts)
+    var first = slowly(share one, base.clone())
+    var second = slowly(share one, base.clone())
+    var a = await first
+    var b = await second
+    print($"  \"{a}\" and \"{b}\", {connections(counts) - before} connection made")
+
+    print("an idle connection let go after idleTime, an old one after lifetime:")
+    var idle = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, idleTime = 50 })
+    await get(idle, base, "/n", none)
+    await Task.delay(150)
+    await get(idle, base, "/n", none)
+    var old = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, lifetime = 50 })
+    await get(old, base, "/n", none)
+    await get(old, base, "/n", none)
+    await Task.delay(150)
+    await get(old, base, "/n", none)
+
+    print("time and cancelling:")
+    var quick = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, timeout = 100 })
+    await get(quick, base, "/slow", none)
+    var source = CancellationSource()
+    source.cancelAfter(100)
+    await get(api, base, "/slow", source.token())
+
+    print("handlers:")
+    var chain = List<IHttpClientHandler*>()
+    chain.add(new Step { name = "a" })
+    chain.add(new Step { name = "b" })
+    chain.add(new InMemory {})
+    var handled = new shared HttpClient(HttpClientOptions { base = at(base, "/"), addresses = AddressPolicy.Any, handlers = chain })
+    before = connections(counts)
+    await get(handled, base, "/step", none)
+    var memory = try await handled.sendAsync(HttpRequestMessage(HttpMethod.Get, $"memory"), none)
+    var from = (memory.headers().get("x-from") ?? "-").clone()
+    print($"  /memory: {memory.status()}, x-from {from}, \"{try await memory.readAllTextAsync(none)}\"")
+    print($"  {connections(counts) - before} connection made")
+
+    print("what a client may reach:")
+    var outside = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.PublicOnly })
+    await get(outside, base, "/n", none)
+    var named = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, hosts = HashSet<string> { "Example.COM" } })
+    await get(named, base, "/n", none)
+    await get(named, "https://example.com", "/", none)
+    var connectors = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.PublicOnly, connector = new Recorder {} })
+    var hosts = List<string> {
+        "0.0.0.0", "10.1.2.3", "100.64.0.1", "127.0.0.1", "169.254.169.254", "172.16.0.1", "192.0.2.1", "192.168.1.1",
+        "198.18.0.1", "224.0.0.1", "255.255.255.255", "8.8.8.8", "[::]", "[::1]", "[fe80::1]", "[fc00::1]", "[ff02::1]",
+        "[2001:db8::1]", "[2002::1]", "[::ffff:127.0.0.1]", "[::ffff:8.8.4.4]", "[64:ff9b::a00:1]", "[64:ff9b::808:808]",
+        "[2606:4700::1111]"
+    }
+    for host in hosts {
+        match await connectors.sendAsync(HttpRequestMessage(HttpMethod.Get, at($"http://{host}".toString(), "/")), none) {
+            Ok(_) => print($"  {host}: an answer?")
+            Error(e) => print($"  {host}: {e}")
+        }
+    }
+
+    print("the twins that wait on the thread:")
+    match await Task.run(twins, share api, base.clone()) {
+        Ok(_) => {}
+        Error(e) => print($"  the twins failed: {e}")
+    }
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var base = $"http://127.0.0.1:{listener.port()}".toString()
+    var counts = new shared locked Counts { connections = 0 }
+    var stop = CancellationSource()
+    var server = serveAll(listener, share counts, stop.token())
+    match await talk(base, counts) {
+        Ok => {}
+        Error(e) => print($"the client failed: {e}")
+    }
+    stop.cancel()
+    try await server
+    print($"{connections(counts)} connections in all")
+    return Ok()
+}

@@ -30,7 +30,7 @@ a stream (`IReader`, `IWriter`). The rest is kept by subject in modules inside i
 | `std.json` | JSON: `Json`, `JsonValue`, `JsonObject`, `JsonReader` |
 | `std.regex` | Regular expressions: `Regex`, `RegexMatch`, `RegexCaptures` |
 | `std.compression` | DEFLATE, zlib, gzip and zip archives: `Gzip`, `Zlib`, `ZipReader`, `ZipWriter` |
-| `std.http` | The server's side of HTTP/1.1: `HttpConnection`, `HttpRequest`; the client's side of a connection: `HttpClientConnection`, `HttpAnswerHead`, `HttpClientError`; and what both sides share: `Url`, `HttpHeaders`, `HttpMethod` |
+| `std.http` | The server's side of HTTP/1.1: `HttpConnection`, `HttpRequest`; the client: `HttpClient` over a pool, `HttpRequestMessage`, `HttpAnswer`, `AddressPolicy`, `IHttpClientHandler`, `IConnector`, and the client's side of a connection: `HttpClientConnection`, `HttpAnswerHead`, `HttpClientError`; and what both sides share: `Url`, `HttpHeaders`, `HttpMethod` |
 | `std.encoding` | Hex, Base64 and percent: `Hex`, `Base64`, `Percent`; the model every format implements: `IEncoder`, `IDecoder`, `ILendingDecoder` |
 | `std.commandline` | The command line: `CommandLine`, `CommandLineArguments` |
 | `std.sql` | The contracts of a database: `Sql`, `IDriver`, `IConnection`, `IRows` |
@@ -145,7 +145,8 @@ with neither is called on the type (`Duration.fromSeconds(1)`). A `Result<T, E>`
   and bombs before anything is read.
 - [HTTP](./http.md): `HttpConnection`, `HttpRequest` and `HttpOptions`, the server's side of
   HTTP/1.1, each request pulled and answered, read where it lies, and what is malformed or too large refused
-  before the program sees it; `HttpClientConnection`, its twin on the client's side, an answer read strictly.
+  before the program sees it; `HttpClient`, shared by a program, with a pool for each origin and a policy of the
+  addresses it may reach; `HttpClientConnection`, the client's side of one connection, an answer read strictly.
 - [Hex, Base64 and percent](./encoding.md): `Hex`, `Base64` and `Percent`, bytes written
   as text and read back strictly; and the model every format implements, `IEncoder` and `IDecoder`, through
   which a value is written into a format and read back, and `ILendingDecoder`, which reads one without a copy.

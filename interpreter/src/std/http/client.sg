@@ -25,8 +25,8 @@
 
 // ---- the error
 
-// Why a call of a client of HTTP failed (choice 3411). More kinds come with the client of a pool
-// and with HTTPS, so a `match` outside `std` ends in `_`.
+// Why a call of a client of HTTP failed (choice 3411). More kinds come with HTTPS and the slices
+// after it, so a `match` outside `std` ends in `_`.
 public open union HttpClientError : IFormattable {
     // The stream failed after it was connected: the remote broke the connection off, or closed it
     // before the first byte of an answer (`ConnectionReset`), or a body begun with a length was
@@ -44,6 +44,16 @@ public open union HttpClientError : IFormattable {
     // `connection`, `upgrade`, `te`, `trailer`, `keep-alive`, `proxy-connection`) was given with
     // a request, which was not sent.
     Header(string name)
+    // The client could not connect to the host: its name has no address (`HostNotFound`), every
+    // address refused, or the address is not one the client can reach yet (`InvalidInput`).
+    Connect(IoError error)
+    // An answer whose status is not 2xx, where a value was asked for.
+    Status(int status)
+    // The policy of the client's addresses, or its list of hosts, does not let it reach the host;
+    // which address is not said, since a user may have given the name.
+    Refused
+    // The body is not the value of JSON asked for, or the value is not written as JSON.
+    Json(JsonError error)
 
     // What went wrong, in words: `the remote broke HTTP`.
     public void format(read this, ref Formatter f) {
@@ -54,6 +64,10 @@ public open union HttpClientError : IFormattable {
             TooLarge => f.write("the answer is larger than the limit")
             Protocol => f.write("the remote broke HTTP")
             Header(name) => f.write($"the header `{name}` is written by the connection")
+            Connect(e) => f.write($"could not connect: {e}")
+            Status(status) => f.write($"the remote answered {status}")
+            Refused => f.write("the client may not reach that address")
+            Json(e) => f.write($"the body is not the value asked for: {e}")
         }
     }
 }

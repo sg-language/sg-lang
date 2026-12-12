@@ -185,8 +185,9 @@ pub static STD_MODULES: &[StdModule] = &[
             ("http/headers.sg", include_str!("std/http/headers.sg"), &["HttpHeaders", "HttpHeaderError", "HttpMethod", "HttpConnection", "HttpRequest", "HttpClientConnection"]),
             ("http/url.sg", include_str!("std/http/url.sg"), &["Url", "UrlError", "HttpClientConnection"]),
             ("http/client.sg", include_str!("std/http/client.sg"), HTTP_CLIENT),
+            ("http/pool.sg", include_str!("std/http/pool.sg"), HTTP_POOL),
         ],
-        types: &["HttpConnection", "HttpRequest", "HttpOptions", "HttpHeaders", "HttpHeaderError", "HttpMethod", "Url", "UrlError", "HttpClientConnection", "HttpClientConnectionOptions", "HttpAnswerHead", "HttpClientError"],
+        types: &["HttpConnection", "HttpRequest", "HttpOptions", "HttpHeaders", "HttpHeaderError", "HttpMethod", "Url", "UrlError", "HttpClientConnection", "HttpClientConnectionOptions", "HttpAnswerHead", "HttpClientError", "HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer"],
     },
     StdModule {
         name: "encoding",
@@ -293,6 +294,8 @@ const REGEX: &[&str] = &["Regex", "RegexError", "RegexErrorKind", "RegexMatch", 
 const HTTP: &[&str] = &["HttpConnection", "HttpRequest", "HttpOptions", "HttpClientConnection"];
 /// The client's side of a connection (choice 3410), which reads with the helpers of `http.sg`.
 const HTTP_CLIENT: &[&str] = &["HttpClientConnection", "HttpClientConnectionOptions", "HttpAnswerHead", "HttpClientError"];
+/// The client over a pool of connections (choices 3414 to 3418), over the connection of `client.sg`.
+const HTTP_POOL: &[&str] = &["HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer"];
 const ENCODING: &[&str] = &["Hex", "Base64", "Percent", "EncodingError"];
 const MODEL: &[&str] = &["IEncoder", "NameCase", "TypeNames", "SpecialValue", "IDecoder", "ILendingDecoder", "DecodeError", "ValueKind", "SpecialKind"];
 /// What brings the file of the model that writes and reads a `SocketAddress`: a name no program

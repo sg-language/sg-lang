@@ -1,0 +1,4 @@
+panic: HttpClientOptions.base is `/v2/`: it is absolute
+  --> http/panic_http_pool_base.sg:6:15
+ 6 |     var api = HttpClient(HttpClientOptions { base = base, addresses = AddressPolicy.Any })
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

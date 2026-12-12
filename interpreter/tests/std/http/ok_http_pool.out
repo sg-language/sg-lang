@@ -1,0 +1,76 @@
+one connection carries the calls one after another:
+  GET /n: 200 "connection 1, request 1"
+  GET /n: 200 "connection 1, request 2"
+  GET /missing: 404 "no such page"
+  GET /n: 200 "connection 1, request 4"
+JSON:
+  getJsonAsync: 7 tea
+  postJsonAsync: 9 milk
+  getJsonAsync of a page that is not there: the remote answered 404
+  getJsonAsync of a text: Json
+a body read by parts, and one closed unread:
+  100000 bytes read
+  GET /n: 200 "connection 1, request 11"
+  GET /n: 200 "connection 2, request 1"
+  2 connection so far
+a connection the server left, with a request that may be repeated:
+  GET /drop: 200 "dropped"
+  GET /n: 200 "connection 3, request 1"
+and with one that may not:
+  GET /drop: 200 "dropped"
+  POST /n: the connection broke, and it is not sent again
+and with a POST that carries idempotency-key:
+  GET /drop: 200 "dropped"
+  POST /n: 200 "connection 5, request 1"
+one connection for the origin, two calls at once:
+  "slow on connection 6" and "slow on connection 6", 1 connection made
+an idle connection let go after idleTime, an old one after lifetime:
+  GET /n: 200 "connection 7, request 1"
+  GET /n: 200 "connection 8, request 1"
+  GET /n: 200 "connection 9, request 1"
+  GET /n: 200 "connection 9, request 2"
+  GET /n: 200 "connection 10, request 1"
+time and cancelling:
+  GET /slow: the remote was silent past the time limit
+  GET /slow: the call was cancelled
+handlers:
+  GET /step: 200 "ab"
+  /memory: 203, x-from memory, "ab"
+  1 connection made
+what a client may reach:
+  GET /n: the client may not reach that address
+  GET /n: the client may not reach that address
+  GET /: could not connect: invalid input
+  0.0.0.0: the client may not reach that address
+  10.1.2.3: the client may not reach that address
+  100.64.0.1: the client may not reach that address
+  127.0.0.1: the client may not reach that address
+  169.254.169.254: the client may not reach that address
+  172.16.0.1: the client may not reach that address
+  192.0.2.1: the client may not reach that address
+  192.168.1.1: the client may not reach that address
+  198.18.0.1: the client may not reach that address
+  224.0.0.1: the client may not reach that address
+  255.255.255.255: the client may not reach that address
+  the connector is asked for 8.8.8.8:80
+  8.8.8.8: could not connect: connection refused
+  [::]: the client may not reach that address
+  [::1]: the client may not reach that address
+  [fe80::1]: the client may not reach that address
+  [fc00::1]: the client may not reach that address
+  [ff02::1]: the client may not reach that address
+  [2001:db8::1]: the client may not reach that address
+  [2002::1]: the client may not reach that address
+  [::ffff:127.0.0.1]: the client may not reach that address
+  the connector is asked for [::ffff:8.8.4.4]:80
+  [::ffff:8.8.4.4]: could not connect: connection refused
+  [64:ff9b::a00:1]: the client may not reach that address
+  the connector is asked for [64:ff9b::808:808]:80
+  [64:ff9b::808:808]: could not connect: connection refused
+  the connector is asked for [2606:4700::1111]:80
+  [2606:4700::1111]: could not connect: connection refused
+the twins that wait on the thread:
+  getJson: 7 tea
+  postJson: 8 coffee
+  send: 200 "connection 13, request 3"
+13 connections in all

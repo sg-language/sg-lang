@@ -1307,3 +1307,10 @@ server's, which sends a request (whole, or in parts of a length or in chunks) an
 lies, its body as a stream or whole within a limit; `HttpClientError`; a twin that waits on the thread for every
 async call; an answer read strictly, a length with chunks or a folded line refused, and a connection that carries no
 more once an answer could be read two ways.
+
+Its third brings the client a program shares ([choices 3414 to
+3418](../../design/decisions/2026-12-13.md#the-client-of-a-pool)): `HttpClient`, with a pool of 100 connections for
+each origin let go when idle or old, a host reached by Happy Eyeballs, a policy of the addresses it may reach checked
+at each address a name gives (a connector of the program's own is given an address already checked), a chain of
+handlers, an `HttpAnswer` that is a stream whatever its status, `getJsonAsync` and `postJsonAsync`, and a connection
+the remote left tried again for a request that may be repeated alone.

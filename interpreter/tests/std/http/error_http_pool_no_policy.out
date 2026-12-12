@@ -1,0 +1,6 @@
+error: `HttpClientOptions` is missing `addresses`
+  a field left out takes its default, or else the zero value of its type
+  `AddressPolicy`, an enum, has no zero value
+  --> http/error_http_pool_no_policy.sg:5:26
+ 5 |     var api = HttpClient(HttpClientOptions { timeout = 1000 })
+   |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
