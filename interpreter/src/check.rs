@@ -13060,7 +13060,7 @@ impl<'a> Checker<'a> {
                 let Some((what, at)) = whole.or_else(|| part.map(|(path, at)| (format!("{}.{path}", var.name), *at))) else { continue };
                 return Err(Diag::error(at, format!("`{what}` cannot be moved in a `when` condition"))
                     .note("if the condition does not hold, the arms below still need the value")
-                    .hint("a condition only looks: lend the value with `read`, or test it inside the arm"));
+                    .hint("a condition only looks: give the value to what takes it as `read`, or test it inside the arm"));
             }
         }
         Ok(())
@@ -21156,7 +21156,7 @@ impl<'a> Checker<'a> {
         if let Some(var) = loans.iter().filter(|loan| !loan.held).find_map(|loan| scope.vars.iter().find(|var| var.id == loan.root && !var.declared.is_borrow())) {
             let name = &var.name;
             return Err(Diag::error(value.span, format!("this borrows from `{name}`, which owns what it holds and ends with this arm, and the rest of the line would still look at it"))
-                .hint("lend what is looked at (`match read x`, `read x is ...`), so that the names borrow it; or give a copy with `.clone()`"));
+                .hint("lend what is looked at (`match read x`), so that the names borrow it; or give a copy with `.clone()`"));
         }
         self.unnamed_loan(value, &loans, within)
     }
@@ -27231,8 +27231,8 @@ impl<'a> Checker<'a> {
             (Ty::List(item), "indexOf") => {
                 arity(1)?;
                 compares(item, "IEquatable")?;
-                // Bytes look for a run of bytes too, lent with `read`, as a text looks for a text:
-                // `data.indexOf(read "\r\n".asBytes())` (choice 1843).
+                // Bytes look for a run of bytes too, lent as it is written, as a text looks for a
+                // text: `data.indexOf("\r\n".asBytes())` (choice 1843).
                 let byte = Ty::Int(IntTy::Byte);
                 if **item == byte {
                     let lent = Ty::Read(Box::new(Ty::Slice(Box::new(byte.clone()))));

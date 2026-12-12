@@ -312,8 +312,9 @@ true
 
 ## Owned or borrowed
 
-A function that only reads a text takes it as `read string`; the caller lends a `string` with `read name`,
-and a literal goes as it is. A `read string` that should be kept is made a `string` with `.clone()`:
+A function that only reads a text takes it as `read string`; the caller gives it a `string` or a literal as
+it is, `vowels(name)`, and the text is lent, not moved. A `read string` that should be kept is made a `string`
+with `.clone()`:
 
 ```sg
 nint vowels(read string text) {

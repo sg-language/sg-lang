@@ -11,9 +11,9 @@ program or a connection through a block of its own; a `StreamWriter` writes thro
 lists, removes and watches folders, and `Path` joins paths and takes them apart. Every call that asks the system gives a
 `Result` whose error is an `IoError`.
 
-A path is a `read string`: a literal goes in as it is, and a `string` variable is lent with `read path`. To use
-a file, open it and look at the error rather than asking first whether it is there: what the system says can
-change the next moment.
+A path is a `read string`: a literal or a `string` variable goes in as it is, and the variable is lent, not
+moved. To use a file, open it and look at the error rather than asking first whether it is there: what the
+system says can change the next moment.
 
 The programs on this page write into the folder they run in and remove what they made at the end.
 

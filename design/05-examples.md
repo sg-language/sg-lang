@@ -1277,7 +1277,7 @@ public Result<Request, HttpError> parse(read byte[] data) from data {
 }
 ```
 
-The data arrives in two pieces. The buffer is a `List<byte>`; where a slice is expected, `read buffer` is written, the same as passing a `string` where `read string` is expected:
+The data arrives in two pieces. The buffer is a `List<byte>`; where a slice is expected it is given as it is and lent, `parse(buffer)`, the same as passing a `string` where `read string` is expected:
 
 ```
 Result<void, HttpError> main() {
@@ -1339,7 +1339,7 @@ Approved on 11 November, in the [decisions of collections](rules/collections.md)
 Two simplifications on the same day, for the small-language goal: the copying `string.fromBytes` was removed (whoever
 wants a copy writes `.clone()` on the `fromUtf8` result), and `List<T>` does not turn into a slice by itself, `buffer[..]`
 is written. In both cases a single way of doing the job remained. The second one changed the same day: where a slice is
-expected, `read buffer` is written, the same rule as for `string` (decisions of the
+expected the list is given as it is and lent, `parse(buffer)`, the same rule as for `string` (decisions of the
 [sensor window](#sensor-window-fixed-size-array-heap-free-program) example).
 
 Still open: there is no fixed-size array yet (such as `byte[16]`, with the length written in the type). The next example
@@ -1442,7 +1442,7 @@ performance is not met; the feature adds no new keyword.
 | The type is `T[N]`, `N` an integer constant. It is a value, no heap. `length()` is known at compile time. `xs[i]` is bounds-checked, a known out-of-bounds index is a compile error | `[T; N]`, the same behaviour | No natural counterpart: `stackalloc` only for locals, `fixed` inside a struct only in `unsafe` | `T[]` (a slice, needs `read`/`ref`) and `T[N]` (a value) look alike |
 | Construction: `int[3] { 1, 2, 3 }` writes the elements one by one, `byte[16](255)` puts the same value in every element (`T` must be `ICopyable`), `byte[16]` on its own fills with zeros. There is no uninitialised memory | `[1, 2, 3]`, `[255; 16]`; no short form for zero | `new int[] { 1, 2, 3 }`, `new byte[16]` is always zero | The cost of zeroing a large buffer. Any type with a zero value fills an array alone; an enum, a union and a `char` have none |
 | If `T` is `ICopyable`, `T[N]` is `ICopyable` too: assignment and parameter passing copy all the elements. Otherwise it is moved | The same | An array is a reference, it is not copied | If `byte[4096]` is passed by value, 4 KB is copied silently; the right thing is to pass a slice |
-| Conversion to a slice: `read xs` and `ref xs` give a slice where a slice is expected. For `List<T>` and `T[N]`, the same rule as `string` → `read string`. `xs[..]` stays valid as range notation | `&buf` becomes a slice where a slice is expected, the same | Converts to `Span` without writing `read` | One conversion rule, an extension of the one for `string` |
+| Conversion to a slice: `xs` given where a `read T[]` is declared is lent as a slice, and `ref xs` gives one to write through. For `List<T>` and `T[N]`, the same rule as `string` → `read string`. `xs[..]` stays valid as range notation | `&buf` becomes a slice where a slice is expected, the same | Converts to `Span` without writing `read` | One conversion rule, an extension of the one for `string` |
 
 The slice conversion rule replaced the `buffer[..]` decision of the HTTP example: a separate notation had to be memorised
 for `List`, while `string` did the same job with `read`. That example was updated too.

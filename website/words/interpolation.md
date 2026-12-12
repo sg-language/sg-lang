@@ -275,7 +275,8 @@ error: expected `string`; `$"..."` does not become a `string` on its own
   hint: add `.toString()` at the end; that is where the allocation shows
 ```
 
-A `read string` parameter is given `read $"...".toString()`. A `$"..."` has no other method, and is compared
+A `read string` parameter is given `$"...".toString()`, which is lent as any value given there. A `$"..."`
+has no other method, and is compared
 with `==` once it is a `string` too.
 
 ### A value moved while a kept `$"..."` looks at it

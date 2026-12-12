@@ -152,11 +152,11 @@ It prints:
 [5, 1, 2, 4, 3]
 ```
 
-`read list` and `read array` lend the whole collection as a slice. A range takes a part: `list[1..3]` is the
-items at 1 and 2, the end not included; `array[2..]` runs to the end and `list[..2]` from the start. `ref` in
-front, `ref list[4..]`, lends the part for writing, and `mixed[1..4].sort()` puts only those items in order,
-where they are. While a slice that is used later borrows a list, the list cannot be changed: growing or clearing
-it may move or free its items, and the slice would point at the old memory.
+`total` takes a `read int[]`, so `list` and `array` are lent to it whole, as a slice. A range takes a part:
+`list[1..3]` is the items at 1 and 2, the end not included; `array[2..]` runs to the end and `list[..2]` from
+the start. `ref` in front, `ref list[4..]`, lends the part for writing, and `mixed[1..4].sort()` puts only those
+items in order, where they are. While a slice that is used later borrows a list, the list cannot be changed:
+growing or clearing it may move or free its items, and the slice would point at the old memory.
 
 ## Counting from the end
 

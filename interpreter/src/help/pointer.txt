@@ -11,8 +11,8 @@ SYNOPSIS
      p.field, p.method()
             a field or a method of the value it points to
 
-     read p, ref p
-            a borrow of the value, where a read T or a ref T goes
+     p, ref p
+            lends the value it points to, where a read T or a ref T goes
 
      var q = p
             moves the pointer; p is not used after
