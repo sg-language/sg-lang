@@ -35,7 +35,9 @@ public struct X25519 : IDisposable, IFormattable {
     // The public value sent to the other side.
     public byte[32] publicValue(read this) {
         var value = byte[32]
+        bool was = System.timingBegin()
         unsafe Hacl_Curve25519_51_secret_to_public(value.pointer(), this.secret.pointer())
+        System.timingEnd(was)
         return value
     }
 
@@ -43,7 +45,9 @@ public struct X25519 : IDisposable, IFormattable {
     // this one: it is wiped here. A public value that gives no secret (a point of small order,
     // which every side would agree on) is `CryptoError.Invalid`, and `agreed` is zeros.
     public Result<void, CryptoError> agree(this, read byte[32] theirs, ref byte[32] agreed) {
+        bool was = System.timingBegin()
         bool right = unsafe Hacl_Curve25519_51_ecdh(agreed.pointer(), this.secret.pointer(), theirs.pointer())
+        System.timingEnd(was)
         if !right {
             Memory.zeroSecurely(ref agreed)
             return Error(CryptoError.Invalid)

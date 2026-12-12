@@ -762,6 +762,7 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 | `let mut h = Sha256::new(); h.update(bytes); h.finalize()` | `var h = Sha256(); h.update(bytes); h.finish()` | built | `finish()` does not end it: more may be taken in after it |
 | `Hmac::<Sha256>::new_from_slice(key)?.chain_update(data).finalize()` | `Hmac.sha256(key, data)` | built | One call; a key of any length |
 | `mac.verify_slice(tag)` / `subtle::ConstantTimeEq` | `Bytes.equalInConstantTime(a, b)` | built | Never `==` for a tag |
+| `aarch64_dit::Dit::new().enable()` (the `aarch64-dit` crate) around the code of a secret | Nothing | built | `std` sets the bit of ARM64 for time that does not depend on data (DIT) around each of its operations on a secret, and puts it back after (3363) |
 | `sha2::Sha384::digest(bytes)`, `sha2::Sha512::digest(bytes)` | `Sha384.of(bytes)`, `Sha512.of(bytes)` | built | A `byte[48]` and a `byte[64]`; `Sha384()` and `Sha512()` take the bytes piece by piece, as `Sha256()` does (3317) |
 | `Hmac::<Sha384>`, `Hmac::<Sha512>` | `Hmac.sha384(key, data)`, `Hmac.sha512(key, data)` | built | Named by the hash, so no generic is written (3318) |
 | `Hkdf::<Sha256>::new(Some(salt), secret).expand(info, &mut okm)?` (the `hkdf` crate) | `Hkdf.sha256(secret, salt, info, ref target)` | built | Fills `target`; also `Hkdf.sha384` and `Hkdf.sha512`. A target longer than 255 hashes is a panic, where the crate gives `InvalidLength` (3319, 3320) |

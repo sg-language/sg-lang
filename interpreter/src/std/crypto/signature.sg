@@ -175,7 +175,9 @@ public struct PrivateKey : IDisposable, IFormattable {
     // A key of Ed25519, from its seed of 32 bytes (RFC 8032): every 32 bytes are one.
     public PrivateKey ed25519(read byte[32] seed) {
         var held = List<byte>.repeat(0, 128)
+        bool was = System.timingBegin()
         unsafe Hacl_Ed25519_expand_keys(held.pointer(), seed.pointer())
+        System.timingEnd(was)
         held[96..].copyFrom(seed)
         return PrivateKey { kind = KeyKind.Ed25519, held = held }
     }
@@ -189,28 +191,37 @@ public struct PrivateKey : IDisposable, IFormattable {
     // one of its private key are `CryptoError.Key`, with what is wrong and no byte of the key. The
     // bytes read are wiped; `pem` is the program's own.
     public Result<PrivateKey, CryptoError> fromPem(read string pem) {
-        return privateFromPem(pem)
+        bool was = System.timingBegin()
+        var key = privateFromPem(pem)
+        System.timingEnd(was)
+        return key
     }
 
     // The private key of PKCS #8 or SEC 1 in DER (choice 3353), told apart by what follows the
     // version, as `fromPem` reads it.
     public Result<PrivateKey, CryptoError> fromDer(read byte[] der) {
-        return privateFromDer(der)
+        bool was = System.timingBegin()
+        var key = privateFromDer(der)
+        System.timingEnd(was)
+        return key
     }
 
     // This key as PKCS #8 in PEM, `-----BEGIN PRIVATE KEY-----`, as OpenSSL writes it (choice
     // 3352). The text holds the key, and no text is wiped: it is the program's to keep where only
     // it can read it.
     public string toPem(read this) {
+        bool was = System.timingBegin()
         var der = this.toDer()
         var pem = Pem.write("PRIVATE KEY", der[..])
         Memory.zeroSecurely(ref der)
+        System.timingEnd(was)
         return pem
     }
 
     // This key as PKCS #8 in DER; over P-256 and P-384 its SEC 1 holds the public key, as
     // OpenSSL's does. The bytes are the program's to wipe.
     public List<byte> toDer(read this) {
+        bool was = System.timingBegin()
         var out = List<byte>.withCapacity(185)
         match this.kind {
             Ed25519 => {
@@ -230,6 +241,7 @@ public struct PrivateKey : IDisposable, IFormattable {
                 out.addAll(this.publicKey().held[..])
             }
         }
+        System.timingEnd(was)
         return out
     }
 
@@ -237,7 +249,9 @@ public struct PrivateKey : IDisposable, IFormattable {
     // or not below the order of the curve is `CryptoError.Invalid`: 32 random bytes are one about
     // once in 2³² tries, and are drawn again.
     public Result<PrivateKey, CryptoError> ecdsaP256(read byte[32] secret) {
+        bool was = System.timingBegin()
         bool right = unsafe Hacl_P256_validate_private_key(secret.pointer())
+        System.timingEnd(was)
         if !right {
             return Error(CryptoError.Invalid)
         }
@@ -250,7 +264,10 @@ public struct PrivateKey : IDisposable, IFormattable {
     // or not below the order of the curve is `CryptoError.Invalid`, found in time that does not
     // depend on it: 48 random bytes are one about once in 2¹⁹⁰ tries.
     public Result<PrivateKey, CryptoError> ecdsaP384(read byte[48] secret) {
-        if !p384InRange(secret) {
+        bool was = System.timingBegin()
+        bool right = p384InRange(secret)
+        System.timingEnd(was)
+        if !right {
             return Error(CryptoError.Invalid)
         }
         var held = List<byte>.repeat(0, 48)
@@ -268,12 +285,16 @@ public struct PrivateKey : IDisposable, IFormattable {
             }
             EcdsaP256 => {
                 var held = List<byte>.repeat(0, 64)
+                bool was = System.timingBegin()
                 _ = unsafe Hacl_P256_dh_initiator(held.pointer(), this.held.pointer())
+                System.timingEnd(was)
                 return PublicKey { kind = KeyKind.EcdsaP256, held = held }
             }
             EcdsaP384 => {
                 var held = List<byte>.repeat(0, 96)
+                bool was = System.timingBegin()
                 p384PublicKey(this.held[..], ref held)
+                System.timingEnd(was)
                 return PublicKey { kind = KeyKind.EcdsaP384, held = held }
             }
         }
@@ -293,7 +314,9 @@ public struct PrivateKey : IDisposable, IFormattable {
                 }
                 messageFits(message.length())
                 var signature = List<byte>.repeat(0, 64)
+                bool was = System.timingBegin()
                 unsafe sg_ed25519_sign(signature.pointer(), this.held.pointer(), (uint)message.length(), message.pointer())
+                System.timingEnd(was)
                 return Ok(signature)
             }
             EcdsaP256Sha256 => {
@@ -303,7 +326,9 @@ public struct PrivateKey : IDisposable, IFormattable {
                 var noise = byte[32]
                 SecureRandom.fill(ref noise)
                 var hash = Sha256.of(message)
+                bool was = System.timingBegin()
                 var signature = signP256(this.held, hash, noise)
+                System.timingEnd(was)
                 Memory.zeroSecurely(ref noise)
                 return Ok(signature)
             }
@@ -314,7 +339,9 @@ public struct PrivateKey : IDisposable, IFormattable {
                 var noise = byte[48]
                 SecureRandom.fill(ref noise)
                 var hash = Sha384.of(message)
+                bool was = System.timingBegin()
                 var signature = signP384(this.held, hash, noise)
+                System.timingEnd(was)
                 Memory.zeroSecurely(ref noise)
                 return Ok(signature)
             }

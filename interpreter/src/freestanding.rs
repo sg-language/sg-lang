@@ -91,7 +91,8 @@ fn needs(expr: &Expr) -> Option<(Span, String)> {
                 Callee::Entropy => "it asks the system for random bytes".to_string(),
                 // The instructions of the processor for CRC-32, SHA-256 and SHA-512 are no call of
                 // the system: built without one, the sums are worked out without them (choice
-                // 2971). Nor is the barrier, which is a value.
+                // 2971). Nor is the barrier, which is a value, nor the bit of time that does not
+                // depend on data, which does nothing there (choice 3363).
                 Callee::System(
                     SystemCall::Crc32Hardware
                     | SystemCall::Sha256Hardware
@@ -100,6 +101,8 @@ fn needs(expr: &Expr) -> Option<(Span, String)> {
                     | SystemCall::AesCounterHardware
                     | SystemCall::GhashHardware
                     | SystemCall::Barrier
+                    | SystemCall::TimingBegin
+                    | SystemCall::TimingEnd
                     | SystemCall::NearestDouble,
                 ) => return None,
                 Callee::System(_) | Callee::SystemAsync(_) => "it calls the system".to_string(),

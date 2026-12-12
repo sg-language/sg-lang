@@ -26,6 +26,14 @@
 // is measured again, twice, with twice the measurements each time, and only one found three
 // times is a leak. A real one grows with the count.
 
+// The bit of ARM64 that holds the time of an instruction to the instruction alone (DIT), which
+// `std` sets for the length of each operation on a secret and puts back after it (choice 3363):
+// what it calls, called here to see that the bit is set where the processor has it.
+extern {
+    int sg_dit_begin()
+    void sg_dit_end(int was)
+}
+
 // The measurements of the first try.
 const nint Measurements = 100000
 
@@ -316,6 +324,21 @@ void main(List<string> args) {
     nint measurements = Measurements
     if args.length() > 0 {
         measurements = nint.parse(args[0]) ?? panic("the count of measurements is a number")
+    }
+    // `set`: not set before, set after, and put back; `none`: no bit a program can set (x86-64, an
+    // ARM64 processor before ARMv8.4); anything else is a mistake of the runtime.
+    int before = unsafe sg_dit_begin()
+    int during = unsafe sg_dit_begin()
+    unsafe sg_dit_end(before)
+    int after = unsafe sg_dit_begin()
+    unsafe sg_dit_end(after)
+    if before == 0 && during == 1 && after == 0 {
+        print("the bit of time that does not depend on data: set")
+    } else if before == 0 && during == 0 && after == 0 {
+        print("the bit of time that does not depend on data: none")
+    } else {
+        print($"FAILED: the bit of time that does not depend on data is {before}, {during} and {after} where it should be 0, 1 and 0")
+        exit(1)
     }
     var random = Random.fromSystem()
     var names = string[9] { "a sum that stops early", "equalInConstantTime", "a key made", "seal, of the key", "seal, of the text", "open, of the tag", "an ECDSA signature, of the key", "an ECDSA signature over P-384, of the key", "a public key of P-384, of the key" }

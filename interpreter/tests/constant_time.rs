@@ -9,6 +9,9 @@
 //! - A release build as it is: the instructions of ARM64 under SG's GCM, and on x86-64 the proven
 //!   assembly, with the comparison of the tags that follows either.
 //!
+//! Each build first says whether `std` sets the bit of ARM64 for time that does not depend on
+//! data (DIT, choice 3363): set where the processor has it, none on x86-64.
+//!
 //! A debug build is not held to it (choice 3334): compiled without optimisation, every value
 //! goes through memory, and a processor is faster there over bytes that are zero whatever the
 //! source says (on an M3, 1% over a loop of `^` alone, with no branch in the C).
@@ -56,6 +59,21 @@ fn finished(command: &mut Command, label: &str) -> (Option<i32>, String) {
     (status.code(), text)
 }
 
+/// Whether the processor has the bit of ARM64 that holds the time of an instruction to the
+/// instruction alone (DIT, ARMv8.4), which `std` sets (choice 3363): every Apple processor and
+/// every machine of Windows on ARM64 the tests run on; on Linux, where `/proc/cpuinfo` names it.
+/// x86-64's bit of the same kind only the operating system can set (choice 3364).
+fn dit_expected() -> bool {
+    if !cfg!(target_arch = "aarch64") {
+        return false;
+    }
+    if cfg!(target_os = "linux") {
+        let info = std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+        return info.lines().any(|line| line.starts_with("Features") && line.split_whitespace().any(|word| word == "dit"));
+    }
+    true
+}
+
 #[test]
 fn the_time_does_not_depend_on_a_secret() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -80,6 +98,11 @@ fn the_time_does_not_depend_on_a_secret() {
         let (code, written) = finished(&mut Command::new(&binary), name);
         if code != Some(0) || !written.ends_with("the times do not depend on the secrets\n") {
             failures.push(format!("--- {name}\n{written}"));
+        }
+        let bit = if dit_expected() { "set" } else { "none" };
+        let said = format!("the bit of time that does not depend on data: {bit}\n");
+        if !written.starts_with(&said) {
+            failures.push(format!("--- {name}: the first line should be {said}{written}"));
         }
     }
     assert!(failures.is_empty(), "the time of {} build(s) depends on a secret:\n{}", failures.len(), failures.join("\n"));

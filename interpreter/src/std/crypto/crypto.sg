@@ -2,7 +2,9 @@
 // that says nothing of it was changed, and opened only when the tag is right. The arithmetic is
 // HACL*'s, C proven correct, memory safe and free of branches and of reads of memory that depend
 // on a secret (choice 3115): its files are compiled into a program that uses these types, and
-// nothing outside this file reaches them.
+// nothing outside this file reaches them. Each operation of `std.crypto` on a secret sets the bit
+// of the processor for time that does not depend on data while it works (`System.timingBegin`,
+// choice 3363).
 
 // What goes wrong with a secret. More kinds come, so a `match` outside `std` ends in `_`.
 public open union CryptoError : IEquatable, IFormattable {
@@ -61,7 +63,9 @@ public struct ChaCha20Poly1305 : IDisposable, IFormattable {
         fits(length, extra.length())
         // The tag through a place of its own: a C function is given one address of `sealed`.
         var tag = byte[16]
+        bool was = System.timingBegin()
         unsafe Hacl_AEAD_Chacha20Poly1305_encrypt(sealed.pointer(), tag.pointer(), plain.pointer(), (uint)length, extra.pointer(), (uint)extra.length(), this.secret.pointer(), nonce.pointer())
+        System.timingEnd(was)
         sealed[length..].copyFrom(tag)
     }
 
@@ -81,7 +85,9 @@ public struct ChaCha20Poly1305 : IDisposable, IFormattable {
         fits(length, extra.length())
         var tag = byte[16]
         tag.copyFrom(sealed[length..])
+        bool was = System.timingBegin()
         uint wrong = unsafe Hacl_AEAD_Chacha20Poly1305_decrypt(plain.pointer(), sealed.pointer(), (uint)length, extra.pointer(), (uint)extra.length(), this.secret.pointer(), nonce.pointer(), tag.pointer())
+        System.timingEnd(was)
         if wrong != 0 {
             Memory.zeroSecurely(ref plain)
             return Error(CryptoError.Invalid)

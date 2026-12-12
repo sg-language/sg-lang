@@ -1481,6 +1481,14 @@ pub enum SystemCall {
     /// the call (choice 3316): what it would make of a mask (a branch, an early end of a loop)
     /// it cannot make of a value it does not know.
     Barrier,
+    /// `System.timingBegin()`: on ARM64, the bit of the processor that holds the time of an
+    /// instruction to the instruction alone and not to its values (DIT) set for what follows,
+    /// and whether it was set already (choice 3363); `false`, with nothing done, where there is
+    /// no such bit a program can set (x86-64, a program without an operating system, and always
+    /// when interpreted).
+    TimingBegin,
+    /// `System.timingEnd(was)`: the bit put back as it was, given what `timingBegin` answered.
+    TimingEnd,
     /// `System.executable(path)`: 1 for a file this program may run, 2 for a file it may not, 0
     /// for no file.
     Executable,

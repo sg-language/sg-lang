@@ -270,7 +270,9 @@ and the text `toPem` gives, are the program's own to keep where only it reads th
 ## Time that does not depend on a secret
 
 How long signing, an exchange and making a key take says nothing of a key, in a program built with
-`--release`. A build without optimisation does not promise it.
+`--release`. A build without optimisation does not promise it. On an ARM64 processor that has it, the library
+sets the processor's bit for time that does not depend on data (DIT) while it works with a key, as it does for
+[encryption](crypto.md#time-that-does-not-depend-on-a-secret).
 
 ## Where the arithmetic comes from
 

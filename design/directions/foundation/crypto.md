@@ -370,6 +370,8 @@ What cannot change: the bytes an algorithm gives, the formats of keys, and that 
 - **The processor's AES, its polynomial multiplication and its SHA-512**, calls only `std` makes, as CRC-32's and
   SHA-256's are (1656, 1657). *Built: `System.sha512Hardware` with the first slice (3317), and
   `System.aesKeyHardware`, `System.aesCounterHardware` and `System.ghashHardware` with the second (3333).*
+- **The bit of time that does not depend on data:** `System.timingBegin()` and `System.timingEnd(was)`, calls
+  only `std` makes, around each operation on a secret. *Built on 12 December 2026 (3363).*
 - No feature of the language that a program writes.
 
 ## What it costs, and how it is measured
@@ -392,9 +394,15 @@ time that does not depend on a secret is a test of safety, and runs from the sli
   over P-256 and over P-384, and for the public key of a key of P-384, which times SG's points with the key as
   the scalar: a signature does not show them, its nonce being drawn afresh under either key.
   It holds for a release build: a debug build makes no such promise ([choice 3334](../../decisions/2026-12-11.md#encryption-aes-gcm)).
-- **The bit of the processor for such time** (DIT on ARM64, DOITM on x86-64), which Go since 1.24 and BoringSSL
-  set around their cryptography, is not set yet: *open,* measured and decided as a piece of work of its own
-  after the slices of this part and before TLS.
+- **The bit of the processor for such time:** on ARM64 from ARMv8.4 (DIT), `std` sets it for the length of each
+  operation on a secret and puts back what was there after it: HMAC and HKDF, `Bytes.equalInConstantTime`, the
+  keys of encryption made, sealing and opening, X25519 and P-256, the private keys made, read and written, and
+  signing. Whether the processor has it is asked once of the system; on Windows, which has no call for it, the
+  bit is read once, and a processor without it refuses the instruction. x86-64's bit of the same kind (DOITM) only the operating system can
+  set, and `std` does nothing there. Go sets the bit only where a program asks
+  (`crypto/subtle.WithDataIndependentTiming`) and AWS-LC only when it is built to; `std` asks no word of a
+  program. *Built on 12 December 2026 ([choices 3363 to 3366](../../decisions/2026-12-12.md#the-bit-of-time-that-does-not-depend-on-data)):*
+  the test of time first says that the bit is set where the processor has it.
 
 ## The slices
 

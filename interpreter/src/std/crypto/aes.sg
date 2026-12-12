@@ -58,7 +58,10 @@ public struct Aes128Gcm : IDisposable, IFormattable {
     // The key of these 16 bytes, which the program wipes when it has no more use for them
     // (`Memory.zeroSecurely(ref secret)`).
     public Aes128Gcm create(read byte[16] secret) {
-        return Aes128Gcm { held = aesHeld(secret) }
+        bool was = System.timingBegin()
+        var held = aesHeld(secret)
+        System.timingEnd(was)
+        return Aes128Gcm { held = held }
     }
 
     // Seals `plain` into `sealed`: the text encrypted, then a tag of 16 bytes over it and over
@@ -66,7 +69,9 @@ public struct Aes128Gcm : IDisposable, IFormattable {
     // for; it may be empty). `sealed` has 16 bytes more than `plain`: any other length is a
     // mistake of the program, and a panic.
     public void seal(read this, read byte[12] nonce, read byte[] plain, read byte[] extra, ref byte[] sealed) {
+        bool was = System.timingBegin()
         aesGcmSeal(this.held, nonce, plain, extra, ref sealed)
+        System.timingEnd(was)
     }
 
     // Opens what `seal` made into `plain`, which has 16 bytes fewer than `sealed`: any other
@@ -74,7 +79,10 @@ public struct Aes128Gcm : IDisposable, IFormattable {
     // given: where it is wrong, or `extra`, the nonce or the key is not the one of `seal`, or
     // `sealed` is shorter than a tag, the answer is `CryptoError.Invalid` and `plain` is zeros.
     public Result<void, CryptoError> open(read this, read byte[12] nonce, read byte[] sealed, read byte[] extra, ref byte[] plain) {
-        return aesGcmOpen(this.held, nonce, sealed, extra, ref plain)
+        bool was = System.timingBegin()
+        var opened = aesGcmOpen(this.held, nonce, sealed, extra, ref plain)
+        System.timingEnd(was)
+        return opened
     }
 
     // `***`: a key is never written.
@@ -96,19 +104,27 @@ public struct Aes256Gcm : IDisposable, IFormattable {
     // The key of these 32 bytes, which the program wipes when it has no more use for them
     // (`Memory.zeroSecurely(ref secret)`).
     public Aes256Gcm create(read byte[32] secret) {
-        return Aes256Gcm { held = aesHeld(secret) }
+        bool was = System.timingBegin()
+        var held = aesHeld(secret)
+        System.timingEnd(was)
+        return Aes256Gcm { held = held }
     }
 
     // Seals `plain` into `sealed`, the text encrypted and a tag of 16 bytes over it and over
     // `extra`, as `Aes128Gcm.seal` does.
     public void seal(read this, read byte[12] nonce, read byte[] plain, read byte[] extra, ref byte[] sealed) {
+        bool was = System.timingBegin()
         aesGcmSeal(this.held, nonce, plain, extra, ref sealed)
+        System.timingEnd(was)
     }
 
     // Opens what `seal` made into `plain`, as `Aes128Gcm.open` does: `CryptoError.Invalid`,
     // with `plain` zeros, where the tag is wrong.
     public Result<void, CryptoError> open(read this, read byte[12] nonce, read byte[] sealed, read byte[] extra, ref byte[] plain) {
-        return aesGcmOpen(this.held, nonce, sealed, extra, ref plain)
+        bool was = System.timingBegin()
+        var opened = aesGcmOpen(this.held, nonce, sealed, extra, ref plain)
+        System.timingEnd(was)
+        return opened
     }
 
     // `***`: a key is never written.

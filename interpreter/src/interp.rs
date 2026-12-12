@@ -10401,6 +10401,13 @@ impl<'a, 'e> Interp<'a, 'e> {
         if call == SystemCall::Barrier {
             return Ok(values[0].clone());
         }
+        // An interpreted program makes no promise of time (choice 3334): the bit is not set.
+        if call == SystemCall::TimingBegin {
+            return Ok(Value::Bool(false));
+        }
+        if call == SystemCall::TimingEnd {
+            return Ok(Value::Void);
+        }
         // Names of the system as text and back (choices 1950 and 1952).
         if call == SystemCall::NameBytes {
             let Value::List(into) = &values[1] else { unreachable!("the checker makes it a list") };
@@ -10751,6 +10758,8 @@ impl<'a, 'e> Interp<'a, 'e> {
             | SystemCall::AesCounterHardware
             | SystemCall::GhashHardware
             | SystemCall::Barrier
+            | SystemCall::TimingBegin
+            | SystemCall::TimingEnd
             | SystemCall::NearestDouble
             | SystemCall::ErrorAt => unreachable!("done above"),
             SystemCall::Variable => {
