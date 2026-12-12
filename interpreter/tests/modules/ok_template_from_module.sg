@@ -1,0 +1,9 @@
+// A type made from a template in another module: the compiler calls its members, which are not
+// `public` (choice 3396).
+use templated
+
+void main() {
+    string table = "orders"
+    Command command = $"select * from t where name = {table}"
+    print(command.shown())
+}

@@ -1,0 +1,6 @@
+error: `Command` is `IFromTemplate`, and has no `value`
+  a template is made by a call of `text` for each piece and one of `value` for each value
+  --> error_template_no_value.sg:2:8
+ 2 | struct Command : IFromTemplate {
+   |        ^^^^^^^
+  hint: `void value<T>(ref this, read T value, Place place) where T : IFormattable`

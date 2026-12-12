@@ -1,0 +1,5 @@
+error: `line` is a `$"..."` kept in a variable, and a `Command` is made from one written where it is asked for
+  --> error_template_kept_in_variable.sg:22:23
+ 22 |     Command command = line
+    |                       ^^^^
+  hint: write it as a `Command`: `Command line = $"..."`

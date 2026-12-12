@@ -1,0 +1,15 @@
+// Every type made from a template writes `text` and `value` (choice 3396).
+struct Command : IFromTemplate {
+    string sql
+
+    Command begin(TemplateText template) {
+        return Command { sql = "" }
+    }
+
+    void text(ref this, read string piece) {
+        this.sql = $"{this.sql}{piece}".toString()
+    }
+}
+
+void main() {
+}

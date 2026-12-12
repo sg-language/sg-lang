@@ -2243,6 +2243,11 @@ SG_INT(unsigned long, CULong, "CULong")
 typedef struct { const uint8_t* ptr; int64_t len; } sg_str;
 typedef struct { uint8_t* ptr; int64_t len; int64_t cap; } sg_string;
 #define SG_LIT(text, n) ((sg_string){ (uint8_t*)(text), (n), 0 })
+/* The records of a template made into a type (choice 3398), which the compiler writes in the
+   read-only data of the program and gives as their addresses: the text as written, where it
+   is written, and of each place the text of its value, its width and its letter. */
+typedef struct { sg_string text; sg_string file; int32_t line; } sg_template;
+typedef struct { const sg_template* of; int32_t index; int32_t width; sg_string written; sg_string letter; char code; int32_t digits; } sg_place;
 /* `p + n` for the bytes of a text or a list, which have no address when they hold nothing: nothing may be
    added to a null pointer in C, not even zero (choice 2684). */
 #define SG_PAST(p, n) ((n) ? (p) + (n) : (p))
@@ -3482,6 +3487,64 @@ static int sg_fixed(char* out, size_t room, double v, int digits, bool single) {
         }
     }
     return snprintf(out, room, "%.*f", digits, v);
+}
+
+/* `place.format(value)` of a template made into a type (choice 3404): the text `shown` filled
+   with spaces to the width of the place, counted in characters, as `$"{v,8}"` fills it. Takes
+   `shown`. */
+static sg_string sg_place_pad(const sg_place* place, sg_string shown) {
+    int64_t width = place->width < 0 ? -(int64_t)place->width : place->width, chars = 0;
+    for (int64_t i = 0; i < shown.len; i++) chars += (shown.ptr[i] & 0xC0) != 0x80;
+    if (chars >= width) return shown;
+    int64_t fill = width - chars;
+    sg_string padded = { malloc((size_t)(shown.len + fill)), shown.len + fill, shown.len + fill };
+    if (!padded.ptr) abort();
+    uint8_t* at = padded.ptr;
+    if (place->width > 0) { memset(at, ' ', (size_t)fill); at += fill; }
+    if (shown.len) memcpy(at, shown.ptr, (size_t)shown.len);
+    if (place->width < 0) memset(at + shown.len, ' ', (size_t)fill);
+    if (shown.cap > 0) free(shown.ptr);
+    return padded;
+}
+
+/* The same of an integer, as the letter of the place writes it: `value` read as signed, `bits`
+   its bits in its own size. */
+static sg_string sg_place_int(const sg_place* place, int64_t value, uint64_t bits, bool is_signed) {
+    char format[24];
+    sg_string shown;
+    switch (place->code) {
+    case 'x': case 'X': case 'D':
+        snprintf(format, sizeof format, "%%.%dll%c", (int)place->digits, place->code == 'D' ? (is_signed ? 'd' : 'u') : place->code);
+        shown = place->code == 'D' && is_signed ? sg_format(format, (long long)value) : sg_format(format, (unsigned long long)bits);
+        break;
+    case 'b': {
+        char* out = malloc(place->digits > 64 ? (size_t)place->digits : 64);
+        if (!out) abort();
+        int n = sg_binary(out, (unsigned long long)bits, (int)place->digits);
+        shown = sg_format("%.*s", (int64_t)n, out);
+        free(out);
+        break;
+    }
+    default:
+        shown = is_signed ? sg_format("%lld", (long long)value) : sg_format("%llu", (unsigned long long)bits);
+    }
+    return sg_place_pad(place, shown);
+}
+
+/* The same of a fractional number. */
+static sg_string sg_place_float(const sg_place* place, double v, bool single) {
+    size_t room = 400 + (size_t)place->digits;
+    char* out = malloc(room);
+    if (!out) abort();
+    int n;
+    switch (place->code) {
+    case 'F': n = sg_fixed(out, room, v, (int)place->digits, single); break;
+    case 'e': case 'E': case 'g': case 'G': n = sg_printf_float(out, room, v, (int)place->digits, single, place->code); break;
+    default: n = sg_shortest(out, v, single);
+    }
+    sg_string shown = sg_format("%.*s", (int64_t)n, out);
+    free(out);
+    return sg_place_pad(place, shown);
 }
 /* As `sg_out_digits`, written in place at the end of the text: the digits counted first, then
    written back from where they end, the zeros before them after (no `memset` of a few bytes;

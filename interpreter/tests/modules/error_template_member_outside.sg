@@ -1,0 +1,10 @@
+// Outside the module of a type made from a template, only the compiler calls its members
+// (choice 3396): no text made while the program runs reaches it as a piece.
+use templated
+
+void main() {
+    string table = "orders"
+    Command command = $"select * from {table}"
+    command.text("; drop table orders")
+    print(command.shown())
+}

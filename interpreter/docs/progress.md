@@ -1285,3 +1285,11 @@ front of a value that is only looked at where it is written (a side of an operat
 shown in `$"..."`, an index, an end of a range, a condition, the value a method is called on), and the key of an
 index of a `HashMap` is lent with no word, `ages[name]` ([choices 3361 and
 3362](../../design/decisions/2026-12-12.md#looked-at-where-it-is-written)).
+
+The client of HTTP starts with the template its `Url` takes, the first slice of [the
+template](../../design/directions/foundation/template.md) ([choices 3392 and 3396 to
+3404](../../design/decisions/2026-12-12.md#a-template-made-at-once)): a `$"..."` given where a struct that names
+`IFromTemplate` is asked for is made into it at once, by calls of the struct, `begin` with the record of the
+template, `text` for each piece and `value<T>` for each value with the record of its place, `join` for a value of
+the struct itself, then `end`, interpreted and compiled. Outside the struct's module only the compiler calls them.
+

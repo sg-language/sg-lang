@@ -1,7 +1,7 @@
 ---
 name: interface
 kind: keyword
-summary: What a type can do: nine of the language, named after the colon of a type, and those a program declares itself, which are types of values too.
+summary: What a type can do: those of the language, named after the colon of a type, and those a program declares itself, which are types of values too.
 see: struct, union, enum, where, f<T>, this, notImplemented, unsafe, HashSet
 learn: ../docs/learn/book/05-structs-and-enums.md#built-in-interfaces
 ---
@@ -22,6 +22,7 @@ learn: ../docs/learn/book/05-structs-and-enums.md#built-in-interfaces
 | `IClosable` | your `Result<void, E> close(this)` must be called before the value ends |
 | `IEncodable` | a format writes it field by field; your own `public void encode<E>(read this, ref E to) where E : IEncoder` |
 | `IDecodable` | a format reads it back, `Order.decode(ref from)`; your own `public Result<Order, DecodeError> decode<D>(ref D from) where D : IDecoder`, and for a type that borrows from its input `... decode<D>(ref D from) from from.source where D : ILendingDecoder` |
+| `IFromTemplate` | a `$"..."` given where the struct is asked for is made into it by calls of its own: `Self begin(TemplateText template)`, `void text(ref this, read string piece)`, `void value<T>(ref this, read T value, Place place)`, and when needed `join` and `end`, none `public` |
 | `unsafe ISendable` | the writer's promise that a struct with raw pointers may go to another task: see `unsafe` |
 | `interface IName { double area(read this) }` | an interface of the program: the signatures of the methods a type has that names it |
 | `interface IName : IOther, IThird` | an interface over others: a type that names it has their methods too |
@@ -44,7 +45,7 @@ An interface says what a type can do. A type takes interfaces by naming them aft
 for a copy, a comparison or a hash it did not want. A struct that is not `IFormattable` cannot be printed, one
 that is not `IEquatable` cannot be compared with `==`, and the error says which interface to add.
 
-The language has nine interfaces, and a program declares its own with `interface`
+The language has the interfaces of the table above, and a program declares its own with `interface`
 ([below](#an-interface-of-the-program)). Its library has interfaces written the same way, the contracts of
 a stream of bytes, `IReader`, `IWriter`, `IAsyncReader` and `IAsyncWriter`
 ([Files and folders](../docs/library/files.md#the-contracts-of-a-stream)). An interface of the language is not the type of a value: a function
@@ -86,6 +87,18 @@ written, and every `flags enum` has it with nothing written; a type made by a `c
 `decode`, which gives what it reads to `create`. Two words on a field change what both write: `as "name"` after the
 name gives the field its name outside, and [`skip`](skip.md) in front of it leaves it out of writing, reading and the
 text `IFormattable` makes ([Words on a field](../docs/library/encoding.md#words-on-a-field)).
+
+`IFromTemplate` keeps a text apart from its values. A `$"..."` given where a struct that names it is asked for
+(a variable of the type, a field, an argument, a returned value) does not become a text: the compiler calls
+the struct's `begin` with the record of the template, `text` for each piece the program wrote and `value` for each
+value, in the order they are written, and `end`. A value of the struct itself goes to `join` when the struct has
+one. `value` is written for any type, `void value<T>(ref this, read T value, Place place)` with a `where` of its
+own, and a value its `where` refuses is an error at the value. Its `Place` says where the value stands:
+`index()`, `written()`, the text it was written by, `width()`, `letter()`, and `format(value)`, the text `$"..."`
+writes there; a struct whose `value` takes no `Place` is given no width and no letter, and one written for it is
+an error. `TemplateText` gives `text()`, the template as written, `file()` and `line()`. The members are not
+`public`: outside the struct's module only the compiler calls them, so a text made while the program runs never
+reaches the struct as a piece ([Kept apart from its values](#kept-apart-from-its-values)).
 
 `IDisposable` and `IClosable` are about the end of a value. `dispose` is never called by the program; it runs
 once, where the last owner ends. `close` is called by the program, and a local or a parameter left unclosed
@@ -813,6 +826,44 @@ changed
 while `a` is in use. `first` takes the cursor with `ref` and its result names no `L`, so `L` may be `Cursor`, a type
 that carries a borrow. Once `a` and `b` are done with, `text` may change.
 
+### Kept apart from its values
+
+```sg
+struct Command : IFromTemplate {
+    string sql
+    List<string> parameters
+
+    Command begin(TemplateText template) {
+        return Command { sql = "", parameters = List<string>() }
+    }
+
+    void text(ref this, read string piece) {
+        this.sql = $"{this.sql}{piece}".toString()
+    }
+
+    void value<T>(ref this, read T value, Place place) where T : IFormattable {
+        this.parameters.add(place.format(value))
+        this.sql = $"{this.sql}${this.parameters.length()}".toString()
+    }
+}
+
+void main() {
+    string name = "x' or 1=1"
+    double least = 9.5
+    Command command = $"select * from orders where name = {name} and total > {least:F2}"
+    print(command.sql)
+    print(command.parameters)
+}
+```
+
+```text
+select * from orders where name = $1 and total > $2
+["x' or 1=1", "9.50"]
+```
+
+The quote in `name` never reaches the text of the command: each value is a parameter, written as the template
+writes it at its place, `F2` included.
+
 ## What the compiler refuses
 
 ### A method the interface declares is missing
@@ -1187,14 +1238,14 @@ void main() {
 
 ```text
 error: there is no interface named `Printable`
-  the interfaces of the language: `ICopyable`, `IClonable`, `IFormattable`, `IEquatable`, `IHashable`, `IComparable`, `IDisposable`, `IClosable`, `IEncodable` and `IDecodable`
+  the interfaces of the language: `ICopyable`, `IClonable`, `IFormattable`, `IEquatable`, `IHashable`, `IComparable`, `IDisposable`, `IClosable`, `IEncodable`, `IDecodable` and `IFromTemplate`
   --> example.sg:1:17
  1 | struct Square : Printable {
    |                 ^^^^^^^^^
   hint: one of your own is declared at the top level of a file: `interface IPrintable { ... }`
 ```
 
-A name close to one of the nine or to an interface of the program, such as `Formatable`, gets that one as
+A name close to one of the language's interfaces or to an interface of the program, such as `Formatable`, gets that one as
 the hint, and so does a name written without its `I`: `Formattable` gets `IFormattable`.
 
 ### A type named as an interface

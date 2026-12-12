@@ -1,0 +1,5 @@
+error: an enum is not made from a template: a struct is
+  a type made from a template keeps what its calls are given in its fields
+  --> error_template_on_enum.sg:2:13
+ 2 | enum Kind : IFromTemplate {
+   |             ^^^^^^^^^^^^^

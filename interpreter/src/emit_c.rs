@@ -176,8 +176,8 @@ type Res<T> = Result<T, Diag>;
 
 /// The helpers of the runtime that write a fractional number as text (`sg_shortest`): a
 /// program that calls none of them has no tables of powers of ten.
-const FLOAT_WRITERS: [&str; 7] =
-    ["sg_shortest", "sg_put_double", "sg_put_float", "sg_fixed", "sg_fcast_", "sg_assert_fail_d", "sg_assert_fail_f"];
+const FLOAT_WRITERS: [&str; 8] =
+    ["sg_shortest", "sg_put_double", "sg_put_float", "sg_fixed", "sg_fcast_", "sg_assert_fail_d", "sg_assert_fail_f", "sg_place_float"];
 
 /// What a program built without an operating system (`sg build --freestanding`) has in place of
 /// the headers of the C library: only the headers C promises there, and the little of the C
@@ -746,6 +746,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         guard_decls: Vec::new(),
         reserving: None,
         sites: Vec::new(),
+        records: std::collections::BTreeSet::new(),
         // An iterator function is written only as the copies its loops run, never as itself.
         funcs: prog.funcs.iter().filter(|func| !func.is_async && !func.yields && func.foreign.is_none() && !prog.left_out.contains(&func.name)).map(|func| func.name.as_str()).collect(),
         // An iterator function that waits is written as a copy for each loop, as one that does
@@ -1349,6 +1350,25 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     }
     for (number, sum) in emitter.sums.iter().enumerate() {
         let _ = writeln!(out, "static const sg_sum sg_sum_{number} = {sum};");
+    }
+    // The records of the templates made into a type that the C names (choice 3398).
+    let text = |text: &str| format!("{{ (uint8_t*){}, {}, 0 }}", c_string(text), text.len());
+    for (number, place) in &emitter.records {
+        let record = &prog.templates[*number];
+        match place {
+            None => {
+                let (file, line) = sources.file_line(record.span.start);
+                let _ = writeln!(out, "static const sg_template sg_template_{number} = {{ {}, {}, {line} }};", text(&record.text), text(file));
+            }
+            Some(index) => {
+                let at = &record.places[*index];
+                let (code, digits) = match at.spec.and_then(|spec| spec.letter) {
+                    Some((letter, digits)) => (format!("'{}'", letter.name()), digits.unwrap_or(letter.default_digits())),
+                    None => ("0".to_string(), 0),
+                };
+                let _ = writeln!(out, "static const sg_place sg_place_{number}_{index} = {{ &sg_template_{number}, {index}, {}, {}, {}, {code}, {digits} }};", at.width(), text(&at.written), text(&at.letter()));
+            }
+        }
     }
     for (number, site) in emitter.sites.iter().enumerate() {
         let _ = writeln!(out, "static const sg_site sg_site_{number} = {site};");
@@ -2744,6 +2764,8 @@ fn may_leave(expr: &Expr) -> bool {
             InterpPart::Expr(inner, _) => Some(inner),
             InterpPart::Text(_) => None,
         })),
+        ExprKind::Template { begin, calls, .. } => may_leave(begin) || any(&mut calls.iter()),
+        ExprKind::Record { .. } => false,
         ExprKind::StructLit { fields, .. } => any(&mut fields.iter().map(|field| &field.value)),
         ExprKind::With { base, fields } => any(&mut std::iter::once(&**base).chain(fields.iter().map(|field| &field.value))),
         ExprKind::Allocate { args, .. } | ExprKind::Variant { args, .. } | ExprKind::Call { args, .. } | ExprKind::Tuple(args) => any(&mut args.iter()),
@@ -3314,6 +3336,9 @@ struct Emitter<'a> {
     /// Where each `Task.run` starts its task (`sg_site`): the name of the function, or `NULL`,
     /// and the line; one `static` each.
     sites: Vec<String>,
+    /// The records of templates the C names, `sg_template_3` and `sg_place_3_0` (choice 3398):
+    /// one `static const` each, written at the end.
+    records: std::collections::BTreeSet<(usize, Option<usize>)>,
     /// The functions of the program: a task started through a function value finds the name
     /// of its function by its address (`sg_func_name`).
     funcs: Vec<&'a str>,
@@ -3827,6 +3852,9 @@ impl<'a> Emitter<'a> {
             }
             // A `Formatter` is the text being written.
             Ty::Str | Ty::Formatter => "sg_string".to_string(),
+            // The address of a record in the read-only data (choice 3398).
+            Ty::TemplateText => "const sg_template*".to_string(),
+            Ty::Place => "const sg_place*".to_string(),
             Ty::Struct(name) => format!("S_{}", cname(name)),
             Ty::Enum(name) => format!("E_{}", cname(name)),
             // A value of an interface is one C type, lent or owned: where it lies and the
@@ -4884,7 +4912,7 @@ impl<'a> Emitter<'a> {
                     _ => Ty::CFunc(params.into(), Box::new(self.written(ret)?)),
                 }
             }
-            (Some(base @ (Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Char | Ty::Void | Ty::Str | Ty::Formatter | Ty::Reader(_) | Ty::Writer | Ty::Source | Ty::Token | Ty::Group | Ty::Listener(_) | Ty::Socket(_) | Ty::CString)), []) => base,
+            (Some(base @ (Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Char | Ty::Void | Ty::Str | Ty::Formatter | Ty::TemplateText | Ty::Place | Ty::Reader(_) | Ty::Writer | Ty::Source | Ty::Token | Ty::Group | Ty::Listener(_) | Ty::Socket(_) | Ty::CString)), []) => base,
             (None, []) => match self.full(&ty.name, ty.span) {
                 // An alias is the type it names; the checker has seen that it ends.
                 Some(full) if self.aliases.contains_key(full.as_str()) => self.written(&self.aliases[full.as_str()].ty)?,
@@ -8235,6 +8263,73 @@ impl<'a> Emitter<'a> {
             out.push_str(after);
         }
         out
+    }
+
+    /// A `$"..."` made into a type at once (choice 3397): `begin` makes the value into a
+    /// temporary that stands for the hidden local, each call works on it before the statement,
+    /// in order, and the value is the temporary, moved out of it.
+    fn template_made(&mut self, expr: &'a Expr) -> Res<String> {
+        let ExprKind::Template { local, begin, calls } = &expr.kind else { unreachable!() };
+        let ctype = self.ctype(&expr.ty, expr.span)?;
+        let made = self.value(begin)?;
+        let temp = self.temp();
+        self.pre.push(format!("{ctype} {temp} = {made};"));
+        self.scopes.last_mut().expect("an open scope").push(Local { name: local.clone(), cname: temp.clone(), ty: expr.ty.clone(), gone: true, drop: None });
+        for call in calls {
+            let line = self.value(call)?;
+            self.pre.push(format!("{line};"));
+        }
+        // The value is moved out of it here, so the block does not drop it.
+        self.scopes.last_mut().expect("an open scope").retain(|kept| kept.name != *local);
+        Ok(temp)
+    }
+
+    /// A method of `TemplateText` or `Place`, read from its record (choices 3398, 3404).
+    fn record_method(&mut self, recv: &'a Expr, name: &str, args: &'a [Expr]) -> Res<String> {
+        let record = self.value(recv)?;
+        Ok(match name {
+            "text" | "file" | "line" | "index" | "width" | "written" | "letter" => format!("({record})->{name}"),
+            "template" => format!("({record})->of"),
+            _ => return self.place_format(&record, &args[0]),
+        })
+    }
+
+    /// `place.format(value)`: the text of the value as the template writes it at the place,
+    /// with its width and its letter (choice 3404), which are known only while the program
+    /// runs: a number is given to the runtime, which writes it as the letter says, and any
+    /// other value, which no letter is written for, as `print` writes it, then filled.
+    fn place_format(&mut self, place: &str, arg: &'a Expr) -> Res<String> {
+        let mut ty = arg.ty.strip_borrow();
+        while let Some(inner) = pointee(ty) {
+            ty = inner;
+        }
+        if matches!(ty, Ty::Int(_) | Ty::Float(_)) {
+            ty = arg.ty.strip_borrow();
+        }
+        let mut value = match ty {
+            Ty::Ptr(_) | Ty::Shared(..) => self.look(arg)?,
+            Ty::Int(_) | Ty::Float(_) => {
+                let value = self.value(arg)?;
+                if arg.ty.is_borrow() { format!("(*{value})") } else { value }
+            }
+            _ => String::new(),
+        };
+        while let Some(inner) = pointee(ty) {
+            value = format!("(*{value})");
+            ty = inner;
+        }
+        match ty {
+            Ty::Int(int) => {
+                let temp = self.temp();
+                Ok(format!("({{ {} {temp} = {value}; sg_place_int({place}, (int64_t){temp}, (uint64_t)(uint{}_t){temp}, {}); }})", int_ctype(*int), int.bits(), int.signed()))
+            }
+            Ty::Float(float) => Ok(format!("sg_place_float({place}, {value}, {})", *float == FloatTy::Float)),
+            _ => {
+                let (mut format, mut values) = (String::new(), Vec::new());
+                self.formatted_as_printed(arg, &mut format, &mut values)?;
+                Ok(format!("sg_place_pad({place}, sg_format({}{}))", c_string(&format), values.iter().map(|value| format!(", {value}")).collect::<String>()))
+            }
+        }
     }
 
     /// A place an async function comes back to after it waited, written before the statement.
@@ -11684,6 +11779,9 @@ impl<'a> Emitter<'a> {
                 InterpPart::Expr(inner, _) => Some(inner),
                 InterpPart::Text(_) => None,
             })),
+            // Each call changes the value being made, which no other part sees.
+            ExprKind::Template { begin, calls, .. } => Effect::Acts.max(of(begin)).max(all(&mut calls.iter())),
+            ExprKind::Record { .. } => Effect::Reads,
             ExprKind::StructLit { fields, .. } => all(&mut fields.iter().map(|field| &field.value)),
             ExprKind::With { base, fields } => all(&mut std::iter::once(&**base).chain(fields.iter().map(|field| &field.value))),
             ExprKind::Variant { args, .. } | ExprKind::Tuple(args) => all(&mut args.iter()),
@@ -15273,6 +15371,15 @@ impl<'a> Emitter<'a> {
             ExprKind::Bool(value) => Ok(value.to_string()),
             // A constant is a `string` with no capacity: nothing is allocated and nothing freed.
             ExprKind::Str(text) => Ok(format!("SG_LIT({}, {})", c_string(text), text.len())),
+            ExprKind::Template { .. } => self.template_made(expr),
+            ExprKind::Record { template, place } => {
+                self.records.insert((*template, None));
+                self.records.insert((*template, *place));
+                Ok(match place {
+                    Some(place) => format!("(&sg_place_{template}_{place})"),
+                    None => format!("(&sg_template_{template})"),
+                })
+            }
             ExprKind::Var(_) | ExprKind::Field { .. } if expr.moved && self.droppable(&expr.ty) => {
                 let place = self.lvalue(expr)?;
                 // A whole variable moved on a line that always runs: its drop is not written.
@@ -17517,6 +17624,8 @@ impl<'a> Emitter<'a> {
                     let helper = self.cloner(ty, expr.span)?;
                     Ok(format!("{helper}({place})"))
                 }
+                // What a template's record gives (choices 3398, 3404).
+                Callee::Plain if matches!(recv.ty.strip_borrow(), Ty::TemplateText | Ty::Place) => self.record_method(recv, name, args),
                 // `f.write(...)` adds to the text a `format` method is writing.
                 Callee::Plain if *recv.ty.strip_borrow() == Ty::Formatter => {
                     let out = self.value(recv)?;

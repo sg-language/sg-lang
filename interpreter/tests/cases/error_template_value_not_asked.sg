@@ -1,0 +1,19 @@
+// `value` takes each value as itself, by a type parameter (choice 3399).
+struct Command : IFromTemplate {
+    string sql
+
+    Command begin(TemplateText template) {
+        return Command { sql = "" }
+    }
+
+    void text(ref this, read string piece) {
+        this.sql = $"{this.sql}{piece}".toString()
+    }
+
+    void value(ref this, read int value) {
+        this.sql = $"{this.sql}?".toString()
+    }
+}
+
+void main() {
+}

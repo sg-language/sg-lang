@@ -1,0 +1,19 @@
+public struct Command : IFromTemplate {
+    string sql
+
+    public string shown(read this) {
+        return this.sql.clone()
+    }
+
+    Command begin(TemplateText template) {
+        return Command { sql = "" }
+    }
+
+    void text(ref this, read string piece) {
+        this.sql = $"{this.sql}{piece}".toString()
+    }
+
+    void value<T>(ref this, read T value) where T : IFormattable {
+        this.sql = $"{this.sql}?".toString()
+    }
+}

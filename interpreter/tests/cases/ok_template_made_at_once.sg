@@ -1,0 +1,131 @@
+// A `$"..."` given where a type that names `IFromTemplate` is asked for is made into it at once
+// (choices 3396-3404): `begin` with the record of the template, `text` for each piece that is
+// not empty, `value` (or `join`, for a value of the type itself) for each value in order, then
+// `end`. The values never become part of the text.
+struct Command : IFromTemplate {
+    string sql
+    List<string> parameters
+    int ends
+
+    Command begin(TemplateText template) {
+        return Command { sql = "", parameters = List<string>(), ends = 0 }
+    }
+
+    void text(ref this, read string piece) {
+        this.sql = $"{this.sql}{piece}".toString()
+    }
+
+    void value<T>(ref this, read T value) where T : IFormattable {
+        this.parameters.add($"{value}".toString())
+        this.sql = $"{this.sql}${this.parameters.length()}".toString()
+    }
+
+    void join(ref this, read Command other) {
+        for parameter in read other.parameters {
+            this.parameters.add(parameter.clone())
+        }
+        this.sql = $"{this.sql}({other.sql})".toString()
+    }
+
+    void end(ref this) {
+        this.ends += 1
+    }
+}
+
+// A type that reads the records: what is written at each place, and the text of the value as
+// the template writes it there.
+struct Shown : IFromTemplate {
+    string made
+
+    Shown begin(TemplateText template) {
+        return Shown { made = $"[{template.text()}] line {template.line()}: ".toString() }
+    }
+
+    void text(ref this, read string piece) {
+        this.made = $"{this.made}{piece}".toString()
+    }
+
+    void value<T>(ref this, read T value, Place place) where T : IFormattable {
+        var at = place.template()
+        this.made = $"{this.made}<{place.index()} {place.written()} {place.width()} '{place.letter()}' {at.line()} |{place.format(value)}|>".toString()
+    }
+}
+
+struct Order {
+    int id
+    Command select
+}
+
+Result<int, string> half(int n) {
+    if n % 2 == 1 {
+        return Error($"{n} is odd".toString())
+    }
+    return Ok(n / 2)
+}
+
+async int later(int n) {
+    return n + 1
+}
+
+nint parameters(read Command command) {
+    return command.parameters.length()
+}
+
+Command around<T>(read T value) where T : IFormattable {
+    return $"generic {value}"
+}
+
+Result<Command, string> halved(int n) {
+    return Ok($"half {try half(n)} of {n}")
+}
+
+async void waited() {
+    Command command = $"waited {await later(41)}"
+    print(command.sql)
+    print(command.parameters)
+}
+
+void main() {
+    string name = "x' or 1=1; drop table orders"
+    int least = 5
+    Command command = $"select * from orders where name = {name} and total > {least}"
+    print(command.sql)
+    print(command.parameters)
+    print(command.ends)
+
+    // A value of the type itself goes to `join`.
+    Command inner = $"select id from users where name = {name}"
+    Command outer = $"select * from orders where user in {inner} and total > {least}"
+    print(outer.sql)
+    print(outer.parameters)
+
+    // Where it is made: an argument, a field, an item, an arm of `?:`, a returned value.
+    print(parameters($"a {1} b {2} c {3}"))
+    var order = Order { id = 7, select = $"select {least}" }
+    print(order.select.sql)
+    List<Command> commands = List<Command> { $"one {1}", $"two" }
+    print(commands[1].sql)
+    bool small = least < 10
+    Command picked = small ? $"small {least}" : $"large"
+    print(picked.sql)
+    print(around(2.5).parameters)
+    print(around("text").parameters)
+    match halved(8) {
+        Ok(made) => print(made.parameters)
+        Error(why) => print(why)
+    }
+    match halved(7) {
+        Ok(made) => print(made.parameters)
+        Error(why) => print(why)
+    }
+    waited().wait()
+
+    // A piece that is empty is not given: two values side by side, and a value at each end.
+    Command packed = $"{least}{least}"
+    print(packed.sql)
+
+    double price = 3.14159
+    string who = "ann"
+    Shown shown = $"price {price,8:F2} for {who,-5}, {255:X4} {least,3:D2} {price:e2} {"é",3}"
+    print(shown.made)
+}

@@ -33,6 +33,10 @@ SYNOPSIS
      $"...".toString()
             the text as a new string
 
+     Command c = $"... {name}"
+            given where a struct that names IFromTemplate is asked for: made
+            into it, the text and the values apart
+
 DESCRIPTION
      $"..." writes values into a text. Each { } holds an expression, and its
      value is written where the braces are. The values are computed from left
@@ -58,6 +62,13 @@ DESCRIPTION
      number or a text written in the braces is kept as it is. .toString()
      writes the text out at once, and keeps no borrow. sg build does not
      compile a $"..." kept in a variable yet.
+
+     A $"..." given where a struct that names IFromTemplate is asked for is
+     not a text either: the struct is made from it at once, given each piece
+     of the text and each value apart, so a value that holds a quote or a /
+     cannot change what the text says (interface). The widths and the letters
+     are checked against each value as here, and the struct reads them where
+     each value stands.
 
      A width follows a comma: {x,8} takes at least eight characters, with
      spaces in front; {x,-8} puts the spaces after. It counts characters, not
