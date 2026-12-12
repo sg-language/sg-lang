@@ -621,9 +621,10 @@ async Result<string, IoError> play(ref Server server, read Plan plan, read HashM
     server.transcript.addAll(finished)
     flight.addAll(finished)
     if plan.twoChanges {
+        // The two alone: the client refuses the second, and a flight it would not read could make
+        // its end a reset that the alert is lost in, as Windows makes it.
         try await server.conn.writeBytesAsync(byte[12] { 20, 3, 3, 0, 1, 1, 20, 3, 3, 0, 1, 1 })
-    }
-    if plan.hugeRecord {
+    } else if plan.hugeRecord {
         // The header of a sealed record of 16,640 bytes of text, alone: the client refuses it by
         // its length, and a body it would not read could make its end a reset that the alert is
         // lost in, as Windows makes it.
