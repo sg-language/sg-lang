@@ -126,8 +126,9 @@ async void main() {
     numbers.addAll(List<int> { 9 })
     print(numbers)
 
-    // A function of the library, and one that is awaited.
-    print((Path.join(s, tag.text), await later(s), await later(made())))
+    // A function of the library, and one that is awaited. The length of the path, which is
+    // the same with the `\` of Windows between its parts.
+    print((Path.join(s, tag.text).length(), await later(s), await later(made())))
 
     // Where the argument chooses between values, `read` says which are looked at.
     string? maybe = null
