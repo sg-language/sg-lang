@@ -259,9 +259,13 @@ pub static STD_MODULES: &[StdModule] = &[
         module: "std.tls",
         files: &[
             ("tls/certificate.sg", include_str!("std/tls/certificate.sg"), &["Certificate", "CertificateError"]),
-            ("tls/roots.sg", include_str!("std/tls/roots.sg"), &["Roots"]),
+            ("tls/roots.sg", include_str!("std/tls/roots.sg"), &["Roots", "TlsStream"]),
+            ("tls/alert.sg", include_str!("std/tls/alert.sg"), &["TlsAlert", "TlsError", "TlsStream"]),
+            ("tls/stream.sg", include_str!("std/tls/stream.sg"), &["TlsStream", "TlsClientOptions"]),
+            ("tls/client.sg", include_str!("std/tls/client.sg"), &["TlsStream"]),
+            ("tls/records.sg", include_str!("std/tls/records.sg"), &["TlsStream"]),
         ],
-        types: &["Certificate", "CertificateError", "Roots"],
+        types: &["Certificate", "CertificateError", "Roots", "TlsAlert", "TlsClientOptions", "TlsError", "TlsStream"],
     },
     // Kept for the modules of `std` (choices 1561 and 3350): a program does not see its types.
     StdModule {

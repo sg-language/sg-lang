@@ -1162,6 +1162,7 @@ fn std_makers(short: &str) -> &'static str {
         "PrivateKey" => "`PrivateKey.fromPem(pem)`, `PrivateKey.ed25519(seed)`, or `PrivateKey.ecdsaP256(secret)` or `PrivateKey.ecdsaP384(secret)`, which give a `Result`",
         "Certificate" => "`Certificate.fromPem(pem)`, which gives every certificate of the text, or `Certificate.fromDer(der)`",
         "Roots" => "`Roots.fromPem(pem)`",
+        "TlsStream" => "`TlsStream.connectAsync(tcp, host, options)`, over a stream that is open",
         "Adler32" => "`Adler32()`, then `a.update(bytes)` and `a.value()`; or `Adler32.of(bytes)` at once",
         "DateTime" => "`DateTime.utc(year, month, day, hour, minute, second)`, `DateTime.fromUnixSeconds(n)`",
         _ => STD_MADE_ON_THE_TYPE,

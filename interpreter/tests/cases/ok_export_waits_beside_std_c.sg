@@ -1,0 +1,21 @@
+// A program that exports a function that waits still uses what `std` finds with its own C: the C of
+// the language's own module (here fiat's arithmetic of P-384, whose constants are statics found
+// where they are first used) calls no function of a program back, so a static found by it does not
+// wait. A call of C the program makes itself may still call the export (`error_callback_waits_in_lock`).
+int work() {
+    return 1
+}
+
+export int slowly() {
+    var task = Task.run(work)
+    return task.wait()
+}
+
+void main() {
+    var secret = byte[48](1)
+    match PrivateKey.ecdsaP384(secret) {
+        Ok(key) => print(key.publicKey().toPem().startsWith("-----BEGIN PUBLIC KEY-----"))
+        Error(e) => print(e)
+    }
+    print(slowly())
+}

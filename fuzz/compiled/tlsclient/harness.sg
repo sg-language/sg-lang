@@ -1,0 +1,110 @@
+// The client of TLS 1.3 of `std.tls` fuzzed compiled (choices 3379 to 3382): a `TlsStream` opened over
+// a stream in memory that gives the input after its first byte as what the server sends, a read at
+// a time, and takes in what the client writes. The client's secrets are random, so what the fuzzer
+// reaches is what a server sends before its keys: records, alerts, changes of cipher spec, the
+// server's hello and a request to try again, and records that do not open. Each handshake ends
+// with a `TlsError`, never a panic. The first byte chooses how:
+//   bits 0-1   the most a read gives: all there is room for, 1, 5 or 300 bytes
+//   bit 2      protocols offered by ALPN, or none
+//   bit 3      the name reached is an address, or a name of DNS
+
+extern {
+    void sgFuzzInput(raw byte target)
+}
+
+const nint[4] Steps = { 0, 1, 5, 300 }
+
+// The server's side: the input, given `step` bytes at a time, and an end when it ends.
+struct Given : IStream {
+    List<byte> input
+    nint at
+    nint step
+    nint written
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        nint count = buffer.length().min(this.step).min(this.input.length() - this.at)
+        buffer[0..count].copyFrom(this.input[this.at..this.at + count])
+        this.at += count
+        return Ok(count)
+    }
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return this.readBytes(ref buffer)
+    }
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        this.written += bytes.length()
+        return Ok()
+    }
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        return this.writeBytes(bytes)
+    }
+
+    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        for piece in pieces {
+            this.written += piece.length()
+        }
+        return Ok()
+    }
+
+    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        return this.writePieces(pieces)
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public Result<void, IoError> close(this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        return Ok()
+    }
+}
+
+async Result<void, IoError> handshake(Given stream, bool alpn, bool address) {
+    var key = byte[32](9)
+    var options = TlsClientOptions {}
+    match PublicKey.ed25519(key) {
+        Ok(pinned) => options.pinnedKey = pinned
+        Error(_) => {}
+    }
+    if alpn {
+        options.protocols = List<string> { "h2", "http/1.1" }
+    }
+    match await TlsStream.connectAsync(stream, address ? "192.0.2.1" : "server.example.com", options) {
+        Ok(tls) => {
+            // A handshake the fuzzer could finish: the client's secrets are random, so it cannot.
+            _ = await tls.closeAsync()
+            panic("a handshake ended without the server's keys")
+        }
+        Error(e) => {
+            var text = $"{e}".toString()
+            assert(text.length() > 0)
+        }
+    }
+    return Ok()
+}
+
+export int sgFuzz(nint length) {
+    if length == 0 {
+        return 0
+    }
+    var bytes = List<byte>.repeat(0, length)
+    unsafe sgFuzzInput(bytes.pointer())
+    var how = bytes[0]
+    var step = Steps[(nint)(how & 3)]
+    if step == 0 {
+        step = length
+    }
+    var stream = Given { input = bytes, at = 1, step = step, written = 0 }
+    _ = handshake(stream, (how & 4) != 0, (how & 8) != 0).wait()
+    return 0
+}

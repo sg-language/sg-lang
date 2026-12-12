@@ -10,7 +10,7 @@ A server proves who it is with a certificate: its public key and its names, sign
 whose own certificate is signed by another, up to a root that the client trusts. `Certificate` reads one,
 and `Roots` checks a chain of them: that it leads to a root, that each certificate in it is within its time and
 its uses, and that the first is for the name the program reaches. They are in `std.tls`, inside the module `std`,
-and the client of TLS checks a server with the same check.
+and the client of [TLS](./tls.md) checks a server with the same check.
 
 | Signature | What it does |
 |---|---|

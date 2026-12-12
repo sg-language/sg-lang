@@ -1,0 +1,138 @@
+AES-128-GCM, P-256 server
+  client: connected, protocol none, read 21 bytes, then the end: hello from the server
+  server: the client's Finished is right, then the end
+AES-256-GCM
+  client: connected, protocol none, read 21 bytes, then the end: hello from the server
+  server: the client's Finished is right, then the end
+ChaCha20-Poly1305
+  client: connected, protocol none, read 21 bytes, then the end: hello from the server
+  server: the client's Finished is right, then the end
+tried again with P-256
+  client: connected, protocol none, read 21 bytes, then the end: hello from the server
+  server: the client's Finished is right, then the end
+tried again with P-256 and AES-256
+  client: connected, protocol none, read 21 bytes, then the end: hello from the server
+  server: the client's Finished is right, then the end
+tried again with a cookie
+  client: connected, protocol none, read 21 bytes, then the end: hello from the server
+  server: the client's Finished is right, then the end
+an RSA-2048 server, PSS
+  client: connected, protocol none, read 21 bytes, then the end: hello from the server
+  server: the client's Finished is right, then the end
+an Ed25519 server
+  client: connected, protocol none, read 21 bytes, then the end: hello from the server
+  server: the client's Finished is right, then the end
+reached by address
+  client: connected, protocol none, read 21 bytes, then the end: hello from the server
+  server: the client's Finished is right, then the end
+a protocol chosen
+  client: connected, protocol http/1.1, read 21 bytes, then the end: hello from the server
+  server: the client's Finished is right, then the end
+a certificate asked of the client
+  client: connected, protocol none, read 21 bytes, then the end: hello from the server
+  server: an empty certificate, the client's Finished is right, then the end
+a byte to each record
+  client: connected, protocol none, read 21 bytes, then the end: hello from the server
+  server: the client's Finished is right, then the end
+a ticket passed over
+  client: connected, protocol none, read 21 bytes, then the end: hello from the server
+  server: the client's Finished is right, then the end
+a key update asked for
+  client: connected, protocol none, read 37 bytes, then the end: after the updatehello from the server
+  server: the client's Finished is right, it updated its key, then the end
+40,000 bytes each way
+  client: connected, protocol none, read 40021 bytes, then the end
+  server: the client's Finished is right, echoed 40000 bytes, then the end
+100,000 bytes in records of 16 KB
+  client: connected, protocol none, read 100000 bytes, then the end
+  server: the client's Finished is right, then the end
+sixteen empty records
+  client: connected, protocol none, read 21 bytes, then the end: hello from the server
+  server: the client's Finished is right, then the end
+a key pinned, no roots
+  client: connected, protocol none, read 21 bytes, then the end: hello from the server
+  server: the client's Finished is right, then the end
+a key pinned, and roots
+  client: connected, protocol none, read 21 bytes, then the end: hello from the server
+  server: the client's Finished is right, then the end
+a hello of TLS 1.2
+  client: refused: this side sent the alert ProtocolVersion
+  server: broke the hello
+another session
+  client: refused: this side sent the alert IllegalParameter
+  server: broke the hello
+a suite not offered
+  client: refused: this side sent the alert IllegalParameter
+  server: broke the hello
+a message past the change of keys
+  client: refused: this side sent the alert UnexpectedMessage
+  server: broke the hello
+asked twice to try again
+  client: refused: this side sent the alert UnexpectedMessage
+  server: asked twice
+the extensions of RFC 8448
+  client: refused: this side sent the alert UnsupportedExtension
+  server: the client sent the alert UnsupportedExtension
+a protocol not offered
+  client: refused: this side sent the alert IllegalParameter
+  server: the client sent the alert IllegalParameter
+a protocol never offered
+  client: refused: this side sent the alert UnsupportedExtension
+  server: the client sent the alert UnsupportedExtension
+a certificate with an extension
+  client: refused: this side sent the alert UnsupportedExtension
+  server: the client sent the alert UnsupportedExtension
+eleven certificates
+  client: refused: this side sent the alert BadCertificate
+  server: the client sent the alert BadCertificate
+a signature changed
+  client: refused: this side sent the alert DecryptError
+  server: the client sent the alert DecryptError
+a signature of PKCS #1 v1.5
+  client: refused: this side sent the alert IllegalParameter
+  server: the client sent the alert IllegalParameter
+a Finished changed
+  client: refused: this side sent the alert DecryptError
+  server: the client sent the alert DecryptError
+a message of 70,000 bytes
+  client: refused: this side sent the alert DecodeError
+  server: the client sent the alert DecodeError
+a record of 16,640 bytes of text
+  client: refused: this side sent the alert RecordOverflow
+  server: the client sent the alert RecordOverflow
+text before the handshake ends
+  client: refused: this side sent the alert UnexpectedMessage
+  server: sent text early
+a change of cipher spec after the handshake
+  client: connected, protocol none, read 0 bytes, then invalid data (this side sent the alert UnexpectedMessage)
+  server: the client's Finished is right, then the alert UnexpectedMessage
+seventeen empty records
+  client: connected, protocol none, read 0 bytes, then invalid data (this side sent the alert UnexpectedMessage)
+  server: the client's Finished is right, then the alert UnexpectedMessage
+an alert instead of a hello
+  client: refused: the other side sent the alert HandshakeFailure
+  server: sent HandshakeFailure
+the end without CloseNotify
+  client: connected, protocol none, read 21 bytes, then invalid data (the connection broke: invalid data): hello from the server
+  server: the client's Finished is right, then closed the connection
+another name
+  client: refused: NotForName
+  server: the client sent the alert BadCertificate
+a wrong key pinned
+  client: refused: NoPathToRoot
+  server: the client sent the alert BadCertificate
+a token cancelled
+  client: refused: the connection broke: cancelled
+  server: the client closed the connection
+a server of HTTP
+  client: refused: this side sent the alert UnexpectedMessage
+  server: answered in HTTP
+nothing to check by
+  client: refused: the connection broke: invalid input
+  server: the client closed the connection
+a name that is not one
+  client: refused: the connection broke: invalid input
+  server: the client closed the connection
+an empty protocol
+  client: refused: the connection broke: invalid input
+  server: the client closed the connection

@@ -1,0 +1,306 @@
+// The records of TLS 1.3 and the keys that protect them (RFC 8446 sections 5 and 7): the hash of
+// the handshake, the schedule of secrets HKDF makes from it, and the sealing of a record under the
+// key and the nonce of its direction. Every secret is wiped where it ends.
+
+// The kinds of record (RFC 8446 section 5.1).
+const byte RecordChangeCipherSpec = 20
+const byte RecordAlert = 21
+const byte RecordHandshake = 22
+const byte RecordApplicationData = 23
+
+// The most bytes of a record's text (2^14), and of what is sealed: the text, its kind, and the 255
+// bytes the RFC allows for the tag and padding.
+const nint MostPlainBytes = 16384
+const nint MostSealedBytes = 16640
+const nint RecordHeaderBytes = 5
+const nint TagBytes = 16
+
+// The suites of TLS 1.3 SG speaks (RFC 8446 appendix B.4).
+enum Suite : ICopyable, IEquatable {
+    Aes128GcmSha256
+    Aes256GcmSha384
+    ChaCha20Poly1305Sha256
+}
+
+ushort suiteCode(Suite suite) {
+    match suite {
+        Aes128GcmSha256 => return 0x1301
+        Aes256GcmSha384 => return 0x1302
+        ChaCha20Poly1305Sha256 => return 0x1303
+    }
+}
+
+// Whether a suite hashes with SHA-384, and so has secrets of 48 bytes.
+bool suiteWide(Suite suite) {
+    return suite == Suite.Aes256GcmSha384
+}
+
+nint hashBytes(bool wide) {
+    return wide ? 48 : 32
+}
+
+// A secret of the schedule: 32 or 48 bytes, by the hash of the suite. Wiped where it ends.
+struct Secret : IDisposable {
+    byte[48] bytes
+    nint length
+
+    Secret none() {
+        return Secret { bytes = byte[48], length = 0 }
+    }
+
+    void dispose(ref this) {
+        Memory.zeroSecurely(ref this.bytes)
+    }
+}
+
+// The hash of the messages of the handshake so far. Until the server's hello names its suite,
+// both hashes take every message; once it has, the one of the suite alone.
+struct Transcript {
+    Sha256 narrow
+    Sha384 wide
+    bool known
+    bool isWide
+
+    Transcript create() {
+        return Transcript { narrow = Sha256(), wide = Sha384(), known = false, isWide = false }
+    }
+
+    void add(ref this, read byte[] message) {
+        if !this.known || !this.isWide {
+            this.narrow.update(message)
+        }
+        if !this.known || this.isWide {
+            this.wide.update(message)
+        }
+    }
+
+    void choose(ref this, bool wide) {
+        this.known = true
+        this.isWide = wide
+    }
+
+    // The hash of the messages so far, into the first 32 or 48 bytes of `into`; how many.
+    nint current(read this, ref byte[48] into) {
+        if this.isWide {
+            into.copyFrom(this.wide.finish())
+            return 48
+        }
+        into[..32].copyFrom(this.narrow.finish())
+        return 32
+    }
+
+    // After a request to try again (RFC 8446 section 4.4.1): the hash of the first hello takes
+    // the place of the hello, as a message of its own kind (254).
+    void restart(ref this) {
+        var hash = byte[48]
+        nint length = this.current(ref hash)
+        this.narrow = Sha256()
+        this.wide = Sha384()
+        var message = List<byte>.withCapacity(4 + length)
+        message.add(254)
+        message.add(0)
+        message.add(0)
+        message.add((byte)length)
+        message.addAll(hash[..length])
+        this.add(message)
+    }
+}
+
+// HKDF-Extract with the hash of the suite: `secret` from `salt` and `input`.
+void extract(bool wide, read byte[] salt, read byte[] input, ref Secret secret) {
+    if wide {
+        secret.bytes.copyFrom(Hkdf.sha384Extract(salt, input))
+        secret.length = 48
+        return
+    }
+    secret.bytes[..32].copyFrom(Hkdf.sha256Extract(salt, input))
+    secret.length = 32
+}
+
+// HKDF-Expand-Label (RFC 8446 section 7.1): `target` filled from `secret`, the label (`tls13 ` in
+// front of it) and `context`.
+void expandLabel(bool wide, read Secret secret, read string label, read byte[] context, ref byte[] target) {
+    var info = List<byte>.withCapacity(10 + label.length() + context.length())
+    info.add((byte)(target.length() >> 8))
+    info.add((byte)(target.length() & 0xff))
+    info.add((byte)(6 + label.length()))
+    info.addAll("tls13 ".asBytes())
+    info.addAll(label.asBytes())
+    info.add((byte)context.length())
+    info.addAll(context)
+    if wide {
+        Hkdf.sha384Expand(secret.bytes[..secret.length], info, ref target)
+    } else {
+        Hkdf.sha256Expand(secret.bytes[..secret.length], info, ref target)
+    }
+}
+
+// Derive-Secret (RFC 8446 section 7.1): a secret from `secret`, a label and the hash of the
+// handshake given.
+void deriveSecret(bool wide, read Secret secret, read string label, read byte[] hash, ref Secret into) {
+    into.length = hashBytes(wide)
+    expandLabel(wide, secret, label, hash, ref into.bytes[..into.length])
+}
+
+// The hash of no messages, the context of the secrets `derived`.
+nint emptyHash(bool wide, ref byte[48] into) {
+    if wide {
+        into.copyFrom(Sha384.of(List<byte>()))
+        return 48
+    }
+    into[..32].copyFrom(Sha256.of(List<byte>()))
+    return 32
+}
+
+// The key of one direction's records.
+union RecordKey {
+    Clear
+    Aes128(Aes128Gcm key)
+    Aes256(Aes256Gcm key)
+    ChaCha(ChaCha20Poly1305 key)
+}
+
+// What protects the records of one direction: the key and the nonce of its traffic secret, the
+// number of the next record, and the secret itself, from which a key update makes the next.
+struct Protection {
+    RecordKey key
+    byte[12] iv
+    ulong sequence
+    Suite suite
+    Secret traffic
+
+    Protection clear() {
+        return Protection { key = RecordKey.Clear, iv = byte[12], sequence = 0, suite = Suite.Aes128GcmSha256, traffic = Secret.none() }
+    }
+
+    // The protection of a traffic secret of the suite: its key and its nonce, as RFC 8446 section
+    // 7.3 makes them.
+    Protection of(Suite suite, read Secret traffic) {
+        bool wide = suiteWide(suite)
+        var iv = byte[12]
+        expandLabel(wide, traffic, "iv", List<byte>(), ref iv)
+        var held = Secret.none()
+        held.bytes.copyFrom(traffic.bytes)
+        held.length = traffic.length
+        match suite {
+            Aes128GcmSha256 => {
+                var secret = byte[16]
+                expandLabel(wide, traffic, "key", List<byte>(), ref secret)
+                var key = Aes128Gcm(secret)
+                Memory.zeroSecurely(ref secret)
+                return Protection { key = RecordKey.Aes128(key), iv = iv, sequence = 0, suite = suite, traffic = held }
+            }
+            Aes256GcmSha384 => {
+                var secret = byte[32]
+                expandLabel(wide, traffic, "key", List<byte>(), ref secret)
+                var key = Aes256Gcm(secret)
+                Memory.zeroSecurely(ref secret)
+                return Protection { key = RecordKey.Aes256(key), iv = iv, sequence = 0, suite = suite, traffic = held }
+            }
+            ChaCha20Poly1305Sha256 => {
+                var secret = byte[32]
+                expandLabel(wide, traffic, "key", List<byte>(), ref secret)
+                var key = ChaCha20Poly1305(secret)
+                Memory.zeroSecurely(ref secret)
+                return Protection { key = RecordKey.ChaCha(key), iv = iv, sequence = 0, suite = suite, traffic = held }
+            }
+        }
+    }
+
+    bool isClear(read this) {
+        return this.key is Clear
+    }
+
+    // The protection of the next traffic secret, after a key update (RFC 8446 section 7.2).
+    Protection next(read this) {
+        var secret = Secret.none()
+        secret.length = this.traffic.length
+        expandLabel(suiteWide(this.suite), this.traffic, "traffic upd", List<byte>(), ref secret.bytes[..secret.length])
+        return Protection.of(this.suite, secret)
+    }
+
+    // The nonce of the next record: the sequence number, in 8 bytes, over the last 8 of the iv.
+    byte[12] nonce(read this) {
+        var nonce = this.iv
+        for i in 0..8 {
+            nonce[11 - i] ^= (byte)(this.sequence >> (8 * i) & 0xff)
+        }
+        return nonce
+    }
+
+    // Writes `text` as one record of the kind `kind` at the start of `out`, and gives its length:
+    // as it is while the direction has no key, else sealed, with its kind after it and the header
+    // as what is sealed with it. `scratch` is a place for the text and its kind. `out` has room
+    // for the record, 22 bytes more than the text.
+    nint seal(ref this, byte kind, read byte[] text, ref byte[] out, ref byte[] scratch) {
+        nint length = text.length()
+        if this.isClear() {
+            writeHeader(kind, length, ref out)
+            out[RecordHeaderBytes..RecordHeaderBytes + length].copyFrom(text)
+            return RecordHeaderBytes + length
+        }
+        nint sealedLength = length + 1 + TagBytes
+        writeHeader(RecordApplicationData, sealedLength, ref out)
+        scratch[..length].copyFrom(text)
+        scratch[length] = kind
+        var header = byte[5]
+        header.copyFrom(out[..RecordHeaderBytes])
+        var nonce = this.nonce()
+        var inner = scratch[..length + 1]
+        match read this.key {
+            Clear => {}
+            Aes128(key) => key.seal(nonce, inner, header, ref out[RecordHeaderBytes..RecordHeaderBytes + sealedLength])
+            Aes256(key) => key.seal(nonce, inner, header, ref out[RecordHeaderBytes..RecordHeaderBytes + sealedLength])
+            ChaCha(key) => key.seal(nonce, inner, header, ref out[RecordHeaderBytes..RecordHeaderBytes + sealedLength])
+        }
+        Memory.zeroSecurely(ref scratch[..length + 1])
+        this.sequence += 1
+        return RecordHeaderBytes + sealedLength
+    }
+
+    // Opens the sealed record `sealed` under `header` into `plain`, and gives the length of the
+    // text it holds, at the start of `plain`, its kind put in `kind`. A record that does not open
+    // is `BadRecordMac`; one that holds no kind, or more text than a record holds,
+    // `UnexpectedMessage` and `RecordOverflow`.
+    Result<nint, TlsAlert> open(ref this, read byte[] header, read byte[] sealed, ref byte[] plain, ref byte kind) {
+        if sealed.length() < TagBytes + 1 {
+            return Error(TlsAlert.BadRecordMac)
+        }
+        nint length = sealed.length() - TagBytes
+        var nonce = this.nonce()
+        Result<void, CryptoError> opened = Ok()
+        match read this.key {
+            Clear => return Error(TlsAlert.InternalError)
+            Aes128(key) => opened = key.open(nonce, sealed, header, ref plain[..length])
+            Aes256(key) => opened = key.open(nonce, sealed, header, ref plain[..length])
+            ChaCha(key) => opened = key.open(nonce, sealed, header, ref plain[..length])
+        }
+        if opened is Error(_) {
+            return Error(TlsAlert.BadRecordMac)
+        }
+        this.sequence += 1
+        // The kind is the last byte that is not 0: the zeros after it are padding.
+        nint end = length
+        while end > 0 && plain[end - 1] == 0 {
+            end -= 1
+        }
+        if end == 0 {
+            return Error(TlsAlert.UnexpectedMessage)
+        }
+        kind = plain[end - 1]
+        if end - 1 > MostPlainBytes {
+            return Error(TlsAlert.RecordOverflow)
+        }
+        return Ok(end - 1)
+    }
+}
+
+// The header of a record of the kind `kind` and `length` bytes, at the start of `out`: TLS 1.3
+// writes the version of 1.2 there (RFC 8446 section 5.1).
+void writeHeader(byte kind, nint length, ref byte[] out) {
+    out[0] = kind
+    out[1] = 3
+    out[2] = 3
+    out[3] = (byte)(length >> 8 & 0xff)
+    out[4] = (byte)(length & 0xff)
+}

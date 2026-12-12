@@ -1,0 +1,101 @@
+// What ends a connection of TLS: the alerts of the protocol (RFC 8446 section 6) and `TlsError`, the
+// reason a handshake failed or a connection broke (choices 3374 and 3381).
+
+// An alert of TLS, by its name in RFC 8446, its number its code on the wire. A code that is none of
+// these is `Unknown`. More may come, so a `match` outside `std` ends in `_`.
+public open enum TlsAlert : byte, ICopyable, IEquatable, IFormattable {
+    // The other side ends the connection, and sends nothing more.
+    CloseNotify = 0
+    UnexpectedMessage = 10
+    BadRecordMac = 20
+    RecordOverflow = 22
+    HandshakeFailure = 40
+    BadCertificate = 42
+    UnsupportedCertificate = 43
+    CertificateRevoked = 44
+    CertificateExpired = 45
+    CertificateUnknown = 46
+    IllegalParameter = 47
+    UnknownCa = 48
+    AccessDenied = 49
+    DecodeError = 50
+    DecryptError = 51
+    ProtocolVersion = 70
+    InsufficientSecurity = 71
+    InternalError = 80
+    InappropriateFallback = 86
+    UserCanceled = 90
+    MissingExtension = 109
+    UnsupportedExtension = 110
+    UnrecognizedName = 112
+    BadCertificateStatusResponse = 113
+    UnknownPskIdentity = 115
+    CertificateRequired = 116
+    NoApplicationProtocol = 120
+    // A code TLS 1.3 does not name.
+    Unknown = 255
+
+    // The name, as it is written here: `HandshakeFailure`.
+    public void format(read this, ref Formatter f) {
+        match this {
+            CloseNotify => f.write("CloseNotify")
+            UnexpectedMessage => f.write("UnexpectedMessage")
+            BadRecordMac => f.write("BadRecordMac")
+            RecordOverflow => f.write("RecordOverflow")
+            HandshakeFailure => f.write("HandshakeFailure")
+            BadCertificate => f.write("BadCertificate")
+            UnsupportedCertificate => f.write("UnsupportedCertificate")
+            CertificateRevoked => f.write("CertificateRevoked")
+            CertificateExpired => f.write("CertificateExpired")
+            CertificateUnknown => f.write("CertificateUnknown")
+            IllegalParameter => f.write("IllegalParameter")
+            UnknownCa => f.write("UnknownCa")
+            AccessDenied => f.write("AccessDenied")
+            DecodeError => f.write("DecodeError")
+            DecryptError => f.write("DecryptError")
+            ProtocolVersion => f.write("ProtocolVersion")
+            InsufficientSecurity => f.write("InsufficientSecurity")
+            InternalError => f.write("InternalError")
+            InappropriateFallback => f.write("InappropriateFallback")
+            UserCanceled => f.write("UserCanceled")
+            MissingExtension => f.write("MissingExtension")
+            UnsupportedExtension => f.write("UnsupportedExtension")
+            UnrecognizedName => f.write("UnrecognizedName")
+            BadCertificateStatusResponse => f.write("BadCertificateStatusResponse")
+            UnknownPskIdentity => f.write("UnknownPskIdentity")
+            CertificateRequired => f.write("CertificateRequired")
+            NoApplicationProtocol => f.write("NoApplicationProtocol")
+            Unknown => f.write("Unknown")
+        }
+    }
+}
+
+// Why a connection of TLS failed: the stream under it, an alert this side sent because the other
+// broke the protocol, an alert the other side sent, or the certificate of the other side. A handshake
+// that fails gives it from `TlsStream.connectAsync`; a read or a write after the handshake gives
+// `IoError.InvalidData`, and `tls.error()` gives this. More kinds may come, so a `match` outside
+// `std` ends in `_`.
+public open union TlsError : IFormattable {
+    // The stream under the connection failed, a token was cancelled, the handshake took longer
+    // than 10 seconds (`Cancelled`), the options were not used as they can be (`InvalidInput`),
+    // or the stream ended without the other side's `CloseNotify` (`InvalidData`).
+    Io(IoError error)
+    // The other side sent what TLS does not allow, and this side ended the connection with the
+    // alert.
+    AlertSent(TlsAlert alert)
+    // The other side ended the connection with the alert.
+    AlertReceived(TlsAlert alert)
+    // The certificate of the other side is not taken (the alert sent with it is not told).
+    Certificate(CertificateError error)
+
+    // `the connection broke: ` and the error of the stream, `this side sent the alert `,
+    // `the other side sent the alert `, or the error of the certificate.
+    public void format(read this, ref Formatter f) {
+        match this {
+            Io(e) => f.write($"the connection broke: {e}")
+            AlertSent(alert) => f.write($"this side sent the alert {alert}")
+            AlertReceived(alert) => f.write($"the other side sent the alert {alert}")
+            Certificate(e) => f.write($"{e}")
+        }
+    }
+}
