@@ -31,7 +31,7 @@ struct Button {
     Func<read string, void> onClick
 
     void click(read this) {
-        this.onClick(read this.label)
+        this.onClick(this.label)
     }
 }
 

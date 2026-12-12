@@ -14,6 +14,6 @@ struct Word<from source> : ICopyable {
 }
 void main() {
     var xs = List<string> { "a long text that lives on the heap, number one".clone() }
-    var w = Word { text = read xs[0], n = g(ref xs) }
+    var w = Word { text = xs[0], n = g(ref xs) }
     print(w.text)
 }

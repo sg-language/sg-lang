@@ -64,7 +64,7 @@ void main() {
     c.add(5)
     c.add(-2)
     c.add(3)
-    report(read c)
+    report(c)
 }
 ```
 
@@ -98,8 +98,8 @@ Result<void, string> checkAll(read List<string> names) {
 void main() {
     var good = List<string> { "Ada", "Grace" }
     var bad = List<string> { "Ada", "Montgomery" }
-    print(checkAll(read good) is Ok)
-    match checkAll(read bad) {
+    print(checkAll(good) is Ok)
+    match checkAll(bad) {
         Ok => print("all fine")
         Error(why) => print(why)
     }

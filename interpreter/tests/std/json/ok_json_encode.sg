@@ -9,7 +9,7 @@
 void readBack(read string text) {
     var r = JsonReader()
     while true {
-        match r.next(read text.asBytes()) {
+        match r.next(text.asBytes()) {
             Ok(t) => {
                 if t == JsonToken.End {
                     return
@@ -25,10 +25,10 @@ void readBack(read string text) {
 
 // The text of `value`, or its error.
 void show<T>(read T value, JsonOptions options = JsonOptions {}) where T : IEncodable {
-    match Json.encode(read value, options) {
+    match Json.encode(value, options) {
         Ok(text) => {
             print(text)
-            readBack(read text)
+            readBack(text)
         }
         Error(e) => print($"error: {e} (line {e.line}, column {e.column})")
     }
@@ -201,8 +201,8 @@ struct Secret : IEncodable {
     string password
 
     public void encode<E>(read this, ref E to) where E : IEncoder {
-        to.beginStruct(read SecretNames)
-        to.field(read SecretNames, 0)
+        to.beginStruct(SecretNames)
+        to.field(SecretNames, 0)
         this.name.encode(ref to)
         to.endStruct()
     }
@@ -215,7 +215,7 @@ struct Celsius : IEncodable {
     double degrees
 
     public void encode<E>(read this, ref E to) where E : IEncoder {
-        to.writeString(read $"{this.degrees} C".toString())
+        to.writeString($"{this.degrees} C".toString())
     }
 }
 
@@ -231,7 +231,7 @@ struct Table : IEncodable {
         Status.PaidLate.encode(ref to)
         to.beginList(0)
         to.endList()
-        to.writeString(read "a <b>")
+        to.writeString("a <b>")
         to.writeDouble(0.5)
         to.endMap()
     }
@@ -297,7 +297,7 @@ Sink sink(nint most) {
 }
 
 string textOf(read List<byte> bytes) {
-    match string.fromUtf8(read bytes) {
+    match string.fromUtf8(bytes) {
         Ok(text) => return text.clone()
         Error(_) => panic("what was written is not UTF-8")
     }
@@ -307,52 +307,52 @@ const NameCase[5] AllCases = { NameCase.AsWritten, NameCase.Snake, NameCase.Keba
 
 void values() {
     print("-- values alone")
-    show(read true)
-    show(read -5)
-    show(read ulong.MaxValue)
-    show(read 2.5)
-    show(read 'x')
-    show(read '"')
-    show(read '<')
-    show(read "a \"text\" of </script> & é \n")
-    show(read "a \"text\" of </script> & é \n", JsonOptions { escapeHtml = false })
-    show(read Status.PaidLate)
-    show(read (Access.Read | Access.Exec))
-    show(read Access.none())
-    show(read Big.Huge)
-    show(read (UserId)42)
-    show(read (1, "one", 0.5))
+    show(true)
+    show(-5)
+    show(ulong.MaxValue)
+    show(2.5)
+    show('x')
+    show('"')
+    show('<')
+    show("a \"text\" of </script> & é \n")
+    show("a \"text\" of </script> & é \n", JsonOptions { escapeHtml = false })
+    show(Status.PaidLate)
+    show((Access.Read | Access.Exec))
+    show(Access.none())
+    show(Big.Huge)
+    show((UserId)42)
+    show((1, "one", 0.5))
     int? none = null
     int? some = 3
-    show(read none)
-    show(read some)
-    show(read new 7)
-    show(read new shared "shared")
-    show(read List<int>())
-    show(read List<int>(), JsonOptions { indent = 2 })
-    show(read HashMap<string, int>())
-    show(read HashMap<string, int>(), JsonOptions { indent = 2, sortKeys = true })
-    show(read Empty {})
-    show(read Empty {}, JsonOptions { indent = 2 })
-    show(read List<Empty> { Empty {}, Empty {} })
-    show(read Shape.Empty)
-    show(read Shape.Empty, JsonOptions { indent = 2 })
+    show(none)
+    show(some)
+    show(new 7)
+    show(new shared "shared")
+    show(List<int>())
+    show(List<int>(), JsonOptions { indent = 2 })
+    show(HashMap<string, int>())
+    show(HashMap<string, int>(), JsonOptions { indent = 2, sortKeys = true })
+    show(Empty {})
+    show(Empty {}, JsonOptions { indent = 2 })
+    show(List<Empty> { Empty {}, Empty {} })
+    show(Shape.Empty)
+    show(Shape.Empty, JsonOptions { indent = 2 })
     var four = int[4] { 1, 2, 3, 4 }
-    show(read four)
+    show(four)
     showItems(four[1..3])
     var octets = byte[4] { 0, 255, 16, 32 }
-    show(read octets)
+    show(octets)
     showBytes(octets[..1])
     showBytes(octets[..2])
     showBytes(octets[..0])
     showBytes("any bytes: é".asBytes())
-    show(read Duration.fromMilliseconds(1500))
-    show(read DateTime.fromUnixSeconds(86400))
+    show(Duration.fromMilliseconds(1500))
+    show(DateTime.fromUnixSeconds(86400))
 }
 
 void numbers() {
     print("-- numbers")
-    show(read Numbers {
+    show(Numbers {
         tiny = -128,
         octet = 255,
         small = -32768,
@@ -369,9 +369,9 @@ void numbers() {
         done = true,
         owner = (UserId)42
     })
-    show(read List<double> { 0.0, -0.0, 1.0, 1e21, 1e-7, 123456789012345680.0, 5e-324, 1.7976931348623157e308, 100.0, 0.1 })
-    show(read List<float> { 0.0, 1.0, 0.1, 16777216.0, 3.4028235e38, 1e-45, 0.3333333, 1e10 })
-    show(read List<long> { long.MaxValue, long.MinValue, 0, -1 })
+    show(List<double> { 0.0, -0.0, 1.0, 1e21, 1e-7, 123456789012345680.0, 5e-324, 1.7976931348623157e308, 100.0, 0.1 })
+    show(List<float> { 0.0, 1.0, 0.1, 16777216.0, 3.4028235e38, 1e-45, 0.3333333, 1e10 })
+    show(List<long> { long.MaxValue, long.MinValue, 0, -1 })
 }
 
 void collections() {
@@ -421,29 +421,29 @@ void collections() {
         named = (7, 2),
         eight = (1, 2, 3, 4, false, 'z', "eight", 0.5)
     }
-    show(read holder, JsonOptions { sortKeys = true })
-    show(read holder, JsonOptions { sortKeys = true, indent = 2, names = NameCase.Kebab })
+    show(holder, JsonOptions { sortKeys = true })
+    show(holder, JsonOptions { sortKeys = true, indent = 2, names = NameCase.Kebab })
     // Without `sortKeys` a map gives its keys in an order of its own: one of one key is the same.
     var one = HashMap<int, List<HashMap<Status, string>>>()
     var inner = HashMap<Status, string>()
     inner.add(Status.Open, "open")
     one.add(1, List<HashMap<Status, string>> { inner })
-    show(read one)
-    show(read one, JsonOptions { indent = 1 })
-    show(read Node { value = 1, next = new Node { value = 2, next = null } })
-    show(read Kept { name = new shared "shared", count = new shared checked 3, one = new 1, numbers = new List<int> { 4, 5 }, shape = new shared Shape.Circle(6.0) })
+    show(one)
+    show(one, JsonOptions { indent = 1 })
+    show(Node { value = 1, next = new Node { value = 2, next = null } })
+    show(Kept { name = new shared "shared", count = new shared checked 3, one = new 1, numbers = new List<int> { 4, 5 }, shape = new shared Shape.Circle(6.0) })
     var day = DateTime.fromUnixSeconds(86400)
     var local = day.withOffset(Duration.fromSeconds(3 * 60 * 60)) ?? panic("an offset of three hours")
     var peer = SocketAddress.parse("[::1]:53") ?? panic("no address")
-    show(read Moment { at = day, local = local, wait = Duration.fromMilliseconds(1500), limit = null, peer = peer })
-    show(read Pair<string> { first = "x", second = "y" })
-    show(read Pair<Pair<int>> { first = Pair<int> { first = 1, second = 2 }, second = Pair<int> { first = 3, second = 4 } })
-    show(read Maybe<int>.Some(5))
-    show(read Maybe<Pair<int>>.Nothing)
-    show(read List<Maybe<string>> { Maybe<string>.Some("a"), Maybe<string>.Nothing })
-    show(read Ping { sequence = 9 })
-    show(read List<Shape> { Shape.Circle(1.0), Shape.Rect(2.0, 3.5), Shape.Empty })
-    show(read List<Shape> { Shape.Circle(1.0), Shape.Rect(2.0, 3.5), Shape.Empty }, JsonOptions { indent = 4 })
+    show(Moment { at = day, local = local, wait = Duration.fromMilliseconds(1500), limit = null, peer = peer })
+    show(Pair<string> { first = "x", second = "y" })
+    show(Pair<Pair<int>> { first = Pair<int> { first = 1, second = 2 }, second = Pair<int> { first = 3, second = 4 } })
+    show(Maybe<int>.Some(5))
+    show(Maybe<Pair<int>>.Nothing)
+    show(List<Maybe<string>> { Maybe<string>.Some("a"), Maybe<string>.Nothing })
+    show(Ping { sequence = 9 })
+    show(List<Shape> { Shape.Circle(1.0), Shape.Rect(2.0, 3.5), Shape.Empty })
+    show(List<Shape> { Shape.Circle(1.0), Shape.Rect(2.0, 3.5), Shape.Empty }, JsonOptions { indent = 4 })
 }
 
 void names() {
@@ -452,54 +452,54 @@ void names() {
     perStatus.add(Status.PaidLate, 2)
     var session = Session { accessToken = "t", httpPort = 80, userId = 7, uses = 9, paidStatus = Status.PaidLate, fileAccess = Access.Read | Access.Write, lastShape = Shape.Rect(1.0, 2.0), perStatus = perStatus }
     for case in AllCases {
-        show(read session, JsonOptions { names = case })
+        show(session, JsonOptions { names = case })
     }
-    show(read session, JsonOptions { names = NameCase.Snake, indent = 2 })
+    show(session, JsonOptions { names = NameCase.Snake, indent = 2 })
     for case in AllCases {
-        show(read List<Event> { Event.SignedIn("ada", null), Event.PaidLate(5, 3), Event.SignedOut }, JsonOptions { names = case })
+        show(List<Event> { Event.SignedIn("ada", null), Event.PaidLate(5, 3), Event.SignedOut }, JsonOptions { names = case })
     }
     for case in AllCases {
-        show(read Event.SignedOut, JsonOptions { names = case, indent = 2 })
+        show(Event.SignedOut, JsonOptions { names = case, indent = 2 })
     }
-    show(read Event.SignedIn("ada", 8080), JsonOptions { names = NameCase.UpperSnake, indent = 2 })
+    show(Event.SignedIn("ada", 8080), JsonOptions { names = NameCase.UpperSnake, indent = 2 })
 }
 
 void nulls() {
     print("-- nulls")
     var bare = JsonOptions { writeNulls = false }
     var lines = JsonOptions { writeNulls = false, indent = 2 }
-    show(read Sparse {})
-    show(read Sparse {}, bare)
-    show(read Sparse {}, lines)
+    show(Sparse {})
+    show(Sparse {}, bare)
+    show(Sparse {}, lines)
     var byName = HashMap<string, int?>()
     byName.add("none", null)
     var full = Sparse { first = "f", id = 1, shape = Shape.Empty, note = "n", holes = List<int?> { null, 2, null }, byName = byName, inner = new Sparse { id = 2, last = "inner" }, last = "l" }
-    show(read full)
-    show(read full, bare)
-    show(read full, lines)
+    show(full)
+    show(full, bare)
+    show(full, lines)
     var middle = Sparse { id = 3, note = "n" }
-    show(read middle, bare)
-    show(read middle, lines)
-    show(read OnlyNulls {}, bare)
-    show(read OnlyNulls {}, lines)
-    show(read OnlyNulls { b = "b" }, bare)
-    show(read List<OnlyNulls> { OnlyNulls {}, OnlyNulls { a = 1 }, OnlyNulls {} }, bare)
-    show(read List<OnlyNulls> { OnlyNulls {}, OnlyNulls { a = 1 }, OnlyNulls {} }, lines)
-    show(read Event.SignedIn("ada", null), bare)
-    show(read Event.SignedIn("ada", null), lines)
-    show(read Maybe<int?>.Some(null), bare)
-    show(read Maybe<int?>.Some(null), lines)
+    show(middle, bare)
+    show(middle, lines)
+    show(OnlyNulls {}, bare)
+    show(OnlyNulls {}, lines)
+    show(OnlyNulls { b = "b" }, bare)
+    show(List<OnlyNulls> { OnlyNulls {}, OnlyNulls { a = 1 }, OnlyNulls {} }, bare)
+    show(List<OnlyNulls> { OnlyNulls {}, OnlyNulls { a = 1 }, OnlyNulls {} }, lines)
+    show(Event.SignedIn("ada", null), bare)
+    show(Event.SignedIn("ada", null), lines)
+    show(Maybe<int?>.Some(null), bare)
+    show(Maybe<int?>.Some(null), lines)
     // A `null` that is no field is written: the value alone, an item, the value of a key.
     int? none = null
-    show(read none, bare)
-    show(read List<string?> { null, "a" }, bare)
-    show(read (none, 1), bare)
-    show(read JsonValue.Null, bare)
+    show(none, bare)
+    show(List<string?> { null, "a" }, bare)
+    show((none, 1), bare)
+    show(JsonValue.Null, bare)
     // A `JsonValue` that is `Null` is a `null` as any other: left out as a field, written as an item.
     var envelope = Envelope { kind = "k", body = JsonValue.Null, maybe = JsonValue.Null, rest = List<JsonValue> { JsonValue.Null } }
-    show(read envelope)
-    show(read envelope, bare)
-    show(read envelope, lines)
+    show(envelope)
+    show(envelope, bare)
+    show(envelope, lines)
 }
 
 void sorted() {
@@ -516,8 +516,8 @@ void sorted() {
         deep.add(outer.clone(), byNumber)
     }
     var options = JsonOptions { sortKeys = true }
-    show(read deep, options)
-    show(read deep, JsonOptions { sortKeys = true, escapeHtml = false, names = NameCase.Snake })
+    show(deep, options)
+    show(deep, JsonOptions { sortKeys = true, escapeHtml = false, names = NameCase.Snake })
     var small = HashMap<string, HashMap<int, bool>>()
     for outer in (List<string> { "z", "y" }) {
         var byNumber = HashMap<int, bool>()
@@ -525,7 +525,7 @@ void sorted() {
         byNumber.add(11, false)
         small.add(outer.clone(), byNumber)
     }
-    show(read small, JsonOptions { sortKeys = true, indent = 2 })
+    show(small, JsonOptions { sortKeys = true, indent = 2 })
     // The members of a `JsonObject` are put in order with the keys of the maps.
     var members = JsonObject.create()
     members.add("z", JsonValue.Integer(1))
@@ -535,36 +535,36 @@ void sorted() {
     within.add("b", JsonValue.Number(0.5))
     members.add("m", JsonValue.Object(within))
     var envelope = Envelope { kind = "k", body = JsonValue.Object(members.clone()), maybe = null, rest = List<JsonValue> { JsonValue.Object(members.clone()), JsonValue.String("s") } }
-    show(read envelope)
-    show(read envelope, options)
-    show(read envelope, JsonOptions { sortKeys = true, indent = 2, writeNulls = false })
-    show(read JsonValue.Object(members), options)
+    show(envelope)
+    show(envelope, options)
+    show(envelope, JsonOptions { sortKeys = true, indent = 2, writeNulls = false })
+    show(JsonValue.Object(members), options)
     // A text is the same on every run with it, and the same value read back.
-    var first = Json.encode(read deep, options) ?? panic("not written")
-    var again = Json.encode(read deep, options) ?? panic("not written")
-    var unsorted = Json.encode(read deep) ?? panic("not written")
-    var back = Json.parse(read first) ?? panic("not read")
-    var other = Json.parse(read unsorted) ?? panic("not read")
+    var first = Json.encode(deep, options) ?? panic("not written")
+    var again = Json.encode(deep, options) ?? panic("not written")
+    var unsorted = Json.encode(deep) ?? panic("not written")
+    var back = Json.parse(first) ?? panic("not read")
+    var other = Json.parse(unsorted) ?? panic("not read")
     print($"the same text twice: {first == again}, the same value in any order: {back == other}")
 }
 
 void byHand() {
     print("-- written by hand")
-    show(read Secret { name = "ada", password = "hidden" })
-    show(read Secret { name = "ada", password = "hidden" }, JsonOptions { names = NameCase.Pascal, indent = 2 })
-    show(read Celsius { degrees = 21.5 })
+    show(Secret { name = "ada", password = "hidden" })
+    show(Secret { name = "ada", password = "hidden" }, JsonOptions { names = NameCase.Pascal, indent = 2 })
+    show(Celsius { degrees = 21.5 })
     var byName = HashMap<string, Celsius>()
     byName.add("room", Celsius { degrees = 21.5 })
-    show(read byName)
-    show(read List<Celsius> { Celsius { degrees = -3.0 } }, JsonOptions { indent = 2 })
-    show(read Table {})
-    show(read Table {}, JsonOptions { sortKeys = true, names = NameCase.Snake, escapeHtml = false })
-    show(read Table {}, JsonOptions { indent = 2 })
+    show(byName)
+    show(List<Celsius> { Celsius { degrees = -3.0 } }, JsonOptions { indent = 2 })
+    show(Table {})
+    show(Table {}, JsonOptions { sortKeys = true, names = NameCase.Snake, escapeHtml = false })
+    show(Table {}, JsonOptions { indent = 2 })
     var body = Json.parse("{\"id\": 7, \"tags\": [\"new\", null], \"at\": {\"x\": 1.5}}") ?? panic("not read")
     var envelope = Envelope { kind = "order", body = body.clone(), maybe = JsonValue.Null, rest = List<JsonValue> { JsonValue.Integer(1), body } }
-    show(read envelope)
-    show(read envelope, JsonOptions { indent = 2, names = NameCase.UpperSnake })
-    show(read envelope, JsonOptions { writeNulls = false })
+    show(envelope)
+    show(envelope, JsonOptions { indent = 2, names = NameCase.UpperSnake })
+    show(envelope, JsonOptions { writeNulls = false })
 }
 
 // A type written in the middle of a program's own tokens, each through the same writer.
@@ -604,43 +604,43 @@ void tokens() {
 
 void errors() {
     print("-- what JSON cannot write")
-    show(read double.NaN)
-    show(read (float)double.Infinity)
-    show(read List<Line> { Line { item = "pen", count = 1, price = 1.0 }, Line { item = "ink", count = 1, price = -double.Infinity } })
+    show(double.NaN)
+    show((float)double.Infinity)
+    show(List<Line> { Line { item = "pen", count = 1, price = 1.0 }, Line { item = "ink", count = 1, price = -double.Infinity } })
     var byName = HashMap<string, double>()
     byName.add("nan", double.NaN)
-    show(read byName, JsonOptions { sortKeys = true, indent = 2 })
-    show(read Envelope { kind = "k", body = JsonValue.Number(double.NaN), maybe = null, rest = List<JsonValue>() })
+    show(byName, JsonOptions { sortKeys = true, indent = 2 })
+    show(Envelope { kind = "k", body = JsonValue.Number(double.NaN), maybe = null, rest = List<JsonValue>() })
     // Nested as deep as the limit, and one deeper.
     var five = JsonOptions { maxDepth = 5 }
-    show(read List<List<List<List<List<int>>>>> { List<List<List<List<int>>>> { List<List<List<int>>> { List<List<int>> { List<int> { 1 } } } } }, five)
-    show(read List<List<List<List<List<List<int>>>>>> { List<List<List<List<List<int>>>>> { List<List<List<List<int>>>> { List<List<List<int>>> { List<List<int>> { List<int> { 1 } } } } } }, five)
-    show(read Node { value = 1, next = new Node { value = 2, next = new Node { value = 3, next = null } } }, JsonOptions { maxDepth = 3 })
-    show(read Node { value = 1, next = new Node { value = 2, next = new Node { value = 3, next = null } } }, JsonOptions { maxDepth = 2 })
-    show(read Shape.Empty, JsonOptions { maxDepth = 1 })
-    show(read List<Shape> { Shape.Empty }, JsonOptions { maxDepth = 1 })
+    show(List<List<List<List<List<int>>>>> { List<List<List<List<int>>>> { List<List<List<int>>> { List<List<int>> { List<int> { 1 } } } } }, five)
+    show(List<List<List<List<List<List<int>>>>>> { List<List<List<List<List<int>>>>> { List<List<List<List<int>>>> { List<List<List<int>>> { List<List<int>> { List<int> { 1 } } } } } }, five)
+    show(Node { value = 1, next = new Node { value = 2, next = new Node { value = 3, next = null } } }, JsonOptions { maxDepth = 3 })
+    show(Node { value = 1, next = new Node { value = 2, next = new Node { value = 3, next = null } } }, JsonOptions { maxDepth = 2 })
+    show(Shape.Empty, JsonOptions { maxDepth = 1 })
+    show(List<Shape> { Shape.Empty }, JsonOptions { maxDepth = 1 })
     // A chain longer than the 64 levels a word holds, and one past the limit.
     Node*? chain = null
     for value in 0..127 {
         chain = new Node { value = value, next = chain.take() }
     }
     var whole = Node { value = 127, next = chain.take() }
-    match Json.encode(read whole) {
+    match Json.encode(whole) {
         Ok(text) => {
-            var onLines = Json.encode(read whole, JsonOptions { indent = 1 }) ?? panic("not written on lines")
-            var back = Json.parse(read text) ?? panic("not read")
-            var other = Json.parse(read onLines) ?? panic("not read")
+            var onLines = Json.encode(whole, JsonOptions { indent = 1 }) ?? panic("not written on lines")
+            var back = Json.parse(text) ?? panic("not read")
+            var other = Json.parse(onLines) ?? panic("not read")
             print($"128 deep: {text.length()} bytes, {onLines.length()} on lines, the same value: {back == other}")
         }
         Error(e) => print($"error: {e}")
     }
-    show(read Node { value = 128, next = new whole })
+    show(Node { value = 128, next = new whole })
     // A value that holds itself ends at the limit, as an error.
     var a = new shared checked Ring { value = 1, next = null }
     var b = new shared checked Ring { value = 2, next = share a }
     a.next = share b
-    show(read a)
-    show(read a, JsonOptions { maxDepth = 3, indent = 2, sortKeys = true })
+    show(a)
+    show(a, JsonOptions { maxDepth = 3, indent = 2, sortKeys = true })
     a.next = null
 }
 
@@ -657,26 +657,26 @@ Result<void, JsonError> streams() {
         byId.add(id, Order { id = id, customer = "c", lines = List<Line>(), note = null })
     }
     for options in (List<JsonOptions> { JsonOptions {}, JsonOptions { indent = 2, names = NameCase.Snake, writeNulls = false }, JsonOptions { sortKeys = true } }) {
-        var text = try Json.encode(read orders, options)
+        var text = try Json.encode(orders, options)
         var stream = sink(1 << 30)
-        try Json.encodeTo(ref stream, read orders, options)
-        print($"{text.length()} bytes in {stream.calls} calls, none past 64 KB + a value: {stream.largest < 66000}, the same text: {textOf(read stream.bytes) == text}")
+        try Json.encodeTo(ref stream, orders, options)
+        print($"{text.length()} bytes in {stream.calls} calls, none past 64 KB + a value: {stream.largest < 66000}, the same text: {textOf(stream.bytes) == text}")
         _ = stream.close()
-        var sorted = try Json.encode(read byId, JsonOptions { sortKeys = true, indent = options.indent })
+        var sorted = try Json.encode(byId, JsonOptions { sortKeys = true, indent = options.indent })
         var kept = sink(1 << 30)
-        try Json.encodeTo(ref kept, read byId, JsonOptions { sortKeys = true, indent = options.indent })
-        print($"a map of {sorted.length()} bytes in {kept.calls} calls, the same text: {textOf(read kept.bytes) == sorted}")
+        try Json.encodeTo(ref kept, byId, JsonOptions { sortKeys = true, indent = options.indent })
+        print($"a map of {sorted.length()} bytes in {kept.calls} calls, the same text: {textOf(kept.bytes) == sorted}")
         _ = kept.close()
     }
     // A stream with no room: its error is the call's, with what it took before it.
     var small = sink(100000)
-    match Json.encodeTo(ref small, read orders) {
+    match Json.encodeTo(ref small, orders) {
         Ok => print("written")
         Error(e) => print($"error: {e} (line {e.line}, column {e.column}), after {small.calls} call")
     }
     _ = small.close()
     var none = sink(0)
-    match Json.encodeTo(ref none, read 5) {
+    match Json.encodeTo(ref none, 5) {
         Ok => print("written")
         Error(e) => print($"error: {e}")
     }
@@ -687,18 +687,18 @@ Result<void, JsonError> streams() {
         lines.add(Line { item = "a line of some length to fill the blocks", count = count, price = count == 4999 ? double.NaN : 1.0 })
     }
     var partial = sink(1 << 30)
-    match Json.encodeTo(ref partial, read lines) {
+    match Json.encodeTo(ref partial, lines) {
         Ok => print("written")
         Error(e) => print($"error: {e}, after {partial.calls} calls")
     }
     _ = partial.close()
     // Small values, each one call.
     var alone = sink(1 << 30)
-    try Json.encodeTo(ref alone, read Shape.Rect(1.0, 2.0), JsonOptions { names = NameCase.Pascal })
-    try Json.encodeTo(ref alone, read "text")
-    try Json.encodeTo(ref alone, read JsonValue.Array(List<JsonValue> { JsonValue.Null }))
-    try Json.encodeTo(ref alone, read Envelope { kind = "k", body = JsonValue.Integer(1), maybe = null, rest = List<JsonValue>() }, JsonOptions { writeNulls = false })
-    print($"{textOf(read alone.bytes)} in {alone.calls} calls")
+    try Json.encodeTo(ref alone, Shape.Rect(1.0, 2.0), JsonOptions { names = NameCase.Pascal })
+    try Json.encodeTo(ref alone, "text")
+    try Json.encodeTo(ref alone, JsonValue.Array(List<JsonValue> { JsonValue.Null }))
+    try Json.encodeTo(ref alone, Envelope { kind = "k", body = JsonValue.Integer(1), maybe = null, rest = List<JsonValue>() }, JsonOptions { writeNulls = false })
+    print($"{textOf(alone.bytes)} in {alone.calls} calls")
     _ = alone.close()
     return Ok()
 }

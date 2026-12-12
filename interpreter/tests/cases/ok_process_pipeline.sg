@@ -23,58 +23,58 @@ void ended(read string what, Result<void, ProcessError> done) {
 Result<void, ProcessError> main() {
     // `printf 'pear\napple\nfig\n' | sort | upper`
     var fruit = Pipeline()
-    var first = tool(read List<string> { "cat" })
+    var first = tool(List<string> { "cat" })
     first.input("pear\napple\nfig\n")
     fruit.add(first)
-    fruit.add(tool(read List<string> { "sort" }))
-    fruit.add(tool(read List<string> { "upper" }))
+    fruit.add(tool(List<string> { "sort" }))
+    fruit.add(tool(List<string> { "upper" }))
     var sorted = try fruit.output()
-    print($"sorted: {lines(read sorted)}")
+    print($"sorted: {lines(sorted)}")
 
     // One program alone is a pipeline too.
     var alone = Pipeline()
-    alone.add(tool(read List<string> { "out=alone" }))
+    alone.add(tool(List<string> { "out=alone" }))
     var single = try alone.output()
-    print($"alone: {lines(read single)}")
+    print($"alone: {lines(single)}")
 
     // Every end, in order; `run` fails at the last that did not end with 0.
     var mixed = Pipeline()
-    mixed.add(tool(read List<string> { "exit=3" }))
-    mixed.add(tool(read List<string> { "cat", "exit=4" }))
-    mixed.add(tool(read List<string> { "cat" }))
+    mixed.add(tool(List<string> { "exit=3" }))
+    mixed.add(tool(List<string> { "cat", "exit=4" }))
+    mixed.add(tool(List<string> { "cat" }))
     match mixed.status() {
         Ok(all) => print($"status: {all.length()} {all[0]} / {all[1]} / {all[2]}")
         Error(cause) => print($"status: {cause}")
     }
     ended("mixed", mixed.run())
     var last = Pipeline()
-    last.add(tool(read List<string> { "out=x" }))
-    last.add(tool(read List<string> { "cat", "exit=2" }))
+    last.add(tool(List<string> { "out=x" }))
+    last.add(tool(List<string> { "cat", "exit=2" }))
     ended("last", last.run())
 
     // `yes | head -c 6`: the first ends by `SIGPIPE` on Linux and macOS, which is no failure.
     var endless = Pipeline()
-    endless.add(tool(read List<string> { "yes=y" }))
-    endless.add(tool(read List<string> { "head=6" }))
+    endless.add(tool(List<string> { "yes=y" }))
+    endless.add(tool(List<string> { "head=6" }))
     var six = try endless.output()
-    print($"head: {lines(read six)}")
+    print($"head: {lines(six)}")
     ended("endless", endless.run())
 
     // The standard error of a program in the middle down the pipe too (`2>&1 |`), and its own.
     var errors = Pipeline()
-    var noisy = tool(read List<string> { "out=o", "err=e" })
+    var noisy = tool(List<string> { "out=o", "err=e" })
     noisy.errorToOutput()
     errors.add(noisy)
-    errors.add(tool(read List<string> { "sort" }))
+    errors.add(tool(List<string> { "sort" }))
     var both = try errors.output()
-    print($"joined: {lines(read both)}")
+    print($"joined: {lines(both)}")
 
     // Started: the input of the first and the output of the last are pipes kept here.
     var talk = Pipeline()
-    var head = tool(read List<string> { "upper" })
+    var head = tool(List<string> { "upper" })
     head.pipeInput()
     talk.add(head)
-    var tail = tool(read List<string> { "sort" })
+    var tail = tool(List<string> { "sort" })
     tail.pipeOutput()
     talk.add(tail)
     var processes = try talk.start()
@@ -84,7 +84,7 @@ Result<void, ProcessError> main() {
     try input.close()
     var output = processes[^1].takeOutput() ?? panic("asked for with pipeOutput")
     var told = try output.readText()
-    print($"talk: {lines(read told)}")
+    print($"talk: {lines(told)}")
     for process in processes {
         var status = try process.wait()
         print($"talk ended: {status}")
@@ -92,19 +92,19 @@ Result<void, ProcessError> main() {
 
     // Twenty programs and four megabytes, through every pipe.
     var long = Pipeline()
-    var source = tool(read List<string> { "cat" })
-    source.input(read "abcdefghijklmnop".repeat(262144))
+    var source = tool(List<string> { "cat" })
+    source.input("abcdefghijklmnop".repeat(262144))
     long.add(source)
     for _ in 0..18 {
-        long.add(tool(read List<string> { "cat" }))
+        long.add(tool(List<string> { "cat" }))
     }
-    long.add(tool(read List<string> { "count" }))
+    long.add(tool(List<string> { "count" }))
     var counted = try long.output()
     print($"twenty: {counted.trim()}")
 
     // A program that cannot start: those before it are stopped, and it is the error.
     var broken = Pipeline()
-    broken.add(tool(read List<string> { "sleep=10000" }))
+    broken.add(tool(List<string> { "sleep=10000" }))
     broken.add(Command("sg-no-such-program"))
     ended("broken", broken.run())
     return Ok()

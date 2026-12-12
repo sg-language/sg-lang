@@ -105,16 +105,16 @@ void main() {
     var short = Message.Say("hi".clone())
     var tagged = Message.Tagged(Label { text = "home".clone(), at = Point { x = 1, y = 2 } }, 3)
     var chain = Message.Chain(new Message.Chain(new Message.Move(Point { x = 7, y = 8 }), "inner".clone()), "outer".clone())
-    print(describe(read say))
-    print(describe(read short))
-    print(describe(read Message.Quit))
-    print(describe(read tagged))
-    print(describe(read chain))
+    print(describe(say))
+    print(describe(short))
+    print(describe(Message.Quit))
+    print(describe(tagged))
+    print(describe(chain))
 
     shout(ref short)
     shout(ref tagged)
-    print(describe(read short))
-    print(describe(read tagged))
+    print(describe(short))
+    print(describe(tagged))
 
     // Moved into the function; the variables are empty afterwards and nothing is freed twice.
     print(firstOf(Message.Both("one".clone(), "two".clone())))
@@ -131,7 +131,7 @@ void main() {
         print(second)
     }
     var taken = envelope.body               // the field is moved out; the rest of the struct stays
-    print(describe(read taken))
+    print(describe(taken))
     print(envelope.id)
 
     // `is` with a name, in a loop.
@@ -152,7 +152,7 @@ void main() {
     // An enum that may be missing.
     var picked = pick(1)
     if picked is not null {
-        print(describe(read picked))
+        print(describe(picked))
     }
     print(pick(0) is null)
 

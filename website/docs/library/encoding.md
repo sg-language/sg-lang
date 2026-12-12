@@ -57,7 +57,7 @@ a segment at a time.
 void main() {
     print(Percent.encode("a b/ç".asBytes()))
     var bytes = Percent.decode("caf%C3%A9%20au+lait") ?? List<byte>()
-    print(string.fromUtf8(read bytes) ?? "not UTF-8")
+    print(string.fromUtf8(bytes) ?? "not UTF-8")
     match Percent.decode("100%") {
         Ok(_) => print("read")
         Error(InvalidCharacter(at)) => print($"no digits after the % at {at}")
@@ -82,7 +82,8 @@ no digits after the % at 3
 | `InvalidCharacter(long position)` | A byte that is not of the alphabet, padding where it cannot be, or bits left beyond the last byte: its place, counted in bytes from the start |
 | `InvalidLength` | A length the encoding never writes: an odd count of hex digits, a padded text whose length is not a multiple of four, an unpadded one with a lone character at its end |
 
-A text goes in with `read`, as any text does; one that a call has just made is lent the same way:
+A text goes in lent, as any text given where a `read string` is taken; one that a call has just made is lent the
+same way:
 
 ```sg
 void main() {
@@ -93,10 +94,10 @@ void main() {
     print(hex)
     print(standard)
     print(url)
-    var back = Base64.decode(read standard) ?? List<byte>()
-    print(string.fromUtf8(read back) ?? "")
+    var back = Base64.decode(standard) ?? List<byte>()
+    print(string.fromUtf8(back) ?? "")
     var id = "user-"
-    Hex.encodeInto(ref id, read byte[4] { 0xDE, 0xAD, 0xBE, 0xEF })
+    Hex.encodeInto(ref id, byte[4] { 0xDE, 0xAD, 0xBE, 0xEF })
     print(id)
 }
 ```
@@ -156,7 +157,7 @@ void main() {
         text.clear()
         Base64.encodeUrlInto(ref text, word.asBytes())
         bytes.clear()
-        match Base64.decodeUrlInto(ref bytes, read text) {
+        match Base64.decodeUrlInto(ref bytes, text) {
             Ok => print($"{word} -> {text} -> {bytes.length()} bytes")
             Error(cause) => print(cause)
         }
@@ -194,7 +195,7 @@ struct Outline : IEncoder {
         for _ in 0..this.depth {
             line.write("  ")
         }
-        line.write(read this.name)
+        line.write(this.name)
         line.write(text)
         this.name.clear()
         this.lines.add(line)
@@ -204,38 +205,38 @@ struct Outline : IEncoder {
     public bool stopped(read this) { return false }
     public void writeNull(ref this) { this.put("null") }
     public void writeNotNull(ref this) {}
-    public void writeBool(ref this, bool value) { this.put(read $"bool {value}".toString()) }
-    public void writeSbyte(ref this, sbyte value) { this.put(read $"sbyte {value}".toString()) }
-    public void writeByte(ref this, byte value) { this.put(read $"byte {value}".toString()) }
-    public void writeShort(ref this, short value) { this.put(read $"short {value}".toString()) }
-    public void writeUshort(ref this, ushort value) { this.put(read $"ushort {value}".toString()) }
-    public void writeInt(ref this, int value) { this.put(read $"int {value}".toString()) }
-    public void writeUint(ref this, uint value) { this.put(read $"uint {value}".toString()) }
-    public void writeLong(ref this, long value) { this.put(read $"long {value}".toString()) }
-    public void writeUlong(ref this, ulong value) { this.put(read $"ulong {value}".toString()) }
-    public void writeFloat(ref this, float value) { this.put(read $"float {value}".toString()) }
-    public void writeDouble(ref this, double value) { this.put(read $"double {value}".toString()) }
-    public void writeChar(ref this, char value) { this.put(read $"char {value}".toString()) }
-    public void writeString(ref this, read string value) { this.put(read $"string \"{value}\"".toString()) }
-    public void writeBytes(ref this, read byte[] value) { this.put(read $"bytes {value}".toString()) }
-    public void writeSpecial(ref this, read SpecialValue value) { this.put(read $"special {value}".toString()) }
+    public void writeBool(ref this, bool value) { this.put($"bool {value}".toString()) }
+    public void writeSbyte(ref this, sbyte value) { this.put($"sbyte {value}".toString()) }
+    public void writeByte(ref this, byte value) { this.put($"byte {value}".toString()) }
+    public void writeShort(ref this, short value) { this.put($"short {value}".toString()) }
+    public void writeUshort(ref this, ushort value) { this.put($"ushort {value}".toString()) }
+    public void writeInt(ref this, int value) { this.put($"int {value}".toString()) }
+    public void writeUint(ref this, uint value) { this.put($"uint {value}".toString()) }
+    public void writeLong(ref this, long value) { this.put($"long {value}".toString()) }
+    public void writeUlong(ref this, ulong value) { this.put($"ulong {value}".toString()) }
+    public void writeFloat(ref this, float value) { this.put($"float {value}".toString()) }
+    public void writeDouble(ref this, double value) { this.put($"double {value}".toString()) }
+    public void writeChar(ref this, char value) { this.put($"char {value}".toString()) }
+    public void writeString(ref this, read string value) { this.put($"string \"{value}\"".toString()) }
+    public void writeBytes(ref this, read byte[] value) { this.put($"bytes {value}".toString()) }
+    public void writeSpecial(ref this, read SpecialValue value) { this.put($"special {value}".toString()) }
 
     public void beginList(ref this, nint count) {
-        this.put(read $"list of {count}:".toString())
+        this.put($"list of {count}:".toString())
         this.depth += 1
     }
 
     public void endList(ref this) { this.depth -= 1 }
 
     public void beginMap(ref this, nint count) {
-        this.put(read $"map of {count}:".toString())
+        this.put($"map of {count}:".toString())
         this.depth += 1
     }
 
     public void endMap(ref this) { this.depth -= 1 }
 
     public void beginStruct(ref this, read TypeNames names) {
-        this.put(read $"{names.typeName()}:".toString())
+        this.put($"{names.typeName()}:".toString())
         this.depth += 1
     }
 
@@ -244,11 +245,11 @@ struct Outline : IEncoder {
     public void endStruct(ref this) { this.depth -= 1 }
 
     public void writeVariant(ref this, read TypeNames names, nint index) {
-        this.put(read $"{names.typeName()}.{names.name(index, NameCase.AsWritten)}, number {names.number(index)}".toString())
+        this.put($"{names.typeName()}.{names.name(index, NameCase.AsWritten)}, number {names.number(index)}".toString())
     }
 
     public void beginVariant(ref this, read TypeNames names, nint index) {
-        this.put(read $"{names.typeName()}.{names.name(index, NameCase.AsWritten)}:".toString())
+        this.put($"{names.typeName()}.{names.name(index, NameCase.AsWritten)}:".toString())
         this.depth += 1
     }
 
@@ -347,8 +348,8 @@ writes its own `encode`, which is `public`, since `std.encoding` calls it for a 
 
 ```sg nocheck
 public void encode<E>(read this, ref E to) where E : IEncoder {
-    to.beginStruct(read SecretNames)
-    to.field(read SecretNames, 0)
+    to.beginStruct(SecretNames)
+    to.field(SecretNames, 0)
     this.name.encode(ref to)
     to.endStruct()
 }

@@ -5,5 +5,5 @@ public struct Reader {
 }
 
 public string describe(read Reader reader) {
-    return $"reading {escaped(read reader.name)}".toString()
+    return $"reading {escaped(reader.name)}".toString()
 }

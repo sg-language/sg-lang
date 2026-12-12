@@ -118,11 +118,11 @@ are for, the memory, as one budget.
        string? note = null
    }
 
-   match Json.decode<Order>(read text) {
+   match Json.decode<Order>(text) {
        Ok(order) => print(order.customer)
        Error(e) => print(e)    // $.lines[2].price: must be a number (line 1, column 214)
    }
-   var answer = try Json.encode(read order)
+   var answer = try Json.encode(order)
    ```
 
    The names follow the interfaces: a value is encoded into JSON and decoded out of it. `decodeBytes` reads bytes
@@ -137,16 +137,16 @@ are for, the memory, as one budget.
 2. **`JsonValue` is a type like any other.** *Decided when the part started ([choice
    3233](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)), with a whole number past a `long` made an
    error then.* It names both interfaces and writes them by hand ([`fields.md`](fields.md#the-model), proposal 4),
-   so `Json.decode<JsonValue>(read text)` reads any value and `Json.encode(read value)` writes one, and a field of a
+   so `Json.decode<JsonValue>(text)` reads any value and `Json.encode(value)` writes one, and a field of a
    type may be a `JsonValue`, for a part whose shape is not known.
 
-   *Decided before the part started ([choice 3085](../../decisions/2026-12-07.md#four-choices-of-json-before-its-part)):* **`Json.parse(read text)` stays, as the short name
-   of `Json.decode<JsonValue>(read text)`,** the same code, the call a program reaches for first when it reads a
+   *Decided before the part started ([choice 3085](../../decisions/2026-12-07.md#four-choices-of-json-before-its-part)):* **`Json.parse(text)` stays, as the short name
+   of `Json.decode<JsonValue>(text)`,** the same code, the call a program reaches for first when it reads a
    value whose shape it does not know. It gives a `JsonValue` and not a `JsonObject`, since a text of JSON may
    hold any value (`[1, 2]`, `"Ada"`, `42`), of which an object is one. **`toJson()` goes:** the text of a
    `JsonValue` is what `print(doc)` and `$"{doc}"` give, as today, with the default options, and a `string` of
    it is `$"{doc}".toString()`, as of any value. With other options (indented), or with what JSON cannot write
-   given back as an error, it is `Json.encode(read doc, options)`; `$"{doc}"` has no way to give an error, so a
+   given back as an error, it is `Json.encode(doc, options)`; `$"{doc}"` has no way to give an error, so a
    `NaN`, an infinity or a value nested too deep is a panic there, as today.
 
    *Built for writing in the first part of the third slice ([choices 3257 and
@@ -334,8 +334,8 @@ are for, the memory, as one budget.
    the type's table with its quotes and its colon, no character of it looked at: no name, written or given by `as`,
    holds one that needs an escape ([`fields.md`](fields.md#words-on-a-field), proposal 9).
 
-   *Built for a `JsonValue` in the second slice ([choice 3253](../../decisions/2026-12-10.md#the-second-slice-of-json)).* `Json.encode(read value, options)`
-   and `Json.encodeTo(ref writer, read value, options)` take a `JsonValue` from that slice on, and any type that
+   *Built for a `JsonValue` in the second slice ([choice 3253](../../decisions/2026-12-10.md#the-second-slice-of-json)).* `Json.encode(value, options)`
+   and `Json.encodeTo(ref writer, value, options)` take a `JsonValue` from that slice on, and any type that
    names `IEncodable` from the third, with the same spelling. `encodeTo` passes the text on each time 64 KB of it
    are written, and the 95 MB of `copy` are gone: 799 MB where `toJson` and `print` hold 896.
 
@@ -389,7 +389,7 @@ are for, the memory, as one budget.
    | `maxBytes` | 1 MiB | The most bytes one value read from a stream may take (proposal 12, [choice 3087](../../decisions/2026-12-07.md#four-choices-of-json-before-its-part)) |
 
    The names of the options are a proposal; each is a field of the struct, as today, and a call that leaves the
-   options out reads and writes the strict and safe way: `Json.encode(read page, JsonOptions { indent = 2 })`. A
+   options out reads and writes the strict and safe way: `Json.encode(page, JsonOptions { indent = 2 })`. A
    default does not change once it is published ([what does not grow](#what-grows-without-breaking)), which is why
    each is the strict way from the start.
 
@@ -426,7 +426,7 @@ are for, the memory, as one budget.
     next.
 
     *Built in the first slice ([choices 3248 to 3250](../../decisions/2026-12-09.md#the-first-slice-of-json)).*
-    `reader.next(read bytes, more)` gives a `JsonToken` that borrows from `bytes`. A name and a string are a
+    `reader.next(bytes, more)` gives a `JsonToken` that borrows from `bytes`. A name and a string are a
     `JsonText`: `written`, the text between the quotes as it is written, and `escaped`, whether a `\` is in it.
     It is a `read string` and not bytes, since the reader checks a name and a string to be UTF-8 as it lends them
     and bytes would lose that; `name.equalsText("id")` holds it to a text with the escapes read and allocates
@@ -470,7 +470,7 @@ are for, the memory, as one budget.
 
 12. **A value from a stream is gathered whole, then read.** *Decided when the part started ([choice
     3241](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)).* `Json.decodeFrom<T>(ref IReader reader)`
-    and `await Json.decodeFromAsync<T>(ref IAsyncReader reader, read token)` fill a buffer until the value ends,
+    and `await Json.decodeFromAsync<T>(ref IAsyncReader reader, token)` fill a buffer until the value ends,
     which a scan finds that keeps its depth and whether it is inside a string from one read to the next, so each
     byte is scanned once; then the value is read from the buffer, as from a text. Only spaces may follow it. Go's
     first `Decoder` does the same. Reading from a buffer that holds the whole value is what lets a union look ahead
@@ -499,7 +499,7 @@ are for, the memory, as one budget.
     of a million records is read with the memory of one. *Decided when the part started ([choice
     3241](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)).* `JsonValues<T>` keeps the buffer and lets
     go of what it has read; `next(ref reader)` gives the next value, or `null` at the end, and
-    `nextAsync(ref reader, read token)` awaits it. The stream is given at each call, as the text is to `JsonReader`.
+    `nextAsync(ref reader, token)` awaits it. The stream is given at each call, as the text is to `JsonReader`.
     *Built in the fourth slice ([choices 3289 to
     3292](../../decisions/2026-12-10.md#json-from-a-stream)).* What a stream is, its first byte says: one that
     starts with `[` is one array whose items are read, any other is values one after another, so arrays one
@@ -515,7 +515,7 @@ are for, the memory, as one budget.
 
 14. **A value to a stream:** `encodeTo` writes as it goes (proposal 7). *Decided when the part started ([choice
     3241](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)).*
-    `await Json.encodeToAsync(ref IAsyncWriter writer, read value, read token)` writes the value into the buffer
+    `await Json.encodeToAsync(ref IAsyncWriter writer, value, token)` writes the value into the buffer
     whole, then awaits its writing: an `encode` does not wait, so it cannot hand its buffer on half way, and an
     answer of HTTP is written so. A value too large to hold is written in parts, with a `JsonWriter` and
     `flushToAsync` between the items of an array. *Built in the fourth slice ([JSON from a
@@ -538,7 +538,7 @@ are for, the memory, as one budget.
 
     var reader = Json.inPlace(ref body)
     match Login.decode(ref reader) {
-        Ok(login) => check(read login.user, read login.password)
+        Ok(login) => check(login.user, login.password)
         Error(code) => return Error(reader.error(code))
     }
     ```
@@ -689,12 +689,12 @@ the type, one pass, no text copied that need not be, and names found by the tabl
 
 ## What changes for a program today
 
-- `Json.parse(read text)` stays (choice 3085). `value.toJson()` goes: `print(value)` and `$"{value}"` write
-  its text, as today, and `Json.encode(read value, options)` writes it indented or gives an error back
+- `Json.parse(text)` stays (choice 3085). `value.toJson()` goes: `print(value)` and `$"{value}"` write
+  its text, as today, and `Json.encode(value, options)` writes it indented or gives an error back
   (proposals 2 and 8). `<`, `>` and `&` are written escaped, unless `escapeHtml` is turned off (choice 3086).
   Since the second slice `Json.encode` and `Json.encodeTo` write a `JsonValue`, what closes a tag of HTML is
   escaped, and the panics of `toJson` say that `Json.encode` gives the error back; `toJson` itself went with the
-  first part of the third: a program writes `$"{value}"`, or `Json.encode(read value)`, where it wrote
+  first part of the third: a program writes `$"{value}"`, or `Json.encode(value)`, where it wrote
   `value.toJson()`.
 - A type that names `IEncoder` has one call more to write, `stopped()` (choice 3259), since the first part of the
   third slice, and a union that names `IEncodable` or `IDecodable` no field `Type` or `TYPE` among what a variant
@@ -706,7 +706,7 @@ the type, one pass, no text copied that need not be, and names found by the tabl
 - A type that names `IDecoder` has one call more to write, `reserve(bytes)` (choice 3269): a format with no limit
   of memory gives `Ok()`.
 - A token of `JsonReader` lends its bytes, and its text and number are read when asked (proposal 10): since
-  the first slice `reader.next(read text.asBytes())` in place of `reader.next(read text)`, a `Name(name)` and a
+  the first slice `reader.next(text.asBytes())` in place of `reader.next(text)`, a `Name(name)` and a
   `String(text)` whose text is `name.toString()`, and a `Number(text)` that is lent. A program that changes the
   text while it still uses a token of it no longer compiles: it takes what it keeps first. The jq trial changed
   with it, and is measured before and after.

@@ -1,5 +1,5 @@
 true
 panic: a limit of -1 bytes: it is 0 or more
   --> compression/panic_zip_limit.sg:13:11
- 13 |     print(zip.readBytes(read entry, limit) is Ok(_))
-    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 13 |     print(zip.readBytes(entry, limit) is Ok(_))
+    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^

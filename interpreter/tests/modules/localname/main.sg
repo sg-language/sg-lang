@@ -22,7 +22,7 @@ int twice(read P p) {
 void main() {
     var x = P { seconds = 3 }
     print(x.seconds)
-    print(twice(read x))
+    print(twice(x))
     if x.seconds > 0 {
         int total = -4
         print(total.abs())

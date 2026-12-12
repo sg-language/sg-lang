@@ -22,12 +22,12 @@ async Result<long, IoError> copyAsync(ref IAsyncReader source, ref IAsyncWriter 
     var buffer = byte[5]
     long total = 0
     while true {
-        var got = try await source.readBytesAsync(ref buffer, read token)
+        var got = try await source.readBytesAsync(ref buffer, token)
         if got == 0 {
-            try await target.flushAsync(read token)
+            try await target.flushAsync(token)
             return Ok(total)
         }
-        try await target.writeBytesAsync(buffer[0..got], read token)
+        try await target.writeBytesAsync(buffer[0..got], token)
         total += (long)got
     }
 }
@@ -80,21 +80,21 @@ Result<void, IoError> overTcp() {
     var path = try File.createTempPath()
 
     // A connection to a file and a file to a connection, lent.
-    var client = try TcpStream.connect(read address)
+    var client = try TcpStream.connect(address)
     var server = try listener.accept()
     try client.writeBytes("from a connection to a file\n".asBytes())
     try client.closeSending()
-    var output = try File.create(read path)
+    var output = try File.create(path)
     print(try copy(ref server, ref output))
     try output.close()
-    var input = try File.open(read path)
+    var input = try File.open(path)
     print(try copy(ref input, ref server))
     try server.closeSending()
     print(try copy(ref client, ref Stdout))
 
     // Owned through the contracts: the writer is closed, which ends the connection, and the
     // reader on the other side reads its end.
-    IWriter* out = new (try TcpStream.connect(read address))
+    IWriter* out = new (try TcpStream.connect(address))
     IReader* back = new Capitals { inner = new (try listener.accept()) }
     try out.writeBytes("owned as a writer\n".asBytes())
     try out.flush()
@@ -102,28 +102,28 @@ Result<void, IoError> overTcp() {
     print(try copy(ref back, ref Stdout))
 
     // The type that is known, with the `flush` and `close` of the contract.
-    var known = try TcpStream.connect(read address)
+    var known = try TcpStream.connect(address)
     var other = try listener.accept()
     try sendAll(known, "through a where\n")
     print(try readAll(ref other))
 
     // Readers of several types in one list.
-    var third = try TcpStream.connect(read address)
+    var third = try TcpStream.connect(address)
     var last = try listener.accept()
     try third.writeBytes("a connection, ".asBytes())
     try third.closeSending()
-    var readers = List<IReader*> { new last, new (try File.open(read path)) }
+    var readers = List<IReader*> { new last, new (try File.open(path)) }
     for reader in ref readers {
         _ = try copy(ref reader, ref Stdout)
     }
-    try File.delete(read path)
+    try File.delete(path)
     return Ok()
 }
 
 Result<void, IoError> overUnix(read string folder) {
     var path = $"{folder}/c.sock".toString()
-    var listener = try UnixListener.bind(read path)
-    var client = try UnixStream.connect(read path)
+    var listener = try UnixListener.bind(path)
+    var client = try UnixStream.connect(path)
     var server = try listener.accept()
     try client.writeBytes("over a socket of the machine\n".asBytes())
     try client.closeSending()
@@ -133,7 +133,7 @@ Result<void, IoError> overUnix(read string folder) {
     try out.close()
     IReader* input = new client
     print(try copy(ref input, ref Stdout))
-    var known = try UnixStream.connect(read path)
+    var known = try UnixStream.connect(path)
     var other = try listener.accept()
     try sendAll(known, "a UnixStream through a where\n")
     print(try readAll(ref other))
@@ -147,59 +147,59 @@ async Result<void, IoError> waits(string folder) {
     var path = try await File.createTempPathAsync()
 
     // A connection to a file and back, lent, without holding the thread.
-    var client = try await TcpStream.connectAsync(read address)
+    var client = try await TcpStream.connectAsync(address)
     var server = try await listener.acceptAsync()
     try await client.writeBytesAsync("awaited, from a connection to a file\n".asBytes())
     try client.closeSending()
-    var output = try await File.createAsync(read path)
-    print(try await copyAsync(ref server, ref output, read none))
+    var output = try await File.createAsync(path)
+    print(try await copyAsync(ref server, ref output, none))
     try await output.closeAsync()
-    var input = try await File.openAsync(read path)
-    print(try await copyAsync(ref input, ref server, read none))
+    var input = try await File.openAsync(path)
+    print(try await copyAsync(ref input, ref server, none))
     try server.closeSending()
-    print(try await copyAsync(ref client, ref Stdout, read none))
+    print(try await copyAsync(ref client, ref Stdout, none))
 
     // Owned through the async contracts, and closed through them.
-    IAsyncWriter* out = new (try await TcpStream.connectAsync(read address))
+    IAsyncWriter* out = new (try await TcpStream.connectAsync(address))
     IAsyncReader* back = new (try await listener.acceptAsync())
     try await out.writeBytesAsync("owned as an async writer\n".asBytes())
     try await out.closeAsync()
-    print(try await copyAsync(ref back, ref Stdout, read none))
+    print(try await copyAsync(ref back, ref Stdout, none))
 
     // The type that is known.
-    var known = try await TcpStream.connectAsync(read address)
+    var known = try await TcpStream.connectAsync(address)
     var other = try await listener.acceptAsync()
     try await sendAllAsync(known, "awaited through a where\n".clone())
-    print(try await copyAsync(ref other, ref Stdout, read none))
+    print(try await copyAsync(ref other, ref Stdout, none))
 
     // A socket of the machine.
     var socket = $"{folder}/a.sock".toString()
-    var local = try UnixListener.bind(read socket)
-    var near = try await UnixStream.connectAsync(read socket)
+    var local = try UnixListener.bind(socket)
+    var near = try await UnixStream.connectAsync(socket)
     var far = try await local.acceptAsync()
     try await near.writeBytesAsync("awaited over a socket of the machine\n".asBytes())
     try near.closeSending()
-    print(try await copyAsync(ref far, ref Stdout, read none))
+    print(try await copyAsync(ref far, ref Stdout, none))
 
     // A token that is cancelled ends the wait for bytes that never come.
-    var quiet = try await TcpStream.connectAsync(read address)
+    var quiet = try await TcpStream.connectAsync(address)
     var silent = try await listener.acceptAsync()
     var source = CancellationSource()
     source.cancelAfter(20)
-    match await copyAsync(ref silent, ref Stdout, read source.token()) {
+    match await copyAsync(ref silent, ref Stdout, source.token()) {
         Ok(total) => print(total)
         Error(cause) => print(cause)
     }
     _ = quiet
-    try await File.deleteAsync(read path)
+    try await File.deleteAsync(path)
     return Ok()
 }
 
 Result<void, IoError> main() {
     var folder = try Directory.createTemp()
     try overTcp()
-    try overUnix(read folder)
+    try overUnix(folder)
     try waits(folder.clone()).wait()
-    try Directory.deleteAll(read folder)
+    try Directory.deleteAll(folder)
     return Ok()
 }

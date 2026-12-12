@@ -15,6 +15,6 @@ error: `UnixStream` has no method `send`
 error: `TcpStream` has no method `sendPiecesAsync`
   a `TcpStream` is a stream of bytes, read and written as a file is; a `UdpSocket`, whose messages come whole, receives and sends
   --> error_net_receive_renamed.sg:16:20
- 16 |     try await conn.sendPiecesAsync(read pieces)
+ 16 |     try await conn.sendPiecesAsync(pieces)
     |                    ^^^^^^^^^^^^^^^
   hint: `writePiecesAsync`

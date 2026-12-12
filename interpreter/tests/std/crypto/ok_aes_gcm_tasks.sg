@@ -12,9 +12,9 @@ string sealed(int task) {
     for i in 0..32 {
         long[i] = (byte)(i * 5)
     }
-    var small = Aes128Gcm(read short)
-    var large = Aes256Gcm(read long)
-    var cipher = ChaCha20Poly1305(read long)
+    var small = Aes128Gcm(short)
+    var large = Aes256Gcm(long)
+    var cipher = ChaCha20Poly1305(long)
     var all = Sha256()
     var nonce = byte[12]
     for round in 0..3 {
@@ -22,14 +22,14 @@ string sealed(int task) {
         var message = List<byte>.repeat((byte)(round + 1), 70 * round + 5)
         var beside = List<byte>.repeat(7, round * 9)
         var made = List<byte>.repeat(0, message.length() + 16)
-        small.seal(read nonce, read message, read beside, ref made)
-        all.update(read made)
-        large.seal(read nonce, read message, read beside, ref made)
-        all.update(read made)
-        cipher.seal(read nonce, read message, read beside, ref made)
-        all.update(read made)
+        small.seal(nonce, message, beside, ref made)
+        all.update(made)
+        large.seal(nonce, message, beside, ref made)
+        all.update(made)
+        cipher.seal(nonce, message, beside, ref made)
+        all.update(made)
     }
-    return Hex.encode(read all.finish())
+    return Hex.encode(all.finish())
 }
 
 void main() {

@@ -26,7 +26,7 @@ SYNOPSIS
      T larger<T>(T a, T b) where T : IComparable
             what the function asks of the type: see where
 
-     a.compare(read b), a.equals(read b), a.clone()
+     a.compare(b), a.equals(b), a.clone()
             what a where gives by name: with IComparable, IEquatable,
             IClonable
 
@@ -86,7 +86,7 @@ DESCRIPTION
      fraction a double. A lambda given to a read Func<T, U> parameter says U
      by what it returns, once the arguments before it have said T: its body is
      read for the first value it returns, and the values after it are held to
-     that, so mapAll(read xs, x => x * 2) gives a List<int>. Nothing but the
+     that, so mapAll(xs, x => x * 2) gives a List<int>. Nothing but the
      arguments is looked at, not the type the value of the call goes to. Where
      the arguments do not say a type parameter, or another type is meant, the
      types are written between < and > after the name, all of them:
@@ -106,12 +106,12 @@ DESCRIPTION
      moved as a string is, and used once. Anything more is asked for with
      where: a copy, .clone(), ==, <, a key of a HashMap, its text, going to
      another task. What == and < are short for is called by name too, the
-     other value lent: a.equals(read b) gives a bool, and a.compare(read b) an
-     int that is negative when a comes first and 0 when the two are equal, in
-     one call where < would be asked twice. A copy of the function calls what
-     its type has by that name: a fractional number is put in its total order,
-     where NaN equals itself and comes first, a distinct type is compared as
-     its base, and a type with == and no equals of its own (a T?, a tuple, a
+     other value lent: a.equals(b) gives a bool, and a.compare(b) an int that
+     is negative when a comes first and 0 when the two are equal, in one call
+     where < would be asked twice. A copy of the function calls what its type
+     has by that name: a fractional number is put in its total order, where
+     NaN equals itself and comes first, a distinct type is compared as its
+     base, and a type with == and no equals of its own (a T?, a tuple, a
      collection) with ==. Through a pointer to such a value, a read T* a, the
      same calls are made on the T it owns, the other value lent in its pointer
      or not, and a.clone() gives the T. The body is checked where the function
@@ -362,7 +362,7 @@ EXAMPLES
              print(found)
              var copy = found
              print(found == copy)
-             print(written.sameFirst(read called))
+             print(written.sameFirst(called))
          }
 
          Pair { first = 1, second = "one" }
@@ -570,14 +570,14 @@ WHAT THE COMPILER REFUSES
 
          void main() {
              var numbers = List<int> { 1 }
-             var lent = pass<read List<int>>(read numbers)
+             var lent = pass<read List<int>>(numbers)
              print(lent)
          }
 
          error: `T` of `pass` cannot be `read List<int>`: it is a borrow
            the type in the place of a type parameter is one a value has for itself: the function may keep the value, return it or let go of it
            --> example.sg:7:21
-          7 |     var lent = pass<read List<int>>(read numbers)
+          7 |     var lent = pass<read List<int>>(numbers)
             |                     ^^^^^^^^^^^^^^
 
    A type that carries a borrow, given to a function that keeps it
@@ -714,17 +714,17 @@ WHAT THE COMPILER REFUSES
          void main() {
              var a = Box<Handle> { value = Handle { number = 1 } }
              var b = Box<Handle> { value = Handle { number = 1 } }
-             print(a.same(read b))
+             print(a.same(b))
          }
 
          error: `same` asks for an `IEquatable` type as `T`, and `Handle` is not `IEquatable`
            --> example.sg:16:11
-          16 |     print(a.same(read b))
-             |           ^^^^^^^^^^^^^^
+          16 |     print(a.same(b))
+             |           ^^^^^^^^^
            asked for here:
            --> example.sg:4:45
           4 |     bool same(read this, read Box<T> other) where T : IEquatable {
-            |                                             ^^^^^^^^^^^^^^^^^^^
+            |                                             ^^^^^^^^^^^^^^^^^^^^
 
    The types of a struct that its fields do not say
          struct Box<T> {

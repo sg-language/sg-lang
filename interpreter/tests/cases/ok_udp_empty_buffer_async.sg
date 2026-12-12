@@ -22,7 +22,7 @@ async Result<void, IoError> main() {
     var got = try await here.receiveFromAsync(ref room)
     print($"then: {got.count} {string.fromUtf8(room[..got.count]) ?? "not text"}")
 
-    try await there.sendToAsync(read none, me)
+    try await there.sendToAsync(none, me)
     var empty = try await here.peekFromAsync(ref none)
     print($"a datagram of no bytes, peeked: {empty.count} {empty.from == there.localAddress()}")
     empty = try await here.receiveFromAsync(ref none)

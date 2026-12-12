@@ -111,7 +111,7 @@ void describe(read IShape shape) {
 }
 
 void main() {
-    describe(read Circle { radius = 2.0 })
+    describe(Circle { radius = 2.0 })
 }
 ```
 

@@ -4,13 +4,13 @@ struct Shelf {
     string name
 
     read string label(read this, read string prefix) {
-        return read this.name
+        return this.name
     }
 }
 
 void main() {
     var shelf = Shelf { name = "a".clone() }
-    var label = shelf.label(read "x")
+    var label = shelf.label("x")
     shelf.name = "b".clone()
     print(label)
 }

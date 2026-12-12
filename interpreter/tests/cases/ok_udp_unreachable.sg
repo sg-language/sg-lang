@@ -8,7 +8,7 @@ async Result<void, IoError> told(SocketAddress nobody) {
     try await client.sendAsync("anyone?".asBytes())
     var buffer = byte[16]
     var later = CancellationSource.after(10000)
-    match await client.receiveAsync(ref buffer, read later.token()) {
+    match await client.receiveAsync(ref buffer, later.token()) {
         Ok(n) => print($"received {n}")
         Error(cause) => print($"receive: {cause}")
     }

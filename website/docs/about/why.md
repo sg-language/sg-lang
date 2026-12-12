@@ -62,9 +62,9 @@ Result<void, StockError> main() {
         Product { code = "pen", price = 1500 },
         Product { code = "notebook", price = 4000 },
     }
-    var total = try priceOf(read products, "pen") + try priceOf(read products, "notebook")
+    var total = try priceOf(products, "pen") + try priceOf(products, "notebook")
     print($"total: {total} cents")
-    print(try priceOf(read products, "ink"))
+    print(try priceOf(products, "ink"))
     return Ok()
 }
 ```
@@ -78,8 +78,8 @@ A few things to notice:
 
 - **A value has one owner**, and it is freed when the owner ends. There is no garbage collector and no
   `free` to forget.
-- **`read` lends a value to look at, `ref` lends it to change.** The word is written where the value is lent,
-  so the call site shows what a function can do to your data.
+- **`read` lends a value to look at, `ref` lends it to change.** A parameter says which. A call that may
+  change your data says `ref` again, and one that only looks is written as it is.
 - **`T?` is a value that may be missing, `Result<T, E>` one that may have failed.** Neither can be used
   before it is opened, with `??`, `try`, `is null` or `match`. There are no exceptions and no null pointer to
   follow by accident.
@@ -120,21 +120,22 @@ read string longest(read List<string> names) {
             best = name.clone()
         }
     }
-    return read best
+    return best
 }
 
 void main() {
     var names = List<string> { "Ada", "Grace" }
-    print(longest(read names))
+    print(longest(names))
 }
 ```
 
 ```text
-error: this returns a borrow of `best`, and `best` is gone when the function returns
+error: expected `read string`, found `string`
+  `best` is a variable of the function, gone when it returns: a borrow of it would outlive it
   --> example.sg:8:12
- 8 |     return read best
-   |            ^^^^^^^^^
-  hint: return the value itself instead of a borrow of it
+ 8 |     return best
+   |            ^^^^
+  hint: return the value itself: `string longest(...)`
 ```
 
 ## Is it fast?

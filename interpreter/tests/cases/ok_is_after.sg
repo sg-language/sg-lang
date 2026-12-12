@@ -12,14 +12,14 @@ union Reply {
 }
 
 int parsed(read string text) {
-    if int.parse(read text) is not Ok(value) {
+    if int.parse(text) is not Ok(value) {
         return -1
     }
     return value * 2
 }
 
 int positive(read string text) {
-    if !(int.parse(read text) is Ok(value)) || value < 0 {
+    if !(int.parse(text) is Ok(value)) || value < 0 {
         return 0
     }
     return value
@@ -27,7 +27,7 @@ int positive(read string text) {
 
 // A value made by a call after the first `||`.
 int sum(read string a, read string b) {
-    if int.parse(read a) is not Ok(x) || int.parse(read b) is not Ok(y) {
+    if int.parse(a) is not Ok(x) || int.parse(b) is not Ok(y) {
         return 0
     }
     return x + y
@@ -99,7 +99,7 @@ int retry() {
 }
 
 bool bad(read string text) {
-    return int.parse(read text) is not Ok(n) || n < 0
+    return int.parse(text) is not Ok(n) || n < 0
 }
 
 void main() {
@@ -109,14 +109,14 @@ void main() {
     print(positive("7"))
     print(sum("2", "3"))
     print(sum("2", "z"))
-    print(bodyLength(read Reply.Text("hello")))
-    print(bodyLength(read Reply.Nothing))
+    print(bodyLength(Reply.Text("hello")))
+    print(bodyLength(Reply.Nothing))
     show(true)
     show(false)
-    print(radiusOr(read Shape.Circle(4)))
-    print(radiusOr(read Shape.Square(4)))
-    print(describe(read Shape.Circle(3)))
-    print(describe(read Shape.Square(3)))
+    print(radiusOr(Shape.Circle(4)))
+    print(radiusOr(Shape.Square(4)))
+    print(describe(Shape.Circle(3)))
+    print(describe(Shape.Square(3)))
     var s = Shape.Circle(1)
     grow(ref s)
     print(s)
@@ -125,7 +125,7 @@ void main() {
     print(bad("1"))
     var total = 0
     for line in "4 x 5".split(" ") {
-        if int.parse(read line) is not Ok(n) {
+        if int.parse(line) is not Ok(n) {
             continue
         }
         total += n

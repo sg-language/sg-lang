@@ -4,5 +4,5 @@ ulong first(read byte[] data, nint at) {
 
 void main() {
     var data = byte[16]
-    print(first(read data, 0))
+    print(first(data, 0))
 }

@@ -139,8 +139,8 @@ void main() {
     print($"{(-5).saturatingMultiply(top)} {10.tryDivide(0) ?? -1}")
     var small = List<int> { 1, 2, 3 }
     var large = List<int> { top, 1 }
-    print(total(read small) ?? -1)
-    print(total(read large) ?? -1)
+    print(total(small) ?? -1)
+    print(total(large) ?? -1)
 }
 ```
 

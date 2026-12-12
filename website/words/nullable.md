@@ -89,8 +89,8 @@ int? find(read List<string> names, read string wanted) {
 
 void main() {
     var names = List<string> { "Ada", "Grace", "Pasha" }
-    print(find(read names, "Bob") ?? -1)
-    var at = find(read names, "Grace")
+    print(find(names, "Bob") ?? -1)
+    var at = find(names, "Grace")
     if at is null {
         print("not there")
         return
@@ -238,9 +238,9 @@ void main() {
     var ada = Person { name = "Ada", address = Address { city = "London", street = "St James's Square" } }
     var grace = Person { name = "Grace", address = Address { city = "New York", street = null } }
     var pasha = Person { name = "Pasha", address = null }
-    show(read ada)
-    show(read grace)
-    show(read pasha)
+    show(ada)
+    show(grace)
+    show(pasha)
 }
 ```
 
@@ -266,9 +266,9 @@ int? sumOfFirstTwo(read List<string> fields) {
 }
 
 void main() {
-    print(sumOfFirstTwo(read List<string> { "2", "40" }) ?? -1)
-    print(sumOfFirstTwo(read List<string> { "2" }) ?? -1)
-    print(sumOfFirstTwo(read List<string> { "2", "x" }) ?? -1)
+    print(sumOfFirstTwo(List<string> { "2", "40" }) ?? -1)
+    print(sumOfFirstTwo(List<string> { "2" }) ?? -1)
+    print(sumOfFirstTwo(List<string> { "2", "x" }) ?? -1)
 }
 ```
 
@@ -354,7 +354,7 @@ int? find(read List<int> xs, int wanted) {
 
 void main() {
     var xs = List<int> { 4, 8, 15 }
-    var at = find(read xs, 8)
+    var at = find(xs, 8)
     print(at + 1)
 }
 ```
@@ -470,7 +470,7 @@ int area(read Shape? shape) {
 }
 
 void main() {
-    print(area(read Shape.Square(2)))
+    print(area(Shape.Square(2)))
 }
 ```
 

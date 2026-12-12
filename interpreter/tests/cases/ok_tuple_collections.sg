@@ -31,7 +31,7 @@ void main() {
     pairs.add(("b", 7))
     pairs.add(("c", 5))
     print(pairs)
-    var top = best(read pairs)
+    var top = best(pairs)
     print($"{top.name} {top.count}")
     for pair in read pairs {
         print(pair.0)

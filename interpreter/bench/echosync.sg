@@ -26,7 +26,7 @@ Result<void, IoError> serve(TcpListener listener, int count) {
 }
 
 Result<long, IoError> client(string address, int rounds) {
-    var conn = try TcpStream.connect(read address)
+    var conn = try TcpStream.connect(address)
     var message = byte[64](7)
     var buffer = byte[64](0)
     long sum = 0

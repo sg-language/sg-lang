@@ -87,6 +87,12 @@ fn each_edit_takes_its_mistake_away() {
                 if let Some(same) = again.iter().find(|other| other.span.start == diag.span.start && other.msg == diag.msg) {
                     wrong.push(format!("{name}: after the {kind} `{written}`, still: {}", same.msg));
                 }
+                // No edit writes a `read` in front of a value that is lent as it is written
+                // (choice 3355): the next mistake told would be the word it wrote.
+                let (first, last) = (start + from, start + from + written.len());
+                if let Some(taken) = again.iter().find(|other| other.span.start >= first && other.span.end <= last && other.msg.ends_with("so `read` is not written in front of it")) {
+                    wrong.push(format!("{name}: the {kind} `{written}` writes a `read` that is taken out again: {}", taken.msg));
+                }
             }
         }
         wrong

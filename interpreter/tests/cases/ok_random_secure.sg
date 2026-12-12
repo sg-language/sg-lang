@@ -13,12 +13,12 @@ bool isHex(read string text) {
 void main() {
     for length in 0..5 {
         var token = SecureRandom.hexString(length)
-        print($"{token.length()} {isHex(read token)}")
+        print($"{token.length()} {isHex(token)}")
     }
     var token = SecureRandom.hexString(32)
-    print($"{token.length()} {isHex(read token)}")
+    print($"{token.length()} {isHex(token)}")
     var long = SecureRandom.hexString(1001)
-    print($"{long.length()} {isHex(read long)}")
+    print($"{long.length()} {isHex(long)}")
     // 128 bits: two tokens are never the same.
     print(SecureRandom.hexString(32) != SecureRandom.hexString(32))
 

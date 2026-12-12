@@ -97,7 +97,7 @@ public struct ZipEntry : IFormattable {
     // A copy of the entry, to keep while the reader reads (1650).
     public ZipEntry clone(read this) {
         var written = List<byte>()
-        written.addAll(read this.written)
+        written.addAll(this.written)
         return ZipEntry {
             name = this.name.clone(),
             size = this.size,
@@ -141,7 +141,7 @@ public struct ZipReader {
 
     // The entries, in the order of the central directory, where the reader keeps them (1650).
     public read List<ZipEntry> entries(read this) {
-        return read this.list
+        return this.list
     }
 
     // The bytes of `entry`; `TooLarge` when it opens into more than `limit` bytes.
@@ -170,7 +170,7 @@ public struct ZipReader {
             if entry.size >= ZipHandOver {
                 nint guess = (nint)entry.size.min(1 << 26) + 512
                 while inflater.out.length() + 4096 <= guess {
-                    inflater.out.addAll(read DeflateZeroBytes)
+                    inflater.out.addAll(DeflateZeroBytes)
                 }
             }
             long left = entry.compressedSize
@@ -189,7 +189,7 @@ public struct ZipReader {
                     return Error(ZipError.Corrupt(start + entry.compressedSize))
                 }
             }
-            try ended(read inflater, left, entry, start)
+            try ended(inflater, left, entry, start)
             crc.update(inflater.out[..inflater.outLen])
             if inflater.outLen >= ZipHandOver {
                 // The room past the end, at most what one step of the inflater adds, goes.
@@ -254,7 +254,7 @@ public struct ZipReader {
                     from = rest
                 }
             }
-            try ended(read inflater, left, entry, start)
+            try ended(inflater, left, entry, start)
             given = inflater.outBase + inflater.outLen
         }
         return this.verify(entry, crc.value(), given)
@@ -314,10 +314,10 @@ public struct ZipReader {
             // A data descriptor follows, its signature written or not: its CRC must agree too.
             var word = byte[4]
             try this.fill(ref word)
-            uint first = uint.fromLittleEndian(read word)
+            uint first = uint.fromLittleEndian(word)
             if first == 0x0807_4B50 {
                 try this.fill(ref word)
-                first = uint.fromLittleEndian(read word)
+                first = uint.fromLittleEndian(word)
             }
             if first != entry.crc {
                 return Error(ZipError.ChecksumMismatch(entry.name.clone()))
@@ -426,7 +426,7 @@ public struct ZipReader {
             var probe = byte[4]
             try this.seekTo((long)directoryOffset)
             try this.fill(ref probe)
-            if uint.fromLittleEndian(read probe) == 0x0201_4B50 {
+            if uint.fromLittleEndian(probe) == 0x0201_4B50 {
                 base = 0
                 directorySize = (ulong)endAt - directoryOffset
             }
@@ -468,16 +468,16 @@ public struct ZipReader {
             if !try directoryHolds(ref this, ref w, length) {
                 return Error(ZipError.Corrupt(position))
             }
-            var entry = try entryAt(read w.held, w.at, position, base)
+            var entry = try entryAt(w.held, w.at, position, base)
             w.at += length
-            if insecure(read entry.name) {
+            if insecure(entry.name) {
                 return Error(ZipError.InsecurePath(entry.name.clone()))
             }
-            ulong hash = keyHash(read entry.name)
+            ulong hash = keyHash(entry.name)
             nint? first = keys.get(hash)
             if first is null {
                 keys.add(hash, this.list.length())
-            } else if nameKey(read entry.name) == nameKey(read this.list[first].name) || !others.add(nameKey(read entry.name)) {
+            } else if nameKey(entry.name) == nameKey(this.list[first].name) || !others.add(nameKey(entry.name)) {
                 return Error(ZipError.DuplicateName(entry.name.clone()))
             }
             if entry.offset < 0 || entry.offset > directoryAt - 30 {
@@ -500,7 +500,7 @@ public struct ZipReader {
             nint place = starts.lowerBound(entry.offset)
             long next = starts[place + 1]
             // Each part taken from the room that is left, so that no sum can overflow.
-            long room = next - entry.offset - 30 - nameSize(read entry)
+            long room = next - entry.offset - 30 - nameSize(entry)
             if next == entry.offset || room < 0 || entry.compressedSize > room {
                 return Error(ZipError.Overlap(entry.name.clone()))
             }
@@ -594,7 +594,7 @@ Result<ZipEntry, ZipError> entryAt(read List<byte> d, nint p, long position, lon
         Ok(text) => name = text.clone()
         Error(_) => {
             written.addAll(d[nameAt..nameAt + nameLength])
-            name = nameOf(read written)
+            name = nameOf(written)
         }
     }
     // The extra fields: zip64's sizes and offset where the record holds 0xFFFFFFFF, and the time
@@ -894,7 +894,7 @@ string nameKey(read string name) {
     for c in decomposed.chars() {
         key.write(c.foldCase())
     }
-    return Unicode.normalize(read key, NormalizationForm.D)
+    return Unicode.normalize(key, NormalizationForm.D)
 }
 
 // A name with the `/` of a folder taken off: a file and a folder of one name are two entries of
@@ -937,11 +937,11 @@ public struct ZipWriter : IClosable {
             deflateRestart(ref this.deflater)
             deflateRun(ref this.deflater, data, DeflateFinish)
             record.compressedSize = this.deflater.out.length()
-            try this.header(read record)
+            try this.header(record)
             try this.putCompressed()
         } else {
             record.compressedSize = record.size
-            try this.header(read record)
+            try this.header(record)
             try this.put(data)
         }
         this.records.add(record)
@@ -954,7 +954,7 @@ public struct ZipWriter : IClosable {
         try this.allowed(name, false)
         var record = recordOf(name, method, modified, 8)
         record.offset = this.at
-        try this.header(read record)
+        try this.header(record)
         var crc = Crc32()
         var buffer = byte[65536]
         long size = 0
@@ -989,16 +989,16 @@ public struct ZipWriter : IClosable {
         record.size = size
         record.compressedSize = compressed
         var descriptor = List<byte>()
-        appendBytes(ref descriptor, read ((uint)0x0807_4B50).toLittleEndian())
-        appendBytes(ref descriptor, read record.crc.toLittleEndian())
+        appendBytes(ref descriptor, ((uint)0x0807_4B50).toLittleEndian())
+        appendBytes(ref descriptor, record.crc.toLittleEndian())
         if record.wide() {
-            appendBytes(ref descriptor, read ((ulong)compressed).toLittleEndian())
-            appendBytes(ref descriptor, read ((ulong)size).toLittleEndian())
+            appendBytes(ref descriptor, ((ulong)compressed).toLittleEndian())
+            appendBytes(ref descriptor, ((ulong)size).toLittleEndian())
         } else {
-            appendBytes(ref descriptor, read ((uint)compressed).toLittleEndian())
-            appendBytes(ref descriptor, read ((uint)size).toLittleEndian())
+            appendBytes(ref descriptor, ((uint)compressed).toLittleEndian())
+            appendBytes(ref descriptor, ((uint)size).toLittleEndian())
         }
-        try this.put(read descriptor)
+        try this.put(descriptor)
         this.records.add(record)
         return Ok()
     }
@@ -1009,10 +1009,10 @@ public struct ZipWriter : IClosable {
         if !folder.endsWith('/') {
             folder.write('/')
         }
-        try this.allowed(read folder, true)
-        var record = recordOf(read folder, ZipMethod.Stored, modified, 0)
+        try this.allowed(folder, true)
+        var record = recordOf(folder, ZipMethod.Stored, modified, 0)
         record.offset = this.at
-        try this.header(read record)
+        try this.header(record)
         this.records.add(record)
         return Ok()
     }
@@ -1029,29 +1029,29 @@ public struct ZipWriter : IClosable {
         if count >= 0xFFFF || size >= 0xFFFF_FFFF || start >= 0xFFFF_FFFF {
             // zip64's end record and its locator.
             long record = start + size
-            appendBytes(ref out, read ((uint)0x0606_4B50).toLittleEndian())
-            appendBytes(ref out, read ((ulong)44).toLittleEndian())
-            appendBytes(ref out, read ((ushort)0x032D).toLittleEndian())
-            appendBytes(ref out, read ((ushort)45).toLittleEndian())
-            appendBytes(ref out, read ((uint)0).toLittleEndian())
-            appendBytes(ref out, read ((uint)0).toLittleEndian())
-            appendBytes(ref out, read ((ulong)count).toLittleEndian())
-            appendBytes(ref out, read ((ulong)count).toLittleEndian())
-            appendBytes(ref out, read ((ulong)size).toLittleEndian())
-            appendBytes(ref out, read ((ulong)start).toLittleEndian())
-            appendBytes(ref out, read ((uint)0x0706_4B50).toLittleEndian())
-            appendBytes(ref out, read ((uint)0).toLittleEndian())
-            appendBytes(ref out, read ((ulong)record).toLittleEndian())
-            appendBytes(ref out, read ((uint)1).toLittleEndian())
+            appendBytes(ref out, ((uint)0x0606_4B50).toLittleEndian())
+            appendBytes(ref out, ((ulong)44).toLittleEndian())
+            appendBytes(ref out, ((ushort)0x032D).toLittleEndian())
+            appendBytes(ref out, ((ushort)45).toLittleEndian())
+            appendBytes(ref out, ((uint)0).toLittleEndian())
+            appendBytes(ref out, ((uint)0).toLittleEndian())
+            appendBytes(ref out, ((ulong)count).toLittleEndian())
+            appendBytes(ref out, ((ulong)count).toLittleEndian())
+            appendBytes(ref out, ((ulong)size).toLittleEndian())
+            appendBytes(ref out, ((ulong)start).toLittleEndian())
+            appendBytes(ref out, ((uint)0x0706_4B50).toLittleEndian())
+            appendBytes(ref out, ((uint)0).toLittleEndian())
+            appendBytes(ref out, ((ulong)record).toLittleEndian())
+            appendBytes(ref out, ((uint)1).toLittleEndian())
         }
-        appendBytes(ref out, read ((uint)0x0605_4B50).toLittleEndian())
-        appendBytes(ref out, read ((uint)0).toLittleEndian())
-        appendBytes(ref out, read ((ushort)count.min(0xFFFF)).toLittleEndian())
-        appendBytes(ref out, read ((ushort)count.min(0xFFFF)).toLittleEndian())
-        appendBytes(ref out, read ((uint)size.min(0xFFFF_FFFF)).toLittleEndian())
-        appendBytes(ref out, read ((uint)start.min(0xFFFF_FFFF)).toLittleEndian())
-        appendBytes(ref out, read ((ushort)0).toLittleEndian())
-        try written(this.target.writeBytes(read out))
+        appendBytes(ref out, ((uint)0x0605_4B50).toLittleEndian())
+        appendBytes(ref out, ((uint)0).toLittleEndian())
+        appendBytes(ref out, ((ushort)count.min(0xFFFF)).toLittleEndian())
+        appendBytes(ref out, ((ushort)count.min(0xFFFF)).toLittleEndian())
+        appendBytes(ref out, ((uint)size.min(0xFFFF_FFFF)).toLittleEndian())
+        appendBytes(ref out, ((uint)start.min(0xFFFF_FFFF)).toLittleEndian())
+        appendBytes(ref out, ((ushort)0).toLittleEndian())
+        try written(this.target.writeBytes(out))
         return written(this.target.close())
     }
 
@@ -1074,45 +1074,45 @@ public struct ZipWriter : IClosable {
     Result<void, ZipError> header(ref this, read ZipRecord record) {
         var out = List<byte>()
         bool wide = record.flags & 8 == 0 && record.wide()
-        appendBytes(ref out, read ((uint)0x0403_4B50).toLittleEndian())
-        appendBytes(ref out, read ((ushort)record.version()).toLittleEndian())
-        appendBytes(ref out, read ((ushort)record.flags).toLittleEndian())
-        appendBytes(ref out, read ((ushort)record.method).toLittleEndian())
-        appendBytes(ref out, read ((ushort)record.dosTime).toLittleEndian())
-        appendBytes(ref out, read ((ushort)record.dosDate).toLittleEndian())
+        appendBytes(ref out, ((uint)0x0403_4B50).toLittleEndian())
+        appendBytes(ref out, ((ushort)record.version()).toLittleEndian())
+        appendBytes(ref out, ((ushort)record.flags).toLittleEndian())
+        appendBytes(ref out, ((ushort)record.method).toLittleEndian())
+        appendBytes(ref out, ((ushort)record.dosTime).toLittleEndian())
+        appendBytes(ref out, ((ushort)record.dosDate).toLittleEndian())
         if record.flags & 8 != 0 {
             // The CRC and the sizes follow the data.
-            appendBytes(ref out, read ((uint)0).toLittleEndian())
-            appendBytes(ref out, read ((uint)0).toLittleEndian())
-            appendBytes(ref out, read ((uint)0).toLittleEndian())
+            appendBytes(ref out, ((uint)0).toLittleEndian())
+            appendBytes(ref out, ((uint)0).toLittleEndian())
+            appendBytes(ref out, ((uint)0).toLittleEndian())
         } else if wide {
-            appendBytes(ref out, read record.crc.toLittleEndian())
-            appendBytes(ref out, read ((uint)0xFFFF_FFFF).toLittleEndian())
-            appendBytes(ref out, read ((uint)0xFFFF_FFFF).toLittleEndian())
+            appendBytes(ref out, record.crc.toLittleEndian())
+            appendBytes(ref out, ((uint)0xFFFF_FFFF).toLittleEndian())
+            appendBytes(ref out, ((uint)0xFFFF_FFFF).toLittleEndian())
         } else {
-            appendBytes(ref out, read record.crc.toLittleEndian())
-            appendBytes(ref out, read ((uint)record.compressedSize).toLittleEndian())
-            appendBytes(ref out, read ((uint)record.size).toLittleEndian())
+            appendBytes(ref out, record.crc.toLittleEndian())
+            appendBytes(ref out, ((uint)record.compressedSize).toLittleEndian())
+            appendBytes(ref out, ((uint)record.size).toLittleEndian())
         }
         var extra = List<byte>()
         if wide {
-            appendBytes(ref extra, read ((ushort)0x0001).toLittleEndian())
-            appendBytes(ref extra, read ((ushort)16).toLittleEndian())
-            appendBytes(ref extra, read ((ulong)record.size).toLittleEndian())
-            appendBytes(ref extra, read ((ulong)record.compressedSize).toLittleEndian())
+            appendBytes(ref extra, ((ushort)0x0001).toLittleEndian())
+            appendBytes(ref extra, ((ushort)16).toLittleEndian())
+            appendBytes(ref extra, ((ulong)record.size).toLittleEndian())
+            appendBytes(ref extra, ((ulong)record.compressedSize).toLittleEndian())
         }
         record.timeField(ref extra)
-        appendBytes(ref out, read ((ushort)record.name.length()).toLittleEndian())
-        appendBytes(ref out, read ((ushort)extra.length()).toLittleEndian())
+        appendBytes(ref out, ((ushort)record.name.length()).toLittleEndian())
+        appendBytes(ref out, ((ushort)extra.length()).toLittleEndian())
         out.addAll(record.name.asBytes())
-        out.addAll(read extra)
-        return this.put(read out)
+        out.addAll(extra)
+        return this.put(out)
     }
 
     // Writes what the compressor holds, and empties it.
     Result<void, ZipError> putCompressed(ref this) {
         var packed = this.deflater.out.replace(List<byte>())
-        var result = this.put(read packed)
+        var result = this.put(packed)
         packed.clear()
         this.deflater.out = packed
         return result
@@ -1158,10 +1158,10 @@ struct ZipRecord {
         if this.unixTime < 0 {
             return
         }
-        appendBytes(ref extra, read ((ushort)0x5455).toLittleEndian())
-        appendBytes(ref extra, read ((ushort)5).toLittleEndian())
+        appendBytes(ref extra, ((ushort)0x5455).toLittleEndian())
+        appendBytes(ref extra, ((ushort)5).toLittleEndian())
         extra.add(1)
-        appendBytes(ref extra, read ((uint)this.unixTime).toLittleEndian())
+        appendBytes(ref extra, ((uint)this.unixTime).toLittleEndian())
     }
 }
 
@@ -1210,21 +1210,21 @@ void centralRecord(ref List<byte> out, read ZipRecord record) {
     bool wideSizes = record.wide()
     bool wideOffset = record.offset >= 0xFFFF_FFFF
     int version = record.version()
-    appendBytes(ref out, read ((uint)0x0201_4B50).toLittleEndian())
+    appendBytes(ref out, ((uint)0x0201_4B50).toLittleEndian())
     // Made by Unix (3), so the modes below are read.
-    appendBytes(ref out, read ((ushort)(0x0300 | version)).toLittleEndian())
-    appendBytes(ref out, read ((ushort)version).toLittleEndian())
-    appendBytes(ref out, read ((ushort)record.flags).toLittleEndian())
-    appendBytes(ref out, read ((ushort)record.method).toLittleEndian())
-    appendBytes(ref out, read ((ushort)record.dosTime).toLittleEndian())
-    appendBytes(ref out, read ((ushort)record.dosDate).toLittleEndian())
-    appendBytes(ref out, read record.crc.toLittleEndian())
+    appendBytes(ref out, ((ushort)(0x0300 | version)).toLittleEndian())
+    appendBytes(ref out, ((ushort)version).toLittleEndian())
+    appendBytes(ref out, ((ushort)record.flags).toLittleEndian())
+    appendBytes(ref out, ((ushort)record.method).toLittleEndian())
+    appendBytes(ref out, ((ushort)record.dosTime).toLittleEndian())
+    appendBytes(ref out, ((ushort)record.dosDate).toLittleEndian())
+    appendBytes(ref out, record.crc.toLittleEndian())
     if wideSizes {
-        appendBytes(ref out, read ((uint)0xFFFF_FFFF).toLittleEndian())
-        appendBytes(ref out, read ((uint)0xFFFF_FFFF).toLittleEndian())
+        appendBytes(ref out, ((uint)0xFFFF_FFFF).toLittleEndian())
+        appendBytes(ref out, ((uint)0xFFFF_FFFF).toLittleEndian())
     } else {
-        appendBytes(ref out, read ((uint)record.compressedSize).toLittleEndian())
-        appendBytes(ref out, read ((uint)record.size).toLittleEndian())
+        appendBytes(ref out, ((uint)record.compressedSize).toLittleEndian())
+        appendBytes(ref out, ((uint)record.size).toLittleEndian())
     }
     var extra = List<byte>()
     if wideSizes || wideOffset {
@@ -1235,30 +1235,30 @@ void centralRecord(ref List<byte> out, read ZipRecord record) {
         if wideOffset {
             length += 8
         }
-        appendBytes(ref extra, read ((ushort)0x0001).toLittleEndian())
-        appendBytes(ref extra, read ((ushort)length).toLittleEndian())
+        appendBytes(ref extra, ((ushort)0x0001).toLittleEndian())
+        appendBytes(ref extra, ((ushort)length).toLittleEndian())
         if wideSizes {
-            appendBytes(ref extra, read ((ulong)record.size).toLittleEndian())
-            appendBytes(ref extra, read ((ulong)record.compressedSize).toLittleEndian())
+            appendBytes(ref extra, ((ulong)record.size).toLittleEndian())
+            appendBytes(ref extra, ((ulong)record.compressedSize).toLittleEndian())
         }
         if wideOffset {
-            appendBytes(ref extra, read ((ulong)record.offset).toLittleEndian())
+            appendBytes(ref extra, ((ulong)record.offset).toLittleEndian())
         }
     }
     record.timeField(ref extra)
-    appendBytes(ref out, read ((ushort)record.name.length()).toLittleEndian())
-    appendBytes(ref out, read ((ushort)extra.length()).toLittleEndian())
-    appendBytes(ref out, read ((ushort)0).toLittleEndian())
-    appendBytes(ref out, read ((ushort)0).toLittleEndian())
-    appendBytes(ref out, read ((ushort)0).toLittleEndian())
+    appendBytes(ref out, ((ushort)record.name.length()).toLittleEndian())
+    appendBytes(ref out, ((ushort)extra.length()).toLittleEndian())
+    appendBytes(ref out, ((ushort)0).toLittleEndian())
+    appendBytes(ref out, ((ushort)0).toLittleEndian())
+    appendBytes(ref out, ((ushort)0).toLittleEndian())
     // The mode of Unix in the high half: rw-r--r-- for a file, rwxr-xr-x for a folder, with the
     // folder bit of DOS.
     uint attributes = 0x81A4_0000
     if record.folder {
         attributes = 0x41ED_0010
     }
-    appendBytes(ref out, read attributes.toLittleEndian())
-    appendBytes(ref out, read ((uint)record.offset.min(0xFFFF_FFFF)).toLittleEndian())
+    appendBytes(ref out, attributes.toLittleEndian())
+    appendBytes(ref out, ((uint)record.offset.min(0xFFFF_FFFF)).toLittleEndian())
     out.addAll(record.name.asBytes())
-    out.addAll(read extra)
+    out.addAll(extra)
 }

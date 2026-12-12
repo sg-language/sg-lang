@@ -7,7 +7,7 @@ Word wrap(read string s) from s {
 }
 void main() {
     var text = "hello world, a long text that lives on the heap".clone()
-    var r = wrap(read text).text
+    var r = wrap(text).text
     text = "changed to something else entirely, long".clone()
     print(r)
 }

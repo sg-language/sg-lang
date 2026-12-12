@@ -3,16 +3,16 @@
 // a text in two pieces handed to `update`, and a hash asked between pieces, which does not change it.
 
 string hex(read byte[32] hash) {
-    return toHex(read hash)
+    return toHex(hash)
 }
 
 void main() {
-    print(hex(read Sha256.of("abc".asBytes())))
-    print(hex(read Sha256.of("".asBytes())))
-    print(hex(read Sha256.of("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq".asBytes())))
-    print(hex(read Sha256.of("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu".asBytes())))
+    print(hex(Sha256.of("abc".asBytes())))
+    print(hex(Sha256.of("".asBytes())))
+    print(hex(Sha256.of("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq".asBytes())))
+    print(hex(Sha256.of("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu".asBytes())))
     var million = byte[1_000_000]('a')
-    print(hex(read Sha256.of(read million)))
+    print(hex(Sha256.of(million)))
 
     // Lengths 55 and 56 are where the length of the message stops fitting in the last block.
     var lengths = nint[8] { 55, 56, 63, 64, 65, 119, 120, 128 }
@@ -23,10 +23,10 @@ void main() {
         }
         var oneByOne = Sha256()
         for b in read bytes {
-            oneByOne.update(read byte[1] { b })
+            oneByOne.update(byte[1] { b })
         }
-        var same = Bytes.equalInConstantTime(read oneByOne.finish(), read Sha256.of(read bytes))
-        print($"{n}: {hex(read Sha256.of(read bytes))} {same}")
+        var same = Bytes.equalInConstantTime(oneByOne.finish(), Sha256.of(bytes))
+        print($"{n}: {hex(Sha256.of(bytes))} {same}")
     }
 
     var text = "Sixty-four bytes make a block; the last block holds a one bit, zeros and the length in bits."
@@ -37,18 +37,18 @@ void main() {
         var h = Sha256()
         h.update(bytes[0..cut])
         h.update(bytes[cut..bytes.length()])
-        if Bytes.equalInConstantTime(read h.finish(), read whole) {
+        if Bytes.equalInConstantTime(h.finish(), whole) {
             agree += 1
         }
     }
-    print($"{agree} of {bytes.length() + 1} cuts agree with {hex(read whole)}")
+    print($"{agree} of {bytes.length() + 1} cuts agree with {hex(whole)}")
 
     var h = Sha256()
-    print(hex(read h.finish()))
+    print(hex(h.finish()))
     h.update("a".asBytes())
-    print(hex(read h.finish()))
+    print(hex(h.finish()))
     h.update("bc".asBytes())
-    print(hex(read h.finish()))
+    print(hex(h.finish()))
 }
 
 // The bytes as lower-case hex digits (`Hex` writes them too; written here, the test reads no file

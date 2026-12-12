@@ -142,9 +142,9 @@ static Regex Port = Regex.of("""port (\d+)""")
 void main() {
     var lines = List<string> { "port 8080", "no port", "port 22" }
     for line in lines {
-        var found = Port.find(read line)
+        var found = Port.find(line)
         if found is not null {
-            print(found.of(read line))
+            print(found.of(line))
         }
     }
 }

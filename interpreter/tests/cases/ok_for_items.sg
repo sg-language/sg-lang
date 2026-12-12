@@ -54,7 +54,7 @@ struct Stack<T> {
 
     yield read T readItems(read this) {
         for i in (0..this.items.length()).reversed() {
-            yield read this.items[i]
+            yield this.items[i]
         }
     }
 
@@ -211,8 +211,8 @@ void main() {
     }
 
     var tree = Tree { left = new Tree { left = leaf(1), value = 2, right = leaf(3) }, value = 4, right = leaf(5) }
-    print(total(read tree))
-    print(firstOver(read tree, 2))
+    print(total(tree))
+    print(firstOver(tree, 2))
     long seen = 0
     outer: for round in 0..2 {
         for x in read tree {
@@ -246,8 +246,8 @@ void main() {
     for word in read words {
         print(word)
     }
-    show(read stack)
-    show(read words)
+    show(stack)
+    show(words)
     print(stack.count())
     print(drained(words))
     var some = Option.Some("here")

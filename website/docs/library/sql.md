@@ -23,10 +23,10 @@ use memory
 
 Result<void, DbError> main(List<string> args) {
     var drivers = List<IDriver*> { new SqliteDriver(), new MemoryDriver() }
-    var db = try Sql.open(read drivers, read args[0])      // "sqlite:app.db" or "memory:"
+    var db = try Sql.open(drivers, args[0])                // "sqlite:app.db" or "memory:"
 
     _ = try db.execute("create table jobs (title text, salary integer)")
-    _ = try db.execute("insert into jobs values (?, ?)", read DbValue[2] { DbValue.Text("backend"), DbValue.Integer(90000) })
+    _ = try db.execute("insert into jobs values (?, ?)", DbValue[2] { DbValue.Text("backend"), DbValue.Integer(90000) })
 
     var rows = try db.query("select title, salary from jobs")
     while try rows.next() {
@@ -95,8 +95,8 @@ long salary(read DbValue value) {
 }
 
 void main() {
-    print(salary(read DbValue.Integer(90000)))
-    print(salary(read DbValue.Null))
+    print(salary(DbValue.Integer(90000)))
+    print(salary(DbValue.Null))
     print(DbValue.Bytes(List<byte> { 1, 2, 3 }))
 }
 ```
@@ -177,15 +177,15 @@ struct NoteRows : IRows {
     }
 
     public read DbValue value(read this, nint column) {
-        return read this.lines[this.at]
+        return this.lines[this.at]
     }
 }
 
 Result<void, DbError> main() {
     var drivers = List<IDriver*> { new NotesDriver {} }
-    var db = try Sql.open(read drivers, "notes:mine")
-    _ = try db.execute("add", read DbValue[1] { DbValue.Text("buy tea") })
-    _ = try db.execute("add", read DbValue[1] { DbValue.Integer(42) })
+    var db = try Sql.open(drivers, "notes:mine")
+    _ = try db.execute("add", DbValue[1] { DbValue.Text("buy tea") })
+    _ = try db.execute("add", DbValue[1] { DbValue.Integer(42) })
     var rows = try db.query("all")
     while try rows.next() {
         print($"{rows.name(0)}: {rows.value(0)}")
@@ -194,7 +194,7 @@ Result<void, DbError> main() {
         Ok(_) => print("added")
         Error(e) => print(e)
     }
-    match Sql.open(read drivers, "postgres://localhost/notes") {
+    match Sql.open(drivers, "postgres://localhost/notes") {
         Ok(_) => print("opened")
         Error(e) => print(e)
     }

@@ -6,5 +6,5 @@ void copyInto(ref List<int> to, read List<int> source) {
 
 void main() {
     var xs = List<int> { 1 }
-    copyInto(ref xs, read xs)
+    copyInto(ref xs, xs)
 }

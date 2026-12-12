@@ -4,13 +4,13 @@ use letters
 use stock
 
 void main() {
-    print(tag(read item()))
+    print(tag(item()))
     print(xml.closing("pen"))
     var reader = Reader { name = "doc".clone() }
-    print(describe(read reader))
+    print(describe(reader))
     List<xml.reader.Reader> all = List<xml.reader.Reader>()
     all.add(xml.reader.Reader { name = "list".clone() })
-    print(xml.reader.describe(read all[0]))
+    print(xml.reader.describe(all[0]))
     print(letters.bracket("x"))
 }
 

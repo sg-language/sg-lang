@@ -4,5 +4,5 @@ read T pick<T>(read T a, read T b) where T : IComparable from a, b {
 }
 
 void main() {
-    print(pick(read 1, read 2))
+    print(pick(1, 2))
 }

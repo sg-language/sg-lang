@@ -4,5 +4,5 @@ T copy<T>(read T value) {
 }
 
 void main() {
-    print(copy(read 1))
+    print(copy(1))
 }

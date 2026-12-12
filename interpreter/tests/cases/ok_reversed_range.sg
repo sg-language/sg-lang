@@ -27,7 +27,7 @@ void main() {
     for i in (start(ref calls)..end(ref calls)).reversed() {
         calls.add($"{i}".toString())
     }
-    print(string.join(" ", read calls))
+    print(string.join(" ", calls))
 
     // At the bottom of the type.
     for b in (byte.MinValue..2).reversed() {

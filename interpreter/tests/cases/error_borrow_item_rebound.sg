@@ -3,10 +3,10 @@
 void main() {
     var long = "a long text that lives on the heap outer".clone()
     var outer = List<read string>()
-    outer.add(read long)
+    outer.add(long)
     if true {
         var inner_src = "a long text that lives on the heap inner".clone()
-        outer[0] = read inner_src
+        outer[0] = inner_src
     }
     print(outer[0])
 }

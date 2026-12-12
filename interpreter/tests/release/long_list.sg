@@ -20,7 +20,7 @@ void main() {
     for i in 0..1000000 {
         list = new Node { value = i, next = list }
     }
-    print(sum(read list))
+    print(sum(list))
     list = null                         // freed here
-    print(sum(read list))
+    print(sum(list))
 }

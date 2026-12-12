@@ -26,7 +26,7 @@ SYNOPSIS
             the method for x in read t goes over; refItems for ref t,
             takeItems for t given to the loop
 
-     for x in multiples(read xs) { ... }
+     for x in multiples(xs) { ... }
             the only place it is called
 
      async yield string lines(int count) { ... }
@@ -123,7 +123,7 @@ EXAMPLES
          void main() {
              var xs = List<long> { 3, 4, 9, 12 }
              long total = 0
-             for x in multiples(read xs) {
+             for x in multiples(xs) {
                  if x > 10 {
                      break
                  }
@@ -253,7 +253,7 @@ EXAMPLES
          void main() {
              var names = List<string> { "ada", "grace", "al" }
              var longest = read names[0]
-             for name in words(read names) {
+             for name in words(names) {
                  if name.length() > longest.length() {
                      longest = name
                  }
@@ -285,7 +285,7 @@ EXAMPLES
 
          void main() {
              var xs = List<long> { 3, 4, 9 }
-             for x in multiples(read xs) {
+             for x in multiples(xs) {
                  xs.add(x)
              }
          }
@@ -296,8 +296,8 @@ EXAMPLES
              |         ^^
            the loop is here:
            --> example.sg:11:14
-          11 |     for x in multiples(read xs) {
-             |              ^^^^^^^^^^^^^^^^^^
+          11 |     for x in multiples(xs) {
+             |              ^^^^^^^^^^^^^
            hint: keep the changes in a list until the loop ends, and apply them after it
 
      multiples is in the middle of xs whenever the body runs, so the body

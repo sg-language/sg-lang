@@ -1,0 +1,8 @@
+// A path is lent to `File.info`, as to every function of `File`: it is the caller's after the call.
+void main() {
+    var path = "no-such-file.txt".clone()
+    match File.info(path) {
+        Ok(info) => print(info.size)
+        Error(_) => print($"no {path}")
+    }
+}

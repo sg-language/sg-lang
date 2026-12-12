@@ -18,7 +18,7 @@ void main() {
     print(capacity())
     print(Steps[2])
     var items = int[MaxItems](9)
-    print(first(read items))
+    print(first(items))
     print(Logo.length())
     print(Logo[0])
     print(Logo[7])

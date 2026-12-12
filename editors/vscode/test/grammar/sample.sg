@@ -154,7 +154,7 @@ void main() {
 
     string? nickname = null
     print(nickname?.length() ?? 0)
-    print(first(read List<int> { 5 }) is not null)
+    print(first(List<int> { 5 }) is not null)
     var tab = '\t'
     var smile = '\u{1F600}'
     print($"a\tb \"quoted\" \\ {tab == smile}")
@@ -170,7 +170,7 @@ void main() {
     var pair = (1, (2, 0.5))
     var (low, _) = (parts.quotient, pair.1.1 * 2.5)
     print(low + pair.1.0 + parts.remainder)
-    var where = paired<string, List<int>>("left", "right", read List<int>())
+    var where = paired<string, List<int>>("left", "right", List<int>())
     print(where.length() + larger(low, 2))
     match twice("x") {
         Ok(value) => print(value)

@@ -22,7 +22,7 @@ void give(read atomic int permits) {
 
 void work(int rounds, shared atomic int permits, shared atomic int inside, shared atomic int most, shared atomic long done) {
     for _ in 0..rounds {
-        take(read permits)
+        take(permits)
         var now = inside.fetchAdd(1) + 1
         _ = most.fetchMax(now)
         // Holds the permit a while, so that the others find none and sleep.
@@ -31,7 +31,7 @@ void work(int rounds, shared atomic int permits, shared atomic int inside, share
         }
         _ = inside.fetchSub(1)
         _ = done.fetchAdd(1)
-        give(read permits)
+        give(permits)
     }
 }
 

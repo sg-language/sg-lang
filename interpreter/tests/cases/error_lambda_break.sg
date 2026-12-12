@@ -8,7 +8,7 @@ void each(read List<int> xs, read Func<read int, void> does) {
 void main() {
     var xs = List<int> { 1, 2 }
     for i in 0..3 {
-        each(read xs, x => {
+        each(xs, x => {
             if x == i {
                 break
             }

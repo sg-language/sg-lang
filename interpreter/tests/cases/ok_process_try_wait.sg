@@ -17,7 +17,7 @@ void shown(read string what, Result<ExitStatus?, IoError> seen) {
 }
 
 Result<void, ProcessError> main() {
-    var gate = tool(read List<string> { "line", "exit=7" })
+    var gate = tool(List<string> { "line", "exit=7" })
     gate.pipeInput()
     var process = try gate.start()
     shown("before", process.tryWait())
@@ -31,7 +31,7 @@ Result<void, ProcessError> main() {
     // Until it has ended, looked at again and again; another program's run is the pause.
     while true {
         match process.tryWait() {
-            Ok(null) => try tool(read List<string> { "sleep=20" }).run()
+            Ok(null) => try tool(List<string> { "sleep=20" }).run()
             Ok(status) => {
                 print($"ended: {status}")
                 break
@@ -45,17 +45,17 @@ Result<void, ProcessError> main() {
     print($"wait: {waited}")
 
     // Seen ended: `wait` gives what was seen, without waiting again.
-    var quick = try tool(read List<string> {}).start()
+    var quick = try tool(List<string> {}).start()
     while true {
         match quick.tryWait() {
-            Ok(null) => try tool(read List<string> { "sleep=20" }).run()
+            Ok(null) => try tool(List<string> { "sleep=20" }).run()
             Ok(_) => break
             Error(cause) => return Error(ProcessError.Io(cause))
         }
     }
     var same = try quick.wait()
     print($"quick: {same}")
-    var killed = try tool(read List<string> { "sleep=10000" }).start()
+    var killed = try tool(List<string> { "sleep=10000" }).start()
     shown("long", killed.tryWait())
     killed.kill()
     var stopped = try killed.wait()

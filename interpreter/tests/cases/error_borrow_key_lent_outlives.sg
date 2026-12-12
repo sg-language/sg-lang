@@ -9,7 +9,7 @@ void main() {
     for i in 0..2 {
         var input = "alpha beta".clone()
         var word = Word { text = input[0..5] }
-        var n = counts.getOrAdd(read word, 0)
+        var n = counts.getOrAdd(word, 0)
         n += 1
     }
     print(counts.length())

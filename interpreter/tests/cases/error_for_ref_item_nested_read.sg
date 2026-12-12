@@ -7,7 +7,7 @@ void main() {
     var xs = List<string> { "first long text that lives on the heap".clone() }
     for x in ref xs {
         for y in read xs {
-            swapish(ref x, read y)
+            swapish(ref x, y)
         }
     }
 }

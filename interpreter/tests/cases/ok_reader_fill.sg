@@ -35,23 +35,23 @@ void show(read string what, Result<bool, IoError> filled) {
 }
 
 Result<void, IoError> main(List<string> args) {
-    var path = Path.join(read args[0], "lines.txt")
-    try File.writeText(read path, "alpha\nbeta\ngamma")
-    var reader = try File.open(read path)
+    var path = Path.join(args[0], "lines.txt")
+    try File.writeText(path, "alpha\nbeta\ngamma")
+    var reader = try File.open(path)
     var lines = try countLines(ref reader)
     print($"lines of the file: {lines}")
 
     // Nothing is in the block before the first `fill`; at the end `fill` gives `false`, and the
     // block keeps what it holds.
-    var again = try File.open(read path)
+    var again = try File.open(path)
     print($"before: {again.buffered().length()}")
     show("first fill", again.fill())
     show("at the end", again.fill())
     print($"after: {again.buffered().length()}")
 
     // `readLine` goes on from the same block.
-    try File.writeText(read path, "head\nbody line\n")
-    var mixed = try File.open(read path)
+    try File.writeText(path, "head\nbody line\n")
+    var mixed = try File.open(path)
     _ = try mixed.fill()
     mixed.consume(5)
     string line = ""
@@ -60,10 +60,10 @@ Result<void, IoError> main(List<string> args) {
 
     // A block that holds its limit, 64 KB for a file, is `TooLong` until `consume` gives out
     // of it.
-    var big = Path.join(read args[0], "big.txt")
+    var big = Path.join(args[0], "big.txt")
     var text = "x".repeat(70000)
-    try File.writeText(read big, read text)
-    var whole = try File.open(read big)
+    try File.writeText(big, text)
+    var whole = try File.open(big)
     show("first", whole.fill())
     print($"holds: {whole.buffered().length()}")
     show("full", whole.fill())

@@ -48,7 +48,7 @@ async Result<void, IoError> writeLines(StreamWriter input, long lines, nint widt
     var writer = input
     var line = $"{"x".repeat(width - 1)}\n".toString()
     for _ in 0..lines {
-        try await writer.writeAsync(read line)
+        try await writer.writeAsync(line)
     }
     try await writer.flushAsync()
     return await writer.closeAsync()
@@ -60,7 +60,7 @@ async Result<void, IoError> main() {
     for at in 0..4 {
         var lines = sizes[at * 2]
         var width = (nint)sizes[at * 2 + 1]
-        var process = try tool(read List<string> { "cat" }, true, false).start()
+        var process = try tool(List<string> { "cat" }, true, false).start()
         var output = process.takeOutput() ?? panic("asked for")
         var input = process.takeInput() ?? panic("asked for")
         var reading = counted(output)
@@ -70,18 +70,18 @@ async Result<void, IoError> main() {
         print($"{lines} x {width}: {seen} (of {lines * (long)width}), {status}")
     }
     var big = List<byte>.repeat('x', 1048576)
-    var once = try tool(read List<string> { "cat" }, true, false).start()
+    var once = try tool(List<string> { "cat" }, true, false).start()
     var onceOut = once.takeOutput() ?? panic("asked for")
     var onceIn = once.takeInput() ?? panic("asked for")
     var all = readAll(onceOut)
-    try await onceIn.writeBytesAsync(read big)
+    try await onceIn.writeBytesAsync(big)
     _ = await onceIn.closeAsync()
     var allText = try await all
     var onceStatus = try await once.waitAsync()
     print($"one write: {allText.length()} bytes, {onceStatus}")
 
     // One line written, the same line read back, a thousand times: each read waits for `cat`.
-    var echo = try tool(read List<string> { "cat" }, true, false).start()
+    var echo = try tool(List<string> { "cat" }, true, false).start()
     var back = echo.takeOutput() ?? panic("asked for")
     var to = echo.takeInput() ?? panic("asked for")
     nint same = 0
@@ -99,7 +99,7 @@ async Result<void, IoError> main() {
     print($"to and fro: {same} of 1000 came back, more after the close: {more}, {echoStatus}")
 
     // `readBytesAsync` and `fillAsync` on a pipe that `cat` fills while it is written.
-    var bytes = try tool(read List<string> { "cat" }, true, false).start()
+    var bytes = try tool(List<string> { "cat" }, true, false).start()
     var bytesOut = bytes.takeOutput() ?? panic("asked for")
     var bytesIn = bytes.takeInput() ?? panic("asked for")
     var writing = writeLines(bytesIn, 3000, 100)
@@ -120,7 +120,7 @@ async Result<void, IoError> main() {
     print($"in all: {(nint)got + filled + (nint)(long.parse(rest[..rest.indexOf(' ') ?? 0]) ?? 0)} of 300000")
 
     // Its output and its standard error, each read by a task of its own, while it is written.
-    var both = try tool(read List<string> { "cat", "err=done" }, true, true).start()
+    var both = try tool(List<string> { "cat", "err=done" }, true, true).start()
     var out = readAll(both.takeOutput() ?? panic("asked for"))
     var err = readAll(both.takeError() ?? panic("asked for"))
     try await writeLines(both.takeInput() ?? panic("asked for"), 20000, 50)
@@ -131,10 +131,10 @@ async Result<void, IoError> main() {
 
     // A read cut short by its token while the program sleeps; the line it prints later is read
     // whole, and a read after the end gives the end.
-    var late = try tool(read List<string> { "sleep=300", "out=late" }, false, false).start()
+    var late = try tool(List<string> { "sleep=300", "out=late" }, false, false).start()
     var lateOut = late.takeOutput() ?? panic("asked for")
     var soon = CancellationSource.after(30)
-    match await lateOut.readLineAsync(ref line, read soon.token()) {
+    match await lateOut.readLineAsync(ref line, soon.token()) {
         Ok(_) => print("not cut short")
         Error(cause) => print($"cut short: {cause}")
     }
@@ -145,12 +145,12 @@ async Result<void, IoError> main() {
     print($"then: {read1} `{first}`, at the end: {read2}, {lateStatus}")
 
     // Writing to a program that has read ten bytes and ended: an error, not a wait.
-    var short = try tool(read List<string> { "head=10" }, true, false).start()
+    var short = try tool(List<string> { "head=10" }, true, false).start()
     var shortOut = readAll(short.takeOutput() ?? panic("asked for"))
     var shortIn = short.takeInput() ?? panic("asked for")
     var lost = false
     for _ in 0..1000 {
-        if await shortIn.writeBytesAsync(read big) is Error(_) {
+        if await shortIn.writeBytesAsync(big) is Error(_) {
             lost = true
             break
         }

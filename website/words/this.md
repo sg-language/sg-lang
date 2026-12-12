@@ -201,7 +201,7 @@ struct Contact {
 
     read string bestPhone(read this) {
         if this.phones.length() == 0 {
-            return read this.name
+            return this.name
         }
         return this.phones[0]
     }

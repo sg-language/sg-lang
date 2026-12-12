@@ -285,7 +285,7 @@ public struct TypeNames {
 
     // The name of the type, as it is written: `Order`; of a variant of a union, the variant's.
     public read string typeName(read this) {
-        return read this.written
+        return this.written
     }
 
     // How many members the type has.
@@ -421,17 +421,17 @@ void encodeNullable<T, E>(read T? value, ref E to) where T : IEncodable where E 
 
 // What a `T*` owns: the value, lent.
 void encodeOwned<T, E>(read T* value, ref E to) where T : IEncodable where E : IEncoder {
-    encodeLent<T, E>(read value, ref to)
+    encodeLent<T, E>(value, ref to)
 }
 
 // What a `shared T` points to.
 void encodeShared<T, E>(read shared T value, ref E to) where T : IEncodable where E : IEncoder {
-    encodeLent<T, E>(read value, ref to)
+    encodeLent<T, E>(value, ref to)
 }
 
 // What a `shared checked T` points to, borrowed while it is written.
 void encodeSharedChecked<T, E>(read shared checked T value, ref E to) where T : IEncodable where E : IEncoder {
-    encodeLent<T, E>(read value, ref to)
+    encodeLent<T, E>(value, ref to)
 }
 
 void encodeLent<T, E>(read T value, ref E to) where T : IEncodable where E : IEncoder {
@@ -513,7 +513,7 @@ void encodeTuple8<T1, T2, T3, T4, T5, T6, T7, T8, E>(read (T1, T2, T3, T4, T5, T
 // and its nanoseconds into any other.
 void encodeDuration<E>(read Duration value, ref E to) where E : IEncoder {
     if to.readable() {
-        to.writeString(read $"{value}".toString())
+        to.writeString($"{value}".toString())
     } else {
         to.writeLong(value.nanoseconds())
     }
@@ -595,7 +595,7 @@ Result<HashMap<K, V>, DecodeError> decodeMap<K, V, D>(ref D from) where K : IDec
             Ok(key) => {
                 match V.decode(ref from) {
                     Ok(value) => {
-                        if entries.contains(read key) {
+                        if entries.contains(key) {
                             try keep(ref kept, from.fail(DecodeError.Twice))
                         } else {
                             try from.reserve(System.countedSize<K>() + System.countedSize<V>())
@@ -673,7 +673,7 @@ Result<void, DecodeError> decodeBytesField<D>(ref D from, ref byte[] into, ref b
     match from.readBytes() {
         Ok(bytes) => {
             if bytes.length() == into.length() {
-                into.copyFrom(read bytes)
+                into.copyFrom(bytes)
             } else {
                 try keep(ref kept, from.fail(DecodeError.WrongLength))
             }
@@ -780,7 +780,7 @@ Result<DateTime, DecodeError> decodeDateTime<D>(ref D from) where D : IDecoder {
     SpecialValue? special = try from.readSpecial(SpecialKind.DateTime)
     if special is null {
         string text = try from.readString()
-        return match DateTime.parse(read text) {
+        return match DateTime.parse(text) {
             Ok(moment) => Ok(moment)
             Error(_) => Error(from.fail(DecodeError.InvalidText))
         }
@@ -796,7 +796,7 @@ Result<DateTimeOffset, DecodeError> decodeDateTimeOffset<D>(ref D from) where D 
     SpecialValue? special = try from.readSpecial(SpecialKind.DateTimeOffset)
     if special is null {
         string text = try from.readString()
-        return match DateTimeOffset.parse(read text) {
+        return match DateTimeOffset.parse(text) {
             Ok(moment) => Ok(moment)
             Error(_) => Error(from.fail(DecodeError.InvalidText))
         }
@@ -814,7 +814,7 @@ Result<Duration, DecodeError> decodeDuration<D>(ref D from) where D : IDecoder {
         return Ok(Duration.fromNanoseconds(count))
     }
     string text = try from.readString()
-    return match Duration.parse(read text) {
+    return match Duration.parse(text) {
         Ok(span) => Ok(span)
         Error(_) => Error(from.fail(DecodeError.InvalidText))
     }

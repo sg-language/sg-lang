@@ -4,6 +4,6 @@ Result<void, IoError> ping(read UdpSocket socket) {
 
 async Result<void, IoError> main() {
     var socket = try UdpSocket.bind("127.0.0.1:0")
-    try ping(read socket)
+    try ping(socket)
     return Ok()
 }

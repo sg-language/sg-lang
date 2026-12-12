@@ -34,7 +34,7 @@ async Result<void, IoError> serve(TcpStream stream) {
 async Result<void, IoError> main() {
     var listener = try TcpListener.bind("127.0.0.1:0")
     var address = $"127.0.0.1:{listener.port()}".toString()
-    var client = try await TcpStream.connectAsync(read address)
+    var client = try await TcpStream.connectAsync(address)
     var accepted = try await listener.acceptAsync()
     var server = serve(accepted)
     try await client.writeBytesAsync("GET /sized HTTP/1.1\r\nHost: h\r\n\r\nHEAD /sized HTTP/1.1\r\nHost: h\r\n\r\nGET /zero HTTP/1.0\r\nConnection: keep-alive\r\n\r\nGET /chunked HTTP/1.1\r\nHost: h\r\n\r\nGET /cut HTTP/1.1\r\nHost: h\r\n\r\nGET /sized HTTP/1.1\r\nHost: h\r\n\r\n".asBytes())
@@ -48,7 +48,7 @@ async Result<void, IoError> main() {
         got.addAll(buffer[0..n])
     }
     try await server
-    var text = string.fromUtf8(read got) ?? ""
+    var text = string.fromUtf8(got) ?? ""
     for line in text.split("\r\n") {
         if !line.startsWith("date: ") {
             print(line)

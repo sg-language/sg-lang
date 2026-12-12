@@ -18,8 +18,8 @@
 void show(read List<string> args) {
     for k in 1..args.length() {
         var path = read args[k]
-        var joined = Path.join(read path, "more.txt")
-        print($"{path}: {Path.fileName(read path)} {Path.extension(read path)} {Path.parent(read path)} {joined}")
+        var joined = Path.join(path, "more.txt")
+        print($"{path}: {Path.fileName(path)} {Path.extension(path)} {Path.parent(path)} {joined}")
     }
 }
 
@@ -48,40 +48,40 @@ void many(long count, bool pushed) {
         for _ in 0..depth {
             x = x * 48271 % 2147483647
             if pushed {
-                Path.push(ref path, read folders[(nint)(x % 10)])
+                Path.push(ref path, folders[(nint)(x % 10)])
             } else {
-                path = Path.join(read path, read folders[(nint)(x % 10)])
+                path = Path.join(path, folders[(nint)(x % 10)])
             }
         }
         x = x * 48271 % 2147483647
         if pushed {
-            Path.push(ref path, read names[(nint)(x % 8)])
-            path.write(read endings[(nint)(x / 8 % 7)])
+            Path.push(ref path, names[(nint)(x % 8)])
+            path.write(endings[(nint)(x / 8 % 7)])
         } else {
             var name = $"{names[(nint)(x % 8)]}{endings[(nint)(x / 8 % 7)]}".toString()
-            path = Path.join(read path, read name)
+            path = Path.join(path, name)
         }
         bytes += path.length()
-        nameBytes += Path.fileName(read path).length()
-        var extension = Path.extension(read path)
+        nameBytes += Path.fileName(path).length()
+        var extension = Path.extension(path)
         extensions += extension.length()
         if extension.length() > 0 {
             withExtension += 1
         }
-        parents += Path.parent(read path).length()
+        parents += Path.parent(path).length()
     }
     print($"paths {count}\nbytes {bytes}\nnames {nameBytes}\nextensions {extensions} in {withExtension}\nfolders {parents}")
 }
 
 void main(List<string> args) {
     if args.length() >= 2 && args[0] == "show" {
-        show(read args)
+        show(args)
         return
     }
     long count = -1
     bool known = args.length() == 2 || args.length() == 3 && (args[2] == "push" || args[2] == "join")
     if known && args[0] == "many" {
-        count = long.parse(read args[1]) ?? -1
+        count = long.parse(args[1]) ?? -1
     }
     if count < 0 {
         printError("usage: path show PATH... | many COUNT [push | join]")

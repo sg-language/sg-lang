@@ -99,8 +99,8 @@ error: `Label` cannot be `ICopyable`: its field `text` is a `string`, and a `str
 ## Borrowing: `read` and `ref`
 
 Most functions only need to look at a value, or change it in place, and the caller keeps it. They take a
-**borrow**: `read T` to look, `ref T` to change. The caller writes `read` or `ref` at the call too, so you see
-at a glance what a call may do to your variables.
+**borrow**: `read T` to look, `ref T` to change. A call lends what a `read` parameter takes as it is written,
+and says `ref` where a value may be changed, so you see at a glance which of your variables a call may change.
 
 ```sg
 int longest(read List<string> words) {
@@ -122,7 +122,7 @@ void shout(ref List<string> words) {
 
 void main() {
     var words = List<string> { "owner".clone(), "borrow".clone() }
-    print(longest(read words))
+    print(longest(words))
     shout(ref words)
     print(words)
 }
@@ -213,9 +213,10 @@ error: `shown` borrows from `guest` here, but `guest` is gone at the end of its 
   hint: declare `guest` where `shown` is declared, so that it lives as long
 ```
 
-The same holds for a function: `return read local` is an error, since the local is freed as the function
-returns. A function may return a borrow of what it was lent: `read string longest(read List<string> words)` can
-`return read words[at]`, and the caller's borrow then lasts as one of `words` would. With two borrowed
+The same holds for a function: in one that returns a `read string`, `return local` is an error, since the local
+is freed as the function returns. A function may return a borrow of what it was lent: `read string
+longest(read List<string> words)` can `return words[at]`, which lends the item as the type it returns says, and
+the caller's borrow then lasts as one of `words` would. With two borrowed
 parameters the function says which one the result comes from, `from a` after the parameters; a method that
 borrows `this` gives a borrow of `this` unless `from` names another, so `read string name(read this, read string
 key)` needs nothing written.
@@ -392,14 +393,14 @@ int sum(read Node*? node) {
     if node is null {
         return 0
     }
-    return node.value + sum(read node.left) + sum(read node.right)
+    return node.value + sum(node.left) + sum(node.right)
 }
 
 void main() {
     var root = new Node { value = 1, left = leaf(2), right = leaf(3) }
-    print(sum(read root))
+    print(sum(root))
     root.left = null
-    print(sum(read root))
+    print(sum(root))
 }
 ```
 
@@ -558,7 +559,7 @@ It prints:
 
 A plain read or write borrows nothing after it; a call borrows for the call, and `read x as n { ... }` or
 `ref x as n { ... }` for a block. A conflict the compiler can see through one variable, such as
-`add(ref mine, read mine)`, is a compile error. One through another owner is found when it happens, and the
+`add(ref mine, mine)`, is a compile error. One through another owner is found when it happens, and the
 program stops with both lines, in the interpreter and in every compiled build:
 
 ```sg panic
@@ -573,7 +574,7 @@ struct Account {
 void main() {
     var mine = new shared checked Account { balance = 10 }
     var alias = share mine
-    mine.addFrom(read alias)
+    mine.addFrom(alias)
 }
 ```
 
@@ -585,7 +586,7 @@ panic: this `Account` is being changed, so it cannot be read here
    |                         ^^^^^
   it is being changed from here:
   --> example.sg:12:5
- 12 |     mine.addFrom(read alias)
+ 12 |     mine.addFrom(alias)
     |     ^^^^
 ```
 
@@ -642,7 +643,7 @@ Values that end together end in the reverse order of their names. An `IDisposabl
 `a` needs no use.
 
 A value with no name, made for one use, ends at the end of its statement, newest first: in
-`var n = look(read open("e")) + count()`, `count` runs before `e` closes. Sooner in a few places: the test of an
+`var n = look(open("e")) + count()`, `count` runs before `e` closes. Sooner in a few places: the test of an
 `if` or a `while` ends before the block, and a part that runs only sometimes (the right side of `&&` and `||`, an
 arm of `?:` or of a `match`, the right side of `??`) ends where that part does, so a borrow of it cannot be
 what the part gives: `print(c ? read make().name : read other)` is an error whose hint is to name the value

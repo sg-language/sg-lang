@@ -8,16 +8,16 @@ error: expected `read byte[12]`, found `read byte[]`
  13 |     key.seal(bytes[0..12], "".asBytes(), "".asBytes(), ref sealed)
     |              ^^^^^^^^^^^^
 
-error: expected `read byte[12]`, found `read byte[8]`
+error: expected `read byte[12]`, found `byte[8]`
   --> crypto/error_chacha20poly1305_use.sg:21:14
- 21 |     key.seal(read nonce, "".asBytes(), "".asBytes(), ref sealed)
-    |              ^^^^^^^^^^
+ 21 |     key.seal(nonce, "".asBytes(), "".asBytes(), ref sealed)
+    |              ^^^^^
 
 error: a `ChaCha20Poly1305` is made by its functions, not field by field
   --> crypto/error_chacha20poly1305_use.sg:25:15
  25 |     var key = ChaCha20Poly1305 { secret = byte[32] }
     |               ^^^^^^^^^^^^^^^^
-  hint: `ChaCha20Poly1305(read secret)`, from 32 secret bytes (a `byte[32]`)
+  hint: `ChaCha20Poly1305(secret)`, from 32 secret bytes (a `byte[32]`)
 
 error: `==` compares the values, and `ChaCha20Poly1305` is not `IEquatable`
   `ChaCha20Poly1305` is a built-in type, and it is not `IEquatable`

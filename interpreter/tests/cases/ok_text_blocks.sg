@@ -87,20 +87,20 @@ Result<string, IoError> count(ref StreamReader reader) {
 
 Result<void, IoError> send(TcpListener listener, List<byte> bytes) {
     var conn = try listener.accept()
-    try conn.writeBytes(read bytes)
+    try conn.writeBytes(bytes)
     return Ok()
 }
 
 Result<void, IoError> main(List<string> args) {
     var bytes = made()
     var path = $"{args[0]}/text.txt".toString()
-    try File.writeBytes(read path, read bytes)
-    var file = try File.open(read path)
+    try File.writeBytes(path, bytes)
+    var file = try File.open(path)
     print(try count(ref file))
     var listener = try TcpListener.bind("127.0.0.1:0")
     var address = $"127.0.0.1:{listener.port()}".toString()
     var sender = Task.run(send, listener, bytes)
-    var conn = try TcpStream.connect(read address)
+    var conn = try TcpStream.connect(address)
     var reader = conn.reader()
     print(try count(ref reader))
     try sender.wait()

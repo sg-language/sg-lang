@@ -149,7 +149,7 @@ tokio-postgres's commands sent without waiting, and not their default of TLS.
 
 ## What only PostgreSQL has
 
-11. **`COPY`, in and out,** binary: `conn.copyInAsync<T>("orders", read rows)` writes structs as rows by the names
+11. **`COPY`, in and out,** binary: `conn.copyInAsync<T>("orders", rows)` writes structs as rows by the names
     of their fields, and `copyOutAsync` reads them, the fastest way to move many rows in or out.
 
 12. **`LISTEN` and `NOTIFY`:** `db.listenAsync("orders")` gives a stream of notifications on a connection of its

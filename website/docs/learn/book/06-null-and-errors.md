@@ -85,9 +85,9 @@ void main() {
     string? nobody = null
     string? empty = ""
     string? ada = "Ada"
-    greet(read nobody)
-    greet(read empty)
-    greet(read ada)
+    greet(nobody)
+    greet(empty)
+    greet(ada)
     if ada is not null && ada.length() > 2 {
         print("a long enough name")
     }
@@ -130,7 +130,7 @@ void show(read Person person) {
 
 void main() {
     var ada = Person { name = "Ada", address = Address { city = "London" } }
-    show(read ada)
+    show(ada)
 }
 ```
 
@@ -269,7 +269,7 @@ void main() {
         HashMap<string, string>()
     }
     for settings in read all {
-        match portOf(read settings) {
+        match portOf(settings) {
             Ok(port) => print($"port {port}")
             Error(error) => print($"error: {error}")
         }

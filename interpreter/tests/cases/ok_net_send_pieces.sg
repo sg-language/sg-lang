@@ -40,7 +40,7 @@ Result<string, IoError> count(TcpListener listener) {
         }
         look(ref seen, buffer[0..n])
     }
-    return Ok(said(read seen))
+    return Ok(said(seen))
 }
 
 Result<void, IoError> sendAll(read string address) {
@@ -54,23 +54,23 @@ Result<void, IoError> sendAll(read string address) {
         pieces.add(head.asBytes())
         pieces.add(body)
         pieces.add("\n".asBytes())
-        try conn.writePieces(read pieces)
+        try conn.writePieces(pieces)
     }
     // Pieces that are empty, and a list with none.
     pieces.clear()
     pieces.add("".asBytes())
     pieces.add("x".asBytes())
     pieces.add("".asBytes())
-    try conn.writePieces(read pieces)
+    try conn.writePieces(pieces)
     pieces.clear()
-    try conn.writePieces(read pieces)
+    try conn.writePieces(pieces)
     // More pieces than one call of the system takes.
     var digits = "0123456789".asBytes()
     pieces.clear()
     for i in 0..3000 {
         pieces.add(digits[i % 10..i % 10 + 1])
     }
-    try conn.writePieces(read pieces)
+    try conn.writePieces(pieces)
     // Pieces larger than the connection holds at once: the rest of a piece sent in part goes out
     // after it.
     var big = List<byte>.repeat(7, 3000000)
@@ -78,12 +78,12 @@ Result<void, IoError> sendAll(read string address) {
     pieces.add(big[0..1000001])
     pieces.add("X".asBytes())
     pieces.add(big[1000001..])
-    try conn.writePieces(read pieces)
+    try conn.writePieces(pieces)
     return Ok()
 }
 
 async Result<void, IoError> sendAllAsync(string address) {
-    var conn = try await TcpStream.connectAsync(read address)
+    var conn = try await TcpStream.connectAsync(address)
     var body = "a body of text".asBytes()
     var pieces = List<read byte[]>()
     for round in 0..3 {
@@ -92,24 +92,24 @@ async Result<void, IoError> sendAllAsync(string address) {
         pieces.add(head.asBytes())
         pieces.add(body)
         pieces.add("\n".asBytes())
-        try await conn.writePiecesAsync(read pieces)
+        try await conn.writePiecesAsync(pieces)
     }
     var digits = "0123456789".asBytes()
     pieces.clear()
     for i in 0..3000 {
         pieces.add(digits[i % 10..i % 10 + 1])
     }
-    try await conn.writePiecesAsync(read pieces)
+    try await conn.writePiecesAsync(pieces)
     var big = List<byte>.repeat(7, 3000000)
     pieces.clear()
     pieces.add(big[0..1000001])
     pieces.add("X".asBytes())
     pieces.add(big[1000001..])
-    try await conn.writePiecesAsync(read pieces)
+    try await conn.writePiecesAsync(pieces)
     // A cancelled token sends nothing.
     var source = CancellationSource()
     source.cancel()
-    match await conn.writePiecesAsync(read pieces, read source.token()) {
+    match await conn.writePiecesAsync(pieces, source.token()) {
         Ok => print("sent")
         Error(cause) => print($"not sent: {cause}")
     }
@@ -127,14 +127,14 @@ async Result<string, IoError> countAsync(read TcpListener listener) {
         }
         look(ref seen, buffer[0..n])
     }
-    return Ok(said(read seen))
+    return Ok(said(seen))
 }
 
 async Result<void, IoError> asyncRound() {
     var listener = try TcpListener.bind("127.0.0.1:0")
     var address = $"127.0.0.1:{listener.port()}".toString()
     var client = sendAllAsync(address.clone())
-    var said = try await countAsync(read listener)
+    var said = try await countAsync(listener)
     try await client
     print($"async: {said}")
     return Ok()
@@ -144,7 +144,7 @@ Result<void, IoError> main() {
     var listener = try TcpListener.bind("127.0.0.1:0")
     var address = $"127.0.0.1:{listener.port()}".toString()
     var server = Task.run(count, listener)
-    try sendAll(read address)
+    try sendAll(address)
     var said = try server.wait()
     print($"sync: {said}")
     try asyncRound().wait()

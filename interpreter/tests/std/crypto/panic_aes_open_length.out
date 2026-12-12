@@ -1,5 +1,5 @@
 true
 panic: `open` gives the text without its tag of 16 bytes: 26 sealed bytes need a place of 10, and are given one of 26
   --> crypto/panic_aes_open_length.sg:12:9
- 12 |     _ = key.open(read nonce, read sealed, "".asBytes(), ref plain)
-    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 12 |     _ = key.open(nonce, sealed, "".asBytes(), ref plain)
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

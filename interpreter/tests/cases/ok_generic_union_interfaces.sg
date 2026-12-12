@@ -25,13 +25,13 @@ union Ranked<T> : IFormattable, IEquatable, IComparable {
         match this {
             Low(value) => {
                 if other is Low(theirs) {
-                    return value.equals(read theirs)
+                    return value.equals(theirs)
                 }
                 return false
             }
             High(value) => {
                 if other is High(theirs) {
-                    return value.equals(read theirs)
+                    return value.equals(theirs)
                 }
                 return false
             }
@@ -52,8 +52,8 @@ union Ranked<T> : IFormattable, IEquatable, IComparable {
     // A method that asks more of the type parameter than the union does (choice 2818).
     bool above(read this, read T limit) where T : IComparable {
         match this {
-            Low(value) => { return value.compare(read limit) > 0 }
-            High(value) => { return value.compare(read limit) > 0 }
+            Low(value) => { return value.compare(limit) > 0 }
+            High(value) => { return value.compare(limit) > 0 }
         }
     }
 }
@@ -67,7 +67,7 @@ union Sorted<T> where T : IComparable, ICopyable {
         match this {
             One(value) => { return value }
             Two(first, second) => {
-                if first.compare(read second) <= 0 {
+                if first.compare(second) <= 0 {
                     return first
                 }
                 return second
@@ -126,9 +126,9 @@ void main() {
     print(low == Ranked.Low(5))
     print(low == high)
     print(low < high)
-    print(high.compare(read low))
-    print(low.above(read 3))
-    print(Ranked.High("b").above(read "c"))
+    print(high.compare(low))
+    print(low.above(3))
+    print(Ranked.High("b").above("c"))
 
     // The `where` of the union.
     print(Sorted.Two(9, 4).least())

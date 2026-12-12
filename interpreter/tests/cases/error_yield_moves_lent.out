@@ -4,6 +4,6 @@ error: `xs` cannot be changed or moved while a `for` goes over `xs`
     |              ^^
   the loop is here:
   --> error_yield_moves_lent.sg:16:14
- 16 |     for x in multiples(read xs) {
-    |              ^^^^^^^^^^^^^^^^^^
+ 16 |     for x in multiples(xs) {
+    |              ^^^^^^^^^^^^^
   hint: keep the changes in a list until the loop ends, and apply them after it

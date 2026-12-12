@@ -23,9 +23,9 @@ void all(read string text) {
     var r = JsonReader()
     string out = ""
     while true {
-        match r.next(read text.asBytes()) {
+        match r.next(text.asBytes()) {
             Ok(t) => {
-                out.write($"{show(read t)} ")
+                out.write($"{show(t)} ")
                 if t == JsonToken.End {
                     break
                 }
@@ -47,11 +47,11 @@ void pieces(read string whole, nint step) {
     string out = ""
     while true {
         bool more = fed < whole.length()
-        match r.next(read text.asBytes(), more) {
+        match r.next(text.asBytes(), more) {
             Ok(t) => {
                 // A token is used before the text it is lent from grows.
                 if t != JsonToken.End {
-                    out.write($"{show(read t)} ")
+                    out.write($"{show(t)} ")
                     continue
                 }
                 if !more {
@@ -84,7 +84,7 @@ void lent(read string text) {
     long sum = 0
     double fractions = 0.0
     while true {
-        match r.next(read text.asBytes()) {
+        match r.next(text.asBytes()) {
             Ok(t) => {
                 match t {
                     Name(name) => print($"name written [{name.written}] escaped {name.escaped} is id: {name.equalsText("id")} text [{name}]")
@@ -115,9 +115,9 @@ void lent(read string text) {
 void equal(read string a, read string b) {
     var first = JsonReader()
     var second = JsonReader()
-    match first.next(read a.asBytes()) {
+    match first.next(a.asBytes()) {
         Ok(x) => {
-            match second.next(read b.asBytes()) {
+            match second.next(b.asBytes()) {
                 Ok(y) => print($"{a} == {b}: {x == y}")
                 Error(e) => print($"ERR({e})")
             }
@@ -131,9 +131,9 @@ void bytes(read string label, read byte[] data) {
     var r = JsonReader()
     string out = ""
     while true {
-        match r.next(read data) {
+        match r.next(data) {
             Ok(t) => {
-                out.write($"{show(read t)} ")
+                out.write($"{show(t)} ")
                 if t == JsonToken.End {
                     break
                 }
@@ -165,7 +165,7 @@ void around(nint length, nint at, read string special) {
         }
         text.write($"\"{body}\" 7")
         var r = JsonReader()
-        match r.next(read text.asBytes()) {
+        match r.next(text.asBytes()) {
             Ok(t) => {
                 match read t {
                     String(value) => {
@@ -216,7 +216,7 @@ void nested(nint levels) {
     long numbers = 0
     nint deepest = 0
     while true {
-        match r.next(read text.asBytes()) {
+        match r.next(text.asBytes()) {
             Ok(t) => {
                 deepest = deepest.max(r.depth())
                 match t {
@@ -235,8 +235,8 @@ void nested(nint levels) {
         }
     }
     bool same = false
-    match Json.parse(read text, JsonOptions { maxDepth = (int)levels }) {
-        Ok(value) => same = (Json.encode(read value, JsonOptions { maxDepth = (int)levels }) ?? "") == text
+    match Json.parse(text, JsonOptions { maxDepth = (int)levels }) {
+        Ok(value) => same = (Json.encode(value, JsonOptions { maxDepth = (int)levels }) ?? "") == text
         Error(e) => print($"ERR({e})")
     }
     print($"nested {levels}: {begun} begun, {ended} ended, {names} names, {numbers} numbers, deepest {deepest}, written back the same: {same}")
@@ -244,7 +244,7 @@ void nested(nint levels) {
     var shallow = JsonReader(JsonOptions { maxDepth = (int)levels - 1 })
     long taken = 0
     while true {
-        match shallow.next(read text.asBytes()) {
+        match shallow.next(text.asBytes()) {
             Ok(_) => taken += 1
             Error(e) => {
                 print($"nested {levels}, one level fewer allowed: {e.kind} after {taken} tokens")
@@ -334,18 +334,18 @@ void numbers() {
             text.write($"{roll(ref state) % size}")
         }
         string padded = $"[{text}]".toString()
-        match Json.parse(read padded) {
+        match Json.parse(padded) {
             Ok(value) => {
                 var item = value.at(0) ?? panic("an array of one")
                 if whole && text != "-0" {
                     wholes += 1
-                    if item.asLong() != (long.parse(read text) ?? 0) || long.parse(read text) is Error(_) {
+                    if item.asLong() != (long.parse(text) ?? 0) || long.parse(text) is Error(_) {
                         wrong += 1
                         print($"WRONG: {text} is {item}")
                     }
                 } else {
                     fractions += 1
-                    double expected = double.parse(read text) ?? double.NaN
+                    double expected = double.parse(text) ?? double.NaN
                     double found = item.asDouble() ?? double.NaN
                     if item.asLong() is not null || found.toBits() != expected.toBits() {
                         wrong += 1
@@ -357,11 +357,11 @@ void numbers() {
                 refused += 1
                 bool past = false
                 if whole {
-                    past = long.parse(read text) is Error(_)
+                    past = long.parse(text) is Error(_)
                 } else {
-                    past = (double.parse(read text) ?? 0.0).isInfinite()
+                    past = (double.parse(text) ?? 0.0).isInfinite()
                 }
-                if !past || !pastRange(read e) {
+                if !past || !pastRange(e) {
                     wrong += 1
                     print($"WRONG: {text}: {e}")
                 }
@@ -391,8 +391,8 @@ void digits() {
             }
             string padded = $"[{text}]".toString()
             var r = JsonReader()
-            _ = r.next(read padded.asBytes())
-            match r.next(read padded.asBytes()) {
+            _ = r.next(padded.asBytes())
+            match r.next(padded.asBytes()) {
                 Ok(t) => {
                     match read t {
                         Number(number) => {
@@ -413,11 +413,11 @@ void digits() {
                 }
             }
             // `Json.parse` gives the same number as `long.parse` and `double.parse` of the text.
-            match Json.parse(read padded) {
+            match Json.parse(padded) {
                 Ok(value) => {
                     var item = value.at(0) ?? panic("an array of one")
                     if form < 2 {
-                        match long.parse(read text) {
+                        match long.parse(text) {
                             Ok(whole) => {
                                 if item.asLong() != whole {
                                     wrong += 1
@@ -429,14 +429,14 @@ void digits() {
                                 print($"WRONG: {text} is read, past a long")
                             }
                         }
-                    } else if item.asDouble() != (double.parse(read text) ?? -1.0) {
+                    } else if item.asDouble() != (double.parse(text) ?? -1.0) {
                         wrong += 1
                         print($"WRONG: {text} parsed as {item}")
                     }
                 }
                 Error(e) => {
-                    bool past = form < 2 && long.parse(read text) is Error(_)
-                    if !past || !pastRange(read e) {
+                    bool past = form < 2 && long.parse(text) is Error(_)
+                    if !past || !pastRange(e) {
                         wrong += 1
                         print($"WRONG: {text}: {e}")
                     }
@@ -461,8 +461,8 @@ void main() {
     var r = JsonReader(JsonOptions { maxDepth = 2 })
     string deep = "[[[1]]]"
     for _ in 0..4 {
-        match r.next(read deep.asBytes()) {
-            Ok(t) => print(show(read t))
+        match r.next(deep.asBytes()) {
+            Ok(t) => print(show(t))
             Error(e) => print($"ERR({e})")
         }
     }
@@ -508,7 +508,7 @@ void main() {
     data.add(0xAF)
     data.addAll("\"]".asBytes())
     bytes("a slash written long", data[..])
-    bytes("letters past ASCII", read "[\"şé€😀\", ş]".asBytes())
+    bytes("letters past ASCII", "[\"şé€😀\", ş]".asBytes())
     // Every length around eight, with a quote's end, an escape, a control character and a letter
     // past ASCII at every place.
     for length in 0..26 {

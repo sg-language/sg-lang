@@ -56,7 +56,7 @@ void main() {
             }
         }
     }
-    print($"sha256, 0 to 199 bytes from 4 places: {toHex(read hashes)}")
+    print($"sha256, 0 to 199 bytes from 4 places: {toHex(hashes)}")
     var whole = Sha256()
     nint at = 0
     nint piece = 1
@@ -66,9 +66,9 @@ void main() {
         at = end
         piece = piece * 2 + 3
     }
-    print($"sha256 of 20,000 bytes in pieces: {toHex(read whole.finish())}")
-    print($"sha256 of 20,000 bytes at once:   {toHex(read Sha256.of(data[0..20000]))}")
-    print($"hmac-sha256: {toHex(read Hmac.sha256(data[0..100], data[100..5000]))}")
+    print($"sha256 of 20,000 bytes in pieces: {toHex(whole.finish())}")
+    print($"sha256 of 20,000 bytes at once:   {toHex(Sha256.of(data[0..20000]))}")
+    print($"hmac-sha256: {toHex(Hmac.sha256(data[0..100], data[100..5000]))}")
 }
 
 // The bytes as lower-case hex digits (`Hex` writes them too; written here, the test reads no file

@@ -19,7 +19,7 @@ void main() {
     for i in 5..7 {
         print(i)
     }
-    if side(read Shape.Circle(3)) > 5 {
+    if side(Shape.Circle(3)) > 5 {
         var label = "wide"
         print(label)
     } else {
@@ -37,5 +37,5 @@ void main() {
             print("inner")
         }
     }
-    print(side(read Shape.Square(4)))
+    print(side(Shape.Square(4)))
 }

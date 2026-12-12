@@ -7,7 +7,7 @@ Result<read Point, string> first(read List<Point> points) from points {
     if points.length() == 0 {
         return Error("empty".clone())
     }
-    return Ok(read points[0])
+    return Ok(points[0])
 }
 
 Result<read int[], string> tail(read int[] values) from values {
@@ -19,20 +19,20 @@ Result<read int[], string> tail(read int[] values) from values {
 
 void main() {
     var points = List<Point> { Point { x = 4 } }
-    match first(read points) {
+    match first(points) {
         Ok(point) => print(point.x)
         Error(cause) => print(cause)
     }
     var values = int[3] { 1, 2, 3 }
-    match tail(read values) {
+    match tail(values) {
         Ok(rest) => print(rest)
         Error(cause) => print(cause)
     }
     var none = List<int>()
-    match tail(read none) {
+    match tail(none) {
         Ok(rest) => print(rest)
         Error(cause) => print(cause)
     }
-    var rest = tail(read values) ?? values[..0]
+    var rest = tail(values) ?? values[..0]
     print(rest.length())
 }

@@ -84,7 +84,7 @@ void main(List<string> args) {
         objects = 0, stringBytes = 0, nameBytes = 0, integerSum = 0, numberSum = 0.0,
     }
     if args[0] == "lines" {
-        match File.open(read args[1]) {
+        match File.open(args[1]) {
             Ok(reader) => {
                 string line = ""
                 long number = 0
@@ -101,8 +101,8 @@ void main(List<string> args) {
                         }
                     }
                     number += 1
-                    match Json.parse(read line) {
-                        Ok(value) => walk(read value, ref c)
+                    match Json.parse(line) {
+                        Ok(value) => walk(value, ref c)
                         Error(e) => {
                             printError($"json: {args[1]}, line {number}: {e}")
                             exit(1)
@@ -110,7 +110,7 @@ void main(List<string> args) {
                     }
                 }
                 print($"documents {number}")
-                show(read c)
+                show(c)
             }
             Error(cause) => {
                 printError($"json: {args[1]}: {cause}")
@@ -119,15 +119,15 @@ void main(List<string> args) {
         }
         return
     }
-    match File.readText(read args[1]) {
+    match File.readText(args[1]) {
         Ok(text) => {
-            match Json.parse(read text) {
+            match Json.parse(text) {
                 Ok(value) => {
                     if args[0] == "sum" {
-                        walk(read value, ref c)
-                        show(read c)
+                        walk(value, ref c)
+                        show(c)
                     } else {
-                        match Json.encodeTo(ref Stdout, read value) {
+                        match Json.encodeTo(ref Stdout, value) {
                             Ok => _ = Stdout.writeLine("")
                             Error(e) => {
                                 printError($"json: {e}")

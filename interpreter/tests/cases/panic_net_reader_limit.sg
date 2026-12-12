@@ -2,7 +2,7 @@
 Result<void, IoError> main() {
     var listener = try TcpListener.bind("127.0.0.1:0")
     var address = $"127.0.0.1:{listener.port()}".toString()
-    var conn = try TcpStream.connect(read address)
+    var conn = try TcpStream.connect(address)
     nint limit = 0
     var reader = conn.reader(limit)
     var line = ""

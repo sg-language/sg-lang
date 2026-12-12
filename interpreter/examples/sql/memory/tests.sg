@@ -59,7 +59,7 @@ test "the text of a statement, read to its last byte" {
 test "a column keeps the value it is given, whatever its type says" {
     var db = try opened()
     _ = try db.execute("create table t (n integer, word text)")
-    _ = try db.execute("insert into t values (?, ?)", read List<DbValue> { DbValue.Text("12"), DbValue.Integer(7) })
+    _ = try db.execute("insert into t values (?, ?)", List<DbValue> { DbValue.Text("12"), DbValue.Integer(7) })
     var rows = try db.query("select n, word from t")
     assert(try rows.next())
     assert(rows.value(0) is Text(n) && n == "12")
@@ -97,11 +97,11 @@ test "a statement nested a thousand deep is only a long statement" {
     for _ in 0..1000 {
         text.write("((((")
     }
-    assert(refused(ref db, read text))
+    assert(refused(ref db, text))
     var quotes = string.withCapacity(8192)
     quotes.write("insert into t values ('")
     for _ in 0..100000 {
         quotes.write("''")
     }
-    assert(refused(ref db, read quotes))
+    assert(refused(ref db, quotes))
 }

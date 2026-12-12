@@ -97,8 +97,8 @@ string kind(read JsonValue value) {
 }
 
 void main() {
-    print(area(read Shape.Circle(2)))
-    print(area(read Shape.Square(3)))
+    print(area(Shape.Circle(2)))
+    print(area(Shape.Square(3)))
     print(levelName(Level.High))
     var some = Maybe.Some(5)
     match some {
@@ -109,17 +109,17 @@ void main() {
     print(open)
     var door = Door { open = true }
     print(door.open)
-    print(told(read IoError.NotFound))
-    print(told(read IoError.NoSpace))
+    print(told(IoError.NotFound))
+    print(told(IoError.NoSpace))
     print(loaded("/no/such/folder/file.txt"))
     print(maybeTold(null))
-    print(maybeTold(read IoError.NotFound))
-    print(maybeTold(read IoError.NoSpace))
+    print(maybeTold(IoError.NotFound))
+    print(maybeTold(IoError.NoSpace))
     print(paired(0, IoError.NotFound))
     print(paired(1, IoError.NotFound))
     print(paired(1, IoError.NoSpace))
     print(day(DayOfWeek.Friday))
-    print(kind(read JsonValue.Bool(true)))
+    print(kind(JsonValue.Bool(true)))
     var level = match Level.Low {
         Low => 1
         High => 2

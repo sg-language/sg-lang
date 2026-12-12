@@ -22,7 +22,7 @@ void show(read string what, Result<Process, IoError> started) {
 
 Result<void, ProcessError> main() {
     // A pipe for the input and one for the output; each is taken out once.
-    var cat = tool(read List<string> { "cat" })
+    var cat = tool(List<string> { "cat" })
     cat.pipeInput()
     cat.pipeOutput()
     var process = try cat.start()
@@ -45,7 +45,7 @@ Result<void, ProcessError> main() {
     print(try waiting.wait())
 
     // A text of `input` is written while the program runs, and the output is read whole.
-    var sort = tool(read List<string> { "sort" })
+    var sort = tool(List<string> { "sort" })
     sort.input("pear\napple\nfig\n")
     sort.pipeOutput()
     var sorting = try sort.start()
@@ -55,7 +55,7 @@ Result<void, ProcessError> main() {
     print(try sorting.wait())
 
     // The standard error through a pipe; the output stays this program's.
-    var both = tool(read List<string> { "out=to the output", "err=to the error", "exit=4" })
+    var both = tool(List<string> { "out=to the output", "err=to the error", "exit=4" })
     both.pipeError()
     var running = try both.start()
     var errors = running.takeError() ?? panic("the standard error was asked for")
@@ -64,7 +64,7 @@ Result<void, ProcessError> main() {
     print($"error: {said.trim()}, {status}")
 
     // A reader taken out reads what is left after the program was waited for.
-    var left = tool(read List<string> { "out=left" })
+    var left = tool(List<string> { "out=left" })
     left.pipeOutput()
     var printing = try left.start()
     var rest = printing.takeOutput() ?? panic("the output was asked for")
@@ -72,7 +72,7 @@ Result<void, ProcessError> main() {
     print(try rest.readText())
 
     // What cannot start is the error of `start`.
-    show("nothing to do", tool(read List<string> {}).start())
+    show("nothing to do", tool(List<string> {}).start())
     show("missing", Command("no-such-program-anywhere").start())
     return Ok()
 }

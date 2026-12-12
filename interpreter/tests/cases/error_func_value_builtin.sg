@@ -1,11 +1,11 @@
 // A function of the language is not a function value (choice 2981).
 void each(read List<string> items, Func<read string, void> f) {
     for item in read items {
-        f(read item)
+        f(item)
     }
 }
 
 void main() {
     var names = List<string> { "a", "b" }
-    each(read names, print)
+    each(names, print)
 }

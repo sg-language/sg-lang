@@ -10,5 +10,5 @@ struct Bag {
 
 void main() {
     var bag = Bag { items = List<int> { 1 } }
-    bag.merge(read bag)
+    bag.merge(bag)
 }

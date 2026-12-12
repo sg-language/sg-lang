@@ -3,7 +3,7 @@
 // tasks, each awaited by the one above it, runs through the slot of a thread three at a time.
 // What the program prints does not depend on the threads.
 async int sleeper(int n, CancellationToken token) {
-    var woke = await Task.delay(100000000, read token)
+    var woke = await Task.delay(100000000, token)
     int sum = 0
     for i in 0..2000 {
         sum = (sum + i * n) % 1000003

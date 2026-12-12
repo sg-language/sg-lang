@@ -35,7 +35,7 @@ void main() {
     var key = Key { n = 4 }
     lock Count as c {
         c += key.n
-        c += twice(read key)
+        c += twice(key)
     }
     if key == (Key { n = 4 }) {
         print(key)

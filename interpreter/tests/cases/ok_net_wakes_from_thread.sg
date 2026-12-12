@@ -22,7 +22,7 @@ async Result<void, IoError> main() {
     var address = $"127.0.0.1:{listener.port()}".toString()
     var server = serve(listener)
     print(await Task.run(work, 1000000))
-    var conn = try await TcpStream.connectAsync(read address)
+    var conn = try await TcpStream.connectAsync(address)
     try await conn.writeBytesAsync("hello".asBytes())
     print(try await server)
     return Ok()

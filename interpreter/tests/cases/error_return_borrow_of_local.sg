@@ -1,6 +1,6 @@
 read string name() {
     var text = "ada".clone()
-    return read text
+    return text
 }
 
 void main() {

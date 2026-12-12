@@ -75,52 +75,52 @@ Result<void, ZipError> zipped(Result<void, IoError> result) {
 }
 
 Result<void, ZipError> main(List<string> args) {
-    var streamed = Path.join(read args[0], "streamed.txt")
+    var streamed = Path.join(args[0], "streamed.txt")
     var body = text()
-    _ = File.writeText(read streamed, read body)
-    var path = Path.join(read args[0], "test.zip")
-    try write(read path, read streamed)
+    _ = File.writeText(streamed, body)
+    var path = Path.join(args[0], "test.zip")
+    try write(path, streamed)
     // Every machine writes the same bytes: the time of DOS is UTC, and DEFLATE is zlib's.
-    var bytes = File.readBytes(read path) ?? panic("cannot read the archive")
-    print($"{bytes.length()} bytes, CRC {Crc32.of(read bytes):x8}")
+    var bytes = File.readBytes(path) ?? panic("cannot read the archive")
+    print($"{bytes.length()} bytes, CRC {Crc32.of(bytes):x8}")
 
-    var zip = try ZipReader.open(read path)
+    var zip = try ZipReader.open(path)
     // The reader keeps its entries and changes as it reads: each is copied out first (1650).
     for i in 0..zip.entries().length() {
         var entry = zip.entries()[i].clone()
         print($"{entry}: method {entry.method}, {entry.compressedSize} in the archive, folder {entry.isDirectory}, {entry.modified}")
-        var data = try zip.readBytes(read entry, 1 << 20)
-        print($"  {Crc32.of(read data):x8} {data[..] == body.asBytes()}")
+        var data = try zip.readBytes(entry, 1 << 20)
+        print($"  {Crc32.of(data):x8} {data[..] == body.asBytes()}")
     }
     var deflated = zip.entries()[2].clone()
     print(deflated.name)
     // The limit: as many bytes as the entry is are read, one fewer is `TooLarge`.
-    print(zip.readBytes(read deflated, (nint)deflated.size) is Ok(_))
-    match zip.readBytes(read deflated, (nint)deflated.size - 1) {
+    print(zip.readBytes(deflated, (nint)deflated.size) is Ok(_))
+    match zip.readBytes(deflated, (nint)deflated.size - 1) {
         Ok(_) => print("read")
         Error(e) => print($"{e}, {e == ZipError.TooLarge}")
     }
     // `copyTo` writes the entry a block at a time.
-    var copyPath = Path.join(read args[0], "copy.txt")
-    var copy = File.create(read copyPath) ?? panic("cannot write the copy")
-    try zip.copyTo(read deflated, ref copy, 1 << 20)
+    var copyPath = Path.join(args[0], "copy.txt")
+    var copy = File.create(copyPath) ?? panic("cannot write the copy")
+    try zip.copyTo(deflated, ref copy, 1 << 20)
     _ = copy.close()
-    print((File.readText(read copyPath) ?? "") == body)
-    var refusedCopy = File.create(read copyPath) ?? panic("cannot write the copy")
-    print(zip.copyTo(read deflated, ref refusedCopy, 10) is Error(TooLarge))
+    print((File.readText(copyPath) ?? "") == body)
+    var refusedCopy = File.create(copyPath) ?? panic("cannot write the copy")
+    print(zip.copyTo(deflated, ref refusedCopy, 10) is Error(TooLarge))
     _ = refusedCopy.close()
-    print((File.readText(read copyPath) ?? "?").length())
+    print((File.readText(copyPath) ?? "?").length())
 
     // Any reader of a file, from where it stands; bytes that are no archive are `NotZip`.
-    var source = File.open(read path) ?? panic("cannot open")
+    var source = File.open(path) ?? panic("cannot open")
     var again = try ZipReader.of(new source)
     print(again.entries().length())
-    var plain = File.open(read streamed) ?? panic("cannot open")
+    var plain = File.open(streamed) ?? panic("cannot open")
     match ZipReader.of(new plain) {
         Ok(_) => print("an archive")
         Error(e) => print(e)
     }
-    match ZipReader.open(read Path.join(read args[0], "missing.zip")) {
+    match ZipReader.open(Path.join(args[0], "missing.zip")) {
         Ok(_) => print("an archive")
         Error(e) => print($"{e}, {e == ZipError.Io(IoError.NotFound)}")
     }
@@ -130,23 +130,23 @@ Result<void, ZipError> main(List<string> args) {
     // reader that gives seven bytes at a time, which the reader asks again until it has them.
     var inMemory = try ZipReader.of(new MemoryReader(bytes.clone()))
     var memoryEntry = inMemory.entries()[6].clone()
-    var fromMemory = try inMemory.readBytes(read memoryEntry, 1 << 20)
-    print($"from memory: {inMemory.entries().length()} entries, {memoryEntry.name} {fromMemory.length()} {Crc32.of(read fromMemory):x8}")
+    var fromMemory = try inMemory.readBytes(memoryEntry, 1 << 20)
+    print($"from memory: {inMemory.entries().length()} entries, {memoryEntry.name} {fromMemory.length()} {Crc32.of(fromMemory):x8}")
     var slow = try ZipReader.of(new Trickle { inner = MemoryReader(bytes.clone()), step = 7 })
     var slowEntry = slow.entries()[2].clone()
-    var slowly = try slow.readBytes(read slowEntry, 1 << 20)
+    var slowly = try slow.readBytes(slowEntry, 1 << 20)
     print($"seven bytes at a time: {slow.entries().length()} entries, the text: {slowly[..] == body.asBytes()}")
     // `copyTo` into any writer: bytes in memory, and a compressor that writes gzip into a file.
     var kept = MemoryWriter()
-    try slow.copyTo(read slowEntry, ref kept, 1 << 20)
+    try slow.copyTo(slowEntry, ref kept, 1 << 20)
     var copied = kept.take()
     print($"copied into memory: {copied[..] == body.asBytes()}")
-    var gzPath = Path.join(read args[0], "entry.gz")
-    var packed = Gzip.writer(new (File.create(read gzPath) ?? panic("cannot write the gzip")), 6)
-    try slow.copyTo(read slowEntry, ref packed, 1 << 20)
+    var gzPath = Path.join(args[0], "entry.gz")
+    var packed = Gzip.writer(new (File.create(gzPath) ?? panic("cannot write the gzip")), 6)
+    try slow.copyTo(slowEntry, ref packed, 1 << 20)
     try zipped(packed.close())
-    var gz = File.readBytes(read gzPath) ?? panic("cannot read the gzip")
-    var opened = Gzip.decompress(read gz, 1 << 20) ?? List<byte>()
+    var gz = File.readBytes(gzPath) ?? panic("cannot read the gzip")
+    var opened = Gzip.decompress(gz, 1 << 20) ?? List<byte>()
     print($"copied into gzip: {opened[..] == body.asBytes()}")
     // Bytes in memory that are no archive, and an archive cut short.
     var notZip = List<byte>()

@@ -78,7 +78,7 @@ void main() {
     print(points.contains(Point { x = 9, y = 9 }))
     var tags = List<Tag>()
     tags.add(Tag { text = "sg" })
-    print(tags.contains(read Tag { text = "SG" }))
+    print(tags.contains(Tag { text = "SG" }))
 
     // A key of your own: a point on a board.
     var board = HashMap<Point, string>()

@@ -135,7 +135,7 @@ itself for the links before it, and its links made from a route by its name.
    }
 
    async Result<Json<Order>, HttpError> getOrder(OrderKey key, read Shop shop, ref HttpContext ctx) {
-       var order = try await shop.db.queryFirstAsync<Order>($"select ... where id = {key.id}", read ctx.aborted)
+       var order = try await shop.db.queryFirstAsync<Order>($"select ... where id = {key.id}", ctx.aborted)
            ?? return Error(HttpError.status(404))
        return Ok(Json(order))
    }
@@ -159,13 +159,13 @@ itself for the links before it, and its links made from a route by its name.
        string customer
        List<NewLine> lines
        void validate(read this, ref Checks check) {
-           check.count("lines", read this.lines, 1, 100)
+           check.count("lines", this.lines, 1, 100)
        }
    }
 
    async Result<Created<Order>, HttpError> placeOrder(NoArgs args, NewOrder order, read Shop shop,
                                                       ref HttpContext ctx) {
-       var placed = try await shop.db.place(read order, read ctx.aborted)
+       var placed = try await shop.db.place(order, ctx.aborted)
        return Ok(Created(ctx.links.path("order", OrderKey { id = placed.id }), placed))
    }
    ```

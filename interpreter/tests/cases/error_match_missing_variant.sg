@@ -12,5 +12,5 @@ int sides(read Shape s) {
 }
 
 void main() {
-    print(sides(read Shape.Empty))
+    print(sides(Shape.Empty))
 }

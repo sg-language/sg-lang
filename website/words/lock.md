@@ -15,7 +15,7 @@ library: ../docs/library/tasks.md#shared-locked-t
 | `lock a as x, b as y { ... }` | takes several values together, in a fixed order |
 | `lock v as name when condition { ... }` | waits, with the lock let go, until the condition holds |
 | `await lock v as name when condition { ... }` | the same in an `async` function |
-| `lock (read token) v as name when condition { ... } cancelled { ... }` | gives up when the token is cancelled first, and runs `cancelled` instead |
+| `lock (token) v as name when condition { ... } cancelled { ... }` | gives up when the token is cancelled first, and runs `cancelled` instead |
 | `lock Name as name { ... }` | takes a `static locked` value |
 
 ## What it means
@@ -40,7 +40,7 @@ those that wait to look again, so no task wakes another by hand. The condition l
 values, since a change elsewhere would wake nobody. That no more will come is said by a field of the value,
 set in a `lock` block.
 
-A token written after `lock`, `lock (read token)`, lets the wait give up. The condition is looked at first, so
+A token written after `lock`, `lock (token)`, lets the wait give up. The condition is looked at first, so
 one that already holds runs the block even when the token is cancelled. Otherwise, once the token is cancelled,
 the lock is let go and the `cancelled` block runs, where the names of the `lock` are not seen. A time limit is
 a token of `CancellationSource.after(ms)`.
@@ -229,7 +229,7 @@ struct Inbox {
 void main() {
     var inbox = new shared locked Inbox { messages = List<string>() }
     var limit = CancellationSource.after(50)
-    lock (read limit.token()) inbox as box when box.messages.length() > 0 {
+    lock (limit.token()) inbox as box when box.messages.length() > 0 {
         print(box.messages.removeLast() ?? "")
     } cancelled {
         print("nothing came in time")
@@ -612,7 +612,7 @@ struct Inbox {
 void main() {
     var inbox = new shared locked Inbox { messages = List<string>() }
     var limit = CancellationSource.after(50)
-    lock (read limit.token()) inbox as box when box.messages.length() > 0 {
+    lock (limit.token()) inbox as box when box.messages.length() > 0 {
         print(box.messages.length())
     }
 }
@@ -621,8 +621,8 @@ void main() {
 ```text
 error: a `lock` given a token has a `cancelled` block, which runs when the token is cancelled before the condition holds
   --> example.sg:8:5
- 8 |     lock (read limit.token()) inbox as box when box.messages.length() > 0 {
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 8 |     lock (limit.token()) inbox as box when box.messages.length() > 0 {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   hint: `} cancelled { ... }` after the block, on the line of its `}`
 ```
 

@@ -8,7 +8,7 @@ struct Owner : ILender {
     string text
 
     read string lend(ref this) {
-        return read this.text
+        return this.text
     }
 }
 

@@ -56,16 +56,16 @@ void main() {
     var q = Point { x = 3, y = 4 }
     var r = Point { x = 4, y = 3 }
     var at = HashSet<At>()
-    _ = at.add(At { point = read p })
-    _ = at.add(At { point = read q })
-    _ = at.add(At { point = read r })
+    _ = at.add(At { point = p })
+    _ = at.add(At { point = q })
+    _ = at.add(At { point = r })
     print(at.length())
     var spots = HashSet<Spot>()
-    _ = spots.add(Spot { point = read p })
+    _ = spots.add(Spot { point = p })
     _ = spots.add(Spot { point = null })
-    print(spots.contains(read Spot { point = read q }))
-    print(spots.contains(read Spot { point = null }))
-    print(spots.contains(read Spot { point = read r }))
+    print(spots.contains(Spot { point = q }))
+    print(spots.contains(Spot { point = null }))
+    print(spots.contains(Spot { point = r }))
 
     // A struct that holds one, a value that is an owned string, and `[]` on a key that is there.
     var pairs = HashMap<Pair, string>()
@@ -81,8 +81,8 @@ void main() {
     var a = (1, "one".clone())
     var b = (1, "one".clone())
     var both = HashMap<Both, int>()
-    both.add(Both { both = read a }, 1)
-    print(both.get(read Both { both = read b }) ?? -1)
+    both.add(Both { both = a }, 1)
+    print(both.get(Both { both = b }) ?? -1)
 
     // A variant that carries one.
     var tokens = HashSet<Token>()
@@ -120,6 +120,6 @@ void main() {
     // A list of them as a key, looked up by a list made of other pieces.
     var lists = HashSet<List<Word>>()
     _ = lists.add(List<Word> { Word { text = input[0..5], note = null }, Word { text = "beta", note = null } })
-    print(lists.contains(read List<Word> { Word { text = "alpha", note = null }, Word { text = input[6..10], note = null } }))
-    print(lists.contains(read List<Word> { Word { text = "beta", note = null }, Word { text = "alpha", note = null } }))
+    print(lists.contains(List<Word> { Word { text = "alpha", note = null }, Word { text = input[6..10], note = null } }))
+    print(lists.contains(List<Word> { Word { text = "beta", note = null }, Word { text = "alpha", note = null } }))
 }

@@ -13,7 +13,7 @@ async Result<int, IoError> serve(TcpStream conn) {
 }
 
 async Result<void, IoError> ask(string address) {
-    var conn = try await TcpStream.connectAsync(read address)
+    var conn = try await TcpStream.connectAsync(address)
     var reader = conn.reader()
     try await conn.writeBytesAsync("first\r\nsecond\n".asBytes())
     try await conn.writeBytesAsync("thi".asBytes())
@@ -71,7 +71,7 @@ async Result<void, IoError> cancelled(read TcpListener listener, read string add
     try await client.writeBytesAsync("half ".asBytes())
     var line = ""
     var soon = CancellationSource.after(30)
-    match await reader.readLineAsync(ref line, read soon.token()) {
+    match await reader.readLineAsync(ref line, soon.token()) {
         Ok(_) => print($"line: {line}")
         Error(cause) => print($"error: {cause}")
     }
@@ -89,8 +89,8 @@ async Result<void, IoError> main() {
     var count = try await serve(conn)
     try await client
     print($"{count} lines")
-    try await limited(read listener, read address)
-    try await some(read listener, read address)
-    try await cancelled(read listener, read address)
+    try await limited(listener, address)
+    try await some(listener, address)
+    try await cancelled(listener, address)
     return Ok()
 }

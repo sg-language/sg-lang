@@ -62,7 +62,7 @@ Result<string, IoError> until(ref StreamReader screen, read string want) {
         if !try screen.readLine(ref line) {
             break
         }
-        var shown = plain(read line)
+        var shown = plain(line)
         if shown.length() > 0 {
             seen = $"{seen}{shown}\n".toString()
         }
@@ -80,7 +80,7 @@ Result<string, IoError> rest(ref StreamReader screen) {
 
 Result<void, IoError> main() {
     // Raw: the bytes come one by one, none is shown back, Ctrl-C is a byte.
-    var process = try tool(read List<string> { "raw=3", "line" }).start()
+    var process = try tool(List<string> { "raw=3", "line" }).start()
     var screen = process.takeTerminalReader() ?? panic("asked for with terminal")
     var keys = process.takeTerminalWriter() ?? panic("asked for with terminal")
     var made = try until(ref screen, "raw")

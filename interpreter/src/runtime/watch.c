@@ -1087,7 +1087,7 @@ static void sg_fw_stop(int64_t id) {
     free(w);
 }
 #if SG_FW_ASYNC
-/* `await System.watchWaitAsync(watcher, read token)`, in the frame of the task: `state` is
+/* `await System.watchWaitAsync(watcher, token)`, in the frame of the task: `state` is
    SG_WAITING, SG_OVER (a change is kept, or the folder is gone) or SG_CANCELLED. */
 typedef struct sg_fw_wait { sg_wait w; sg_fw* x; int state; } sg_fw_wait;
 /* The lock of the watcher is held, and a change came: the task that awaits one goes on. */

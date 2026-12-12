@@ -16,7 +16,7 @@ void main() {
     var other = share numbers
     print(same(numbers, other))
     print(other[1])
-    var kept = keep(read numbers)
+    var kept = keep(numbers)
     print(same(kept, numbers))
 
     var ages = new shared HashMap<string, int>()

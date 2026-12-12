@@ -186,8 +186,8 @@ Result<int, string> portOf(read string text) {
 }
 
 void main() {
-    print(doubleFirst(read List<int> { 21 }))
-    print(doubleFirst(read List<int>()))
+    print(doubleFirst(List<int> { 21 }))
+    print(doubleFirst(List<int>()))
     match portOf("80x") {
         Ok(port) => print(port)
         Error(why) => print(why)

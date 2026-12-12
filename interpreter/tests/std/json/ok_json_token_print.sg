@@ -5,7 +5,7 @@ void main() {
     string text = "[{\"id\": 1.50, \"a\\\"b\": [true, false, null, \"x\\ny\\u0001ş\"]}, -0, 1e400]"
     var r = JsonReader()
     while true {
-        match r.next(read text.asBytes()) {
+        match r.next(text.asBytes()) {
             Ok(t) => {
                 print(t)
                 if t == JsonToken.End {

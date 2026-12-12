@@ -86,9 +86,9 @@ EXAMPLES
 
          void main() {
              var animals = List<string> { "cat", "lion", "tiger" }
-             print(firstLong(read animals) ?? "none")
+             print(firstLong(animals) ?? "none")
              var short = List<string> { "ox" }
-             print(firstLong(read short) ?? "none")
+             print(firstLong(short) ?? "none")
          }
 
          tiger
@@ -193,7 +193,7 @@ EXAMPLES
 
          void main() {
              var names = List<string> { "Ada", "Grace", "Linus" }
-             print(longest(read names))
+             print(longest(names))
              print(longer("Ada", "Grace"))
          }
 
@@ -302,25 +302,6 @@ WHAT THE COMPILER REFUSES
    A borrow of a variable of the function
          read string made() {
              var text = "Pasha".clone()
-             return read text
-         }
-
-         void main() {
-             print(made())
-         }
-
-         error: this returns a borrow of `text`, and `text` is gone when the function returns
-           --> example.sg:3:12
-          3 |     return read text
-            |            ^^^^^^^^^
-           hint: return the value itself instead of a borrow of it
-
-     Written string made() with return text, the function gives the text
-     itself to the caller. Written return text in read string made(), the
-     message says the same before anything is lent:
-
-         read string made() {
-             var text = "Pasha".clone()
              return text
          }
 
@@ -334,6 +315,9 @@ WHAT THE COMPILER REFUSES
           3 |     return text
             |            ^^^^
            hint: return the value itself: `string made(...)`
+
+     Written string made() with return text, the function gives the text
+     itself to the caller.
 
    A borrow of two parameters, with no from
          read string longer(read string a, read string b) {

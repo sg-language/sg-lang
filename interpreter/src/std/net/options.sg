@@ -369,7 +369,7 @@ Result<uint, IoError> interfaceOf(read string name) {
     if name.length() == 0 || name.contains(']') || name.contains('%') {
         return Error(IoError.NotFound)
     }
-    match SocketAddress.parse(read $"[fe80::1%{name}]:0".toString()) {
+    match SocketAddress.parse($"[fe80::1%{name}]:0".toString()) {
         Ok(at) => return Ok(at.scope())
         Error(_) => return Error(IoError.NotFound)
     }
@@ -386,7 +386,7 @@ Result<SocketAddress, IoError> addressOf(read string address) {
     } else {
         text.write(address)
     }
-    match SocketAddress.parse(read text) {
+    match SocketAddress.parse(text) {
         Ok(at) => return Ok(at)
         Error(_) => return Error(IoError.HostNotFound)
     }

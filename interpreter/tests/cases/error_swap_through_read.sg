@@ -6,5 +6,5 @@ void exchange(read int a, ref int b) {
 void main() {
     var x = 1
     var y = 2
-    exchange(read x, ref y)
+    exchange(x, ref y)
 }

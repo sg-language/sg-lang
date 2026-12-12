@@ -85,8 +85,8 @@ as Dapper reads them; and a command that cannot be written with a value inside i
    3112](../../decisions/2026-12-08.md#commands-of-a-database)): one pool, in `std`, with the defaults below.*
 
    ```sg
-   var db = try await DbSource.openAsync(read drivers, read settings.database.url, PoolOptions { max = 50 })
-   var conn = try await db.connectAsync(read ctx.aborted)
+   var db = try await DbSource.openAsync(drivers, settings.database.url, PoolOptions { max = 50 })
+   var conn = try await db.connectAsync(ctx.aborted)
    var orders = try await conn.queryAsync<Order>($"select id, customer from orders where customer = {name}")
    ```
 
@@ -114,10 +114,10 @@ as Dapper reads them; and a command that cannot be written with a value inside i
 
    ```sg
    // one command: a connection of the pool for it alone
-   Order? order = try await shop.db.queryFirstAsync<Order>($"select ... where id = {id}", read ctx.aborted)
+   Order? order = try await shop.db.queryFirstAsync<Order>($"select ... where id = {id}", ctx.aborted)
 
    // what must run on one connection: taken, and given back when conn ends
-   var conn = try await shop.db.connectAsync(read ctx.aborted)
+   var conn = try await shop.db.connectAsync(ctx.aborted)
    var tx = try await conn.beginAsync(Isolation.ReadCommitted)
    ```
 
@@ -158,7 +158,7 @@ as Dapper reads them; and a command that cannot be written with a value inside i
    if since is not null {
        sql = $"{sql} and placed >= {since}"
    }
-   var orders = try await db.queryAsync<Order>(sql, read ctx.aborted)
+   var orders = try await db.queryAsync<Order>(sql, ctx.aborted)
    // sent as: select ... where true and customer = $1 and placed >= $2, with customer and since apart
    ```
 
@@ -234,7 +234,7 @@ as Dapper reads them; and a command that cannot be written with a value inside i
     rolled back, as sqlx's is when dropped. Savepoints by name (`savepointAsync`, `rollbackToAsync`,
     `releaseAsync`), the isolation levels of SQL, read only and deferrable where the database has them.
 
-15. **A transaction tried again when the database says it may work.** `db.transactionAsync(read work)` takes a lent
+15. **A transaction tried again when the database says it may work.** `db.transactionAsync(work)` takes a lent
     async function that does the work in a transaction, and runs it again, a few times with a pause that grows,
     when the database refuses it for a conflict that a second try may not meet (a failure of serialization, a
     deadlock), as EF Core's strategy of execution does. Only the work of the function is run again, so what it does
@@ -278,9 +278,9 @@ as Dapper reads them; and a command that cannot be written with a value inside i
     procedure a `call`, written in `SqlText` as any command, their arguments parameters:
 
     ```sg
-    long total = try await db.queryValueAsync<long>($"select order_total({id})", read ctx.aborted)
-    var lines = try await db.queryAsync<Line>($"select * from order_lines({id})", read ctx.aborted)
-    _ = try await db.executeAsync($"call close_day({day})", read ctx.aborted)
+    long total = try await db.queryValueAsync<long>($"select order_total({id})", ctx.aborted)
+    var lines = try await db.queryAsync<Line>($"select * from order_lines({id})", ctx.aborted)
+    _ = try await db.executeAsync($"call close_day({day})", ctx.aborted)
 
     // archive_orders(before date, out archived bigint): its out parameter comes back as a row
     Archived? archived = try await db.queryFirstAsync<Archived>($"call archive_orders({before}, null)",

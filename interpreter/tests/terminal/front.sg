@@ -8,7 +8,7 @@
 // Whether the group of the program `id` is the one in front at its terminal.
 bool inFront(int id) {
     var look = Command("sh")
-    look.args(read List<string> { "-c", $"ps -o pgid= -o tpgid= -p {id}".toString() })
+    look.args(List<string> { "-c", $"ps -o pgid= -o tpgid= -p {id}".toString() })
     var seen = look.output() ?? ""
     var words = List<string>()
     for word in seen.split(' ') {
@@ -24,14 +24,14 @@ Result<void, IoError> main() {
     var me = Process.currentId()
     print($"me in front: {inFront(me)}")
     var looking = Command("sh")
-    looking.args(read List<string> { "-c", "ps -o pgid= -o tpgid= -p $$ | awk '{print \"child in front:\", ($1 == $2)}'" })
+    looking.args(List<string> { "-c", "ps -o pgid= -o tpgid= -p $$ | awk '{print \"child in front:\", ($1 == $2)}'" })
     looking.foreground()
     print($"status: {looking.status() is Ok(_)}")
     print($"me in front again: {inFront(me)}")
 
     var job = Command("sh")
     _ = File.delete("front-went-on")
-    job.args(read List<string> { "-c", "kill -TSTP $$; echo resumed; while [ ! -e front-went-on ]; do sleep 0.01; done" })
+    job.args(List<string> { "-c", "kill -TSTP $$; echo resumed; while [ ! -e front-went-on ]; do sleep 0.01; done" })
     job.foreground()
     var process = try job.start()
     var paused = try process.waitChange()
@@ -39,7 +39,7 @@ Result<void, IoError> main() {
     print($"me in front while it is paused: {inFront(me)}")
     try Terminal.takeBack()
     print($"me in front after takeBack: {inFront(me)}")
-    try Terminal.giveTo(read process)
+    try Terminal.giveTo(process)
     print($"the job in front: {inFront(process.id())}")
     process.signalGroup(Signal.Continue)
     // The job writes `resumed` at the same terminal once it goes on; the change it made is
@@ -53,7 +53,7 @@ Result<void, IoError> main() {
     print(ended)
     try Terminal.takeBack()
     print($"me in front at the end: {inFront(me)}")
-    var gone = Terminal.giveTo(read process)
+    var gone = Terminal.giveTo(process)
     print($"giving it to a group with no program left: {gone is Error(NotFound)}")
     var status = try process.wait()
     print(status)

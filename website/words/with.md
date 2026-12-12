@@ -144,7 +144,7 @@ Point shifted(read Point p) {
 
 void main() {
     var p = Point { x = 1, y = 2 }
-    print(shifted(read p))
+    print(shifted(p))
     print(p)
 }
 ```
@@ -417,7 +417,7 @@ Label bigger(read Label label) {
 
 void main() {
     var title = Label { text = "Report", size = 12 }
-    print(bigger(read title).size)
+    print(bigger(title).size)
 }
 ```
 

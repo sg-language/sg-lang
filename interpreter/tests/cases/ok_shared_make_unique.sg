@@ -33,7 +33,7 @@ void main(List<string> args) {
     var big = new shared List<int>()
     int n = 100000
     if args.length() > 0 {
-        n = int.parse(read args[0]) ?? n
+        n = int.parse(args[0]) ?? n
     }
     grow(ref big, n)
     print($"grown {big.length()}")

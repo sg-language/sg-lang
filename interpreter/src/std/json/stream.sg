@@ -655,7 +655,7 @@ struct JsonGather {
             TooDeep(_) => return JsonError { line = line, column = column, kind = JsonErrorKind.TooDeep(this.limit) }
             _ => {}
         }
-        return JsonError { line = line, column = column, kind = jsonSameKind(read wrong.kind) }
+        return JsonError { line = line, column = column, kind = jsonSameKind(wrong.kind) }
     }
 }
 

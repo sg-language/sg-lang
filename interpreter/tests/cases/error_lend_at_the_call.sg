@@ -1,0 +1,109 @@
+// An argument given to a `read T` parameter is lent with no word at the call, and what a borrow
+// is refused for is refused as before: a `ref` beside it, a move of the same value in the call,
+// a value with no name kept, a bit field, a task that would outlive it. A value given to a
+// parameter that owns still moves. Where the argument chooses between values, `read` says
+// which of them are looked at.
+struct Flags {
+    int low : 4
+    int high : 4
+}
+
+void show(read string text) {
+    print(text)
+}
+
+void grow(ref string to, read string from) {
+    to.write(from)
+}
+
+string consume(string text) {
+    return text
+}
+
+void both(read string a, string b) {
+    print($"{a} {b}")
+}
+
+read string pick(read string a, read string b) from a, b {
+    return a.length() > b.length() ? a : b
+}
+
+string make() {
+    return "made".clone()
+}
+
+void weigh(read int n) {
+    print(n)
+}
+
+void keep(string text) {
+    print(text)
+}
+
+async void work(read string text) {
+    print(text)
+}
+
+void besideRef() {
+    string s = "one"
+    grow(ref s, s)
+}
+
+void movedInTheCall() {
+    string s = "one"
+    both(s, consume(s))
+}
+
+void noNameKept() {
+    var kept = read pick(make(), make())
+    show(kept)
+}
+
+void bitField() {
+    var flags = Flags { low = 1, high = 2 }
+    weigh(flags.low)
+}
+
+void movedBefore() {
+    string s = "one"
+    keep(s)
+    show(s)
+}
+
+void taskOfItsOwn() {
+    string s = "one"
+    var task = work(s)
+    s.write("x")
+    task.wait()
+}
+
+void lentAndGiven() {
+    string s = "one"
+    string t = "two"
+    both(s, s)
+    show(t)
+}
+
+void changedWhileKept() {
+    var names = List<string> { "a".clone() }
+    show(names[0])
+    var first = read names[0]
+    names.add("b".clone())
+    show(first)
+}
+
+void chosenByFallback() {
+    string s = "one"
+    string? maybe = null
+    show(maybe ?? s)
+}
+
+void chosenByTest() {
+    string s = "one"
+    string t = "two"
+    show(s.length() > 2 ? s : t)
+}
+
+void main() {
+    besideRef()
+}

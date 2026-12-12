@@ -1,0 +1,8 @@
+// A path is lent: the call does not take the text.
+void main() {
+    var path = "no-such-file.txt".clone()
+    match File.readText(path) {
+        Ok(text) => print(text)
+        Error(_) => print($"no {path}")
+    }
+}

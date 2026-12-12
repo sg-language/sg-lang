@@ -74,7 +74,7 @@ async Result<int, IoError> failing() {
 async Result<int, Cancelled> stuck(Channel<int> never) {
     var source = CancellationSource()
     var token = source.token()
-    return await select (read token) {
+    return await select (token) {
         never.receive() as n => Ok(n)
         ended => Ok(-1)
         cancelled => Error(Cancelled { })
@@ -115,7 +115,7 @@ async void main() {
     var silent = Channel<int>(1)
     var keep = silent.sender()
     var limit = CancellationSource.after(20)
-    var answer = await select (read limit.token()) {
+    var answer = await select (limit.token()) {
         silent.receive() as n => n
         ended => -1
         cancelled => -2

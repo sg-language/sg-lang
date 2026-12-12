@@ -16,5 +16,5 @@ public int countBits(ulong n) {
 
 public uint checksum(read string text) {
     var c = CString.from(text) ?? return 0
-    return unsafe crc_of(read c)
+    return unsafe crc_of(c)
 }

@@ -61,7 +61,7 @@ void main() {
         print(unsafe opterr)
     }
     var tagged = Tagged { tag = 7, value = -5, mask = 0xffff }
-    print(unsafe tagged_value(read tagged))
+    print(unsafe tagged_value(tagged))
     print((ulong)unsafe long_bits() == (ulong)Memory.sizeOf<CLong>() * 8)
     print(bits.countBits(0xf0f0))
     print(bits.checksum("hello"))

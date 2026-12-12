@@ -21,7 +21,7 @@ void close(TcpListener listener) {
 }
 
 async Result<void, IoError> late(string address) {
-    match await TcpStream.connectAsync(read address) {
+    match await TcpStream.connectAsync(address) {
         Ok(_) => print("async: connected")
         Error(cause) => print($"async: {cause}")
     }
@@ -35,7 +35,7 @@ async Result<void, IoError> late(string address) {
 Result<void, IoError> main() {
     var listener = try TcpListener.bind("127.0.0.1:0")
     var taken = $"127.0.0.1:{listener.port()}".toString()
-    told("taken", TcpListener.bind(read taken))
+    told("taken", TcpListener.bind(taken))
     told("no port", TcpListener.bind("127.0.0.1"))
     told("port too big", TcpListener.bind("127.0.0.1:65536"))
     told("a name", TcpListener.bind("example.com:80"))
@@ -46,7 +46,7 @@ Result<void, IoError> main() {
     tell("brackets left open", TcpStream.connect("[::1:80"))
     close(listener)
     var nobody = "127.0.0.1:1".clone()
-    tell("nobody listens", TcpStream.connect(read nobody))
+    tell("nobody listens", TcpStream.connect(nobody))
     var task = late(nobody)
     try task.wait()
     return Ok()

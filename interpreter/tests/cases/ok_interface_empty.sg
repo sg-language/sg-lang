@@ -13,7 +13,7 @@ struct Tag : IMarkedName {
     string text
 
     read string name(read this) {
-        return read this.text
+        return this.text
     }
 }
 
@@ -22,10 +22,10 @@ void mark<T>(read T value) where T : IMarked {
 }
 
 void show<T>(read T value) where T : IMarkedName {
-    mark(read value)
+    mark(value)
     print(value.name())
 }
 
 void main() {
-    show(read Tag { text = "one" })
+    show(Tag { text = "one" })
 }

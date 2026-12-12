@@ -1,10 +1,10 @@
-error: `read body` borrows from a place that `ref w` holds a `ref` borrow of, and one call is not given both
+error: `body` borrows from a place that `ref w` holds a `ref` borrow of, and one call is not given both
   a `ref` borrow is the only one of its place: what is changed through it would change under the other
   --> error_ref_holder_beside_read_in_call.sg:16:18
- 16 |     drive(ref w, read body)
-    |                  ^^^^^^^^^
+ 16 |     drive(ref w, body)
+    |                  ^^^^
   the `ref` borrow:
   --> error_ref_holder_beside_read_in_call.sg:16:11
- 16 |     drive(ref w, read body)
+ 16 |     drive(ref w, body)
     |           ^^^^^
   hint: give a copy (`.clone()`), or use the two one after the other

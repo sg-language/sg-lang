@@ -15,5 +15,5 @@ void show(read Person p) {
 
 void main() {
     var p = Person { name = Name { text = "Ada" } }
-    show(read p)
+    show(p)
 }

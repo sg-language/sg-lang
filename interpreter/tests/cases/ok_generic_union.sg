@@ -167,7 +167,7 @@ void main() {
     }
 
     // In a generic struct, in a list, in a map, in a tuple, in an array, behind `?`.
-    print(present(read three))
+    print(present(three))
     var holder = Holder<int> { held = three, all = List<Option<int>>() }
     holder.all.add(Option.Some(9))
     holder.all.add(Option<int>.None)
@@ -204,10 +204,10 @@ void main() {
     print(boxed.isSome())
 
     // A generic function.
-    print(present(read holder.held))
-    print(present(read Option<string>.None))
+    print(present(holder.held))
+    print(present(Option<string>.None))
     var numbers = List<long> { 5, 6 }
-    print(first(read numbers).orElse(0))
+    print(first(numbers).orElse(0))
     var empty = List<long>()
-    print(first(read empty).orElse(-1))
+    print(first(empty).orElse(-1))
 }

@@ -45,10 +45,10 @@ Result<void, IoError> main() {
     var text = try Stdin.readText()
     var counts = Counts { values = 0, strings = 0, bytes = 0, numbers = 0, wholeSum = 0 }
     for round in 0..5 {
-        match Json.parse(read text) {
+        match Json.parse(text) {
             Ok(value) => {
                 if round == 4 {
-                    walk(read value, ref counts)
+                    walk(value, ref counts)
                 }
             }
             Error(e) => {

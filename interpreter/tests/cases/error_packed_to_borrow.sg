@@ -10,5 +10,5 @@ void show(read long size) {
 
 void main() {
     var header = Header { kind = 1, size = 2 }
-    show(read header.size)
+    show(header.size)
 }

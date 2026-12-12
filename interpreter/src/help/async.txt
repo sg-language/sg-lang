@@ -55,9 +55,8 @@ DESCRIPTION
 
      A task started without await follows the rule of every task: what it is
      given owns all it holds, so no borrow goes to it, and a shared value goes
-     as one more owner. await f(read xs) ends before the caller goes on, so it
-     may borrow. Every task is waited for, on every path, with await or with
-     wait.
+     as one more owner. await f(xs) ends before the caller goes on, so it may
+     borrow. Every task is waited for, on every path, with await or with wait.
 
      An async function is not a value: it is called by its name, not kept in a
      variable or given to Task.run. It goes by its name to a read async Func
@@ -237,7 +236,7 @@ EXAMPLES
 
    A time limit
          async Result<int, Cancelled> slowAnswer(int ms, read CancellationToken token) {
-             try await Task.delay(ms, read token)
+             try await Task.delay(ms, token)
              return Ok(42)
          }
 
@@ -245,8 +244,8 @@ EXAMPLES
              var limit = CancellationSource()
              limit.cancelAfter(100)
              var token = limit.token()
-             print(await slowAnswer(20, read token) ?? -1)
-             print(await slowAnswer(500, read token) ?? -1)
+             print(await slowAnswer(20, token) ?? -1)
+             print(await slowAnswer(500, token) ?? -1)
              print(token.isCancelled())
          }
 
@@ -278,7 +277,7 @@ WHAT THE COMPILER REFUSES
 
    A call that holds the thread
          nint size(read string path) {
-             var text = File.readText(read path) ?? ""
+             var text = File.readText(path) ?? ""
              return text.length()
          }
 
@@ -297,7 +296,7 @@ WHAT THE COMPILER REFUSES
              |           ^^^^^^
            `report` calls `size`, which does `File.readText` here:
            --> example.sg:2:21
-          2 |     var text = File.readText(read path) ?? ""
+          2 |     var text = File.readText(path) ?? ""
             |                     ^^^^^^^^
            hint: a function that does it runs on a thread of its own with `await Task.run(work, x)`
 
@@ -316,15 +315,15 @@ WHAT THE COMPILER REFUSES
 
          async void main() {
              var numbers = List<int> { 1, 2, 3 }
-             var task = total(read numbers)
+             var task = total(numbers)
              print(await task)
          }
 
          error: `total` takes a `read List<int>` here, and a call without `await` starts it as a task of its own, which this cannot go to: a `read List<int>` is a borrow, and the task could outlive what it borrows from
            --> example.sg:12:22
-          12 |     var task = total(read numbers)
-             |                      ^^^^^^^^^^^^
-           hint: `await total(read numbers)` runs it as part of this task, where it can borrow
+          12 |     var task = total(numbers)
+             |                      ^^^^^^^
+           hint: `await total(numbers)` runs it as part of this task, where it can borrow
 
    An async function kept as a value
          async int answer() {

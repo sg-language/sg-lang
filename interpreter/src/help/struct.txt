@@ -208,7 +208,7 @@ EXAMPLES
 
          void main() {
              var mix = Playlist { name = "Morning", songs = List<string> { "Intro", "Sunrise" } }
-             print(totalLength(read mix))
+             print(totalLength(mix))
              var songs = mix.songs
              print(mix.name)
              print(songs)
@@ -330,7 +330,7 @@ WHAT THE COMPILER REFUSES
              |          ^^^
 
      play takes the playlist and lets it go when it ends. To keep it, play
-     takes read Playlist and the call writes play(read mix).
+     takes read Playlist and the call writes play(mix).
 
    A struct with a field moved out
          struct Playlist {

@@ -302,7 +302,7 @@ int firstOver(read List<int> xs, int limit) {
 
 void main() {
     var xs = List<int> { 3, 8, 12 }
-    print(firstOver(read xs, 5))
+    print(firstOver(xs, 5))
 }
 ```
 
@@ -340,7 +340,7 @@ error: `name` is moved inside a loop, so the next iteration cannot use it
 ```
 
 `keep` takes the text, so the second round would have none. `keep(name.clone())` gives each round a copy; a
-`keep(read string s)`, called `keep(read name)`, would only borrow it.
+`keep(read string s)`, called `keep(name)`, would only borrow it.
 
 ### `{` on a line of its own
 

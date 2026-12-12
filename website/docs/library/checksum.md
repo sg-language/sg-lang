@@ -34,7 +34,7 @@ void main() {
     print($"{c.value():x8}")
 
     var none = List<byte>()
-    print($"{Crc32.of(read none):x8}")
+    print($"{Crc32.of(none):x8}")
 }
 ```
 

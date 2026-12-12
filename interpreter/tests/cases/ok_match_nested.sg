@@ -43,6 +43,6 @@ void main() {
         Empty => 0
     }
     print(n)
-    print(f("ab", read Shape.Circle(5)) ?? "failed")
-    print(f("", read Shape.Empty) ?? "failed")
+    print(f("ab", Shape.Circle(5)) ?? "failed")
+    print(f("", Shape.Empty) ?? "failed")
 }

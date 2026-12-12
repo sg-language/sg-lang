@@ -6,7 +6,7 @@ void main() {
     var all = List<Word>()
     if true {
         var text = "hello world, a long text that lives on the heap".clone()
-        all = List<Word> { Word { text = read text } }
+        all = List<Word> { Word { text = text } }
     }
     print(all[0].text)
 }

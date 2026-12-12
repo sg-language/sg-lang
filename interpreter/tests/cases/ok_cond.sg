@@ -37,8 +37,8 @@ void main() {
     print(other ?? "none")
     var n = x < 0 ? null : x
     print(n ?? 0)
-    print(describe(read Shape.Circle(3)))
-    print(describe(read Shape.Empty))
+    print(describe(Shape.Circle(3)))
+    print(describe(Shape.Empty))
     print(width(Point { x = 4, y = 2 }))
     print(width(null))
     var r = int.parse("12")

@@ -26,10 +26,10 @@ none. The two types are in `std.net`, and a program names them with no `use` lin
 ```sg
 Result<void, IoError> main() {
     var socket = try UdpSocket.bind("127.0.0.1:0")
-    try UdpOptions.setTimeToLive(read socket, 16)
-    try UdpOptions.setReceiveBufferSize(read socket, 1048576)
-    print(try UdpOptions.receiveBufferSize(read socket) >= 1048576)
-    match UdpOptions.setTimeToLive(read socket, 0) {
+    try UdpOptions.setTimeToLive(socket, 16)
+    try UdpOptions.setReceiveBufferSize(socket, 1048576)
+    print(try UdpOptions.receiveBufferSize(socket) >= 1048576)
+    match UdpOptions.setTimeToLive(socket, 0) {
         Ok => print("set")
         Error(cause) => print(cause)
     }
@@ -49,9 +49,9 @@ they hold, and they are refused one it holds (`AddressInUse`, and `PermissionDen
 Result<void, IoError> main() {
     var first = try UdpOptions.bindShared("127.0.0.1:0")
     var port = first.port()
-    var second = try UdpOptions.bindShared(read $"127.0.0.1:{port}".toString())
+    var second = try UdpOptions.bindShared($"127.0.0.1:{port}".toString())
     print(second.port() == port)
-    match UdpSocket.bind(read $"127.0.0.1:{port}".toString()) {
+    match UdpSocket.bind($"127.0.0.1:{port}".toString()) {
         Ok(_) => print("bound")
         Error(cause) => print(cause)
     }
@@ -83,7 +83,7 @@ Several programs listen for mDNS on port 5353 at once, each with a shared port t
 Result<void, IoError> main() {
     var socket = try UdpOptions.bindShared(":5353")
     var group = try SocketAddress.parse("224.0.0.251:5353")
-    try Multicast.join(read socket, group, null)
+    try Multicast.join(socket, group, null)
     var buffer = byte[9000]
     var got = try socket.receiveFrom(ref buffer)
     print($"{got.count} bytes from {got.from}")

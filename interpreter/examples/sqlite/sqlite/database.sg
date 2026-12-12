@@ -84,7 +84,7 @@ public struct Database : IDisposable {
         var name = try cText(path)
         raw sqlite3 db = null
         // 6: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE.
-        var code = unsafe sqlite3_open_v2(read name, ref db, 6, null)
+        var code = unsafe sqlite3_open_v2(name, ref db, 6, null)
         if code != 0 {
             if db == null {
                 return Error(codeError(code))
@@ -109,7 +109,7 @@ public struct Database : IDisposable {
     public Result<void, SqliteError> execute(read this, read string sql) {
         var text = try cText(sql)
         raw byte message = null
-        var code = unsafe sqlite3_exec(this.handle, read text, null, null, ref message)
+        var code = unsafe sqlite3_exec(this.handle, text, null, null, ref message)
         return this.failed(code, message)
     }
 
@@ -118,7 +118,7 @@ public struct Database : IDisposable {
         var text = try cText(sql)
         var collected = Collected { rows = List<List<string?>>(), notText = false }
         raw byte message = null
-        var code = unsafe sqlite3_exec(this.handle, read text, collectRow, Memory.addressOf(ref collected), ref message)
+        var code = unsafe sqlite3_exec(this.handle, text, collectRow, Memory.addressOf(ref collected), ref message)
         if collected.notText {
             unsafe sqlite3_free((raw void)message)
             return Error(SqliteError { code = 20, message = "a column that is not UTF-8 text" })
@@ -166,7 +166,7 @@ public struct Database : IDisposable {
 public Result<string, SqliteError> quote(read string text) {
     var value = try cText(text)
     var format = try cText("%Q")
-    var made = unsafe sqlite3_mprintf(read format, read value)
+    var made = unsafe sqlite3_mprintf(format, read value)
     if made == null {
         return Error(codeError(7))
     }

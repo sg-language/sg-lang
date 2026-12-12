@@ -92,8 +92,8 @@ void main() {
     // Values that borrow: each place holds what the other borrowed.
     var one = "one".clone()
     var two = "two".clone()
-    var v = View { text = read one }
-    var w = View { text = read two }
+    var v = View { text = one }
+    var w = View { text = two }
     swap(ref v, ref w)
     print($"{v.text} {w.text}")
 

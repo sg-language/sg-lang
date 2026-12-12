@@ -21,7 +21,7 @@ void main() {
     for x in ref xs {
         x = $"{x}!".toString()
     }
-    print(longest(read xs))
+    print(longest(xs))
     xs.clear()
     var n = 1
     var r = ref n

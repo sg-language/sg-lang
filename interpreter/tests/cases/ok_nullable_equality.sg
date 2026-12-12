@@ -94,7 +94,7 @@ void main() {
         print(a == three)
         print(name == "Ada")
     }
-    print(alike(read three, read name, "Ada".clone()))
+    print(alike(three, name, "Ada".clone()))
     print(alike(null, null, null))
     print(name ?? "none")
     print(plain)

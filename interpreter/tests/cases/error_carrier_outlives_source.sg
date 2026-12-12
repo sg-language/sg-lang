@@ -8,7 +8,7 @@ Word first(read string input) from input {
 
 void main() {
     var text = "abc".clone()
-    var word = first(read text)
+    var word = first(text)
     text = "changed".clone()
     print(word.text)
 }

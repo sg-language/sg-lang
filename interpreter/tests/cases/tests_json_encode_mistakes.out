@@ -31,8 +31,8 @@ panic: JsonWriter: the key of a map is a text, a whole number or a variant of an
 FAIL  a struct as the key
 panic: JsonWriter: the key of a map is a text, a whole number or a variant of an enum
   --> tests_json_encode_mistakes.sg:29:17
- 29 |                 to.beginStruct(read Names)
-    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 29 |                 to.beginStruct(Names)
+    |                 ^^^^^^^^^^^^^^^^^^^^^
 FAIL  bytes as the key
 panic: JsonWriter: the key of a map is a text, a whole number or a variant of an enum
   --> tests_json_encode_mistakes.sg:33:17
@@ -81,18 +81,18 @@ panic: JsonWriter.endMap: the last name has no value yet
 FAIL  a field named outside a struct
 panic: JsonWriter.field: a field is named in a struct or a variant, before each of its values
   --> tests_json_encode_mistakes.sg:63:19
- 63 |             12 => to.field(read Names, 0)
-    |                   ^^^^^^^^^^^^^^^^^^^^^^^
+ 63 |             12 => to.field(Names, 0)
+    |                   ^^^^^^^^^^^^^^^^^^
 FAIL  a field named in a list
 panic: JsonWriter.field: a field is named in a struct or a variant, before each of its values
   --> tests_json_encode_mistakes.sg:66:17
- 66 |                 to.field(read Names, 0)
-    |                 ^^^^^^^^^^^^^^^^^^^^^^^
+ 66 |                 to.field(Names, 0)
+    |                 ^^^^^^^^^^^^^^^^^^
 FAIL  a field named twice
 panic: JsonWriter.field: the field before it has no value yet
   --> tests_json_encode_mistakes.sg:71:17
- 71 |                 to.field(read Names, 1)
-    |                 ^^^^^^^^^^^^^^^^^^^^^^^
+ 71 |                 to.field(Names, 1)
+    |                 ^^^^^^^^^^^^^^^^^^
 FAIL  a value of a struct with no field named
 panic: JsonWriter: a value of an object is written after its name: `name` comes first
   --> tests_json_encode_mistakes.sg:75:17
@@ -116,28 +116,28 @@ panic: JsonWriter: the value has ended, and nothing is written after it
 FAIL  a struct left open
 panic: Json.encode: the value has not ended: 1 of its arrays and objects are open
   --> tests_json_encode_mistakes.sg:118:11
- 118 |     print(Json.encode(read Mistake { which = which }) ?? "an error")
-     |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 118 |     print(Json.encode(Mistake { which = which }) ?? "an error")
+     |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 FAIL  a struct left open, to a stream
 panic: Json.encodeTo: the value has not ended: 1 of its arrays and objects are open
   --> tests_json_encode_mistakes.sg:123:11
- 123 |     match Json.encodeTo(ref stream, read Mistake { which = which }) {
-     |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 123 |     match Json.encodeTo(ref stream, Mistake { which = which }) {
+     |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 FAIL  a field left with no value
 panic: Json.encode: the last name has no value yet
   --> tests_json_encode_mistakes.sg:118:11
- 118 |     print(Json.encode(read Mistake { which = which }) ?? "an error")
-     |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 118 |     print(Json.encode(Mistake { which = which }) ?? "an error")
+     |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 FAIL  no value at all
 panic: Json.encode: no value is written yet
   --> tests_json_encode_mistakes.sg:118:11
- 118 |     print(Json.encode(read Mistake { which = which }) ?? "an error")
-     |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 118 |     print(Json.encode(Mistake { which = which }) ?? "an error")
+     |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 FAIL  no value at all, to a stream
 panic: Json.encodeTo: no value is written yet
   --> tests_json_encode_mistakes.sg:123:11
- 123 |     match Json.encodeTo(ref stream, read Mistake { which = which }) {
-     |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 123 |     match Json.encodeTo(ref stream, Mistake { which = which }) {
+     |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 FAIL  a type written where a name is waited for
 panic: JsonWriter: a value of an object is written after its name: `name` comes first
   --> tests_json_encode_mistakes.sg:84:17

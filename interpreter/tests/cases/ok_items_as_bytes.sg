@@ -59,7 +59,7 @@ void main() {
     // The length, and what a list grows and shrinks by.
     shorts.add(-32768)
     shorts.add(32767)
-    shorts.addAll(read short[2] { 1, 2 })
+    shorts.addAll(short[2] { 1, 2 })
     var more = short[3] { 5, 6, 7 }
     shorts.addAll(more[1..])
     print($"{shorts} {shorts.length()}")
@@ -82,7 +82,7 @@ void main() {
     numbers.sort()
     print($"{numbers} {numbers.binarySearch(2) ?? -1} {numbers.lowerBound(3)} {numbers.upperBound(4)}")
     var same = List<int>()
-    same.addAll(read numbers)
+    same.addAll(numbers)
     print($"{numbers == same} {numbers[..3] == same[..3]} {numbers[1..3] == same[..2]}")
     same[0] = 9
     print($"{numbers == same} {doubles == List<double>.repeat(0.0, 2)}")
@@ -113,7 +113,7 @@ void main() {
     twice(ref many[1..4])
     print(many)
     var longs = long[4](3)
-    print($"{total(read longs)} {total(longs[1..])} {total(longs[2..3])}")
+    print($"{total(longs)} {total(longs[1..])} {total(longs[2..3])}")
     var part = many[2..5]
     print($"{part} {part.length()} {part[0]} {part[^1]}")
     print(many[1..4][1..2])
@@ -126,7 +126,7 @@ void main() {
     var copy = many
     copy[5] = -1
     print($"{many[5]} {copy[5]}")
-    copy.copyFrom(read many)
+    copy.copyFrom(many)
     print(copy == many)
     many[0..3].copyFrom(many[3..6])
     print(many)
@@ -137,7 +137,7 @@ void main() {
 
     // The bytes of a number, of a text, and back.
     var little = 258.toLittleEndian()
-    print($"{little} {int.fromLittleEndian(read little)}")
+    print($"{little} {int.fromLittleEndian(little)}")
     var text = "héllo".asBytes()
     print($"{text[1]} {string.fromUtf8(text[0..3]) ?? "?"}")
 

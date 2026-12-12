@@ -13,5 +13,5 @@ void keep(string s) {
 void main() {
     var names = List<string> { "a" }
     var last = "x"
-    eachName(read names, name => keep(last))
+    eachName(names, name => keep(last))
 }

@@ -64,13 +64,13 @@ Vm newVm(read Program p, bool stressGC) {
         openUpvalues = NoObj,
         started = Instant.now()
     }
-    vm.initString = copyString(ref vm, read p, "init".asBytes())
+    vm.initString = copyString(ref vm, p, "init".asBytes())
     // `clock`, the one native function.
-    var name = copyString(ref vm, read p, "clock".asBytes())
+    var name = copyString(ref vm, p, "clock".asBytes())
     push(ref vm, objVal(name))
-    var native = allocate(ref vm, read p, Obj.Native(0), SizeNative)
+    var native = allocate(ref vm, p, Obj.Native(0), SizeNative)
     push(ref vm, objVal(native))
-    countBytes(ref vm, read p, tableGrowth(vm.globals.length()))
+    countBytes(ref vm, p, tableGrowth(vm.globals.length()))
     vm.globals.add(asObj(vm.stack[0]), vm.stack[1])
     _ = pop(ref vm)
     _ = pop(ref vm)
@@ -117,7 +117,7 @@ void runtimeError(ref Vm vm, read Program p, read byte[] message) {
         if function.name == NoObj {
             _ = Stderr.write("script\n")
         } else {
-            _ = Stderr.writeBytes(chars(read vm, function.name))
+            _ = Stderr.writeBytes(chars(vm, function.name))
             _ = Stderr.write("()\n")
         }
         i -= 1
@@ -129,16 +129,16 @@ void runtimeError(ref Vm vm, read Program p, read byte[] message) {
 void runtimeErrorNamed(ref Vm vm, read Program p, read string before, nint name, read string after) {
     var message = List<byte>()
     message.addAll(before.asBytes())
-    message.addAll(chars(read vm, name))
+    message.addAll(chars(vm, name))
     message.addAll(after.asBytes())
-    runtimeError(ref vm, read p, read message)
+    runtimeError(ref vm, p, message)
 }
 
 bool isObjType(read Vm vm, ulong v, int kind) {
     if !isObj(v) {
         return false
     }
-    return kindOf(read vm.objects[asObj(v)]) == kind
+    return kindOf(vm.objects[asObj(v)]) == kind
 }
 
 const int KindString = 0
@@ -166,11 +166,11 @@ bool callClosure(ref Vm vm, read Program p, nint closure, int argCount) {
     }
     var arity = p.functions[function].arity
     if argCount != arity {
-        runtimeError(ref vm, read p, $"Expected {arity} arguments but got {argCount}.".toString().asBytes())
+        runtimeError(ref vm, p, $"Expected {arity} arguments but got {argCount}.".toString().asBytes())
         return false
     }
     if vm.frameCount == FramesMax {
-        runtimeError(ref vm, read p, "Stack overflow.".asBytes())
+        runtimeError(ref vm, p, "Stack overflow.".asBytes())
         return false
     }
     vm.frames[vm.frameCount] = Frame {
@@ -210,21 +210,21 @@ bool callValue(ref Vm vm, read Program p, ulong callee, int argCount) {
         }
         if kind == KindBoundMethod {
             vm.stack[vm.top - (nint)argCount - 1] = receiver
-            return callClosure(ref vm, read p, method, argCount)
+            return callClosure(ref vm, p, method, argCount)
         }
         if kind == KindClass {
-            var instance = allocate(ref vm, read p, Obj.Instance(h, HashMap<nint, ulong>()), SizeInstance)
+            var instance = allocate(ref vm, p, Obj.Instance(h, HashMap<nint, ulong>()), SizeInstance)
             vm.stack[vm.top - (nint)argCount - 1] = objVal(instance)
             if method != NoObj {
-                return callClosure(ref vm, read p, method, argCount)
+                return callClosure(ref vm, p, method, argCount)
             } else if argCount != 0 {
-                runtimeError(ref vm, read p, $"Expected 0 arguments but got {argCount}.".toString().asBytes())
+                runtimeError(ref vm, p, $"Expected 0 arguments but got {argCount}.".toString().asBytes())
                 return false
             }
             return true
         }
         if kind == KindClosure {
-            return callClosure(ref vm, read p, h, argCount)
+            return callClosure(ref vm, p, h, argCount)
         }
         if kind == KindNative {
             // `clock()`: the seconds since the program started (clox gives the processor's time).
@@ -234,7 +234,7 @@ bool callValue(ref Vm vm, read Program p, ulong callee, int argCount) {
             return true
         }
     }
-    runtimeError(ref vm, read p, "Can only call functions and classes.".asBytes())
+    runtimeError(ref vm, p, "Can only call functions and classes.".asBytes())
     return false
 }
 
@@ -249,16 +249,16 @@ bool invokeFromClass(ref Vm vm, read Program p, nint klass, nint name, int argCo
         }
     }
     if !found {
-        runtimeErrorNamed(ref vm, read p, "Undefined property '", name, "'.")
+        runtimeErrorNamed(ref vm, p, "Undefined property '", name, "'.")
         return false
     }
-    return callClosure(ref vm, read p, asObj(method), argCount)
+    return callClosure(ref vm, p, asObj(method), argCount)
 }
 
 bool invoke(ref Vm vm, read Program p, nint name, int argCount) {
-    var receiver = peek(read vm, argCount)
-    if !isObjType(read vm, receiver, KindInstance) {
-        runtimeError(ref vm, read p, "Only instances have methods.".asBytes())
+    var receiver = peek(vm, argCount)
+    if !isObjType(vm, receiver, KindInstance) {
+        runtimeError(ref vm, p, "Only instances have methods.".asBytes())
         return false
     }
     nint klass = 0
@@ -274,9 +274,9 @@ bool invoke(ref Vm vm, read Program p, nint name, int argCount) {
     }
     if isField {
         vm.stack[vm.top - argCount - 1] = value
-        return callValue(ref vm, read p, value, argCount)
+        return callValue(ref vm, p, value, argCount)
     }
-    return invokeFromClass(ref vm, read p, klass, name, argCount)
+    return invokeFromClass(ref vm, p, klass, name, argCount)
 }
 
 bool bindMethod(ref Vm vm, read Program p, nint klass, nint name) {
@@ -290,10 +290,10 @@ bool bindMethod(ref Vm vm, read Program p, nint klass, nint name) {
         }
     }
     if !found {
-        runtimeErrorNamed(ref vm, read p, "Undefined property '", name, "'.")
+        runtimeErrorNamed(ref vm, p, "Undefined property '", name, "'.")
         return false
     }
-    var bound = allocate(ref vm, read p, Obj.BoundMethod(peek(read vm, 0), asObj(method)), SizeBoundMethod)
+    var bound = allocate(ref vm, p, Obj.BoundMethod(peek(vm, 0), asObj(method)), SizeBoundMethod)
     _ = pop(ref vm)
     push(ref vm, objVal(bound))
     return true
@@ -309,14 +309,14 @@ nint upvalueLocation(read Vm vm, nint h) {
 nint captureUpvalue(ref Vm vm, read Program p, nint local) {
     var prevUpvalue = NoObj
     var upvalue = vm.openUpvalues
-    while upvalue != NoObj && upvalueLocation(read vm, upvalue) > local {
+    while upvalue != NoObj && upvalueLocation(vm, upvalue) > local {
         prevUpvalue = upvalue
-        upvalue = nextUpvalue(read vm, upvalue)
+        upvalue = nextUpvalue(vm, upvalue)
     }
-    if upvalue != NoObj && upvalueLocation(read vm, upvalue) == local {
+    if upvalue != NoObj && upvalueLocation(vm, upvalue) == local {
         return upvalue
     }
-    var created = allocate(ref vm, read p, Obj.Upvalue(local, NilVal, upvalue), SizeUpvalue)
+    var created = allocate(ref vm, p, Obj.Upvalue(local, NilVal, upvalue), SizeUpvalue)
     if prevUpvalue == NoObj {
         vm.openUpvalues = created
     } else {
@@ -331,7 +331,7 @@ nint captureUpvalue(ref Vm vm, read Program p, nint local) {
 void closeUpvalues(ref Vm vm, nint last) {
     while vm.openUpvalues != NoObj {
         var h = vm.openUpvalues
-        var location = upvalueLocation(read vm, h)
+        var location = upvalueLocation(vm, h)
         if location < last {
             break
         }
@@ -379,9 +379,9 @@ void writeUpvalue(ref Vm vm, nint closure, nint slot, ulong value) {
 }
 
 void defineMethod(ref Vm vm, read Program p, nint name) {
-    var method = peek(read vm, 0)
-    var klass = asObj(peek(read vm, 1))
-    tableSet(ref vm, read p, klass, name, method)
+    var method = peek(vm, 0)
+    var klass = asObj(peek(vm, 1))
+    tableSet(ref vm, p, klass, name, method)
     _ = pop(ref vm)
 }
 
@@ -404,7 +404,7 @@ void tableSet(ref Vm vm, read Program p, nint h, nint key, ulong value) {
         _ => {}
     }
     if count >= 0 {
-        countBytes(ref vm, read p, tableGrowth(count))
+        countBytes(ref vm, p, tableGrowth(count))
     }
     match ref vm.objects[h] {
         Class(_, methods) => {
@@ -420,18 +420,18 @@ void tableSet(ref Vm vm, read Program p, nint h, nint key, ulong value) {
 }
 
 void concatenate(ref Vm vm, read Program p) {
-    var b = asObj(peek(read vm, 0))
-    var a = asObj(peek(read vm, 1))
-    var left = chars(read vm, a)
-    var right = chars(read vm, b)
+    var b = asObj(peek(vm, 0))
+    var a = asObj(peek(vm, 1))
+    var left = chars(vm, a)
+    var right = chars(vm, b)
     var length = left.length() + right.length()
     var text = List<byte>.withCapacity(length)
     text.addAll(left)
     text.addAll(right)
     // clox takes the bytes of the new text first, which may run the collector.
-    countBytes(ref vm, read p, length + 1)
+    countBytes(ref vm, p, length + 1)
     vm.bytesAllocated -= length + 1
-    var result = takeString(ref vm, read p, text)
+    var result = takeString(ref vm, p, text)
     _ = pop(ref vm)
     _ = pop(ref vm)
     push(ref vm, objVal(result))
@@ -464,7 +464,7 @@ void printFunction(read Vm vm, read Program p, nint function) {
         return
     }
     _ = Stdout.write("<fn ")
-    _ = Stdout.writeBytes(chars(read vm, name))
+    _ = Stdout.writeBytes(chars(vm, name))
     _ = Stdout.write(">")
 }
 
@@ -483,15 +483,15 @@ void printValue(read Vm vm, read Program p, ulong value) {
         match read vm.objects[asObj(value)] {
             BoundMethod(_, method) => {
                 if vm.objects[method] is Closure(function, _) {
-                    printFunction(read vm, read p, function)
+                    printFunction(vm, p, function)
                 }
             }
-            Class(name, _) => _ = Stdout.writeBytes(chars(read vm, name))
-            Closure(function, _) => printFunction(read vm, read p, function)
-            Function(index) => printFunction(read vm, read p, index)
+            Class(name, _) => _ = Stdout.writeBytes(chars(vm, name))
+            Closure(function, _) => printFunction(vm, p, function)
+            Function(index) => printFunction(vm, p, index)
             Instance(klass, _) => {
                 if vm.objects[klass] is Class(name, _) {
-                    _ = Stdout.writeBytes(chars(read vm, name))
+                    _ = Stdout.writeBytes(chars(vm, name))
                 }
                 _ = Stdout.write(" instance")
             }
@@ -516,14 +516,14 @@ nint readShort(ref Vm vm, read Program p, nint fi) {
 }
 
 ulong readConstant(ref Vm vm, read Program p, nint fi) {
-    var index = readByte(ref vm, read p, fi)
+    var index = readByte(ref vm, p, fi)
     return p.constants[vm.frames[fi].constants + (nint)index]
 }
 
 // Both operands numbers, or the runtime error of clox.
 bool numbers(ref Vm vm, read Program p) {
-    if !isNumber(peek(read vm, 0)) || !isNumber(peek(read vm, 1)) {
-        runtimeError(ref vm, read p, "Operands must be numbers.".asBytes())
+    if !isNumber(peek(vm, 0)) || !isNumber(peek(vm, 1)) {
+        runtimeError(ref vm, p, "Operands must be numbers.".asBytes())
         return false
     }
     return true
@@ -532,11 +532,11 @@ bool numbers(ref Vm vm, read Program p) {
 int run(ref Vm vm, read Program p) {
     var fi = vm.frameCount - 1
     while true {
-        var instruction = readByte(ref vm, read p, fi)
+        var instruction = readByte(ref vm, p, fi)
         match Op.fromValue(instruction) {
             null => {}
             Constant => {
-                var constant = readConstant(ref vm, read p, fi)
+                var constant = readConstant(ref vm, p, fi)
                 push(ref vm, constant)
             }
             Nil => push(ref vm, NilVal)
@@ -544,15 +544,15 @@ int run(ref Vm vm, read Program p) {
             False => push(ref vm, FalseVal)
             Pop => _ = pop(ref vm)
             GetLocal => {
-                var slot = readByte(ref vm, read p, fi)
+                var slot = readByte(ref vm, p, fi)
                 push(ref vm, vm.stack[vm.frames[fi].slots + (nint)slot])
             }
             SetLocal => {
-                var slot = readByte(ref vm, read p, fi)
-                vm.stack[vm.frames[fi].slots + (nint)slot] = peek(read vm, 0)
+                var slot = readByte(ref vm, p, fi)
+                vm.stack[vm.frames[fi].slots + (nint)slot] = peek(vm, 0)
             }
             GetGlobal => {
-                var name = asObj(readConstant(ref vm, read p, fi))
+                var name = asObj(readConstant(ref vm, p, fi))
                 ulong value = NilVal
                 bool found = false
                 var v = vm.globals.get(name)
@@ -561,44 +561,44 @@ int run(ref Vm vm, read Program p) {
                     found = true
                 }
                 if !found {
-                    runtimeErrorNamed(ref vm, read p, "Undefined variable '", name, "'.")
+                    runtimeErrorNamed(ref vm, p, "Undefined variable '", name, "'.")
                     return InterpretRuntimeError
                 }
                 push(ref vm, value)
             }
             DefineGlobal => {
-                var name = asObj(readConstant(ref vm, read p, fi))
+                var name = asObj(readConstant(ref vm, p, fi))
                 if !vm.globals.contains(name) {
-                    countBytes(ref vm, read p, tableGrowth(vm.globals.length()))
+                    countBytes(ref vm, p, tableGrowth(vm.globals.length()))
                 }
-                var value = peek(read vm, 0)
+                var value = peek(vm, 0)
                 var slot = vm.globals.getOrAdd(name, value)
                 slot = value
                 _ = pop(ref vm)
             }
             SetGlobal => {
-                var name = asObj(readConstant(ref vm, read p, fi))
+                var name = asObj(readConstant(ref vm, p, fi))
                 if !vm.globals.contains(name) {
-                    runtimeErrorNamed(ref vm, read p, "Undefined variable '", name, "'.")
+                    runtimeErrorNamed(ref vm, p, "Undefined variable '", name, "'.")
                     return InterpretRuntimeError
                 }
-                vm.globals[name] = peek(read vm, 0)
+                vm.globals[name] = peek(vm, 0)
             }
             GetUpvalue => {
-                var slot = readByte(ref vm, read p, fi)
-                push(ref vm, readUpvalue(read vm, vm.frames[fi].closure, (nint)slot))
+                var slot = readByte(ref vm, p, fi)
+                push(ref vm, readUpvalue(vm, vm.frames[fi].closure, (nint)slot))
             }
             SetUpvalue => {
-                var slot = readByte(ref vm, read p, fi)
-                writeUpvalue(ref vm, vm.frames[fi].closure, (nint)slot, peek(read vm, 0))
+                var slot = readByte(ref vm, p, fi)
+                writeUpvalue(ref vm, vm.frames[fi].closure, (nint)slot, peek(vm, 0))
             }
             GetProperty => {
-                if !isObjType(read vm, peek(read vm, 0), KindInstance) {
-                    runtimeError(ref vm, read p, "Only instances have properties.".asBytes())
+                if !isObjType(vm, peek(vm, 0), KindInstance) {
+                    runtimeError(ref vm, p, "Only instances have properties.".asBytes())
                     return InterpretRuntimeError
                 }
-                var instance = asObj(peek(read vm, 0))
-                var name = asObj(readConstant(ref vm, read p, fi))
+                var instance = asObj(peek(vm, 0))
+                var name = asObj(readConstant(ref vm, p, fi))
                 ulong value = NilVal
                 bool isField = false
                 nint klass = 0
@@ -614,26 +614,26 @@ int run(ref Vm vm, read Program p) {
                     // Instance.
                     _ = pop(ref vm)
                     push(ref vm, value)
-                } else if !bindMethod(ref vm, read p, klass, name) {
+                } else if !bindMethod(ref vm, p, klass, name) {
                     return InterpretRuntimeError
                 }
             }
             SetProperty => {
-                if !isObjType(read vm, peek(read vm, 1), KindInstance) {
-                    runtimeError(ref vm, read p, "Only instances have fields.".asBytes())
+                if !isObjType(vm, peek(vm, 1), KindInstance) {
+                    runtimeError(ref vm, p, "Only instances have fields.".asBytes())
                     return InterpretRuntimeError
                 }
-                var instance = asObj(peek(read vm, 1))
-                var name = asObj(readConstant(ref vm, read p, fi))
-                tableSet(ref vm, read p, instance, name, peek(read vm, 0))
+                var instance = asObj(peek(vm, 1))
+                var name = asObj(readConstant(ref vm, p, fi))
+                tableSet(ref vm, p, instance, name, peek(vm, 0))
                 var value = pop(ref vm)
                 _ = pop(ref vm)
                 push(ref vm, value)
             }
             GetSuper => {
-                var name = asObj(readConstant(ref vm, read p, fi))
+                var name = asObj(readConstant(ref vm, p, fi))
                 var superclass = asObj(pop(ref vm))
-                if !bindMethod(ref vm, read p, superclass, name) {
+                if !bindMethod(ref vm, p, superclass, name) {
                     return InterpretRuntimeError
                 }
             }
@@ -643,7 +643,7 @@ int run(ref Vm vm, read Program p) {
                 push(ref vm, boolVal(valuesEqual(a, b)))
             }
             Greater => {
-                if !numbers(ref vm, read p) {
+                if !numbers(ref vm, p) {
                     return InterpretRuntimeError
                 }
                 var b = asNumber(pop(ref vm))
@@ -651,7 +651,7 @@ int run(ref Vm vm, read Program p) {
                 push(ref vm, boolVal(a > b))
             }
             Less => {
-                if !numbers(ref vm, read p) {
+                if !numbers(ref vm, p) {
                     return InterpretRuntimeError
                 }
                 var b = asNumber(pop(ref vm))
@@ -659,19 +659,19 @@ int run(ref Vm vm, read Program p) {
                 push(ref vm, boolVal(a < b))
             }
             Add => {
-                if isObjType(read vm, peek(read vm, 0), KindString) && isObjType(read vm, peek(read vm, 1), KindString) {
-                    concatenate(ref vm, read p)
-                } else if isNumber(peek(read vm, 0)) && isNumber(peek(read vm, 1)) {
+                if isObjType(vm, peek(vm, 0), KindString) && isObjType(vm, peek(vm, 1), KindString) {
+                    concatenate(ref vm, p)
+                } else if isNumber(peek(vm, 0)) && isNumber(peek(vm, 1)) {
                     var b = asNumber(pop(ref vm))
                     var a = asNumber(pop(ref vm))
                     push(ref vm, numberVal(a + b))
                 } else {
-                    runtimeError(ref vm, read p, "Operands must be two numbers or two strings.".asBytes())
+                    runtimeError(ref vm, p, "Operands must be two numbers or two strings.".asBytes())
                     return InterpretRuntimeError
                 }
             }
             Subtract => {
-                if !numbers(ref vm, read p) {
+                if !numbers(ref vm, p) {
                     return InterpretRuntimeError
                 }
                 var b = asNumber(pop(ref vm))
@@ -679,7 +679,7 @@ int run(ref Vm vm, read Program p) {
                 push(ref vm, numberVal(a - b))
             }
             Multiply => {
-                if !numbers(ref vm, read p) {
+                if !numbers(ref vm, p) {
                     return InterpretRuntimeError
                 }
                 var b = asNumber(pop(ref vm))
@@ -687,7 +687,7 @@ int run(ref Vm vm, read Program p) {
                 push(ref vm, numberVal(a * b))
             }
             Divide => {
-                if !numbers(ref vm, read p) {
+                if !numbers(ref vm, p) {
                     return InterpretRuntimeError
                 }
                 var b = asNumber(pop(ref vm))
@@ -699,8 +699,8 @@ int run(ref Vm vm, read Program p) {
                 push(ref vm, boolVal(isFalsey(value)))
             }
             Negate => {
-                if !isNumber(peek(read vm, 0)) {
-                    runtimeError(ref vm, read p, "Operand must be a number.".asBytes())
+                if !isNumber(peek(vm, 0)) {
+                    runtimeError(ref vm, p, "Operand must be a number.".asBytes())
                     return InterpretRuntimeError
                 }
                 var value = pop(ref vm)
@@ -708,63 +708,63 @@ int run(ref Vm vm, read Program p) {
             }
             Print => {
                 var value = pop(ref vm)
-                printValue(read vm, read p, value)
+                printValue(vm, p, value)
                 _ = Stdout.write("\n")
             }
             Jump => {
-                var offset = readShort(ref vm, read p, fi)
+                var offset = readShort(ref vm, p, fi)
                 vm.frames[fi].ip += offset
             }
             JumpIfFalse => {
-                var offset = readShort(ref vm, read p, fi)
-                if isFalsey(peek(read vm, 0)) {
+                var offset = readShort(ref vm, p, fi)
+                if isFalsey(peek(vm, 0)) {
                     vm.frames[fi].ip += offset
                 }
             }
             Loop => {
-                var offset = readShort(ref vm, read p, fi)
+                var offset = readShort(ref vm, p, fi)
                 vm.frames[fi].ip -= offset
             }
             Call => {
-                var argCount = (int)readByte(ref vm, read p, fi)
-                if !callValue(ref vm, read p, peek(read vm, (nint)argCount), argCount) {
+                var argCount = (int)readByte(ref vm, p, fi)
+                if !callValue(ref vm, p, peek(vm, (nint)argCount), argCount) {
                     return InterpretRuntimeError
                 }
                 fi = vm.frameCount - 1
             }
             Invoke => {
-                var method = asObj(readConstant(ref vm, read p, fi))
-                var argCount = (int)readByte(ref vm, read p, fi)
-                if !invoke(ref vm, read p, method, argCount) {
+                var method = asObj(readConstant(ref vm, p, fi))
+                var argCount = (int)readByte(ref vm, p, fi)
+                if !invoke(ref vm, p, method, argCount) {
                     return InterpretRuntimeError
                 }
                 fi = vm.frameCount - 1
             }
             SuperInvoke => {
-                var method = asObj(readConstant(ref vm, read p, fi))
-                var argCount = (int)readByte(ref vm, read p, fi)
+                var method = asObj(readConstant(ref vm, p, fi))
+                var argCount = (int)readByte(ref vm, p, fi)
                 var superclass = asObj(pop(ref vm))
-                if !invokeFromClass(ref vm, read p, superclass, method, argCount) {
+                if !invokeFromClass(ref vm, p, superclass, method, argCount) {
                     return InterpretRuntimeError
                 }
                 fi = vm.frameCount - 1
             }
             Closure => {
-                var function = asObj(readConstant(ref vm, read p, fi))
+                var function = asObj(readConstant(ref vm, p, fi))
                 nint index = 0
                 if vm.objects[function] is Function(i) {
                     index = i
                 }
                 var count = (nint)p.functions[index].upvalueCount
                 var upvalues = List<nint>.repeat(NoObj, count)
-                var closure = allocate(ref vm, read p, Obj.Closure(index, upvalues), SizeClosure + count * 8)
+                var closure = allocate(ref vm, p, Obj.Closure(index, upvalues), SizeClosure + count * 8)
                 push(ref vm, objVal(closure))
                 for i in 0..count {
-                    var isLocal = readByte(ref vm, read p, fi)
-                    var at = (nint)readByte(ref vm, read p, fi)
+                    var isLocal = readByte(ref vm, p, fi)
+                    var at = (nint)readByte(ref vm, p, fi)
                     nint upvalue = NoObj
                     if isLocal != 0 {
-                        upvalue = captureUpvalue(ref vm, read p, vm.frames[fi].slots + at)
+                        upvalue = captureUpvalue(ref vm, p, vm.frames[fi].slots + at)
                     } else if vm.objects[vm.frames[fi].closure] is Closure(_, enclosing) {
                         upvalue = enclosing[at]
                     }
@@ -791,17 +791,17 @@ int run(ref Vm vm, read Program p) {
                 fi = vm.frameCount - 1
             }
             Class => {
-                var name = asObj(readConstant(ref vm, read p, fi))
-                var klass = allocate(ref vm, read p, Obj.Class(name, HashMap<nint, ulong>()), SizeClass)
+                var name = asObj(readConstant(ref vm, p, fi))
+                var klass = allocate(ref vm, p, Obj.Class(name, HashMap<nint, ulong>()), SizeClass)
                 push(ref vm, objVal(klass))
             }
             Inherit => {
-                var superclass = peek(read vm, 1)
-                if !isObjType(read vm, superclass, KindClass) {
-                    runtimeError(ref vm, read p, "Superclass must be a class.".asBytes())
+                var superclass = peek(vm, 1)
+                if !isObjType(vm, superclass, KindClass) {
+                    runtimeError(ref vm, p, "Superclass must be a class.".asBytes())
                     return InterpretRuntimeError
                 }
-                var subclass = asObj(peek(read vm, 0))
+                var subclass = asObj(peek(vm, 0))
                 // `tableAddAll`: the methods of the superclass copied down.
                 var inherited = List<nint>()
                 var bodies = List<ulong>()
@@ -812,14 +812,14 @@ int run(ref Vm vm, read Program p) {
                     }
                 }
                 for i in 0..inherited.length() {
-                    tableSet(ref vm, read p, subclass, inherited[i], bodies[i])
+                    tableSet(ref vm, p, subclass, inherited[i], bodies[i])
                 }
                 // Subclass.
                 _ = pop(ref vm)
             }
             Method => {
-                var name = asObj(readConstant(ref vm, read p, fi))
-                defineMethod(ref vm, read p, name)
+                var name = asObj(readConstant(ref vm, p, fi))
+                defineMethod(ref vm, p, name)
             }
         }
     }
@@ -835,12 +835,12 @@ int interpret(ref Vm vm, ref Program p, List<byte> source, bool ipLocal) {
     if vm.objects[function] is Function(i) {
         index = i
     }
-    var closure = allocate(ref vm, read p, Obj.Closure(index, List<nint>()), SizeClosure)
+    var closure = allocate(ref vm, p, Obj.Closure(index, List<nint>()), SizeClosure)
     _ = pop(ref vm)
     push(ref vm, objVal(closure))
-    _ = callClosure(ref vm, read p, closure, 0)
+    _ = callClosure(ref vm, p, closure, 0)
     if ipLocal {
-        return runLocal(ref vm, read p)
+        return runLocal(ref vm, p)
     }
-    return run(ref vm, read p)
+    return run(ref vm, p)
 }

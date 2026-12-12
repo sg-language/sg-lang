@@ -16,14 +16,14 @@ Result<string, IoError> textOf(read DirectoryRoot root, read string path) {
 }
 
 Result<void, IoError> race(read string folder, long count) {
-    var root = try Directory.openRoot(read Path.join(folder, "site"))
+    var root = try Directory.openRoot(Path.join(folder, "site"))
     var inside = 0
     var outside = 0
     var errors = 0
     var names = List<string> { "flip/data.txt", "leaf.txt", "flip/../flip/data.txt", "./flip/./data.txt" }
     for round in 0..count {
         var name = names[(nint)(round % 4)].clone()
-        match textOf(read root, read name) {
+        match textOf(root, name) {
             Ok(text) => {
                 if text == "inside" {
                     inside += 1
@@ -34,7 +34,7 @@ Result<void, IoError> race(read string folder, long count) {
             }
             Error(_) => errors += 1
         }
-        match root.openRegular(read name) {
+        match root.openRegular(name) {
             Ok(opened) => {
                 var reader = opened
                 match reader.readText() {
@@ -51,7 +51,7 @@ Result<void, IoError> race(read string folder, long count) {
             }
             Error(_) => errors += 1
         }
-        match root.info(read name) {
+        match root.info(name) {
             Ok(info) => {
                 if info.size == 6 {
                     inside += 1
@@ -119,7 +119,7 @@ Result<void, IoError> big(long megabytes) {
     for round in 0..megabytes {
         piece[0] = (byte)(round % 256)
         piece[1] = (byte)(round / 256)
-        try out.writeBytes(read piece)
+        try out.writeBytes(piece)
     }
     try out.flush()
     var size = try out.position()
@@ -175,7 +175,7 @@ Result<void, IoError> update(read string path, long seed, long ops) {
             } else {
                 _ = try out.seek(SeekFrom.Start(place))
             }
-            try out.writeBytes(read data)
+            try out.writeBytes(data)
             if place + n > size {
                 size = place + n
             }
@@ -188,13 +188,13 @@ Result<void, IoError> update(read string path, long seed, long ops) {
 
 Result<void, IoError> main(List<string> args) {
     if args[0] == "race" {
-        return race(read args[1], (long)(int.parse(read args[2]) ?? 0))
+        return race(args[1], (long)(int.parse(args[2]) ?? 0))
     }
     if args[0] == "temp" {
         return temp()
     }
     if args[0] == "big" {
-        return big((long)(int.parse(read args[1]) ?? 0))
+        return big((long)(int.parse(args[1]) ?? 0))
     }
-    return update(read args[1], (long)(int.parse(read args[2]) ?? 0), (long)(int.parse(read args[3]) ?? 0))
+    return update(args[1], (long)(int.parse(args[2]) ?? 0), (long)(int.parse(args[3]) ?? 0))
 }

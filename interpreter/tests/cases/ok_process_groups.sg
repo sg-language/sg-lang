@@ -14,7 +14,7 @@ Command tool(read string[] steps) {
 
 // A pause, as another program's run.
 Result<void, ProcessError> pause(int ms) {
-    return tool(read List<string> { $"sleep={ms}".toString() }).run()
+    return tool(List<string> { $"sleep={ms}".toString() }).run()
 }
 
 // Whether the program of that number has ended and been taken away, looked at for up to ten
@@ -40,7 +40,7 @@ string said(ProcessChange change) {
 // Starts `sg-test-tool child` in a group of its own: its `Process`, and the number of the one it
 // started.
 Result<Process, IoError> parent(ref int grandchild) {
-    var command = tool(read List<string> { "child" })
+    var command = tool(List<string> { "child" })
     command.newGroup()
     command.pipeOutput()
     var process = try command.start()
@@ -65,7 +65,7 @@ Result<void, ProcessError> main() {
     var windows = OperatingSystem.isWindows()
 
     // A program started as before is in the group of this one.
-    var plain = try tool(read List<string> { "sleep=10" }).start()
+    var plain = try tool(List<string> { "sleep=10" }).start()
     print($"plain, in a group of its own: {plain.groupId() is not null}")
     var seen1 = try plain.wait()
     print($"plain: {seen1}")
@@ -108,8 +108,8 @@ Result<void, ProcessError> main() {
 
     // A pipeline in one group: the first makes it, the second joins it.
     var pipeline = Pipeline.create()
-    pipeline.add(tool(read List<string> { "sleep=60000" }))
-    pipeline.add(tool(read List<string> { "cat" }))
+    pipeline.add(tool(List<string> { "sleep=60000" }))
+    pipeline.add(tool(List<string> { "cat" }))
     pipeline.newGroup()
     var both = try pipeline.start()
     var first = both[0].groupId() ?? 0

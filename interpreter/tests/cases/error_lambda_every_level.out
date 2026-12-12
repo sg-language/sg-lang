@@ -1,6 +1,6 @@
 error: a lambda given to a function that leads back to the function the lambda is written in is a new one for every level deep
   the call runs a copy of the function made for the lambda, and the copy holds a lambda of its own for the next level, which needs a copy of its own: there is no end to them
-  --> error_lambda_every_level.sg:10:22
- 10 |         walk(read k, v => visit(v))
-    |                      ^^^^^^^^^^^^^
+  --> error_lambda_every_level.sg:10:17
+ 10 |         walk(k, v => visit(v))
+    |                 ^^^^^^^^^^^^^
   hint: give the parameter on as it is, `f(visit)`, and what changes on the way down as a parameter of its own

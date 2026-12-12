@@ -5,9 +5,9 @@ struct Word<from source> : ICopyable {
 void main() {
     var a = "first text that is long enough for the heap".clone()
     var b = "second text that is long enough for the heap".clone()
-    var w = Word { text = read a }
+    var w = Word { text = a }
     if b.length() < 3 {
-        w = Word { text = read b }
+        w = Word { text = b }
     }
     a = "changed".clone()
     print(w.text)

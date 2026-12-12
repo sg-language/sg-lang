@@ -15,7 +15,7 @@ struct Shelf {
     string label
 
     read string name(read this) {
-        return read this.label
+        return this.label
     }
 }
 

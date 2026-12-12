@@ -5,6 +5,6 @@ T pass<T>(T value) {
 
 void main() {
     var numbers = List<int> { 1 }
-    var lent = pass<read List<int>>(read numbers)
+    var lent = pass<read List<int>>(numbers)
     print(lent)
 }

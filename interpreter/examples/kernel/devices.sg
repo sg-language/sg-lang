@@ -35,7 +35,7 @@ struct Uart {
 
     // A text made to be written, which ends with it.
     void say(read this, string text) {
-        this.write(read text)
+        this.write(text)
     }
 }
 

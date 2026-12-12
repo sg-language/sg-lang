@@ -61,7 +61,7 @@ void main() {
         }
     }
     print($"count {count}")
-    show(read Access.Both)
+    show(Access.Both)
     for flag in Wide.Low | Wide.High {
         print($"{flag} {(ulong)flag}")
     }

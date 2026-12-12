@@ -28,7 +28,7 @@ is in its hint.
 Through a `T*`, fields and methods are reached with `.`, as on the value itself, and `print` writes what it points
 to. `==` and the order compare what two pointers own: `a == b` on two `Point*` compares the points, as on two
 `int*` it compares the numbers. The other operators work on numbers, not on a `T*`; a number needs no `new`. A
-borrow of a `T*` goes where a borrow of a `T` is wanted: `show(read p)` for `void show(read Point p)`.
+borrow of a `T*` goes where a borrow of a `T` is wanted: `show(p)` for `void show(read Point p)`.
 
 A `T*` has one owner, as every value does. `var q = p` moves the pointer, not the value, and `p` can no longer be
 used. The value is freed, with everything it owns, where its owner ends: at the end of its block, when the
@@ -154,10 +154,10 @@ void show(read Account account) {
 void main() {
     var account = new Account { owner = "Ada".clone(), balance = 100 }
     deposit(ref account, 50)
-    show(read account)
+    show(account)
     var balance = ref account.balance
     balance -= 30
-    show(read account)
+    show(account)
 }
 ```
 
@@ -225,9 +225,9 @@ void inOrder(read Node*? tree, ref List<int> out) {
     if tree is null {
         return
     }
-    inOrder(read tree.left, ref out)
+    inOrder(tree.left, ref out)
     out.add(tree.key)
-    inOrder(read tree.right, ref out)
+    inOrder(tree.right, ref out)
 }
 
 void main() {
@@ -237,7 +237,7 @@ void main() {
         insert(ref tree, key)
     }
     var sorted = List<int>()
-    inOrder(read tree, ref sorted)
+    inOrder(tree, ref sorted)
     print(sorted)
 }
 ```

@@ -26,11 +26,11 @@ void main() {
     print($"{Memory.offsetOf<Frame>(record.stamp)} {Memory.offsetOf<Frame>(weight)}")
     print($"{Memory.sizeOf<Word>()} {Memory.alignOf<Word>()}")
     var bytes = List<byte> { 1, 0, 2, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0 }
-    var record = Record.fromBytes(read bytes)
+    var record = Record.fromBytes(bytes)
     print(record)
     record.length += 40
     print(record.length)
-    print(record == Record.fromBytes(read bytes))
+    print(record == Record.fromBytes(bytes))
     var frame = Frame { kind = 7, record = record, weight = 0.25 }
     frame.weight *= 2.0
     frame.record.stamp = 1 << 40

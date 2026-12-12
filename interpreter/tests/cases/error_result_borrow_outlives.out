@@ -4,6 +4,6 @@ error: `bytes` cannot be changed here: `text` borrows from it and is used again 
    |     ^^^^^
   `text` borrowed it here:
   --> error_result_borrow_outlives.sg:3:32
- 3 |     var text = string.fromUtf8(read bytes) ?? "?"
-   |                                ^^^^^^^^^^
+ 3 |     var text = string.fromUtf8(bytes) ?? "?"
+   |                                ^^^^^
   hint: finish with `text` before this line: a borrow ends at its last use

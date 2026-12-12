@@ -42,7 +42,7 @@ double twice(read IShape shape) {
 
 void main() {
     var text = "abc"
-    var word = Word { text = read text }
-    print(twice(read word))
+    var word = Word { text = text }
+    print(twice(word))
     IShape* owned = new word
 }

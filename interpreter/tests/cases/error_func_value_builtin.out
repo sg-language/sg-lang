@@ -1,5 +1,5 @@
 error: `print` is a function of the language: it is not a variable, and only a function of the program is a function value
-  --> error_func_value_builtin.sg:10:22
- 10 |     each(read names, print)
-    |                      ^^^^^
+  --> error_func_value_builtin.sg:10:17
+ 10 |     each(names, print)
+    |                 ^^^^^
   hint: a function of your own that calls it is one: `void say(read string text) { print(text) }`

@@ -25,13 +25,13 @@ List<byte> made() {
 
 Result<void, CompressError> main() {
     var data = made()
-    var packed = Gzip.compress(read data, 1)
+    var packed = Gzip.compress(data, 1)
     uint check = 0
     nint size = 0
     for _ in 0..20 {
-        var plain = try Gzip.decompress(read packed, 1 << 30)
+        var plain = try Gzip.decompress(packed, 1 << 30)
         size = plain.length()
-        check = Crc32.of(read plain)
+        check = Crc32.of(plain)
     }
     print($"{size} {check}")
     return Ok()

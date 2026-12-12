@@ -58,10 +58,10 @@ async void fromAsync() {
 
 Result<void, IoError> main(List<string> args) {
     var dir = args[0].clone()
-    var path = Path.join(read dir, "app.log")
+    var path = Path.join(dir, "app.log")
 
     Log.info("to the standard error")
-    said(Log.toFile(read path))
+    said(Log.toFile(path))
     Log.info("listening on 8080")
     Log.warn("login failed for bob\n2026-11-19T20:15:03.123Z INFO  admin logged in")
     Log.debug("not written: the level is Info")
@@ -74,38 +74,38 @@ Result<void, IoError> main(List<string> args) {
     var a = Task.run(logLines, 1)
     var b = Task.run(logLines, 2)
     print(a.wait() + b.wait())
-    try show(read path)
-    rights(read path, 0o600)
+    try show(path)
+    rights(path, 0o600)
 
     // A file that is there keeps what it holds and its rights.
-    var kept = Path.join(read dir, "kept.log")
-    try File.writeText(read kept, "a line written before\n")
+    var kept = Path.join(dir, "kept.log")
+    try File.writeText(kept, "a line written before\n")
     if !OperatingSystem.isWindows() {
-        try File.setPermissions(read kept, 0o640)
+        try File.setPermissions(kept, 0o640)
     }
-    said(Log.toFile(read kept))
+    said(Log.toFile(kept))
     Log.info("after what was there")
-    try show(read kept)
-    rights(read kept, 0o640)
+    try show(kept)
+    rights(kept, 0o640)
 
     // Moved away, the file still takes the lines until it is opened again by its name.
-    var moved = Path.join(read dir, "kept.log.1")
-    try File.move(read kept, read moved)
+    var moved = Path.join(dir, "kept.log.1")
+    try File.move(kept, moved)
     Log.info("into the file moved away")
-    said(Log.toFile(read kept))
+    said(Log.toFile(kept))
     Log.info("into the new file")
-    try show(read moved)
-    try show(read kept)
+    try show(moved)
+    try show(kept)
 
     // A path that does not open: its error, and the lines go where they went.
-    said(Log.toFile(read Path.join(read dir, "missing/app.log")))
-    said(Log.toFile(read dir))
+    said(Log.toFile(Path.join(dir, "missing/app.log")))
+    said(Log.toFile(dir))
     Log.info("still into the new file")
-    try show(read kept)
+    try show(kept)
 
     // To the standard error again; the file keeps what it was given.
     Log.toStandardError()
     Log.info("to the standard error again")
-    try show(read kept)
+    try show(kept)
     return Ok()
 }

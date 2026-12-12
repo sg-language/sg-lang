@@ -1,9 +1,9 @@
 // `IComparable` does not hold `IEquatable`: `equals` by name asks for it, and the hint adds it to
 // the `where` the parameter has.
 bool alike<T>(read T a, read T b) where T : IComparable {
-    return a.equals(read b)
+    return a.equals(b)
 }
 
 void main() {
-    print(alike(read 1, read 2))
+    print(alike(1, 2))
 }

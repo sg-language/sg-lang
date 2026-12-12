@@ -20,7 +20,7 @@ void run(ref Word w) {
 
 void main() {
     var s = "words".clone()
-    var w = Word { text = read s, count = 0 }
+    var w = Word { text = s, count = 0 }
     run(ref w)
     print(w.count)
 }

@@ -8,7 +8,7 @@ Result<void, SqliteError> main(List<string> args) {
     try db.execute("begin")
     var insert = try db.prepare("insert into t (word, n) values (?, ?)")
     for i in 0..count {
-        try insert.bindText(1, read $"word {i}".toString())
+        try insert.bindText(1, $"word {i}".toString())
         try insert.bindLong(2, i)
         _ = try insert.step()
         insert.reset(false)

@@ -115,7 +115,7 @@ Result<void, IoError> main() {
     var bad = 0
     var line = string.withCapacity(80)
     while try Stdin.readLine(ref line) {
-        var cents = long.parse(read line) ?? -1
+        var cents = long.parse(line) ?? -1
         if cents < 0 {
             printError($"not a price: {line}")
             bad += 1

@@ -6,6 +6,6 @@ struct Entry {
 
 void main() {
     var bytes = byte[8]
-    var entry = Entry.fromBytes(read bytes)
+    var entry = Entry.fromBytes(bytes)
     print(entry.key)
 }

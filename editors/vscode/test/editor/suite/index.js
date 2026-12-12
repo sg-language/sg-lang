@@ -145,7 +145,7 @@ check("a setting of sg.format it does not know is said", async () => {
 
 check("hover names a function", async () => {
     const document = await open(sums);
-    const hovers = await until("a hover", () => vscode.commands.executeCommand("vscode.executeHoverProvider", document.uri, at(document, "sum(read xs) +", 1)), (all) => all?.length > 0);
+    const hovers = await until("a hover", () => vscode.commands.executeCommand("vscode.executeHoverProvider", document.uri, at(document, "sum(xs) +", 1)), (all) => all?.length > 0);
     const text = hovers.flatMap((each) => each.contents).map((each) => each.value ?? String(each)).join("\n");
     assert.match(text, /int sum\(read List<int> xs\)/);
     return text.split("\n").find((each) => each.includes("sum("));
@@ -153,7 +153,7 @@ check("hover names a function", async () => {
 
 check("definition, declaration and type definition", async () => {
     const document = await open(sums);
-    const call = at(document, "sum(read xs) +", 1);
+    const call = at(document, "sum(xs) +", 1);
     const definition = await until("a definition", () => vscode.commands.executeCommand("vscode.executeDefinitionProvider", document.uri, call), (all) => all?.length > 0);
     assert.equal(line(definition[0]), 5);
     const declaration = await vscode.commands.executeCommand("vscode.executeDeclarationProvider", document.uri, call);
@@ -388,7 +388,7 @@ if (process.env.SG_EDITOR_DEBUG) {
     });
     check("the lens Debug test stops in the test, which runs alone and passes", async () => {
         const document = await open(sums);
-        const where = at(document, "assert(sum(read xs) == 3)");
+        const where = at(document, "assert(sum(xs) == 3)");
         vscode.debug.addBreakpoints([new vscode.SourceBreakpoint(new vscode.Location(document.uri, where))]);
         const lens = (await vscode.commands.executeCommand("vscode.executeCodeLensProvider", document.uri, 100)).find((each) => each.command?.title === "Debug test" && each.command.arguments[0].test === "sums two");
         assert.ok(lens, "no lens Debug test above `sums two`");

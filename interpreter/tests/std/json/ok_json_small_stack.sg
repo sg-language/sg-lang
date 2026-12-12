@@ -31,7 +31,7 @@ string nested(nint depth, bool objects) {
 bool streamed(read JsonValue value, read string text, JsonOptions options) {
     var stream = MemoryWriter.create()
     bool written = false
-    match Json.encodeTo(ref stream, read value, options) {
+    match Json.encodeTo(ref stream, value, options) {
         Ok => written = true
         Error(_) => {}
     }
@@ -39,7 +39,7 @@ bool streamed(read JsonValue value, read string text, JsonOptions options) {
     if !written {
         return false
     }
-    match Json.encode(read value, options) {
+    match Json.encode(value, options) {
         Ok(whole) => {
             if whole != text {
                 return false
@@ -47,17 +47,17 @@ bool streamed(read JsonValue value, read string text, JsonOptions options) {
         }
         Error(_) => return false
     }
-    match string.fromUtf8(read sent) {
+    match string.fromUtf8(sent) {
         Ok(passed) => return passed == text
         Error(_) => return false
     }
 }
 
 void tell(read string kind, read string what, read string text, JsonOptions options) {
-    match Json.parse(read text, options) {
+    match Json.parse(text, options) {
         Ok(value) => {
-            var back = (Json.encode(read value, options) ?? "")
-            print($"{kind} {what}: {text.length()} bytes, written back {back == text && streamed(read value, read text, options)}")
+            var back = (Json.encode(value, options) ?? "")
+            print($"{kind} {what}: {text.length()} bytes, written back {back == text && streamed(value, text, options)}")
         }
         Error(e) => print($"{kind} {what}: {e}")
     }
@@ -86,14 +86,14 @@ void main() {
             kind = "objects"
         }
         var roomy = JsonOptions { maxDepth = (int)depth + 1 }
-        tell(read kind, "whole", read text, roomy)
-        tell(read kind, "one too deep", read text, JsonOptions { maxDepth = (int)depth })
-        tell(read kind, "cut", text[0..^7], roomy)
+        tell(kind, "whole", text, roomy)
+        tell(kind, "one too deep", text, JsonOptions { maxDepth = (int)depth })
+        tell(kind, "cut", text[0..^7], roomy)
         var trailing = $"{text} x".toString()
-        tell(read kind, "trailing", read trailing, roomy)
+        tell(kind, "trailing", trailing, roomy)
         // A wrong byte and a wrong closer far down, past where the stack ran low.
-        var bad = spliced(read text, text.length() / 2, ',', "@")
-        tell(read kind, "wrong byte", read bad, roomy)
+        var bad = spliced(text, text.length() / 2, ',', "@")
+        tell(kind, "wrong byte", bad, roomy)
         var bytes = text.asBytes()
         nint close = text.length() / 2
         while bytes[close] != ']' {
@@ -103,16 +103,16 @@ void main() {
         swapped.write(text[0..close])
         swapped.write("}")
         swapped.write(text[close + 1..text.length()])
-        tell(read kind, "wrong closer", read swapped, roomy)
+        tell(kind, "wrong closer", swapped, roomy)
     }
     // A name given twice deep down, with a number and with an object as its value: the second
     // is told where the object it is in ends.
     var twice = nested(depth, true)
     var roomy = JsonOptions { maxDepth = (int)depth + 1 }
-    var numberTwice = spliced(read twice, twice.length() * 2 / 3, 'e', "s\":5,\"")
-    tell("a number", "named twice", read numberTwice, roomy)
-    var objectTwice = spliced(read twice, twice.length() * 2 / 3, 'e', "v\":{\"q\":[1]},\"")
-    tell("an object", "named twice", read objectTwice, roomy)
+    var numberTwice = spliced(twice, twice.length() * 2 / 3, 'e', "s\":5,\"")
+    tell("a number", "named twice", numberTwice, roomy)
+    var objectTwice = spliced(twice, twice.length() * 2 / 3, 'e', "v\":{\"q\":[1]},\"")
+    tell("an object", "named twice", objectTwice, roomy)
     // Arrays alone, written with breaks and an indent of one, which the deep path counts too.
     var plain = string.withCapacity(depth * 2)
     for _ in 0..depth {
@@ -122,9 +122,9 @@ void main() {
         plain.write("]")
     }
     var lined = JsonOptions { maxDepth = (int)depth, indent = 1 }
-    match Json.parse(read plain, lined) {
+    match Json.parse(plain, lined) {
         Ok(value) => {
-            var wide = (Json.encode(read value, lined) ?? "")
+            var wide = (Json.encode(value, lined) ?? "")
             // Each `[` on a line of its own, as far in as it is deep, the innermost `[]`.
             var expected = string.withCapacity(depth * depth)
             var pad = string.withCapacity(depth)

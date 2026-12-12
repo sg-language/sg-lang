@@ -19,7 +19,7 @@ void main() {
     print("Continue and Child, not listened for: still here")
 
     // Listened for: kept, and the program is neither paused nor ended.
-    var job = Signals.listen(read List<Signal> { Signal.TerminalStop, Signal.TerminalInput, Signal.TerminalOutput, Signal.Alarm })
+    var job = Signals.listen(List<Signal> { Signal.TerminalStop, Signal.TerminalInput, Signal.TerminalOutput, Signal.Alarm })
     Signals.raise(Signal.TerminalStop)
     Signals.raise(Signal.TerminalInput)
     Signals.raise(Signal.TerminalOutput)
@@ -28,7 +28,7 @@ void main() {
 
     // A program this one started ends: `Child`.
     if !OperatingSystem.isWindows() {
-        var children = Signals.listen(read List<Signal> { Signal.Child })
+        var children = Signals.listen(List<Signal> { Signal.Child })
         var started = Command("sg-test-tool").status()
         print($"started: {started is Ok(_)}")
         print($"then: {children.next()}")

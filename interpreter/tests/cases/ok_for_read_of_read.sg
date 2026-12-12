@@ -19,5 +19,5 @@ void main() {
     for piece in read pieces {
         m += size(piece)
     }
-    print($"{total(read pieces)} {m}")
+    print($"{total(pieces)} {m}")
 }

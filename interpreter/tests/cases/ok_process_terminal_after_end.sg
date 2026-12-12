@@ -53,7 +53,7 @@ bool inOrder(read List<string> lines, int count) {
 
 Result<void, IoError> main() {
     // Read after `wait`: the program has ended, and what it wrote is there.
-    var short = try tool(read List<string> { "out=hello" }).start()
+    var short = try tool(List<string> { "out=hello" }).start()
     var screen = short.takeTerminalReader() ?? panic("asked for with terminal")
     var ended = try short.wait()
     var text = try screen.readText()
@@ -68,20 +68,20 @@ Result<void, IoError> main() {
     }
 
     // Many lines, all read after the end, in order.
-    var lines = try tool(read numbered(200)).start()
+    var lines = try tool(numbered(200)).start()
     var all = lines.takeTerminalReader() ?? panic("asked for")
     _ = try lines.wait()
-    print($"200 lines after the end: {inOrder(read linesOf(read try all.readText()), 200)}")
+    print($"200 lines after the end: {inOrder(linesOf(try all.readText()), 200)}")
 
     // One long line, read after the end.
-    var long = try tool(read List<string> { $"out={"x".repeat(2000)}".toString() }).start()
+    var long = try tool(List<string> { $"out={"x".repeat(2000)}".toString() }).start()
     var wide = long.takeTerminalReader() ?? panic("asked for")
     _ = try long.wait()
-    var got = linesOf(read try wide.readText())
+    var got = linesOf(try wide.readText())
     print($"2000 bytes after the end: {got.length() == 1 && got[0].length() == 2000}")
 
     // Read as they come while the program writes and ends: none of the last is lost.
-    var flowing = try tool(read numbered(1000)).start()
+    var flowing = try tool(numbered(1000)).start()
     var flow = flowing.takeTerminalReader() ?? panic("asked for")
     var seen = List<string>()
     while true {
@@ -95,10 +95,10 @@ Result<void, IoError> main() {
         }
     }
     _ = try flowing.wait()
-    print($"1000 lines read as they come: {inOrder(read seen, 1000)}")
+    print($"1000 lines read as they come: {inOrder(seen, 1000)}")
 
     // Its reader taken and let go of before it is read: the program still ends.
-    var dropped = try tool(read List<string> { "out=nobody reads this" }).start()
+    var dropped = try tool(List<string> { "out=nobody reads this" }).start()
     _ = dropped.takeTerminalReader()
     print($"its own reader let go of: {try dropped.wait()}")
     return Ok()

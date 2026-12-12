@@ -1,6 +1,6 @@
 // So does `File.delete` (1871).
 async Result<void, IoError> clean(string path) {
-    try File.delete(read path)
+    try File.delete(path)
     return Ok()
 }
 

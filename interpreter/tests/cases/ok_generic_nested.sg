@@ -24,7 +24,7 @@ int length<T>(read List<T> items, int from) {
     if from >= (int)items.length() {
         return 0
     }
-    return 1 + length(read items, from + 1)
+    return 1 + length(items, from + 1)
 }
 
 void reverse<T>(ref List<T> items) {
@@ -75,8 +75,8 @@ void main() {
     print(thrice(1))
     print(thrice("text"))
     print(wrapped(wrapped(3)))
-    print(depth(read wrapped(wrapped("x"))))
-    print(length(read List<string> { "a", "b", "c" }, 0))
+    print(depth(wrapped(wrapped("x"))))
+    print(length(List<string> { "a", "b", "c" }, 0))
     var numbers = List<int> { 1, 2, 3, 4 }
     reverse(ref numbers)
     print(numbers)

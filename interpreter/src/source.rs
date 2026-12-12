@@ -1213,9 +1213,9 @@ mod tests {
     var body = List<byte> { 1, 2, 3, 4, 5, 6 }
     var data = List<byte> { 9, 9 }
     var front = InPlaceBytes { bytes = ref body, view = body[..], lent = 0 }
-    front.write(0, read data)
+    front.write(0, data)
     assert(front.lend(1, 4).length() == 3)
-    front.write(4, read data)
+    front.write(4, data)
     var now = front.all()
     assert(now[0] == 9 && now[3] == 4 && now[4] == 9 && now[5] == 9)
 }
@@ -1225,7 +1225,7 @@ test \"written before it\" {
     var data = List<byte> { 9, 9 }
     var front = InPlaceBytes { bytes = ref body, view = body[..], lent = 0 }
     assert(front.lend(1, 4).length() == 3)
-    front.write(3, read data)
+    front.write(3, data)
 }
 ";
         let mut sources = Sources::single("void main() {\n    _ = Json.parse(\"1\")\n}\n", "probe.sg");
@@ -1255,12 +1255,12 @@ test \"written before it\" {
     var digest = byte[32]
     if message == \"\" {
         var bytes = Hex.decode(hash) ?? List<byte>()
-        digest.copyFrom(read bytes)
+        digest.copyFrom(bytes)
     } else {
         digest = Sha256.of(message.asBytes())
     }
     var random = Hex.decode(noise) ?? List<byte>()
-    return signP256(read secret, read digest, read random)
+    return signP256(secret, digest, random)
 }
 
 List<byte> signed384(read string message, read string hash, read string noise) {
@@ -1268,41 +1268,41 @@ List<byte> signed384(read string message, read string hash, read string noise) {
     var digest = byte[48]
     if message == \"\" {
         var bytes = Hex.decode(hash) ?? List<byte>()
-        digest.copyFrom(read bytes)
+        digest.copyFrom(bytes)
     } else {
         digest = Sha384.of(message.asBytes())
     }
     var random = Hex.decode(noise) ?? List<byte>()
-    return signP384(read secret, read digest, read random)
+    return signP384(secret, digest, random)
 }
 
 test \"the vectors of RFC 6979\" {
-    assert(Hex.encode(read signed(\"sample\", \"\", \"\")) == \"3046022100efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716022100f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8\")
-    assert(Hex.encode(read signed(\"test\", \"\", \"\")) == \"3045022100f1abb023518351cd71d881567b1ea663ed3efcf6c5132b354f28d3b0b7d383670220019f4113742a2b14bd25926b49c649155f267e60d3814b4c0cc84250e46f0083\")
+    assert(Hex.encode(signed(\"sample\", \"\", \"\")) == \"3046022100efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716022100f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8\")
+    assert(Hex.encode(signed(\"test\", \"\", \"\")) == \"3045022100f1abb023518351cd71d881567b1ea663ed3efcf6c5132b354f28d3b0b7d383670220019f4113742a2b14bd25926b49c649155f267e60d3814b4c0cc84250e46f0083\")
 }
 
 test \"a hash not below the order\" {
-    assert(Hex.encode(read signed(\"\", \"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\", \"\")) == \"304502201f2adbc54b88764c279f689fc9505959fc9e73e80dc20889a4e0be91865de75b0221009d109b65e2fbfc0ae42ba0b2e5f03670cd458cff4882df6783f3d93d607d1755\")
+    assert(Hex.encode(signed(\"\", \"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\", \"\")) == \"304502201f2adbc54b88764c279f689fc9505959fc9e73e80dc20889a4e0be91865de75b0221009d109b65e2fbfc0ae42ba0b2e5f03670cd458cff4882df6783f3d93d607d1755\")
 }
 
 test \"random bytes as the draft puts them\" {
-    assert(Hex.encode(read signed(\"sample\", \"\", \"0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20\")) == \"30460221008f921763c1baa901677fce6df8f6459a7e4d16d80ebd445ef9777c2f1e0517a402210081d38968695b0309dfe50026d2456411d823e07e22e536d67236d5d5d08444dd\")
+    assert(Hex.encode(signed(\"sample\", \"\", \"0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20\")) == \"30460221008f921763c1baa901677fce6df8f6459a7e4d16d80ebd445ef9777c2f1e0517a402210081d38968695b0309dfe50026d2456411d823e07e22e536d67236d5d5d08444dd\")
 }
 
 test \"the vectors of RFC 6979 over P-384\" {
-    assert(Hex.encode(read signed384(\"sample\", \"\", \"\")) == \"306602310094edbb92a5ecb8aad4736e56c691916b3f88140666ce9fa73d64c4ea95ad133c81a648152e44acf96e36dd1e80fabe4602310099ef4aeb15f178cea1fe40db2603138f130e740a19624526203b6351d0a3a94fa329c145786e679e7b82c71a38628ac8\")
-    assert(Hex.encode(read signed384(\"test\", \"\", \"\")) == \"30660231008203b63d3c853e8d77227fb377bcf7b7b772e97892a80f36ab775d509d7a5feb0542a7f0812998da8f1dd3ca3cf023db023100ddd0760448d42d8a43af45af836fce4de8be06b485e9b61b827c2f13173923e06a739f040649a667bf3b828246baa5a5\")
+    assert(Hex.encode(signed384(\"sample\", \"\", \"\")) == \"306602310094edbb92a5ecb8aad4736e56c691916b3f88140666ce9fa73d64c4ea95ad133c81a648152e44acf96e36dd1e80fabe4602310099ef4aeb15f178cea1fe40db2603138f130e740a19624526203b6351d0a3a94fa329c145786e679e7b82c71a38628ac8\")
+    assert(Hex.encode(signed384(\"test\", \"\", \"\")) == \"30660231008203b63d3c853e8d77227fb377bcf7b7b772e97892a80f36ab775d509d7a5feb0542a7f0812998da8f1dd3ca3cf023db023100ddd0760448d42d8a43af45af836fce4de8be06b485e9b61b827c2f13173923e06a739f040649a667bf3b828246baa5a5\")
 }
 
 test \"a hash not below the order of P-384\" {
-    assert(Hex.encode(read signed384(\"\", \"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\", \"\")) == \"3066023100d80ff7df60149e5cedb63fac36c3f0c16c47fbf93d40090804dbbaa45249ba8c11475f1b5844cdad9e2dd9528077dab8023100d3e3b8ed8c6bef24339475f39c4223a498647c34f90a5ef26f6f6739bd81a8f9b9acf711f6c2a887a18c64ca2bda854e\")
+    assert(Hex.encode(signed384(\"\", \"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\", \"\")) == \"3066023100d80ff7df60149e5cedb63fac36c3f0c16c47fbf93d40090804dbbaa45249ba8c11475f1b5844cdad9e2dd9528077dab8023100d3e3b8ed8c6bef24339475f39c4223a498647c34f90a5ef26f6f6739bd81a8f9b9acf711f6c2a887a18c64ca2bda854e\")
 }
 
 test \"random bytes as the draft puts them, over P-384\" {
-    assert(Hex.encode(read signed384(\"sample\", \"\", \"0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30\")) == \"306502305ba4031e9f055551e5a3857b61f2d425f9a0d5356ef2c5fdc01c0d77a0e2daed5a96988dd6ee3c94187e59c7c4a16b86023100b756a0b1e1b1c6c38818fafb24b1f276b55cb0ac8ca9379a08bcbc00389dbcdf075f2340889a176dc5c96df01b2e7e98\")
+    assert(Hex.encode(signed384(\"sample\", \"\", \"0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30\")) == \"306502305ba4031e9f055551e5a3857b61f2d425f9a0d5356ef2c5fdc01c0d77a0e2daed5a96988dd6ee3c94187e59c7c4a16b86023100b756a0b1e1b1c6c38818fafb24b1f276b55cb0ac8ca9379a08bcbc00389dbcdf075f2340889a176dc5c96df01b2e7e98\")
 }
 ";
-        let mut sources = Sources::single("void main() {\n    _ = PrivateKey.ed25519(read byte[32])\n    _ = Hex.encode(read byte[1])\n}\n", "probe.sg");
+        let mut sources = Sources::single("void main() {\n    _ = PrivateKey.ed25519(byte[32])\n    _ = Hex.encode(byte[1])\n}\n", "probe.sg");
         let crypto = STD_MODULES.iter().find(|inner| inner.name == "crypto").expect("std has crypto");
         sources.add("<built-in>/std/crypto/probe.sg".to_string(), crypto.module, probe, true, std_module_map(crypto));
         let mut out = Vec::new();

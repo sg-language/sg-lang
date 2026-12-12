@@ -147,8 +147,8 @@ void describe(read Shape shape) {
 }
 
 void main() {
-    describe(read Shape.Circle(2))
-    describe(read Shape.Rect(3, 4))
+    describe(Shape.Circle(2))
+    describe(Shape.Rect(3, 4))
 }
 ```
 

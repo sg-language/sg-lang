@@ -3,7 +3,7 @@
 // reads it and hands it to the listener, which wakes the program. The C is the classic self-pipe:
 // its handler writes into a pipe that the program reads itself.
 void main() {
-    var listener = Signals.listen(read List<Signal> { Signal.User1 })
+    var listener = Signals.listen(List<Signal> { Signal.User1 })
     long taken = 0
     for _ in 0..100000 {
         Signals.raise(Signal.User1)

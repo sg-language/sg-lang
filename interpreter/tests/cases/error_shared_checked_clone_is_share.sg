@@ -9,5 +9,5 @@ void bump(read shared checked Counter counter) {
 }
 
 void main() {
-    bump(read new shared checked Counter { count = 1 })
+    bump(new shared checked Counter { count = 1 })
 }

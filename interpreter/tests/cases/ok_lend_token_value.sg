@@ -1,0 +1,11 @@
+// The token a source gives is lent to the call that waits, with no word in front of it.
+async Result<void, IoError> main() {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var source = CancellationSource()
+    source.cancel()
+    match await listener.acceptAsync(source.token()) {
+        Ok(_) => print("accepted")
+        Error(error) => print(error is Cancelled(_))
+    }
+    return Ok()
+}

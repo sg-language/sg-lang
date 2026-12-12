@@ -1,6 +1,6 @@
 // And `Directory.list` (1871).
 async Result<nint, IoError> count(string path) {
-    var entries = try Directory.list(read path)
+    var entries = try Directory.list(path)
     return Ok(entries.length())
 }
 

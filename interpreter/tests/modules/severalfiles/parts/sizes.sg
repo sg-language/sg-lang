@@ -5,5 +5,5 @@ public int widthOf(read Part part) {
 
 test "a part has half its weight as its width" {
     var wheel = Part.create("wheel", 4)
-    assert(widthOf(read wheel) == two)
+    assert(widthOf(wheel) == two)
 }

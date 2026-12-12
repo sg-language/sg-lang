@@ -31,7 +31,7 @@ async void connection(TcpStream stream) {
 
 async Result<void, IoError> listen(int port) {
     var address = $"127.0.0.1:{port}".toString()
-    var listener = try TcpListener.bind(read address)
+    var listener = try TcpListener.bind(address)
     var connections = TaskGroup()
     while true {
         match await listener.acceptAsync() {

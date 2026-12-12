@@ -29,7 +29,7 @@ string tried(read string source, NormalizationForm form, read string wanted) {
 }
 
 void main(List<string> args) {
-    var file = File.readText(read args[0]) ?? panic("cannot read the file")
+    var file = File.readText(args[0]) ?? panic("cannot read the file")
     var named = HashSet<char>()
     bool part1 = false
     int lines = 0
@@ -47,7 +47,7 @@ void main(List<string> args) {
         var c = List<string>()
         for column in data.split(';') {
             if c.length() < 5 {
-                c.add(text(read column))
+                c.add(text(column))
             }
         }
         if part1 {
@@ -63,10 +63,10 @@ void main(List<string> args) {
             if at < 3 {
                 composed = 1
             }
-            problems.write(tried(read c[at], NormalizationForm.C, read c[composed]))
-            problems.write(tried(read c[at], NormalizationForm.D, read c[composed + 1]))
-            problems.write(tried(read c[at], NormalizationForm.KC, read c[3]))
-            problems.write(tried(read c[at], NormalizationForm.KD, read c[4]))
+            problems.write(tried(c[at], NormalizationForm.C, c[composed]))
+            problems.write(tried(c[at], NormalizationForm.D, c[composed + 1]))
+            problems.write(tried(c[at], NormalizationForm.KC, c[3]))
+            problems.write(tried(c[at], NormalizationForm.KD, c[4]))
         }
         if problems.length() > 0 {
             print($"{data}:{problems}")
@@ -89,10 +89,10 @@ void main(List<string> args) {
         }
         var alone = $"{ch}".toString()
         var problems = string.withCapacity(0)
-        problems.write(tried(read alone, NormalizationForm.C, read alone))
-        problems.write(tried(read alone, NormalizationForm.D, read alone))
-        problems.write(tried(read alone, NormalizationForm.KC, read alone))
-        problems.write(tried(read alone, NormalizationForm.KD, read alone))
+        problems.write(tried(alone, NormalizationForm.C, alone))
+        problems.write(tried(alone, NormalizationForm.D, alone))
+        problems.write(tried(alone, NormalizationForm.KC, alone))
+        problems.write(tried(alone, NormalizationForm.KD, alone))
         if problems.length() > 0 {
             print($"U+{code:X4}:{problems}")
             wrong += 1

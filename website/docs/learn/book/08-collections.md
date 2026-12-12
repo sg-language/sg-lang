@@ -123,8 +123,8 @@ void fill(ref int[] target, int value) {
 void main() {
     var list = List<int> { 1, 2, 3, 4, 5, 6 }
     var array = int[4] { 10, 20, 30, 40 }
-    print(total(read list))
-    print(total(read array))
+    print(total(list))
+    print(total(array))
 
     print(list[1..3])
     print(total(list[1..3]))
@@ -220,7 +220,7 @@ void main() {
 
     var names = List<string> { "grace", "ada", "edsger" }
     names.sort()
-    print(string.join(", ", read names))
+    print(string.join(", ", names))
 }
 ```
 
@@ -463,7 +463,7 @@ void main() {
             later.add(job * 10)
         }
     }
-    queue.addAll(read later)
+    queue.addAll(later)
     print(queue)
 }
 ```

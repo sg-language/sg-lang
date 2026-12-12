@@ -17,5 +17,5 @@ int pick(read Pair p) {
 }
 
 void main() {
-    print(pick(read Pair.Two(1, 2)))
+    print(pick(Pair.Two(1, 2)))
 }

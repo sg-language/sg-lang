@@ -1268,7 +1268,7 @@ const INPUT_CANCEL: &str = r#"
 async Result<void, IoError> main() {
     var line = ""
     var soon = CancellationSource.after(50)
-    match await Stdin.readLineAsync(ref line, read soon.token()) {
+    match await Stdin.readLineAsync(ref line, soon.token()) {
         Ok(more) => printError($"early: {more} {line}")
         Error(cause) => printError($"first: {cause}")
     }
@@ -1995,7 +1995,7 @@ void show(read string what, Result<string, ProcessError> done) {
 
 Command says(read string program, read string word) {
     var command = Command(program)
-    command.arg(read $"out={word}".toString())
+    command.arg($"out={word}".toString())
     return command
 }
 
@@ -2008,7 +2008,7 @@ void main() {
     show("rooted", says("rooted", "rooted").output())
     show("with a slash", says(".\\here", "here").output())
     var batch = Command("hello.bat")
-    batch.args(read List<string> { "a b", "50%PATH%", "say \"hi\"", "" })
+    batch.args(List<string> { "a b", "50%PATH%", "say \"hi\"", "" })
     show("batch", batch.output())
     show("batch without its extension", Command("hello").output())
     var broken = Command("hello.cmd")
@@ -2062,7 +2062,7 @@ void show(read string what, Result<string, ProcessError> done) {
 
 void main() {
     var list = Command("ls")
-    list.args(read List<string> { "-d", "/" })
+    list.args(List<string> { "-d", "/" })
     show("ls", list.output())
     show("here", Command("here").output())
     show("relative", Command("relative").output())
@@ -2983,7 +2983,7 @@ fn a_source_let_go_leaves_the_clock() {
     let work = root.join("target").join("source-let-go");
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work).unwrap();
-    let source = "async Result<void, IoError> main() {\n    var outer = CancellationSource()\n    var kept = CancellationSource()\n    kept.cancelAfter(60000)\n    for _ in 0..1000 {\n        var s = CancellationSource()\n        s.cancelAfter(60000)\n        var l = CancellationSource.linked(read outer.token())\n        l.cancelAfter(60000)\n    }\n    var short = CancellationSource()\n    short.cancelAfter(5)\n    _ = await Task.delay(1000, read short.token())\n    print(\"done\")\n    print(kept.isCancelled())\n    return Ok()\n}\n";
+    let source = "async Result<void, IoError> main() {\n    var outer = CancellationSource()\n    var kept = CancellationSource()\n    kept.cancelAfter(60000)\n    for _ in 0..1000 {\n        var s = CancellationSource()\n        s.cancelAfter(60000)\n        var l = CancellationSource.linked(outer.token())\n        l.cancelAfter(60000)\n    }\n    var short = CancellationSource()\n    short.cancelAfter(5)\n    _ = await Task.delay(1000, short.token())\n    print(\"done\")\n    print(kept.isCancelled())\n    return Ok()\n}\n";
     let code = sg::emit_c_sources(&sg::Sources::single(source, "let_go.sg"), false).unwrap();
     let find = "sg_out_put(\"done\\n\", 5);";
     assert!(code.contains(find), "the place to look at the clock is not in the C");

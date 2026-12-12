@@ -17,7 +17,7 @@ public struct Hmac {
     // hashed first.
     public byte[48] sha384(read byte[] key, read byte[] data) {
         var tag = byte[48]
-        hmacSha512Family(read Sha384Start, key, data, ref tag)
+        hmacSha512Family(Sha384Start, key, data, ref tag)
         return tag
     }
 
@@ -25,12 +25,12 @@ public struct Hmac {
     // hashed first.
     public byte[64] sha512(read byte[] key, read byte[] data) {
         var tag = byte[64]
-        hmacSha512Family(read Sha512Start, key, data, ref tag)
+        hmacSha512Family(Sha512Start, key, data, ref tag)
         return tag
     }
 }
 
-// Keys made from a secret (RFC 5869). `sha256(read secret, read salt, read info, ref target)` fills
+// Keys made from a secret (RFC 5869). `sha256(secret, salt, info, ref target)` fills
 // `target` with as many bytes as it has, made from the secret, a salt that need not be secret (it
 // may be empty) and a text that says what the key is for; a `target` longer than 255 hashes is a
 // mistake of the program, and a panic. The two steps are there for a protocol that names them
@@ -54,7 +54,7 @@ public struct Hkdf {
         hkdfLength(target.length(), 32)
         var key = byte[32]
         hmacSha256(salt, secret, ref key)
-        hkdfSha256Expand(read key, info, ref target)
+        hkdfSha256Expand(key, info, ref target)
         Memory.zeroSecurely(ref key)
     }
 
@@ -66,15 +66,15 @@ public struct Hkdf {
     // Fills `target` from `key` and `info`. Panics when `target` is longer than 255 × 48 bytes.
     public void sha384Expand(read byte[] key, read byte[] info, ref byte[] target) {
         hkdfLength(target.length(), 48)
-        hkdfSha512FamilyExpand(read Sha384Start, 48, key, info, ref target)
+        hkdfSha512FamilyExpand(Sha384Start, 48, key, info, ref target)
     }
 
     // Fills `target` from `secret`, `salt` and `info`: the two steps, one after the other.
     public void sha384(read byte[] secret, read byte[] salt, read byte[] info, ref byte[] target) {
         hkdfLength(target.length(), 48)
         var key = byte[48]
-        hmacSha512Family(read Sha384Start, salt, secret, ref key)
-        hkdfSha512FamilyExpand(read Sha384Start, 48, read key, info, ref target)
+        hmacSha512Family(Sha384Start, salt, secret, ref key)
+        hkdfSha512FamilyExpand(Sha384Start, 48, key, info, ref target)
         Memory.zeroSecurely(ref key)
     }
 
@@ -86,15 +86,15 @@ public struct Hkdf {
     // Fills `target` from `key` and `info`. Panics when `target` is longer than 255 × 64 bytes.
     public void sha512Expand(read byte[] key, read byte[] info, ref byte[] target) {
         hkdfLength(target.length(), 64)
-        hkdfSha512FamilyExpand(read Sha512Start, 64, key, info, ref target)
+        hkdfSha512FamilyExpand(Sha512Start, 64, key, info, ref target)
     }
 
     // Fills `target` from `secret`, `salt` and `info`: the two steps, one after the other.
     public void sha512(read byte[] secret, read byte[] salt, read byte[] info, ref byte[] target) {
         hkdfLength(target.length(), 64)
         var key = byte[64]
-        hmacSha512Family(read Sha512Start, salt, secret, ref key)
-        hkdfSha512FamilyExpand(read Sha512Start, 64, read key, info, ref target)
+        hmacSha512Family(Sha512Start, salt, secret, ref key)
+        hkdfSha512FamilyExpand(Sha512Start, 64, key, info, ref target)
         Memory.zeroSecurely(ref key)
     }
 }
@@ -114,7 +114,7 @@ void hmacSha256Keyed(read byte[] key, ref uint[] inner, ref uint[] outer) {
     var padded = byte[64]
     if key.length() > 64 {
         var hashed = Sha256.of(key)
-        padded[0..32].copyFrom(read hashed)
+        padded[0..32].copyFrom(hashed)
         Memory.zeroSecurely(ref hashed)
     } else {
         padded[0..key.length()].copyFrom(key)
@@ -122,13 +122,13 @@ void hmacSha256Keyed(read byte[] key, ref uint[] inner, ref uint[] outer) {
     for i in 0..64 {
         padded[i] ^= 0x36
     }
-    inner.copyFrom(read Sha256Start)
-    sha256Blocks(ref inner, read padded)
+    inner.copyFrom(Sha256Start)
+    sha256Blocks(ref inner, padded)
     for i in 0..64 {
         padded[i] ^= 0x36 ^ 0x5c
     }
-    outer.copyFrom(read Sha256Start)
-    sha256Blocks(ref outer, read padded)
+    outer.copyFrom(Sha256Start)
+    sha256Blocks(ref outer, padded)
     Memory.zeroSecurely(ref padded)
 }
 
@@ -144,8 +144,8 @@ void hmacSha256(read byte[] key, read byte[] data, ref byte[] tag) {
         sha256Blocks(ref inner, data[0..whole])
     }
     var hash = sha256Last(ref inner, data[whole..data.length()], (ulong)data.length() + 64)
-    var last = sha256Last(ref outer, read hash, 96)
-    tag.copyFrom(read last)
+    var last = sha256Last(ref outer, hash, 96)
+    tag.copyFrom(last)
     Memory.zeroSecurely(ref inner)
     Memory.zeroSecurely(ref outer)
     Memory.zeroSecurely(ref hash)
@@ -167,14 +167,14 @@ void hkdfSha256Expand(read byte[] key, read byte[] info, ref byte[] target) {
         nint filled = 0
         ulong length = 64 + (ulong)info.length() + 1
         if done > 0 {
-            filled = sha256Update(ref state, ref block, filled, read made)
+            filled = sha256Update(ref state, ref block, filled, made)
             length += 32
         }
         filled = sha256Update(ref state, ref block, filled, info)
-        filled = sha256Update(ref state, ref block, filled, read number)
+        filled = sha256Update(ref state, ref block, filled, number)
         var hash = sha256Last(ref state, block[0..filled], length)
         state = outer
-        made = sha256Last(ref state, read hash, 96)
+        made = sha256Last(ref state, hash, 96)
         nint n = (target.length() - done).min(32)
         target[done..done + n].copyFrom(made[0..n])
         done += n
@@ -205,12 +205,12 @@ void hmacSha512FamilyKeyed(read ulong[] start, nint kept, read byte[] key, ref u
         padded[i] ^= 0x36
     }
     inner.copyFrom(start)
-    sha512Blocks(ref inner, read padded)
+    sha512Blocks(ref inner, padded)
     for i in 0..128 {
         padded[i] ^= 0x36 ^ 0x5c
     }
     outer.copyFrom(start)
-    sha512Blocks(ref outer, read padded)
+    sha512Blocks(ref outer, padded)
     Memory.zeroSecurely(ref padded)
 }
 
@@ -250,7 +250,7 @@ void hkdfSha512FamilyExpand(read ulong[] start, nint kept, read byte[] key, read
             length += (ulong)kept
         }
         filled = sha512Update(ref state, ref block, filled, info)
-        filled = sha512Update(ref state, ref block, filled, read number)
+        filled = sha512Update(ref state, ref block, filled, number)
         var hash = sha512Last(ref state, block[0..filled], length)
         state = outer
         made = sha512Last(ref state, hash[0..kept], (ulong)(128 + kept))

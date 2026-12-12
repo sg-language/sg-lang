@@ -11,7 +11,7 @@
 // with exit code 1; a wrong use, with 2.
 
 Result<void, IoError> sha256(read string path) {
-    var source = try File.open(read path)
+    var source = try File.open(path)
     var buffer = byte[65536]
     var h = Sha256()
     while true {
@@ -21,16 +21,16 @@ Result<void, IoError> sha256(read string path) {
         }
         h.update(buffer[..count])
     }
-    print(Hex.encode(read h.finish()))
+    print(Hex.encode(h.finish()))
     return Ok()
 }
 
 void chain(long count) {
     var h = byte[32]
     for _ in 0..count {
-        h = Sha256.of(read h)
+        h = Sha256.of(h)
     }
-    print(Hex.encode(read h))
+    print(Hex.encode(h))
 }
 
 Result<void, IoError> hmac(read string path) {
@@ -38,25 +38,25 @@ Result<void, IoError> hmac(read string path) {
     for i in 0..32 {
         key[i] = (byte)i
     }
-    var reader = try File.open(read path)
+    var reader = try File.open(path)
     string line = ""
     long lines = 0
     var all = byte[32]
     while try reader.readLine(ref line) {
-        var tag = Hmac.sha256(read key, line.asBytes())
+        var tag = Hmac.sha256(key, line.asBytes())
         for i in 0..32 {
             all[i] ^= tag[i]
         }
         lines += 1
     }
     print($"lines {lines}")
-    print($"xor {Hex.encode(read all)}")
+    print($"xor {Hex.encode(all)}")
     return Ok()
 }
 
 void main(List<string> args) {
     if args.length() == 2 && args[0] == "chain" {
-        long count = long.parse(read args[1]) ?? -1
+        long count = long.parse(args[1]) ?? -1
         if count >= 0 {
             chain(count)
             return
@@ -68,9 +68,9 @@ void main(List<string> args) {
     }
     Result<void, IoError> result = Ok()
     if args[0] == "sha256" {
-        result = sha256(read args[1])
+        result = sha256(args[1])
     } else {
-        result = hmac(read args[1])
+        result = hmac(args[1])
     }
     match result {
         Ok => {}

@@ -3,4 +3,4 @@ error: type `string` has no method `nfkc`
   --> error_unicode_normalize_other_name.sg:5:15
  5 |     print("x".nfkc())
    |               ^^^^
-  hint: `Unicode.normalize(read text, NormalizationForm.KC)`
+  hint: `Unicode.normalize(text, NormalizationForm.KC)`

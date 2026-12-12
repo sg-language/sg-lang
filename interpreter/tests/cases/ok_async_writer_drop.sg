@@ -10,22 +10,22 @@ struct Holder {
 }
 
 async Result<void, IoError> leaves(string path, string missing) {
-    var w = try await File.createAsync(read path)
+    var w = try await File.createAsync(path)
     try await w.writeLineAsync("written before the error")
-    var text = try await File.readTextAsync(read missing)
+    var text = try await File.readTextAsync(missing)
     print(text)
     try await w.closeAsync()
     return Ok()
 }
 
 async Result<StreamWriter, IoError> given(StreamWriter w, string missing) {
-    var text = try await File.readTextAsync(read missing)
+    var text = try await File.readTextAsync(missing)
     print(text)
     return Ok(w)
 }
 
 async Result<void, IoError> pass(string path, string missing) {
-    var w = try await File.createAsync(read path)
+    var w = try await File.createAsync(path)
     try await w.writeLineAsync("given to the task")
     var task = given(w, missing)
     var back = try await task
@@ -39,17 +39,17 @@ async Result<void, IoError> pass(string path, string missing) {
 // file to fail first even under the thread sanitizer on a loaded machine, where 10 ms was not.
 async void look(string path) {
     await Task.delay(250)
-    match await File.readTextAsync(read path) {
+    match await File.readTextAsync(path) {
         Ok(value) => print($"the task saw {value.length()} bytes")
         Error(cause) => print($"the task saw {cause}")
     }
 }
 
 async Result<void, IoError> ordered(string path, string missing) {
-    var w = try await File.createAsync(read path)
+    var w = try await File.createAsync(path)
     try await w.writeLineAsync("closed after the task")
     var task = look(path.clone())
-    var text = try await File.readTextAsync(read missing)
+    var text = try await File.readTextAsync(missing)
     print(text)
     await task
     try await w.closeAsync()
@@ -62,47 +62,47 @@ void discard(Log log) {
 async Result<void, IoError> held(string dir) {
     // In a struct: closed where the struct is dropped.
     var first = $"{dir}/first.txt".toString()
-    var log = Log { w = try await File.createAsync(read first), lines = 0 }
+    var log = Log { w = try await File.createAsync(first), lines = 0 }
     try await log.w.writeLineAsync("first")
-    log = Log { w = try await File.createAsync(read $"{dir}/second.txt".toString()), lines = 0 }
-    print(try await File.readTextAsync(read first))
+    log = Log { w = try await File.createAsync($"{dir}/second.txt".toString()), lines = 0 }
+    print(try await File.readTextAsync(first))
 
     // In a list: closed where the list lets them go.
     var logs = List<StreamWriter>()
     for i in 0..3 {
-        var w = try await File.createAsync(read $"{dir}/list{i}.txt".toString())
+        var w = try await File.createAsync($"{dir}/list{i}.txt".toString())
         try await w.writeLineAsync($"list {i}")
         logs.add(w)
     }
     logs.clear()
     for i in 0..3 {
-        print(try await File.readTextAsync(read $"{dir}/list{i}.txt".toString()))
+        print(try await File.readTextAsync($"{dir}/list{i}.txt".toString()))
     }
 
     // Dropped by a function that is not async: closed after the line that called it.
     try await log.w.writeLineAsync("second")
     discard(log)
-    print(try await File.readTextAsync(read $"{dir}/second.txt".toString()))
+    print(try await File.readTextAsync($"{dir}/second.txt".toString()))
 
     // Dropped inside a `lock` block: closed once the lock is let go.
     var third = $"{dir}/third.txt".toString()
-    var w3 = try await File.createAsync(read third)
+    var w3 = try await File.createAsync(third)
     try await w3.writeLineAsync("third")
     var holder = new shared locked Holder { w = w3 }
     lock holder as h {
         h.w = null
         print("let go inside the lock")
     }
-    print(try await File.readTextAsync(read third))
+    print(try await File.readTextAsync(third))
 
     // At the end of the function, what it still holds.
-    var last = Log { w = try await File.createAsync(read $"{dir}/last.txt".toString()), lines = 0 }
+    var last = Log { w = try await File.createAsync($"{dir}/last.txt".toString()), lines = 0 }
     try await last.w.writeLineAsync("last")
     return Ok()
 }
 
 async void show(string path) {
-    match await File.readTextAsync(read path) {
+    match await File.readTextAsync(path) {
         Ok(text) => print(text)
         Error(cause) => print(cause)
     }

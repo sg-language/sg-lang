@@ -2,6 +2,6 @@
 
 void main() {
     var value = JsonValue.Array(List<JsonValue> { JsonValue.Integer(1) })
-    print(Json.encode(read value, JsonOptions { maxDepth = 1 }) ?? "")
-    print(Json.encode(read value, JsonOptions { maxDepth = 0 }) ?? "")
+    print(Json.encode(value, JsonOptions { maxDepth = 1 }) ?? "")
+    print(Json.encode(value, JsonOptions { maxDepth = 0 }) ?? "")
 }

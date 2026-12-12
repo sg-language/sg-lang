@@ -74,7 +74,7 @@ Word wrap(read string s) from s {
 }
 
 read string first(read List<string> xs) from xs {
-    return read xs[0]
+    return xs[0]
 }
 
 void wipeHolder(ref Holder h) {
@@ -279,27 +279,30 @@ impl Borrow {
 
     // --- What borrows ---
 
-    /// A `read string` taken from something in scope.
-    fn view(&mut self) -> Option<String> {
+    /// A `read string` taken from something in scope. Given where a `read string` is declared
+    /// (a field, a parameter) it is written as it is; where a variable is to keep it (`kept`),
+    /// which nothing declares, a place has `read` in front of it (choices 3354 and 3358).
+    fn view(&mut self, kept: bool) -> Option<String> {
         let all = [Kind::Text, Kind::List, Kind::Shared, Kind::View, Kind::Word, Kind::Holder, Kind::Words, Kind::Shelf, Kind::Guard, Kind::RefList, Kind::RefText];
         let (name, kind) = self.kind_in_scope(&all)?;
+        let word = if kept { "read " } else { "" };
         Some(match kind {
             Kind::Text | Kind::RefText => match self.rng.below(6) {
-                0 => format!("wrap(read {name}).text"),
-                _ => format!("read {name}"),
+                0 => format!("wrap({name}).text"),
+                _ => format!("{word}{name}"),
             },
             Kind::List => match self.rng.below(5) {
-                0 => format!("first(read {name})"),
-                _ => format!("read {name}[0]"),
+                0 => format!("first({name})"),
+                _ => format!("{word}{name}[0]"),
             },
             Kind::RefList => match self.rng.below(5) {
                 0 => format!("first({name})"),
-                _ => format!("read {name}[0]"),
+                _ => format!("{word}{name}[0]"),
             },
-            Kind::Shared => format!("read {name}[0]"),
+            Kind::Shared => format!("{word}{name}[0]"),
             Kind::View => name,
             Kind::Word | Kind::Guard => format!("{name}.text"),
-            Kind::Holder => format!("read {name}.items[0]"),
+            Kind::Holder => format!("{word}{name}.items[0]"),
             Kind::Words => format!("{name}[0].text"),
             Kind::Shelf => format!("{name}.words[0].text"),
             _ => unreachable!(),
@@ -318,14 +321,18 @@ impl Borrow {
         })
     }
 
-    /// A list given to a `read List<string>` parameter.
+    /// A list given to a `read List<string>` parameter: lent as it is written (choice 3354).
     fn read_list(&mut self) -> Option<String> {
         let (name, kind) = self.kind_in_scope(&[Kind::List, Kind::RefList, Kind::Holder, Kind::Shared])?;
         Some(match kind {
-            Kind::List | Kind::Shared => format!("read {name}"),
-            Kind::RefList if self.rng.chance(50) => name,
-            Kind::RefList => format!("read {name}"),
-            _ => format!("read {name}.items"),
+            Kind::List | Kind::Shared => name,
+            Kind::RefList => {
+                // The draw that chose between its two writings is kept: a seed gives the
+                // program it gave, less the word.
+                let _ = self.rng.chance(50);
+                name
+            }
+            _ => format!("{name}.items"),
         })
     }
 
@@ -346,7 +353,7 @@ impl Borrow {
 
     fn word(&mut self) -> Option<String> {
         // The parts in either order: what lends and what changes, both ways round.
-        let text = self.view()?;
+        let text = self.view(false)?;
         let n = self.int_part();
         Some(match self.rng.chance(50) {
             true => format!("Word {{ text = {text}, n = {n} }}"),
@@ -429,13 +436,13 @@ impl Borrow {
     fn lend(&mut self) -> Option<Node> {
         Some(match self.rng.below(12) {
             0..=2 => {
-                let value = self.view()?;
+                let value = self.view(true)?;
                 let name = self.declare("r", Kind::View);
                 Node::line(format!("var {name} = {value}"))
             }
             3..=4 => {
                 let (name, _) = self.var_of(|var| var.mutable && var.kind == Kind::View)?;
-                let value = self.view()?;
+                let value = self.view(true)?;
                 Node::line(format!("{name} = {value}"))
             }
             5 => {
@@ -484,12 +491,12 @@ impl Borrow {
                 Node::line(format!("var {name} = Shelf {{ words = ref {words} }}"))
             }
             10 => {
-                let text = self.view()?;
+                let text = self.view(false)?;
                 let name = self.declare("gd", Kind::Guard);
                 Node::line(format!("var {name} = Guard {{ text = {text} }}"))
             }
             _ => {
-                let text = self.view()?;
+                let text = self.view(false)?;
                 let name = self.declare("gs", Kind::Guards);
                 match self.rng.chance(50) {
                     true => Node::line(format!("var {name} = List<Guard> {{ Guard {{ text = {text} }} }}")),
@@ -766,10 +773,12 @@ impl Borrow {
                     match param {
                         Some(_) if self.rng.chance(50) => name,
                         Some("read Holder") => name,
-                        _ => format!("{word} {name}"),
+                        // What a `read Holder` takes is lent with no word (choice 3354).
+                        _ if word == "read" => name,
+                        _ => format!("ref {name}"),
                     }
                 }
-                _ => self.view()?,
+                _ => self.view(false)?,
             };
             args.push(arg);
         }

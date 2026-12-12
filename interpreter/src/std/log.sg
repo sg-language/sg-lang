@@ -83,7 +83,7 @@ public struct Log {
     // The same, for an async function: the file is opened on a thread of input and output while
     // the task waits (choices 1871, 3012), as a server that listens for its signal opens it again.
     public async Result<void, IoError> toFileAsync(read string path, read CancellationToken token = CancellationToken.None) {
-        try await System.logToFileAsync(path, read token)
+        try await System.logToFileAsync(path, token)
         LogFailing.store(false, MemoryOrder.Relaxed)
         return Ok()
     }
@@ -146,7 +146,7 @@ void logLine(LogLevel level, read string message, bool standardError) {
     line.write(' ')
     logEscaped(ref line, message)
     line.write('\n')
-    match System.logWrite(read line, at, end, read colour, standardError) {
+    match System.logWrite(line, at, end, colour, standardError) {
         Ok => {
             if !standardError && LogFailing.load(MemoryOrder.Relaxed) {
                 LogFailing.store(false, MemoryOrder.Relaxed)
@@ -154,9 +154,9 @@ void logLine(LogLevel level, read string message, bool standardError) {
         }
         Error(error) => {
             if !LogFailing.exchange(true, MemoryOrder.Relaxed) {
-                logLine(LogLevel.Warn, read $"the log cannot write to its file ({error}); its lines go to the standard error until it can".toString(), true)
+                logLine(LogLevel.Warn, $"the log cannot write to its file ({error}); its lines go to the standard error until it can".toString(), true)
             }
-            _ = System.logWrite(read line, at, end, read colour, true)
+            _ = System.logWrite(line, at, end, colour, true)
         }
     }
 }
@@ -229,7 +229,7 @@ int logStartLevel() {
     quoted.write('"')
     quoted.write(given)
     quoted.write('"')
-    logLine(LogLevel.Warn, read $"SG_LOG is {quoted}, which is not a level (trace, debug, info, warn, error, off); Info is used".toString(), false)
+    logLine(LogLevel.Warn, $"SG_LOG is {quoted}, which is not a level (trace, debug, info, warn, error, off); Info is used".toString(), false)
     return (byte)LogLevel.Info
 }
 

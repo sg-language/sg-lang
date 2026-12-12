@@ -25,15 +25,15 @@ struct Shelf {
 void main() {
     var shelf = Shelf { names = List<string> { "apples".clone(), "pears".clone() } }
     var key = "pe".clone()
-    var found = shelf.find(read key)
+    var found = shelf.find(key)
     key = "changed".clone()
     print(found)
     print(key)
-    var slot = shelf.first(read key)
+    var slot = shelf.first(key)
     slot.write("!")
     print(shelf.names[0])
     var mine = "mine".clone()
-    var picked = shelf.pick(read mine)
+    var picked = shelf.pick(mine)
     shelf.names.add("plums".clone())
     print(picked)
 }

@@ -42,7 +42,7 @@ void main() {
     var xs = List<int>()
     xs.add(3)
     xs.add(4)
-    print(sum(read xs))
+    print(sum(xs))
 }
 ```
 
@@ -296,7 +296,7 @@ int pick(read List<int> xs, int at) {
 
 void main() {
     var xs = List<int> { 3, 4 }
-    print(pick(read xs, 5))
+    print(pick(xs, 5))
 }
 ```
 

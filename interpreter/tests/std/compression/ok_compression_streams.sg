@@ -212,8 +212,8 @@ List<byte> made(nint end, int whole, ulong seed) {
             distLengths.add(0)
         }
     }
-    var litCodes = canonical(read litLengths)
-    var distCodes = canonical(read distLengths)
+    var litCodes = canonical(litLengths)
+    var distCodes = canonical(distLengths)
     var maker = Maker {
         w = BitWriter { out = List<byte>(), acc = 0, count = 0 },
         held = Held { pos = 0, bits = 0, end = end, starved = false },
@@ -288,7 +288,7 @@ List<byte> made(nint end, int whole, ulong seed) {
 }
 
 Result<void, CompressError> streamed(read string path, ref Crc32 crc) {
-    var reader = Deflate.reader(new (File.open(read path) ?? panic("cannot open")), 1 << 30)
+    var reader = Deflate.reader(new (File.open(path) ?? panic("cannot open")), 1 << 30)
     var buffer = byte[65536]
     while true {
         nint count = try reader.readSome(ref buffer)
@@ -301,17 +301,17 @@ Result<void, CompressError> streamed(read string path, ref Crc32 crc) {
 
 Result<void, IoError> main(List<string> args) {
     // The last line with no `\n`; one longer than a step of the reader; lines around them.
-    var lines = Path.join(read args[0], "lines.gz")
+    var lines = Path.join(args[0], "lines.gz")
     var longLine = string.withCapacity(70000)
     for _ in 0..70000 {
         longLine.write("x")
     }
     var texts = List<string> { "abc", "abc\ndef", $"one\r\n{longLine}\r\nthree".toString(), $"one\n{longLine}".toString() }
     for text in texts {
-        var writer = Gzip.writer(new (try File.create(read lines)), 6)
+        var writer = Gzip.writer(new (try File.create(lines)), 6)
         try writer.writeBytes(text.asBytes())
         try writer.close()
-        var reader = Gzip.reader(new (try File.open(read lines)), 1 << 20)
+        var reader = Gzip.reader(new (try File.open(lines)), 1 << 20)
         var line = string.withCapacity(16)
         var lengths = List<nint>()
         while true {
@@ -337,18 +337,18 @@ Result<void, IoError> main(List<string> args) {
     for _ in 0..70000 {
         cut.write("€")
     }
-    var cutPath = Path.join(read args[0], "cut.gz")
-    var cutWriter = Gzip.writer(new (try File.create(read cutPath)), 0)
+    var cutPath = Path.join(args[0], "cut.gz")
+    var cutWriter = Gzip.writer(new (try File.create(cutPath)), 0)
     try cutWriter.writeBytes(cut.asBytes())
     try cutWriter.close()
-    var cutReader = Gzip.reader(new (try File.open(read cutPath)), 1 << 20)
+    var cutReader = Gzip.reader(new (try File.open(cutPath)), 1 << 20)
     match cutReader.readText() {
         Ok(text) => print($"{text.length()} {text == cut}")
         Error(cause) => print(cause)
     }
 
     // The largest limit a long holds.
-    var unbounded = Gzip.reader(new (try File.open(read lines)), long.MaxValue)
+    var unbounded = Gzip.reader(new (try File.open(lines)), long.MaxValue)
     match unbounded.readText() {
         Ok(text) => print(text.length())
         Error(cause) => print(cause)
@@ -356,17 +356,17 @@ Result<void, IoError> main(List<string> args) {
 
     // Long codes at the end of the reader's block (65,536 bytes), for each number of bits the
     // inflater may hold when it begins on codes.
-    var path = Path.join(read args[0], "long.deflate")
+    var path = Path.join(args[0], "long.deflate")
     for first in (List<int> { 0, 32, 40, 48, 56 }) {
         var bytes = made(65536, first, 0x9E3779B97F4A7C15)
-        try File.writeBytes(read path, read bytes)
+        try File.writeBytes(path, bytes)
         var crc = Crc32()
-        match streamed(read path, ref crc) {
+        match streamed(path, ref crc) {
             Ok => {}
             Error(cause) => print($"{first}: {cause}")
         }
-        match Deflate.decompress(read bytes, 1 << 30) {
-            Ok(opened) => print($"{first}: {bytes.length() > 65536} {Crc32.of(read opened) == crc.value()}")
+        match Deflate.decompress(bytes, 1 << 30) {
+            Ok(opened) => print($"{first}: {bytes.length() > 65536} {Crc32.of(opened) == crc.value()}")
             Error(cause) => print($"{first}: at once: {cause}")
         }
     }

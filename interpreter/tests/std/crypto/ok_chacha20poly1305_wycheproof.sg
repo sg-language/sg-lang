@@ -32,19 +32,19 @@ Result<void, IoError> main() {
             parts.add(part.clone())
         }
         var secret = byte[32]
-        secret.copyFrom(read bytesOf(parts[2]))
+        secret.copyFrom(bytesOf(parts[2]))
         var nonce = byte[12]
-        nonce.copyFrom(read bytesOf(parts[3]))
-        var key = ChaCha20Poly1305(read secret)
+        nonce.copyFrom(bytesOf(parts[3]))
+        var key = ChaCha20Poly1305(secret)
         var extra = bytesOf(parts[4])
         var text = bytesOf(parts[5])
         var sealed = bytesOf(parts[6])
-        sealed.addAll(read bytesOf(parts[7]))
+        sealed.addAll(bytesOf(parts[7]))
         var opened = List<byte>.repeat(0xAA, sealed.length() - 16)
         if parts[1] == "valid" {
             var made = List<byte>.repeat(0, text.length() + 16)
-            key.seal(read nonce, read text, read extra, ref made)
-            bool right = Bytes.equalInConstantTime(read made, read sealed) && key.open(read nonce, read sealed, read extra, ref opened) is Ok && Bytes.equalInConstantTime(read opened, read text)
+            key.seal(nonce, text, extra, ref made)
+            bool right = Bytes.equalInConstantTime(made, sealed) && key.open(nonce, sealed, extra, ref opened) is Ok && Bytes.equalInConstantTime(opened, text)
             if right {
                 valid += 1
             } else {
@@ -52,7 +52,7 @@ Result<void, IoError> main() {
                 print($"vector {parts[0]} is valid, and was not sealed or opened so")
             }
         } else {
-            bool refused = key.open(read nonce, read sealed, read extra, ref opened) is Error(Invalid) && zeros(read opened)
+            bool refused = key.open(nonce, sealed, extra, ref opened) is Error(Invalid) && zeros(opened)
             if refused {
                 invalid += 1
             } else {

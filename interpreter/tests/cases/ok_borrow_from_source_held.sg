@@ -15,10 +15,10 @@ read string textIn(Holder h) from h.source {
 
 void main() {
     var s = "words".clone()
-    var holder = Holder { text = read s, uses = 0 }
-    var t = textOf(read holder)
+    var holder = Holder { text = s, uses = 0 }
+    var t = textOf(holder)
     holder.uses += 1
     print($"{t} {holder.uses}")
-    var u = textIn(Holder { text = read s, uses = 0 })
+    var u = textIn(Holder { text = s, uses = 0 })
     print(u)
 }

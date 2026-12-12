@@ -33,9 +33,9 @@ int check<T>(read T a, read T b) where T : IVersioned {
     if next.equals(3) {
         print(next.close())
     }
-    return a.compare(read b, 10)
+    return a.compare(b, 10)
 }
 
 void main() {
-    print(check(read Document { version = 1 }, read Document { version = 4 }))
+    print(check(Document { version = 1 }, Document { version = 4 }))
 }

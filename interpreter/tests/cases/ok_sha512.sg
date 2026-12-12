@@ -4,16 +4,16 @@
 // change it, and pieces of every size from one byte to more than two blocks.
 
 void main() {
-    print(toHex(read Sha512.of("abc".asBytes())))
-    print(toHex(read Sha384.of("abc".asBytes())))
-    print(toHex(read Sha512.of("".asBytes())))
-    print(toHex(read Sha384.of("".asBytes())))
+    print(toHex(Sha512.of("abc".asBytes())))
+    print(toHex(Sha384.of("abc".asBytes())))
+    print(toHex(Sha512.of("".asBytes())))
+    print(toHex(Sha384.of("".asBytes())))
     var twoBlocks = "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"
-    print(toHex(read Sha512.of(twoBlocks.asBytes())))
-    print(toHex(read Sha384.of(twoBlocks.asBytes())))
+    print(toHex(Sha512.of(twoBlocks.asBytes())))
+    print(toHex(Sha384.of(twoBlocks.asBytes())))
     var million = byte[1_000_000]('a')
-    print(toHex(read Sha512.of(read million)))
-    print(toHex(read Sha384.of(read million)))
+    print(toHex(Sha512.of(million)))
+    print(toHex(Sha384.of(million)))
 
     // Lengths 111 and 112 are where the length of the message stops fitting in the last block.
     var lengths = nint[10] { 1, 111, 112, 127, 128, 129, 239, 240, 256, 257 }
@@ -25,13 +25,13 @@ void main() {
         var long = Sha512()
         var short = Sha384()
         for b in read bytes {
-            long.update(read byte[1] { b })
-            short.update(read byte[1] { b })
+            long.update(byte[1] { b })
+            short.update(byte[1] { b })
         }
-        var same = Bytes.equalInConstantTime(read long.finish(), read Sha512.of(read bytes))
-        var sameShort = Bytes.equalInConstantTime(read short.finish(), read Sha384.of(read bytes))
-        print($"{n}: {toHex(read Sha512.of(read bytes))} {same}")
-        print($"{n}: {toHex(read Sha384.of(read bytes))} {sameShort}")
+        var same = Bytes.equalInConstantTime(long.finish(), Sha512.of(bytes))
+        var sameShort = Bytes.equalInConstantTime(short.finish(), Sha384.of(bytes))
+        print($"{n}: {toHex(Sha512.of(bytes))} {same}")
+        print($"{n}: {toHex(Sha384.of(bytes))} {sameShort}")
     }
 
     var text = "A hundred and twenty-eight bytes make a block of SHA-512 and of SHA-384; the last block holds a one bit, zeros and the length in bits as sixteen bytes, so a text of 112 bytes or more past a block takes one block more."
@@ -46,12 +46,12 @@ void main() {
         var s = Sha384()
         s.update(bytes[0..cut])
         s.update(bytes[cut..bytes.length()])
-        if Bytes.equalInConstantTime(read h.finish(), read whole) && Bytes.equalInConstantTime(read s.finish(), read wholeShort) {
+        if Bytes.equalInConstantTime(h.finish(), whole) && Bytes.equalInConstantTime(s.finish(), wholeShort) {
             agree += 1
         }
     }
-    print($"{agree} of {bytes.length() + 1} cuts agree with {toHex(read whole)}")
-    print(toHex(read wholeShort))
+    print($"{agree} of {bytes.length() + 1} cuts agree with {toHex(whole)}")
+    print(toHex(wholeShort))
 
     // Pieces of one size, from one byte to more than two blocks: a block is filled from a piece,
     // whole blocks go straight in, and what is left waits for the next piece.
@@ -59,7 +59,7 @@ void main() {
     for i in 0..1000 {
         data[i] = (byte)((i * 7 + i / 256) % 256)
     }
-    var all = Sha512.of(read data)
+    var all = Sha512.of(data)
     nint sizes = 0
     for size in 1..300 {
         var h = Sha512()
@@ -69,24 +69,24 @@ void main() {
             h.update(data[at..end])
             at = end
         }
-        if Bytes.equalInConstantTime(read h.finish(), read all) {
+        if Bytes.equalInConstantTime(h.finish(), all) {
             sizes += 1
         }
     }
-    print($"{sizes} of 299 sizes of piece agree with {toHex(read all)}")
+    print($"{sizes} of 299 sizes of piece agree with {toHex(all)}")
 
     var h = Sha512()
-    print(toHex(read h.finish()))
+    print(toHex(h.finish()))
     h.update("a".asBytes())
-    print(toHex(read h.finish()))
+    print(toHex(h.finish()))
     h.update("bc".asBytes())
-    print(toHex(read h.finish()))
+    print(toHex(h.finish()))
     var s = Sha384()
-    print(toHex(read s.finish()))
+    print(toHex(s.finish()))
     s.update("a".asBytes())
-    print(toHex(read s.finish()))
+    print(toHex(s.finish()))
     s.update("bc".asBytes())
-    print(toHex(read s.finish()))
+    print(toHex(s.finish()))
 }
 
 // The bytes as lower-case hex digits (`Hex` writes them too; written here, the test reads no file

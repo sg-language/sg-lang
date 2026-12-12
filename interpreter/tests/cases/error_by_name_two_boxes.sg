@@ -3,5 +3,5 @@
 void main() {
     int* x = new 1
     int** y = new new 1
-    print(x.equals(read y))
+    print(x.equals(y))
 }

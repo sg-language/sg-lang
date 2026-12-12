@@ -13,11 +13,11 @@ struct Version<T> : IComparable, IEquatable, IFormattable, IClonable {
     T minor
 
     int compare(read this, read Version<T> other) {
-        var first = this.major.compare(read other.major)
+        var first = this.major.compare(other.major)
         if first != 0 {
             return first
         }
-        return this.minor.compare(read other.minor)
+        return this.minor.compare(other.minor)
     }
 
     bool equals(read this, read Version<T> other) {
@@ -93,7 +93,7 @@ distinct Cents = long
 alias Names = Bag<string>
 
 read T larger<T>(read T a, read T b) from a, b where T : IComparable {
-    if a.compare(read b) < 0 {
+    if a.compare(b) < 0 {
         return b
     }
     return a
@@ -109,14 +109,14 @@ void main() {
     keys.add(Box<int> { inner = 1 }, "one")
     keys.add(Box<int> { inner = 2 }, "two")
     print(keys.length())
-    print(keys.get(read Box<int> { inner = 2 }) ?? "none")
+    print(keys.get(Box<int> { inner = 2 }) ?? "none")
 
     // Written by hand.
     var old = Version<int> { major = 1, minor = 9 }
     var next = Version<int> { major = 1, minor = 10 }
     print(old < next)
     print(old == next)
-    print(old.compare(read next))
+    print(old.compare(next))
     print(next)
     var named = Version<string> { major = "a", minor = "b" }
     var again = named.clone()
@@ -129,7 +129,7 @@ void main() {
     print(bag.add(9))
     print(bag.add(2))
     print(bag.add(7))
-    print(bag.has(read 9))
+    print(bag.has(9))
     print(bag.largest())
     print(bag.shown())
     var small = Bag<string> { limit = 1 }
@@ -153,7 +153,7 @@ void main() {
     print(maybe.add(null))
     print(maybe.add(5))
     int? none = null
-    print(maybe.has(read none))
+    print(maybe.has(none))
     var held = Bag<shared Opaque> { }
     print(held.add(new shared Opaque { handle = 1 }))
     Names names = Names { }
@@ -165,5 +165,5 @@ void main() {
     var second = Guard("text", "second")
     print(first.kept)
     print(second.kept)
-    print(larger(read old, read next))
+    print(larger(old, next))
 }

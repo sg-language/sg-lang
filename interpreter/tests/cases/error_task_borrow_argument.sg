@@ -4,6 +4,6 @@ nint size(read string text) {
 
 void main() {
     var name = "Ann"
-    var t = Task.run(size, read name)
+    var t = Task.run(size, name)
     print(t.wait())
 }

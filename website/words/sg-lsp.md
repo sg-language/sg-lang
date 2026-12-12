@@ -61,7 +61,7 @@ number written as a condition, `x.isNaN()` for `x == double.NaN`, `await` before
 is written, and `readText` for `readAll`; and the hints whose code goes in another place: `Point : IEquatable` in
 the definition of a type that lacks it, `ref` for the `read` of a parameter through which a value is changed, the
 `from` a function that returns a borrow leaves out, and the async version of a call that holds the thread, `await
-File.readTextAsync(read path)`. A type that names an interface of the program and lacks methods of it has one
+File.readTextAsync(path)`. A type that names an interface of the program and lacks methods of it has one
 fix that is more than its hint, `sg: implement `IShape``: it writes every missing method at the end of the type,
 each with its signature and the body `notImplemented()`, as deep as the type's other members are written. A hint that is an example, or that names two ways, stays a hint. A name that is not known, with one near
 it, comes with that one as a quick fix too, `sg: did you mean `total`?`: a guess, which the editor never makes

@@ -17,7 +17,7 @@ export void start() {
     write("before\n")
     var items = int[3] { 1, 2, 3 }
     write("after ")
-    _ = third(read items)
+    _ = third(items)
     write("not reached\n")
 }
 
@@ -25,5 +25,5 @@ void onPanic(read string message) {
     write(message)
     write("onPanic ends\n")
     var items = int[1] { 1 }
-    _ = third(read items)
+    _ = third(items)
 }

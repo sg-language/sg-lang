@@ -55,7 +55,7 @@ struct Given : IStream {
     }
 
     public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
-        return this.writePieces(read pieces)
+        return this.writePieces(pieces)
     }
 
     public Result<void, IoError> flush(ref this) {
@@ -102,7 +102,7 @@ Result<void, IoError> serve(Given stream, HttpOptions options, int form) {
     var conn = HttpConnection(stream, options)
     var next = form
     while try conn.receiveHead() {
-        lookAt(read conn.request())
+        lookAt(conn.request())
         // A body not read whole ends the connection, as the page of the module says: the client went,
         // or it was too large and answered 413.
         if !try conn.receiveBody() {
@@ -142,7 +142,7 @@ async Result<void, IoError> serveAsync(Given stream, HttpOptions options, int fo
     var conn = HttpConnection(stream, options)
     var next = form
     while try await conn.receiveHeadAsync() {
-        lookAt(read conn.request())
+        lookAt(conn.request())
         if !try await conn.receiveBodyAsync() {
             break
         }

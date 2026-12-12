@@ -33,14 +33,14 @@ struct Queue : IReads, IAsyncBoth {
     }
 
     async Result<int, string> readOneAsync(ref this, read CancellationToken token = CancellationToken.None) {
-        if await Task.delay(1, read token) is Error(_) {
+        if await Task.delay(1, token) is Error(_) {
             return Error("cancelled".clone())
         }
         return this.readOne()
     }
 
     async Result<void, string> writeOneAsync(ref this, int value, read CancellationToken token = CancellationToken.None) {
-        if await Task.delay(1, read token) is Error(_) {
+        if await Task.delay(1, token) is Error(_) {
             return Error("cancelled".clone())
         }
         this.items.add(value)
@@ -102,7 +102,7 @@ async Result<int, string> drain(ref IAsyncReads source, int most) {
 
 async Result<void, string> put(ref IAsyncWrites target, read int[] values, read CancellationToken token) {
     for value in values {
-        try await target.writeOneAsync(value, read token)
+        try await target.writeOneAsync(value, token)
     }
     return await target.flushAsync()
 }
@@ -110,7 +110,7 @@ async Result<void, string> put(ref IAsyncWrites target, read int[] values, read 
 // Written through the interface over both, and each half given where it is asked for.
 async Result<int, string> through(ref IAsyncBoth both) {
     var values = int[3] { 10, 20, 30 }
-    try await put(ref both, read values, read CancellationToken.None)
+    try await put(ref both, values, CancellationToken.None)
     print(await both.heldAsync())
     try await both.writeOneAsync(40)
     var first = try await both.readOneAsync()
@@ -136,11 +136,11 @@ async void run() {
     source.cancel()
     IAsyncBoth* owned = new Queue { items = List<int> { 1 }, taken = 0 }
     var five = int[1] { 5 }
-    match await put(ref owned, read five, read source.token()) {
+    match await put(ref owned, five, source.token()) {
         Ok => print("written")
         Error(why) => print(why)
     }
-    show(await owned.readOneAsync(read source.token()))
+    show(await owned.readOneAsync(source.token()))
     show(await owned.readOneAsync())
 
     var sources = List<IAsyncReads*> { new Feed.Steady(7), new Fixed.High, new Kept<bool> { held = true, reads = 0 }, new Kept<long> { held = 5, reads = 10 }, new Feed.Empty, owned }

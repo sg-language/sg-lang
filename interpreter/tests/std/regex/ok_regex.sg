@@ -22,16 +22,16 @@ void found(read string pattern, read string text) {
 void main() {
     // A pattern of the program, kept in a static and found once.
     var text = "from 2026-11-20 to 2027-01-05"
-    print(Date.isMatch(read text))
+    print(Date.isMatch(text))
     print(Date.groupCount())
-    var caps = Date.captures(read text) ?? panic("a date")
+    var caps = Date.captures(text) ?? panic("a date")
     print(caps.length())
-    print(caps.get(0)?.of(read text) ?? "-")
-    print(caps.named("month")?.of(read text) ?? "-")
+    print(caps.get(0)?.of(text) ?? "-")
+    print(caps.named("month")?.of(text) ?? "-")
     print(caps.get(9) is null)
     print(caps.named("week") is null)
-    print(Date.replaceAll(read text, "$day.$month.$year"))
-    print(Date.replaceAll(read text, "${day}/${2}/$1 ($$)"))
+    print(Date.replaceAll(text, "$day.$month.$year"))
+    print(Date.replaceAll(text, "${day}/${2}/$1 ($$)"))
     print(Date)
     print(Date.pattern())
 
@@ -113,7 +113,7 @@ void main() {
         "((a{1000}){1000}){1000}"
     }
     for pattern in bad {
-        match Regex.compile(read pattern) {
+        match Regex.compile(pattern) {
             Ok(_) => print($"{pattern}: compiled")
             Error(e) => {
                 print($"{pattern}: {e}")
@@ -123,15 +123,15 @@ void main() {
     // Groups nested 250 deep, and 251.
     for depth in 250..252 {
         var nested = $"{"(".repeat(depth)}a{")".repeat(depth)}".toString()
-        match Regex.compile(read nested) {
+        match Regex.compile(nested) {
             Ok(re) => print($"{depth} deep: {re.groupCount()} groups")
             Error(e) => print($"{depth} deep: {e}")
         }
     }
     var made = $"{"ab"}+".toString()
-    print(Regex.compile(read made) is Ok(_))
+    print(Regex.compile(made) is Ok(_))
     // The time grows with the text only: `(a*)*b` over 20,000 `a`s with no `b`.
     var many = "a".repeat(20000)
-    print(Regex.of("(a*)*b").isMatch(read many))
-    print(Regex.of("(x+x+)+y").find(read many) is null)
+    print(Regex.of("(a*)*b").isMatch(many))
+    print(Regex.of("(x+x+)+y").find(many) is null)
 }

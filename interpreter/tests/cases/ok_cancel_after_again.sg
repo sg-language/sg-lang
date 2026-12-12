@@ -3,7 +3,7 @@
 // moved too, and a cancelled source stays as it is. The times are far apart, so that compiled
 // code, on a real clock, prints the same lines.
 async Result<void, Cancelled> waitFor(int ms, CancellationToken token) {
-    try await Task.delay(ms, read token)
+    try await Task.delay(ms, token)
     return Ok()
 }
 

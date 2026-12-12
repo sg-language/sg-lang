@@ -36,7 +36,7 @@ void main() {
         long v = (long)i * 7919 - 500000000
         var t = string.withCapacity(8)
         t.write(v)
-        sum += (long.parse(read t) ?? 0) - v
+        sum += (long.parse(t) ?? 0) - v
         sum += (long)t.length()
     }
     print(sum)

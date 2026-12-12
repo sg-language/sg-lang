@@ -19,8 +19,8 @@ fuzz_target!(|data: &[u8]| {
     let level = rest.first().map_or(6, |b| b % 10);
     let round = match rest.len() <= 2048 {
         true => format!(
-            "    var packed = {format}.compress(read data, {level})
-    match {format}.decompress(read packed, data.length()) {{
+            "    var packed = {format}.compress(data, {level})
+    match {format}.decompress(packed, data.length()) {{
         Ok(back) => assert(back == data)
         Error(e) => panic($\"{{e}}\")
     }}
@@ -31,7 +31,7 @@ fuzz_target!(|data: &[u8]| {
     let program = format!(
         "void main() {{
     var data = {bytes}
-    match {format}.decompress(read data, 1 << 20) {{
+    match {format}.decompress(data, 1 << 20) {{
         Ok(opened) => _ = opened.length()
         Error(e) => _ = $\"{{e}}\".toString()
     }}

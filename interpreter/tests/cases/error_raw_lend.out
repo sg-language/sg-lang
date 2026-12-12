@@ -1,5 +1,5 @@
 error: this reaches raw memory, whose size and life the checker does not know, so it is written inside `unsafe`
-  --> error_raw_lend.sg:14:22
- 14 |     print(width(read points[0]))
-    |                      ^^^^^^^^^
+  --> error_raw_lend.sg:14:17
+ 14 |     print(width(points[0]))
+    |                 ^^^^^^^^^
   hint: `unsafe points[0]`, or `unsafe { ... }` around several statements

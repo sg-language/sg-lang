@@ -24,14 +24,14 @@ fuzz_target!(|data: &[u8]| {
         "void main() {{
     var pattern = {}
     var text = {}
-    match Regex.compile(read pattern) {{
+    match Regex.compile(pattern) {{
         Ok(re) => {{
-            _ = re.isMatch(read text)
-            _ = re.find(read text)
-            _ = re.findAll(read text)
-            _ = re.captures(read text)
-            _ = re.replaceAll(read text, \"[$0]\")
-            _ = re.split(read text)
+            _ = re.isMatch(text)
+            _ = re.find(text)
+            _ = re.findAll(text)
+            _ = re.captures(text)
+            _ = re.replaceAll(text, \"[$0]\")
+            _ = re.split(text)
         }}
         Error(e) => _ = $\"{{e}}\".toString()
     }}

@@ -913,7 +913,7 @@ pub enum Callee {
     /// A method of a struct, called on a value. `whole`: the method takes the value that
     /// holds the struct (`read FolderRef this`), not the struct.
     Method { owner: String, this: This, whole: bool },
-    /// `string.join(separator, read names)`
+    /// `string.join(separator, names)`
     Join,
     /// `string.fromUtf8(bytes)`
     FromUtf8,
@@ -1011,7 +1011,7 @@ pub enum Callee {
     /// `Task.processorCount()`: how many processors the program may run on, at least 1 (1856).
     ProcessorCount,
     /// `Task.delay(ms)`: a task that ends when that many milliseconds have gone by. With a
-    /// token (`Task.delay(ms, read token)`, the `bool`), it ends early when the token is
+    /// token (`Task.delay(ms, token)`, the `bool`), it ends early when the token is
     /// cancelled, and gives a `Result<void, Cancelled>`.
     Delay(bool),
     /// `Clock.monotonic()`, `Clock.wall()` and `Clock.offsetAt(seconds)`: the readings of the
@@ -1024,7 +1024,7 @@ pub enum Callee {
     /// language's own module makes (`System.list`, `System.status`), with `File.delete`,
     /// `File.move`, `File.replace` and `File.copy`.
     System(SystemCall),
-    /// `System.statusAsync(path, ref fields, read token)` and the other calls of the file system
+    /// `System.statusAsync(path, ref fields, token)` and the other calls of the file system
     /// as a task, done on a thread of input and output while the task waits (choice 1871): what
     /// `File.infoAsync`, `File.deleteAsync` and `Directory.listAsync` are built on, and what
     /// `File.deleteAsync`, `moveAsync`, `replaceAsync` and `copyAsync` are. A token may come last.
@@ -1229,7 +1229,7 @@ pub enum CancelCall {
     /// `CancellationSource.after(ms)`: a source that cancels itself when that many
     /// milliseconds have gone by.
     After,
-    /// `CancellationSource.linked(read token)`: a source that is cancelled when the token's
+    /// `CancellationSource.linked(token)`: a source that is cancelled when the token's
     /// source is, as well as by itself; cancelling it leaves the token's source as it is (1775).
     Linked,
     /// `source.cancel()`
@@ -1305,7 +1305,7 @@ pub enum NetCall {
     Receive,
     /// `stream.writeBytes(bytes)`: all the bytes go out.
     Send,
-    /// `stream.writePieces(read pieces)`: the bytes of every window of a `List<read byte[]>`
+    /// `stream.writePieces(pieces)`: the bytes of every window of a `List<read byte[]>`
     /// go out, in order, with as few calls of the system as it takes (`writev`).
     SendPieces,
     /// `stream.reader()`, `stream.reader(limit)`: a `StreamReader` that reads the connection
@@ -1408,7 +1408,7 @@ pub enum SystemCall {
     MapRead,
     /// `System.unmap(address, length)`: what `mapRead` gave taken away.
     Unmap,
-    /// `System.readerStatus(read reader, ref fields)`: the same of the file a reader reads
+    /// `System.readerStatus(reader, ref fields)`: the same of the file a reader reads
     /// (`fstat`), for `reader.info()` (1873).
     ReaderStatus,
     /// `System.current()`: the folder the program works in.
@@ -1453,28 +1453,28 @@ pub enum SystemCall {
     /// does not settle it, and the text of the number is then read as any is. For `std.json`,
     /// which has the digits of a number once it has gone over them.
     NearestDouble,
-    /// `System.crc32Hardware(state, read bytes)`: the register of a CRC-32 after the bytes, worked
+    /// `System.crc32Hardware(state, bytes)`: the register of a CRC-32 after the bytes, worked
     /// out by the processor's own instructions (choice 1656), or -1 where there are none to use
     /// (and always when interpreted): `std` then works it out itself.
     Crc32Hardware,
-    /// `System.sha256Hardware(ref state, read blocks)`: whole blocks of 64 bytes taken into the
+    /// `System.sha256Hardware(ref state, blocks)`: whole blocks of 64 bytes taken into the
     /// eight words of a SHA-256 by the processor's SHA instructions (choice 1657); `false`, with
     /// nothing done, where there are none (and always when interpreted).
     Sha256Hardware,
-    /// `System.sha512Hardware(ref state, read blocks)`: whole blocks of 128 bytes taken into the
+    /// `System.sha512Hardware(ref state, blocks)`: whole blocks of 128 bytes taken into the
     /// eight words of a SHA-512 or a SHA-384 by the processor's SHA-512 instructions (ARMv8.2;
     /// choice 3317); `false`, with nothing done, where there are none (and always when interpreted).
     Sha512Hardware,
-    /// `System.aesKeyHardware(read secret, ref rounds)`: the round keys of a key of AES of 16 or
+    /// `System.aesKeyHardware(secret, ref rounds)`: the round keys of a key of AES of 16 or
     /// 32 bytes, 16 bytes for each of its 11 or 15, by the processor's AES instructions (ARM64;
     /// choice 3333); `false`, with nothing done, where there are none (and always when
     /// interpreted).
     AesKeyHardware,
-    /// `System.aesCounterHardware(read rounds, ref counter, read input, ref output)`: the bytes of
+    /// `System.aesCounterHardware(rounds, ref counter, input, ref output)`: the bytes of
     /// `input` in counter mode under round keys, the count in the last four bytes of the 16 of
     /// `counter` left where the next block takes it; `false` as above.
     AesCounterHardware,
-    /// `System.ghashHardware(read h, ref y, read blocks)`: whole blocks of 16 bytes taken into the
+    /// `System.ghashHardware(h, ref y, blocks)`: whole blocks of 16 bytes taken into the
     /// 16 bytes of a GHASH by the processor's product without carries; `false` as above.
     GhashHardware,
     /// `System.barrier(value)`: the value as it is, which the C compiler knows nothing of after
@@ -1484,14 +1484,14 @@ pub enum SystemCall {
     /// `System.executable(path)`: 1 for a file this program may run, 2 for a file it may not, 0
     /// for no file.
     Executable,
-    /// `System.run(path, read words, read folder, clear, read names, read values, read kept,
-    /// read ways, read text, read paths, capture, ref output, ref ended)`: starts a program and
+    /// `System.run(path, words, folder, clear, names, values, kept,
+    /// read ways, text, paths, capture, ref output, ref ended)`: starts a program and
     /// waits for it. Its streams go where `ways` says (see `Start`); what it wrote is kept in
     /// `output` when `capture` and it is UTF-8; `ended` gets how it ended and where the first byte
     /// that is not UTF-8 is, or -1.
     Run,
-    /// `System.start(path, read words, read folder, clear, read names, read values, read kept,
-    /// read ways, read text, read paths, ref made)`: starts a program and goes on. `ways` holds
+    /// `System.start(path, words, folder, clear, names, values, kept,
+    /// read ways, text, paths, ref made)`: starts a program and goes on. `ways` holds
     /// where its three streams go and two ends of pipes. Its input (`ways[0]`) is this program's
     /// (0), nothing (1), `text` written by a thread (2), a pipe kept here (3), the file `paths[0]`
     /// (4) or the end `ways[3]` (5); its output (`ways[1]`) this program's (0), a pipe kept here
@@ -1545,12 +1545,12 @@ pub enum SystemCall {
     /// `System.terminalRaw(ref saved)`: the terminal of the input of this program made raw
     /// (2049); `saved` gets its settings before, as the system keeps them, for `terminalRestore`.
     TerminalRaw,
-    /// `System.terminalRestore(read saved)`: the settings `terminalRaw` saved, put back.
+    /// `System.terminalRestore(saved)`: the settings `terminalRaw` saved, put back.
     TerminalRestore,
     /// `System.terminalSize(ref size)`: the rows and the columns of the terminal the output of
     /// this program goes to (2051).
     TerminalSize,
-    /// `System.waitAsync(pid, read token, ref ended)`: the same without holding the thread. A
+    /// `System.waitAsync(pid, token, ref ended)`: the same without holding the thread. A
     /// cancel ends the wait and leaves the program to be stopped.
     WaitAsync,
     /// `System.signal(pid, number)`: `kill`. The program is not taken away before it is waited
@@ -1561,7 +1561,7 @@ pub enum SystemCall {
     SignalListen,
     /// `System.signalNext(listener)`: waits for the next signal of the listener; gives its kind.
     SignalNext,
-    /// `System.signalNextAsync(listener, read token, ref kind)`: the same without holding the
+    /// `System.signalNextAsync(listener, token, ref kind)`: the same without holding the
     /// thread. A cancel ends the wait; the signal that comes later stays for the next call.
     SignalNextAsync,
     /// `System.signalStop(listener)`: the listener ends; a kind no listener is left for does what
@@ -1580,7 +1580,7 @@ pub enum SystemCall {
     /// lost); with `block`, waits for one first. Once the folder itself is gone and nothing is
     /// left, `NotFound`.
     WatchNext,
-    /// `System.watchWaitAsync(watcher, read token)`: waits without holding the thread until the
+    /// `System.watchWaitAsync(watcher, token)`: waits without holding the thread until the
     /// watcher keeps a change or its folder is gone. A cancel ends the wait.
     WatchWaitAsync,
     /// `System.watchStop(watcher)`: the watcher ends.
@@ -1624,25 +1624,25 @@ pub enum SystemCall {
     /// `System.udpConnect(fd, v6, high, low, port, scope)`: the address `send` sends to and
     /// `receive` receives from.
     UdpConnect,
-    /// `System.udpSend(fd, read bytes, to, v6, high, low, port, scope)`: one datagram, to the address
+    /// `System.udpSend(fd, bytes, to, v6, high, low, port, scope)`: one datagram, to the address
     /// when `to`, and to that of `connect` otherwise. One the system cannot send whole is
     /// `MessageTooLong`.
     UdpSend,
-    /// `System.udpSendAsync(..., read token)`: the same without holding the thread.
+    /// `System.udpSendAsync(..., token)`: the same without holding the thread.
     UdpSendAsync,
     /// `System.udpReceive(fd, ref buffer, ref bits, peek)`: one datagram into the buffer; `bits`
     /// gets how many bytes, then the address it came from (v6, high, low, port, scope). One longer
     /// than the buffer is `MessageTooLong`. With `peek` the datagram stays for the next receive,
     /// also one that did not fit.
     UdpReceive,
-    /// `System.udpReceiveAsync(..., read token)`: the same without holding the thread.
+    /// `System.udpReceiveAsync(..., token)`: the same without holding the thread.
     UdpReceiveAsync,
     /// `System.socketAddress(fd, remote, ref bits)`: the address the socket is bound to, or the one
     /// it is connected to; `false` when it has none.
     SocketName,
-    /// `System.streamAddress(read stream, remote, ref bits)`: the same for a `TcpStream`.
+    /// `System.streamAddress(stream, remote, ref bits)`: the same for a `TcpStream`.
     StreamName,
-    /// `System.streamOption(read stream, kind, value)`: what `closeSending` (kind 0), `setNoDelay`
+    /// `System.streamOption(stream, kind, value)`: what `closeSending` (kind 0), `setNoDelay`
     /// (1, the value 1 or 0) and `setKeepAlive` (2, the idle time in milliseconds, 0 for off) set.
     StreamOption,
     /// `System.closeSocket(fd)`: `close`.
@@ -1658,10 +1658,10 @@ pub enum SystemCall {
     /// `System.lookup(host, ref bits)`: the addresses of a host name, three numbers each (v6,
     /// high, low).
     Lookup,
-    /// `System.lookupAsync(host, ref bits, read token)`: the same on a thread of its own, which a
+    /// `System.lookupAsync(host, ref bits, token)`: the same on a thread of its own, which a
     /// cancel leaves.
     LookupAsync,
-    /// `System.errorAt(cause, read path)`: the `IoError` with the path it names, for an error the
+    /// `System.errorAt(cause, path)`: the `IoError` with the path it names, for an error the
     /// language's own module finds before the system is asked (choice 2443). A cause that names a
     /// path already keeps it.
     ErrorAt,
@@ -1818,7 +1818,7 @@ pub enum StreamCall {
     WriteLine,
     /// `writer.writeBytes(bytes)`: the bytes as they are.
     WriteBytes,
-    /// `writer.writePieces(read pieces)`: the bytes of every window of a `List<read byte[]>`, in
+    /// `writer.writePieces(pieces)`: the bytes of every window of a `List<read byte[]>`, in
     /// order, as `writeBytes` of each would write them (1970); pieces too long for the block go to
     /// the file with one call of the system (`writev`) on Linux and macOS.
     WritePieces,
@@ -2005,7 +2005,7 @@ pub enum StmtKind {
     For { var: String, var_span: Span, from: Expr, to: Expr, body: Block, reversed: bool, label: Option<Label> },
     /// `for x in xs`, `for x in read xs`, `for x in ref xs`. `by`: the items are lent to the
     /// loop, not handed over (set by the checker).
-    /// `over`: `iter` is a call of an iterator function (`for x in multiples(read xs)`), and
+    /// `over`: `iter` is a call of an iterator function (`for x in multiples(xs)`), and
     /// how the loop goes over it (set by the checker). `awaited`: written `await for`, over an
     /// iterator function that waits (choice 3044).
     ForEach { var: String, var_span: Span, iter: Expr, body: Block, by: Option<Mode>, label: Option<Label>, over: Option<Over>, awaited: bool },
@@ -2021,7 +2021,7 @@ pub enum StmtKind {
     /// until `when` holds, which is computed under the locks with each name lent to read; a
     /// `lock` block on one of the values that ends wakes it to look again. `awaited`: written
     /// `await lock`, in an async function, where the task waits and its thread goes on.
-    /// `lock a as x, b as y [when cond] { ... }`; with a token, `lock (read token) ... when cond
+    /// `lock a as x, b as y [when cond] { ... }`; with a token, `lock (token) ... when cond
     /// { ... } cancelled { ... }`: the wait gives up when the token is cancelled, and the
     /// `cancelled` block runs instead, without the locks (2386).
     Lock { items: Vec<LockItem>, when: Option<Box<Expr>>, awaited: bool, body: Block, token: Option<Box<Expr>>, cancelled: Option<Block> },
@@ -2182,7 +2182,7 @@ pub enum ExprKind {
     Match { subject: Box<Expr>, arms: Vec<Arm>, borrowed: bool },
     /// `select { jobs.receive() as job => ...  out.send(r) => ...  ended => ... }`: waits on
     /// several channels at once and runs the arm of the first that lets it go on, a random one
-    /// of those ready together (1987-2001). `token`: `select (read token) { ... }`, with a
+    /// of those ready together (1987-2001). `token`: `select (token) { ... }`, with a
     /// `cancelled` arm. `awaited`: written `await select`, in an async function.
     Select { arms: Vec<SelectArm>, token: Option<Box<Expr>>, awaited: bool },
 

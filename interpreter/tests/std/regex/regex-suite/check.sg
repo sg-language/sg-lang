@@ -26,14 +26,14 @@ List<byte> unquote(read string line) {
         byte e = bytes[i + 1]
         i += 2
         if e == 'x' {
-            out.add((byte)(hex(read line, i, 2)))
+            out.add((byte)(hex(line, i, 2)))
             i += 2
         } else if e == 'u' || e == 'U' {
             nint digits = 4
             if e == 'U' {
                 digits = 8
             }
-            int code = hex(read line, i, digits)
+            int code = hex(line, i, digits)
             i += digits
             var piece = $"{(char)code}".toString()
             out.addAll(piece.asBytes())
@@ -128,7 +128,7 @@ bool allAscii(read string text) {
 }
 
 void main(List<string> args) {
-    var file = File.readText(read args[0]) ?? panic("cannot read the file")
+    var file = File.readText(args[0]) ?? panic("cannot read the file")
     var texts = List<string>()
     var usable = List<bool>()
     bool inTexts = false
@@ -157,7 +157,7 @@ void main(List<string> args) {
         }
         if line[0] == '"' {
             var bytes = unquote(line)
-            match string.fromUtf8(read bytes) {
+            match string.fromUtf8(bytes) {
                 Ok(text) => {
                     if inTexts {
                         texts.add(text.clone())
@@ -181,10 +181,10 @@ void main(List<string> args) {
             if pattern.contains("\\C") || pattern.contains("{Greek}") || pattern.contains("{^Greek}") {
                 continue
             }
-            match Regex.compile(read pattern) {
+            match Regex.compile(pattern) {
                 Ok(compiled) => {
                     var full = $"\\A(?:{pattern})\\z".toString()
-                    match Regex.compile(read full) {
+                    match Regex.compile(full) {
                         Ok(w) => whole = w
                         Error(e) => print($"{lineNumber}: {full}: {e}")
                     }
@@ -211,8 +211,8 @@ void main(List<string> args) {
         for part in line.split(';') {
             results.add(part.clone())
         }
-        var partial = written(read re, text)
-        var full = written(read whole, text)
+        var partial = written(re, text)
+        var full = written(whole, text)
         if partial != results[1] {
             wrong += 1
             print($"{lineNumber}: {pattern} in {text}: {partial}, expected {results[1]}")

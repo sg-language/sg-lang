@@ -19,7 +19,7 @@ void addTo(ref long sum, int value) {
 
 test "sums that fit" {
     var bytes = byte[300](255)
-    assert(total(read bytes) == 76500)
+    assert(total(bytes) == 76500)
     assert(total(bytes[10..20]) == 2550)
 
     var xs = List<int> { 5, -7, 2147483647, -2147483648 }

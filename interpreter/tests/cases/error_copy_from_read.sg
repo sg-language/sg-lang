@@ -4,5 +4,5 @@ void fill(read int[] into, read int[] from) {
 }
 void main() {
     var xs = int[2] { 1, 2 }
-    fill(read xs, read xs)
+    fill(xs, xs)
 }

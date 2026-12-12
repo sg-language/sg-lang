@@ -16,7 +16,7 @@ double twice<T>(read T shape) where T : IShape {
 }
 
 test IShape {
-    assert(twice(read Square { side = 2.0 }) == 8.0)
+    assert(twice(Square { side = 2.0 }) == 8.0)
 }
 
 test IShape.area {
@@ -25,5 +25,5 @@ test IShape.area {
 }
 
 void main() {
-    print(twice(read Square { side = 1.0 }))
+    print(twice(Square { side = 1.0 }))
 }

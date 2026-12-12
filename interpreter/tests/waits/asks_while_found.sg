@@ -6,7 +6,7 @@ static atomic int Port = atomic 0
 static string Greeting = ask()
 
 string ask() {
-    var conn = TcpStream.connect(read $"127.0.0.1:{Port.load()}".toString()) ?? panic("no connection")
+    var conn = TcpStream.connect($"127.0.0.1:{Port.load()}".toString()) ?? panic("no connection")
     _ = File.writeText("main.txt", "finding")
     _ = conn.writeBytes("hi".asBytes())
     var answer = byte[2](0)

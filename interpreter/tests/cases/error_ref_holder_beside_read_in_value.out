@@ -1,10 +1,10 @@
-error: `read body` borrows from a place that `Window { bytes = ref body }` holds a `ref` borrow of, and one value does not hold both
+error: `body` borrows from a place that `Window { bytes = ref body }` holds a `ref` borrow of, and one value does not hold both
   a `ref` borrow is the only one of its place: what is changed through it would change under the other
   --> error_ref_holder_beside_read_in_value.sg:12:68
- 12 |     var both = Both { window = Window { bytes = ref body }, seen = read body }
-    |                                                                    ^^^^^^^^^
+ 12 |     var both = Both { window = Window { bytes = ref body }, seen = body }
+    |                                                                    ^^^^
   the `ref` borrow:
   --> error_ref_holder_beside_read_in_value.sg:12:49
- 12 |     var both = Both { window = Window { bytes = ref body }, seen = read body }
+ 12 |     var both = Both { window = Window { bytes = ref body }, seen = body }
     |                                                 ^^^^^^^^
   hint: give a copy (`.clone()`), or use the two one after the other

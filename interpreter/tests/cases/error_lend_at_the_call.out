@@ -1,0 +1,80 @@
+error: `s` is lent twice in one call, and a `ref` borrow must be the only one
+  --> error_lend_at_the_call.sg:49:17
+ 49 |     grow(ref s, s)
+    |                 ^
+  the other borrow is here:
+  --> error_lend_at_the_call.sg:49:14
+ 49 |     grow(ref s, s)
+    |              ^
+  hint: copy what is needed into a variable before the call
+
+error: `s` cannot be moved here: `s` is given to this call before it, and the call still uses it
+  the parts of a call are computed from left to right, and it runs after the last one
+  --> error_lend_at_the_call.sg:54:21
+ 54 |     both(s, consume(s))
+    |                     ^
+  lent to the call here:
+  --> error_lend_at_the_call.sg:54:10
+ 54 |     both(s, consume(s))
+    |          ^
+  hint: the call cannot both look at `s` and take `s`: give it a copy of one of them
+
+error: this borrows from `make()`, a value with no name: it is gone when the line ends, and `kept` would still look at it
+  --> error_lend_at_the_call.sg:58:16
+ 58 |     var kept = read pick(make(), make())
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^
+  hint: give the value a name first: `var value = make()`
+
+error: a bit field is not lent: it has no address of its own
+  --> error_lend_at_the_call.sg:64:11
+ 64 |     weigh(flags.low)
+    |           ^^^^^^^^^
+  hint: copy it out: `var part = flags.low`
+
+error: `s` was moved and can no longer be used
+  --> error_lend_at_the_call.sg:70:10
+ 70 |     show(s)
+    |          ^
+  it was moved here:
+  --> error_lend_at_the_call.sg:69:10
+ 69 |     keep(s)
+    |          ^
+
+error: `work` takes a `read string` here, and a call without `await` starts it as a task of its own, which this cannot go to: a `read string` is a borrow, and the task could outlive what it borrows from
+  --> error_lend_at_the_call.sg:75:21
+ 75 |     var task = work(s)
+    |                     ^
+  hint: give the task a value of its own: a `string` to own, or a `shared string` that both keep
+
+error: `s` cannot be moved here: `s` is given to this call before it, and the call still uses it
+  the parts of a call are computed from left to right, and it runs after the last one
+  --> error_lend_at_the_call.sg:83:13
+ 83 |     both(s, s)
+    |             ^
+  lent to the call here:
+  --> error_lend_at_the_call.sg:83:10
+ 83 |     both(s, s)
+    |          ^
+  hint: the call cannot both look at `s` and take `s`: give it a copy of one of them
+
+error: `names` cannot be changed here: `first` borrows from it and is used again later
+  --> error_lend_at_the_call.sg:91:5
+ 91 |     names.add("b".clone())
+    |     ^^^^^
+  `first` borrowed it here:
+  --> error_lend_at_the_call.sg:90:17
+ 90 |     var first = read names[0]
+    |                 ^^^^^^^^^^^^^
+  hint: finish with `first` before this line: a borrow ends at its last use
+
+error: expected `read string`, found `string`
+  --> error_lend_at_the_call.sg:98:10
+ 98 |     show(maybe ?? s)
+    |          ^^^^^^^^^^
+  hint: lend it with `read`: `read (maybe ?? s)`
+
+error: expected `read string`, found `string`
+  --> error_lend_at_the_call.sg:104:27
+ 104 |     show(s.length() > 2 ? s : t)
+     |                           ^
+  hint: lend it with `read`: `read s`

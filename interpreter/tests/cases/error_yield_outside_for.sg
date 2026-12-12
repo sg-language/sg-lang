@@ -9,5 +9,5 @@ yield long multiples(read List<long> xs) {
 
 void main() {
     var xs = List<long> { 3, 4, 9 }
-    var found = multiples(read xs)
+    var found = multiples(xs)
 }

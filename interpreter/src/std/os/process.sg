@@ -313,7 +313,7 @@ public struct Command {
     // (`wait`, `waitAsync`); one that ends without that stops the program.
     public Result<Process, IoError> start(read this) {
         var ways = this.plainWays()
-        return this.begin(read ways)
+        return this.begin(ways)
     }
 
     // Runs the program and waits for it to end. It reads the input of this program, unless `input`
@@ -365,8 +365,8 @@ public struct Command {
     // token cancelled before, it does not start.
     public async Result<void, ProcessError> runAsync(read this, read CancellationToken token = CancellationToken.None) {
         this.unwaited("runAsync")
-        try Command.unless(read token)
-        var status = try await this.statusAsync(read token)
+        try Command.unless(token)
+        var status = try await this.statusAsync(token)
         if status.success() {
             return Ok()
         }
@@ -377,22 +377,22 @@ public struct Command {
     // a token cancelled before, it does not start.
     public async Result<string, ProcessError> outputAsync(read this, read CancellationToken token = CancellationToken.None) {
         this.unwaited("outputAsync")
-        var got = await this.outputWaited(read token)
+        var got = await this.outputWaited(token)
         this.giveBack()
         return got
     }
 
     // `outputAsync`, but for the terminal given back.
     async Result<string, ProcessError> outputWaited(read this, read CancellationToken token) {
-        try Command.unless(read token)
+        try Command.unless(token)
         var ways = this.waysOf(true)
-        var process = try this.begin(read ways)
+        var process = try this.begin(ways)
         var text = ""
         match process.takeOutput() {
             null => {}
             var reader => {
-                var written = await reader.readTextAsync(read token)
-                var status = try await process.waitAsync(read token)
+                var written = await reader.readTextAsync(token)
+                var status = try await process.waitAsync(token)
                 if !status.success() {
                     return Error(ProcessError.Failed(status))
                 }
@@ -400,7 +400,7 @@ public struct Command {
                 return Ok(text)
             }
         }
-        var status = try await process.waitAsync(read token)
+        var status = try await process.waitAsync(token)
         if !status.success() {
             return Error(ProcessError.Failed(status))
         }
@@ -413,8 +413,8 @@ public struct Command {
         this.unwaited("statusAsync")
         try token.check()
         var ways = this.waysOf(false)
-        var process = try this.begin(read ways)
-        var status = await process.waitAsync(read token)
+        var process = try this.begin(ways)
+        var status = await process.waitAsync(token)
         this.giveBack()
         return status
     }
@@ -510,8 +510,8 @@ public struct Command {
         var made = long[8]
         var paths = List<string> { this.inPath.clone(), this.outPath.clone(), this.errPath.clone() }
         try System.start(
-            read path, read this.words, read this.folder, this.clear, read this.names, read this.values, read this.kept,
-            read ways, read this.text, read paths, ref made
+            path, this.words, this.folder, this.clear, this.names, this.values, this.kept,
+            ways, this.text, paths, ref made
         )
         // The group it is in: its own when it made one (a session makes one on Linux and macOS),
         // the one it joined, or none.
@@ -557,8 +557,8 @@ public struct Command {
         // UTF-8 is (-1 when there is none).
         var ended = long[3]
         try System.run(
-            read path, read this.words, read this.folder, this.clear, read this.names, read this.values, read this.kept,
-            read ways, read this.text, read paths, capture && ways[1] == 1, ref output, ref ended
+            path, this.words, this.folder, this.clear, this.names, this.values, this.kept,
+            ways, this.text, paths, capture && ways[1] == 1, ref output, ref ended
         )
         this.giveBack()
         var status = ExitStatus.Signal((int)ended[1])
@@ -575,11 +575,11 @@ public struct Command {
     // `=` in it, or an empty one, would be read as another name. A file with a zero byte in its
     // name is not there.
     Result<void, IoError> valid(read this) {
-        try Command.noZero(read this.program)
-        try Command.noZero(read this.folder)
-        try Command.noZero(read this.inPath)
-        try Command.noZero(read this.outPath)
-        try Command.noZero(read this.errPath)
+        try Command.noZero(this.program)
+        try Command.noZero(this.folder)
+        try Command.noZero(this.inPath)
+        try Command.noZero(this.outPath)
+        try Command.noZero(this.errPath)
         for word in read this.words {
             if word.contains('\0') {
                 return Error(IoError.InvalidInput)
@@ -623,41 +623,41 @@ public struct Command {
     // too when it has no extension, as Rust gives it.
     Result<string, IoError> found(read this) {
         var name = this.program.clone()
-        if OperatingSystem.isWindows() && name.length() > 0 && Path.extension(read name).length() == 0 {
+        if OperatingSystem.isWindows() && name.length() > 0 && Path.extension(name).length() == 0 {
             name = $"{name}.exe".toString()
         }
-        if Command.isPath(read this.program) {
-            if Command.isAbsolute(read name) || this.folder.length() == 0 {
+        if Command.isPath(this.program) {
+            if Command.isAbsolute(name) || this.folder.length() == 0 {
                 return Ok(name)
             }
             var here = try Directory.current()
-            return Ok(Path.join(read here, read name))
+            return Ok(Path.join(here, name))
         }
         if this.program.length() == 0 {
-            return Error(System.errorAt(IoError.NotFound, read this.program))
+            return Error(System.errorAt(IoError.NotFound, this.program))
         }
         var folders = ""
         match Environment.get("PATH") {
             Ok(text) => folders = text
-            Error(_) => return Error(System.errorAt(IoError.NotFound, read this.program))
+            Error(_) => return Error(System.errorAt(IoError.NotFound, this.program))
         }
         // A file that is there and cannot be run is told only when no folder has one that can.
         var denied = false
-        for folder in Command.pathFolders(read folders) {
-            if !Command.isAbsolute(read folder) {
+        for folder in Command.pathFolders(folders) {
+            if !Command.isAbsolute(folder) {
                 continue
             }
-            var path = Path.join(read folder, read name)
-            match System.executable(read path) {
+            var path = Path.join(folder, name)
+            match System.executable(path) {
                 1 => return Ok(path)
                 2 => denied = true
                 _ => {}
             }
         }
         if denied {
-            return Error(System.errorAt(IoError.PermissionDenied, read this.program))
+            return Error(System.errorAt(IoError.PermissionDenied, this.program))
         }
-        return Error(System.errorAt(IoError.NotFound, read this.program))
+        return Error(System.errorAt(IoError.NotFound, this.program))
     }
 
     // Whether the program is named by a path, not looked for: it holds a separator, or on
@@ -913,7 +913,7 @@ public struct Process : IDisposable {
         }
         var ended = long[2]
         _ = try System.waitChange(this.handle, true, ref ended)
-        return Ok(this.changed(read ended))
+        return Ok(this.changed(ended))
     }
 
     // `waitChange` without waiting: `null` when nothing changed since the last change seen.
@@ -925,7 +925,7 @@ public struct Process : IDisposable {
         if !try System.waitChange(this.handle, false, ref ended) {
             return Ok(null)
         }
-        return Ok(this.changed(read ended))
+        return Ok(this.changed(ended))
     }
 
     // `waitChange` without holding the thread, for an async function. It listens for
@@ -937,19 +937,19 @@ public struct Process : IDisposable {
         }
         if OperatingSystem.isWindows() {
             var ended = long[2]
-            try await System.waitAsync(this.handle, read token, ref ended)
+            try await System.waitAsync(this.handle, token, ref ended)
             this.over()
-            this.how = Process.status(read ended)
+            this.how = Process.status(ended)
             return Ok(ProcessChange.Ended(this.how))
         }
         // Listened for before the look, so that a change after it is not missed.
-        var listener = Signals.listen(read List<Signal> { Signal.Child })
+        var listener = Signals.listen(List<Signal> { Signal.Child })
         while true {
             match try this.tryWaitChange() {
                 null => {}
                 var change => return Ok(change)
             }
-            _ = try await listener.nextAsync(read token)
+            _ = try await listener.nextAsync(token)
         }
     }
 
@@ -963,7 +963,7 @@ public struct Process : IDisposable {
             return ProcessChange.Continued
         }
         this.over()
-        this.how = Process.status(read ended)
+        this.how = Process.status(ended)
         return ProcessChange.Ended(this.how)
     }
 
@@ -987,7 +987,7 @@ public struct Process : IDisposable {
             return Ok(null)
         }
         this.over()
-        this.how = Process.status(read ended)
+        this.how = Process.status(ended)
         return Ok(this.how)
     }
 
@@ -1002,7 +1002,7 @@ public struct Process : IDisposable {
         var ended = long[2]
         System.wait(this.handle, ref ended)
         this.over()
-        return Ok(Process.status(read ended))
+        return Ok(Process.status(ended))
     }
 
     // `wait` without holding the thread, for an async function. A cancel stops the program.
@@ -1012,9 +1012,9 @@ public struct Process : IDisposable {
             return Ok(this.how)
         }
         var ended = long[2]
-        try await System.waitAsync(this.handle, read token, ref ended)
+        try await System.waitAsync(this.handle, token, ref ended)
         this.over()
-        return Ok(Process.status(read ended))
+        return Ok(Process.status(ended))
     }
 
     // Lets the program go on after this one, and after its `Process`: it is not stopped, and not
@@ -1139,7 +1139,7 @@ public struct Pipeline {
             Ok(all) => statuses = all
             Error(cause) => return Error(ProcessError.Io(cause))
         }
-        return Pipeline.verdict(read statuses)
+        return Pipeline.verdict(statuses)
     }
 
     // Runs every program and gives what the last one wrote to its output, which must be UTF-8; the
@@ -1170,7 +1170,7 @@ public struct Pipeline {
                 Error(cause) => return Error(ProcessError.Io(cause))
             }
         }
-        try Pipeline.verdict(read statuses)
+        try Pipeline.verdict(statuses)
         match written {
             Ok(text) => return Ok(text)
             Error(cause) => return Error(ProcessError.Io(cause))
@@ -1197,22 +1197,22 @@ public struct Pipeline {
 
     // `run` without holding the thread, for an async function. A cancel stops every program.
     public async Result<void, ProcessError> runAsync(read this, read CancellationToken token = CancellationToken.None) {
-        match await this.statusAsync(read token) {
-            Ok(statuses) => return Pipeline.verdict(read statuses)
+        match await this.statusAsync(token) {
+            Ok(statuses) => return Pipeline.verdict(statuses)
             Error(cause) => return Error(ProcessError.Io(cause))
         }
     }
 
     // `output` without holding the thread, for an async function. A cancel stops every program.
     public async Result<string, ProcessError> outputAsync(read this, read CancellationToken token = CancellationToken.None) {
-        var got = await this.outputWaitedAsync(read token)
+        var got = await this.outputWaitedAsync(token)
         this.giveBack()
         return got
     }
 
     // `outputAsync`, but for the terminal given back.
     async Result<string, ProcessError> outputWaitedAsync(read this, read CancellationToken token) {
-        try Command.unless(read token)
+        try Command.unless(token)
         var processes = List<Process>()
         match this.begin(true, true) {
             Ok(all) => processes = all
@@ -1222,18 +1222,18 @@ public struct Pipeline {
         IoError? unread = null
         var reader = processes[^1].takeOutput()
         if reader is not null {
-            var written = await reader.readTextAsync(read token)
+            var written = await reader.readTextAsync(token)
             match written {
                 Ok(got) => text = got
                 Error(cause) => unread = cause
             }
         }
         var statuses = List<ExitStatus>()
-        match await Pipeline.waitAll(ref processes, ref statuses, read token) {
+        match await Pipeline.waitAll(ref processes, ref statuses, token) {
             Ok => {}
             Error(cause) => return Error(ProcessError.Io(cause))
         }
-        try Pipeline.verdict(read statuses)
+        try Pipeline.verdict(statuses)
         if unread is not null {
             return Error(ProcessError.Io(unread))
         }
@@ -1244,7 +1244,7 @@ public struct Pipeline {
     async Result<void, IoError> waitAll(ref List<Process> processes, ref List<ExitStatus> statuses, read CancellationToken token) {
         while processes.length() > 0 {
             var process = processes.removeLast() ?? panic("not empty")
-            statuses.add(try await process.waitAsync(read token))
+            statuses.add(try await process.waitAsync(token))
         }
         statuses.reverse()
         return Ok()
@@ -1256,7 +1256,7 @@ public struct Pipeline {
         var processes = try this.begin(true, false)
         var statuses = List<ExitStatus>()
         for process in processes {
-            match await process.waitAsync(read token) {
+            match await process.waitAsync(token) {
                 Ok(status) => statuses.add(status)
                 Error(cause) => {
                     this.giveBack()
@@ -1338,7 +1338,7 @@ public struct Pipeline {
                 ways[4] = ends[1]
                 writing = ends[1]
                 var next = ends[0]
-                match command.begin(read ways) {
+                match command.begin(ways) {
                     Ok(process) => processes.add(process)
                     Error(cause) => {
                         System.closeEnd(reading)
@@ -1351,7 +1351,7 @@ public struct Pipeline {
                 System.closeEnd(writing)
                 reading = next
             } else {
-                match command.begin(read ways) {
+                match command.begin(ways) {
                     Ok(process) => processes.add(process)
                     Error(cause) => {
                         System.closeEnd(reading)

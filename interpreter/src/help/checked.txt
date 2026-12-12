@@ -152,7 +152,7 @@ EXAMPLES
              mine.points.add(mine.points.length())
              team.points.add(mine.points.length() * 4)
              print(mine.points)
-             print(best(read mine, read team))
+             print(best(mine, team))
          }
 
          [3, 9, 2, 12]
@@ -344,7 +344,7 @@ WHAT STOPS THE PROGRAM
          void main() {
              var tail = new shared checked Node { items = List<int> { 1, 2, 3 }, next = null }
              var head = new shared checked Node { items = List<int>(), next = tail }
-             walk(read head, share head)
+             walk(head, share head)
          }
 
          panic: this `Node` is being read, so it cannot be changed here

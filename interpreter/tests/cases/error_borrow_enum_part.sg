@@ -15,10 +15,10 @@ struct Box<from source> {
 
 void main() {
     var long = "a long text that lives on the heap outer".clone()
-    Slot outer = Slot.Has(Word { text = read long })
+    Slot outer = Slot.Has(Word { text = long })
     if true {
         var inner_src = "a long text that lives on the heap inner".clone()
-        var b = Box { s = Slot.Has(Word { text = read inner_src }) }
+        var b = Box { s = Slot.Has(Word { text = inner_src }) }
         outer = b.s
     }
     if outer is Has(w) {

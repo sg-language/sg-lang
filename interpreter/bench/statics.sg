@@ -35,7 +35,7 @@ void main() {
     }
     uint sum = 0
     for _ in 0..4096 {
-        sum = crc(sum, read block)
+        sum = crc(sum, block)
     }
     print(sum)
 }

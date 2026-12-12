@@ -38,5 +38,5 @@ void main() {
     for alias in read book {
         print(alias.shown("by name"))
     }
-    print(sizeOf(read book))
+    print(sizeOf(book))
 }

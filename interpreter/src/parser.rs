@@ -3745,7 +3745,7 @@ impl<'a> Parser<'a> {
     /// `lock a as x, b as y when c { ... }`, from the word `lock`; `when c` may be left out.
     fn lock_stmt(&mut self, awaited: bool) -> Res<StmtKind> {
         self.bump();
-        // `lock (read token) queue as q when ...`: a token in parentheses, as `select` takes
+        // `lock (token) queue as q when ...`: a token in parentheses, as `select` takes
         // one. `lock (queue) as q` is a value in parentheses, followed by `as`.
         let mut token = None;
         if *self.peek() == Tok::LParen {
@@ -5198,7 +5198,7 @@ impl<'a> Parser<'a> {
                 ExprKind::Interp(self.interp_parts(parts)?)
             }
             Tok::Match => return self.match_expr(),
-            // `select { ... }`, `select (read token) { ... }`: a word only where it starts one
+            // `select { ... }`, `select (token) { ... }`: a word only where it starts one
             // (1998); `var select = db.prepare(...)` is a name.
             Tok::Ident(ref word) if word == "select" && self.at_select(0) => return self.select_expr(start),
             // `(vector byte[16])[4]`, alone or with its items (choice 3172).

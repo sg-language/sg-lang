@@ -10,8 +10,8 @@ Result<void, IoError> main(List<string> args) {
         printError("usage: bytes MEGABYTES SEED")
         exit(2)
     }
-    long megabytes = long.parse(read args[0]) ?? panic("the megabytes are a whole number")
-    ulong state = ulong.parse(read args[1]) ?? panic("the seed is a whole number")
+    long megabytes = long.parse(args[0]) ?? panic("the megabytes are a whole number")
+    ulong state = ulong.parse(args[1]) ?? panic("the seed is a whole number")
     var block = byte[65536]
     long left = megabytes * 1000000
     while left > 0 {

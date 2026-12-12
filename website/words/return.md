@@ -84,9 +84,9 @@ string? firstLong(read List<string> words) {
 
 void main() {
     var animals = List<string> { "cat", "lion", "tiger" }
-    print(firstLong(read animals) ?? "none")
+    print(firstLong(animals) ?? "none")
     var short = List<string> { "ox" }
-    print(firstLong(read short) ?? "none")
+    print(firstLong(short) ?? "none")
 }
 ```
 
@@ -209,7 +209,7 @@ read string longer(read string a, read string b) from a, b {
 
 void main() {
     var names = List<string> { "Ada", "Grace", "Linus" }
-    print(longest(read names))
+    print(longest(names))
     print(longer("Ada", "Grace"))
 }
 ```
@@ -343,28 +343,6 @@ error: `greet` is void and cannot return a value
 ```sg error
 read string made() {
     var text = "Pasha".clone()
-    return read text
-}
-
-void main() {
-    print(made())
-}
-```
-
-```text
-error: this returns a borrow of `text`, and `text` is gone when the function returns
-  --> example.sg:3:12
- 3 |     return read text
-   |            ^^^^^^^^^
-  hint: return the value itself instead of a borrow of it
-```
-
-Written `string made()` with `return text`, the function gives the text itself to the caller. Written
-`return text` in `read string made()`, the message says the same before anything is lent:
-
-```sg error
-read string made() {
-    var text = "Pasha".clone()
     return text
 }
 
@@ -381,6 +359,8 @@ error: expected `read string`, found `string`
    |            ^^^^
   hint: return the value itself: `string made(...)`
 ```
+
+Written `string made()` with `return text`, the function gives the text itself to the caller.
 
 ### A borrow of two parameters, with no `from`
 

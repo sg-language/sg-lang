@@ -65,7 +65,7 @@ int lines(read std.StreamReader reader) {
 // The language's `IoError` beside the program's: a variant written alone is of the type of what
 // `match` looks at.
 string load(string path) {
-    match std.File.readText(read path) {
+    match std.File.readText(path) {
         Ok(text) => return text
         Error(NotFound) => return "not found"
         Error(other) => return $"other: {other}".toString()

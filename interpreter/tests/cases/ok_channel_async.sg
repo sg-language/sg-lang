@@ -58,12 +58,12 @@ async void main() {
     var quiet = Channel<Note>(1)
     var tx = quiet.sender()
     var source = CancellationSource.after(20)
-    match await quiet.receiveAsync(read source.token()) {
+    match await quiet.receiveAsync(source.token()) {
         Ok(note) => print($"got {note?.text ?? "nothing"}")
         Error(_) => print("cancelled")
     }
     print(await tx.sendAsync(Note { text = "kept" }))
-    match await tx.sendAsync(Note { text = "late" }, read source.token()) {
+    match await tx.sendAsync(Note { text = "late" }, source.token()) {
         Ok(sent) => print($"sent {sent}")
         Error(_) => print("the send was cancelled")
     }

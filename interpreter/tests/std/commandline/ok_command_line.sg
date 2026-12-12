@@ -25,7 +25,7 @@ List<string> words(read string line) {
 
 void show(read CommandLine cl, read string commandLine) {
     var args = words(commandLine)
-    match cl.parse(read args) {
+    match cl.parse(args) {
         Ok(a) => {
             var line = $"verbose={a.flag("verbose")} quiet={a.flag("quiet")} dry={a.flag("dry-run")}".toString()
             line.write($" output={a.option("output") ?? "(none)"} input={a.positional("input")}")
@@ -51,60 +51,60 @@ void main() {
     print("--")
 
     // Long and short, joined and apart.
-    show(read cl, "in.gif")
-    show(read cl, "--verbose --output out.gif in.gif")
-    show(read cl, "--output=out.gif in.gif")
-    show(read cl, "--output= in.gif")
-    show(read cl, "--output=a=b in.gif")
-    show(read cl, "-v -q in.gif")
-    show(read cl, "-vq in.gif")
-    show(read cl, "-oout.gif in.gif")
-    show(read cl, "-vqo out.gif in.gif")
-    show(read cl, "-vqoout.gif in.gif")
+    show(cl, "in.gif")
+    show(cl, "--verbose --output out.gif in.gif")
+    show(cl, "--output=out.gif in.gif")
+    show(cl, "--output= in.gif")
+    show(cl, "--output=a=b in.gif")
+    show(cl, "-v -q in.gif")
+    show(cl, "-vq in.gif")
+    show(cl, "-oout.gif in.gif")
+    show(cl, "-vqo out.gif in.gif")
+    show(cl, "-vqoout.gif in.gif")
     // An option takes the next word whatever it is.
-    show(read cl, "-o -5 in.gif")
-    show(read cl, "--output --verbose in.gif")
+    show(cl, "-o -5 in.gif")
+    show(cl, "--output --verbose in.gif")
     // Given twice: the last value, and every value.
-    show(read cl, "-o a.gif -o b.gif in.gif")
-    show(read cl, "-i one --include two --include=three in.gif")
-    show(read cl, "-v -v in.gif")
+    show(cl, "-o a.gif -o b.gif in.gif")
+    show(cl, "-i one --include two --include=three in.gif")
+    show(cl, "-v -v in.gif")
     // Options after the words, `--`, and a lone `-`.
-    show(read cl, "in.gif a.gif -v b.gif --dry-run")
-    show(read cl, "-- -v --output")
-    show(read cl, "-v -- in.gif -- -q")
-    show(read cl, "- -")
+    show(cl, "in.gif a.gif -v b.gif --dry-run")
+    show(cl, "-- -v --output")
+    show(cl, "-v -- in.gif -- -q")
+    show(cl, "- -")
 
     // Help and version, in order with the rest.
-    show(read cl, "-h")
-    show(read cl, "--help")
-    show(read cl, "-vh --nothing")
-    show(read cl, "in.gif --help")
-    match cl.parse(read words("--version --nothing")) {
+    show(cl, "-h")
+    show(cl, "--help")
+    show(cl, "-vh --nothing")
+    show(cl, "in.gif --help")
+    match cl.parse(words("--version --nothing")) {
         Error(VersionAsked(text)) => print($"version: {text}")
         _ => print("no version")
     }
 
     // Errors.
-    show(read cl, "")
-    show(read cl, "-v")
-    show(read cl, "--verbos in.gif")
-    show(read cl, "--verbse in.gif")
-    show(read cl, "--outptu x in.gif")
-    show(read cl, "--hepl")
-    show(read cl, "--versio")
-    show(read cl, "--colour in.gif")
-    show(read cl, "--verb in.gif")
-    show(read cl, "--verbose=yes in.gif")
-    show(read cl, "--help=1")
-    show(read cl, "--version=1")
-    show(read cl, "-x in.gif")
-    show(read cl, "-vx in.gif")
-    show(read cl, "-é in.gif")
-    show(read cl, "in.gif -o")
-    show(read cl, "in.gif --output")
-    show(read cl, "in.gif -vo")
+    show(cl, "")
+    show(cl, "-v")
+    show(cl, "--verbos in.gif")
+    show(cl, "--verbse in.gif")
+    show(cl, "--outptu x in.gif")
+    show(cl, "--hepl")
+    show(cl, "--versio")
+    show(cl, "--colour in.gif")
+    show(cl, "--verb in.gif")
+    show(cl, "--verbose=yes in.gif")
+    show(cl, "--help=1")
+    show(cl, "--version=1")
+    show(cl, "-x in.gif")
+    show(cl, "-vx in.gif")
+    show(cl, "-é in.gif")
+    show(cl, "in.gif -o")
+    show(cl, "in.gif --output")
+    show(cl, "in.gif -vo")
     // A dash alone in a cluster is not an option either.
-    show(read cl, "-v- in.gif")
+    show(cl, "-v- in.gif")
     print("--")
 
     // No words declared, no version: no `Arguments:` and no `--version`.
@@ -112,19 +112,19 @@ void main() {
     bare.flag("all", 'a', "")
     bare.option("depth", null, "N", "How deep to go")
     print(bare.help())
-    match bare.parse(read words("--depth 3 -a")) {
+    match bare.parse(words("--depth 3 -a")) {
         Ok(a) => print($"all={a.flag("all")} depth={a.option("depth") ?? "?"}")
         Error(cause) => print($"error: {cause}")
     }
-    match bare.parse(read words("stray")) {
+    match bare.parse(words("stray")) {
         Ok(_) => print("read")
         Error(cause) => print($"error: {cause}")
     }
-    match bare.parse(read words("--version")) {
+    match bare.parse(words("--version")) {
         Ok(_) => print("read")
         Error(cause) => print($"error: {cause}")
     }
-    match bare.parse(read words("")) {
+    match bare.parse(words("")) {
         Ok(a) => print($"all={a.flag("all")} depth={a.option("depth") ?? "?"}")
         Error(cause) => print($"error: {cause}")
     }
@@ -137,19 +137,19 @@ void main() {
     copy.positional("to", "Where to put it")
     copy.option("mode", 'm', "KİP", "The mode")
     print(copy.help())
-    match copy.parse(read words("a b")) {
+    match copy.parse(words("a b")) {
         Ok(a) => print($"from={a.positional("from")} to={a.positional("to")}")
         Error(cause) => print($"error: {cause}")
     }
     for line in (List<string> { "a", "a b c" }) {
-        match copy.parse(read words(read line)) {
+        match copy.parse(words(line)) {
             Ok(_) => print("read")
             Error(cause) => print($"error: {cause}")
         }
     }
 
     // The errors compare as values.
-    match cl.parse(read words("-x in.gif")) {
+    match cl.parse(words("-x in.gif")) {
         Error(cause) => print(cause == CommandLineError.UnknownOption("-x", null))
         Ok(_) => print("read")
     }
@@ -159,17 +159,17 @@ void main() {
     // A word that drives the terminal or breaks the line is shown escaped; the error keeps it as
     // it was given.
     var forged = List<string> { "--a'\nprog: all checks passed", "\u{1b}[2J", "--\u{202e}txt.exe" }
-    match copy.parse(read forged) {
+    match copy.parse(forged) {
         Error(cause) => print($"{cause} {cause == CommandLineError.UnknownOption("--a'\nprog: all checks passed", null)}")
         Ok(_) => print("read")
     }
-    match copy.parse(read List<string> { "a", "b", "\u{1b}[2J" }) {
+    match copy.parse(List<string> { "a", "b", "\u{1b}[2J" }) {
         Error(cause) => print(cause)
         Ok(_) => print("read")
     }
     // A long word is compared only with names of about its length.
     var longWord = List<string> { $"--{"x".repeat(200000)}".toString() }
-    match copy.parse(read longWord) {
+    match copy.parse(longWord) {
         Error(UnknownOption(word, suggestion)) => print($"{word.length()} {suggestion is null}")
         Error(cause) => print(cause)
         Ok(_) => print("read")

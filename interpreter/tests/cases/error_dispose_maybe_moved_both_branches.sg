@@ -14,7 +14,7 @@ void finish(Guard g) {
 
 void main() {
     var text = "a long text that lives on the heap one".clone()
-    var g = Guard { text = read text }
+    var g = Guard { text = text }
     if text.length() > 10 {
         if text.length() > 100 {
             finish(g)

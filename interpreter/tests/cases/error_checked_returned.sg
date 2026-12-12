@@ -27,10 +27,10 @@ struct Folder {
 
 // A borrow made inside a function would outlive what it borrows.
 read string nameOf(read FolderRef folder) {
-    return read folder.name
+    return folder.name
 }
 
 void main() {
     var folder = new FolderRef("root", null)
-    print(nameOf(read folder))
+    print(nameOf(folder))
 }

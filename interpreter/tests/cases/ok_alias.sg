@@ -32,7 +32,7 @@ void main() {
     Owned o = new P(5, 6)
     P? none = null
     print(all)
-    print(sum(read all))
+    print(sum(all))
     print(none ?? Point(0, 0))
     print(o)
 }

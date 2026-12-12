@@ -15,7 +15,7 @@ async Result<void, IoError> later(TcpStream client, TcpStream conn) {
 
 Result<void, IoError> main() {
     var listener = try TcpListener.bind("127.0.0.1:0")
-    var client = try TcpStream.connect(read $"127.0.0.1:{listener.port()}".toString())
+    var client = try TcpStream.connect($"127.0.0.1:{listener.port()}".toString())
     var conn = try listener.accept()
     var buffer = List<byte>.repeat(0, 16)
 

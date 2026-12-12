@@ -1,6 +1,6 @@
 // A tuple owns its items, as a struct owns its fields: one is moved out on its own, and the
-// tuple is used whole again once it has been given a value. A tuple is lent with `read` and
-// `ref`, and is `ICopyable` when every item is.
+// tuple is used whole again once it has been given a value. A tuple is lent to a `read` and to
+// a `ref` parameter, and is `ICopyable` when every item is.
 
 (List<int> evens, List<int> odds) split(read List<int> numbers) {
     var evens = List<int>()
@@ -29,7 +29,7 @@ async (int, int) later(int n) {
 }
 
 void main() {
-    var parts = split(read List<int> { 1, 2, 3, 4, 5 })
+    var parts = split(List<int> { 1, 2, 3, 4, 5 })
     var evens = parts.evens
     print(evens)
     print(parts.odds)
@@ -38,7 +38,7 @@ void main() {
     var pair = (1, "hi")
     bump(ref pair)
     print(pair)
-    print(total(read (2, 3)))
+    print(total((2, 3)))
     // Copied: both stay usable.
     var point = (1, 2)
     var moved = point

@@ -9,5 +9,5 @@ bool big(read Shape s) {
 }
 
 void main() {
-    print(big(read Shape.Circle(3)))
+    print(big(Shape.Circle(3)))
 }

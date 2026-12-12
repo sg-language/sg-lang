@@ -22,9 +22,9 @@ void main() {
     print(counts.contains(buffer[0..1]))
     // What was kept is a copy: the buffer may change.
     buffer[0] = 'z'
-    print(counts.get(read ab) ?? -1)
+    print(counts.get(ab) ?? -1)
     print(counts.length())
-    print(counts.remove(read ab) ?? -1)
+    print(counts.remove(ab) ?? -1)
     print(counts.length())
 
     // The empty list is a key too, and a slice of nothing finds it.
@@ -40,14 +40,14 @@ void main() {
     var path = List<string>()
     path.add("usr")
     path.add("bin")
-    var first = paths.getOrAdd(read path, 0)
+    var first = paths.getOrAdd(path, 0)
     first += 2
-    var again = paths.getOrAdd(read path, 0)
+    var again = paths.getOrAdd(path, 0)
     again += 3
     path.add("sg")
-    print(paths.getOrAdd(read path, 9))
+    print(paths.getOrAdd(path, 9))
     _ = path.removeLast()
-    print(paths.get(read path) ?? -1)
+    print(paths.get(path) ?? -1)
     var nested = HashSet<List<List<int>>>()
     var inner = List<List<int>>()
     inner.add(List<int>())
@@ -60,8 +60,8 @@ void main() {
     // A struct with a list in it is `IHashable` field by field.
     var routes = HashSet<Route>()
     print(routes.add(Route { steps = ab.clone(), cost = 1 }))
-    print(routes.contains(read Route { steps = ab.clone(), cost = 1 }))
-    print(routes.contains(read Route { steps = List<byte>(), cost = 1 }))
+    print(routes.contains(Route { steps = ab.clone(), cost = 1 }))
+    print(routes.contains(Route { steps = List<byte>(), cost = 1 }))
 
     // Two maps with lists for keys are equal when they hold the same.
     var a = HashMap<List<byte>, int>()

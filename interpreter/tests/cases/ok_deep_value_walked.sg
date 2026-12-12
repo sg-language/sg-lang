@@ -27,5 +27,5 @@ void main() {
     var nodes = List<Node>()
     nodes.add(c)
     nodes.add(d)
-    print(nodes.indexOf(read a) ?? -1)
+    print(nodes.indexOf(a) ?? -1)
 }

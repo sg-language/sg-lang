@@ -38,7 +38,7 @@ Kept kept(nint most) {
 }
 
 string textOf(read List<byte> bytes) {
-    match string.fromUtf8(read bytes) {
+    match string.fromUtf8(bytes) {
         Ok(text) => return text.clone()
         Error(_) => panic("what was written is not UTF-8")
     }
@@ -86,9 +86,9 @@ void shapes() {
         string text = lines.take() ?? panic("a value was written")
         print(text)
         // The same value, however it is laid out, and what `Json.encode` writes of it.
-        var value = Json.parse(read text) ?? panic("what the writer wrote is JSON")
-        print(value == (Json.parse(read line) ?? JsonValue.Null))
-        print((Json.encode(read value, JsonOptions { indent = indent }) ?? "") == text)
+        var value = Json.parse(text) ?? panic("what the writer wrote is JSON")
+        print(value == (Json.parse(line) ?? JsonValue.Null))
+        print((Json.encode(value, JsonOptions { indent = indent }) ?? "") == text)
     }
     // One value alone, of each kind.
     var one = JsonWriter.create()
@@ -106,8 +106,8 @@ void shapes() {
     var page = JsonValue.String("</script> & more")
     print(page)
     print($"in a text: {page}")
-    print(Json.encode(read page) ?? "-")
-    print(Json.encode(read page, JsonOptions { escapeHtml = false }) ?? "-")
+    print(Json.encode(page) ?? "-")
+    print(Json.encode(page, JsonOptions { escapeHtml = false }) ?? "-")
 }
 
 void numbers() {
@@ -193,20 +193,20 @@ void escapes() {
                 for html in (List<bool> { true, false }) {
                     var each = JsonWriter.create(JsonOptions { escapeHtml = html })
                     each.beginObject()
-                    each.name(read made)
-                    each.writeString(read made)
+                    each.name(made)
+                    each.writeString(made)
                     each.endObject()
                     string written = each.take() ?? panic("a value was written")
                     if html && (written.contains('<') || written.contains('>') || written.contains('&') || written.contains("\u{2028}") || written.contains("\u{2029}")) {
                         panic($"written as it is where HTML is escaped: {written}")
                     }
-                    var back = Json.parse(read written) ?? panic($"not JSON: {written}")
-                    var got = back.get(read made) ?? panic($"no member of the name written: {written}")
+                    var back = Json.parse(written) ?? panic($"not JSON: {written}")
+                    var got = back.get(made) ?? panic($"no member of the name written: {written}")
                     if (got.asString() ?? "") != made {
                         panic($"reads back as another text: {written}")
                     }
                     // A `JsonValue` is written with the same escapes.
-                    if (Json.encode(read back, JsonOptions { escapeHtml = html }) ?? "") != written {
+                    if (Json.encode(back, JsonOptions { escapeHtml = html }) ?? "") != written {
                         panic($"a JsonValue is written another way: {written}")
                     }
                     texts += 1
@@ -240,8 +240,8 @@ void deep() {
     }
     string text = w.take() ?? panic("a value was written")
     print(text.length())
-    var value = Json.parse(read text, options) ?? panic("what the writer wrote is JSON")
-    print((Json.encode(read value, options) ?? "") == text)
+    var value = Json.parse(text, options) ?? panic("what the writer wrote is JSON")
+    print((Json.encode(value, options) ?? "") == text)
 
     // One deeper is an error, as the reader refuses it, and nothing is written after it.
     var over = JsonWriter.create(JsonOptions { maxDepth = 2 })
@@ -260,7 +260,7 @@ void deep() {
         Ok(written) => print(written)
         Error(e) => print($"{e.kind}, line {e.line}, column {e.column}")
     }
-    match Json.encode(read value) {
+    match Json.encode(value) {
         Ok(written) => print(written.length())
         Error(e) => print(e.kind == JsonErrorKind.TooDeep(128))
     }
@@ -283,7 +283,7 @@ void notFinite() {
             Error(e) => print(e.kind == JsonErrorKind.NotFinite)
         }
         var values = List<JsonValue> { JsonValue.Integer(1), JsonValue.Number(bad), JsonValue.Integer(2) }
-        match Json.encode(read JsonValue.Array(values)) {
+        match Json.encode(JsonValue.Array(values)) {
             Ok(written) => print(written)
             Error(e) => print(e)
         }
@@ -312,18 +312,18 @@ Result<void, JsonError> streams() {
     var value = large()
     for indent in (List<int?> { null, 1 }) {
         var options = JsonOptions { indent = indent }
-        string whole = try Json.encode(read value, options)
+        string whole = try Json.encode(value, options)
         var stream = kept(nint.MaxValue)
-        try Json.encodeTo(ref stream, read value, options)
+        try Json.encodeTo(ref stream, value, options)
         print($"{whole.length()} bytes in {stream.calls} calls, the largest under 70000: {stream.largest < 70000}")
-        print(textOf(read stream.bytes) == whole)
-        print((Json.parse(read whole) ?? JsonValue.Null) == value)
+        print(textOf(stream.bytes) == whole)
+        print((Json.parse(whole) ?? JsonValue.Null) == value)
         _ = stream.close()
     }
 
     // A stream with no room: its error is the error of the call.
     var small = kept(100000)
-    match Json.encodeTo(ref small, read value) {
+    match Json.encodeTo(ref small, value) {
         Ok => print("written")
         Error(e) => print($"{e} ({e.kind == JsonErrorKind.Write(IoError.NoSpace)}), after {small.calls} call")
     }
@@ -337,7 +337,7 @@ Result<void, JsonError> streams() {
     double zero = 0.0
     rows.add(JsonValue.Number(zero / zero))
     var stream = kept(nint.MaxValue)
-    match Json.encodeTo(ref stream, read JsonValue.Array(rows)) {
+    match Json.encodeTo(ref stream, JsonValue.Array(rows)) {
         Ok => print("written")
         Error(e) => print($"{e}, after {stream.calls} calls")
     }
@@ -345,8 +345,8 @@ Result<void, JsonError> streams() {
 
     // A scalar alone.
     var alone = kept(nint.MaxValue)
-    try Json.encodeTo(ref alone, read JsonValue.String("alone"))
-    print(textOf(read alone.bytes))
+    try Json.encodeTo(ref alone, JsonValue.String("alone"))
+    print(textOf(alone.bytes))
     _ = alone.close()
     return Ok()
 }
@@ -371,7 +371,7 @@ Result<void, IoError> parts() {
     try w.flushTo(ref stream)
     print($"{stream.calls} calls, {stream.bytes.length()} bytes, never more than {most} held")
     print(w.error() is null)
-    var value = Json.parse(read textOf(read stream.bytes)) ?? panic("what was passed on is JSON")
+    var value = Json.parse(textOf(stream.bytes)) ?? panic("what was passed on is JSON")
     print(value.asArray()?.length() ?? -1)
 
     var small = kept(10)
@@ -395,8 +395,8 @@ async Result<void, IoError> awaited() {
         try await w.flushToAsync(ref stream)
     }
     w.endArray()
-    try await w.flushToAsync(ref stream, read CancellationToken.None)
-    print(textOf(read stream.take()))
+    try await w.flushToAsync(ref stream, CancellationToken.None)
+    print(textOf(stream.take()))
     return Ok()
 }
 

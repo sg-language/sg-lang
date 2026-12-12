@@ -241,7 +241,7 @@ void main() {
     var inner = Json.Items(List<Json> { Json.Text("a") })
     var outer = Json.Items(List<Json> { Json.Number(1), inner, Json.Nothing })
     print(outer)
-    print(depth(read outer))
+    print(depth(outer))
 }
 ```
 
@@ -338,7 +338,7 @@ void main() {
     var home = Address(192, 168, 1, 20)
     print($"{home} {home.isPrivate()}")
     var packet = List<byte> { 8, 8, 4, 4 }
-    var dns = Address.fromBytes(read packet)
+    var dns = Address.fromBytes(packet)
     print($"{dns} {dns.isPrivate()}")
     print(dns.sameAs(Address(8, 8, 4, 4)))
     print(dns.sameAs(home))
@@ -624,16 +624,16 @@ void show(read uint word) {
 void main() {
     var bits = Bits { number = 1.0 }
     unsafe {
-        show(read bits.word)
+        show(bits.word)
     }
 }
 ```
 
 ```text
 error: a field of a union is not lent: the checker does not know that the union holds it
-  --> example.sg:13:19
- 13 |         show(read bits.word)
-    |                   ^^^^^^^^^
+  --> example.sg:13:14
+ 13 |         show(bits.word)
+    |              ^^^^^^^^^
   hint: copy it out: `var part = unsafe bits.word`
 ```
 

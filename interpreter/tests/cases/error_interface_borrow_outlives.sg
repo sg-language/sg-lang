@@ -23,7 +23,7 @@ struct Circle : IShape {
 
 read IShape pick() {
     var circle = Circle { r = 1.0 }
-    return read circle
+    return circle
 }
 
 void main() {

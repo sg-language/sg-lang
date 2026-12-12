@@ -25,7 +25,7 @@ void main() {
     var last = new NodeRef(3, null)
     var list = new NodeRef(1, new NodeRef(2, share last))
     var other = new NodeRef { value = 0, next = share list }
-    print(length(read list))
-    print(length(read other))
+    print(length(list))
+    print(length(other))
     print(other)
 }

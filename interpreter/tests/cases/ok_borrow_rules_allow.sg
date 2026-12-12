@@ -73,12 +73,12 @@ void main() {
 
     var name = "guarded".clone()
     if true {
-        var guards = List<Guard> { Guard { text = read name } }
+        var guards = List<Guard> { Guard { text = name } }
         print(guards.length())
     }
 
     var h = Holder { items = ref xs }
-    print(measure(read h))
+    print(measure(h))
 
     var s = "Hi".clone()
     print(toHex(s.asBytes()))

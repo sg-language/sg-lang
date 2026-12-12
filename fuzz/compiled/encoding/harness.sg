@@ -21,35 +21,35 @@ void readsBack(read List<byte> data, read Result<List<byte>, EncodingError> back
 
 void readAsText(read string text) {
     var kept = List<byte> { 1, 2, 3 }
-    match Hex.decode(read text) {
-        Ok(bytes) => readsBack(read bytes, read Hex.decode(read Hex.encode(read bytes)), "hex")
+    match Hex.decode(text) {
+        Ok(bytes) => readsBack(bytes, Hex.decode(Hex.encode(bytes)), "hex")
         Error(e) => _ = $"{e}".toString()
     }
-    match Hex.decodeInto(ref kept, read text) {
+    match Hex.decodeInto(ref kept, text) {
         Ok => kept = List<byte> { 1, 2, 3 }
         Error(_) => assert(kept == List<byte> { 1, 2, 3 })
     }
-    match Base64.decode(read text) {
-        Ok(bytes) => readsBack(read bytes, read Base64.decode(read Base64.encode(read bytes)), "Base64")
+    match Base64.decode(text) {
+        Ok(bytes) => readsBack(bytes, Base64.decode(Base64.encode(bytes)), "Base64")
         Error(e) => _ = $"{e}".toString()
     }
-    match Base64.decodeInto(ref kept, read text) {
+    match Base64.decodeInto(ref kept, text) {
         Ok => kept = List<byte> { 1, 2, 3 }
         Error(_) => assert(kept == List<byte> { 1, 2, 3 })
     }
-    match Base64.decodeUrl(read text) {
-        Ok(bytes) => readsBack(read bytes, read Base64.decodeUrl(read Base64.encodeUrl(read bytes)), "Base64 for URLs")
+    match Base64.decodeUrl(text) {
+        Ok(bytes) => readsBack(bytes, Base64.decodeUrl(Base64.encodeUrl(bytes)), "Base64 for URLs")
         Error(e) => _ = $"{e}".toString()
     }
-    match Base64.decodeUrlInto(ref kept, read text) {
+    match Base64.decodeUrlInto(ref kept, text) {
         Ok => kept = List<byte> { 1, 2, 3 }
         Error(_) => assert(kept == List<byte> { 1, 2, 3 })
     }
-    match Percent.decode(read text) {
-        Ok(bytes) => readsBack(read bytes, read Percent.decode(read Percent.encode(read bytes)), "percent")
+    match Percent.decode(text) {
+        Ok(bytes) => readsBack(bytes, Percent.decode(Percent.encode(bytes)), "percent")
         Error(e) => _ = $"{e}".toString()
     }
-    match Percent.decodeInto(ref kept, read text) {
+    match Percent.decodeInto(ref kept, text) {
         Ok => kept = List<byte> { 1, 2, 3 }
         Error(_) => assert(kept == List<byte> { 1, 2, 3 })
     }
@@ -58,12 +58,12 @@ void readAsText(read string text) {
 export int sgFuzz(nint length) {
     var bytes = List<byte>.repeat(0, length)
     unsafe sgFuzzInput(bytes.pointer())
-    readsBack(read bytes, read Hex.decode(read Hex.encode(read bytes)), "hex")
-    readsBack(read bytes, read Base64.decode(read Base64.encode(read bytes)), "Base64")
-    readsBack(read bytes, read Base64.decodeUrl(read Base64.encodeUrl(read bytes)), "Base64 for URLs")
-    readsBack(read bytes, read Percent.decode(read Percent.encode(read bytes)), "percent")
-    match string.fromUtf8(read bytes) {
-        Ok(text) => readAsText(read text)
+    readsBack(bytes, Hex.decode(Hex.encode(bytes)), "hex")
+    readsBack(bytes, Base64.decode(Base64.encode(bytes)), "Base64")
+    readsBack(bytes, Base64.decodeUrl(Base64.encodeUrl(bytes)), "Base64 for URLs")
+    readsBack(bytes, Percent.decode(Percent.encode(bytes)), "percent")
+    match string.fromUtf8(bytes) {
+        Ok(text) => readAsText(text)
         Error(_) => {}
     }
     return 0

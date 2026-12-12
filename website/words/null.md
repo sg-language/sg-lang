@@ -109,10 +109,10 @@ string greeting(read string? name) {
 }
 
 void main() {
-    run(read Command.Go(null))
-    run(read Command.Go("home"))
-    run(read Command.Go("Paris"))
-    run(read Command.Stop)
+    run(Command.Go(null))
+    run(Command.Go("home"))
+    run(Command.Go("Paris"))
+    run(Command.Stop)
     print(greeting(null))
     print(greeting("Ada"))
     print(greeting("Grace"))

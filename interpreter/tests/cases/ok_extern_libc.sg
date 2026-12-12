@@ -27,20 +27,20 @@ struct Pair {
 
 void main() {
     var text = CString.from("hello") ?? panic("zero byte")
-    print(unsafe strlen(read text))
+    print(unsafe strlen(text))
     print(unsafe abs(-7))
     print(unsafe labs(-2000000000))
     print((char)unsafe toupper((int)'q'))
 
     // What C gives with `malloc` goes back with `Memory.free`.
-    var copy = unsafe strdup(read text)
+    var copy = unsafe strdup(text)
     print(unsafe string.fromCString(copy) ?? "not text")
     unsafe {
         Memory.free(copy)
     }
 
     var missing = CString.from("SG_NO_SUCH_VARIABLE_3141") ?? panic("zero byte")
-    print(unsafe getenv(read missing) == null)
+    print(unsafe getenv(missing) == null)
 
     // A `ref` borrow is written by C, a `read` borrow only read.
     int exponent = 0
@@ -55,8 +55,8 @@ void main() {
     // A struct of plain data is laid out as C lays it out.
     var a = Pair { left = 1, right = 2 }
     var b = Pair { left = 1, right = 3 }
-    print(unsafe memcmp(read a, read b, 16) < 0)
-    _ = unsafe memcpy(ref a, read b, 16)
+    print(unsafe memcmp(a, b, 16) < 0)
+    _ = unsafe memcpy(ref a, b, 16)
     print($"{a.left} {a.right}")
 
     // The items of a list, an array or a slice, for the time of the call.

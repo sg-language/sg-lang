@@ -10,10 +10,10 @@ bool check(read List<int> xs, read Func<int, bool> f, read shared locked int b) 
 void main() {
     var xs = List<int> { 1, 2 }
     var b = new shared locked 0
-    print(check(read xs, x => {
+    print(check(xs, x => {
         lock b as m {
             m += x
         }
         return false
-    }, read b))
+    }, b))
 }

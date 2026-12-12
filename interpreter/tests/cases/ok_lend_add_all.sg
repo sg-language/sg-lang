@@ -1,0 +1,7 @@
+// A list is lent to `addAll`, which copies its items: it is the caller's after the call.
+void main() {
+    var xs = List<int>()
+    var ys = List<int> { 1 }
+    xs.addAll(ys)
+    print(xs.length() + ys.length())
+}

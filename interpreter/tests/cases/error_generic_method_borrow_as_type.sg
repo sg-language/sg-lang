@@ -14,5 +14,5 @@ struct Box {
 void main() {
     var box = Box { value = 1 }
     var n = 2
-    print(box.pick<read int>(read n, read n))
+    print(box.pick<read int>(n, n))
 }

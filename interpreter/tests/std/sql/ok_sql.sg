@@ -5,7 +5,7 @@ struct NotesDriver : IDriver {
     string name
 
     public read string scheme(read this) {
-        return read this.name
+        return this.name
     }
 
     public Result<IConnection*, DbError> open(read this, read string address) {
@@ -64,7 +64,7 @@ struct NoteRows : IRows {
     }
 
     public read DbValue value(read this, nint column) {
-        return read this.lines[this.at]
+        return this.lines[this.at]
     }
 }
 
@@ -77,9 +77,9 @@ Result<void, DbError> main() {
     var drivers = List<IDriver*> { new NotesDriver { name = "notes" }, new NotesDriver { name = "note" }, new NotesDriver { name = "notes" } }
 
     // The driver whose scheme stands before the first colon, the first of them in the list.
-    var db = try Sql.open(read drivers, "notes:mine")
+    var db = try Sql.open(drivers, "notes:mine")
     print(try db.execute("first"))
-    print(try db.execute("several", read DbValue[5] {
+    print(try db.execute("several", DbValue[5] {
         DbValue.Null, DbValue.Integer(-7), DbValue.Real(2.5), DbValue.Text("çay"), DbValue.Bytes(List<byte> { 1, 2, 3 }) }))
     var kept = List<DbValue> { DbValue.Integer(1), DbValue.Integer(2), DbValue.Integer(3) }
     print(try db.execute("a part of a list", kept[1..]))
@@ -98,7 +98,7 @@ Result<void, DbError> main() {
     // Each error says what it is.
     var addresses = List<string> { "postgres://host/db", "notes", "note", "not:es", "", ":", "note:closed" }
     for address in read addresses {
-        match Sql.open(read drivers, address) {
+        match Sql.open(drivers, address) {
             Ok(_) => print($"`{address}` opened")
             Error(e) => print(e)
         }
@@ -128,7 +128,7 @@ Result<void, DbError> main() {
     print(try task.wait())
 
     // No driver at all.
-    match Sql.open(read List<IDriver*>(), "notes:mine") {
+    match Sql.open(List<IDriver*>(), "notes:mine") {
         Ok(_) => print("opened")
         Error(e) => print(e)
     }

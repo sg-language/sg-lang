@@ -17,13 +17,13 @@ void main() {
     }
     print(markers.length())
     var more = Marker[3] { Marker {}, Marker {}, Marker {} }
-    markers.addAll(read more)
+    markers.addAll(more)
     print(markers.length())
     markers.reverse()
     _ = markers.removeLast()
     print(markers.length())
     var fresh = List<Marker>()
-    fresh.addAll(read more)
+    fresh.addAll(more)
     print(fresh.length())
     print(Memory.sizeOf<Marker>())
     print(Memory.sizeOf<Message>())

@@ -47,7 +47,7 @@ void main() {
         bump(ref nodes[1].marks[2])
         nodes[2].grow(10)
     }
-    print(unsafe peek(read nodes[0]))
+    print(unsafe peek(nodes[0]))
     print(unsafe nodes[2].total())
     print(unsafe nodes[1])
     // A local borrow: used without `unsafe` after it is made.
@@ -72,7 +72,7 @@ void main() {
         nodes[1].marks.sort()
     }
     print(unsafe nodes[1].marks)
-    var third = at(read nodes, 2)
+    var third = at(nodes, 2)
     third.count += 1000
     print(unsafe nodes[2].count)
     unsafe Memory.free(nodes)

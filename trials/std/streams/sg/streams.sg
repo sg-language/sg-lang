@@ -78,13 +78,13 @@ Result<long, IoError> copy(ref IReader source, ref IWriter target, nint size) {
 }
 
 Result<void, IoError> files(read string mode, read string input, read string output) {
-    IWriter* target = new (try File.create(read output))
+    IWriter* target = new (try File.create(output))
     long total = 0
     if mode == "wrap" {
-        IReader* source = new Capitals { inner = new (try File.open(read input)) }
+        IReader* source = new Capitals { inner = new (try File.open(input)) }
         total = try copy(ref source, ref target, 4096)
     } else {
-        IReader* source = new (try File.open(read input))
+        IReader* source = new (try File.open(input))
         total = try copy(ref source, ref target, mode == "small" ? 16 : 65536)
     }
     try target.close()
@@ -93,7 +93,7 @@ Result<void, IoError> files(read string mode, read string input, read string out
 }
 
 Result<void, IoError> memory(read string input) {
-    IReader* source = new Memory { held = try File.readBytes(read input), at = 0 }
+    IReader* source = new Memory { held = try File.readBytes(input), at = 0 }
     var sum = Sum { count = 0, sum = 0 }
     _ = try copy(ref source, ref sum, 64)
     print($"{sum.count} {sum.sum}")
@@ -108,9 +108,9 @@ void main(List<string> args) {
     }
     Result<void, IoError> result = Ok()
     if args[0] == "memory" {
-        result = memory(read args[1])
+        result = memory(args[1])
     } else {
-        result = files(read args[0], read args[1], read args[2])
+        result = files(args[0], args[1], args[2])
     }
     match result {
         Ok => {}

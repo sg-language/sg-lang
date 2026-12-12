@@ -7,7 +7,7 @@ struct Holder {
 
 Command late(read string word) {
     var command = Command("sg-test-tool")
-    command.args(read List<string> { "sleep=300", $"out={word} survived".toString() })
+    command.args(List<string> { "sleep=300", $"out={word} survived".toString() })
     return command
 }
 

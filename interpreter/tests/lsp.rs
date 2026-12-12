@@ -1261,7 +1261,7 @@ impl Client {
 }
 
 /// A program with one of each kind of name.
-const KINDS: &str = "use tools\n\nalias Count = int\n\nconst int Limit = 3\n\nstatic int Base = Limit + 1\n\nstruct Point {\n    int x\n    int y\n\n    int sum(read this) {\n        return this.x + this.y\n    }\n}\n\nunion Shape {\n    Circle(int radius)\n    Empty\n}\n\nint area(read Shape shape) {\n    match shape {\n        Circle(r) => return r * r * Limit\n        Empty => return Base\n    }\n}\n\nvoid main() {\n    var point = Point { x = 1, y = 2 }\n    Count total = point.sum() + twice(2)\n    var shape = Shape.Circle(2)\n    print($\"çö😀 {total} {area(read shape)}\")\n}\n";
+const KINDS: &str = "use tools\n\nalias Count = int\n\nconst int Limit = 3\n\nstatic int Base = Limit + 1\n\nstruct Point {\n    int x\n    int y\n\n    int sum(read this) {\n        return this.x + this.y\n    }\n}\n\nunion Shape {\n    Circle(int radius)\n    Empty\n}\n\nint area(read Shape shape) {\n    match shape {\n        Circle(r) => return r * r * Limit\n        Empty => return Base\n    }\n}\n\nvoid main() {\n    var point = Point { x = 1, y = 2 }\n    Count total = point.sum() + twice(2)\n    var shape = Shape.Circle(2)\n    print($\"çö😀 {total} {area(shape)}\")\n}\n";
 
 /// The folder of `KINDS`, with the module it uses.
 fn kinds(name: &str) -> (PathBuf, String, String) {
@@ -1412,7 +1412,7 @@ fn with_types(client: &mut Client, uri: &str, text: &str, lines: Option<(u64, u6
 fn shows_the_types_of_variables() {
     let dir = folder("shows_the_types_of_variables");
     std::fs::create_dir_all(&dir).unwrap();
-    let text = "struct Point {\n    int x\n}\n\nint? first(read List<int> xs) {\n    return xs.length() > 0 ? xs[0] : null\n}\n\nvoid main() {\n    var point = Point { x = 1 }\n    int size = 2\n    var  words = List<string>()\n    words.add(\"ö😀\")\n    for word in words {\n        var length = word.length()\n        print($\"{word} {length}\")\n    }\n    for i in 0..size {\n        print(i)\n    }\n    var found = first(read List<int>())\n    print((found ?? 0) + point.x)\n    var message = $\"{size}\"\n    print(message)\n}\n";
+    let text = "struct Point {\n    int x\n}\n\nint? first(read List<int> xs) {\n    return xs.length() > 0 ? xs[0] : null\n}\n\nvoid main() {\n    var point = Point { x = 1 }\n    int size = 2\n    var  words = List<string>()\n    words.add(\"ö😀\")\n    for word in words {\n        var length = word.length()\n        print($\"{word} {length}\")\n    }\n    for i in 0..size {\n        print(i)\n    }\n    var found = first(List<int>())\n    print((found ?? 0) + point.x)\n    var message = $\"{size}\"\n    print(message)\n}\n";
     std::fs::write(dir.join("main.sg"), text).unwrap();
     let uri = sg::lsp::path_to_uri(&dir.join("main.sg"));
     let mut client = Client::start();
@@ -1842,7 +1842,7 @@ fn follows_the_type_parameters_of_a_generic_function() {
 #[test]
 fn follows_the_type_parameters_of_a_generic_struct() {
     let dir = folder("follows_the_type_parameters_of_a_struct");
-    let text = "// A stack of values.\nstruct Stack<T> where T : IClonable {\n    List<T> items\n\n    Stack<T> create() {\n        return Stack<T> { items = List<T>() }\n    }\n\n    // Puts one on top.\n    void push(ref this, T item) {\n        this.items.add(item)\n    }\n\n    bool has(read this, read T item) where T : IEquatable {\n        return this.items.contains(read item)\n    }\n}\n\nvoid main() {\n    var numbers = Stack<int>.create()\n    numbers.push(1)\n    print(numbers.has(read 1))\n    var names = Stack<string> { items = List<string>() }\n    names.push(\"a\")\n}\n";
+    let text = "// A stack of values.\nstruct Stack<T> where T : IClonable {\n    List<T> items\n\n    Stack<T> create() {\n        return Stack<T> { items = List<T>() }\n    }\n\n    // Puts one on top.\n    void push(ref this, T item) {\n        this.items.add(item)\n    }\n\n    bool has(read this, read T item) where T : IEquatable {\n        return this.items.contains(item)\n    }\n}\n\nvoid main() {\n    var numbers = Stack<int>.create()\n    numbers.push(1)\n    print(numbers.has(1))\n    var names = Stack<string> { items = List<string>() }\n    names.push(\"a\")\n}\n";
     std::fs::write(dir.join("main.sg"), text).unwrap();
     let uri = sg::lsp::path_to_uri(&dir.join("main.sg"));
     let mut client = Client::start();
@@ -1905,7 +1905,7 @@ fn follows_the_type_parameters_of_a_generic_struct() {
 #[test]
 fn follows_an_iterator_function_and_the_loop_over_it() {
     let dir = folder("follows_an_iterator_function");
-    let text = "// The multiples of 3.\nyield long multiples(read List<long> xs) {\n    for x in read xs {\n        if x % 3 == 0 {\n            yield x\n        }\n    }\n}\n\nstruct Shelf {\n    List<string> titles\n\n    // Each title.\n    yield read string all(read this) {\n        for title in read this.titles {\n            yield title\n        }\n    }\n}\n\nvoid main() {\n    var xs = List<long> { 3, 4 }\n    for found in multiples(read xs) {\n        print(found)\n    }\n    var shelf = Shelf { titles = List<string> { \"Emma\" } }\n    for name in shelf.all() {\n        print(name)\n    }\n}\n";
+    let text = "// The multiples of 3.\nyield long multiples(read List<long> xs) {\n    for x in read xs {\n        if x % 3 == 0 {\n            yield x\n        }\n    }\n}\n\nstruct Shelf {\n    List<string> titles\n\n    // Each title.\n    yield read string all(read this) {\n        for title in read this.titles {\n            yield title\n        }\n    }\n}\n\nvoid main() {\n    var xs = List<long> { 3, 4 }\n    for found in multiples(xs) {\n        print(found)\n    }\n    var shelf = Shelf { titles = List<string> { \"Emma\" } }\n    for name in shelf.all() {\n        print(name)\n    }\n}\n";
     std::fs::write(dir.join("main.sg"), text).unwrap();
     let uri = sg::lsp::path_to_uri(&dir.join("main.sg"));
     let mut client = Client::start();
@@ -1917,11 +1917,11 @@ fn follows_an_iterator_function_and_the_loop_over_it() {
     };
     let multiples = "```sg\nyield long multiples(read List<long> xs)\n```\n\nThe multiples of 3\\.";
     assert_eq!(told("multiples(read List", 0), multiples);
-    assert_eq!(told("multiples(read xs)", 0), multiples);
+    assert_eq!(told("multiples(xs)", 0), multiples);
     assert_eq!(told("all()", 0), "```sg\nyield read string all(read this)\n```\n\nEach title\\.");
     assert_eq!(told("found in", 0), "```sg\nlong found\n```");
     assert_eq!(told("name in", 0), "```sg\nread string name\n```");
-    assert_eq!(client.goes("textDocument/definition", &uri, text, "multiples(read xs)", 0), Some((uri.clone(), 1, 11, 20)));
+    assert_eq!(client.goes("textDocument/definition", &uri, text, "multiples(xs)", 0), Some((uri.clone(), 1, 11, 20)));
 }
 
 /// `for title in read shelf` over a type that has `readItems` (choice 2882): the loop is the
@@ -1931,7 +1931,7 @@ fn follows_an_iterator_function_and_the_loop_over_it() {
 #[test]
 fn a_for_over_a_type_goes_over_its_items_method() {
     let dir = folder("a_for_over_a_type");
-    let text = "struct Shelf {\n    List<string> titles\n\n    // Each title.\n    yield read string readItems(read this) {\n        for title in read this.titles {\n            yield title\n        }\n    }\n}\n\nvoid show(read Shelf lent) {\n    for each in lent {\n        print(each)\n    }\n}\n\nvoid odd(read Shelf readItems) {\n    for last in readItems {\n        print(last)\n    }\n}\n\nvoid main() {\n    var shelf = Shelf { titles = List<string> { \"Emma\" } }\n    for name in read shelf {\n        print(name)\n    }\n    for again in shelf.readItems() {\n        print(again)\n    }\n    show(read shelf)\n    odd(read shelf)\n}\n";
+    let text = "struct Shelf {\n    List<string> titles\n\n    // Each title.\n    yield read string readItems(read this) {\n        for title in read this.titles {\n            yield title\n        }\n    }\n}\n\nvoid show(read Shelf lent) {\n    for each in lent {\n        print(each)\n    }\n}\n\nvoid odd(read Shelf readItems) {\n    for last in readItems {\n        print(last)\n    }\n}\n\nvoid main() {\n    var shelf = Shelf { titles = List<string> { \"Emma\" } }\n    for name in read shelf {\n        print(name)\n    }\n    for again in shelf.readItems() {\n        print(again)\n    }\n    show(shelf)\n    odd(shelf)\n}\n";
     std::fs::write(dir.join("main.sg"), text).unwrap();
     let uri = sg::lsp::path_to_uri(&dir.join("main.sg"));
     let mut client = Client::start();
@@ -1957,7 +1957,7 @@ fn a_for_over_a_type_goes_over_its_items_method() {
     // The uses of the method are where its name is written.
     assert_eq!(client.places("textDocument/references", &uri, text, "readItems(read this)", 0, true), vec![at("readItems(read this)", "readItems"), at("shelf.readItems()", "readItems")]);
     // And of the variable, each place it is written, the head of the loop among them.
-    assert_eq!(client.places("textDocument/references", &uri, text, "shelf =", 0, true), vec![at("shelf =", "shelf"), at("read shelf {", "shelf"), at("shelf.readItems()", "shelf"), at("show(read shelf)", "shelf"), at("odd(read shelf)", "shelf")]);
+    assert_eq!(client.places("textDocument/references", &uri, text, "shelf =", 0, true), vec![at("shelf =", "shelf"), at("read shelf {", "shelf"), at("shelf.readItems()", "shelf"), at("show(shelf)", "shelf"), at("odd(shelf)", "shelf")]);
     assert!(client.rename(&uri, text, "readItems(read this)", 0, "titlesOf").unwrap_err().contains("calls `readItems`"));
     assert_eq!(client.finish(), 0);
 }
@@ -1969,7 +1969,7 @@ fn a_for_over_a_type_goes_over_its_items_method() {
 #[test]
 fn a_type_is_not_renamed_to_the_name_of_an_interface() {
     let dir = folder("a_type_named_as_an_interface");
-    let text = "struct Shape {\n    int sides\n}\n\nenum Kind : IFormattable {\n    Round\n}\n\nalias Shapes = List<Shape>\n\nTItem first<TItem>(TItem item) {\n    return item\n}\n\nint count(read Shapes shapes) {\n    return (int)shapes.length()\n}\n\nvoid main() {\n    Shapes shapes = List<Shape> { Shape { sides = 3 } }\n    print(count(read shapes))\n    print(first(Kind.Round))\n}\n";
+    let text = "struct Shape {\n    int sides\n}\n\nenum Kind : IFormattable {\n    Round\n}\n\nalias Shapes = List<Shape>\n\nTItem first<TItem>(TItem item) {\n    return item\n}\n\nint count(read Shapes shapes) {\n    return (int)shapes.length()\n}\n\nvoid main() {\n    Shapes shapes = List<Shape> { Shape { sides = 3 } }\n    print(count(shapes))\n    print(first(Kind.Round))\n}\n";
     std::fs::write(dir.join("main.sg"), text).unwrap();
     let uri = sg::lsp::path_to_uri(&dir.join("main.sg"));
     let mut client = Client::start();
@@ -2063,7 +2063,7 @@ fn follows_the_type_parameters_of_a_generic_union_and_of_a_method() {
 #[test]
 fn offers_what_a_where_gives_by_name() {
     let dir = folder("offers_what_a_where_gives");
-    let text = "int order<T>(read T a, read T b) where T : IComparable, IEquatable {\n    if a.equals(read b) {\n        return 0\n    }\n    return a.compare(read b)\n}\n\nT copy<T>(read T a) where T : IClonable {\n    return a.clone()\n}\n\nint pass<T>(read T a) {\n    return 1\n}\n\nvoid main() {\n    print(order(read 1, read 2))\n    print(copy(read \"a\"))\n    print(pass(read 1))\n}\n";
+    let text = "int order<T>(read T a, read T b) where T : IComparable, IEquatable {\n    if a.equals(b) {\n        return 0\n    }\n    return a.compare(b)\n}\n\nT copy<T>(read T a) where T : IClonable {\n    return a.clone()\n}\n\nint pass<T>(read T a) {\n    return 1\n}\n\nvoid main() {\n    print(order(1, 2))\n    print(copy(\"a\"))\n    print(pass(1))\n}\n";
     std::fs::write(dir.join("main.sg"), text).unwrap();
     let uri = sg::lsp::path_to_uri(&dir.join("main.sg"));
     let mut client = Client::start();
@@ -2074,11 +2074,11 @@ fn offers_what_a_where_gives_by_name() {
         found.get("contents").get("value").as_str().unwrap_or_else(|| panic!("nothing is shown for `{word}`")).to_string()
     };
     let library = "[`type parameter` in the library](https://sg-lang.org/library/types#a-value-of-a-type-parameter)";
-    assert_eq!(told("compare(read b)"), format!("```sg\nint compare(read this, read T other)\n```\n\nWith IComparable\\: what \\< is short for\\, negative when this one comes first\\, 0 when they are equal\n\n{library}"));
-    assert!(told("equals(read b)").starts_with("```sg\nbool equals(read this, read T other)\n```\n\nWith IEquatable"), "{}", told("equals(read b)"));
+    assert_eq!(told("compare(b)"), format!("```sg\nint compare(read this, read T other)\n```\n\nWith IComparable\\: what \\< is short for\\, negative when this one comes first\\, 0 when they are equal\n\n{library}"));
+    assert!(told("equals(b)").starts_with("```sg\nbool equals(read this, read T other)\n```\n\nWith IEquatable"), "{}", told("equals(b)"));
     assert!(told("clone()").starts_with("```sg\nT clone(read this)\n```\n\nWith IClonable or ICopyable"), "{}", told("clone()"));
     let by_name = |offered: &[String]| ["clone", "equals", "compare"].map(|name| offered.contains(&name.to_string()));
-    let offered = client.offered_names(&uri, &text.replacen("    return a.compare(read b)", "    return a.|", 1));
+    let offered = client.offered_names(&uri, &text.replacen("    return a.compare(b)", "    return a.|", 1));
     assert_eq!(by_name(&offered), [false, true, true], "{offered:?}");
     let offered = client.offered_names(&uri, &text.replacen("    return a.clone()", "    return a.|", 1));
     assert_eq!(by_name(&offered), [true, false, false], "{offered:?}");
@@ -2093,7 +2093,7 @@ fn offers_what_a_where_gives_by_name() {
 #[test]
 fn offers_the_decode_the_compiler_writes() {
     let dir = folder("offers_the_decode");
-    let text = "struct Order : IDecodable {\n    int id\n}\n\nstruct Plain {\n    int id\n}\n\nResult<T, DecodeError> take<T, D>(ref D from) where T : IDecodable where D : IDecoder {\n    _ = Order.decode(ref from)\n    return T.decode(ref from)\n}\n\nint pass<T>(read T a) {\n    return 1\n}\n\nvoid main() {\n    print(pass(read 1))\n}\n";
+    let text = "struct Order : IDecodable {\n    int id\n}\n\nstruct Plain {\n    int id\n}\n\nResult<T, DecodeError> take<T, D>(ref D from) where T : IDecodable where D : IDecoder {\n    _ = Order.decode(ref from)\n    return T.decode(ref from)\n}\n\nint pass<T>(read T a) {\n    return 1\n}\n\nvoid main() {\n    print(pass(1))\n}\n";
     std::fs::write(dir.join("main.sg"), text).unwrap();
     let uri = sg::lsp::path_to_uri(&dir.join("main.sg"));
     let mut client = Client::start();
@@ -2990,7 +2990,7 @@ fn shows_the_parameters_of_a_call() {
     assert_eq!(signatures_at(&mut client, &uri, &in_main("var a = twice(|)")), Some((one("public int twice(int x)", &["int x"]), 0, 0)));
     // The commas of the call itself, not those of a call or a text in it.
     let area = one("int area(read Shape shape)", &["read Shape shape"]);
-    assert_eq!(signatures_at(&mut client, &uri, &in_main("var a = area(read shape, |")), Some((area.clone(), 0, 1)));
+    assert_eq!(signatures_at(&mut client, &uri, &in_main("var a = area(shape, |")), Some((area.clone(), 0, 1)));
     assert_eq!(signatures_at(&mut client, &uri, &in_main("var a = twice(area(read sh|")), Some((area, 0, 0)));
     assert_eq!(signatures_at(&mut client, &uri, &in_main("var a = twice(twice(1) + 2, \"a, b\".length(), |")).map(|(found, _, at)| (found[0].0.clone(), at)), Some(("public int twice(int x)".to_string(), 2)));
     // A method, whose `this` the call does not write; a variant.
@@ -3185,7 +3185,7 @@ fn shows_lenses_to_run_and_to_count_the_places_of_names() {
 /// A program whose functions call each other in every way the call hierarchy shows: a static's
 /// value, a method, a `Func`, a function of C, a module, the language's own module and a test;
 /// with types that say interfaces of the language, one of them in the module.
-const CALLS: &str = "use stock\n\nextern {\n    int abs(int x)\n}\n\nstatic int Base = seed()\n\nint seed() {\n    return 3\n}\n\nstruct Point : IEquatable, IFormattable {\n    int x\n\n    int twice(read this) {\n        return double(this.x)\n    }\n\n    void format(read this, ref Formatter f) {\n        f.write($\"{double(this.x)}\")\n    }\n}\n\nenum Shade : IEquatable {\n    Light\n    Dark\n}\n\nint double(int x) {\n    return x * 2\n}\n\nint apply(Func<int, int> f, int x) {\n    return f(x)\n}\n\nvoid main() {\n    var point = Point { x = Base }\n    print(point.twice() + apply(double, 4) + half(2))\n    print(Path.join(\"a\", \"b\"))\n    print(point.equals(read Point { x = 1 }) || Shade.Light == Shade.Dark)\n    unsafe {\n        print(abs(-2))\n    }\n}\n\ntest \"twice\" {\n    assert(Point { x = 2 }.twice() == double(2))\n}\n";
+const CALLS: &str = "use stock\n\nextern {\n    int abs(int x)\n}\n\nstatic int Base = seed()\n\nint seed() {\n    return 3\n}\n\nstruct Point : IEquatable, IFormattable {\n    int x\n\n    int twice(read this) {\n        return double(this.x)\n    }\n\n    void format(read this, ref Formatter f) {\n        f.write($\"{double(this.x)}\")\n    }\n}\n\nenum Shade : IEquatable {\n    Light\n    Dark\n}\n\nint double(int x) {\n    return x * 2\n}\n\nint apply(Func<int, int> f, int x) {\n    return f(x)\n}\n\nvoid main() {\n    var point = Point { x = Base }\n    print(point.twice() + apply(double, 4) + half(2))\n    print(Path.join(\"a\", \"b\"))\n    print(point.equals(Point { x = 1 }) || Shade.Light == Shade.Dark)\n    unsafe {\n        print(abs(-2))\n    }\n}\n\ntest \"twice\" {\n    assert(Point { x = 2 }.twice() == double(2))\n}\n";
 
 /// The module of `CALLS`.
 const STOCK: &str = "public struct Box : IEquatable {\n    int size\n}\n\npublic int half(int x) {\n    return x / 2\n}\n";
@@ -3337,7 +3337,7 @@ fn goes_to_the_types_that_say_an_interface_and_their_methods() {
 #[test]
 fn follows_an_interface_of_the_program() {
     let dir = folder("follows_an_interface_of_the_program");
-    let text = "// What a shape does.\ninterface IShape {\n    double area(read this)\n}\n\ninterface ISolid : IShape {\n    bool larger(read this, read Self other)\n}\n\nstruct Square : IShape {\n    double side\n\n    double area(read this) {\n        return this.side * this.side\n    }\n}\n\nstruct Cube : ISolid {\n    double side\n\n    double area(read this) {\n        return 6.0 * this.side * this.side\n    }\n\n    bool larger(read this, read Cube other) {\n        return this.side > other.side\n    }\n}\n\ndouble twice<T>(read T shape) where T : IShape {\n    return shape.area() * 2.0\n}\n\nvoid main() {\n    print(twice(read Square { side = 1.0 }))\n    print(twice(read Cube { side = 1.0 }))\n}\n";
+    let text = "// What a shape does.\ninterface IShape {\n    double area(read this)\n}\n\ninterface ISolid : IShape {\n    bool larger(read this, read Self other)\n}\n\nstruct Square : IShape {\n    double side\n\n    double area(read this) {\n        return this.side * this.side\n    }\n}\n\nstruct Cube : ISolid {\n    double side\n\n    double area(read this) {\n        return 6.0 * this.side * this.side\n    }\n\n    bool larger(read this, read Cube other) {\n        return this.side > other.side\n    }\n}\n\ndouble twice<T>(read T shape) where T : IShape {\n    return shape.area() * 2.0\n}\n\nvoid main() {\n    print(twice(Square { side = 1.0 }))\n    print(twice(Cube { side = 1.0 }))\n}\n";
     std::fs::write(dir.join("main.sg"), text).unwrap();
     let uri = sg::lsp::path_to_uri(&dir.join("main.sg"));
     let mut client = Client::start();

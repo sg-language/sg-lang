@@ -138,9 +138,9 @@ string sign(int n) {
 }
 
 void main() {
-    print(describe(read Light.Lamp(true)))
-    print(describe(read Light.Lamp(1 > 2)))
-    print(describe(read Light.Candle))
+    print(describe(Light.Lamp(true)))
+    print(describe(Light.Lamp(1 > 2)))
+    print(describe(Light.Candle))
     print(sign(-3))
     print(sign(0))
 }

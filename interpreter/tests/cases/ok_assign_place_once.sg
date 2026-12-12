@@ -61,17 +61,17 @@ void main() {
     // A field that borrows, reached through a call and directly.
     var first = "first text, a long text that lives on the heap".clone()
     var text = "hello world, a long text that lives on the heap".clone()
-    var s = Slot { w = Word { text = read first }, calls = 0 }
-    s.me().text = read text
+    var s = Slot { w = Word { text = first }, calls = 0 }
+    s.me().text = text
     print(s.calls)
     print(s.w.text)
-    s.w.text = read first
+    s.w.text = first
     print(s.w.text)
 
     var x = Item { name = "x".clone(), n = 1 }
     var y = Item { name = "y".clone(), n = 2 }
-    var v = View { it = read x }
-    v.it = read y
+    var v = View { it = x }
+    v.it = y
     print(v.it.name)
 
     var c = Item { name = "c".clone(), n = 3 }
@@ -81,22 +81,22 @@ void main() {
     e.it.n += 5
     print($"{c.n} {d.n}")
 
-    var m = Maybe { it = read x, text = "abc" }
+    var m = Maybe { it = x, text = "abc" }
     m.it = null
     m.text = null
     print(m.it?.n ?? -1)
     print(m.text ?? "none")
     var ms = List<Maybe>()
     ms.add(Maybe { it = null, text = null })
-    ms[0].text = read text
-    ms[0].it = read y
+    ms[0].text = text
+    ms[0].it = y
     print(ms[0].text ?? "none")
     print(ms[0].it?.n ?? -1)
 
     var bytes = byte[3] { 1, 2, 3 }
     var more = byte[2] { 4, 5 }
-    var w = Bytes { data = read bytes }
-    w.data = read more
+    var w = Bytes { data = bytes }
+    w.data = more
     print(w.data.length())
     w.data = bytes[1..]
     print(w.data[0])

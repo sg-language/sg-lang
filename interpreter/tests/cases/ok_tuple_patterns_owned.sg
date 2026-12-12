@@ -26,8 +26,8 @@ void main() {
     }
     print("after the match")
     var pair = ("x".clone(), List<int> { 7 })
-    print(first(read pair))
-    print(first(read ("".clone(), List<int>())))
+    print(first(pair))
+    print(first(("".clone(), List<int>())))
     print(pair.0)
     var counts = (1, 2)
     match ref counts {

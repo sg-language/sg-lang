@@ -95,7 +95,7 @@ void main() {
     print(p == Point { x = 3.0, y = 4.0 })
     print(Point { x = nan, y = 0 } == Point { x = nan, y = 0 })
     var list = List<double> { 1, 2, 3, 4 }
-    print(average(read list))
+    print(average(list))
     print(list == List<double> { 1.0, 2.0, 3.0, 4.0 })
 
     // A `float` is computed as a `float`.

@@ -5,5 +5,5 @@ void dropBig(read List<int> xs) {
 
 void main() {
     var xs = List<int> { 1, 2 }
-    dropBig(read xs)
+    dropBig(xs)
 }

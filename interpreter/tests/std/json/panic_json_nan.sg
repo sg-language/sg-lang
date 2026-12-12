@@ -7,7 +7,7 @@ void main() {
     var values = List<JsonValue> { JsonValue.Number(1.5), JsonValue.Number(zero / zero) }
     var array = JsonValue.Array(values)
     print(array.at(0)?.asDouble() ?? 0.0)
-    match Json.encode(read array) {
+    match Json.encode(array) {
         Ok(text) => print(text)
         Error(error) => print(error.kind)
     }

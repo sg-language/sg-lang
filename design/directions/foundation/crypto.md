@@ -161,14 +161,14 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
 
 ## Hashes and keys made from keys
 
-6. **Hashes as today's SHA-256:** `Sha384.of(read data)`, a `Sha512` fed piece by piece, `Sha1` for WebSocket.
+6. **Hashes as today's SHA-256:** `Sha384.of(data)`, a `Sha512` fed piece by piece, `Sha1` for WebSocket.
    `Hmac.sha256`, `sha384` and `sha512`, `Hkdf` and `Pbkdf2` are written in `std` over its hashes, and named by
    the hash, so a program writes no generic. `Sha1` and `Pbkdf2` come with the parts that need them.
 
    *Built with the first slice ([choices 3317 to
    3321](../../decisions/2026-12-11.md#the-ground-of-cryptography)):* `Sha384` and `Sha512`; `Hmac.sha384` and
-   `Hmac.sha512`, each one call; `Hkdf.sha256(read secret, read salt, read info, ref target)` with its two steps
-   `Hkdf.sha256Extract(read salt, read secret)` and `Hkdf.sha256Expand(read key, read info, ref target)`, and the
+   `Hmac.sha512`, each one call; `Hkdf.sha256(secret, salt, info, ref target)` with its two steps
+   `Hkdf.sha256Extract(salt, secret)` and `Hkdf.sha256Expand(key, info, ref target)`, and the
    same for the other two hashes. A target longer than 255 hashes is a panic. `Hmac` and `Hkdf` wipe what they
    make from a key before they return. They are written twice, over SHA-256 and over SHA-384 and SHA-512, not
    once over an interface: an interface holds no constant, and the lengths differ.
@@ -178,11 +178,11 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
 7. **Authenticated encryption only, sealed and opened:**
 
    ```sg
-   var key = ChaCha20Poly1305(read secret)            // 32 bytes; the key is wiped when it ends
+   var key = ChaCha20Poly1305(secret)                 // 32 bytes; the key is wiped when it ends
    var nonce = byte[12]
    SecureRandom.fill(ref nonce)
-   key.seal(read nonce, read plain, read extra, ref sealed)   // sealed: the text and a tag of 16 bytes
-   try key.open(read nonce, read sealed, read extra, ref plain)
+   key.seal(nonce, plain, extra, ref sealed)                  // sealed: the text and a tag of 16 bytes
+   try key.open(nonce, sealed, extra, ref plain)
    ```
 
    `open` checks the tag before it gives a byte: a wrong one is `CryptoError.Invalid`, and the place given for the
@@ -217,18 +217,18 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
    as the secret) has been forged elsewhere. `PrivateKey` is the same union, for signing.
 
    ```sg
-   var signer = try PrivateKey.fromPem(read pem)          // Ed25519, ECDSA or RSA, by what the file holds
-   try signer.sign(Signature.EcdsaP256Sha256, read message, ref signature)
-   try issuer.verify(Signature.EcdsaP256Sha256, read message, read signature)
+   var signer = try PrivateKey.fromPem(pem)               // Ed25519, ECDSA or RSA, by what the file holds
+   try signer.sign(Signature.EcdsaP256Sha256, message, ref signature)
+   try issuer.verify(Signature.EcdsaP256Sha256, message, signature)
    ```
 
    *Built with the third slice, otherwise ([choices 3336, 3341 and
    3342](../../decisions/2026-12-11.md#signatures-and-key-exchange-x25519-p-256-ed25519-and-ecdsa)):* `PublicKey`
    and `PrivateKey` are structs that keep their fields, not unions, since a variant of a union is built
-   wherever the union is seen, with any bytes in it. A key is made from bytes (`PrivateKey.ed25519(read seed)`,
-   `PrivateKey.ecdsaP256(read secret)`, `PublicKey.ed25519(read key)`, `PublicKey.ecdsaP256(read point)`, and
+   wherever the union is seen, with any bytes in it. A key is made from bytes (`PrivateKey.ed25519(seed)`,
+   `PrivateKey.ecdsaP256(secret)`, `PublicKey.ed25519(key)`, `PublicKey.ecdsaP256(point)`, and
    `key.publicKey()`), signs and checks by the algorithms of its kind alone, and gives `Invalid` for another.
-   `sign` gives a new list: `List<byte> signature = try signer.sign(Signature.EcdsaP256Sha256, read message)`.
+   `sign` gives a new list: `List<byte> signature = try signer.sign(Signature.EcdsaP256Sha256, message)`.
    An ECDSA signature is DER (choice 3337), and its number is RFC 6979's with random bytes mixed in (choice 3338).
 
    *Built with the other half of the slice ([choices 3343 and
@@ -289,8 +289,8 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
     of 16 random bytes:
 
     ```sg
-    string stored = try await Password.hashAsync(read password, read ctx.aborted)
-    match try await Password.verifyAsync(read password, read stored, read ctx.aborted) {
+    string stored = try await Password.hashAsync(password, ctx.aborted)
+    match try await Password.verifyAsync(password, stored, ctx.aborted) {
         PasswordCheck.Right => ...
         PasswordCheck.RightButOld => ...      // made with weaker settings: hash it again and store it
         PasswordCheck.Wrong => ...
@@ -301,7 +301,7 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
     hashes run on threads of their own, at most one for each processor at once, and the rest wait for their turn,
     the wait ended by the token. A thousand logins at once hold 19 MiB for each processor, not for each login.
 
-15. **A user who does not exist costs the same:** `Password.verifyNoneAsync(read password)` does the work of a
+15. **A user who does not exist costs the same:** `Password.verifyNoneAsync(password)` does the work of a
     verification against nothing, so that the time of a sign-in does not say whether the account exists.
 
 16. **Hashes made elsewhere are verified, never made.** *Decided before the part started ([choice

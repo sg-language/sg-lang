@@ -4,7 +4,7 @@ struct Version<T> : IComparable {
     T major
 
     int compare(read this, read Version<T> other) {
-        return this.major.compare(read other.major)
+        return this.major.compare(other.major)
     }
 }
 
@@ -15,5 +15,5 @@ struct Opaque {
 void main() {
     var a = Version<Opaque> { major = Opaque { handle = 1 } }
     var b = Version<Opaque> { major = Opaque { handle = 2 } }
-    print(a.compare(read b))
+    print(a.compare(b))
 }

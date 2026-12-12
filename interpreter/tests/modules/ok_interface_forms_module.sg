@@ -24,10 +24,10 @@ void main() {
     shapes.add(new Circle { radius = 1.5 })
     shapes.add(new Square { side = 2.0 })
     shapes.add(shapekit.unit())
-    print(shapekit.sum(read shapes))
+    print(shapekit.sum(shapes))
     IShape* one = shapekit.unit()
-    shapekit.describe(read one)
-    shapekit.describe(read Square { side = 3.0 })
+    shapekit.describe(one)
+    shapekit.describe(Square { side = 3.0 })
     for shape in read shapes {
         shapekit.describe(shape)
     }

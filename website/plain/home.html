@@ -55,7 +55,7 @@ void scale(ref int[] values, int by) {
 
 void main() {
     var samples = int[4] { 3, 9, 4, 1 }
-    print(largest(read samples))
+    print(largest(samples))
     scale(ref samples, 2)
     print(samples)
 }</pre>
@@ -73,7 +73,7 @@ int largest(read int[] values) {
 
 void main() {
     var samples = int[4] { 3, 9, 4, 1 }
-    print(largest(read samples))
+    print(largest(samples))
 }</pre>
 <pre class="out" data-label="The compiler says"><code>error: this item is reached through a `read` borrow and cannot be written
   --&gt; main.sg:2:5

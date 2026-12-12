@@ -33,14 +33,13 @@ SYNOPSIS
             .clone(): a copy of the whole value
 
      where T : IEquatable
-            == and !=, and a.equals(read b); contains and indexOf of a List<T>
+            == and !=, and a.equals(b); contains and indexOf of a List<T>
 
      where T : IHashable
             a key of a HashMap, an item of a HashSet; it is IEquatable too
 
      where T : IComparable
-            <, <=, >, >=, and a.compare(read b); sort and binarySearch of a
-            List<T>
+            <, <=, >, >=, and a.compare(b); sort and binarySearch of a List<T>
 
      where T : IFormattable
             print and $"..." write it
@@ -127,8 +126,8 @@ EXAMPLES
          }
 
          void main() {
-             print(least(read List<int> { 3, 1, 2 }))
-             print(least(read List<double> { 2.5, 0.5 }))
+             print(least(List<int> { 3, 1, 2 }))
+             print(least(List<double> { 2.5, 0.5 }))
              var words = List<string> { "pear", "apple" }
              sorted(ref words)
              print(words)
@@ -145,7 +144,7 @@ EXAMPLES
              var groups = HashMap<K, List<V>>()
              for item in read items {
                  var key = keyOf(item)
-                 groups.getOrAdd(read key, List<V>()).add(item.clone())
+                 groups.getOrAdd(key, List<V>()).add(item.clone())
              }
              return groups
          }
@@ -194,8 +193,8 @@ EXAMPLES
          }
 
          void main() {
-             print(labelled("count", read 3))
-             print(labelled("names", read List<string> { "a", "b" }))
+             print(labelled("count", 3))
+             print(labelled("names", List<string> { "a", "b" }))
          }
 
          count: 3
@@ -236,7 +235,7 @@ WHAT THE COMPILER REFUSES
          }
 
          void main() {
-             print(alike(read 1, read 2))
+             print(alike(1, 2))
          }
 
          error: `==` compares the values, and `T` is not asked to be `IEquatable`
@@ -251,7 +250,7 @@ WHAT THE COMPILER REFUSES
          }
 
          void main() {
-             print(before(read 1, read 2))
+             print(before(1, 2))
          }
 
          error: `<` puts the values in order, and `T` is not asked to be `IComparable`
@@ -392,7 +391,7 @@ WHAT THE COMPILER REFUSES
          }
 
          void main() {
-             print(pick(read 1, read 2))
+             print(pick(1, 2))
          }
 
          error: what a returned borrow comes from is written before the `where`

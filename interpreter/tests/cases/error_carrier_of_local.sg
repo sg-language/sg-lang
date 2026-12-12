@@ -4,7 +4,7 @@ struct Word<from source> {
 
 Word make() {
     var text = "abc".clone()
-    return Word { text = read text }
+    return Word { text = text }
 }
 
 void main() {

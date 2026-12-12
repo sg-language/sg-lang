@@ -6,7 +6,7 @@
 Result<void, ProcessError> main() {
     var words = Command("sg-test-tool")
     words.arg("args")
-    words.args(read List<string> {
+    words.args(List<string> {
         "two words", "", "a\"b", "\"", "back\\slash", "end\\", "end\\\\", "\\\"", "a\\\\\"b", "tab\there",
         "$HOME", "*", "%PATH%", "; ls", "`id`", "^&|<>", "é ü 中"
     })

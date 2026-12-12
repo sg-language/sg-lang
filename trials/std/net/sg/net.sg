@@ -89,7 +89,7 @@ async Result<long, IoError> echoAsync(nint size, int clients, int rounds) {
     var server = serveEcho(listener, clients, size, rounds)
     var asking = List<Task<Result<long, IoError>>>()
     for _ in 0..clients {
-        var conn = try await TcpStream.connectAsync(read address)
+        var conn = try await TcpStream.connectAsync(address)
         asking.add(ask(conn, size, rounds))
     }
     long sum = 0
@@ -157,7 +157,7 @@ Result<long, IoError> echoBlocking(nint size, int clients, int rounds) {
     var server = Task.run(serveEchoBlocking, listener, clients, size, rounds)
     var asking = List<Task<Result<long, IoError>>>()
     for _ in 0..clients {
-        var conn = try TcpStream.connect(read address)
+        var conn = try TcpStream.connect(address)
         asking.add(Task.run(askBlocking, conn, size, rounds))
     }
     long sum = 0
@@ -189,7 +189,7 @@ async Result<long, IoError> connectAsync(long count) {
     var buffer = byte[1](0)
     long bytes = 0
     for _ in 0..count {
-        var conn = try await TcpStream.connectAsync(read address)
+        var conn = try await TcpStream.connectAsync(address)
         try await conn.writeBytesAsync(message[0..1])
         bytes += try await conn.readBytesAsync(ref buffer)
         // The end: the server has let the connection go.
@@ -217,7 +217,7 @@ Result<long, IoError> connectBlocking(long count) {
     var buffer = byte[1](0)
     long bytes = 0
     for _ in 0..count {
-        var conn = try TcpStream.connect(read address)
+        var conn = try TcpStream.connect(address)
         try conn.writeBytes(message[0..1])
         bytes += try conn.readBytes(ref buffer)
         bytes += try conn.readBytes(ref buffer)
@@ -234,7 +234,7 @@ struct Streamed : ICopyable {
 }
 
 async Result<void, IoError> sendStream(string address, long total, nint size) {
-    var conn = try await TcpStream.connectAsync(read address)
+    var conn = try await TcpStream.connectAsync(address)
     var buffer = List<byte>.repeat(0, size)
     for i in 0..size {
         buffer[i] = pattern(i)
@@ -272,7 +272,7 @@ async Result<Streamed, IoError> streamAsync(long megabytes, nint size) {
 }
 
 Result<void, IoError> sendStreamBlocking(string address, long total, nint size) {
-    var conn = try TcpStream.connect(read address)
+    var conn = try TcpStream.connect(address)
     var buffer = List<byte>.repeat(0, size)
     for i in 0..size {
         buffer[i] = pattern(i)
@@ -318,7 +318,7 @@ struct Lines : ICopyable {
 }
 
 async Result<void, IoError> sendLines(string address, List<byte> text) {
-    var conn = try await TcpStream.connectAsync(read address)
+    var conn = try await TcpStream.connectAsync(address)
     nint at = 0
     while at < text.length() {
         var end = at + 65536
@@ -352,7 +352,7 @@ async Result<Lines, IoError> linesAsync(List<byte> text) {
 }
 
 Result<void, IoError> sendLinesBlocking(string address, List<byte> text) {
-    var conn = try TcpStream.connect(read address)
+    var conn = try TcpStream.connect(address)
     nint at = 0
     while at < text.length() {
         var end = at + 65536
@@ -478,7 +478,7 @@ Result<void, IoError> addresses(read string path) {
     ulong sum = 0
     long invalid = 0
     while try reader.readLine(ref line) {
-        match SocketAddress.parse(read line) {
+        match SocketAddress.parse(line) {
             Ok(address) => {
                 text.clear()
                 text.write($"{address}")
@@ -502,7 +502,7 @@ Result<void, IoError> printAddresses(read string path, read string out) {
     var writer = try File.create(out)
     var line = ""
     while try reader.readLine(ref line) {
-        match SocketAddress.parse(read line) {
+        match SocketAddress.parse(line) {
             Ok(address) => try writer.writeLine($"{address}")
             Error(_) => try writer.writeLine("invalid")
         }
@@ -521,7 +521,7 @@ void usage() {
 
 // The number at `args[at]`, from 1 up to `most`; a wrong use when it is not one.
 long number(read List<string> args, nint at, long most) {
-    long value = long.parse(read args[at]) ?? -1
+    long value = long.parse(args[at]) ?? -1
     if value < 1 || value > most {
         usage()
     }
@@ -539,13 +539,13 @@ void main(List<string> args) {
     }
     var command = args[0].clone()
     if command == "address" && args.length() == 2 {
-        if addresses(read args[1]) is Error(cause) {
+        if addresses(args[1]) is Error(cause) {
             fail(cause)
         }
         return
     }
     if command == "print" && args.length() == 3 {
-        if printAddresses(read args[1], read args[2]) is Error(cause) {
+        if printAddresses(args[1], args[2]) is Error(cause) {
             fail(cause)
         }
         return
@@ -556,9 +556,9 @@ void main(List<string> args) {
     }
     bool awaited = mode == "async"
     if (command == "echo" || command == "udp") && args.length() == 5 {
-        var size = (nint)number(read args, 2, 65536)
-        var clients = (int)number(read args, 3, 100000)
-        var rounds = (int)number(read args, 4, 1000000000)
+        var size = (nint)number(args, 2, 65536)
+        var clients = (int)number(args, 3, 100000)
+        var rounds = (int)number(args, 4, 1000000000)
         if command == "udp" && size > 8192 {
             usage()
         }
@@ -581,12 +581,12 @@ void main(List<string> args) {
                 }
                 print($"{name} {clients}\nmessages {messages}\nbytes {messages * size}\nsum {s}")
             }
-            Error(cause) => fail(read cause)
+            Error(cause) => fail(cause)
         }
         return
     }
     if command == "connect" && args.length() == 3 {
-        var count = number(read args, 2, 1000000000)
+        var count = number(args, 2, 1000000000)
         Result<long, IoError> bytes = Ok(0)
         if awaited {
             bytes = connectAsync(count).wait()
@@ -595,13 +595,13 @@ void main(List<string> args) {
         }
         match bytes {
             Ok(b) => print($"connections {count}\nbytes {b}")
-            Error(cause) => fail(read cause)
+            Error(cause) => fail(cause)
         }
         return
     }
     if command == "stream" && args.length() == 4 {
-        var megabytes = number(read args, 2, 1000000)
-        var size = (nint)number(read args, 3, 16777216)
+        var megabytes = number(args, 2, 1000000)
+        var size = (nint)number(args, 3, 16777216)
         if 1048576 % size != 0 {
             usage()
         }
@@ -613,13 +613,13 @@ void main(List<string> args) {
         }
         match streamed {
             Ok(s) => print($"bytes {s.bytes}\nsum {s.sum}")
-            Error(cause) => fail(read cause)
+            Error(cause) => fail(cause)
         }
         return
     }
     if command == "lines" && args.length() == 3 {
         var text = List<byte>()
-        match File.readBytes(read args[2]) {
+        match File.readBytes(args[2]) {
             Ok(bytes) => text = bytes
             Error(cause) => {
                 printError($"net: {args[2]}: {cause}")
@@ -634,7 +634,7 @@ void main(List<string> args) {
         }
         match counted {
             Ok(c) => print($"lines {c.lines}\nbytes {c.bytes}\nlongest {c.longest}")
-            Error(cause) => fail(read cause)
+            Error(cause) => fail(cause)
         }
         return
     }

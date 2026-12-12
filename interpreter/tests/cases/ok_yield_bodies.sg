@@ -140,7 +140,7 @@ void main() {
     var counter = Counter { seen = 0, names = List<string> { "ada", "grace", "al" } }
     print(counter.longer(2))
     print(counter.seen)
-    show(firstNegative(read List<long> { 1, 2, -3 }))
-    show(firstNegative(read List<long> { 1, 200, -3 }))
-    show(firstNegative(read List<long> { 1, 2 }))
+    show(firstNegative(List<long> { 1, 2, -3 }))
+    show(firstNegative(List<long> { 1, 200, -3 }))
+    show(firstNegative(List<long> { 1, 2 }))
 }

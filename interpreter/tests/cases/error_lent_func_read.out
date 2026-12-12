@@ -1,5 +1,5 @@
 error: a function is given to a `read Func` parameter by its name, without `read`
-  --> error_lent_func_read.sg:18:28
- 18 |     print(countIf(read xs, read isBig))
-    |                            ^^^^^^^^^^
+  --> error_lent_func_read.sg:18:23
+ 18 |     print(countIf(xs, read isBig))
+    |                       ^^^^^^^^^^
   hint: `isBig`

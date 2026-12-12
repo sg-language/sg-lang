@@ -1,5 +1,5 @@
 error: this lambda names 2 parameters, and the `Func<read int, bool>` it is given as takes 1 parameter
-  --> error_lambda_count.sg:14:28
- 14 |     print(countIf(read xs, (a, b) => a > b))
-    |                            ^^^^^^^^^^^^^^^
+  --> error_lambda_count.sg:14:23
+ 14 |     print(countIf(xs, (a, b) => a > b))
+    |                       ^^^^^^^^^^^^^^^
   hint: `x => ...`

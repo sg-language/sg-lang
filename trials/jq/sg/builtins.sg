@@ -181,11 +181,11 @@ Result<Jv, Jv> fail(string message) {
 Result<Jv, Jv> fieldOf(read Jv v, read string name) {
     match v {
         Object(o) => {
-            var at = objectFind(read o, name)
+            var at = objectFind(o, name)
             if at is null {
                 return Ok(Jv.Null)
             }
-            return Ok(dup(read o.values[at]))
+            return Ok(dup(o.values[at]))
         }
         Null => return Ok(Jv.Null)
         _ => {
@@ -211,9 +211,9 @@ nint? placeIn(double d, nint count) {
 
 Result<Jv, Jv> indexOf(read Jv v, read Jv key) {
     match key {
-        String(name) => return fieldOf(v, read name)
+        String(name) => return fieldOf(v, name)
         Number(_) or Exact(_) or Literal(_) => {
-            double d = numberOf(read key)
+            double d = numberOf(key)
             match v {
                 Array(xs) => {
                     if d.isNaN() {
@@ -223,7 +223,7 @@ Result<Jv, Jv> indexOf(read Jv v, read Jv key) {
                     if at is null {
                         return Ok(Jv.Null)
                     }
-                    return Ok(dup(read xs[at]))
+                    return Ok(dup(xs[at]))
                 }
                 Null => return Ok(Jv.Null)
                 _ => return fail($"Cannot index {kindName(v)} with number".toString())
@@ -235,12 +235,12 @@ Result<Jv, Jv> indexOf(read Jv v, read Jv key) {
                 Array(_) or String(_) => {}
                 _ => return fail($"Cannot index {kindName(v)} with object".toString())
             }
-            var start = objectFind(read o, "start")
-            var end = objectFind(read o, "end")
+            var start = objectFind(o, "start")
+            var end = objectFind(o, "end")
             if start is null || end is null {
                 return fail($"Cannot index {kindName(v)} with object".toString())
             }
-            return slice(v, read o.values[start], read o.values[end])
+            return slice(v, o.values[start], o.values[end])
         }
         Null => return fail($"Cannot index {kindName(v)} with null (null)".toString())
         Array(needle) => {
@@ -254,7 +254,7 @@ Result<Jv, Jv> indexOf(read Jv v, read Jv key) {
                         for i in 0..xs.length() - k + 1 {
                             bool all = true
                             for j in 0..k {
-                                if !equalValues(read xs[i + j], read needle[j]) {
+                                if !equalValues(xs[i + j], needle[j]) {
                                     all = false
                                     break
                                 }
@@ -279,7 +279,7 @@ Result<nint[2], Jv> sliceBounds(read Jv from, read Jv to, nint count) {
     double end = (double)count
     match from {
         Number(_) or Exact(_) or Literal(_) => {
-            double d = numberOf(read from)
+            double d = numberOf(from)
             start = d
         }
         Null => {}
@@ -287,7 +287,7 @@ Result<nint[2], Jv> sliceBounds(read Jv from, read Jv to, nint count) {
     }
     match to {
         Number(_) or Exact(_) or Literal(_) => {
-            double d = numberOf(read to)
+            double d = numberOf(to)
             end = d
         }
         Null => {}
@@ -326,7 +326,7 @@ Result<Jv, Jv> slice(read Jv v, read Jv from, read Jv to) {
             var b = try sliceBounds(from, to, xs.length())
             var c = List<Jv>.withCapacity(b[1] - b[0])
             for i in b[0]..b[1] {
-                c.add(dup(read xs[i]))
+                c.add(dup(xs[i]))
             }
             return Ok(jvArray(c))
         }
@@ -361,7 +361,7 @@ Result<Jv, Jv> negate(read Jv v) {
         Exact(d) => return Ok(Jv.Exact(-d))
         Literal(n) => {
             // jq writes the negation of a literal zero without its sign: `-(0.0)` is `0.0`.
-            if isZeroLiteral(read n.text) {
+            if isZeroLiteral(n.text) {
                 if n.text[0] == '-' {
                     return Ok(jvLiteralKnown(0.0, n.text[1..n.text.length()].clone()))
                 }
@@ -383,7 +383,7 @@ double numberOf(read Jv v) {
         Literal(n) => {
             // Worked out the first time it is wanted, and kept (choice 1824).
             if !n.known {
-                n.value = doubleOfLiteral(read n.text)
+                n.value = doubleOfLiteral(n.text)
                 n.known = true
             }
             return n.value
@@ -446,10 +446,10 @@ Result<Jv, Jv> add(read Jv l, read Jv r) {
     }
     match l {
         Number(_) or Exact(_) or Literal(_) => {
-            double a = numberOf(read l)
+            double a = numberOf(l)
             match r {
                 Number(_) or Exact(_) or Literal(_) => {
-                    double b = numberOf(read r)
+                    double b = numberOf(r)
                     return Ok(jvNumber(a + b))
                 }
                 _ => {}
@@ -459,8 +459,8 @@ Result<Jv, Jv> add(read Jv l, read Jv r) {
             match r {
                 String(b) => {
                     string c = string.withCapacity(a.length() + b.length())
-                    c.write(read a)
-                    c.write(read b)
+                    c.write(a)
+                    c.write(b)
                     return Ok(jvText(c))
                 }
                 _ => {}
@@ -469,9 +469,9 @@ Result<Jv, Jv> add(read Jv l, read Jv r) {
         Array(a) => {
             match r {
                 Array(b) => {
-                    var c = arrayCopy(read a, b.length())
+                    var c = arrayCopy(a, b.length())
                     for i in 0..b.length() {
-                        c.add(dup(read b[i]))
+                        c.add(dup(b[i]))
                     }
                     return Ok(jvArray(c))
                 }
@@ -481,9 +481,9 @@ Result<Jv, Jv> add(read Jv l, read Jv r) {
         Object(a) => {
             match r {
                 Object(b) => {
-                    var c = objectCopy(read a)
+                    var c = objectCopy(a)
                     for i in 0..b.keys.length() {
-                        objectSet(ref c, read b.keys[i], dup(read b.values[i]))
+                        objectSet(ref c, b.keys[i], dup(b.values[i]))
                     }
                     return Ok(jvObject(c))
                 }
@@ -507,10 +507,10 @@ Result<Jv, Jv> subtract(read Jv l, read Jv r) {
 Result<Jv, Jv> subtractOnce(read Jv l, read Jv r) {
     match l {
         Number(_) or Exact(_) or Literal(_) => {
-            double a = numberOf(read l)
+            double a = numberOf(l)
             match r {
                 Number(_) or Exact(_) or Literal(_) => {
-                    double b = numberOf(read r)
+                    double b = numberOf(r)
                     return Ok(jvNumber(a - b))
                 }
                 _ => {}
@@ -523,13 +523,13 @@ Result<Jv, Jv> subtractOnce(read Jv l, read Jv r) {
                     for i in 0..a.length() {
                         bool found = false
                         for j in 0..b.length() {
-                            if equalValues(read a[i], read b[j]) {
+                            if equalValues(a[i], b[j]) {
                                 found = true
                                 break
                             }
                         }
                         if !found {
-                            c.add(dup(read a[i]))
+                            c.add(dup(a[i]))
                         }
                     }
                     return Ok(jvArray(c))
@@ -545,10 +545,10 @@ Result<Jv, Jv> subtractOnce(read Jv l, read Jv r) {
 Result<Jv, Jv> multiply(read Jv l, read Jv r) {
     match l {
         Number(_) or Exact(_) or Literal(_) => {
-            double a = numberOf(read l)
+            double a = numberOf(l)
             match r {
                 Number(_) or Exact(_) or Literal(_) => {
-                    double b = numberOf(read r)
+                    double b = numberOf(r)
                     return Ok(jvNumber(a * b))
                 }
                 String(_) => return repeatText(r, a)
@@ -558,7 +558,7 @@ Result<Jv, Jv> multiply(read Jv l, read Jv r) {
         String(_) => {
             match r {
                 Number(_) or Exact(_) or Literal(_) => {
-                    double b = numberOf(read r)
+                    double b = numberOf(r)
                     return repeatText(l, b)
                 }
                 _ => {}
@@ -585,7 +585,7 @@ Result<Jv, Jv> repeatText(read Jv text, double count) {
             nint n = (nint)count.floor()
             string out = string.withCapacity(s.length() * n)
             for _ in 0..n {
-                out.write(read s)
+                out.write(s)
             }
             return Ok(jvText(out))
         }
@@ -598,14 +598,14 @@ Jv deepMerge(read Jv l, read Jv r) {
         Object(a) => {
             match r {
                 Object(b) => {
-                    var c = objectCopy(read a)
+                    var c = objectCopy(a)
                     for i in 0..b.keys.length() {
-                        var at = objectFind(read c, read b.keys[i])
+                        var at = objectFind(c, b.keys[i])
                         if at is not null {
-                            var merged = deepMergeOrRight(read c.values[at], read b.values[i])
+                            var merged = deepMergeOrRight(c.values[at], b.values[i])
                             c.values[at] = merged
                         } else {
-                            objectSet(ref c, read b.keys[i], dup(read b.values[i]))
+                            objectSet(ref c, b.keys[i], dup(b.values[i]))
                         }
                     }
                     return jvObject(c)
@@ -638,10 +638,10 @@ Jv deepMergeOrRight(read Jv l, read Jv r) {
 Result<Jv, Jv> divide(read Jv l, read Jv r) {
     match l {
         Number(_) or Exact(_) or Literal(_) => {
-            double a = numberOf(read l)
+            double a = numberOf(l)
             match r {
                 Number(_) or Exact(_) or Literal(_) => {
-                    double b = numberOf(read r)
+                    double b = numberOf(r)
                     if b == 0.0 {
                         return fail($"{describe(l)} and {describe(r)} cannot be divided because the divisor is zero".toString())
                     }
@@ -652,7 +652,7 @@ Result<Jv, Jv> divide(read Jv l, read Jv r) {
         }
         String(a) => {
             match r {
-                String(b) => return Ok(splitText(read a, read b))
+                String(b) => return Ok(splitText(a, b))
                 _ => {}
             }
         }
@@ -664,10 +664,10 @@ Result<Jv, Jv> divide(read Jv l, read Jv r) {
 Result<Jv, Jv> modulo(read Jv l, read Jv r) {
     match l {
         Number(_) or Exact(_) or Literal(_) => {
-            double a = numberOf(read l)
+            double a = numberOf(l)
             match r {
                 Number(_) or Exact(_) or Literal(_) => {
-                    double b = numberOf(read r)
+                    double b = numberOf(r)
                     if a.isNaN() || b.isNaN() {
                         return Ok(jvNumber(double.NaN))
                     }
@@ -742,9 +742,9 @@ int applyNative(ref Machine m, read Program p, int id, ref Jv value, ref Jv path
         return ModeRaise
     }
     if id == NGetPath && tracking {
-        match getPath(read value, read args[0], 0) {
+        match getPath(value, args[0], 0) {
             Ok(v) => {
-                path = pathJoin(read path, read args[0])
+                path = pathJoin(path, args[0])
                 value = v
                 return ModeDeliver
             }
@@ -768,7 +768,7 @@ int applyNative(ref Machine m, read Program p, int id, ref Jv value, ref Jv path
             }
         }
     }
-    var result = native(ref m, id, read value, args)
+    var result = native(ref m, id, value, args)
     match result {
         Ok(v) => {
             value = v
@@ -786,7 +786,7 @@ int applyNative(ref Machine m, read Program p, int id, ref Jv value, ref Jv path
 Result<Jv, Jv> sortOwned(Jv v) {
     match read v {
         Array(_) => {}
-        _ => return fail($"{describe(read v)} cannot be sorted, as it is not an array".toString())
+        _ => return fail($"{describe(v)} cannot be sorted, as it is not an array".toString())
     }
     match v {
         Array(xs) => {
@@ -824,7 +824,7 @@ Result<Jv, Jv> nativeOnce(ref Machine m, int id, read Jv v, read List<Jv> args) 
                 }
                 return Ok(Jv.Literal(share n))
             }
-            String(s) => return Ok(jvNumber((double)characterCount(read s)))
+            String(s) => return Ok(jvNumber((double)characterCount(s)))
             Array(xs) => return Ok(jvNumber((double)xs.length()))
             Object(o) => return Ok(jvNumber((double)o.keys.length()))
             _ => return fail($"{describe(v)} has no length".toString())
@@ -841,7 +841,7 @@ Result<Jv, Jv> nativeOnce(ref Machine m, int id, read Jv v, read List<Jv> args) 
             Object(o) => {
                 var c = List<Jv>.withCapacity(o.keys.length())
                 if id == NKeys {
-                    for key in sortedKeys(read o) {
+                    for key in sortedKeys(o) {
                         c.add(jvText(key))
                     }
                 } else {
@@ -865,14 +865,14 @@ Result<Jv, Jv> nativeOnce(ref Machine m, int id, read Jv v, read List<Jv> args) 
         match v {
             Object(o) => {
                 match read args[0] {
-                    String(k) => return Ok(jvBool(objectFind(read o, read k) is not null))
+                    String(k) => return Ok(jvBool(objectFind(o, k) is not null))
                     _ => {}
                 }
             }
             Array(xs) => {
                 match read args[0] {
                     Number(_) or Exact(_) or Literal(_) => {
-                        double d = numberOf(read args[0])
+                        double d = numberOf(args[0])
                         return Ok(jvBool(d >= 0.0 && d < (double)xs.length()))
                     }
                     _ => {}
@@ -884,7 +884,7 @@ Result<Jv, Jv> nativeOnce(ref Machine m, int id, read Jv v, read List<Jv> args) 
             Null => return Ok(Jv.False)
             _ => {}
         }
-        return fail($"Cannot check whether {kindName(v)} has a {kindName(read args[0])} key".toString())
+        return fail($"Cannot check whether {kindName(v)} has a {kindName(args[0])} key".toString())
     }
     if id == NType {
         return Ok(jvText(kindName(v)))
@@ -901,7 +901,7 @@ Result<Jv, Jv> nativeOnce(ref Machine m, int id, read Jv v, read List<Jv> args) 
     if id == NFromJson {
         match v {
             String(s) => {
-                match parseOne(read s) {
+                match parseOne(s) {
                     Ok(parsed) => return Ok(parsed)
                     Error(e) => return fail($"{e} (while parsing '{s}')".toString())
                 }
@@ -915,7 +915,7 @@ Result<Jv, Jv> nativeOnce(ref Machine m, int id, read Jv v, read List<Jv> args) 
                 return Ok(dup(v))
             }
             String(s) => {
-                var parsed = numberFromText(read s)
+                var parsed = numberFromText(s)
                 if parsed is not null {
                     return Ok(parsed)
                 }
@@ -931,13 +931,13 @@ Result<Jv, Jv> nativeOnce(ref Machine m, int id, read Jv v, read List<Jv> args) 
             Array(xs) => {
                 var sorted = List<Sorted>.withCapacity(xs.length())
                 for i in 0..xs.length() {
-                    sorted.add(Sorted { value = dup(read xs[i]) })
+                    sorted.add(Sorted { value = dup(xs[i]) })
                 }
                 sorted.sort()
                 var c = List<Jv>.withCapacity(xs.length())
                 for i in 0..sorted.length() {
-                    if i == 0 || compareValues(read sorted[i].value, read sorted[i - 1].value) != 0 {
-                        c.add(dup(read sorted[i].value))
+                    if i == 0 || compareValues(sorted[i].value, sorted[i - 1].value) != 0 {
+                        c.add(dup(sorted[i].value))
                     }
                 }
                 return Ok(jvArray(c))
@@ -951,7 +951,7 @@ Result<Jv, Jv> nativeOnce(ref Machine m, int id, read Jv v, read List<Jv> args) 
                 if id == NSort {
                     var sorted = List<Sorted>.withCapacity(xs.length())
                     for i in 0..xs.length() {
-                        sorted.add(Sorted { value = dup(read xs[i]) })
+                        sorted.add(Sorted { value = dup(xs[i]) })
                     }
                     sorted.sort()
                     var c = List<Jv>.withCapacity(xs.length())
@@ -965,12 +965,12 @@ Result<Jv, Jv> nativeOnce(ref Machine m, int id, read Jv v, read List<Jv> args) 
                 }
                 nint best = 0
                 for i in 1..xs.length() {
-                    int c = compareValues(read xs[i], read xs[best])
+                    int c = compareValues(xs[i], xs[best])
                     if (id == NMin && c < 0) || (id == NMax && c >= 0) {
                         best = i
                     }
                 }
-                return Ok(dup(read xs[best]))
+                return Ok(dup(xs[best]))
             }
             _ => return fail($"{describe(v)} cannot be sorted, as it is not an array".toString())
         }
@@ -982,7 +982,7 @@ Result<Jv, Jv> nativeOnce(ref Machine m, int id, read Jv v, read List<Jv> args) 
                 nint i = xs.length()
                 while i > 0 {
                     i -= 1
-                    c.add(dup(read xs[i]))
+                    c.add(dup(xs[i]))
                 }
                 return Ok(jvArray(c))
             }
@@ -1007,7 +1007,7 @@ Result<Jv, Jv> nativeOnce(ref Machine m, int id, read Jv v, read List<Jv> args) 
     if id == NFloor || id == NSqrt {
         match v {
             Number(_) or Exact(_) or Literal(_) => {
-                double d = numberOf(read v)
+                double d = numberOf(v)
                 if id == NFloor {
                     return Ok(jvNumber(d.floor()))
                 }
@@ -1045,7 +1045,7 @@ Result<Jv, Jv> nativeOnce(ref Machine m, int id, read Jv v, read List<Jv> args) 
         match v {
             String(s) => {
                 match read args[0] {
-                    String(sep) => return Ok(splitText(read s, read sep))
+                    String(sep) => return Ok(splitText(s, sep))
                     _ => {}
                 }
             }
@@ -1054,7 +1054,7 @@ Result<Jv, Jv> nativeOnce(ref Machine m, int id, read Jv v, read List<Jv> args) 
         return fail("split input and separator must be strings")
     }
     if id == NJoin {
-        return join(v, read args[0])
+        return join(v, args[0])
     }
     if id == NTest {
         return test(ref m, v, args)
@@ -1065,9 +1065,9 @@ Result<Jv, Jv> nativeOnce(ref Machine m, int id, read Jv v, read List<Jv> args) 
                 match read args[0] {
                     String(t) => {
                         if id == NStartsWith {
-                            return Ok(jvBool(textStartsWith(read s, read t)))
+                            return Ok(jvBool(textStartsWith(s, t)))
                         }
-                        return Ok(jvBool(textEndsWith(read s, read t)))
+                        return Ok(jvBool(textEndsWith(s, t)))
                     }
                     _ => {}
                 }
@@ -1084,10 +1084,10 @@ Result<Jv, Jv> nativeOnce(ref Machine m, int id, read Jv v, read List<Jv> args) 
             String(s) => {
                 match read args[0] {
                     String(t) => {
-                        if id == NLtrimstr && textStartsWith(read s, read t) {
+                        if id == NLtrimstr && textStartsWith(s, t) {
                             return Ok(jvText(s[t.length()..s.length()].clone()))
                         }
-                        if id == NRtrimstr && textEndsWith(read s, read t) && t.length() <= s.length() {
+                        if id == NRtrimstr && textEndsWith(s, t) && t.length() <= s.length() {
                             return Ok(jvText(s[0..s.length() - t.length()].clone()))
                         }
                     }
@@ -1108,31 +1108,31 @@ Result<Jv, Jv> nativeOnce(ref Machine m, int id, read Jv v, read List<Jv> args) 
         return fail("startswith() requires string inputs")
     }
     if id == NGetPath {
-        return getPath(v, read args[0], 0)
+        return getPath(v, args[0], 0)
     }
     if id == NSetPath {
-        return setPath(v, read args[0], 0, dup(read args[1]))
+        return setPath(v, args[0], 0, dup(args[1]))
     }
     if id == NDeletePaths {
         match read args[0] {
             Array(paths) => {
                 var list = List<Jv>()
                 for i in 0..paths.length() {
-                    list.add(dup(read paths[i]))
+                    list.add(dup(paths[i]))
                 }
-                return deletePaths(v, read list)
+                return deletePaths(v, list)
             }
             _ => return fail("Paths must be specified as an array")
         }
     }
     if id == NSortByImpl || id == NGroupByImpl || id == NMinByImpl || id == NMaxByImpl {
-        return byKeys(id, v, read args[0])
+        return byKeys(id, v, args[0])
     }
     if id == NError {
         if args.length() == 0 {
             return Error(dup(v))
         }
-        return Error(dup(read args[0]))
+        return Error(dup(args[0]))
     }
     if id == NInfinite {
         return Ok(jvNumber(double.Infinity))
@@ -1151,15 +1151,15 @@ Result<Jv, Jv> join(read Jv v, read Jv separator) {
                     string out = string.withCapacity(64)
                     for i in 0..xs.length() {
                         if i > 0 {
-                            out.write(read sep)
+                            out.write(sep)
                         }
                         match read xs[i] {
                             Null => {}
-                            String(s) => out.write(read s)
-                            Number(_) or Exact(_) or Literal(_) or True or False => out.write(toJson(read xs[i]))
+                            String(s) => out.write(s)
+                            Number(_) or Exact(_) or Literal(_) or True or False => out.write(toJson(xs[i]))
                             _ => {
                                 var sofar = jvText(out.clone())
-                                return fail($"{describe(read sofar)} and {describe(read xs[i])} cannot be added".toString())
+                                return fail($"{describe(sofar)} and {describe(xs[i])} cannot be added".toString())
                             }
                         }
                     }
@@ -1185,19 +1185,19 @@ Result<Jv, Jv> test(ref Machine m, read Jv v, read List<Jv> given) {
                 return fail("array not a string or array")
             }
             for i in 0..parts.length() {
-                args.add(dup(read parts[i]))
+                args.add(dup(parts[i]))
             }
         }
         _ => {
             for i in 0..given.length() {
-                args.add(dup(read given[i]))
+                args.add(dup(given[i]))
             }
         }
     }
     string source = ""
     match read args[0] {
-        String(s) => source = copyText(read s)
-        _ => return fail($"{describe(read args[0])} cannot be matched, as it is not a string".toString())
+        String(s) => source = copyText(s)
+        _ => return fail($"{describe(args[0])} cannot be matched, as it is not a string".toString())
     }
     string prefix = ""
     bool nonEmpty = false
@@ -1221,16 +1221,16 @@ Result<Jv, Jv> test(ref Machine m, read Jv v, read List<Jv> given) {
                 }
             }
             Null => {}
-            _ => return fail($"{describe(read args[1])} is not a string".toString())
+            _ => return fail($"{describe(args[1])} is not a string".toString())
         }
     }
-    var perl = perlEnds(read source)
+    var perl = perlEnds(source)
     string pattern = $"{prefix}{perl}".toString()
     match v {
         String(text) => {
-            nint? at = m.regexPlaces.get(read pattern)
+            nint? at = m.regexPlaces.get(pattern)
             if at is null {
-                match Regex.compile(read pattern) {
+                match Regex.compile(pattern) {
                     Ok(r) => {
                         m.regexes.add(r)
                         m.regexPlaces.add(pattern.clone(), m.regexes.length() - 1)
@@ -1240,7 +1240,7 @@ Result<Jv, Jv> test(ref Machine m, read Jv v, read List<Jv> given) {
                 }
             }
             nint place = at ?? 0
-            if matchesPerl(read m.regexes[place], read text, nonEmpty, endsWithDollar(read perl)) {
+            if matchesPerl(m.regexes[place], text, nonEmpty, endsWithDollar(perl)) {
                 return Ok(Jv.True)
             }
             return Ok(Jv.False)
@@ -1344,16 +1344,16 @@ Result<Jv, Jv> byKeys(int id, read Jv v, read Jv keys) {
                         }
                         nint best = 0
                         for i in 1..xs.length() {
-                            int c = compareValues(read ks[i], read ks[best])
+                            int c = compareValues(ks[i], ks[best])
                             if (id == NMinByImpl && c < 0) || (id == NMaxByImpl && c >= 0) {
                                 best = i
                             }
                         }
-                        return Ok(dup(read xs[best]))
+                        return Ok(dup(xs[best]))
                     }
                     var pairs = List<Keyed>.withCapacity(xs.length())
                     for i in 0..xs.length() {
-                        pairs.add(Keyed { key = dup(read ks[i]), value = dup(read xs[i]) })
+                        pairs.add(Keyed { key = dup(ks[i]), value = dup(xs[i]) })
                     }
                     pairs.sort()
                     if id == NSortByImpl {
@@ -1366,7 +1366,7 @@ Result<Jv, Jv> byKeys(int id, read Jv v, read Jv keys) {
                     var groups = List<Jv>()
                     var group = List<Jv>()
                     for i in 0..pairs.length() {
-                        if i > 0 && compareValues(read pairs[i].key, read pairs[i - 1].key) != 0 {
+                        if i > 0 && compareValues(pairs[i].key, pairs[i - 1].key) != 0 {
                             groups.add(jvArray(group))
                             group = List<Jv>()
                         }
@@ -1396,8 +1396,8 @@ Result<Jv, Jv> getPath(read Jv v, read Jv path, nint at) {
                 Null => return Ok(Jv.Null)
                 _ => {}
             }
-            var next = try indexOf(v, read keys[at])
-            return getPath(read next, path, at + 1)
+            var next = try indexOf(v, keys[at])
+            return getPath(next, path, at + 1)
         }
         _ => return fail("Path must be specified as an array")
     }
@@ -1416,30 +1416,30 @@ Result<Jv, Jv> setPath(read Jv v, read Jv path, nint at, Jv value) {
                 String(name) => {
                     match v {
                         Object(o) => {
-                            var c = objectCopy(read o)
-                            var place = objectFind(read c, read name)
+                            var c = objectCopy(o)
+                            var place = objectFind(c, name)
                             Jv inner = Jv.Null
                             if place is not null {
-                                inner = dup(read c.values[place])
+                                inner = dup(c.values[place])
                             }
-                            var updated = try setPath(read inner, path, at + 1, value)
-                            objectSet(ref c, read name, updated)
+                            var updated = try setPath(inner, path, at + 1, value)
+                            objectSet(ref c, name, updated)
                             return Ok(jvObject(c))
                         }
                         Null => {
                             var c = emptyObject()
-                            var updated = try setPath(read Jv.Null, path, at + 1, value)
-                            objectSet(ref c, read name, updated)
+                            var updated = try setPath(Jv.Null, path, at + 1, value)
+                            objectSet(ref c, name, updated)
                             return Ok(jvObject(c))
                         }
                         _ => return fail($"Cannot index {kindName(v)} with \"{name}\"".toString())
                     }
                 }
                 Number(_) or Exact(_) or Literal(_) => {
-                    double d = numberOf(read key)
+                    double d = numberOf(key)
                     var c = List<Jv>()
                     match v {
-                        Array(xs) => c = arrayCopy(read xs, 1)
+                        Array(xs) => c = arrayCopy(xs, 1)
                         Null => {}
                         _ => return fail($"Cannot index {kindName(v)} with number".toString())
                     }
@@ -1458,7 +1458,7 @@ Result<Jv, Jv> setPath(read Jv v, read Jv path, nint at, Jv value) {
                         c.add(Jv.Null)
                     }
                     var inner = c[place].replace(Jv.Null)
-                    c[place] = try setPath(read inner, path, at + 1, value)
+                    c[place] = try setPath(inner, path, at + 1, value)
                     return Ok(jvArray(c))
                 }
                 Object(_) => {
@@ -1466,23 +1466,23 @@ Result<Jv, Jv> setPath(read Jv v, read Jv path, nint at, Jv value) {
                     match v {
                         Array(xs) => {
                             var current = try indexOf(v, key)
-                            var updated = try setPath(read current, path, at + 1, value)
+                            var updated = try setPath(current, path, at + 1, value)
                             match read updated {
                                 Array(ys) => {
                                     match key {
                                         Object(o) => {
-                                            var start = objectFind(read o, "start") ?? 0
-                                            var end = objectFind(read o, "end") ?? 0
-                                            var b = try sliceBounds(read o.values[start], read o.values[end], xs.length())
+                                            var start = objectFind(o, "start") ?? 0
+                                            var end = objectFind(o, "end") ?? 0
+                                            var b = try sliceBounds(o.values[start], o.values[end], xs.length())
                                             var c = List<Jv>()
                                             for i in 0..b[0] {
-                                                c.add(dup(read xs[i]))
+                                                c.add(dup(xs[i]))
                                             }
                                             for i in 0..ys.length() {
-                                                c.add(dup(read ys[i]))
+                                                c.add(dup(ys[i]))
                                             }
                                             for i in b[1]..xs.length() {
-                                                c.add(dup(read xs[i]))
+                                                c.add(dup(xs[i]))
                                             }
                                             return Ok(jvArray(c))
                                         }
@@ -1492,7 +1492,7 @@ Result<Jv, Jv> setPath(read Jv v, read Jv path, nint at, Jv value) {
                                 _ => return fail("A slice of an array can only be assigned another array")
                             }
                         }
-                        Null => return setPath(read jvArray(List<Jv>()), path, at, value)
+                        Null => return setPath(jvArray(List<Jv>()), path, at, value)
                         _ => {}
                     }
                     return fail($"Cannot update field at object index of {kindName(v)}".toString())
@@ -1512,29 +1512,29 @@ Result<Jv, Jv> setPathOwned(Jv v, read Jv path, nint at, Jv value) {
             if at >= keys.length() {
                 return Ok(value)
             }
-            int kind = kindRank(read v)
+            int kind = kindRank(v)
             match read keys[at] {
                 String(name) => {
                     if kind == 0 {
                         var c = emptyObject()
                         var made = try setPathOwned(Jv.Null, path, at + 1, value)
-                        objectSet(ref c, read name, made)
+                        objectSet(ref c, name, made)
                         return Ok(jvObject(c))
                     }
                     if kind != 6 {
-                        return setPath(read v, path, at, value)
+                        return setPath(v, path, at, value)
                     }
                     match v {
                         Object(o) => {
                             var holder = o
                             var members = holder.makeUnique()
-                            var place = objectFind(read members, read name)
+                            var place = objectFind(members, name)
                             if place is not null {
                                 var inner = members.values[place].replace(Jv.Null)
                                 members.values[place] = try setPathOwned(inner, path, at + 1, value)
                             } else {
                                 var made = try setPathOwned(Jv.Null, path, at + 1, value)
-                                objectSet(ref members, read name, made)
+                                objectSet(ref members, name, made)
                             }
                             return Ok(Jv.Object(holder))
                         }
@@ -1542,9 +1542,9 @@ Result<Jv, Jv> setPathOwned(Jv v, read Jv path, nint at, Jv value) {
                     }
                 }
                 Number(_) or Exact(_) or Literal(_) => {
-                    double d = numberOf(read keys[at])
+                    double d = numberOf(keys[at])
                     if kind != 5 {
-                        return setPath(read v, path, at, value)
+                        return setPath(v, path, at, value)
                     }
                     match v {
                         Array(xs) => {
@@ -1571,7 +1571,7 @@ Result<Jv, Jv> setPathOwned(Jv v, read Jv path, nint at, Jv value) {
                         _ => panic("an array, as `kindRank` said")
                     }
                 }
-                _ => return setPath(read v, path, at, value)
+                _ => return setPath(v, path, at, value)
             }
         }
         _ => return fail("Path must be specified as an array")
@@ -1583,14 +1583,14 @@ Result<Jv, Jv> setPathOwned(Jv v, read Jv path, nint at, Jv value) {
 Result<Jv, Jv> deletePaths(read Jv v, read List<Jv> paths) {
     var sorted = List<Sorted>.withCapacity(paths.length())
     for i in 0..paths.length() {
-        sorted.add(Sorted { value = dup(read paths[i]) })
+        sorted.add(Sorted { value = dup(paths[i]) })
     }
     sorted.sort()
     var result = dup(v)
     nint i = sorted.length()
     while i > 0 {
         i -= 1
-        result = try deletePath(read result, read sorted[i].value, 0)
+        result = try deletePath(result, sorted[i].value, 0)
     }
     return Ok(result)
 }
@@ -1612,24 +1612,24 @@ Result<Jv, Jv> deletePath(read Jv v, read Jv path, nint at) {
                     Null => return Ok(dup(v))
                     _ => {}
                 }
-                var updated = try deletePath(read inner, path, at + 1)
+                var updated = try deletePath(inner, path, at + 1)
                 var one = List<Jv>()
                 one.add(dup(key))
-                return setPath(v, read jvArray(one), 0, updated)
+                return setPath(v, jvArray(one), 0, updated)
             }
             match key {
                 String(name) => {
                     match v {
                         Object(o) => {
-                            var c = objectCopy(read o)
-                            objectRemove(ref c, read name)
+                            var c = objectCopy(o)
+                            objectRemove(ref c, name)
                             return Ok(jvObject(c))
                         }
                         _ => return fail($"Cannot delete field at object index of {kindName(v)}".toString())
                     }
                 }
                 Number(_) or Exact(_) or Literal(_) => {
-                    double d = numberOf(read key)
+                    double d = numberOf(key)
                     match v {
                         Array(xs) => {
                             var place = placeIn(d, xs.length())
@@ -1639,7 +1639,7 @@ Result<Jv, Jv> deletePath(read Jv v, read Jv path, nint at) {
                             var c = List<Jv>.withCapacity(xs.length())
                             for i in 0..xs.length() {
                                 if i != place {
-                                    c.add(dup(read xs[i]))
+                                    c.add(dup(xs[i]))
                                 }
                             }
                             return Ok(jvArray(c))
@@ -1650,13 +1650,13 @@ Result<Jv, Jv> deletePath(read Jv v, read Jv path, nint at) {
                 Object(o) => {
                     match v {
                         Array(xs) => {
-                            var start = objectFind(read o, "start") ?? 0
-                            var end = objectFind(read o, "end") ?? 0
-                            var b = try sliceBounds(read o.values[start], read o.values[end], xs.length())
+                            var start = objectFind(o, "start") ?? 0
+                            var end = objectFind(o, "end") ?? 0
+                            var b = try sliceBounds(o.values[start], o.values[end], xs.length())
                             var c = List<Jv>()
                             for i in 0..xs.length() {
                                 if i < b[0] || i >= b[1] {
-                                    c.add(dup(read xs[i]))
+                                    c.add(dup(xs[i]))
                                 }
                             }
                             return Ok(jvArray(c))
@@ -1696,7 +1696,7 @@ Result<Jv, Jv> applyFormat(int format, read Jv v) {
                         True => out.write("true")
                         False => out.write("false")
                         Number(_) or Exact(_) or Literal(_) => {
-                            out.write(toJson(read xs[i]))
+                            out.write(toJson(xs[i]))
                         }
                         String(s) => {
                             if format == FormatCsv {
@@ -1704,14 +1704,14 @@ Result<Jv, Jv> applyFormat(int format, read Jv v) {
                                 out.write(s.replaceAll("\"", "\"\""))
                                 out.write('"')
                             } else {
-                                out.write(tsvEscaped(read s))
+                                out.write(tsvEscaped(s))
                             }
                         }
                         _ => {
                             if format == FormatCsv {
-                                return fail($"{describe(read xs[i])} is not valid in a csv row".toString())
+                                return fail($"{describe(xs[i])} is not valid in a csv row".toString())
                             }
-                            return fail($"{describe(read xs[i])} is not valid in a tsv row".toString())
+                            return fail($"{describe(xs[i])} is not valid in a tsv row".toString())
                         }
                     }
                 }
@@ -1727,7 +1727,7 @@ Result<Jv, Jv> applyFormat(int format, read Jv v) {
     }
     var text = toText(v)
     if format == FormatBase64 {
-        return Ok(jvText(Base64.encode(read text.asBytes())))
+        return Ok(jvText(Base64.encode(text.asBytes())))
     }
     if format == FormatBase64Decode {
         // As jq decodes it: six bits a character up to the first `=` or the end, padding or not;
@@ -1765,7 +1765,7 @@ Result<Jv, Jv> applyFormat(int format, read Jv v) {
         if count == 6 {
             return fail($"{describe(v)} trailing base64 byte found".toString())
         }
-        return Ok(jvText(repairUtf8(read bytes)))
+        return Ok(jvText(repairUtf8(bytes)))
     }
     // `@uri`: every byte but the unreserved ones written as `%XX`.
     string out = string.withCapacity(text.length())
@@ -1799,7 +1799,7 @@ string tsvEscaped(read string s) {
         }
         if escape is not null {
             out.write(s[start..i])
-            out.write(read escape)
+            out.write(escape)
             start = i + 1
         }
     }

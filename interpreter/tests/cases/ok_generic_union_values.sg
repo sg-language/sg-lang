@@ -23,7 +23,7 @@ union Option<T> : ICopyable, IFormattable {
     // Asks for what the types of this program's values lack, and is never called on them.
     bool before(read this, read T other) where T : IComparable {
         match this {
-            Some(value) => { return value.compare(read other) < 0 }
+            Some(value) => { return value.compare(other) < 0 }
             None => { return true }
         }
     }
@@ -152,8 +152,8 @@ void main() {
     print(both.1)
 
     var names = List<string> { "a", "b", "c" }
-    print(rest(read names, 0).count())
-    print(rest(read names, 1).count())
+    print(rest(names, 0).count())
+    print(rest(names, 1).count())
     print(View<int>.Empty.count())
 
     spend()

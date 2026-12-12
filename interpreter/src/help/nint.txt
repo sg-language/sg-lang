@@ -216,7 +216,7 @@ WHAT STOPS THE PROGRAM
 
          void main() {
              var empty = List<int>()
-             print(last(read empty))
+             print(last(empty))
          }
 
          panic: index -1 is out of range: the length is 0

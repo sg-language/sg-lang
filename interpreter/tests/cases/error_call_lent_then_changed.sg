@@ -8,5 +8,5 @@ void f(read string s, int n) {
 }
 void main() {
     var xs = List<string> { "a long text that lives on the heap, number one".clone() }
-    f(read xs[0], g(ref xs))
+    f(xs[0], g(ref xs))
 }

@@ -9,12 +9,12 @@ void main() {
     for first in read firsts {
         for second in read seconds {
             var path = first.clone()
-            Path.push(ref path, read second)
+            Path.push(ref path, second)
             pairs += 1
-            if path == Path.join(read first, read second) {
+            if path == Path.join(first, second) {
                 same += 1
             } else {
-                print($"[{first}] [{second}]: pushed [{path}], joined [{Path.join(read first, read second)}]")
+                print($"[{first}] [{second}]: pushed [{path}], joined [{Path.join(first, second)}]")
             }
         }
     }
@@ -23,8 +23,8 @@ void main() {
     var path = string.withCapacity(64)
     path.write('/')
     for part in "usr|local|lib|libz.so.1".split('|') {
-        Path.push(ref path, read part)
+        Path.push(ref path, part)
     }
-    print(Path.fileName(read path))
-    print(Path.extension(read path))
+    print(Path.fileName(path))
+    print(Path.extension(path))
 }

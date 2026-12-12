@@ -20,7 +20,7 @@ void main() {
     print(make()[6..] == "world")
     print(make()[..5].length())
     print(total(numbers()[1..]))
-    print(total(read numbers()))
+    print(total(numbers()))
     print(make().asBytes()[0])
     // A constant is there for the whole run.
     var word = "constant"[..5]

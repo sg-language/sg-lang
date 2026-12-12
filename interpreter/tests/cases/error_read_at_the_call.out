@@ -1,0 +1,215 @@
+error: a value returned as a `read string` is lent, so `read` is not written in front of it
+  --> error_read_at_the_call.sg:19:16
+ 19 |         return read this.text
+    |                ^^^^^^^^^^^^^^
+  hint: `this.text`
+
+error: a value returned as a `read string` is lent, so `read` is not written in front of it
+  --> error_read_at_the_call.sg:45:12
+ 45 |     return read names[0]
+    |            ^^^^^^^^^^^^^
+  hint: `names[0]`
+
+error: a value that `yield` gives as a `read string` is lent, so `read` is not written in front of it
+  --> error_read_at_the_call.sg:50:15
+ 50 |         yield read name
+    |               ^^^^^^^^^
+  hint: `name`
+
+error: a value that a variant carries as a `read string` is lent, so `read` is not written in front of it
+  --> error_read_at_the_call.sg:58:15
+ 58 |     return Ok(read names[0])
+    |               ^^^^^^^^^^^^^
+  hint: `names[0]`
+
+error: an argument given to a `read string` parameter is lent, so `read` is not written in front of it
+  --> error_read_at_the_call.sg:63:10
+ 63 |     show(read s)
+    |          ^^^^^^
+  hint: `s`
+
+error: an argument given to a `read string` parameter is lent, so `read` is not written in front of it
+  --> error_read_at_the_call.sg:68:10
+ 68 |     show(read (s))
+    |          ^^^^^^^^
+  hint: `(s)`
+
+error: an argument given to a `read string` parameter is lent, so `read` is not written in front of it
+  --> error_read_at_the_call.sg:73:10
+ 73 |     show(read tag.text)
+    |          ^^^^^^^^^^^^^
+  hint: `tag.text`
+
+error: an argument given to a `read string` parameter is lent, so `read` is not written in front of it
+  --> error_read_at_the_call.sg:78:10
+ 78 |     show(read names[0])
+    |          ^^^^^^^^^^^^^
+  hint: `names[0]`
+
+error: an argument given to a `read string` parameter is lent, so `read` is not written in front of it
+  --> error_read_at_the_call.sg:83:10
+ 83 |     show(read tags[0].text)
+    |          ^^^^^^^^^^^^^^^^^
+  hint: `tags[0].text`
+
+error: an argument given to a `read string` parameter is lent, so `read` is not written in front of it
+  --> error_read_at_the_call.sg:87:10
+ 87 |     show(read made())
+    |          ^^^^^^^^^^^
+  hint: `made()`
+
+error: an argument given to a `read Tag` parameter is lent, so `read` is not written in front of it
+  --> error_read_at_the_call.sg:93:23
+ 93 |     print(tag.heavier(read other))
+    |                       ^^^^^^^^^^
+  hint: `other`
+
+error: an argument given to a `read T` parameter is lent, so `read` is not written in front of it
+  --> error_read_at_the_call.sg:98:16
+ 98 |     print(size(read s))
+    |                ^^^^^^
+  hint: `s`
+
+error: `print` only looks at what it is given, so `read` is not written in front of it
+  --> error_read_at_the_call.sg:103:11
+ 103 |     print(read s)
+     |           ^^^^^^
+  hint: `s`
+
+error: `panic` only looks at what it is given, so `read` is not written in front of it
+  --> error_read_at_the_call.sg:108:11
+ 108 |     panic(read s)
+     |           ^^^^^^
+  hint: `s`
+
+error: `write` only looks at what it is given, so `read` is not written in front of it
+  --> error_read_at_the_call.sg:114:14
+ 114 |     to.write(read s)
+     |              ^^^^^^
+  hint: `s`
+
+error: `same` only looks at what it is given, so `read` is not written in front of it
+  --> error_read_at_the_call.sg:121:16
+ 121 |     print(same(read a, b))
+     |                ^^^^^^
+  hint: `a`
+
+error: a value given to a `read string` field is lent, so `read` is not written in front of it
+  --> error_read_at_the_call.sg:126:30
+ 126 |     var view = View { text = read s }
+     |                              ^^^^^^
+  hint: `s`
+
+error: a value that a variant carries as a `read string` is lent, so `read` is not written in front of it
+  --> error_read_at_the_call.sg:132:28
+ 132 |     var token = Token.Word(read s)
+     |                            ^^^^^^
+  hint: `s`
+
+error: an argument given to a `read string` parameter is lent, so `read` is not written in front of it
+  --> error_read_at_the_call.sg:139:26
+ 139 |     print(names.contains(read s))
+     |                          ^^^^^^
+  hint: `s`
+
+error: an argument given to a `read string` parameter is lent, so `read` is not written in front of it
+  --> error_read_at_the_call.sg:145:20
+ 145 |     print(ages.get(read s) ?? 0)
+     |                    ^^^^^^
+  hint: `s`
+
+error: a value given to a `read string` field is lent, so `read` is not written in front of it
+  --> error_read_at_the_call.sg:152:17
+ 152 |     view.text = read t
+     |                 ^^^^^^
+  hint: `t`
+
+error: a value given as a `read string` item is lent, so `read` is not written in front of it
+  --> error_read_at_the_call.sg:162:16
+ 162 |     texts[0] = read t
+     |                ^^^^^^
+  hint: `t`
+
+error: `compare` only looks at what it is given, so `read` is not written in front of it
+  --> error_read_at_the_call.sg:169:21
+ 169 |     print(a.compare(read b))
+     |                     ^^^^^^
+  hint: `b`
+
+error: `equals` only looks at what it is given, so `read` is not written in front of it
+  --> error_read_at_the_call.sg:175:20
+ 175 |     print(a.equals(read b))
+     |                    ^^^^^^
+  hint: `b`
+
+error: `write` only looks at what it is given, so `read` is not written in front of it
+  --> error_read_at_the_call.sg:180:22
+ 180 |     _ = Stdout.write(read s)
+     |                      ^^^^^^
+  hint: `s`
+
+error: `replaceAll` only looks at what it is given, so `read` is not written in front of it
+  --> error_read_at_the_call.sg:186:29
+ 186 |     print(s.replaceAll("o", read with))
+     |                             ^^^^^^^^^
+  hint: `with`
+
+error: `split` only looks at what it is given, so `read` is not written in front of it
+  --> error_read_at_the_call.sg:192:25
+ 192 |     for part in s.split(read by) {
+     |                         ^^^^^^^
+  hint: `by`
+
+error: an argument given to a `read CString` parameter is lent, so `read` is not written in front of it
+  --> error_read_at_the_call.sg:199:25
+ 199 |     print(unsafe strlen(read text))
+     |                         ^^^^^^^^^
+  hint: `text`
+
+error: an argument given to a `read CString` parameter is lent, so `read` is not written in front of it
+  --> error_read_at_the_call.sg:204:30
+ 204 |     print(string.fromCString(read text) ?? "not text")
+     |                              ^^^^^^^^^
+  hint: `text`
+
+error: a value given to a `read string` field is lent, so `read` is not written in front of it
+  --> error_read_at_the_call.sg:211:36
+ 211 |     var other = view with { text = read t }
+     |                                    ^^^^^^
+  hint: `t`
+
+error: an argument given to a `read string` parameter is lent, so `read` is not written in front of it
+  --> error_read_at_the_call.sg:218:15
+ 218 |     texts.add(read s)
+     |               ^^^^^^
+  hint: `s`
+
+error: an argument given to a `read string` parameter is lent, so `read` is not written in front of it
+  --> error_read_at_the_call.sg:224:21
+ 224 |     print(Path.join(read s, "two"))
+     |                     ^^^^^^
+  hint: `s`
+
+error: a call lends what its function only looks at, so `read` is not written in front of it
+  --> error_read_at_the_call.sg:230:17
+ 230 |     print(a.max(read b))
+     |                 ^^^^^^
+  hint: `b`
+
+error: an argument given to a `read string` parameter is lent, so `read` is not written in front of it
+  --> error_read_at_the_call.sg:240:19
+ 240 |     print(measure(read s))
+     |                   ^^^^^^
+  hint: `s`
+
+error: an argument given to a `read string` parameter is lent, so `read` is not written in front of it
+  --> error_read_at_the_call.sg:249:23
+ 249 |     print(await later(read s))
+     |                       ^^^^^^
+  hint: `s`
+
+error: `printError` only looks at what it is given, so `read` is not written in front of it
+  --> error_read_at_the_call.sg:254:16
+ 254 |     printError(read s)
+     |                ^^^^^^
+  hint: `s`

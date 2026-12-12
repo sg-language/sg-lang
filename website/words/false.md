@@ -57,9 +57,9 @@ void main() {
         Job { title = "test", done = true },
     }
     print("open:")
-    show(read jobs)
+    show(jobs)
     print("all:")
-    show(read jobs, true)
+    show(jobs, true)
 }
 ```
 
@@ -83,9 +83,9 @@ bool positiveAt(read List<int> items, nint i) {
 
 void main() {
     var items = List<int> { 4, -2 }
-    print(positiveAt(read items, 0))
-    print(positiveAt(read items, 1))
-    print(positiveAt(read items, 9))
+    print(positiveAt(items, 0))
+    print(positiveAt(items, 1))
+    print(positiveAt(items, 9))
 }
 ```
 
@@ -175,8 +175,8 @@ void main() {
         i += 1
     }
     print($"found: {found} after {i} lines")
-    print(hasNegative(read List<int> { 3, 1 }))
-    print(hasNegative(read List<int>()))
+    print(hasNegative(List<int> { 3, 1 }))
+    print(hasNegative(List<int>()))
 }
 ```
 

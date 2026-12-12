@@ -6,7 +6,7 @@ Result<void, IoError> main() {
     var got = try Stdin.readBytes(ref first)
     print($"got {got}: {first}")
     // `Stdout` writes where `print` writes, in the order they were written.
-    try Stdout.writeBytes(read first)
+    try Stdout.writeBytes(first)
     print("printed")
     // A line starts where the bytes stopped.
     string line = ""

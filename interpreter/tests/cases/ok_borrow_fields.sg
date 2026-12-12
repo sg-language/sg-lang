@@ -40,20 +40,20 @@ int width(read Token token) {
 
 void main() {
     var config = Config { name = "main".clone(), size = 40 }
-    var view = View { config = read config, extra = 2 }
+    var view = View { config = config, extra = 2 }
     print(view.total())
     print(view.config.name)
     print(view.config.size + 1)
     print(view)
 
     var input = "a7".clone()
-    var first = next(read input, 0)
-    var second = next(read input, 1)
+    var first = next(input, 0)
+    var second = next(input, 1)
     print(first)
     print(second)
-    print(next(read input, 2))
-    print(width(read first) + width(read second))
-    print(first == next(read input, 0))
+    print(next(input, 2))
+    print(width(first) + width(second))
+    print(first == next(input, 0))
     print(first == second)
     if first is Name(text) {
         print(text)
@@ -63,6 +63,6 @@ void main() {
         Name(text) => print(text)
         End => print("end")
     }
-    var tokens = List<Token> { first, next(read input, 1), Token.End }
+    var tokens = List<Token> { first, next(input, 1), Token.End }
     print(tokens)
 }

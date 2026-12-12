@@ -4,6 +4,6 @@ error: `b` cannot be changed here: `names` borrows from it and is used again lat
    |     ^
   `names` borrowed it here:
   --> error_list_of_borrows_source_changed.sg:6:15
- 6 |     names.add(read b)
-   |               ^^^^^^
+ 6 |     names.add(b)
+   |               ^
   hint: finish with `names` before this line: a borrow ends at its last use

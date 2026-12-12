@@ -8,7 +8,7 @@ extern {
 
 string formatted(read CString format, int n) {
     var buffer = byte[64]
-    var count = unsafe snprintf(buffer.pointer(), 64, read format, n)
+    var count = unsafe snprintf(buffer.pointer(), 64, format, n)
     var text = string.fromUtf8(buffer[..(nint)count]) ?? "not text"
     return text.clone()
 }
@@ -16,7 +16,7 @@ string formatted(read CString format, int n) {
 void main() {
     var buffer = byte[128]
     var plain = CString.from("no arguments after the format") ?? panic("no zero byte")
-    var count = unsafe snprintf(buffer.pointer(), 128, read plain)
+    var count = unsafe snprintf(buffer.pointer(), 128, plain)
     print(count)
     print(string.fromUtf8(buffer[..(nint)count]) ?? "not text")
 
@@ -26,7 +26,7 @@ void main() {
     long big = 5000000000
     double third = 1.0 / 3.0
     nuint size = 42
-    count = unsafe snprintf(buffer.pointer(), 128, read format, (int)-7, big, third, read word, uint.MaxValue, size)
+    count = unsafe snprintf(buffer.pointer(), 128, format, (int)-7, big, third, read word, uint.MaxValue, size)
     print(count)
     print(string.fromUtf8(buffer[..(nint)count]) ?? "not text")
 
@@ -34,32 +34,32 @@ void main() {
     byte b = 200
     float f = 2.5
     var widened = CString.from("%d %.1f") ?? panic("no zero byte")
-    count = unsafe snprintf(buffer.pointer(), 128, read widened, (int)b, (double)f)
+    count = unsafe snprintf(buffer.pointer(), 128, widened, (int)b, (double)f)
     print(string.fromUtf8(buffer[..(nint)count]) ?? "not text")
 
     // A pointer, as an address: null is written by a variable of its type.
     raw void none = null
     var pointer = CString.from("%p") ?? panic("no zero byte")
-    count = unsafe snprintf(buffer.pointer(), 128, read pointer, none)
+    count = unsafe snprintf(buffer.pointer(), 128, pointer, none)
     var shown = string.fromUtf8(buffer[..(nint)count]) ?? "not text"
     print(shown == "0x0" || shown == "(nil)" || shown == "0000000000000000")
 
     // A `read CString` and a `raw byte` are one type of C, and each goes over as itself: the
     // text of the one, the address the other holds.
     var string_format = CString.from("%s") ?? panic("no zero byte")
-    count = unsafe snprintf(buffer.pointer(), 128, read string_format, read word)
+    count = unsafe snprintf(buffer.pointer(), 128, string_format, read word)
     print(string.fromUtf8(buffer[..(nint)count]) ?? "not text")
     var chars = Memory.allocate<byte>(3)
     unsafe {
         chars[0] = 111
         chars[1] = 107
     }
-    count = unsafe snprintf(buffer.pointer(), 128, read string_format, chars)
+    count = unsafe snprintf(buffer.pointer(), 128, string_format, chars)
     print(string.fromUtf8(buffer[..(nint)count]) ?? "not text")
     unsafe Memory.free(chars)
 
     var hex = CString.from("%08x") ?? panic("no zero byte")
-    print(formatted(read hex, 48879))
+    print(formatted(hex, 48879))
 
     // `sscanf` writes into what it is lent.
     var input = CString.from("12 4096 0.25") ?? panic("no zero byte")
@@ -67,6 +67,6 @@ void main() {
     int a = 0
     long l = 0
     double d = 0
-    var found = unsafe sscanf(read input, read scan, ref a, ref l, ref d)
+    var found = unsafe sscanf(input, scan, ref a, ref l, ref d)
     print($"{found}: {a} {l} {d}")
 }

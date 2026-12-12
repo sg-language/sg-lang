@@ -51,7 +51,7 @@ public struct Scope {
     public Scope copy(read this) {
         var made = Scope()
         for entry in read this.variables {
-            made.set(read entry.key, entry.value)
+            made.set(entry.key, entry.value)
         }
         return made
     }

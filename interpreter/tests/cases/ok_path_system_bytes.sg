@@ -9,12 +9,12 @@ List<byte> bytesOf(read string hex) {
 
 // The name made from the bytes, its characters, and whether it goes back to the same bytes.
 void show(read string label, List<byte> bytes) {
-    var name = Path.fromSystemBytes(read bytes)
+    var name = Path.fromSystemBytes(bytes)
     var codes = ""
     for c in name.chars() {
         codes = $"{codes} {(int)c:x}".toString()
     }
-    var back = Path.systemBytes(read name)
+    var back = Path.systemBytes(name)
     print($"{label}:{codes} back {back == bytes}")
 }
 
@@ -41,7 +41,7 @@ void main() {
         bytes.add(0x6e)
         bytes.add((byte)b)
         bytes.add(0x6d)
-        var name = Path.fromSystemBytes(read bytes)
+        var name = Path.fromSystemBytes(bytes)
         var count = 0
         var middle = 0
         for c in name.chars() {
@@ -50,14 +50,14 @@ void main() {
             }
             count += 1
         }
-        all = all && count == 3 && middle == 0x10ff00 + b && Path.systemBytes(read name) == bytes
+        all = all && count == 3 && middle == 0x10ff00 + b && Path.systemBytes(name) == bytes
     }
     print($"every byte from 0x80 goes and comes back: {all}")
     // A text written with a character of the escape is its byte; others are their UTF-8.
     print($"U+10FF80 written: {Path.systemBytes("\u{10FF80}")}")
     print($"U+10FFFF written: {Path.systemBytes("\u{10FFFF}")}")
     print($"U+10FF7F written: {Path.systemBytes("\u{10FF7F}")}")
-    print($"empty: {Path.systemBytes("").length()} {Path.fromSystemBytes(read List<byte>()).length()}")
+    print($"empty: {Path.systemBytes("").length()} {Path.fromSystemBytes(List<byte>()).length()}")
 }
 
 // The value of a hex digit, small or capital, or -1.

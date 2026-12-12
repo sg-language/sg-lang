@@ -55,7 +55,7 @@ export void start() {
         words.add(word.clone())
     }
     words.sort()
-    say(string.join(", ", read words))
+    say(string.join(", ", words))
     say($"{words.binarySearch("fig") ?? -1} {words.lowerBound("b")} {words.upperBound("zebra")}".toString())
     say($"{Point { x = 3, y = -4 }} {area(Shape.Circle(1.5))} {area(Shape.Square(0.1))}".toString())
     say($"{2.0 / 3.0:F3} {1e21} {0.1 + 0.2} {(float)0.1} {255:X4} {-17,6}|".toString())
@@ -80,7 +80,7 @@ export void start() {
         Memory.free(items)
     }
     var c = CString.from("text") ?? panic("no zero byte")
-    say(string.fromCString(read c) ?? "")
+    say(string.fromCString(c) ?? "")
     var span = Duration.fromMilliseconds(90061001)
     say($"{span}".toString())
     // The number methods written without `<math.h>`, a fractional number cut to an integer

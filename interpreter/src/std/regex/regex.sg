@@ -326,28 +326,28 @@ public struct Regex : IFormattable {
         var parser = RegexParser { nodes = List<RegexNode>(), kids = List<nint>(), classes = List<RegexClass>(), names = List<string>() }
         parser.names.add("")
         var root = try regexParse(ref parser, pattern)
-        if regexSize(read parser, root) > RegexSizeLimit - 3 {
+        if regexSize(parser, root) > RegexSizeLimit - 3 {
             return Error(RegexError { column = 1, kind = RegexErrorKind.TooLarge })
         }
         var code = List<RegexInst>()
         _ = regexEmit(ref code, RegexOpSave, 0, 0)
-        regexCompile(ref code, read parser, root, false)
+        regexCompile(ref code, parser, root, false)
         _ = regexEmit(ref code, RegexOpSave, 1, 0)
         _ = regexEmit(ref code, RegexOpMatch, 0, 0)
         for i in 0..parser.classes.length() {
             regexFinishClass(ref parser.classes[i])
         }
         var prefix = string.withCapacity(16)
-        bool literal = regexPrefix(read parser, root, ref prefix) && parser.names.length() <= 1
-        bool anchored = regexAnchored(read parser, root)
+        bool literal = regexPrefix(parser, root, ref prefix) && parser.names.length() <= 1
+        bool anchored = regexAnchored(parser, root)
         var inner = RegexInner { best = string.withCapacity(16), bestFolded = false, bestScore = -1, bestKid = -1 }
-        regexRequired(read parser, root, ref inner, parser.nodes[root].kind == RegexConcat)
+        regexRequired(parser, root, ref inner, parser.nodes[root].kind == RegexConcat)
         if !inner.bestFolded && inner.best == prefix {
             inner.best.clear()
         }
         var whole = string.withCapacity(16)
         int way = 2
-        bool foldedLiteral = inner.bestFolded && parser.names.length() <= 1 && regexExact(read parser, root, ref whole, ref way) && way == 1 && whole == inner.best
+        bool foldedLiteral = inner.bestFolded && parser.names.length() <= 1 && regexExact(parser, root, ref whole, ref way) && way == 1 && whole == inner.best
         bool asserts = false
         for inst in read code {
             if inst.op == RegexOpAssert {
@@ -355,15 +355,15 @@ public struct Regex : IFormattable {
             }
         }
         var back = List<RegexInst>()
-        regexCompile(ref back, read parser, root, true)
+        regexCompile(ref back, parser, root, true)
         _ = regexEmit(ref back, RegexOpMatch, 0, 0)
         var innerBack = List<RegexInst>()
-        bool fromInner = prefix.length() == 0 && !anchored && inner.best.length() > 0 && inner.bestKid >= 1 && !regexBeforeMayHold(read parser, root, inner.bestKid, read inner.best, inner.bestFolded)
+        bool fromInner = prefix.length() == 0 && !anchored && inner.best.length() > 0 && inner.bestKid >= 1 && !regexBeforeMayHold(parser, root, inner.bestKid, inner.best, inner.bestFolded)
         if fromInner {
             var before = parser.nodes[root]
             before.count = inner.bestKid
             parser.nodes.add(before)
-            regexCompile(ref innerBack, read parser, parser.nodes.length() - 1, true)
+            regexCompile(ref innerBack, parser, parser.nodes.length() - 1, true)
             _ = regexEmit(ref innerBack, RegexOpMatch, 0, 0)
         }
         nint innerRare = 0
@@ -407,7 +407,7 @@ public struct Regex : IFormattable {
 
     // The pattern as it was written.
     public read string pattern(read this) {
-        return read this.source
+        return this.source
     }
 
     // How many groups the pattern has, each `(...)` that is not `(?:...)`.
@@ -774,7 +774,7 @@ Result<nint, RegexError> regexAlternation(ref RegexParser p, read string pattern
         var next = try regexConcatenation(ref p, pattern, ref at, ref flags, depth)
         branches.add(next)
     }
-    return Ok(regexJoin(ref p, RegexAlternate, read branches))
+    return Ok(regexJoin(ref p, RegexAlternate, branches))
 }
 
 // Under `(?x)`: the spaces and the `#` comments at `at`, passed over.
@@ -814,7 +814,7 @@ Result<nint, RegexError> regexConcatenation(ref RegexParser p, read string patte
             if last is null {
                 return Error(regexErrorAt(pattern, at, RegexErrorKind.MissingRepeatArgument))
             }
-            items.addAll(read quoted)
+            items.addAll(quoted)
             var repeated = try regexRepeats(ref p, pattern, ref at, flags, last)
             items.add(repeated)
             continue
@@ -825,7 +825,7 @@ Result<nint, RegexError> regexConcatenation(ref RegexParser p, read string patte
         }
         regexSkipExtended(pattern, ref at, flags)
     }
-    return Ok(regexJoin(ref p, RegexConcat, read items))
+    return Ok(regexJoin(ref p, RegexConcat, items))
 }
 
 // Plain text from `\Q` up to `\E` or the end, a literal for each character.
@@ -1179,7 +1179,7 @@ Result<bool, RegexError> regexClassEscape(read string pattern, ref nint at, ref 
             regexAddRange(ref ranges, 12, '\r')
             regexAddRange(ref ranges, ' ', ' ')
         }
-        regexAddItem(ref set, read ranges, 0, e != lower)
+        regexAddItem(ref set, ranges, 0, e != lower)
         return Ok(true)
     }
     if e == 'p' || e == 'P' {
@@ -1216,7 +1216,7 @@ Result<bool, RegexError> regexClassEscape(read string pattern, ref nint at, ref 
             return Error(regexErrorAt(pattern, start, RegexErrorKind.UnknownClass(name.clone())))
         }
         var none = List<int>()
-        regexAddItem(ref set, read none, mask, negated)
+        regexAddItem(ref set, none, mask, negated)
         return Ok(true)
     }
     return Ok(false)
@@ -1394,7 +1394,7 @@ Result<nint, RegexError> regexBracket(ref RegexParser p, read string pattern, re
             }
         }
         var one = List<int> { low, high }
-        regexAddItem(ref set, read one, 0, false)
+        regexAddItem(ref set, one, 0, false)
     }
     p.classes.add(set)
     return Ok(regexAdd(ref p, RegexClassNode, (int)(p.classes.length() - 1), 0, 0, 0, 0))
@@ -1482,7 +1482,7 @@ Result<bool, RegexError> regexPosixClass(read string pattern, ref nint at, ref R
     } else {
         return Error(regexErrorAt(pattern, start, RegexErrorKind.UnknownClass(name.clone())))
     }
-    regexAddItem(ref set, read ranges, 0, negated)
+    regexAddItem(ref set, ranges, 0, negated)
     at = close + 2
     return Ok(true)
 }
@@ -1543,8 +1543,8 @@ void regexAddItem(ref RegexClass set, read List<int> ranges, int mask, bool nega
         if mask != 0 {
             set.otherMasks.add(mask)
         }
-        var keys = regexComplementBelow(read regexFoldKeys(ranges, mask), RegexLastFolded)
-        set.keys.addAll(read keys)
+        var keys = regexComplementBelow(regexFoldKeys(ranges, mask), RegexLastFolded)
+        set.keys.addAll(keys)
     }
     if mask != 0 {
         if negated {
@@ -1554,7 +1554,7 @@ void regexAddItem(ref RegexClass set, read List<int> ranges, int mask, bool nega
         }
     } else if negated {
         var other = regexComplement(ranges)
-        set.ranges.addAll(read other)
+        set.ranges.addAll(other)
     } else {
         set.ranges.addAll(ranges)
     }
@@ -1575,10 +1575,10 @@ List<int> regexFoldKeys(read List<int> ranges, int mask) {
     }
     for i in 0..30 {
         if mask & (1 << i) != 0 {
-            keys.addAll(read RegexCategoryKeys[i])
+            keys.addAll(RegexCategoryKeys[i])
         }
     }
-    return regexNormal(read keys)
+    return regexNormal(keys)
 }
 
 // The general category of `c` as the number of its variant of `UnicodeCategory`: the bit of it in
@@ -1632,7 +1632,7 @@ List<List<int>> regexCategoryKeys() {
         }
     }
     for i in 0..30 {
-        all[i] = regexNormal(read all[i])
+        all[i] = regexNormal(all[i])
     }
     return all
 }
@@ -1675,13 +1675,13 @@ List<int> regexComplementBelow(read List<int> sorted, int top) {
 
 // The ranges of a class sorted and joined; with `(?i)`, the keys too, turned around for `[^...]`.
 void regexFinishClass(ref RegexClass set) {
-    set.ranges = regexNormal(read set.ranges)
+    set.ranges = regexNormal(set.ranges)
     if set.fold {
-        set.keys.addAll(read regexFoldKeys(read regexNormal(read set.pending), set.pendingMask))
+        set.keys.addAll(regexFoldKeys(regexNormal(set.pending), set.pendingMask))
         set.pending.clear()
-        set.keys = regexNormal(read set.keys)
+        set.keys = regexNormal(set.keys)
         if set.negated {
-            set.keys = regexComplementBelow(read set.keys, RegexLastFolded)
+            set.keys = regexComplementBelow(set.keys, RegexLastFolded)
         }
     }
 }
@@ -1976,7 +1976,7 @@ void regexOffer(ref RegexInner inner, read string run, bool folded, nint kid) {
     if score > inner.bestScore {
         inner.bestScore = score
         inner.best.clear()
-        inner.best.write(read run)
+        inner.best.write(run)
         inner.bestFolded = folded
         inner.bestKid = kid
     }
@@ -2044,7 +2044,7 @@ void regexRequired(read RegexParser p, nint node, ref RegexInner inner, bool top
         var run = string.withCapacity(4)
         int way = 2
         if regexExact(p, node, ref run, ref way) {
-            regexOffer(ref inner, read run, way == 1, -1)
+            regexOffer(ref inner, run, way == 1, -1)
             return
         }
         if n.kind == RegexCapture {
@@ -2071,7 +2071,7 @@ void regexRequired(read RegexParser p, nint node, ref RegexInner inner, bool top
         var piece = string.withCapacity(8)
         int pieceWay = way
         if regexExact(p, kid, ref piece, ref pieceWay) {
-            run.write(read piece)
+            run.write(piece)
             way = pieceWay
             continue
         }
@@ -2079,14 +2079,14 @@ void regexRequired(read RegexParser p, nint node, ref RegexInner inner, bool top
         piece.clear()
         pieceWay = 2
         bool alone = regexExact(p, kid, ref piece, ref pieceWay)
-        regexOffer(ref inner, read run, way == 1, runKid)
+        regexOffer(ref inner, run, way == 1, runKid)
         run.clear()
         way = 2
         if top {
             runKid = i + 1
         }
         if alone {
-            run.write(read piece)
+            run.write(piece)
             way = pieceWay
             if top {
                 runKid = i
@@ -2095,7 +2095,7 @@ void regexRequired(read RegexParser p, nint node, ref RegexInner inner, bool top
             regexRequired(p, kid, ref inner, false)
         }
     }
-    regexOffer(ref inner, read run, way == 1, runKid)
+    regexOffer(ref inner, run, way == 1, runKid)
 }
 
 // Whether the pieces of the concatenation `root` before the piece `kid` may read the first
@@ -2129,7 +2129,7 @@ bool regexMayRead(read RegexParser p, nint node, int ch) {
         return n.a == ch
     }
     if kind == RegexClassNode {
-        return regexInClass(read p.classes[n.a], ch)
+        return regexInClass(p.classes[n.a], ch)
     }
     if kind == RegexAnyNode {
         return n.a != 0 || ch != '\n'
@@ -2544,7 +2544,7 @@ bool regexTakes(read Regex re, RegexInst inst, int ch) {
         return (int)((char)ch).foldCase() == inst.a
     }
     if op == RegexOpClass {
-        return regexInClass(read re.classes[inst.a], ch)
+        return regexInClass(re.classes[inst.a], ch)
     }
     if op == RegexOpAnyNotNewline {
         return ch != '\n'
@@ -2571,7 +2571,7 @@ int regexDfaState(ref RegexDfa d, int flags0) {
         d.key.write(',')
         d.key.write(pc)
     }
-    int? known = d.ids.get(read d.key)
+    int? known = d.ids.get(d.key)
     if known is not null {
         return known * (int)RegexDfaWidth
     }
@@ -2767,7 +2767,7 @@ nint regexDfaForward(read Regex re, ref RegexDfa d, read byte[] bytes, nint from
             }
         }
         nint hit = -1
-        i = regexDfaRun(read d.table, bytes, i, ref s, d.dead, idle, ref hit)
+        i = regexDfaRun(d.table, bytes, i, ref s, d.dead, idle, ref hit)
         if hit >= 0 {
             if d.kind == RegexAnyMatch {
                 d.reached = i
@@ -2789,7 +2789,7 @@ nint regexDfaForward(read Regex re, ref RegexDfa d, read byte[] bytes, nint from
         nint width = 1
         int ch = regexDecode(bytes, i, ref width)
         int resets = d.resets
-        int t = regexDfaMove(re, read re.code, ref d, s, ch)
+        int t = regexDfaMove(re, re.code, ref d, s, ch)
         if t == -2 {
             return -2
         }
@@ -2811,7 +2811,7 @@ nint regexDfaForward(read Regex re, ref RegexDfa d, read byte[] bytes, nint from
         }
     }
     d.reached = length
-    int t = regexDfaMove(re, read re.code, ref d, s, -1)
+    int t = regexDfaMove(re, re.code, ref d, s, -1)
     if t == -2 {
         return -2
     }
@@ -2903,7 +2903,7 @@ int regexFromInner(read Regex re, ref RegexCache c, read byte[] text, nint from,
         if found < reached {
             return 3
         }
-        nint s = regexDfaBackward(re, read re.innerBack, ref c.innerBack, text, from, found)
+        nint s = regexDfaBackward(re, re.innerBack, ref c.innerBack, text, from, found)
         if s == -2 {
             return 2
         }
@@ -2949,7 +2949,7 @@ int regexDfaFind(read Regex re, ref RegexCache c, read byte[] text, nint from, r
     if e < 0 {
         return 0
     }
-    nint b = regexDfaBackward(re, read re.back, ref c.back, text, from, e)
+    nint b = regexDfaBackward(re, re.back, ref c.back, text, from, e)
     if b == -2 {
         return 2
     }
@@ -3048,7 +3048,7 @@ void regexReplaceAll(read Regex re, ref RegexCache c, read string text, read str
         nint end = slots[1]
         out.write(text[lastEnd..start])
         if end > lastEnd || start == 0 {
-            regexExpand(re, ref out, text, read slots, replacement)
+            regexExpand(re, ref out, text, slots, replacement)
         }
         lastEnd = end
         nint width = regexWidthAt(text.asBytes(), position)
@@ -3117,9 +3117,9 @@ bool regexAssert(nint kind, read byte[] bytes, nint position) {
 
 bool regexInClass(read RegexClass set, int code) {
     if set.fold && code <= RegexLastFolded {
-        return regexInRanges(read set.keys, (int)((char)code).foldCase())
+        return regexInRanges(set.keys, (int)((char)code).foldCase())
     }
-    bool found = regexInRanges(read set.ranges, code)
+    bool found = regexInRanges(set.ranges, code)
     if !found && set.categories != 0 {
         found = set.categories & (1 << regexCategory((char)code)) != 0
     }
@@ -3328,7 +3328,7 @@ bool regexSearch(read Regex re, read byte[] bytes, nint start, nint end, bool an
                 } else if op == RegexOpFoldChar {
                     ok = (int)((char)c).foldCase() == inst.a
                 } else if op == RegexOpClass {
-                    ok = regexInClass(read re.classes[inst.a], c)
+                    ok = regexInClass(re.classes[inst.a], c)
                 } else if op == RegexOpAnyNotNewline {
                     ok = c != '\n'
                 } else if op == RegexOpAny {
@@ -3348,7 +3348,7 @@ bool regexSearch(read Regex re, read byte[] bytes, nint start, nint end, bool an
         side = other
     }
     if matched {
-        found.addAll(read m.found)
+        found.addAll(m.found)
     }
     return matched
 }

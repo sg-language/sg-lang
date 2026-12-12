@@ -11,6 +11,6 @@ int width(read Point p) {
 
 void main() {
     var points = Memory.allocate<Point>(1)
-    print(width(read points[0]))
+    print(width(points[0]))
     unsafe Memory.free(points)
 }

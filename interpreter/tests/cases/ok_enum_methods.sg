@@ -67,5 +67,5 @@ void main() {
     print(Answer.Yes("sure") == Answer.No)
     var answers = List<Answer> { Answer.No, Answer.Yes("y") }
     var wanted = Answer.Yes("anything")
-    print(answers.indexOf(read wanted) ?? -1)
+    print(answers.indexOf(wanted) ?? -1)
 }

@@ -26,7 +26,7 @@ struct Mistake : IEncodable {
             }
             4 => {
                 to.beginMap(1)
-                to.beginStruct(read Names)
+                to.beginStruct(Names)
             }
             5 => {
                 to.beginMap(1)
@@ -42,7 +42,7 @@ struct Mistake : IEncodable {
                 to.endStruct()
             }
             8 => {
-                to.beginStruct(read Names)
+                to.beginStruct(Names)
                 to.endMap()
             }
             9 => {
@@ -50,33 +50,33 @@ struct Mistake : IEncodable {
                 to.endMap()
             }
             10 => {
-                to.beginStruct(read Names)
+                to.beginStruct(Names)
                 to.endList()
             }
             // A key with no value.
             11 => {
                 to.beginMap(1)
-                to.writeString(read "key")
+                to.writeString("key")
                 to.endMap()
             }
             // A field is named in a struct, once before its value.
-            12 => to.field(read Names, 0)
+            12 => to.field(Names, 0)
             13 => {
                 to.beginList(1)
-                to.field(read Names, 0)
+                to.field(Names, 0)
             }
             14 => {
-                to.beginStruct(read Names)
-                to.field(read Names, 0)
-                to.field(read Names, 1)
+                to.beginStruct(Names)
+                to.field(Names, 0)
+                to.field(Names, 1)
             }
             15 => {
-                to.beginStruct(read Names)
+                to.beginStruct(Names)
                 to.writeLong(1)
             }
             16 => {
-                to.beginStruct(read Names)
-                to.field(read Names, 0)
+                to.beginStruct(Names)
+                to.field(Names, 0)
                 to.endStruct()
             }
             // One value, whole.
@@ -84,10 +84,10 @@ struct Mistake : IEncodable {
                 to.writeLong(1)
                 to.writeLong(2)
             }
-            18 => to.beginStruct(read Names)
+            18 => to.beginStruct(Names)
             19 => {
-                to.beginStruct(read Names)
-                to.field(read Names, 0)
+                to.beginStruct(Names)
+                to.field(Names, 0)
             }
             _ => {}
         }
@@ -115,12 +115,12 @@ struct Taken : IWriter {
 }
 
 void written(int which) {
-    print(Json.encode(read Mistake { which = which }) ?? "an error")
+    print(Json.encode(Mistake { which = which }) ?? "an error")
 }
 
 void passedOn(int which) {
     var stream = Taken { bytes = 0 }
-    match Json.encodeTo(ref stream, read Mistake { which = which }) {
+    match Json.encodeTo(ref stream, Mistake { which = which }) {
         Ok => print($"{stream.bytes} bytes")
         Error(e) => print(e)
     }

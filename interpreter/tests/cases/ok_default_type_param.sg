@@ -57,22 +57,22 @@ union Maybe<T> {
 
 void main() {
     print(withAll(1))
-    print(withAll("a", read List<string>(), read string[2] { "b", "c" }))
-    print(withAll<long>(7, read List<long> { 8 }))
+    print(withAll("a", List<string>(), string[2] { "b", "c" }))
+    print(withAll<long>(7, List<long> { 8 }))
     print(counted<char>())
     print(counted<string>("x"))
     print(twice(2.5))
     var stack = Stack<int> {}
     print(stack.push())
-    print(stack.push(read List<int> { 1, 2 }))
-    print(stack.push(read List<int>(), read int[1] { 3 }))
+    print(stack.push(List<int> { 1, 2 }))
+    print(stack.push(List<int>(), int[1] { 3 }))
     print(stack.both("u"))
     print(stack.both<long>(4))
     print(Stack<string>.empty().items.length())
-    print(Stack.empty(read List<long> { 5 }).items.length())
+    print(Stack.empty(List<long> { 5 }).items.length())
     var bag = Bag { held = 10 }
     print(bag.take<int>())
-    print(bag.take(read List<string> { "a" }))
+    print(bag.take(List<string> { "a" }))
     print(Bag.none<double>())
     Maybe<int> some = Maybe.Some(1)
     print(some.among())

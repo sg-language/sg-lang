@@ -29,10 +29,10 @@ void main() {
     var composed = "é"
     var decomposed = "e\u{301}"
     print(composed == decomposed)
-    print(Unicode.normalize(read decomposed, NormalizationForm.C) == composed)
-    print(Unicode.normalize(read composed, NormalizationForm.D).length())
+    print(Unicode.normalize(decomposed, NormalizationForm.C) == composed)
+    print(Unicode.normalize(composed, NormalizationForm.D).length())
     print(Unicode.normalize("ﬁ²", NormalizationForm.KC))
-    print(Unicode.isNormalized(read decomposed, NormalizationForm.C))
+    print(Unicode.isNormalized(decomposed, NormalizationForm.C))
 }
 ```
 

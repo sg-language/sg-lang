@@ -18,5 +18,5 @@ void main() {
         Rect(w, h) => print(w * h)
         _ => print("other")
     }
-    print(area(read s))
+    print(area(s))
 }

@@ -23,7 +23,7 @@ async Result<void, IoError> main() {
     print($"{taken.count} {string.fromUtf8(buffer[..taken.count]) ?? "not text"} {taken.from == seen.from}")
     var waiting = CancellationSource()
     waiting.cancelAfter(100)
-    match await here.peekFromAsync(ref buffer, read waiting.token()) {
+    match await here.peekFromAsync(ref buffer, waiting.token()) {
         Ok(got) => print($"peeked {got.count} out of nothing")
         Error(cause) => print($"nothing to peek: {cause}")
     }

@@ -67,7 +67,7 @@ when their fields are, and `.clone()` clones field by field. A type may write th
 `format`, `equals`, `clone` or `encode`, with the form the table shows. `IComparable` is always written, since an order
 made from the order of the fields is rarely the one that is meant; an enum with numbers that writes none is
 ordered by its numbers. An `IHashable` type takes its `equals` and its hash from its fields for now. The `equals`
-the compiler writes is called by name too: `a.equals(read b)` is `a == b`. The hash it writes serves `HashMap`
+the compiler writes is called by name too: `a.equals(b)` is `a == b`. The hash it writes serves `HashMap`
 and `HashSet` only and is not called by name, since the number it gives is no part of the language.
 
 `ICopyable` has no method: it asks that every field is a number, a `bool`, a `char` or another `ICopyable` type.
@@ -330,8 +330,8 @@ enum Level : byte, IComparable, IFormattable {
 
 void main() {
     var tags = List<Tag> { Tag { name = "Draft" }, Tag { name = "urgent" } }
-    print(tags.contains(read Tag { name = "URGENT" }))
-    print(tags.indexOf(read Tag { name = "draft" }) ?? -1)
+    print(tags.contains(Tag { name = "URGENT" }))
+    print(tags.indexOf(Tag { name = "draft" }) ?? -1)
 
     var levels = List<Level> { Level.Error, Level.Debug, Level.Info }
     levels.sort()
@@ -439,7 +439,7 @@ void enlarge<T>(ref T shape) where T : IShape {
 
 void main() {
     var squares = List<Square> { Square { side = 1.0 }, Square { side = 2.0 } }
-    print(total(read squares))
+    print(total(squares))
     enlarge(ref squares[0])
     print(squares[0])
 
@@ -475,7 +475,7 @@ struct Player : IRanked {
     int points
 
     read string name(read this) {
-        return read this.nick
+        return this.nick
     }
 
     bool before(read this, read Player other) {
@@ -488,8 +488,8 @@ void greet<T>(read T who) where T : INamed {
 }
 
 void first<T>(read T a, read T b) where T : IRanked {
-    greet(read a)
-    if a.before(read b) {
+    greet(a)
+    if a.before(b) {
         print($"{a.name()} is ahead of {b.name()}")
     } else {
         print($"{b.name()} is ahead of {a.name()}")
@@ -499,7 +499,7 @@ void first<T>(read T a, read T b) where T : IRanked {
 void main() {
     var ada = Player { nick = "ada", points = 40 }
     var bob = Player { nick = "bob", points = 55 }
-    first(read ada, read bob)
+    first(ada, bob)
 }
 ```
 
@@ -562,14 +562,14 @@ double total(read List<IShape*> shapes) {
 
 void main() {
     var square = Square { side = 2.0 }
-    print(twice(read square))
+    print(twice(square))
     enlarge(ref square)
     print(square.area())
 
     var shapes = List<IShape*>()
     shapes.add(new square)
     shapes.add(new Circle { radius = 1.0 })
-    print(total(read shapes))
+    print(total(shapes))
 
     IShape* last = new Circle { radius = 2.0 }
     last.grow(1.0)
@@ -738,7 +738,7 @@ struct City : INamed {
     int people
 
     read string name(read this) {
-        return read this.title
+        return this.title
     }
 
     void format(read this, ref Formatter f) {
@@ -755,7 +755,7 @@ void main() {
     var b = City { title = "Oslo", people = 700000 }
     print(a)
     print(a == b)
-    greet(read a)
+    greet(a)
 }
 ```
 
@@ -905,7 +905,7 @@ double twice<T>(read T shape) where T : IShape {
 }
 
 void main() {
-    print(twice(read Square { side = 2.0 }))
+    print(twice(Square { side = 2.0 }))
 }
 ```
 
@@ -913,8 +913,8 @@ void main() {
 error: `twice` asks for an `IShape` type as `T`, and `Square` is not `IShape`
   a type has an interface of the program when it names it after its `:` and writes its methods
   --> example.sg:18:17
- 18 |     print(twice(read Square { side = 2.0 }))
-    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 18 |     print(twice(Square { side = 2.0 }))
+    |                 ^^^^^^^^^^^^^^^^^^^^^
   asked for here:
   --> example.sg:13:31
  13 | double twice<T>(read T shape) where T : IShape {
@@ -968,7 +968,7 @@ double twice(read IShape shape) {
 
 void main() {
     var square = Square { side = 2.0 }
-    print(twice(read square))
+    print(twice(square))
 }
 ```
 
@@ -976,8 +976,8 @@ void main() {
 error: expected `read IShape`, found `read Square`
   `Square` is not `IShape`: a type has an interface by naming it after its `:`
   --> example.sg:19:17
- 19 |     print(twice(read square))
-    |                 ^^^^^^^^^^^
+ 19 |     print(twice(square))
+    |                 ^^^^^^
   hint: `Square : IShape`, with the methods `IShape` declares
 ```
 
@@ -1226,7 +1226,7 @@ void show(read IFormattable value) {
 }
 
 void main() {
-    show(read 3)
+    show(3)
 }
 ```
 

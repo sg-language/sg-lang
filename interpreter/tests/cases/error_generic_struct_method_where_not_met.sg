@@ -15,5 +15,5 @@ struct Opaque {
 void main() {
     var a = Box<Opaque> { value = Opaque { handle = 1 } }
     var b = Box<Opaque> { value = Opaque { handle = 1 } }
-    print(a.same(read b))
+    print(a.same(b))
 }

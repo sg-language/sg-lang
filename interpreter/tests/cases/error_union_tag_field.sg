@@ -8,5 +8,5 @@ union Shape : IEncodable {
 }
 
 void main() {
-    print(Json.encode(read Shape.Empty) ?? "-")
+    print(Json.encode(Shape.Empty) ?? "-")
 }

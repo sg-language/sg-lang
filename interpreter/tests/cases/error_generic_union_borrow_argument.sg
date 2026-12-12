@@ -6,5 +6,5 @@ union Option<T> : ICopyable {
 
 void main() {
     var n = 1
-    var a = Option<read int>.Some(read n)
+    var a = Option<read int>.Some(n)
 }

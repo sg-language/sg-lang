@@ -87,7 +87,7 @@ void main() {
     print(peak)
     var out = List<byte>()
     for s in read samples {
-        out.addAll(read s.toLittleEndian())
+        out.addAll(s.toLittleEndian())
     }
     print(out == data)
 }
@@ -324,16 +324,16 @@ extern {
 void main() {
     short level = -12
     var format = CString.from("%d\n") ?? panic("a zero byte inside")
-    _ = unsafe printf(read format, level)
+    _ = unsafe printf(format, level)
 }
 ```
 
 ```text
 error: a `short` does not go to C after `...`
   C reads it there as an `int`, made wider without a word
-  --> example.sg:8:36
- 8 |     _ = unsafe printf(read format, level)
-   |                                    ^^^^^
+  --> example.sg:8:31
+ 8 |     _ = unsafe printf(format, level)
+   |                               ^^^^^
   hint: `(int)level`
 ```
 

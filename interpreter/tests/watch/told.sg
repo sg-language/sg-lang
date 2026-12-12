@@ -2,8 +2,8 @@
 // as a line, at once, until the name `end` is made in the folder.
 Result<void, IoError> main() {
     var folder = Environment.get("WATCHED") ?? "."
-    var watcher = try Directory.watchAll(read folder)
-    var end = Path.join(read folder, "end")
+    var watcher = try Directory.watchAll(folder)
+    var end = Path.join(folder, "end")
     print("watching")
     _ = Stdout.flush()
     while true {

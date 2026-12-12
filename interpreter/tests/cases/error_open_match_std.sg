@@ -43,8 +43,8 @@ string guarded(read FileKind kind, bool strict) {
 }
 
 void main() {
-    print(kind(read FileKind.File))
+    print(kind(FileKind.File))
     print(date("2026-12-08"))
     print(maybe(null))
-    print(guarded(read FileKind.File, true))
+    print(guarded(FileKind.File, true))
 }

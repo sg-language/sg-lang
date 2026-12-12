@@ -19,66 +19,66 @@ void show(read string what, Result<void, IoError> done) {
 bool kept(read string path) {
     var name = CString.from(path) ?? panic("zero byte")
     if OperatingSystem.isWindows() {
-        return unsafe access(read name, 2) != 0
+        return unsafe access(name, 2) != 0
     }
-    return unsafe access(read name, 1) == 0
+    return unsafe access(name, 1) == 0
 }
 
 Result<void, IoError> main(List<string> args) {
     var dir = args[0].clone()
-    var a = Path.join(read dir, "a.txt")
-    var b = Path.join(read dir, "b.txt")
-    var c = Path.join(read dir, "c.txt")
-    var missing = Path.join(read dir, "missing.txt")
-    try File.writeText(read a, "first")
-    try File.writeText(read b, "second")
+    var a = Path.join(dir, "a.txt")
+    var b = Path.join(dir, "b.txt")
+    var c = Path.join(dir, "c.txt")
+    var missing = Path.join(dir, "missing.txt")
+    try File.writeText(a, "first")
+    try File.writeText(b, "second")
 
     // A move never takes the place of a file: the target is told in the same step as the rename.
-    show("move onto b", File.move(read a, read b))
-    show("move onto itself", File.move(read a, read a))
-    show("move a missing file", File.move(read missing, read c))
-    show("move a to c", File.move(read a, read c))
-    print(File.exists(read a))
-    print(try File.readText(read c))
+    show("move onto b", File.move(a, b))
+    show("move onto itself", File.move(a, a))
+    show("move a missing file", File.move(missing, c))
+    show("move a to c", File.move(a, c))
+    print(File.exists(a))
+    print(try File.readText(c))
 
     // `replace` takes the place of the target, in one step: what is written whole goes there.
-    show("replace b with c", File.replace(read c, read b))
-    print(try File.readText(read b))
-    print(File.exists(read c))
+    show("replace b with c", File.replace(c, b))
+    print(try File.readText(b))
+    print(File.exists(c))
 
     // A copy is a new file: the target must not be there.
-    show("copy b to c", File.copy(read b, read c))
-    show("copy b onto c", File.copy(read b, read c))
-    show("copy a missing file", File.copy(read missing, read a))
-    show("copy the folder", File.copy(read dir, read a))
-    print(try File.readText(read c))
-    var script = Path.join(read dir, "run.sh")
-    try File.writeText(read script, "echo hi\n")
-    var name = CString.from(read script) ?? panic("zero byte")
+    show("copy b to c", File.copy(b, c))
+    show("copy b onto c", File.copy(b, c))
+    show("copy a missing file", File.copy(missing, a))
+    show("copy the folder", File.copy(dir, a))
+    print(try File.readText(c))
+    var script = Path.join(dir, "run.sh")
+    try File.writeText(script, "echo hi\n")
+    var name = CString.from(script) ?? panic("zero byte")
     // 0755, or on Windows read-only (`_S_IREAD`).
     ushort mode = 0x1ed
     if OperatingSystem.isWindows() {
         mode = 0x100
     }
-    print(unsafe chmod(read name, mode))
-    var copied = Path.join(read dir, "run-copy.sh")
-    show("copy the script", File.copy(read script, read copied))
-    print(kept(read copied))
-    print(kept(read c))
+    print(unsafe chmod(name, mode))
+    var copied = Path.join(dir, "run-copy.sh")
+    show("copy the script", File.copy(script, copied))
+    print(kept(copied))
+    print(kept(c))
 
     // A deleted file is gone; a folder is not a file.
-    show("delete c", File.delete(read c))
-    show("delete c again", File.delete(read c))
-    show("delete the folder", File.delete(read dir))
+    show("delete c", File.delete(c))
+    show("delete c again", File.delete(c))
+    show("delete the folder", File.delete(dir))
     show("delete a zero byte", File.delete("a\u{0}b"))
 
     // A file on the way of a path is no folder.
-    var inside = Path.join(read b, "x")
-    match File.readText(read inside) {
+    var inside = Path.join(b, "x")
+    match File.readText(inside) {
         Ok(text) => print(text)
         Error(cause) => print($"read through a file: {cause}")
     }
-    print(File.exists(read dir))
-    print(File.exists(read missing))
+    print(File.exists(dir))
+    print(File.exists(missing))
     return Ok()
 }

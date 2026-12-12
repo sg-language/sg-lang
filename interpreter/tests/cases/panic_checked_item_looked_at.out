@@ -5,5 +5,5 @@ panic: this `Box` is being read, so it cannot be changed here
     |     ^
   it is being read from here:
   --> panic_checked_item_looked_at.sg:23:14
- 23 |     print($"{a.items[0]} {grow(read b)}")
+ 23 |     print($"{a.items[0]} {grow(b)}")
     |              ^

@@ -18,9 +18,9 @@ void drop(shared Node node) {
 void main() {
     var a = new shared Node { value = 1, up = null }
     var w = weak a
-    print(alive(read w))
+    print(alive(w))
     a = new shared Node { value = 2, up = null }     // the first node has no owner left
-    print(alive(read w))
+    print(alive(w))
 
     // A child that looks at its parent.
     var parent = new shared Node { value = 10, up = null }
@@ -40,7 +40,7 @@ void main() {
     var b = new shared Node { value = 3, up = null }
     var wb = weak b
     drop(b)
-    print(alive(read wb))
+    print(alive(wb))
 
     // The owner in a block.
     weak Node? inner = null
@@ -56,9 +56,9 @@ void main() {
     var owners = List<shared Node> { share d, d }
     var wd = weak owners[0]
     _ = owners.removeLast()
-    print(alive(read wd))
+    print(alive(wd))
     owners.clear()
-    print(alive(read wd))
+    print(alive(wd))
 
     // A `T?` that is emptied with `take`.
     shared Node? slot = new shared Node { value = 6, up = null }
@@ -72,7 +72,7 @@ void main() {
     var e = new shared Node { value = 7, up = null }
     var we = weak e
     var again = weak we
-    print(alive(read again))
+    print(alive(again))
     var lookers = List<weak Node> { weak e, weak a }
     for looker in read lookers {
         var owner = share looker

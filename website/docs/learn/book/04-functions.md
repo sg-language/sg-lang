@@ -153,8 +153,9 @@ Most functions only need to look at such a value, or to change it in place, and 
 
 ## `read` and `ref` parameters
 
-`read T` lends a value to look at, and `ref T` lends it to change. The caller writes the same word at the
-call, so a reader of the call sees what can happen to each argument:
+`read T` lends a value to look at, and `ref T` lends it to change. A value given to a `read` parameter is lent
+as it is written, `longest(names)`: the call can do nothing to it. A call that may change a value says so with
+`ref`, `addOne(ref count)`:
 
 ```sg
 void addOne(ref int count) {
@@ -176,9 +177,9 @@ void main() {
     print(count)
 
     var names = List<string> { "ada", "grace", "alan" }
-    print(longest(read names))
+    print(longest(names))
     names.add("barbara")
-    print(longest(read names))
+    print(longest(names))
 }
 ```
 
@@ -201,7 +202,7 @@ void addOne(read int count) {
 
 void main() {
     var count = 1
-    addOne(read count)
+    addOne(count)
     print(count)
 }
 ```
@@ -213,7 +214,7 @@ error: `count` is a `read` borrow and cannot be written through
    |     ^^^^^
 ```
 
-Leaving the word out at the call is an error whose hint is the word:
+Leaving `ref` out at the call is an error whose hint is the word:
 
 ```sg error
 void addOne(ref int count) {
@@ -235,8 +236,9 @@ error: expected `ref int`, found `int`
   hint: lend it with `ref`: `ref count`
 ```
 
-A literal or another value made for the call needs no word when it goes to a `read` parameter:
-`greet("Pasha")` above lends the text for the call. A function can also return a `read string` that looks into
+`read` is not written at a call: `longest(read names)` is an error whose fix takes the word out, so a call is
+written one way. A literal or another value made for the call is lent the same way: `greet("Pasha")` above lends
+the text for the call. A function can also return a `read string` that looks into
 a text it was lent, as `trim()` does. [Ownership](./07-ownership.md) has the rules of moving and borrowing in
 full.
 
@@ -323,7 +325,7 @@ void main() {
     print(value)
 
     var numbers = List<int> { 1, 2, 3, 4, 5, 6 }
-    print(countWhere(read numbers, isEven))
+    print(countWhere(numbers, isEven))
 }
 ```
 
@@ -371,11 +373,11 @@ bool isEven(read int x) {
 void main() {
     var numbers = List<int> { 1, 2, 3, 4, 5, 6 }
     int limit = 3
-    print(countWhere(read numbers, x => x > limit))
-    print(countWhere(read numbers, isEven))
-    print(fold(read numbers, 0, (sum, x) => sum + x))
+    print(countWhere(numbers, x => x > limit))
+    print(countWhere(numbers, isEven))
+    print(fold(numbers, 0, (sum, x) => sum + x))
     int seen = 0
-    print(countWhere(read numbers, x => {
+    print(countWhere(numbers, x => {
         seen += 1
         return x % 3 == 0
     }))
@@ -500,7 +502,7 @@ function with type parameters costs nothing when the program runs, and the progr
 list of types.
 
 A [lambda](#lambdas) given to such a function says a type by what it returns. With
-`List<U> mapAll<T, U>(read List<T> xs, read Func<read T, U> f)`, the call `mapAll(read words, w => w.length())`
+`List<U> mapAll<T, U>(read List<T> xs, read Func<read T, U> f)`, the call `mapAll(words, w => w.length())`
 has `T` as `string`, from the list, and `U` as `nint`, from what the lambda returns; the first value it returns
 says the type, and the values after it are held to it.
 
@@ -513,9 +515,9 @@ error. Each interface in a `where` gives one thing more:
 |---|---|
 | `ICopyable` | be used again after it was given away: it is copied |
 | `IClonable` | `.clone()`, a copy of the whole value |
-| `IEquatable` | `==` and `!=`, `a.equals(read b)`, and `contains` and `indexOf` of a `List<T>` |
+| `IEquatable` | `==` and `!=`, `a.equals(b)`, and `contains` and `indexOf` of a `List<T>` |
 | `IHashable` | be the key of a `HashMap` or an item of a `HashSet`; it is `IEquatable` too |
-| `IComparable` | `<`, `<=`, `>`, `>=`, `a.compare(read b)`, and `sort` of a `List<T>` |
+| `IComparable` | `<`, `<=`, `>`, `>=`, `a.compare(b)`, and `sort` of a `List<T>` |
 | `IFormattable` | be written by `print` and inside `$"..."` |
 | `ISendable` | go to another task: through a `Channel<T>`, out of an `async` function, into a `shared locked T` |
 
@@ -545,9 +547,9 @@ HashMap<K, int> tally<K>(read List<K> keys)
 
 void main() {
     var words = List<string> { "tea", "milk", "tea" }
-    print(countOf(read words, read "tea"))
-    print(tally(read words).get("tea") ?? 0)
-    print(countOf(read List<int> { 1, 2, 1, 1 }, read 1))
+    print(countOf(words, "tea"))
+    print(tally(words).get("tea") ?? 0)
+    print(countOf(List<int> { 1, 2, 1, 1 }, 1))
 }
 ```
 

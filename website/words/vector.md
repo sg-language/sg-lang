@@ -141,7 +141,7 @@ void main() {
     var blocks = (vector byte[16])[4]
     blocks[1] = (vector byte[16])byte[16](2)
     Block[4] same = blocks
-    print(total(read same))
+    print(total(same))
     print($"{Memory.sizeOf<(vector byte[16])[4]>()} {Memory.alignOf<(vector byte[16])[4]>()}")
 }
 ```
@@ -187,7 +187,7 @@ void main() {
     var b = (vector byte[16])byte[16](0x3c)
     var c = unsafe both(a, b)
     print(((byte[16])c)[0])
-    print(unsafe total(read c))
+    print(unsafe total(c))
 }
 ```
 

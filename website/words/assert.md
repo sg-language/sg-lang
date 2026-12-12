@@ -127,7 +127,7 @@ Money total(read List<Money> prices) {
 
 void main() {
     var prices = List<Money> { Money { cents = 450, currency = 'E' }, Money { cents = 1200, currency = 'E' } }
-    var sum = total(read prices)
+    var sum = total(prices)
     assert(sum == Money { cents = 1650, currency = 'E' })
     print(sum)
 }

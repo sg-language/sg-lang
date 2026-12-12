@@ -10,5 +10,5 @@ struct Window<from source> {
 void main() {
     var body = List<byte> { 104, 105 }
     var w = Window { bytes = ref body }
-    w.see(read body)
+    w.see(body)
 }

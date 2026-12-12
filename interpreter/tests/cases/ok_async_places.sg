@@ -74,9 +74,9 @@ async void main() {
     print(sum)
 
     var name = "item".clone()
-    var a = await label(read name, 1)
+    var a = await label(name, 1)
     print(a)
-    print(await label(read name, 2))
+    print(await label(name, 2))
 
     print(await depth(3))
     print(await depth(0))
@@ -94,12 +94,12 @@ async void main() {
     }
 
     var words = List<string> { "ab", "cde" }
-    match await total(read words) {
+    match await total(words) {
         Ok(n) => print($"total {n}")
         Error(e) => print($"error {e}")
     }
     var bad = List<string> { "ab", "bad", "x" }
-    match await total(read bad) {
+    match await total(bad) {
         Ok(n) => print($"total {n}")
         Error(e) => print($"error {e}")
     }

@@ -18,7 +18,7 @@ void main() {
     var wanted = 0
     while got is null {
         wanted += 1
-        got = find(read xs, wanted)
+        got = find(xs, wanted)
     }
     print(got * 10)
 

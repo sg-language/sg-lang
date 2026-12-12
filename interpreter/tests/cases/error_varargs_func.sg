@@ -9,5 +9,5 @@ int twice(int n) {
 
 void main() {
     var format = CString.from("%p\n") ?? panic("no zero byte")
-    _ = unsafe printf(read format, twice)
+    _ = unsafe printf(format, twice)
 }

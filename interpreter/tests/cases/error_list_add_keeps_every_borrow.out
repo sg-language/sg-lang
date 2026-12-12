@@ -4,6 +4,6 @@ error: `a` cannot be changed here: `all` borrows from it and is used again later
     |     ^
   `all` borrowed it here:
   --> error_list_add_keeps_every_borrow.sg:10:27
- 10 |     all.add(Word { text = read a })
-    |                           ^^^^^^
+ 10 |     all.add(Word { text = a })
+    |                           ^
   hint: finish with `all` before this line: a borrow ends at its last use

@@ -2,4 +2,4 @@ error: `startsWith` looks for a `char` or a `read string`, found `formatted text
   --> error_formatted_needle.sg:6:27
  6 |     print(line.startsWith($"select {n}"))
    |                           ^^^^^^^^^^^^^
-  hint: make the `string` and lend it: `read $"select {n}".toString()`; that is where the allocation shows
+  hint: make the `string`: `$"select {n}".toString()`; that is where the allocation shows

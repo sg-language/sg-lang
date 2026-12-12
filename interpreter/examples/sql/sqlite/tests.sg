@@ -32,11 +32,11 @@ Result<List<DbValue>, DbError> readKept(read string address) {
 
 test "a file keeps what a connection wrote" {
     var folder = try Directory.createTemp()
-    var address = $"sqlite:{Path.join(read folder, "kept.db")}".toString()
-    try writeKept(read address)
-    var found = try readKept(read address)
+    var address = $"sqlite:{Path.join(folder, "kept.db")}".toString()
+    try writeKept(address)
+    var found = try readKept(address)
     assert(found.length() == 1 && found[0] is Text(word) && word == "kept")
-    try Directory.deleteAll(read folder)
+    try Directory.deleteAll(folder)
 }
 
 test "a path SQLite cannot open is an error of the connection" {
@@ -64,7 +64,7 @@ test "SQL the driver in memory does not know" {
 test "a value takes the type of its column, as SQLite has it" {
     var db = try inMemory()
     _ = try db.execute("create table t (n integer, word text)")
-    _ = try db.execute("insert into t values (?, ?)", read List<DbValue> { DbValue.Text("12"), DbValue.Integer(7) })
+    _ = try db.execute("insert into t values (?, ?)", List<DbValue> { DbValue.Text("12"), DbValue.Integer(7) })
     var rows = try db.query("select n, word from t")
     assert(try rows.next())
     assert(rows.value(0) is Integer(n) && n == 12)
@@ -101,7 +101,7 @@ Result<IRows*, DbError> failing() {
     var db = try inMemory()
     _ = try db.execute("create table t (n integer)")
     _ = try db.execute("insert into t values (1)")
-    _ = try db.execute("insert into t values (?)", read List<DbValue> { DbValue.Integer(long.MinValue) })
+    _ = try db.execute("insert into t values (?)", List<DbValue> { DbValue.Integer(long.MinValue) })
     return db.query("select abs(n) from t")
 }
 
@@ -136,7 +136,7 @@ test "bytes of four megabytes" {
     for i in 0..(4 << 20) {
         data.add((byte)(i * 31 >> 3 & 0xFF))
     }
-    _ = try db.execute("insert into t values (?)", read List<DbValue> { DbValue.Bytes(data.clone()) })
+    _ = try db.execute("insert into t values (?)", List<DbValue> { DbValue.Bytes(data.clone()) })
     var back = try column(ref db, "select data from t")
     assert(back[0] is Bytes(found) && found == data)
     var lengths = try column(ref db, "select length(data) from t")

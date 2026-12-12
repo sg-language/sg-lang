@@ -8,5 +8,5 @@ double twice<T>(read T shape) where T : IShape {
 }
 
 void main() {
-    print(twice(read 3))
+    print(twice(3))
 }

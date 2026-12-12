@@ -15,15 +15,15 @@ void main() {
     ages["ada"] = 37
     ages["grace"] += 1
     print(ages["ada"] + ages["grace"])
-    print(lookup(read ages, "edsger"))
-    print(lookup(read ages, "nobody"))
+    print(lookup(ages, "edsger"))
+    print(lookup(ages, "nobody"))
     print(ages.contains("ada"))
     print(ages.contains("nobody"))
 
     string key = "grace"
     print(ages[read key])
-    print(ages.remove(read key) ?? 0)
-    print(ages.remove(read key) is null)
+    print(ages.remove(key) ?? 0)
+    print(ages.remove(key) is null)
     print(ages.length())
 
     for item in read ages {

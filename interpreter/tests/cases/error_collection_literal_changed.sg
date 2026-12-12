@@ -4,7 +4,7 @@ struct Word<from source> : ICopyable {
 }
 void main() {
     var text = "hello world, a long text that lives on the heap".clone()
-    var all = List<Word> { Word { text = read text } }
+    var all = List<Word> { Word { text = text } }
     text = "changed to something else entirely".clone()
     print(all[0].text)
 }

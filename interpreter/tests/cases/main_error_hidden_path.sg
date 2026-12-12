@@ -2,11 +2,11 @@
 // not seen, or drives the terminal, is written by its code, the end of a line too.
 Result<void, IoError> main() {
     var name = "\u{1b}]0;mine\u{7}\u{1b}[31mred\r\nerror: a line of its own\u{9b}2J\u{202e}"
-    match Path.joinInside("x", read name) {
+    match Path.joinInside("x", name) {
         Ok(_) => print("joined")
         Error(e) => print($"as text: {e}")
     }
-    var joined = try Path.joinInside("x", read name)
+    var joined = try Path.joinInside("x", name)
     print(joined)
     return Ok()
 }

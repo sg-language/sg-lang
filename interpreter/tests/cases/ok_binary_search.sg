@@ -29,7 +29,7 @@ void main() {
     print($"{xs.lowerBound(7)} {xs.upperBound(7)}")
     print($"{xs.lowerBound(8)} {xs.upperBound(8)}")
     print($"{xs.lowerBound(0)} {xs.upperBound(99)}")
-    print(between(read xs, 7, 15))
+    print(between(xs, 7, 15))
 
     // Every value, found or not, against a search that looks at each item.
     var all = true
@@ -81,7 +81,7 @@ void main() {
     var names = List<string> { "grace", "ada", "edsger", "barbara", "alan" }
     names.sort()
     string wanted = "edsger"
-    print(names.binarySearch(read wanted) ?? -1)
+    print(names.binarySearch(wanted) ?? -1)
     print(names.binarySearch("linus") is null)
     print(names.lowerBound("b"))
 
@@ -94,8 +94,8 @@ void main() {
     }
     versions.sort()
     var v110 = Version { major = 1, minor = 10 }
-    print(versions.binarySearch(read v110) ?? -1)
+    print(versions.binarySearch(v110) ?? -1)
     var v15 = Version { major = 1, minor = 5 }
-    print(versions.binarySearch(read v15) is null)
-    print(versions.lowerBound(read v15))
+    print(versions.binarySearch(v15) is null)
+    print(versions.lowerBound(v15))
 }

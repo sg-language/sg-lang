@@ -13,7 +13,7 @@ library: ../docs/library/collections.md#slices
 |---|---|
 | `read T[]` | a slice to look at: a pointer and a length |
 | `ref T[]` | a slice whose items may be written, sorted or turned round |
-| `read xs`, `ref xs` | a whole list or array, lent as a slice |
+| `xs`, `ref xs` | a whole list or array, lent as a slice: as it is to look at, with `ref` to write |
 | `xs[a..b]`, `xs[..b]`, `xs[a..]`, `xs[..]` | a part, to look at; the item at `b` is not in it |
 | `xs[^2..]`, `xs[1..^1]` | ends counted from the end |
 | `ref xs[a..b]` | a part, to write |
@@ -31,8 +31,8 @@ up to the owner.
 
 `T[]` alone is not a type, since a slice never owns anything. A list that owns its items is a `List<T>`, and a
 fixed number of them is an array, `T[4]`. A function that only needs the items takes `read T[]` or `ref T[]`, and
-then takes a list, an array and any part of either. The call says what it lends: `read xs` the whole, `xs[1..3]`
-a part (a range is already a borrow), and `ref xs[1..3]` a part to write.
+then takes a list, an array and any part of either. A call gives the whole as `xs` and a part as `xs[1..3]`, and
+writes `ref` where the items may be written: `ref xs`, `ref xs[1..3]`.
 
 A slice is a borrow, and the compiler checks it as one. While a slice is still used, the list it looks at cannot
 grow, be cleared or end, since its items could move or be freed. Two `ref` slices of one list may be held at once
@@ -61,8 +61,8 @@ int total(read int[] values) {
 void main() {
     var list = List<int> { 1, 2, 3, 4, 5 }
     var array = int[4] { 10, 20, 30, 40 }
-    print(total(read list))
-    print(total(read array))
+    print(total(list))
+    print(total(array))
     print(total(list[1..3]))
     print(total(array[^2..]))
 }
@@ -203,9 +203,9 @@ void main() {
         Order { customer = "grace", amount = 300 },
         Order { customer = "linus", amount = 80 }
     }
-    print(sum(read orders))
+    print(sum(orders))
     discount(ref orders[1..], 50)
-    print(sum(read orders))
+    print(sum(orders))
     print(orders[^1].amount)
 }
 ```
@@ -256,11 +256,11 @@ read int[]? firstRun(read int[] items, int value) {
 
 void main() {
     var xs = List<int> { 4, 7, 7, 7, 2 }
-    var run = firstRun(read xs, 7)
+    var run = firstRun(xs, 7)
     if run is not null {
         print($"{run.length()} at {run}")
     }
-    print(firstRun(read xs, 9) is null)
+    print(firstRun(xs, 9) is null)
 }
 ```
 
@@ -343,7 +343,7 @@ int total(int[] values) {
 
 void main() {
     var xs = List<int> { 1, 2, 3 }
-    print(total(read xs))
+    print(total(xs))
 }
 ```
 
@@ -358,7 +358,7 @@ error: `int[]` is not a type on its own: a slice only looks at items that someth
 In C# `int[]` is an array that owns its items. In SG it would be a window with no owner, so `read` or `ref` is
 written.
 
-### A list given without `read`
+### `read` in front of a list that is lent
 
 ```sg error
 int total(read int[] values) {
@@ -371,16 +371,16 @@ int total(read int[] values) {
 
 void main() {
     var xs = List<int> { 1, 2, 3 }
-    print(total(xs))
+    print(total(read xs))
 }
 ```
 
 ```text
-error: expected `read int[]`, found `List<int>`
+error: an argument given to a `read int[]` parameter is lent, so `read` is not written in front of it
   --> example.sg:11:17
- 11 |     print(total(xs))
-    |                 ^^
-  hint: lend it with `read`: `read xs`
+ 11 |     print(total(read xs))
+    |                 ^^^^^^^
+  hint: `xs`
 ```
 
 ### Changing a list a slice still looks at
@@ -440,7 +440,7 @@ void tidy(read int[] values) {
 
 void main() {
     var xs = List<int> { 5, 3, 8, 1 }
-    tidy(read xs)
+    tidy(xs)
     print(xs)
 }
 ```

@@ -6,22 +6,22 @@ Result<void, IoError> main(List<string> args) {
     var path = $"{args[0]}/data.bin".toString()
 
     // Bytes go out as they are, through the same buffer as text.
-    var out = try File.create(read path)
+    var out = try File.create(path)
     byte[4] head = byte[4] { 0x47, 0x49, 0x46, 0x00 }
-    try out.writeBytes(read head)
+    try out.writeBytes(head)
     var values = List<byte> {}
     for i in 0..300 {
         values.add((byte)(i % 256))
     }
-    try out.writeBytes(read values)
+    try out.writeBytes(values)
     try out.writeBytes(values[0..0])
     try out.write("tail\n")
     try out.close()
-    var whole = try File.readBytes(read path)
+    var whole = try File.readBytes(path)
     print($"written: {whole.length()} bytes, first {whole[0]} {whole[1]} {whole[2]} {whole[3]}")
 
     // `readBytes` fills the buffer unless the end comes first, and says how many it put in.
-    var reader = try File.open(read path)
+    var reader = try File.open(path)
     byte[100] buffer = byte[100]
     nint total = 0
     var pieces = 0
@@ -39,7 +39,7 @@ Result<void, IoError> main(List<string> args) {
     print($"at the end: {last}")
 
     // Into a part of a list: what is read lands in the list.
-    var again = try File.open(read path)
+    var again = try File.open(path)
     var into = List<byte> { 9, 9, 9, 9, 9, 9 }
     var got = try again.readBytes(ref into[1..5])
     print($"into a range: {got} {into}")
@@ -50,8 +50,8 @@ Result<void, IoError> main(List<string> args) {
 
     // Bytes and lines from one reader: a line starts where the bytes stopped.
     var text = $"{args[0]}/mixed.txt".toString()
-    try File.writeText(read text, "ab\ncd\nef\n")
-    var mixed = try File.open(read text)
+    try File.writeText(text, "ab\ncd\nef\n")
+    var mixed = try File.open(text)
     byte[4] four = byte[4]
     _ = try mixed.readBytes(ref four)
     print($"four bytes: {four}")
@@ -63,8 +63,8 @@ Result<void, IoError> main(List<string> args) {
     // A text that is not UTF-8 is told from the start of the file, bytes read before included.
     var bad = $"{args[0]}/bad.txt".toString()
     byte[6] badBytes = byte[6] { 0x61, 0x62, 0x0a, 0x63, 0xff, 0x0a }
-    try File.writeBytes(read bad, read badBytes)
-    var badReader = try File.open(read bad)
+    try File.writeBytes(bad, badBytes)
+    var badReader = try File.open(bad)
     byte[3] skip = byte[3]
     _ = try badReader.readBytes(ref skip)
     match badReader.readLine(ref line) {
@@ -74,35 +74,35 @@ Result<void, IoError> main(List<string> args) {
 
     // A writer that appends: what the file holds stays, and a missing file is made.
     var log = $"{args[0]}/log.txt".toString()
-    try File.writeText(read log, "first\n")
-    var adding = try File.openAppend(read log)
+    try File.writeText(log, "first\n")
+    var adding = try File.openAppend(log)
     try adding.writeLine("second")
     try adding.writeBytes("third\n".asBytes())
     try adding.close()
-    var more = try File.openAppend(read log)
+    var more = try File.openAppend(log)
     try more.writeLine("fourth")
     try more.close()
-    print(try File.readText(read log))
+    print(try File.readText(log))
     var fresh = $"{args[0]}/fresh.txt".toString()
-    var made = try File.openAppend(read fresh)
+    var made = try File.openAppend(fresh)
     try made.writeLine("made by openAppend")
     try made.close()
-    print(try File.readText(read fresh))
+    print(try File.readText(fresh))
 
     // 64 KB and more at once: what waits in the buffer goes first.
     var big = $"{args[0]}/big.bin".toString()
-    var large = try File.create(read big)
+    var large = try File.create(big)
     try large.write("<")
     var lots = List<byte> {}
     for i in 0..70000 {
         lots.add((byte)(i % 7))
     }
-    try large.writeBytes(read lots)
+    try large.writeBytes(lots)
     try large.write(">")
     try large.close()
-    var back = try File.readBytes(read big)
+    var back = try File.readBytes(big)
     print($"big: {back.length()} bytes, {back[0]} {back[1]} {back[70000]} {back[70001]}")
-    var bigReader = try File.open(read big)
+    var bigReader = try File.open(big)
     var bigBuffer = List<byte> {}
     for _ in 0..70005 {
         bigBuffer.add(0)
@@ -111,8 +111,8 @@ Result<void, IoError> main(List<string> args) {
     print($"big read: {bigGot}, last {bigBuffer[70001]}")
 
     // The errors a program tells apart.
-    show(File.openAppend(read args[0]))
-    show(File.openAppend(read $"{args[0]}/no/such/folder.txt".toString()))
+    show(File.openAppend(args[0]))
+    show(File.openAppend($"{args[0]}/no/such/folder.txt".toString()))
     return Ok()
 }
 

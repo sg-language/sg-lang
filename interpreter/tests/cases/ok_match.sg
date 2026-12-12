@@ -81,10 +81,10 @@ string describe(read Token t) {
 void main() {
     print(sum())
     print(firstNumber())
-    print(describe(read Token.Number(3)))
-    print(describe(read Token.Number(4)))
-    print(describe(read Token.Plus))
-    print(describe(read Token.End))
+    print(describe(Token.Number(3)))
+    print(describe(Token.Number(4)))
+    print(describe(Token.Plus))
+    print(describe(Token.End))
 
     // The names of a pattern do not leak: after the block, `v` may name another variable.
     var token = Token.Number(1)

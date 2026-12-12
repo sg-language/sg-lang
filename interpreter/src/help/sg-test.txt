@@ -163,7 +163,7 @@ EXAMPLES
              }
 
              public int total(read this) {
-                 return sum(read this.counts)
+                 return sum(this.counts)
              }
          }
 
@@ -178,7 +178,7 @@ EXAMPLES
      The file shop/stock/tests.sg:
 
          test "the sum of nothing is 0" {
-             assert(sum(read List<int>()) == 0)
+             assert(sum(List<int>()) == 0)
          }
 
          test "a new shelf is empty" {
@@ -223,7 +223,7 @@ EXAMPLES
          $ sg test shop/stock/tests.sg
          error: there is no function named `sum`
            --> shop/stock/tests.sg:2:12
-          2 |     assert(sum(read List<int>()) == 0)
+          2 |     assert(sum(List<int>()) == 0)
             |            ^^^
            hint: `sum` is in `shop/stock/shelf.sg`; the files of a folder are one program: name the folder, `shop/stock`, in place of the file
 

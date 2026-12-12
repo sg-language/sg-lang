@@ -31,7 +31,7 @@ void main() {
         print("getopt: not in the C library of Windows")
     } else {
         var list = List<string> { "tool", "-v", "-o", "out.txt", "-x", "in.txt" }
-        var argv = words(read list)
+        var argv = words(list)
         var options = CString.from("vo:") ?? return
         // From the first word on, whatever an earlier scan left: the C libraries of Linux (glibc,
         // musl) begin anew at `optind = 0`, and keep from an earlier scan of the same process, at
@@ -43,7 +43,7 @@ void main() {
             optind = OperatingSystem.isLinux() ? 0 : 1
         }
         while true {
-            int found = unsafe getopt((int)list.length(), argv, read options)
+            int found = unsafe getopt((int)list.length(), argv, options)
             if found == -1 {
                 break
             }

@@ -1,5 +1,0 @@
-void main() {
-    var xs = List<int>()
-    var ys = List<int> { 1 }
-    xs.addAll(ys)
-}

@@ -11,5 +11,5 @@ void announce(read string name) {
 
 void main() {
     var job = Job { name = "backup", onDone = announce }
-    job.onDone(read job.name)
+    job.onDone(job.name)
 }

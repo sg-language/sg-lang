@@ -97,10 +97,10 @@ void main() {
     nodes.add(new Box<int> { held = 1, tag = 30 })
     nodes.add(new Box<string> { held = "text", tag = 500 })
     nodes.add(new Link { id = 4000, next = new Leaf.Held(1) })
-    print(sum(read nodes))
+    print(sum(nodes))
     nodes[1].setNext(new Leaf.Held(5))
     nodes[0].setNext(new Box<string> { held = "gone", tag = 9 })
-    print(sum(read nodes))
+    print(sum(nodes))
     var last = nodes.removeLast()
     if last is not null {
         print(last.depth())

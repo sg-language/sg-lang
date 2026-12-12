@@ -4,6 +4,6 @@ error: `text` cannot be changed here: `word` borrows from it and is used again l
     |     ^^^^
   `word` borrowed it here:
   --> error_carrier_outlives_source.sg:11:22
- 11 |     var word = first(read text)
-    |                      ^^^^^^^^^
+ 11 |     var word = first(text)
+    |                      ^^^^
   hint: finish with `word` before this line: a borrow ends at its last use

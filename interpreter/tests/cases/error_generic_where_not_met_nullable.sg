@@ -5,5 +5,5 @@ void show<T>(read T value) where T : IFormattable {
 
 void main() {
     int? missing = null
-    show(read missing)
+    show(missing)
 }

@@ -80,7 +80,7 @@ void main() {
         print((int)level)
     }
     print(Level.Low < Level.Middle)
-    print(Level.High.compare(read Level.Low))
+    print(Level.High.compare(Level.Low))
     var blocks = List<Block> { Block.Trailer, Block.Image, Block.Extension }
     blocks.sort()
     print(blocks)
@@ -91,5 +91,5 @@ void main() {
     counts.add(Block.Trailer, 1)
     print(counts[Block.Image])
     var trailer = Block.Trailer
-    print(numberOf(read trailer))
+    print(numberOf(trailer))
 }

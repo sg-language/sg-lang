@@ -13,8 +13,8 @@ struct Counter {
 void main() {
     var a = new CounterRef { count = 1 }
     var b = new CounterRef { count = 2 }
-    a.addFrom(read b)
+    a.addFrom(b)
     print(a.count)
     var c = share a
-    a.addFrom(read c)
+    a.addFrom(c)
 }

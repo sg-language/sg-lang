@@ -12,5 +12,5 @@ void main() {
     File g = File { path = "mine" }
     print(g.path)
     print(hostsThere())
-    print(std.File.exists(read "/no/such/file"))
+    print(std.File.exists("/no/such/file"))
 }

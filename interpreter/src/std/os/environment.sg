@@ -17,6 +17,6 @@ public struct Environment {
         if !System.variable(name, ref bytes) {
             return Error(VariableError.Missing)
         }
-        return Ok(System.nameText(read bytes))
+        return Ok(System.nameText(bytes))
     }
 }

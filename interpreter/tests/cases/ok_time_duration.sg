@@ -28,7 +28,7 @@ void main() {
     // Compared, kept in a set and sorted like any value that is `IComparable` and `IHashable`.
     print(half < second)
     print(half == Duration.fromMicroseconds(500000))
-    print(second.compare(read half))
+    print(second.compare(half))
     var spans = List<Duration> { second, Duration.fromNanoseconds(5), half }
     spans.sort()
     print(spans)

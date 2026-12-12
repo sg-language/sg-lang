@@ -61,7 +61,7 @@ Result<void, IoError> main() {
     var listener = try TcpListener.bind("127.0.0.1:0")
     var address = $"127.0.0.1:{listener.port()}".toString()
     var server = Task.run(serve, listener)
-    try ask(read address)
+    try ask(address)
     var said = try server.wait()
     print($"{said} words")
     var typed = try words(ref Stdin)
@@ -73,7 +73,7 @@ Result<void, IoError> main() {
         var other = try TcpListener.bind("127.0.0.1:0")
         var at = $"127.0.0.1:{other.port()}".toString()
         var task = Task.run(whole, other, limit)
-        try send(read at, "0123456789abc")
+        try send(at, "0123456789abc")
         match task.wait() {
             Ok(text) => print(text)
             Error(cause) => print($"limit {limit}: {cause}")

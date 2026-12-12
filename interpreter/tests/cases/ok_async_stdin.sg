@@ -9,7 +9,7 @@ async Result<void, IoError> main() {
     var source = CancellationSource()
     var token = source.token()
     source.cancel()
-    if await Stdin.readLineAsync(ref line, read token) is Error(cause) {
+    if await Stdin.readLineAsync(ref line, token) is Error(cause) {
         print(cause)
     }
     var rest = try await Stdin.readTextAsync()

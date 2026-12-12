@@ -45,7 +45,7 @@ public struct ChaCha20Poly1305 : IDisposable, IFormattable {
     // (`Memory.zeroSecurely(ref secret)`).
     public ChaCha20Poly1305 create(read byte[32] secret) {
         var held = List<byte>.repeat(0, 32)
-        held.copyFrom(read secret)
+        held.copyFrom(secret)
         return ChaCha20Poly1305 { secret = held }
     }
 
@@ -62,7 +62,7 @@ public struct ChaCha20Poly1305 : IDisposable, IFormattable {
         // The tag through a place of its own: a C function is given one address of `sealed`.
         var tag = byte[16]
         unsafe Hacl_AEAD_Chacha20Poly1305_encrypt(sealed.pointer(), tag.pointer(), plain.pointer(), (uint)length, extra.pointer(), (uint)extra.length(), this.secret.pointer(), nonce.pointer())
-        sealed[length..].copyFrom(read tag)
+        sealed[length..].copyFrom(tag)
     }
 
     // Opens what `seal` made into `plain`, which has 16 bytes fewer than `sealed`: any other

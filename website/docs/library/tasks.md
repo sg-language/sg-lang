@@ -181,7 +181,7 @@ panic as a task unwinds. On Windows on Arm every panic ends the program.
 ```sg
 async void work(string name, int ms) {
     var own = CancellationSource()
-    if await Task.delay(ms, read own.token()) is Error(_) {
+    if await Task.delay(ms, own.token()) is Error(_) {
         print($"{name} was cut")
         return
     }
@@ -201,7 +201,7 @@ async void main() {
     open.add(work("quick", 50))
     open.add(work("slow", 5000))
     var grace = CancellationSource.after(500)
-    if await open.whenAll(read grace.token()) is Error(_) {
+    if await open.whenAll(grace.token()) is Error(_) {
         print("the tasks left were cut, and have ended")
     }
 }
@@ -238,7 +238,7 @@ clients misbehave or the machine is asked to stop, and none of them costs a serv
   silent longer; set only when a request begins (nothing of one waits in the buffer) it also closes one that
   sends a request a byte at a time. Setting a later time is one atomic write.
 - **A graceful end.** On a signal the accept loop stops (its token is cancelled), and `await
-  group.whenAll(read grace)` waits for the connections that are open; once `grace` is cancelled it cuts
+  group.whenAll(grace)` waits for the connections that are open; once `grace` is cancelled it cuts
   those left, and still waits for them to end. Each connection goes out by its own error, so nothing is left
   half written.
 
@@ -248,7 +248,7 @@ locked values it shared was not half changed, since a panic inside a `lock` bloc
 A request is read where it lies: `conn.reader()` gives a block that starts at 4 KB and grows only as far as a
 request needs, `buffered()` lends it, the parser takes what is whole, `consume(n)` gives that out, and
 `fillAsync` reads more ([Reading from the block](files.md#reading-from-the-block)). An answer made of a head and a
-body built apart goes out with `sendPiecesAsync(read pieces)`, a `List<read byte[]>` cleared and filled again in
+body built apart goes out with `sendPiecesAsync(pieces)`, a `List<read byte[]>` cleared and filled again in
 every round, with no copy into one buffer.
 
 An error of one connection stays in its task: the group takes tasks that give nothing, so the function of the
@@ -261,7 +261,7 @@ async Result<void, IoError> serve(TcpStream conn, int idleLimit) {
     var buffer = byte[4096](0)
     while true {
         idle.cancelAfter(idleLimit)
-        var n = try await conn.readBytesAsync(ref buffer, read token)
+        var n = try await conn.readBytesAsync(ref buffer, token)
         if n == 0 {
             return Ok()
         }
@@ -272,29 +272,29 @@ async Result<void, IoError> serve(TcpStream conn, int idleLimit) {
 async void connection(TcpStream conn) {
     if await serve(conn, 30000) is Error(e) {
         var line = $"a connection ended: {e}".toString()
-        Log.warn(read line)
+        Log.warn(line)
     }
 }
 
 async Result<void, IoError> listen(read string address, read CancellationToken stop) {
-    var listener = try TcpListener.bind(read address)
+    var listener = try TcpListener.bind(address)
     var group = TaskGroup(10000)
-    while await group.whenRoom(read stop) is Ok {
-        match await listener.acceptAsync(read stop) {
+    while await group.whenRoom(stop) is Ok {
+        match await listener.acceptAsync(stop) {
             Ok(conn) => group.add(connection(conn))
             Error(Cancelled(_)) => break
             Error(_) => await Task.delay(10)
         }
     }
     var grace = CancellationSource.after(10000)
-    _ = await group.whenAll(read grace.token())
+    _ = await group.whenAll(grace.token())
     return Ok()
 }
 
 async void main() {
     // Told to stop after a moment, where a server is told by a signal.
     var stop = CancellationSource.after(100)
-    if await listen("127.0.0.1:0", read stop.token()) is Ok {
+    if await listen("127.0.0.1:0", stop.token()) is Ok {
         print("stopped")
     }
 }
@@ -325,7 +325,7 @@ it ends once every sender has ended and nothing is left.
 | `for item in jobs` | Receives until then |
 | `sendAsync(item)`, `receiveAsync()` | The same in an async function, awaited |
 
-A token may come last on all four (`tx.send(x, read token)`), which then give a `Result` whose error is `Cancelled`:
+A token may come last on all four (`tx.send(x, token)`), which then give a `Result` whose error is `Cancelled`:
 `Result<bool, Cancelled>` for `send`. An item is never a `T?`, nor a `CFunc`, which can be `null` too, since `null`
 means the end.
 
@@ -378,7 +378,7 @@ It prints:
 | `channel.receive() as item => ...` | Chosen when an item is there; `item` is a `T`, `as _` drops it |
 | `sender.send(item) => ...` | Chosen when the item went in; a local variable sent keeps its value if another arm is chosen |
 | `ended => ...` | Every channel of the `select` has ended: no sender left and nothing in it, or no receiver left. Required |
-| `select (read token) { ... cancelled => ... }` | Gives up once the token is cancelled; `cancelled` is then required |
+| `select (token) { ... cancelled => ... }` | Gives up once the token is cancelled; `cancelled` is then required |
 | `await select { ... }` | The same in an async function |
 
 An arm whose channel has ended is never chosen, so a loop over several channels ends at `ended` once all have.
@@ -394,7 +394,7 @@ void main() {
     var answers = Channel<string>(1)
     var giver = Task.run(slow, answers.sender())
     var limit = CancellationSource.after(20)
-    var got = select (read limit.token()) {
+    var got = select (limit.token()) {
         answers.receive() as text => text
         ended => "no answer"
         cancelled => "gave up after 20 ms"
@@ -423,7 +423,7 @@ A value that several tasks own and change. What it holds follows the thread rule
 | `lock a as x, b as y { ... }` | Takes two together, in a fixed order |
 | `lock v as c when condition { ... }` | Waits, with the lock let go, until the condition holds |
 | `await lock v as c when condition { ... }` | The same in an async function |
-| `lock (read token) v as c when condition { ... } cancelled { ... }` | Gives up once the token is cancelled, if the condition still fails, and runs `cancelled` without the lock |
+| `lock (token) v as c when condition { ... } cancelled { ... }` | Gives up once the token is cancelled, if the condition still fails, and runs `cancelled` without the lock |
 
 A `lock` block waits for no other lock, task or channel: no other `lock`, no `wait`, no send or receive, and no call
 of a function that does one, followed through the calls, those the language makes for you too (`==` calls `equals`,
@@ -606,16 +606,16 @@ async void main() {
     var source = CancellationSource()
     var token = source.token()
     var xs = List<int> { 1, 2, 3 }
-    print(sum(read xs, read token) ?? -1)
+    print(sum(xs, token) ?? -1)
     source.cancel()
-    match sum(read xs, read token) {
+    match sum(xs, token) {
         Ok(total) => print(total)
         Error(Cancelled(_)) => print("stopped")
         Error(cause) => print(cause)
     }
     var deadline = CancellationSource.after(10)
     var waiting = deadline.token()
-    match await Task.delay(1000, read waiting) {
+    match await Task.delay(1000, waiting) {
         Ok => print("waited")
         Error(_) => print("cut short")
     }

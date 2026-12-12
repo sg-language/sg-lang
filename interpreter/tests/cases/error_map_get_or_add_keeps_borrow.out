@@ -4,6 +4,6 @@ error: `text` cannot be changed here: `map` borrows from it and is used again la
     |     ^^^^
   `map` borrowed it here:
   --> error_map_get_or_add_keeps_borrow.sg:8:43
- 8 |     var w = map.getOrAdd(1, Word { text = read text })
-   |                                           ^^^^^^^^^
+ 8 |     var w = map.getOrAdd(1, Word { text = text })
+   |                                           ^^^^
   hint: finish with `map` before this line: a borrow ends at its last use

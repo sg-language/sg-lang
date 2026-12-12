@@ -11,6 +11,6 @@ struct Header {
 
 void main() {
     var bytes = byte[8](0)
-    var header = Header.fromBytes(read bytes[..])
+    var header = Header.fromBytes(bytes[..])
     print(header.size)
 }

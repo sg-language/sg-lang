@@ -21,20 +21,20 @@ int countIf<T>(read List<T> xs, read Func<read T, bool> keep) {
 
 // Passed on as it is, to a function and to itself.
 int passOn(read List<int> xs, read Func<read int, bool> keep) {
-    return countIf(read xs, keep)
+    return countIf(xs, keep)
 }
 
 void walk(read Tree t, read Func<read int, void> visit) {
-    visit(read t.value)
+    visit(t.value)
     for k in read t.kids {
-        walk(read k, visit)
+        walk(k, visit)
     }
 }
 
 // A lambda written in a function given one, which calls the one it was given.
 int sumBy(read Tree t, read Func<read int, int> weigh) {
     var total = 0
-    walk(read t, v => total += weigh(v))
+    walk(t, v => total += weigh(v))
     return total
 }
 
@@ -83,7 +83,7 @@ read int firstOf(read List<int> xs, read Func<read int, bool> keep) {
             return x
         }
     }
-    return read xs[0]
+    return xs[0]
 }
 
 bool isOdd(read int x) {
@@ -95,14 +95,14 @@ struct Acc {
     List<int> seen
 
     void add(ref this, read List<int> xs) {
-        each(read xs, x => {
+        each(xs, x => {
             this.total += x
             this.seen.add(x * 10)
         })
     }
 
     int countBig(read List<int> xs, read Func<read int, bool> keep) {
-        return countIf(read xs, keep)
+        return countIf(xs, keep)
     }
 }
 
@@ -115,44 +115,44 @@ void each(read List<int> xs, read Func<read int, void> does) {
 void main() {
     var xs = List<int> { 1, 5, 7, 12 }
     var limit = 4
-    print(countIf(read xs, x => x > limit))
-    print(passOn(read xs, x => x % 2 == 1))
+    print(countIf(xs, x => x > limit))
+    print(passOn(xs, x => x % 2 == 1))
     var names = List<string> { "ab", "abc", "abcd" }
-    print(countIf(read names, s => s.length() >= 3))
+    print(countIf(names, s => s.length() >= 3))
     // A lambda in a lambda, which reads the parameter of the one around it.
-    print(countIf(read xs, x => countIf(read names, s => s.length() == x) > 0 || x == limit + 3))
-    print(sumChecked(read xs, x => x < 10 ? Ok(x) : Error($"too big: {x}".toString())) ?? -1)
-    print(sumChecked(read xs, x => Ok(x * 2)) ?? -1)
+    print(countIf(xs, x => countIf(names, s => s.length() == x) > 0 || x == limit + 3))
+    print(sumChecked(xs, x => x < 10 ? Ok(x) : Error($"too big: {x}".toString())) ?? -1)
+    print(sumChecked(xs, x => Ok(x * 2)) ?? -1)
 
     var leaf1 = Tree { value = 3, kids = List<Tree>() }
     var leaf2 = Tree { value = 4, kids = List<Tree>() }
     var mid = Tree { value = 2, kids = List<Tree> { leaf1, leaf2 } }
     var root = Tree { value = 1, kids = List<Tree> { mid } }
     var sum = 0
-    walk(read root, v => sum += v)
+    walk(root, v => sum += v)
     print(sum)
-    print(sumBy(read root, v => v * v))
+    print(sumBy(root, v => v * v))
 
     var joined = ""
-    eachName(read names, name => {
+    eachName(names, name => {
         joined.write(name)
         joined.write(";")
     })
     print(joined)
-    print(fold(read xs, 0, (a, b) => a + b))
-    print(fold(read xs, 1, (a, b) => a * b % 1000))
+    print(fold(xs, 0, (a, b) => a + b))
+    print(fold(xs, 1, (a, b) => a * b % 1000))
     var made = 0
     print(twice(() => {
         made += 1
         return made * 10
     }))
-    print(best(read xs, x => x != 12, x => x * 3))
-    print(firstOf(read xs, x => x > 6))
+    print(best(xs, x => x != 12, x => x * 3))
+    print(firstOf(xs, x => x > 6))
     // A named function goes to a `read Func` as it is (choice 3015).
-    print(countIf(read xs, isOdd))
+    print(countIf(xs, isOdd))
 
     // `break` and `continue` of the lambda's own loops; `return` leaves the lambda only.
-    print(countIf(read xs, x => {
+    print(countIf(xs, x => {
         var steps = 0
         for i in 0..100 {
             if i % 2 == 0 {
@@ -170,8 +170,8 @@ void main() {
     }))
 
     var acc = Acc { total = 0, seen = List<int>() }
-    acc.add(read xs)
+    acc.add(xs)
     print(acc.total)
     print(acc.seen[3])
-    print(Acc.countBig(read xs, x => x > acc.total / 5))
+    print(Acc.countBig(xs, x => x > acc.total / 5))
 }

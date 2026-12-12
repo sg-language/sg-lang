@@ -1,4 +1,4 @@
 error: this lambda does not return a value on every path; it must return `bool`
-  --> error_lambda_returns.sg:14:28
- 14 |     print(countIf(read xs, x => {
-    |                            ^^^^^^
+  --> error_lambda_returns.sg:14:23
+ 14 |     print(countIf(xs, x => {
+    |                       ^^^^^^

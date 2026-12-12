@@ -5,7 +5,7 @@ struct Box {
 void main() {
     var box = new shared locked Box { value = 1 }
     var source = CancellationSource()
-    lock (read source.token()) box as b {
+    lock (source.token()) box as b {
         b.value += 1
     } cancelled {
         print("never")

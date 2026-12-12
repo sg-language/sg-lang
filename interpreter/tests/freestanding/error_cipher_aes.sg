@@ -7,10 +7,10 @@ extern {
 
 export void start() {
     var secret = byte[16]
-    var key = Aes128Gcm(read secret)
+    var key = Aes128Gcm(secret)
     var nonce = byte[12]
     var sealed = byte[16]
-    key.seal(read nonce, "".asBytes(), "".asBytes(), ref sealed)
+    key.seal(nonce, "".asBytes(), "".asBytes(), ref sealed)
 }
 
 void onPanic(read string message) {

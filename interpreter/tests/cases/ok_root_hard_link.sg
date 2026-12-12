@@ -27,26 +27,26 @@ void shown(read string what, Result<string, IoError> result) {
 
 Result<void, IoError> main() {
     var base = try Directory.createTemp()
-    var site = Path.join(read base, "site")
-    var outside = Path.join(read base, "outside.txt")
-    try Directory.create(read site)
-    try File.writeText(read outside, "outside")
-    try File.createHardLink(read outside, read Path.join(read site, "hard.txt"))
-    try File.createLink(read outside, read Path.join(read site, "soft.txt"))
-    var root = try Directory.openRoot(read site)
+    var site = Path.join(base, "site")
+    var outside = Path.join(base, "outside.txt")
+    try Directory.create(site)
+    try File.writeText(outside, "outside")
+    try File.createHardLink(outside, Path.join(site, "hard.txt"))
+    try File.createLink(outside, Path.join(site, "soft.txt"))
+    var root = try Directory.openRoot(site)
 
     // The symbolic link leads out and is refused; the hard link is the file itself.
-    shown("through the symbolic link", textOf(read root, "soft.txt"))
-    shown("through the hard link", textOf(read root, "hard.txt"))
+    shown("through the symbolic link", textOf(root, "soft.txt"))
+    shown("through the hard link", textOf(root, "hard.txt"))
 
     // `create` empties the file the name stands for and `openAppend` writes after it.
-    try put(read root, "hard.txt", "written in the root")
-    try add(read root, "hard.txt", ", and more")
-    print($"outside now: {try File.readText(read outside)}")
+    try put(root, "hard.txt", "written in the root")
+    try add(root, "hard.txt", ", and more")
+    print($"outside now: {try File.readText(outside)}")
 
     // Removing the name inside leaves the file outside.
     try root.delete("hard.txt")
-    print($"inside: {root.exists("hard.txt")}, outside: {File.exists(read outside)}")
-    try Directory.deleteAll(read base)
+    print($"inside: {root.exists("hard.txt")}, outside: {File.exists(outside)}")
+    try Directory.deleteAll(base)
     return Ok()
 }

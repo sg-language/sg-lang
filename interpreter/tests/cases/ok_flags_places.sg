@@ -79,7 +79,7 @@ void main() {
     print(mode)
     grant(ref mode, Mode.Sticky | Mode.Exec)
     print(mode)
-    print(reads(read mode))
+    print(reads(mode))
     print(mode.writable())
     print(mode.without(Mode.ReadWrite))
     mode.drop(Mode.Exec)

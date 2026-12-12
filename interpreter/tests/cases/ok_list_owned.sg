@@ -71,9 +71,9 @@ void main() {
     print(xs[0] + xs[3])
     xs[1] = 20
     xs[2] += 5
-    print(sum(read xs))
+    print(sum(xs))
     doubleAll(ref xs)
-    print(sum(read xs))
+    print(sum(xs))
     print(xs.get(1) ?? -1)
     print(xs.get(10) ?? -1)
     var missing = xs.get(-1)
@@ -86,8 +86,8 @@ void main() {
     for x in read xs {
         print(x)
     }
-    print(itemAt(read xs, 0) ?? -1)
-    print(itemAt(read xs, 9) is Error(_))
+    print(itemAt(xs, 0) ?? -1)
+    print(itemAt(xs, 9) is Error(_))
     xs.clear()
     print(xs.length())
     print(xs.removeLast() is null)
@@ -153,7 +153,7 @@ void main() {
     tree.children.add(Node { value = 2, children = List<Node>() })
     tree.children.add(Node { value = 3, children = List<Node>() })
     tree.children[0].children.add(Node { value = 4, children = List<Node>() })
-    print(count(read tree))
+    print(count(tree))
 
     var numbers = List<int> { 30, 10, 20, 10 }
     print(numbers.indexOf(10) ?? -1)
@@ -167,7 +167,7 @@ void main() {
     print(sorted.contains("alan"))
     print(sorted.indexOf("ada") ?? -1)
     sorted.sort()
-    print(string.join(", ", read sorted))
+    print(string.join(", ", sorted))
     print("a:b".indexOf(':') ?? -1)
 
     print(numbers[4])

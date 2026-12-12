@@ -12,5 +12,5 @@ int countIf(read List<int> xs, read Func<read int, bool> keep) {
 void main() {
     var xs = List<int> { 1 }
     var x = 3
-    print(countIf(read xs, x => x > 0))
+    print(countIf(xs, x => x > 0))
 }

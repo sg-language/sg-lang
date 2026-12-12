@@ -7,9 +7,9 @@ async void ring(int ms) {
 }
 
 async Result<void, Cancelled> main() {
-    var listener = Signals.listen(read List<Signal> { Signal.Hangup, Signal.Quit })
+    var listener = Signals.listen(List<Signal> { Signal.Hangup, Signal.Quit })
     var soon = CancellationSource.after(30)
-    match await listener.nextAsync(read soon.token()) {
+    match await listener.nextAsync(soon.token()) {
         Ok(signal) => print($"got {signal}")
         Error(_) => print("cancelled: nothing came")
     }
@@ -22,7 +22,7 @@ async Result<void, Cancelled> main() {
     var gone = CancellationSource()
     gone.cancel()
     Signals.raise(Signal.Quit)
-    match await listener.nextAsync(read gone.token()) {
+    match await listener.nextAsync(gone.token()) {
         Ok(signal) => print($"got {signal}")
         Error(_) => print("cancelled: the signal stays")
     }
@@ -30,8 +30,8 @@ async Result<void, Cancelled> main() {
     print($"got {kept}")
 
     // Two tasks, each with a listener of its own, both get the one signal.
-    var a = waitOne(Signals.listen(read List<Signal> { Signal.User1 }), "a")
-    var b = waitOne(Signals.listen(read List<Signal> { Signal.User1 }), "b")
+    var a = waitOne(Signals.listen(List<Signal> { Signal.User1 }), "a")
+    var b = waitOne(Signals.listen(List<Signal> { Signal.User1 }), "b")
     await Task.delay(30)
     Signals.raise(Signal.User1)
     await a

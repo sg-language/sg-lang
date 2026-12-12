@@ -35,7 +35,7 @@ HashMap<K, List<V>> grouped<K, V>(List<(K, V)> pairs) where K : IHashable {
     var groups = HashMap<K, List<V>>()
     for pair in pairs {
         var (key, value) = pair
-        groups.getOrAdd(read key, List<V>()).add(value)
+        groups.getOrAdd(key, List<V>()).add(value)
     }
     return groups
 }
@@ -75,9 +75,9 @@ int owners<T>(T value) {
 
 void main() {
     print(thrice(7))
-    print(middle(read thrice('x')))
+    print(middle(thrice('x')))
     int?[4] slots = int?[4] { 1, null, 3, null }
-    print(filled(read slots))
+    print(filled(slots))
     print(numbered("text", 1))
     print(firstOf(List<double> { 2.5 }) ?? 0.0)
     print(firstOf(List<string>()) ?? "none")

@@ -9,7 +9,7 @@ void main() {
     var xs = List<int> { 1, 2 }
     var b = new shared locked 0
     lock b as n {
-        each(read xs, x => {
+        each(xs, x => {
             lock b as m {
                 m += x
             }

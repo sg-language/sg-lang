@@ -10,7 +10,7 @@ void show(read Duration d) {
 
 void main() {
     Duration d = Duration { days = 3 }
-    show(read d)
+    show(d)
     print(d)
     print(std.Duration.fromMilliseconds(2000))
 }

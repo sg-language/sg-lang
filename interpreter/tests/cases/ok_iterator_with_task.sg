@@ -15,7 +15,7 @@ async int one() {
 
 void main() {
     var nums = List<int> { 2, 5, 8 }
-    for even in evens(read nums) {
+    for even in evens(nums) {
         print(even)
     }
     print(one().wait())

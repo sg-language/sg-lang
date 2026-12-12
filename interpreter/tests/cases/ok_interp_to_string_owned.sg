@@ -18,5 +18,5 @@ void main() {
     var line = $"got {text}".toString()
     b.put(line.asBytes())
     print(line)
-    print(string.fromUtf8(read b.data) ?? "")
+    print(string.fromUtf8(b.data) ?? "")
 }

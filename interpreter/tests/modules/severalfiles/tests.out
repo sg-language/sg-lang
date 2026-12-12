@@ -25,6 +25,6 @@ error: operator `+` is not defined for `int` and `string`
    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 error: there is no variable named `two`
-  --> severalfiles/parts/sizes.sg:8:35
- 8 |     assert(widthOf(read wheel) == two)
-   |                                   ^^^
+  --> severalfiles/parts/sizes.sg:8:30
+ 8 |     assert(widthOf(wheel) == two)
+   |                              ^^^

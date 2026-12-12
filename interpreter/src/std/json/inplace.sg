@@ -304,7 +304,7 @@ public struct JsonInPlace<from source> : ILendingDecoder {
         bool fits = false
         if escaped {
             string text = try this.decoder.owned()
-            fits = Base64.decodeInto(ref this.data, read text) is Ok
+            fits = Base64.decodeInto(ref this.data, text) is Ok
         } else {
             var written = try this.decoder.written()
             fits = Base64.decodeInto(ref this.data, written) is Ok
@@ -323,7 +323,7 @@ public struct JsonInPlace<from source> : ILendingDecoder {
                 try this.decoder.reserve(System.countedSize<JsonRewritten>())
                 this.rewritten.add(JsonRewritten { at = start, length = length, count = count })
             }
-            this.front.write(start, read this.data)
+            this.front.write(start, this.data)
         }
         try this.after()
         return Ok(this.front.lend(start, start + count))
@@ -357,6 +357,6 @@ public struct JsonInPlace<from source> : ILendingDecoder {
                 were[at..at + length].copyFrom(digits.asBytes())
             }
         }
-        return this.decoder.placed(read were) ?? none
+        return this.decoder.placed(were) ?? none
     }
 }

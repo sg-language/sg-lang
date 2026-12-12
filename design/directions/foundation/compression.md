@@ -55,7 +55,7 @@ memory it holds; and the speed of the libraries of C that the rivals call.
    part 8 sends the files they made. No library of C is under any of them. The dictionary of Brotli, 122 KB that RFC
    7932 sets, is in a program only when the program uses Brotli.
 
-2. **The same shape as gzip's:** `Brotli.compress(read data, level)`, `decompress(read data, limit)`, a `reader`
+2. **The same shape as gzip's:** `Brotli.compress(data, level)`, `decompress(data, limit)`, a `reader`
    and a `writer` over a stream; and now `asyncReader` and `asyncWriter` for each codec, DEFLATE, zlib and gzip
    included.
 

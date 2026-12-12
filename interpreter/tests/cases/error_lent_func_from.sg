@@ -5,10 +5,10 @@ read int firstBig(read List<int> xs, read Func<read int, bool> keep) from keep {
             return x
         }
     }
-    return read xs[0]
+    return xs[0]
 }
 
 void main() {
     var xs = List<int> { 1, 5 }
-    print(firstBig(read xs, x => x > 2))
+    print(firstBig(xs, x => x > 2))
 }

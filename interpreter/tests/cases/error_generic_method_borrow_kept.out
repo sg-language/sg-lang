@@ -4,6 +4,6 @@ error: `names` cannot be changed here: `one` borrows from it and is used again l
     |     ^^^^^
   `one` borrowed it here:
   --> error_generic_method_borrow_kept.sg:13:25
- 13 |     var one = box.first(read names)
-    |                         ^^^^^^^^^^
+ 13 |     var one = box.first(names)
+    |                         ^^^^^
   hint: finish with `one` before this line: a borrow ends at its last use

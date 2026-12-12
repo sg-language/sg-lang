@@ -1,6 +1,6 @@
 // Making a link waits for the disk.
 async Result<void, IoError> linked(string path) {
-    try File.createLink("target.txt", read path)
+    try File.createLink("target.txt", path)
     return Ok()
 }
 

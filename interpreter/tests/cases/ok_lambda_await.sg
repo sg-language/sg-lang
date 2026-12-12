@@ -74,7 +74,7 @@ async Result<int, string> parseAll(read List<string> xs, read async Func<read st
 
 async Result<int, string> parseOne(read string s) {
     await Task.delay(1)
-    if int.parse(read s) is Ok(n) {
+    if int.parse(s) is Ok(n) {
         return Ok(n)
     }
     return Error($"not a number: {s}".toString())
@@ -134,14 +134,14 @@ async void run() {
     }, 3))
 
     var names = List<string> { "ab", "cde" }
-    print(await pick(read names, s => {
+    print(await pick(names, s => {
         await Task.delay(1)
         return s.length() * 10
     }))
 
-    var good = await parseAll(read List<string> { "1", "22" }, parseOne)
+    var good = await parseAll(List<string> { "1", "22" }, parseOne)
     print(good ?? -1)
-    var bad = await parseAll(read List<string> { "1", "x" }, s => {
+    var bad = await parseAll(List<string> { "1", "x" }, s => {
         var r = try await parseOne(s)
         return Ok(r * 2)
     })

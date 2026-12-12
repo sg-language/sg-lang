@@ -690,7 +690,7 @@ module.exports = grammar({
     ),
 
     // `lock a as x, b as y when c { ... }`, `await lock ...`, and with a token in parentheses
-    // `lock (read token) queue as q when ... { ... } cancelled { ... }`.
+    // `lock (token) queue as q when ... { ... } cancelled { ... }`.
     lock_statement: $ => seq(
       optional('await'),
       'lock',
@@ -1101,7 +1101,7 @@ module.exports = grammar({
       field('body', choice($.block, $._statement)),
     ),
 
-    // `select { ... }`, `select (read token) { ... }`
+    // `select { ... }`, `select (token) { ... }`
     select_expression: $ => seq(
       'select',
       optional(seq('(', field('token', $._expression), ')')),

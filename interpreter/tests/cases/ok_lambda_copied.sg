@@ -113,7 +113,7 @@ void notAsync() {
     int acc = 1
     print(ofRef(ref acc, 3))
     print(acc)
-    print(ofRead(read acc, 2))
+    print(ofRead(acc, 2))
     print(masked(5, 6))
     print(lent(3))
 
@@ -132,7 +132,7 @@ void notAsync() {
     // A generic function given a lambda that reads a number around it.
     var xs = List<int> { 3, 8, 12 }
     int over = 7
-    print(pickFirst(read xs, x => x > over))
+    print(pickFirst(xs, x => x > over))
 }
 
 async void main() {
@@ -155,7 +155,7 @@ async void main() {
     var words = List<string> { "zero", "one", "two", "three" }
     var names = HashMap<int, string>()
     names.add(2, "two")
-    each(2, i => print($"k={k} {words[k]} {names[k]} {takesRead(read k)} {k.compare(i)} {k.max(i)} {k.toString()} {words[0..k].length()}"))
+    each(2, i => print($"k={k} {words[k]} {names[k]} {takesRead(k)} {k.compare(i)} {k.max(i)} {k.toString()} {words[0..k].length()}"))
     each(1, i => {
         match k {
             2 => print("match two")

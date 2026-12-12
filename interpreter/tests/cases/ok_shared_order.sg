@@ -36,8 +36,8 @@ void main() {
     print($"{b < a} {b <= a} {b > a} {b >= a}")
     var again = share a
     print($"{a < again} {a <= again} {a > again} {a >= again}")
-    print(before(read a, read b))
-    print(before(read b, read a))
+    print(before(a, b))
+    print(before(b, a))
 
     var c = new shared checked Counter { count = 5 }
     var d = new shared checked Counter { count = 2 }

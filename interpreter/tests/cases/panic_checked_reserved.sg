@@ -9,5 +9,5 @@ void main() {
     var other = share stock
     stock.counts.add(other.counts.length())   // read first, then changed: no conflict
     print(stock.counts)
-    stock.counts.addAll(read other.counts)    // still read when the list would grow
+    stock.counts.addAll(other.counts)         // still read when the list would grow
 }

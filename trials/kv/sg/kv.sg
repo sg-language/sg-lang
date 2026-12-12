@@ -104,12 +104,12 @@ void fail(string message) {
 // Reads the log into the map. A record cut off at the end is cut away; one whose CRC or op is wrong
 // with more after it stops the store.
 Result<void, IoError> recover(ref Store store) {
-    if !File.exists(read store.logPath) {
+    if !File.exists(store.logPath) {
         return Ok()
     }
-    var info = try File.info(read store.logPath)
+    var info = try File.info(store.logPath)
     long size = info.size
-    var reader = try File.open(read store.logPath)
+    var reader = try File.open(store.logPath)
     byte[13] header = byte[13]
     var bytes = List<byte>()
     long at = 0
@@ -169,7 +169,7 @@ Result<void, IoError> recover(ref Store store) {
     store.logLength = at
     if cut >= 0 {
         printError($"kv: log: a record cut off at {cut}, {size - cut} bytes cut")
-        var log = try File.openAppend(read store.logPath)
+        var log = try File.openAppend(store.logPath)
         try log.setLength(cut)
         if store.sync != SyncNever {
             try log.syncData()
@@ -187,22 +187,22 @@ Result<void, IoError> compact(ref Store store) {
         entries.add(Entry { key = entry.key, value = entry.value })
     }
     entries.sort()
-    var fresh = Path.join(read store.folder, "log.new")
-    var log = try File.create(read fresh)
+    var fresh = Path.join(store.folder, "log.new")
+    var log = try File.create(fresh)
     long length = 0
     for entry in read entries {
-        try writeRecord(ref log, OpSet, read entry.key, read entry.value)
+        try writeRecord(ref log, OpSet, entry.key, entry.value)
         length += recordLength(entry.key.length(), entry.value.length())
     }
     if store.sync != SyncNever {
         try log.syncData()
     }
     try log.close()
-    try File.replace(read fresh, read store.logPath)
+    try File.replace(fresh, store.logPath)
     if store.sync != SyncNever {
-        try Directory.sync(read store.folder)
+        try Directory.sync(store.folder)
     }
-    store.log = try File.openAppend(read store.logPath)
+    store.log = try File.openAppend(store.logPath)
     store.logLength = length
     store.liveLength = length
     for entry in entries {
@@ -308,7 +308,7 @@ Result<void, IoError> answered(ref Store store, ref List<byte> out) {
         }
         store.unsynced = false
     }
-    try Stdout.writeBytes(read out)
+    try Stdout.writeBytes(out)
     try Stdout.flush()
     out.clear()
     return Ok()
@@ -325,13 +325,13 @@ Result<void, IoError> serve(int sync, read string folder) {
     }
     var logPath = Path.join(folder, "log")
     var leftOver = Path.join(folder, "log.new")
-    if File.exists(read leftOver) {
-        try File.delete(read leftOver)
+    if File.exists(leftOver) {
+        try File.delete(leftOver)
     }
-    bool made = !File.exists(read logPath)
+    bool made = !File.exists(logPath)
     var store = Store {
         map = HashMap<List<byte>, List<byte>>(), folder = folder.clone(), logPath = logPath.clone(),
-        log = try File.openAppend(read logPath), sync = sync, logLength = 0, liveLength = 0, unsynced = false,
+        log = try File.openAppend(logPath), sync = sync, logLength = 0, liveLength = 0, unsynced = false,
     }
     if made && sync != SyncNever {
         try Directory.sync(folder)
@@ -361,7 +361,7 @@ Result<void, IoError> serve(int sync, read string folder) {
             bool ok = false
             if carried.length() > 0 {
                 carried.addAll(block[start..e])
-                ok = try run(ref store, read carried, ref out)
+                ok = try run(ref store, carried, ref out)
                 carried.clear()
             } else {
                 ok = try run(ref store, block[start..e], ref out)
@@ -381,7 +381,7 @@ Result<void, IoError> serve(int sync, read string folder) {
     // The last line, without its `\n`.
     if carried.length() > 0 {
         lineNumber += 1
-        if !(try run(ref store, read carried, ref out)) {
+        if !(try run(ref store, carried, ref out)) {
             printError($"kv: line {lineNumber}: not a command")
             bad = true
         }
@@ -422,7 +422,7 @@ void main(List<string> args) {
         usage()
         return
     }
-    if serve(sync, read folder) is Error(cause) {
+    if serve(sync, folder) is Error(cause) {
         fail($"{cause}".toString())
     }
 }

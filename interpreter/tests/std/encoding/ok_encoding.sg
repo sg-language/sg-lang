@@ -37,9 +37,9 @@ string outcome(Result<void, EncodingError> result) {
 void main() {
     print(Hex.encode("Hi".asBytes()))
     var none = List<byte>()
-    print($"[{Hex.encode(read none)}]")
+    print($"[{Hex.encode(none)}]")
     var text = "id="
-    Hex.encodeInto(ref text, read byte[2] { 0xCA, 0xFE })
+    Hex.encodeInto(ref text, byte[2] { 0xCA, 0xFE })
     print(text)
     hex("4869FF")
     hex("486")
@@ -49,8 +49,8 @@ void main() {
         var e = Base64.encode(t.asBytes())
         var u = Base64.encodeUrl(t.asBytes())
         print($"{t} -> {e} {u}")
-        base64(read e)
-        base64Url(read u)
+        base64(e)
+        base64Url(u)
     }
     base64("Zm9vYg=")
     base64("Zm9vYh==")
@@ -65,16 +65,16 @@ void main() {
     for i in 0..256 {
         all.add((byte)i)
     }
-    var back = Base64.decode(read Base64.encode(read all)) ?? List<byte>()
+    var back = Base64.decode(Base64.encode(all)) ?? List<byte>()
     print(back == all)
-    var backUrl = Base64.decodeUrl(read Base64.encodeUrl(read all)) ?? List<byte>()
+    var backUrl = Base64.decodeUrl(Base64.encodeUrl(all)) ?? List<byte>()
     print(backUrl == all)
-    var backHex = Hex.decode(read Hex.encode(read all)) ?? List<byte>()
+    var backHex = Hex.decode(Hex.encode(all)) ?? List<byte>()
     print(backHex == all)
     var kept = "id="
     Base64.encodeInto(ref kept, "foob".asBytes())
     kept.write(' ')
-    Base64.encodeUrlInto(ref kept, read byte[2] { 0xFF, 0xEF })
+    Base64.encodeUrlInto(ref kept, byte[2] { 0xFF, 0xEF })
     print(kept)
     var into = List<byte> { 1, 2 }
     print(outcome(Base64.decodeInto(ref into, "Zm9v")))
@@ -83,13 +83,13 @@ void main() {
     print(into)
     var long = "QUJD".repeat(100)
     long.write("QU=D")
-    match Base64.decodeInto(ref into, read long) {
+    match Base64.decodeInto(ref into, long) {
         Ok => print("read")
         Error(cause) => print($"{cause}, {into.length()} bytes kept")
     }
     var longHex = "ab".repeat(300)
     longHex.write("zz")
-    match Hex.decodeInto(ref into, read longHex) {
+    match Hex.decodeInto(ref into, longHex) {
         Ok => print("read")
         Error(cause) => print($"{cause}, {into.length()} bytes kept")
     }
@@ -98,7 +98,7 @@ void main() {
         many.add((byte)(i * 7 % 256))
     }
     var again = List<byte>()
-    print(outcome(Base64.decodeInto(ref again, read Base64.encode(read many))) == "read" && again == many)
+    print(outcome(Base64.decodeInto(ref again, Base64.encode(many))) == "read" && again == many)
     again.clear()
-    print(outcome(Hex.decodeInto(ref again, read Hex.encode(read many))) == "read" && again == many)
+    print(outcome(Hex.decodeInto(ref again, Hex.encode(many))) == "read" && again == many)
 }

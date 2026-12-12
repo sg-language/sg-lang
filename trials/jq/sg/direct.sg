@@ -10,7 +10,7 @@ void markSimple(ref Program p) {
         p.simple.add(false)
     }
     for i in 0..p.nodes.length() {
-        p.simple[i] = simpleNode(read p, i)
+        p.simple[i] = simpleNode(p, i)
     }
 }
 
@@ -74,58 +74,58 @@ Result<Jv, Jv> direct(ref Machine m, read Program p, nint node, Jv input, read s
     var n = p.nodes[node]
     match n.op {
         Identity => return Ok(input)
-        Const => return Ok(dup(read p.constants[n.x]))
+        Const => return Ok(dup(p.constants[n.x]))
         Var => {
             var link = linkAt(env, n.c)
-            return Ok(dup(read link.value))
+            return Ok(dup(link.value))
         }
-        GlobalVar => return Ok(dup(read m.globals[n.x]))
+        GlobalVar => return Ok(dup(m.globals[n.x]))
         Field => {
             if n.a < 0 {
-                return fieldOf(read input, read p.texts[n.x])
+                return fieldOf(input, p.texts[n.x])
             }
             var target = try direct(ref m, p, n.a, input, env)
-            return fieldOf(read target, read p.texts[n.x])
+            return fieldOf(target, p.texts[n.x])
         }
         Index => {
-            var key = try direct(ref m, p, n.b, dup(read input), env)
+            var key = try direct(ref m, p, n.b, dup(input), env)
             if n.a < 0 {
-                return indexOf(read input, read key)
+                return indexOf(input, key)
             }
             var target = try direct(ref m, p, n.a, input, env)
-            return indexOf(read target, read key)
+            return indexOf(target, key)
         }
         Slice => {
             Jv from = Jv.Null
             if n.b >= 0 {
-                from = try direct(ref m, p, n.b, dup(read input), env)
+                from = try direct(ref m, p, n.b, dup(input), env)
             }
             Jv to = Jv.Null
             if n.c >= 0 {
-                to = try direct(ref m, p, n.c, dup(read input), env)
+                to = try direct(ref m, p, n.c, dup(input), env)
             }
             if n.a < 0 {
-                return slice(read input, read from, read to)
+                return slice(input, from, to)
             }
             var target = try direct(ref m, p, n.a, input, env)
-            return slice(read target, read from, read to)
+            return slice(target, from, to)
         }
         Negate => {
             var v = try direct(ref m, p, n.a, input, env)
-            return negate(read v)
+            return negate(v)
         }
         Binary => {
             // The right side first, as jq has it; the left is given the input itself.
-            var right = try direct(ref m, p, n.b, dup(read input), env)
+            var right = try direct(ref m, p, n.b, dup(input), env)
             var left = try direct(ref m, p, n.a, input, env)
             if n.n == BinAdd {
                 return addOwned(left, right)
             }
-            return binary(n.n, read left, read right)
+            return binary(n.n, left, right)
         }
         And or Or => {
-            var left = try direct(ref m, p, n.a, dup(read input), env)
-            bool t = truthy(read left)
+            var left = try direct(ref m, p, n.a, dup(input), env)
+            bool t = truthy(left)
             if n.op == Op.And && !t {
                 return Ok(Jv.False)
             }
@@ -133,7 +133,7 @@ Result<Jv, Jv> direct(ref Machine m, read Program p, nint node, Jv input, read s
                 return Ok(Jv.True)
             }
             var right = try direct(ref m, p, n.b, input, env)
-            return Ok(jvBool(truthy(read right)))
+            return Ok(jvBool(truthy(right)))
         }
         Pipe => {
             var middle = try direct(ref m, p, n.a, input, env)
@@ -142,21 +142,21 @@ Result<Jv, Jv> direct(ref Machine m, read Program p, nint node, Jv input, read s
         // `a // b` of single outputs: `a` when it is neither `null` nor `false`, else `b`; jq 1.8's
         // `//` catches no error.
         Alternative => {
-            var left = try direct(ref m, p, n.a, dup(read input), env)
-            if truthy(read left) {
+            var left = try direct(ref m, p, n.a, dup(input), env)
+            if truthy(left) {
                 return Ok(left)
             }
             return direct(ref m, p, n.b, input, env)
         }
         // `a as $x | b`: `b` with `$x` bound, given the input of both.
         Bind => {
-            var bound = try direct(ref m, p, n.a, dup(read input), env)
+            var bound = try direct(ref m, p, n.a, dup(input), env)
             var inner = new shared Env { value = bound, node = -1, closure = null, parent = envOf(env) }
-            return direct(ref m, p, n.b, input, read inner)
+            return direct(ref m, p, n.b, input, inner)
         }
         If => {
-            var condition = try direct(ref m, p, n.a, dup(read input), env)
-            if truthy(read condition) {
+            var condition = try direct(ref m, p, n.a, dup(input), env)
+            if truthy(condition) {
                 return direct(ref m, p, n.b, input, env)
             }
             if n.c >= 0 {
@@ -167,11 +167,11 @@ Result<Jv, Jv> direct(ref Machine m, read Program p, nint node, Jv input, read s
         Object => {
             var o = objectWithCapacity((nint)n.n)
             for i in 0..(nint)n.n {
-                var key = try direct(ref m, p, p.lists[n.d + i * 2], dup(read input), env)
-                var value = try direct(ref m, p, p.lists[n.d + i * 2 + 1], dup(read input), env)
+                var key = try direct(ref m, p, p.lists[n.d + i * 2], dup(input), env)
+                var value = try direct(ref m, p, p.lists[n.d + i * 2 + 1], dup(input), env)
                 match read key {
-                    String(s) => objectSet(ref o, read s, value)
-                    _ => return Error(jvText($"Object keys must be strings, not {kindName(read key)}".toString()))
+                    String(s) => objectSet(ref o, s, value)
+                    _ => return Error(jvText($"Object keys must be strings, not {kindName(key)}".toString()))
                 }
             }
             return Ok(jvObject(o))
@@ -181,33 +181,33 @@ Result<Jv, Jv> direct(ref Machine m, read Program p, nint node, Jv input, read s
             for i in 0..(nint)n.n {
                 nint part = p.lists[n.d + i]
                 if !isTextPiece(p, part) {
-                    var v = try direct(ref m, p, part, dup(read input), env)
+                    var v = try direct(ref m, p, part, dup(input), env)
                     values.add(v)
                 }
             }
             Jv out = Jv.Null
             Jv error = Jv.Null
-            if applyInterpolation(p, read n, read values, ref out, ref error) == ModeRaise {
+            if applyInterpolation(p, n, values, ref out, ref error) == ModeRaise {
                 return Error(error)
             }
             return Ok(out)
         }
-        Format => return applyFormat((int)n.x, read input)
+        Format => return applyFormat((int)n.x, input)
         Native => {
             var args = List<Jv>.withCapacity((nint)n.n)
             for i in 0..(nint)n.n {
-                var v = try direct(ref m, p, p.lists[n.d + i], dup(read input), env)
+                var v = try direct(ref m, p, p.lists[n.d + i], dup(input), env)
                 args.add(v)
             }
             // `setpath` is handed the input, which it changes in place when it is the one holder.
             if (int)n.x == NSetPath {
                 var given = args[1].replace(Jv.Null)
-                return setPathOwned(input, read args[0], 0, given)
+                return setPathOwned(input, args[0], 0, given)
             }
             if (int)n.x == NSort {
                 return sortOwned(input)
             }
-            return native(ref m, (int)n.x, read input, read args)
+            return native(ref m, (int)n.x, input, args)
         }
         Collect => {
             if simpleAt(p, n.a) {
@@ -240,7 +240,7 @@ Result<Jv, Jv> collectLoop(ref Machine m, read Program p, nint body, Jv input, r
         Array(xs) => {
             out = List<Jv>.withCapacity(xs.length())
             for i in 0..xs.length() {
-                var item = dup(read xs[i])
+                var item = dup(xs[i])
                 if each >= 0 {
                     item = try direct(ref m, p, each, item, env)
                 }
@@ -250,27 +250,27 @@ Result<Jv, Jv> collectLoop(ref Machine m, read Program p, nint body, Jv input, r
         Object(o) => {
             out = List<Jv>.withCapacity(o.values.length())
             for i in 0..o.values.length() {
-                var item = dup(read o.values[i])
+                var item = dup(o.values[i])
                 if each >= 0 {
                     item = try direct(ref m, p, each, item, env)
                 }
                 out.add(item)
             }
         }
-        _ => return Error(jvText($"Cannot iterate over {describe(read container)}".toString()))
+        _ => return Error(jvText($"Cannot iterate over {describe(container)}".toString()))
     }
     return Ok(jvArray(out))
 }
 
 // `l + r` with `l` handed over: an array, a text or an object with no other holder grows in place.
 Result<Jv, Jv> addOwned(Jv l, Jv r) {
-    int left = kindRank(read l)
-    int right = kindRank(read r)
+    int left = kindRank(l)
+    int right = kindRank(r)
     if left == 0 {
         return Ok(r)
     }
     if right == 0 || left != right || left < 4 {
-        return add(read l, read r)
+        return add(l, r)
     }
     match l {
         Array(xs) => {
@@ -279,7 +279,7 @@ Result<Jv, Jv> addOwned(Jv l, Jv r) {
             match read r {
                 Array(ys) => {
                     for i in 0..ys.length() {
-                        items.add(dup(read ys[i]))
+                        items.add(dup(ys[i]))
                     }
                 }
                 _ => {}
@@ -290,7 +290,7 @@ Result<Jv, Jv> addOwned(Jv l, Jv r) {
             var holder = s
             var text = holder.makeUnique()
             match read r {
-                String(t) => text.write(read t)
+                String(t) => text.write(t)
                 _ => {}
             }
             return Ok(Jv.String(holder))
@@ -301,7 +301,7 @@ Result<Jv, Jv> addOwned(Jv l, Jv r) {
             match read r {
                 Object(other) => {
                     for i in 0..other.keys.length() {
-                        objectSet(ref object, read other.keys[i], dup(read other.values[i]))
+                        objectSet(ref object, other.keys[i], dup(other.values[i]))
                     }
                 }
                 _ => {}

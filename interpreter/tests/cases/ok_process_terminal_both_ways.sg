@@ -46,7 +46,7 @@ async Result<string, IoError> counted(StreamReader screen) {
 
 async Result<void, IoError> main() {
     for count in (List<int> { 1, 5000, 50000 }) {
-        var process = try tool(read List<string> { $"raw={count}".toString() }).start()
+        var process = try tool(List<string> { $"raw={count}".toString() }).start()
         var screen = process.takeTerminalReader() ?? panic("asked for")
         var keys = process.takeTerminalWriter() ?? panic("asked for")
         // The keys go in once the terminal is raw.
@@ -56,7 +56,7 @@ async Result<void, IoError> main() {
         var reading = counted(screen)
         var key = byte[1] { 'a' }
         for _ in 0..count {
-            try await keys.writeBytesAsync(read key)
+            try await keys.writeBytesAsync(key)
         }
         try await keys.flushAsync()
         var seen = try await reading

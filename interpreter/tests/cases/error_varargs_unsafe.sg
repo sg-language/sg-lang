@@ -5,5 +5,5 @@ extern {
 
 void main() {
     var format = CString.from("%d\n") ?? panic("no zero byte")
-    _ = printf(read format, (int)1)
+    _ = printf(format, (int)1)
 }

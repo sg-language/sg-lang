@@ -7,7 +7,7 @@ Signal nextOf(SignalListener listener) {
 }
 
 void main() {
-    var users = Signals.listen(read List<Signal> { Signal.User1, Signal.User2 })
+    var users = Signals.listen(List<Signal> { Signal.User1, Signal.User2 })
     Signals.raise(Signal.User1)
     Signals.raise(Signal.User1)
     Signals.raise(Signal.User1)
@@ -21,7 +21,7 @@ void main() {
     print(users.next())
 
     // Both listeners of `User1` get it; `User2` goes to the one that listens for it alone.
-    var first = Signals.listen(read List<Signal> { Signal.User1, Signal.User1 })
+    var first = Signals.listen(List<Signal> { Signal.User1, Signal.User1 })
     Signals.raise(Signal.User2)
     Signals.raise(Signal.User1)
     print($"{users.next()}, {users.next()}; {first.next()}")

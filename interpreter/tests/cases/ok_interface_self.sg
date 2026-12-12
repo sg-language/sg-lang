@@ -24,14 +24,14 @@ struct Count : IMergeable {
 }
 
 T both<T>(read T a, read T b) where T : IMergeable {
-    if a.same(read b) {
-        return a.merge(read a)
+    if a.same(b) {
+        return a.merge(a)
     }
     var all = b.twice()
-    return a.merge(read all[1])
+    return a.merge(all[1])
 }
 
 void main() {
-    print(both(read Count { n = 1 }, read Count { n = 2 }).n)
-    print(both(read Count { n = 5 }, read Count { n = 5 }).n)
+    print(both(Count { n = 1 }, Count { n = 2 }).n)
+    print(both(Count { n = 5 }, Count { n = 5 }).n)
 }

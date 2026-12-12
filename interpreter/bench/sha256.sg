@@ -8,9 +8,9 @@ void main() {
     }
     var hash = Sha256()
     for _ in 0..16384 {
-        hash.update(read block)
+        hash.update(block)
     }
-    print(toHex(read hash.finish()))
+    print(toHex(hash.finish()))
 }
 
 // The bytes as lower-case hex digits (`Hex` writes them too; written here, the test reads no file

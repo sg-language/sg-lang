@@ -1,7 +1,7 @@
 // A lambda goes to an async function only where the call is awaited (choice 3028).
 async int slow(int n, read Func<read int, bool> keep) {
     await Task.delay(1)
-    return keep(read n) ? 1 : 0
+    return keep(n) ? 1 : 0
 }
 
 async void main() {

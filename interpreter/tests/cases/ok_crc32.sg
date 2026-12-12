@@ -6,16 +6,16 @@ void main() {
     print($"{Crc32.of("123456789".asBytes()):x8}")
     print($"{Crc32.of("The quick brown fox jumps over the lazy dog".asBytes()):x8}")
     var none = List<byte>()
-    print($"{Crc32.of(read none):x8}")
+    print($"{Crc32.of(none):x8}")
     var zeros = byte[32]
-    print($"{Crc32.of(read zeros):x8}")
+    print($"{Crc32.of(zeros):x8}")
     var ones = byte[32](255)
-    print($"{Crc32.of(read ones):x8}")
+    print($"{Crc32.of(ones):x8}")
     var all = List<byte>()
     for i in 0..256 {
         all.add((byte)i)
     }
-    print($"{Crc32.of(read all):x8}")
+    print($"{Crc32.of(all):x8}")
     print($"{Crc32.of(all[0..16]):x8} {Crc32.of(all[0..17]):x8} {Crc32.of(all[1..33]):x8}")
 
     var text = "Sixteen bytes in each step, and the last ones one by one, as zlib computes it."

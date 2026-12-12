@@ -13,10 +13,10 @@ async Result<void, IoError> main(List<string> args) {
         return await broadcast()
     }
     if args[0] == "multicast" && args.length() == 3 {
-        return await multicast(read args[1], args[2] == "loop")
+        return await multicast(args[1], args[2] == "loop")
     }
     if args[0] == "linklocal" && args.length() == 2 {
-        return await linkLocal(read args[1])
+        return await linkLocal(args[1])
     }
     print("what to check?")
     return Ok()
@@ -24,12 +24,12 @@ async Result<void, IoError> main(List<string> args) {
 
 async Result<void, IoError> broadcast() {
     var socket = try UdpSocket.bind("0.0.0.0:0")
-    var everyone = SocketAddress.parse(read $"255.255.255.255:{socket.port()}".toString()) ?? panic("an address")
+    var everyone = SocketAddress.parse($"255.255.255.255:{socket.port()}".toString()) ?? panic("an address")
     match await socket.sendToAsync("hi".asBytes(), everyone) {
         Ok => print("sent without broadcast")
         Error(cause) => print($"without broadcast: {cause}")
     }
-    try UdpOptions.setBroadcast(read socket, true)
+    try UdpOptions.setBroadcast(socket, true)
     match await socket.sendToAsync("hi".asBytes(), everyone) {
         Ok => print("sent with broadcast")
         Error(cause) => print($"with broadcast: {cause}")
@@ -44,26 +44,26 @@ async Result<void, IoError> multicast(read string name, bool loop) {
     }
     var a = try UdpOptions.bindShared(":0")
     var port = a.port()
-    var b = try UdpOptions.bindShared(read $":{port}".toString())
-    var group = SocketAddress.parse(read $"239.255.77.77:{port}".toString()) ?? panic("a group")
-    try Multicast.join(read a, group, read through)
-    try Multicast.join(read b, group, read through)
+    var b = try UdpOptions.bindShared($":{port}".toString())
+    var group = SocketAddress.parse($"239.255.77.77:{port}".toString()) ?? panic("a group")
+    try Multicast.join(a, group, through)
+    try Multicast.join(b, group, through)
     var sender = try UdpSocket.bind("0.0.0.0:0")
-    try Multicast.setHops(read sender, 0)
+    try Multicast.setHops(sender, 0)
     if through is not null {
-        try Multicast.setInterface(read sender, read through)
+        try Multicast.setInterface(sender, through)
     }
     try await sender.sendToAsync("to the group".asBytes(), group)
     var buffer = byte[64]
-    var got = try await a.receiveFromAsync(ref buffer, read CancellationSource.after(5000).token())
+    var got = try await a.receiveFromAsync(ref buffer, CancellationSource.after(5000).token())
     print($"the first got {string.fromUtf8(buffer[..got.count]) ?? "not text"}")
-    got = try await b.receiveFromAsync(ref buffer, read CancellationSource.after(5000).token())
+    got = try await b.receiveFromAsync(ref buffer, CancellationSource.after(5000).token())
     print($"the second got {string.fromUtf8(buffer[..got.count]) ?? "not text"}")
-    try Multicast.leave(read b, group, read through)
+    try Multicast.leave(b, group, through)
     if loop {
-        try Multicast.setLoop(read sender, false)
+        try Multicast.setLoop(sender, false)
         try await sender.sendToAsync("not back".asBytes(), group)
-        match await a.receiveFromAsync(ref buffer, read CancellationSource.after(500).token()) {
+        match await a.receiveFromAsync(ref buffer, CancellationSource.after(500).token()) {
             Ok(other) => print($"with the loop off, {other.count} bytes came back")
             Error(cause) => print($"with the loop off: {cause}")
         }
@@ -72,16 +72,16 @@ async Result<void, IoError> multicast(read string name, bool loop) {
 }
 
 async Result<void, IoError> linkLocal(read string host) {
-    var here = try UdpSocket.bind(read $"[{host}]:0".toString())
-    var there = try UdpSocket.bind(read $"[{host}]:0".toString())
+    var here = try UdpSocket.bind($"[{host}]:0".toString())
+    var there = try UdpSocket.bind($"[{host}]:0".toString())
     var me = here.localAddress()
     print($"bound with a zone: {me.scope() != 0}")
     try await there.sendToAsync("ping".asBytes(), me)
     var buffer = byte[16]
-    var got = try await here.receiveFromAsync(ref buffer, read CancellationSource.after(5000).token())
+    var got = try await here.receiveFromAsync(ref buffer, CancellationSource.after(5000).token())
     print($"it came from the zone: {got.from.scope() == me.scope()}, from the sender: {got.from == there.localAddress()}")
     try await here.sendToAsync("pong".asBytes(), got.from)
-    var back = try await there.receiveFromAsync(ref buffer, read CancellationSource.after(5000).token())
+    var back = try await there.receiveFromAsync(ref buffer, CancellationSource.after(5000).token())
     print($"the answer came back: {string.fromUtf8(buffer[..back.count]) ?? "not text"}")
     return Ok()
 }

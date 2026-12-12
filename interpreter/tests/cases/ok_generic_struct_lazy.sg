@@ -15,7 +15,7 @@ struct Wrap<T> {
 
     // Asks for what the type of this program's values lacks, and is never called on them.
     int order(read this, read Wrap<T> other) where T : IComparable {
-        return this.value.compare(read other.value)
+        return this.value.compare(other.value)
     }
 }
 
@@ -54,11 +54,11 @@ void main() {
     print(hidden.value.handle)
 
     var names = List<string> { "a", "b", "c" }
-    var window = rest(read names, 1)
+    var window = rest(names, 1)
     print(window.first())
     print(window.left())
     var numbers = List<int> { 7, 8 }
-    var view = Window<int> { all = read numbers, start = 0 }
+    var view = Window<int> { all = numbers, start = 0 }
     print(view.first())
 
     var block = Memory.allocate<Cell<int>>(2)

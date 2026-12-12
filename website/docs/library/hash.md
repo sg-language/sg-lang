@@ -43,13 +43,13 @@ libsodium.
 ```sg
 void main() {
     var hash = Sha256.of("abc".asBytes())
-    print(Hex.encode(read hash))
+    print(Hex.encode(hash))
 
     var h = Sha256()
     h.update("a".asBytes())
     h.update("bc".asBytes())
     var same = h.finish()
-    print(Hex.encode(read same))
+    print(Hex.encode(same))
 }
 ```
 
@@ -67,8 +67,8 @@ void main() {
     var data = "abc".asBytes()
     var short = Sha384.of(data)
     var long = Sha512.of(data)
-    print(Hex.encode(read short))
-    print(Hex.encode(read long))
+    print(Hex.encode(short))
+    print(Hex.encode(long))
 }
 ```
 
@@ -95,7 +95,7 @@ Result<string, IoError> hashOf(read string path) {
         h.update(buffer[0..count])
     }
     var hash = h.finish()
-    return Ok(Hex.encode(read hash))
+    return Ok(Hex.encode(hash))
 }
 
 Result<void, IoError> main() {
@@ -127,10 +127,10 @@ void main() {
     var tag = Hmac.sha256(key, message)
 
     var received = Hmac.sha256(key, message)
-    print(Bytes.equalInConstantTime(read tag, read received))
+    print(Bytes.equalInConstantTime(tag, received))
 
     var forged = Hmac.sha256(key, "amount=900&to=alice".asBytes())
-    print(Bytes.equalInConstantTime(read tag, read forged))
+    print(Bytes.equalInConstantTime(tag, forged))
 }
 ```
 
@@ -157,14 +157,14 @@ void main() {
     var toClient = byte[32]
     Hkdf.sha256(secret, salt, "client to server".asBytes(), ref toServer)
     Hkdf.sha256(secret, salt, "server to client".asBytes(), ref toClient)
-    print(Hex.encode(read toServer))
-    print(Hex.encode(read toClient))
+    print(Hex.encode(toServer))
+    print(Hex.encode(toClient))
 
     // The two steps, for a protocol that names them: one key from the secret, then keys from it.
     var key = Hkdf.sha256Extract(salt, secret)
     var again = byte[32]
-    Hkdf.sha256Expand(read key, "client to server".asBytes(), ref again)
-    print(Bytes.equalInConstantTime(read toServer, read again))
+    Hkdf.sha256Expand(key, "client to server".asBytes(), ref again)
+    print(Bytes.equalInConstantTime(toServer, again))
 
     // A key that is not needed any more is wiped: zeros the C compiler keeps.
     Memory.zeroSecurely(ref key)

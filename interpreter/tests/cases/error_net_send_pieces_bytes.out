@@ -1,5 +1,5 @@
 error: expected `read List<read byte[]>`, found `read List<byte>`
   --> error_net_send_pieces_bytes.sg:4:26
- 4 |     try conn.writePieces(read bytes)
-   |                          ^^^^^^^^^^
+ 4 |     try conn.writePieces(bytes)
+   |                          ^^^^^
   hint: one run of bytes goes out with `writeBytes`: `conn.writeBytes(...)`

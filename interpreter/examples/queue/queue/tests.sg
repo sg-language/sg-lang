@@ -9,11 +9,11 @@ test "a queue gives back what it was given, in order" {
     var q = BoundedQueue.withCapacity(4)
     assert(q.tryPush(1))
     assert(q.tryPush(2))
-    assert(next(read q) == 1)
+    assert(next(q) == 1)
     assert(q.tryPush(3))
-    assert(next(read q) == 2)
-    assert(next(read q) == 3)
-    assert(next(read q) == -1)
+    assert(next(q) == 2)
+    assert(next(q) == 3)
+    assert(next(q) == -1)
 }
 
 test "a full queue takes nothing more until a value is taken out" {
@@ -21,10 +21,10 @@ test "a full queue takes nothing more until a value is taken out" {
     assert(q.tryPush(10))
     assert(q.tryPush(20))
     assert(!q.tryPush(30))
-    assert(next(read q) == 10)
+    assert(next(q) == 10)
     assert(q.tryPush(30))
-    assert(next(read q) == 20)
-    assert(next(read q) == 30)
+    assert(next(q) == 20)
+    assert(next(q) == 30)
 }
 
 test "the places go round many times" {
@@ -69,5 +69,5 @@ test "two tasks push and two pop at once, and every value comes out once" {
     one.wait()
     two.wait()
     assert(three.wait() + four.wait() == 499500)
-    assert(next(read q) == -1)
+    assert(next(q) == -1)
 }

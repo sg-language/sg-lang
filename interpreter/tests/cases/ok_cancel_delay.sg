@@ -2,7 +2,7 @@
 async Result<void, Cancelled> ticker(string name, int every, CancellationToken token) {
     int count = 0
     while true {
-        try await Task.delay(every, read token)
+        try await Task.delay(every, token)
         count += 1
         print($"{name} {count}")
     }
@@ -37,12 +37,12 @@ async Result<void, IoError> main() {
     // A token already cancelled ends a delay at once; cancelling again changes nothing.
     var late = source.token()
     source.cancel()
-    var quick = await Task.delay(1000000, read late)
+    var quick = await Task.delay(1000000, late)
     print(quick is Error(_))
 
     // A token that is never cancelled lets the delay end on time.
     var none = CancellationToken.None
-    var slow = await Task.delay(5, read none)
+    var slow = await Task.delay(5, none)
     print(slow is Ok)
     print(none.isCancelled())
     return Ok()

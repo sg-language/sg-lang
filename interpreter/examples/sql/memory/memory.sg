@@ -47,14 +47,14 @@ struct MemoryConnection : IConnection {
     public Result<long, DbError> execute(ref this, read string text, read DbValue[] args = {}) {
         match try parse(text, args) {
             Create(name, columns) => {
-                if this.find(read name) is not null {
+                if this.find(name) is not null {
                     return Error(DbError.Statement($"table {name} already exists".toString()))
                 }
                 this.tables.add(Table { name = name, columns = columns, rows = List<List<DbValue>>() })
                 return Ok(0)
             }
             Insert(name, values) => {
-                var table = try this.table(read name)
+                var table = try this.table(name)
                 var columns = read this.tables[table].columns
                 if values.length() != columns.length() {
                     return Error(DbError.Statement(
@@ -69,9 +69,9 @@ struct MemoryConnection : IConnection {
                 return Ok(1)
             }
             Delete(name, filter) => {
-                var table = try this.table(read name)
+                var table = try this.table(name)
                 var kept = List<List<DbValue>>()
-                var chosen = try chosen(read this.tables[table], read filter)
+                var chosen = try chosen(this.tables[table], filter)
                 var rows = this.tables[table].rows.replace(List<List<DbValue>>())
                 nint next = 0
                 nint at = 0
@@ -94,7 +94,7 @@ struct MemoryConnection : IConnection {
     public Result<IRows*, DbError> query(ref this, read string text, read DbValue[] args = {}) {
         match try parse(text, args) {
             Select(name, wanted, filter) => {
-                var at = try this.table(read name)
+                var at = try this.table(name)
                 var table = read this.tables[at]
                 var places = List<nint>()
                 var names = List<string>()
@@ -105,11 +105,11 @@ struct MemoryConnection : IConnection {
                     }
                 }
                 for column in wanted {
-                    places.add(try table.column(read column))
+                    places.add(try table.column(column))
                     names.add(column)
                 }
                 var rows = List<List<DbValue>>()
-                for i in try chosen(table, read filter) {
+                for i in try chosen(table, filter) {
                     var row = List<DbValue>()
                     for place in read places {
                         row.add(table.rows[i][place].clone())
@@ -146,9 +146,9 @@ Result<List<nint>, DbError> chosen(read Table table, read Filter? filter) {
             }
         }
         var given => {
-            var column = try table.column(read given.column)
+            var column = try table.column(given.column)
             for i in 0..table.rows.length() {
-                if equal(table.rows[i][column], read given.value) {
+                if equal(table.rows[i][column], given.value) {
                     places.add(i)
                 }
             }
@@ -204,13 +204,13 @@ struct MemoryRows : IRows {
     }
 
     public read string name(read this, nint column) {
-        return read this.names[column]
+        return this.names[column]
     }
 
     public read DbValue value(read this, nint column) {
         if this.at < 0 || this.at >= this.rows.length() {
             panic("no row to read a value of: next() gives true while there is one")
         }
-        return read this.rows[this.at][column]
+        return this.rows[this.at][column]
     }
 }

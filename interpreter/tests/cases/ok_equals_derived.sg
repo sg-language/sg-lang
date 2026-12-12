@@ -1,4 +1,4 @@
-// The `equals` the language makes for `IEquatable` is called by name too: `a.equals(read b)` is
+// The `equals` the language makes for `IEquatable` is called by name too: `a.equals(b)` is
 // `a == b` (choice 2213), through a `T*` as well.
 struct Point : IEquatable, IHashable {
     int x
@@ -11,20 +11,20 @@ union Shape : IEquatable {
 }
 
 bool alike(read Point a, read Point b) {
-    return a.equals(read b)
+    return a.equals(b)
 }
 
 void main() {
     var a = Point { x = 1, name = "a".clone() }
     var b = Point { x = 1, name = "a".clone() }
     var c = new Point { x = 2, name = "a".clone() }
-    print(a.equals(read b))
-    print(alike(read a, read b))
-    print(c.equals(read a))
-    print(a.equals(read c))
-    print(!a.equals(read c))
+    print(a.equals(b))
+    print(alike(a, b))
+    print(c.equals(a))
+    print(a.equals(c))
+    print(!a.equals(c))
     var s = Shape.Circle(2)
-    print(s.equals(read Shape.Circle(2)))
-    print(s.equals(read Shape.Dot))
+    print(s.equals(Shape.Circle(2)))
+    print(s.equals(Shape.Dot))
     print(3.equals(3))
 }

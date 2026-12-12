@@ -7,10 +7,10 @@ extern {
 
 export void start() {
     var secret = byte[32]
-    var key = ChaCha20Poly1305(read secret)
+    var key = ChaCha20Poly1305(secret)
     var nonce = byte[12]
     var sealed = byte[16]
-    key.seal(read nonce, "".asBytes(), "".asBytes(), ref sealed)
+    key.seal(nonce, "".asBytes(), "".asBytes(), ref sealed)
 }
 
 void onPanic(read string message) {

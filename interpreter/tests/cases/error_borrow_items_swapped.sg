@@ -7,11 +7,11 @@ struct Word<from source> {
 void main() {
     var long = "a long text that lives on the heap outer".clone()
     var outer = List<Word>()
-    outer.add(Word { text = read long })
+    outer.add(Word { text = long })
     if true {
         var inner_src = "a long text that lives on the heap inner".clone()
         var inner = List<Word>()
-        inner.add(Word { text = read inner_src })
+        inner.add(Word { text = inner_src })
         swap(ref outer[0], ref inner[0])
     }
     print(outer[0].text)

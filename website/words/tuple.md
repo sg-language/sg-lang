@@ -152,7 +152,7 @@ void main() {
     scores.add(("ada", 31))
     scores.add(("grace", 47))
     scores.add(("linus", 29))
-    var winner = best(read scores)
+    var winner = best(scores)
     print($"{winner.name}: {winner.score}")
     print(scores)
 }
@@ -183,7 +183,7 @@ own, so the item kept is a clone.
 }
 
 void main() {
-    var (evens, odds) = split(read List<int> { 1, 2, 3, 4, 5 })
+    var (evens, odds) = split(List<int> { 1, 2, 3, 4, 5 })
     evens.add(6)
     print(evens)
     print(odds)
@@ -234,7 +234,7 @@ Result<void, string> run() {
 }
 
 void main() {
-    var (at, value) = find(read List<int> { 4, 8, 15 }, 8) ?? (-1, 0)
+    var (at, value) = find(List<int> { 4, 8, 15 }, 8) ?? (-1, 0)
     print($"{at} {value}")
     _ = run()
 }
@@ -271,7 +271,7 @@ void main() {
     print(describe((7, false)))
     var items = List<int> { 3, 7 }
     for wanted in (List<int> { 7, 8 }) {
-        match (find(read items, wanted), wanted) {
+        match (find(items, wanted), wanted) {
             (null, missing) => print($"{missing} is not there")
             (at, found) => print($"{found} is at {at}")
         }

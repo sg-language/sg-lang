@@ -7,5 +7,5 @@ void each(read List<int> xs, read Func<read int, void> does) {
 
 void main() {
     var xs = List<int> { 1, 2 }
-    each(read xs, x => xs.add(x))
+    each(xs, x => xs.add(x))
 }

@@ -15,7 +15,7 @@ void main() {
     print(pen.code)                         // `public readonly`: read from outside
 
     var products = List<Product> { pen, Product("D-1", 4000) }
-    print(total(read products))
+    print(total(products))
 
     var mine = Point { x = 1 }
     var theirs = stock.Point { x = 2, y = 3 }
@@ -34,7 +34,7 @@ void main() {
     print(stock.Color.gray().rgb())
 
     // The full name works without `use`.
-    var line = billing.lineFor(read products[0], 3)
+    var line = billing.lineFor(products[0], 3)
     print(line)
     billing.Line second = billing.Line { name = "box", total = 5 }
     print(second.total)
@@ -48,7 +48,7 @@ void main() {
     print(reveal())
 
     var parts = List<Part> { Part("wheel"), shop.parts.Part.create("door") }
-    print(partCount(read parts))
+    print(partCount(parts))
     print(parts[1])
 
     // A variable wins over a module of the same name.

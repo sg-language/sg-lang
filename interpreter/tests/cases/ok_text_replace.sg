@@ -8,7 +8,7 @@ string tabs(read string line) {
 
 void main() {
     var line = "a\tb\t\tc"
-    print($"[{tabs(read line)}]")
+    print($"[{tabs(line)}]")
     print(line.length())
 
     // Text, character and empty replacements; overlapping and missing ones.

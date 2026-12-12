@@ -9,7 +9,7 @@ string label(int n) {
 }
 
 Result<int, NumberError> twice(string text, bool parse) {
-    var v = parse ? try int.parse(read text) : 0
+    var v = parse ? try int.parse(text) : 0
     return Ok(v * 2)
 }
 
@@ -52,9 +52,9 @@ void main() {
     print(pick(null, true))
     print(pick(5, false))
     var xs = List<int>()
-    print(firstOr(read xs, 9))
+    print(firstOr(xs, 9))
     xs.add(4)
-    print(firstOr(read xs, 9))
+    print(firstOr(xs, 9))
     print(must(3))
     var m = match x {
         3 => x > 1 ? "three, big" : "three"

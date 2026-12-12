@@ -1,7 +1,7 @@
 // The numbers an async function keeps as variables of C (choice 3049): one that an `await` lies
 // across is written to the frame before the function waits and read back when it comes back;
-// one that no `await` lies across is never in the frame. A number lent with `read` or `ref` stays
-// in the frame. The interpreter prints the same.
+// one that no `await` lies across is never in the frame. A number lent to a `read` or a `ref`
+// parameter stays in the frame. The interpreter prints the same.
 
 // Waits: the `await` that calls it gives the thread to another task first.
 async int tick(int x) {
@@ -92,13 +92,13 @@ async int nested(int n) {
     return total
 }
 
-// A number lent with `ref` and `read`: its address is taken, and the frame keeps it.
+// A number lent to a `ref` and to a `read` parameter: its address is taken, and the frame keeps it.
 async int lent(int n) {
     var count = n
     bump(ref count)
     await Task.delay(1)
     bump(ref count)
-    return twice(read count)
+    return twice(count)
 }
 
 // A lambda that holds a copy of a number, and one that reads one by its address, across waits.

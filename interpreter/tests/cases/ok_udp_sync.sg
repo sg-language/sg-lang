@@ -23,7 +23,7 @@ Result<void, IoError> main() {
     got = try server.receiveFrom(ref buffer)
     print(got.count)
     var huge = byte[70000]
-    match client.sendTo(read huge, to) {
+    match client.sendTo(huge, to) {
         Ok => print("sent")
         Error(cause) => print($"{cause}")
     }
@@ -49,7 +49,7 @@ Result<void, IoError> main() {
         }
     }
     var taken = $"{server.localAddress()}".toString()
-    match UdpSocket.bind(read taken) {
+    match UdpSocket.bind(taken) {
         Ok(_) => print("bound twice")
         Error(cause) => print($"{cause}")
     }

@@ -13,5 +13,5 @@ string grow(read BoxRef b) {
 void main() {
     var a = new BoxRef { name = "n".clone() }
     var b = share a
-    print(a.name.contains(read grow(read b)))
+    print(a.name.contains(grow(b)))
 }

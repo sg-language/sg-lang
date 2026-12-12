@@ -74,7 +74,7 @@ before it ends, as every writer behind the contract is, and a `TcpStream` of its
 Result<void, IoError> main() {
     var listener = try TcpListener.bind("127.0.0.1:0")
     var address = $"127.0.0.1:{listener.port()}".toString()
-    var client = try TcpStream.connect(read address)
+    var client = try TcpStream.connect(address)
     var server = try listener.accept()
     print(try client.remoteAddress() == server.localAddress())
     try client.writeBytes("ping\n".asBytes())
@@ -131,7 +131,7 @@ async Result<void, IoError> run() {
     var listener = try TcpListener.bind("127.0.0.1:0")
     var address = $"127.0.0.1:{listener.port()}".toString()
     var server = echo(listener)
-    var conn = try await TcpStream.connectAsync(read address)
+    var conn = try await TcpStream.connectAsync(address)
     try await conn.writeBytesAsync("echo".asBytes())
     try conn.closeSending()
     var reader = conn.reader()
@@ -197,10 +197,10 @@ Result<void, IoError> talk(read string path) {
 
 Result<void, IoError> main() {
     var folder = try Directory.createTemp()
-    var path = Path.join(read folder, "app.sock")
-    try talk(read path)
-    print(File.info(read path) is Ok(_))
-    try Directory.deleteAll(read folder)
+    var path = Path.join(folder, "app.sock")
+    try talk(path)
+    print(File.info(path) is Ok(_))
+    try Directory.deleteAll(folder)
     return Ok()
 }
 ```

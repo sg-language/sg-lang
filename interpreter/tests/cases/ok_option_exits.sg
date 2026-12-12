@@ -73,5 +73,5 @@ void main() {
     clear(ref list, ref size)
     print(list is null)
     print(size is null)
-    print(find(read list, "x") is null)
+    print(find(list, "x") is null)
 }

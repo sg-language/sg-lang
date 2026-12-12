@@ -46,8 +46,8 @@ void windows() {
 // A file written in pieces of every length, eight times over so that its block goes out on the
 // way, and read back in pieces whose lengths go the other way.
 Result<void, IoError> pieces(read string folder) {
-    var path = Path.join(read folder, "pieces.bin")
-    var writer = try File.create(read path)
+    var path = Path.join(folder, "pieces.bin")
+    var writer = try File.create(path)
     var piece = List<byte>.repeat(0, 131)
     nint total = 0
     for _ in 0..8 {
@@ -61,7 +61,7 @@ Result<void, IoError> pieces(read string folder) {
     }
     try writer.close()
 
-    var reader = try File.open(read path)
+    var reader = try File.open(path)
     var buffer = List<byte>.repeat(0, 131)
     nint at = 0
     nint wrong = 0
@@ -87,6 +87,6 @@ Result<void, IoError> pieces(read string folder) {
 
 Result<void, IoError> main(List<string> args) {
     windows()
-    try pieces(read args[0])
+    try pieces(args[0])
     return Ok()
 }

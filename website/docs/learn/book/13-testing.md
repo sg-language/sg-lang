@@ -187,7 +187,7 @@ int? find(read List<int> xs, int wanted) {
 }
 
 test "found" {
-    var at = try find(read List<int> { 1, 2 }, 2)
+    var at = try find(List<int> { 1, 2 }, 2)
     assert(at == 1)
 }
 
@@ -198,12 +198,12 @@ void main() {
 ```text
 error: `try` on `int?` returns `null` to the caller, and a test has no caller
   --> example.sg:11:14
- 11 |     var at = try find(read List<int> { 1, 2 }, 2)
-    |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  hint: say what is expected, which fails the test without it: `find(read List<int> { 1, 2 }, 2) ?? panic("...")`; or give a fallback with `??`
+ 11 |     var at = try find(List<int> { 1, 2 }, 2)
+    |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  hint: say what is expected, which fails the test without it: `find(List<int> { 1, 2 }, 2) ?? panic("...")`; or give a fallback with `??`
 ```
 
-Write what you expect instead: `var at = find(read xs, 2) ?? panic("2 is in the list")` gives an `int`, or the
+Write what you expect instead: `var at = find(xs, 2) ?? panic("2 is in the list")` gives an `int`, or the
 test stops with that message. The tests are checked only by the test command: `sg example.sg` and `sg build`
 leave them out entirely, so run `sg test` before you call a change done.
 
@@ -275,8 +275,8 @@ other files do. A test in another module sees only what is public, as a real use
 ```sg nocheck title="inventory/stock/tests.sg"
 test "indexOf finds a code" {
     var products = List<Product> { Product("K-1".clone(), 1500) }
-    assert(indexOf(read products, "K-1") is not null)
-    assert(indexOf(read products, "X-9") is null)
+    assert(indexOf(products, "K-1") is not null)
+    assert(indexOf(products, "X-9") is null)
 }
 
 test "received goods are counted" {

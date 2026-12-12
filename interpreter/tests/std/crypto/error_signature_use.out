@@ -3,26 +3,26 @@ error: expected `read byte[32]`, found `read byte[]`
  8 |     var signer = PrivateKey.ed25519(bytes[0..32])
    |                                     ^^^^^^^^^^^^
 
-error: expected `read byte[65]`, found `read byte[64]`
+error: expected `read byte[65]`, found `byte[64]`
   --> crypto/error_signature_use.sg:14:39
- 14 |     var checker = PublicKey.ecdsaP256(read point)
-    |                                       ^^^^^^^^^^
+ 14 |     var checker = PublicKey.ecdsaP256(point)
+    |                                       ^^^^^
 
-error: expected `read byte[97]`, found `read byte[65]`
+error: expected `read byte[97]`, found `byte[65]`
   --> crypto/error_signature_use.sg:19:39
- 19 |     var checker = PublicKey.ecdsaP384(read point)
-    |                                       ^^^^^^^^^^
+ 19 |     var checker = PublicKey.ecdsaP384(point)
+    |                                       ^^^^^
 
-error: expected `read byte[48]`, found `read byte[32]`
+error: expected `read byte[48]`, found `byte[32]`
   --> crypto/error_signature_use.sg:24:39
- 24 |     var signer = PrivateKey.ecdsaP384(read secret)
-    |                                       ^^^^^^^^^^^
+ 24 |     var signer = PrivateKey.ecdsaP384(secret)
+    |                                       ^^^^^^
 
 error: a `PrivateKey` is made by its functions, not field by field
   --> crypto/error_signature_use.sg:28:18
  28 |     var signer = PrivateKey { held = List<byte>() }
     |                  ^^^^^^^^^^
-  hint: `PrivateKey.fromPem(read pem)`, `PrivateKey.ed25519(read seed)`, or `PrivateKey.ecdsaP256(read secret)` or `PrivateKey.ecdsaP384(read secret)`, which give a `Result`
+  hint: `PrivateKey.fromPem(pem)`, `PrivateKey.ed25519(seed)`, or `PrivateKey.ecdsaP256(secret)` or `PrivateKey.ecdsaP384(secret)`, which give a `Result`
 
 error: `==` compares the values, and `PrivateKey` is not `IEquatable`
   `PrivateKey` is a built-in type, and it is not `IEquatable`
@@ -38,11 +38,11 @@ error: `PublicKey` cannot be written as text: it is not `IFormattable`
 
 error: `mine` was moved and can no longer be used
   --> crypto/error_signature_use.sg:50:9
- 50 |     try mine.agree(read secret, ref agreed)
+ 50 |     try mine.agree(secret, ref agreed)
     |         ^^^^
   it was moved here:
   --> crypto/error_signature_use.sg:49:9
- 49 |     try mine.agree(read secret, ref agreed)
+ 49 |     try mine.agree(secret, ref agreed)
     |         ^^^^
 
 error: `a` was moved and can no longer be used

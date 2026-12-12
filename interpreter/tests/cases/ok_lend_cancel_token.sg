@@ -1,0 +1,11 @@
+// A token is lent to a function of the language as to any other: the parameter says it.
+async Result<string, IoError> load(string path, CancellationToken token) {
+    return await File.readTextAsync(path, token)
+}
+
+async void main() {
+    match await load("no-such-file.txt", CancellationToken.None) {
+        Ok(text) => print(text)
+        Error(_) => print("not read")
+    }
+}

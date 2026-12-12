@@ -11,7 +11,7 @@ void main() {
         p[1] = 8
         p[2] = 9
     }
-    var window = look(read p, 3)
+    var window = look(p, 3)
     print(window[2])
     unsafe Memory.free(p)
 }

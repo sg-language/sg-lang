@@ -148,8 +148,8 @@ int lengthOf(read string? text) {
 }
 
 void main() {
-    print(diameterOf(read Shape.Circle(5)))
-    print(diameterOf(read Shape.Rect(2, 3)))
+    print(diameterOf(Shape.Circle(5)))
+    print(diameterOf(Shape.Rect(2, 3)))
     print(lengthOf("tea"))
     print(lengthOf(null))
 }

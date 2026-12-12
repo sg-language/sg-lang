@@ -7,7 +7,7 @@ void each(read List<int> xs, read Func<read int, void> does) {
 
 async void main() {
     var xs = List<int> { 1, 2 }
-    each(read xs, x => {
+    each(xs, x => {
         await Task.delay(1)
     })
 }

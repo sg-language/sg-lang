@@ -31,7 +31,7 @@ Pairs pairs(read string text) {
 }
 
 void tell(read string text) {
-    var source = pairs(read text)
+    var source = pairs(text)
     var buffer = byte[8]
     match source.readBytes(ref buffer) {
         Ok(count) => print($"{text}: {count} bytes, the first {buffer[0]}")

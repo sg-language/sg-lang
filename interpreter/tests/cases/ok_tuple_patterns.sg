@@ -45,7 +45,7 @@ void main() {
     // A tuple made for the `match`, of two values tested together.
     var items = List<int> { 3, 7 }
     for wanted in (List<int> { 7, 8 }) {
-        match (find(read items, wanted), wanted) {
+        match (find(items, wanted), wanted) {
             (null, missing) => print($"{missing} not found")
             (at, found) => print($"{found} at {at}")
         }

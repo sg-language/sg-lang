@@ -19,6 +19,6 @@ int need(read P p, int n) {
 
 void main() {
     var p = P { x = 4, name = "four".clone() }
-    print(need(read p, 1))
-    print(need(read p, 3))
+    print(need(p, 1))
+    print(need(p, 3))
 }

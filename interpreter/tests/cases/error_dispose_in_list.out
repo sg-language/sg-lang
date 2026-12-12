@@ -5,6 +5,6 @@ error: `text` cannot be changed here: `gs` borrows from it and is used again lat
     |     ^^^^
   `gs` borrowed it here:
   --> error_dispose_in_list.sg:13:27
- 13 |     gs.add(Guard { text = read text })
-    |                           ^^^^^^^^^
+ 13 |     gs.add(Guard { text = text })
+    |                           ^^^^
   hint: put `gs` in a block of its own that ends before this line

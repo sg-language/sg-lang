@@ -74,7 +74,7 @@ async Result<long[2], IoError> counted(StreamReader screen) {
             continue
         }
         for each in held[..cut].split('\n') {
-            if each.contains(read line) {
+            if each.contains(line) {
                 lines += 1
             }
         }
@@ -85,7 +85,7 @@ async Result<long[2], IoError> counted(StreamReader screen) {
 
 async Result<void, IoError> main() {
     for count in (List<int> { 1, 1000, 100000 }) {
-        var process = try tool(read List<string> { $"many={count}".toString() }).start()
+        var process = try tool(List<string> { $"many={count}".toString() }).start()
         var screen = process.takeTerminalReader() ?? panic("asked for with terminal")
         var seen = try await counted(screen)
         var status = try await process.waitAsync()
@@ -93,7 +93,7 @@ async Result<void, IoError> main() {
     }
 
     // Keys typed ahead, and what the program shows read by a task of its own.
-    var talking = try tool(read List<string> { "line", "line" }).start()
+    var talking = try tool(List<string> { "line", "line" }).start()
     var shown = talking.takeTerminalReader() ?? panic("asked for")
     var keys = talking.takeTerminalWriter() ?? panic("asked for")
     try await keys.writeAsync("one\rtwo\r")
@@ -110,5 +110,5 @@ async Result<void, IoError> main() {
 async Result<string, IoError> readAll(StreamReader screen) {
     var reader = screen
     var text = try await reader.readTextAsync()
-    return Ok(plain(read text))
+    return Ok(plain(text))
 }

@@ -5,7 +5,7 @@ struct Box {
 void main() {
     var box = new shared locked Box { value = 1 }
     var limit = CancellationSource.after(10)
-    lock (read limit.token()) box as b when b.value > 1 {
+    lock (limit.token()) box as b when b.value > 1 {
         b.value -= 1
     }
 }

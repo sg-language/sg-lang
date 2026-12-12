@@ -20,5 +20,5 @@ void look(read shared Node node) {
 
 void main() {
     var node = new shared Node { value = 1, name = "a", items = List<int>() }
-    look(read node)
+    look(node)
 }

@@ -17,7 +17,7 @@ learn: ../docs/learn/book/04-functions.md#declaring-and-returning
 | `yield T twice<T>(read List<T> xs)` | written once for any type |
 | `yield long values(read this)` | a method |
 | `yield read T readItems(read this)` | the method `for x in read t` goes over; `refItems` for `ref t`, `takeItems` for `t` given to the loop |
-| `for x in multiples(read xs) { ... }` | the only place it is called |
+| `for x in multiples(xs) { ... }` | the only place it is called |
 | `async yield string lines(int count) { ... }` | an iterator function that waits: it may `await` between its items |
 | `await for line in lines(5) { ... }` | the loop over one, in an `async` function; `rows: await for ...` with a name |
 | `return` | ends the iterator function early |
@@ -94,7 +94,7 @@ yield long multiples(read List<long> xs) {
 void main() {
     var xs = List<long> { 3, 4, 9, 12 }
     long total = 0
-    for x in multiples(read xs) {
+    for x in multiples(xs) {
         if x > 10 {
             break
         }
@@ -238,7 +238,7 @@ yield ref long each(ref List<long> xs) {
 void main() {
     var names = List<string> { "ada", "grace", "al" }
     var longest = read names[0]
-    for name in words(read names) {
+    for name in words(names) {
         if name.length() > longest.length() {
             longest = name
         }
@@ -274,7 +274,7 @@ yield long multiples(read List<long> xs) {
 
 void main() {
     var xs = List<long> { 3, 4, 9 }
-    for x in multiples(read xs) {
+    for x in multiples(xs) {
         xs.add(x)
     }
 }
@@ -287,8 +287,8 @@ error: `xs` cannot be changed or moved while a `for` goes over `xs`
     |         ^^
   the loop is here:
   --> example.sg:11:14
- 11 |     for x in multiples(read xs) {
-    |              ^^^^^^^^^^^^^^^^^^
+ 11 |     for x in multiples(xs) {
+    |              ^^^^^^^^^^^^^
   hint: keep the changes in a list until the loop ends, and apply them after it
 ```
 

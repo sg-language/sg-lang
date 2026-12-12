@@ -6,7 +6,7 @@ read string peek(read shared locked string cell) {
 }
 void main() {
     var cell = new shared locked "a long text that lives on the heap".clone()
-    var r = peek(read cell)
+    var r = peek(cell)
     lock cell as c {
         c = "a brand new long text that lives on the heap".clone()
     }

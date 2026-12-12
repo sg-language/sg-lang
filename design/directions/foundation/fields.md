@@ -200,10 +200,10 @@ compiler, not text in a tag or the arguments of an attribute.
 
    ```sg
    public void encode<E>(read this, ref E to) where E : IEncoder {
-       to.beginStruct(read Order#names)
-       to.field(read Order#names, 0)
+       to.beginStruct(Order#names)
+       to.field(Order#names, 0)
        this.id.encode(ref to)
-       to.field(read Order#names, 1)
+       to.field(Order#names, 1)
        this.customer.encode(ref to)
        // ... one pair for each field
        to.endStruct()

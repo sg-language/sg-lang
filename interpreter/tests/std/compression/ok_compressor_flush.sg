@@ -73,8 +73,8 @@ nint openedOf(int format, List<byte> start) {
 // The calls of the test, given to a writer of `format` at `level` into a file; after each flush
 // with `check`, whether the file opens into all that was given.
 Result<string, IoError> written(read string folder, int format, int level, read List<byte> bytes, bool check) {
-    var path = Path.join(read folder, "flushed.bin")
-    var w = writerOf(format, new (try File.create(read path)), level)
+    var path = Path.join(folder, "flushed.bin")
+    var w = writerOf(format, new (try File.create(path)), level)
     var pieces = List<nint> { 0, 100, 3000, 3000, 3000, bytes.length() }
     var all = true
     for i in 0..pieces.length() - 1 {
@@ -85,16 +85,16 @@ Result<string, IoError> written(read string folder, int format, int level, read 
             try w.flush()
         }
         if check {
-            all = all && openedOf(format, try File.readBytes(read path)) == pieces[i + 1]
+            all = all && openedOf(format, try File.readBytes(path)) == pieces[i + 1]
         }
     }
     try w.close()
-    var stream = try File.readBytes(read path)
+    var stream = try File.readBytes(path)
     var back = readerOf(format, new MemoryReader(stream.clone()), 1 << 30)
     var kept = MemoryWriter()
     var opened = try copy(ref back, ref kept)
     var same = kept.take() == bytes
-    var said = $"{stream.length()} {Crc32.of(read stream):x8}, opens: {opened} {same}".toString()
+    var said = $"{stream.length()} {Crc32.of(stream):x8}, opens: {opened} {same}".toString()
     if check {
         said.write($", every flush opens: {all}")
     }
@@ -125,35 +125,35 @@ Result<void, IoError> main(List<string> args) {
     var big = text(2000)
     var small = text(400)
     for format in 0..3 {
-        print($"{names[format]} 0: {try written(read args[0], format, 0, read big, format == 2)}")
+        print($"{names[format]} 0: {try written(args[0], format, 0, big, format == 2)}")
         for level in (List<int> { 1, 3, 4, 6, 9 }) {
-            print($"{names[format]} {level}: {try written(read args[0], format, level, read small, level == 6)}")
+            print($"{names[format]} {level}: {try written(args[0], format, level, small, level == 6)}")
         }
     }
 
     // A flush before anything is given: the header and the empty stored block.
-    var path = Path.join(read args[0], "empty.z")
-    var w = Zlib.writer(new (try File.create(read path)), 6)
+    var path = Path.join(args[0], "empty.z")
+    var w = Zlib.writer(new (try File.create(path)), 6)
     try w.flush()
     try w.close()
-    print(Hex.encode(read try File.readBytes(read path)))
+    print(Hex.encode(try File.readBytes(path)))
 
     // The compressor goes where a writer goes, and the decompressor where a reader goes: a copy of
     // bytes in memory through gzip and back.
-    var gz = Path.join(read args[0], "copied.gz")
+    var gz = Path.join(args[0], "copied.gz")
     var source = MemoryReader(small.clone())
-    var packing = Gzip.writer(new (try File.create(read gz)), 6)
+    var packing = Gzip.writer(new (try File.create(gz)), 6)
     print($"copied in: {try copy(ref source, ref packing)}")
     try packing.close()
-    IReader* unpacking = new (Gzip.reader(new (try File.open(read gz)), 1 << 20))
+    IReader* unpacking = new (Gzip.reader(new (try File.open(gz)), 1 << 20))
     var out = MemoryWriter()
     print($"copied out: {try copy(ref unpacking, ref out)}, the text: {out.take() == small}")
 
     var listener = try TcpListener.bind("127.0.0.1:0")
     var address = $"127.0.0.1:{listener.port()}".toString()
     var asking = Task.run(ask, listener)
-    var questions = try TcpStream.connect(read address)
-    var answers = try TcpStream.connect(read address)
+    var questions = try TcpStream.connect(address)
+    var answers = try TcpStream.connect(address)
     var reader = Gzip.reader(new questions, 1 << 20)
     var line = string.withCapacity(16)
     nint count = 0

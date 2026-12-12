@@ -16,7 +16,7 @@ void main() {
     var y = 2
     swapInts(ref x, ref y)
     print($"{x} {y}")
-    print(twice(read x))
+    print(twice(x))
 
     // A second borrow is written out.
     var count = 10

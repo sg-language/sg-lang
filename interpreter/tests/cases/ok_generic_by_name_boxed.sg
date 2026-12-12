@@ -1,4 +1,4 @@
-// `a.equals(read b)`, `a.compare(read b)` and `a.clone()` through the box of a value of a type
+// `a.equals(b)`, `a.compare(b)` and `a.clone()` through the box of a value of a type
 // parameter (choice 3230): on the `T` the box owns, as they are called on what a `Square*` owns,
 // when the `where` of `T` asks for the interface. A copy of the function looks through as many
 // boxes where the function did, whatever the type in the place of `T`: a number, a text and a
@@ -51,11 +51,11 @@ distinct Cents = long
 distinct Ratio = double
 
 bool alike<T>(read T* a, read T* b) where T : IEquatable {
-    return a.equals(read b)
+    return a.equals(b)
 }
 
 int order<T>(read T* a, read T* b) where T : IComparable {
-    return a.compare(read b)
+    return a.compare(b)
 }
 
 T twin<T>(read T* a) where T : IClonable {
@@ -64,20 +64,20 @@ T twin<T>(read T* a) where T : IClonable {
 
 // The box on one side alone: of the receiver, then of the other value.
 bool boxedFirst<T>(read T* a, read T b) where T : IEquatable, IComparable {
-    return a.equals(read b) && a.compare(read b) == 0
+    return a.equals(b) && a.compare(b) == 0
 }
 
 bool boxedSecond<T>(read T a, read T* b) where T : IEquatable, IComparable {
-    return a.equals(read b) && a.compare(read b) == 0
+    return a.equals(b) && a.compare(b) == 0
 }
 
 // Two boxes on the receiver, the other value not boxed, and an owned box.
 bool deep<T>(read T** a, read T b) where T : IEquatable {
-    return a.equals(read b)
+    return a.equals(b)
 }
 
 int owned<T>(T* a, T* b) where T : IComparable {
-    return a.compare(read b)
+    return a.compare(b)
 }
 
 // A field, an item of a list and a lambda reach the box.
@@ -85,84 +85,84 @@ struct Holder<T> where T : IEquatable {
     T* item
 
     bool holds(read this, read T wanted) {
-        return this.item.equals(read wanted)
+        return this.item.equals(wanted)
     }
 }
 
 int found<T>(read List<T*> items, read T wanted) where T : IEquatable {
     var count = 0
     for at in 0..(int)items.length() {
-        if items[at].equals(read wanted) {
+        if items[at].equals(wanted) {
             count += 1
         }
     }
-    var at = items.findIndex(item => item.equals(read wanted))
+    var at = items.findIndex(item => item.equals(wanted))
     return count * 10 + (int)(at ?? -1)
 }
 
 void main() {
     // Numbers, a `char`, texts and a `bool`.
-    print((alike(read new 1, read new 1), alike(read new 1, read new 2), order(read new 1, read new 2), order(read new 2, read new 1)))
-    print((order(read new 'a', read new 'b'), order(read new "b", read new "a"), alike(read new "", read new ""), alike(read new true, read new false)))
-    print((order(read new (byte)255, read new (byte)0), order(read new -9223372036854775807, read new 9223372036854775807)))
+    print((alike(new 1, new 1), alike(new 1, new 2), order(new 1, new 2), order(new 2, new 1)))
+    print((order(new 'a', new 'b'), order(new "b", new "a"), alike(new "", new ""), alike(new true, new false)))
+    print((order(new (byte)255, new (byte)0), order(new -9223372036854775807, new 9223372036854775807)))
 
     // A fractional number by name is in its total order: `NaN` equals itself.
     double nan = 0.0 / 0.0
-    print((alike(read new nan, read new nan), order(read new nan, read new -1.0e308), alike(read new 0.0, read new -0.0), order(read new 0.0, read new -0.0)))
+    print((alike(new nan, new nan), order(new nan, new -1.0e308), alike(new 0.0, new -0.0), order(new 0.0, new -0.0)))
 
     // A struct with a `compare` of its own, an enum, a union.
     var old = new Version { major = 1, minor = 9 }
     var next = new Version { major = 2, minor = 0 }
-    print((order(read old, read next), order(read next, read old), alike(read old, read old), alike(read old, read next)))
-    print((order(read new Level.Low, read new Level.High), alike(read new Level.Middle, read new Level.Middle)))
-    print((alike(read new Shape.Circle(2), read new Shape.Circle(2)), alike(read new Shape.Circle(2), read new Shape.Empty)))
+    print((order(old, next), order(next, old), alike(old, old), alike(old, next)))
+    print((order(new Level.Low, new Level.High), alike(new Level.Middle, new Level.Middle)))
+    print((alike(new Shape.Circle(2), new Shape.Circle(2)), alike(new Shape.Circle(2), new Shape.Empty)))
 
     // A distinct type has the `compare` and the `equals` of its base.
     var five = new (Cents)5
     var seven = new (Cents)7
-    print((order(read five, read seven), alike(read five, read five), alike(read five, read seven)))
-    print((alike(read new (Ratio)nan, read new (Ratio)nan), order(read new (Ratio)nan, read new (Ratio)0.5)))
+    print((order(five, seven), alike(five, five), alike(five, seven)))
+    print((alike(new (Ratio)nan, new (Ratio)nan), order(new (Ratio)nan, new (Ratio)0.5)))
 
     // A `T?`, a tuple and a list, compared with `==`.
     int? one = 1
     int? nothing = null
-    print((alike(read new one, read new one), alike(read new one, read new nothing)))
-    print((alike(read new (1, "a"), read new (1, "a")), alike(read new List<int> { 1, 2 }, read new List<int> { 1 })))
+    print((alike(new one, new one), alike(new one, new nothing)))
+    print((alike(new (1, "a"), new (1, "a")), alike(new List<int> { 1, 2 }, new List<int> { 1 })))
 
     // A `T` that is a box itself: the box of `T` is looked through, the one `T` is is not, and
     // what it owns is compared, as `==` on two boxes does.
     var p = new new Name { text = "p" }
     var same = new new Name { text = "p" }
     var q = new new Name { text = "q" }
-    print((alike(read p, read same), alike(read p, read q)))
+    print((alike(p, same), alike(p, q)))
 
     // A struct not `ICopyable` is lent and stays.
     var ada = new Name { text = "Ada" }
     var bob = new Name { text = "Bob" }
-    print((order(read ada, read bob), alike(read ada, read ada), $"{ada.text} {bob.text}".toString()))
+    print((order(ada, bob), alike(ada, ada), $"{ada.text} {bob.text}".toString()))
 
     // `clone` gives the `T` the box owns: a copy, changed alone.
-    var copied = twin(read old)
+    var copied = twin(old)
     copied.minor = 5
     print((copied, old.minor))
-    var name = twin(read ada)
+    var name = twin(ada)
     name.text = "Eve"
     print((name.text, ada.text))
-    print((twin(read new 7), twin(read new "text"), twin(read new List<int> { 1, 2 })))
-    print(twin(read new Marked { text = "m" }))
+    print((twin(new 7), twin(new "text"), twin(new List<int> { 1, 2 })))
+    print(twin(new Marked { text = "m" }))
     // Of a `T` that is a box, a box of its own.
     var inner = new new Name { text = "in" }
-    var boxed = twin(read inner)
+    var boxed = twin(inner)
     boxed.text = "out"
     print((boxed.text, inner.text))
 
     // The box on one side alone, two boxes, an owned box.
-    print((boxedFirst(read new 3, read 3), boxedFirst(read new "a", read "b"), boxedSecond(read 3, read new 3), boxedSecond(read (Cents)5, read five)))
-    print((boxedFirst(read old, read Version { major = 1, minor = 9 }), boxedSecond(read Version { major = 1, minor = 9 }, read next)))
-    print((deep(read new new 4, read 4), deep(read new new "x", read "y"), owned(new 1.5, new 2.5)))
+    print((boxedFirst(new 3, 3), boxedFirst(new "a", "b"), boxedSecond(3, new 3), boxedSecond((Cents)5, five)))
+    print((boxedFirst(old, Version { major = 1, minor = 9 }), boxedSecond(Version { major = 1, minor = 9 }, next)))
+    print((deep(new new 4, 4), deep(new new "x", "y"), owned(new 1.5, new 2.5)))
 
     // A field, an item of a list and a lambda.
     var holder = Holder<string> { item = new "kept" }
-    print((holder.holds(read "kept"), holder.holds(read "other")))
-    print((found(read List<int*> { new 1, new 2, new 1 }, read 1), found(read List<Name*> { new Name { text = "a" } }, read Name { text = "a" })))
+    print((holder.holds("kept"), holder.holds("other")))
+    print((found(List<int*> { new 1, new 2, new 1 }, 1), found(List<Name*> { new Name { text = "a" } }, Name { text = "a" })))
 }

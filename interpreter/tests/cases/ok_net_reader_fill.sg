@@ -28,7 +28,7 @@ async Result<int, IoError> serve(TcpStream conn) {
 }
 
 async Result<void, IoError> ask(string address) {
-    var conn = try await TcpStream.connectAsync(read address)
+    var conn = try await TcpStream.connectAsync(address)
     var first = List<byte> { 0, 3, 97, 98, 99 }
     try await conn.writeBytesAsync(first[..])
     // A message of 5,000 bytes, longer than the first block of the reader, in three pieces.
@@ -72,7 +72,7 @@ async Result<void, IoError> cancelled(read TcpListener listener, read string add
     var conn = try await listener.acceptAsync()
     var reader = conn.reader()
     var soon = CancellationSource.after(30)
-    match await reader.fillAsync(read soon.token()) {
+    match await reader.fillAsync(soon.token()) {
         Ok(more) => print($"fill: {more}")
         Error(cause) => print($"fill: {cause}")
     }
@@ -102,7 +102,7 @@ async Result<void, IoError> lent(read TcpListener listener, read string address)
 }
 
 async Result<void, IoError> sendSome(string address) {
-    var client = try await TcpStream.connectAsync(read address)
+    var client = try await TcpStream.connectAsync(address)
     var bytes = List<byte>.repeat(1, 10000)
     try await client.writeBytesAsync(bytes[0..3000])
     try await client.writeBytesAsync(bytes[3000..])
@@ -117,10 +117,10 @@ async Result<void, IoError> main() {
     var count = try await serve(conn)
     try await client
     print($"{count} messages")
-    try await limited(read listener, read address)
-    try await cancelled(read listener, read address)
+    try await limited(listener, address)
+    try await cancelled(listener, address)
     var sender = sendSome(address.clone())
-    try await lent(read listener, read address)
+    try await lent(listener, address)
     try await sender
     return Ok()
 }

@@ -42,3 +42,10 @@ lambda, which calls its body by its name ([Lambda](rules/types.md#lambda)). What
 kept in a variable, a field or a list, returned, or given to a task, so a queue of work, a callback
 kept for later or a handler of events is still a struct that implements an interface. The list
 methods that take a lambda come back with it, one by one.
+
+Removed on 12 December 2026 (choices 3354 to 3360): `read` written at the call, `show(read name)`. A value
+given where a `read T` is declared (a parameter, what a function returns, a field, an item) is lent as it is
+written, and the word in front of it is an error that carries its fix. It stays in a declaration, in a variable
+that keeps a borrow, where a value chooses between values and after the `...` of a function of C ([Lent where it
+is declared](rules/ownership.md#lent-where-it-is-declared)). The cost: a call no longer shows that a variable is
+only looked at; the parameter says it, and `ref` still shows what a call may change.

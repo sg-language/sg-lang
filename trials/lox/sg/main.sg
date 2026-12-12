@@ -59,11 +59,11 @@ void main(List<string> args) {
         }
     }
     var p = Program { code = List<byte>(), lines = List<int>(), constants = List<ulong>(), functions = List<Function>() }
-    var vm = newVm(read p, stressGC)
+    var vm = newVm(p, stressGC)
     if paths.length() == 0 {
         repl(ref vm, ref p, ipLocal)
     } else if paths.length() == 1 {
-        runFile(ref vm, ref p, read paths[0], ipLocal)
+        runFile(ref vm, ref p, paths[0], ipLocal)
     } else {
         printError("Usage: clox [path]")
         exit(64)

@@ -13,7 +13,7 @@ List<byte> bytesOf(read string hex) {
 
 byte[32] fromHex(read string hex) {
     var out = byte[32]
-    out.copyFrom(read bytesOf(hex))
+    out.copyFrom(bytesOf(hex))
     return out
 }
 
@@ -26,19 +26,19 @@ string said(read Result<void, CryptoError> result) {
 
 // Signs `message` under `seed`, writes the signature, and checks it every way.
 Result<void, CryptoError> vector(read string seed, read string key, read string message, read string expected) {
-    var signer = PrivateKey.ed25519(read fromHex(seed))
+    var signer = PrivateKey.ed25519(fromHex(seed))
     var text = bytesOf(message)
-    var signature = try signer.sign(Signature.Ed25519, read text)
-    print(Hex.encode(read signature))
-    print(Hex.encode(read signature) == expected)
-    var checker = try PublicKey.ed25519(read fromHex(key))
-    print(said(read checker.verify(Signature.Ed25519, read text, read signature)))
-    print(said(read signer.publicKey().verify(Signature.Ed25519, read text, read signature)))
+    var signature = try signer.sign(Signature.Ed25519, text)
+    print(Hex.encode(signature))
+    print(Hex.encode(signature) == expected)
+    var checker = try PublicKey.ed25519(fromHex(key))
+    print(said(checker.verify(Signature.Ed25519, text, signature)))
+    print(said(signer.publicKey().verify(Signature.Ed25519, text, signature)))
     signature[63] ^= 0x10
-    print(said(read checker.verify(Signature.Ed25519, read text, read signature)))
+    print(said(checker.verify(Signature.Ed25519, text, signature)))
     signature[63] ^= 0x10
     text.add(0)
-    print(said(read checker.verify(Signature.Ed25519, read text, read signature)))
+    print(said(checker.verify(Signature.Ed25519, text, signature)))
     return Ok()
 }
 
@@ -58,31 +58,31 @@ Result<void, CryptoError> main() {
         for i in 0..32 {
             seed[i] = (byte)(s * 32 + i)
         }
-        var signer = PrivateKey.ed25519(read seed)
-        var signature = try signer.sign(Signature.Ed25519, read long)
-        print(Hex.encode(read signature))
-        print(said(read signer.publicKey().verify(Signature.Ed25519, read long, read signature)))
+        var signer = PrivateKey.ed25519(seed)
+        var signature = try signer.sign(Signature.Ed25519, long)
+        print(Hex.encode(signature))
+        print(said(signer.publicKey().verify(Signature.Ed25519, long, signature)))
     }
 
     // What is refused: another length, an algorithm not the key's, a key not a point.
-    var signer = PrivateKey.ed25519(read fromHex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"))
+    var signer = PrivateKey.ed25519(fromHex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"))
     var empty = List<byte>()
-    var signature = try signer.sign(Signature.Ed25519, read empty)
+    var signature = try signer.sign(Signature.Ed25519, empty)
     var checker = signer.publicKey()
-    print(said(read checker.verify(Signature.Ed25519, read empty, signature[..63])))
+    print(said(checker.verify(Signature.Ed25519, empty, signature[..63])))
     signature.add(0)
-    print(said(read checker.verify(Signature.Ed25519, read empty, read signature)))
-    print(said(read checker.verify(Signature.EcdsaP256Sha256, read empty, signature[..64])))
-    match signer.sign(Signature.EcdsaP256Sha256, read empty) {
+    print(said(checker.verify(Signature.Ed25519, empty, signature)))
+    print(said(checker.verify(Signature.EcdsaP256Sha256, empty, signature[..64])))
+    match signer.sign(Signature.EcdsaP256Sha256, empty) {
         Ok(_) => print("signed")
         Error(e) => print($"by ECDSA: {e}")
     }
     // y is the prime itself, which is not below it; and y = 2, which no x makes a point.
-    match PublicKey.ed25519(read fromHex("edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f")) {
+    match PublicKey.ed25519(fromHex("edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f")) {
         Ok(_) => print("a point")
         Error(e) => print($"y = p: {e}")
     }
-    match PublicKey.ed25519(read fromHex("0200000000000000000000000000000000000000000000000000000000000000")) {
+    match PublicKey.ed25519(fromHex("0200000000000000000000000000000000000000000000000000000000000000")) {
         Ok(_) => print("a point")
         Error(e) => print($"y = 2: {e}")
     }

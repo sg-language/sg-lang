@@ -2,19 +2,19 @@ test "what is compressed comes back" {
     var text = "abc".repeat(1000)
     var packed = try compress(text.asBytes())
     assert(packed.length() < 100)
-    var back = try decompress(read packed, text.length())
-    var same = try string.fromUtf8(read back)
+    var back = try decompress(packed, text.length())
+    var same = try string.fromUtf8(back)
     assert(same == text)
 }
 
 test "a size that is too small is an error" {
     var packed = try compress("hello, hello, hello".asBytes())
-    assert(decompress(read packed, 5) is Error(BufferTooSmall))
+    assert(decompress(packed, 5) is Error(BufferTooSmall))
 }
 
 test "bytes zlib did not make are an error" {
     var bytes = byte[4] { 1, 2, 3, 4 }
-    assert(decompress(read bytes, 100) is Error(BadData))
+    assert(decompress(bytes, 100) is Error(BadData))
 }
 
 test "the checksum is the one zlib computes" {
@@ -31,14 +31,14 @@ test "a stream given in pieces comes back whole" {
     while at < bytes.length() {
         var end = (at + 7777).min(bytes.length())
         try deflater.write(bytes[at..end])
-        stream.addAll(read deflater.take())
+        stream.addAll(deflater.take())
         at = end
     }
     var rest = try deflater.close()
-    stream.addAll(read rest)
+    stream.addAll(rest)
     assert(stream.length() < 2000)
-    var back = try decompress(read stream, bytes.length())
-    var same = try string.fromUtf8(read back)
+    var back = try decompress(stream, bytes.length())
+    var same = try string.fromUtf8(back)
     assert(same == text)
 }
 
@@ -69,7 +69,7 @@ Result<List<byte>, ZlibError> zlibOf(read byte[] data, int level) {
     try deflater.write(data)
     var packed = deflater.take()
     var rest = try deflater.close()
-    packed.addAll(read rest)
+    packed.addAll(rest)
     return Ok(packed)
 }
 
@@ -93,10 +93,10 @@ test "the language's zlib makes zlib's bytes at every level" {
 test "each opens what the other compressed" {
     var text = sample(3000)
     var theirs = try compress(text.asBytes())
-    var opened = Zlib.decompress(read theirs, text.length()) ?? List<byte>()
-    assert((string.fromUtf8(read opened) ?? "") == text)
+    var opened = Zlib.decompress(theirs, text.length()) ?? List<byte>()
+    assert((string.fromUtf8(opened) ?? "") == text)
     var ours = Zlib.compress(text.asBytes(), 9)
-    var back = try decompress(read ours, text.length())
-    assert((string.fromUtf8(read back) ?? "") == text)
+    var back = try decompress(ours, text.length())
+    assert((string.fromUtf8(back) ?? "") == text)
     assert(checksum(text.asBytes()) == Crc32.of(text.asBytes()))
 }

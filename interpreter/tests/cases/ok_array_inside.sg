@@ -88,7 +88,7 @@ void main() {
     map.add("a".clone(), int[2] { 1, 2 })
     map["a"][1] = 5
     print(map["a"])
-    print(sum(read map["a"]))
+    print(sum(map["a"]))
 
     print(pairOf("12", "34") ?? int[2])
     match pairOf("12", "3x") {
@@ -98,7 +98,7 @@ void main() {
     var total = 0
     for round in 0..3 {
         var local = int[4](round)
-        total += sum(read local) + sum(local[1..3])
+        total += sum(local) + sum(local[1..3])
     }
     print(total)
     var nested = List<string[2]>()

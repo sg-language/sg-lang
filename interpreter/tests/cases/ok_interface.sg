@@ -68,12 +68,12 @@ double first<T>(read List<T*> shapes) where T : IShape {
 
 void main() {
     var circles = List<Circle> { Circle { radius = 1.0 }, Circle { radius = 2.0 } }
-    print(total(read circles))
+    print(total(circles))
     var square = Square { side = 2.0 }
     enlarge(ref square)
     enlarge(ref circles[0])
-    show(read square)
+    show(square)
     var owned = List<Square*> { new Square { side = 5.0 } }
-    print(first(read owned))
-    print(total(read List<Square>()))
+    print(first(owned))
+    print(total(List<Square>()))
 }

@@ -48,32 +48,32 @@ void main() {
     // A box that is lent, twice, and still there.
     int* four = new -4
     long* seven = new 7
-    print((lent(read four, ref seven), lent(read four, ref seven)))
+    print((lent(four, ref seven), lent(four, ref seven)))
     print($"{four} {seven}")
     double* half = new -2.5
-    print((fraction(read half), fraction(read half)))
+    print((fraction(half), fraction(half)))
     print(half)
     char* a = new 'a'
     char* z = new 'z'
-    print((letter(read a, ref z), letter(read a, ref z)))
+    print((letter(a, ref z), letter(a, ref z)))
     print($"{a} {z}")
-    print((written(read four), written(read four)))
+    print((written(four), written(four)))
 
     // A box inside a box: with a name, lent, and made for the call.
     int** deep = new new -6
     byte*** deeper = new new new (byte)9
-    print((deep.abs(), deep.abs(), inside(read deep, ref deeper), inside(read deep, ref deeper)))
+    print((deep.abs(), deep.abs(), inside(deep, ref deeper), inside(deep, ref deeper)))
     print($"{deep} {deeper}")
     print(((new -5).abs(), (new new -5).abs(), (new new new 2.5).ceil()))
 
     // A field, the item of a `for`, an item by its place, the parameter of a lambda.
     var holder = Holder { count = new -3, deep = new new 1.5 }
-    print((held(read holder), held(read holder), holder.count.abs(), holder.deep.floor()))
+    print((held(holder), held(holder), holder.count.abs(), holder.deep.floor()))
     var boxes = List<int*>()
     boxes.add(new -1)
     boxes.add(new 2)
     boxes.add(new -3)
-    print((summed(read boxes), summed(read boxes)))
+    print((summed(boxes), summed(boxes)))
     print((boxes.findIndex(box => box.abs() == 3) ?? -1, boxes.count(box => box.compare(0) < 0)))
     print(boxes)
 }

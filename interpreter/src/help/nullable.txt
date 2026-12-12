@@ -98,8 +98,8 @@ EXAMPLES
 
          void main() {
              var names = List<string> { "Ada", "Grace", "Pasha" }
-             print(find(read names, "Bob") ?? -1)
-             var at = find(read names, "Grace")
+             print(find(names, "Bob") ?? -1)
+             var at = find(names, "Grace")
              if at is null {
                  print("not there")
                  return
@@ -224,9 +224,9 @@ EXAMPLES
              var ada = Person { name = "Ada", address = Address { city = "London", street = "St James's Square" } }
              var grace = Person { name = "Grace", address = Address { city = "New York", street = null } }
              var pasha = Person { name = "Pasha", address = null }
-             show(read ada)
-             show(read grace)
-             show(read pasha)
+             show(ada)
+             show(grace)
+             show(pasha)
          }
 
          Ada: London, St James's Square
@@ -248,9 +248,9 @@ EXAMPLES
          }
 
          void main() {
-             print(sumOfFirstTwo(read List<string> { "2", "40" }) ?? -1)
-             print(sumOfFirstTwo(read List<string> { "2" }) ?? -1)
-             print(sumOfFirstTwo(read List<string> { "2", "x" }) ?? -1)
+             print(sumOfFirstTwo(List<string> { "2", "40" }) ?? -1)
+             print(sumOfFirstTwo(List<string> { "2" }) ?? -1)
+             print(sumOfFirstTwo(List<string> { "2", "x" }) ?? -1)
          }
 
          42
@@ -321,7 +321,7 @@ WHAT THE COMPILER REFUSES
 
          void main() {
              var xs = List<int> { 4, 8, 15 }
-             var at = find(read xs, 8)
+             var at = find(xs, 8)
              print(at + 1)
          }
 
@@ -413,7 +413,7 @@ WHAT THE COMPILER REFUSES
          }
 
          void main() {
-             print(area(read Shape.Square(2)))
+             print(area(Shape.Square(2)))
          }
 
          error: this `match` does not handle `null`

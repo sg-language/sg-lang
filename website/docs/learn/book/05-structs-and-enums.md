@@ -182,7 +182,7 @@ void show(read Counter counter) {
 
 void main() {
     var hits = Counter { name = "hits", count = 0 }
-    show(read hits)
+    show(hits)
 }
 ```
 
@@ -383,7 +383,7 @@ void main() {
     print(found)
     var copy = found
     print(found == copy)
-    print(written.sameFirst(read called))
+    print(written.sameFirst(called))
 }
 ```
 
@@ -449,8 +449,8 @@ void describe<T>(read T shape) where T : IShape {
 }
 
 void main() {
-    describe(read Square { side = 2.0 })
-    describe(read Disc { radius = 1.0 })
+    describe(Square { side = 2.0 })
+    describe(Disc { radius = 1.0 })
 }
 ```
 
@@ -512,7 +512,7 @@ void describe(read IShape shape) {
 
 void main() {
     var square = Square { side = 2.0 }
-    describe(read square)
+    describe(square)
 
     var shapes = List<IShape*>()
     shapes.add(new square)
@@ -872,7 +872,7 @@ int sides(read Shape shape) {
 }
 
 void main() {
-    print(sides(read Shape.Empty))
+    print(sides(Shape.Empty))
 }
 ```
 
@@ -916,9 +916,9 @@ string size(int n) {
 }
 
 void main() {
-    print(describe(read Shape.Circle(500)))
-    print(describe(read Shape.Rect(3, 3)))
-    print(describe(read Shape.Rect(3, 4)))
+    print(describe(Shape.Circle(500)))
+    print(describe(Shape.Rect(3, 3)))
+    print(describe(Shape.Rect(3, 4)))
     print($"{size(0)}, {size(4)}, {size(12)}, {size(99)}")
 
     var command = "stop"

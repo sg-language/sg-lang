@@ -11,7 +11,7 @@ union Token<from source> {
 
 void main() {
     var s = "a long text that lives on the heap one".clone()
-    var token = Token.Name(read s)
+    var token = Token.Name(s)
     var word = match token {
         Name(text) => Word { text = text }
         End => Word { text = "end" }

@@ -39,7 +39,7 @@
 - **Of two windows of one place (2011-2015)**: the check knows a variable declared with its window and given
   no other, and the parts of one call. A window taken from a window (`var inner = ref low[1..]`), a `read`
   variable given another window, a window kept in a struct or a list, and an item that grows through its own
-  method beside another item (`rows[i].addAll(read rows[j])`; `var row = ref rows[i]` first is checked) are
+  method beside another item (`rows[i].addAll(rows[j])`; `var row = ref rows[i]` first is checked) are
   refused beside a window of the same place, as before. The items of a list of lists are counted in the outer
   list (`grid[i][j]` beside `grid[i][k]` is one item, `grid[i]`). Two windows given to two threads at once.
   A window named through a variable that holds the whole place (`ref all[..1]`, with `var all = ref names`)

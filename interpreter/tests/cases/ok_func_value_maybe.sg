@@ -37,8 +37,8 @@ void main() {
     if none is not null {
         print(none(4))
     }
-    print(lent(read maybe))
-    print(lent(read none))
+    print(lent(maybe))
+    print(lent(none))
     changed(ref maybe)
     print(maybe is null)
     changed(ref maybe)
@@ -47,7 +47,7 @@ void main() {
     var names = List<string> { "a", "b" }
     if say is not null {
         for name in read names {
-            say(read name)
+            say(name)
         }
     }
 
@@ -55,7 +55,7 @@ void main() {
     for job in read jobs {
         var onDone = job.onDone
         if onDone is not null {
-            onDone(read job.name)
+            onDone(job.name)
         }
     }
 }

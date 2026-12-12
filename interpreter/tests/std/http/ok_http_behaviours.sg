@@ -71,7 +71,7 @@ async Result<void, IoError> continues(TcpStream stream) {
 async Result<void, IoError> waits(TcpStream stream, HttpOptions options, CancellationToken token) {
     var conn = HttpConnection(stream, options)
     var from = Instant.now()
-    match await conn.receiveHeadAsync(read token) {
+    match await conn.receiveHeadAsync(token) {
         Ok(true) => print("  a request")
         Ok(false) => print($"  closed, refused {conn.refused() ?? 0}, after the limit: {from.elapsed().milliseconds() >= 150}")
         Error(cause) => print($"  the caller's token: {cause}")
@@ -104,7 +104,7 @@ async Result<void, IoError> rest(ref TcpStream client, bool shown) {
         got.addAll(buffer[0..n])
     }
     if shown {
-        show(read got)
+        show(got)
     } else {
         print($"  the client got {got.length()} bytes")
     }
@@ -122,7 +122,7 @@ async Result<void, IoError> main() {
     }
     for request in requests {
         print($"parts, {request.split("\r\n").next() ?? ""}:")
-        var client = try await TcpStream.connectAsync(read address)
+        var client = try await TcpStream.connectAsync(address)
         var accepted1 = try await listener.acceptAsync()
         var server = parts(accepted1)
         try await client.writeBytesAsync(request.asBytes())
@@ -131,7 +131,7 @@ async Result<void, IoError> main() {
     }
 
     print("headers:")
-    var client = try await TcpStream.connectAsync(read address)
+    var client = try await TcpStream.connectAsync(address)
     var accepted2 = try await listener.acceptAsync()
     var server = headers(accepted2)
     try await client.writeBytesAsync("GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n".asBytes())
@@ -139,7 +139,7 @@ async Result<void, IoError> main() {
     try await server
 
     print("100 Continue:")
-    client = try await TcpStream.connectAsync(read address)
+    client = try await TcpStream.connectAsync(address)
     var accepted3 = try await listener.acceptAsync()
     server = continues(accepted3)
     try await client.writeBytesAsync("POST / HTTP/1.1\r\nHost: a\r\nExpect: 100-continue\r\nContent-Length: 4\r\nConnection: close\r\n\r\n".asBytes())
@@ -156,7 +156,7 @@ async Result<void, IoError> main() {
     }
     for request in closing {
         print($"closed by the server, {request.split("\r\n").next() ?? ""}:")
-        client = try await TcpStream.connectAsync(read address)
+        client = try await TcpStream.connectAsync(address)
         var accepted8 = try await listener.acceptAsync()
         server = closes(accepted8)
         try await client.writeBytesAsync(request.asBytes())
@@ -165,7 +165,7 @@ async Result<void, IoError> main() {
     }
 
     print("a head that takes too long:")
-    client = try await TcpStream.connectAsync(read address)
+    client = try await TcpStream.connectAsync(address)
     var accepted4 = try await listener.acceptAsync()
     server = waits(accepted4, HttpOptions { headTimeout = 200 }, CancellationToken.None)
     try await client.writeBytesAsync("GET / HTTP/1.1\r\nHo".asBytes())
@@ -173,7 +173,7 @@ async Result<void, IoError> main() {
     try await rest(ref client, false)
 
     print("a connection with nothing to say:")
-    client = try await TcpStream.connectAsync(read address)
+    client = try await TcpStream.connectAsync(address)
     var accepted5 = try await listener.acceptAsync()
     server = waits(accepted5, HttpOptions { idleTimeout = 200 }, CancellationToken.None)
     try await server
@@ -181,7 +181,7 @@ async Result<void, IoError> main() {
 
     print("the module's limit, with a token given:")
     var never = CancellationSource()
-    client = try await TcpStream.connectAsync(read address)
+    client = try await TcpStream.connectAsync(address)
     var accepted6 = try await listener.acceptAsync()
     server = waits(accepted6, HttpOptions { idleTimeout = 200 }, never.token())
     try await server
@@ -189,7 +189,7 @@ async Result<void, IoError> main() {
 
     print("the caller's token, cancelled:")
     var soon = CancellationSource.after(100)
-    client = try await TcpStream.connectAsync(read address)
+    client = try await TcpStream.connectAsync(address)
     var accepted7 = try await listener.acceptAsync()
     server = waits(accepted7, HttpOptions {}, soon.token())
     try await server

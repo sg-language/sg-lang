@@ -23,9 +23,9 @@ SYNOPSIS
 
 DESCRIPTION
      A ref borrow lends a value to be changed where it lies: nothing is
-     copied, and the caller sees the change after the call. As with read, the
-     word is written at the parameter and at the call, so a call that may
-     change your variable says so.
+     copied, and the caller sees the change after the call. The word is
+     written at the parameter and at the call, so a call that may change your
+     variable says so.
 
      A ref borrow must be the only borrow of its value while it lasts. Two
      names that change the same place at once are how a function ends up

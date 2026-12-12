@@ -122,7 +122,7 @@ struct Parser {
 Jv? constantOf(read Program p, nint node) {
     var n = p.nodes[node]
     match n.op {
-        Const => return dup(read p.constants[n.x])
+        Const => return dup(p.constants[n.x])
         Binary => {
             var left = constantOf(p, n.a)
             if left is null {
@@ -132,7 +132,7 @@ Jv? constantOf(read Program p, nint node) {
             if right is null {
                 return null
             }
-            match binary(n.n, read left, read right) {
+            match binary(n.n, left, right) {
                 Ok(v) => return v
                 Error(_) => return null
             }
@@ -153,7 +153,7 @@ Jv? constantOf(read Program p, nint node) {
                     return null
                 }
                 match read key {
-                    String(name) => objectSet(ref o, read name, value)
+                    String(name) => objectSet(ref o, name, value)
                     _ => return null
                 }
             }
@@ -376,7 +376,7 @@ Result<nint, string> parseProgram(ref Parser r, ref Program p, bool prelude) {
 Result<nint, string> parseDef(ref Parser r, ref Program p, bool top) {
     try expect(ref r, "def")
     var name = readIdent(ref r) ?? ""
-    if name.length() == 0 || isKeyword(read name) {
+    if name.length() == 0 || isKeyword(name) {
         return Error(syntaxError(ref r, "expected the name of a function"))
     }
     var params = List<string>()
@@ -399,12 +399,12 @@ Result<nint, string> parseDef(ref Parser r, ref Program p, bool top) {
     }
     try expect(ref r, ":")
     int arity = (int)params.length()
-    nint textPlace = addText(ref p, read name)
+    nint textPlace = addText(ref p, name)
     nint def = addNode(ref p, Op.Def, -1, -1, -1, -1, textPlace, arity)
     nint outer = r.scope.length()
     if top {
         var key = $"{name}/{arity}".toString()
-        if p.globals.contains(read key) {
+        if p.globals.contains(key) {
             p.globals[read key] = def
         } else {
             p.globals.add(key, def)
@@ -420,7 +420,7 @@ Result<nint, string> parseDef(ref Parser r, ref Program p, bool top) {
     var sources = List<nint>()
     for i in 0..params.length() {
         if dollars[i] {
-            nint hops = lookup(read r, BindingParam, read params[i], 0)
+            nint hops = lookup(r, BindingParam, params[i], 0)
             sources.add(addNode(ref p, Op.Param, -1, -1, hops, -1, -1, 0))
             r.scope.add(Binding { kind = BindingVar, name = params[i].clone(), arity = 0, node = -1 })
         }
@@ -503,7 +503,7 @@ Result<nint, string> parseAssign(ref Parser r, ref Program p) {
     var left = try parseOr(ref r, ref p)
     string? op = null
     for word in (List<string> { "|=", "+=", "-=", "*=", "/=", "%=", "//=", "=" }) {
-        if accept(ref r, read word) {
+        if accept(ref r, word) {
             op = word.clone()
             break
         }
@@ -535,11 +535,11 @@ Result<nint, string> parseAssign(ref Parser r, ref Program p) {
     } else if op == "//=" {
         name = "_modify_alternative"
     }
-    return Ok(callGlobal(ref p, read name, read List<nint> { left, right }))
+    return Ok(callGlobal(ref p, name, List<nint> { left, right }))
 }
 
 nint callGlobal(ref Program p, read string name, read List<nint> args) {
-    var def = p.globals.get(read $"{name}/{args.length()}".toString()) ?? panic($"the prelude defines {name}")
+    var def = p.globals.get($"{name}/{args.length()}".toString()) ?? panic($"the prelude defines {name}")
     nint start = addList(ref p, args)
     return addNode(ref p, Op.CallGlobal, -1, -1, -1, start, def, (int)args.length())
 }
@@ -634,7 +634,7 @@ Result<nint, string> parsePostfix(ref Parser r, ref Program p) {
     var term = try parseTerm(ref r, ref p)
     while true {
         skipSpace(ref r)
-        byte c = byteAt(read r, r.at)
+        byte c = byteAt(r, r.at)
         if c == '?' {
             r.at += 1
             // After an index, only that index is made optional (jq's `INDEX_OPT`): what it
@@ -647,10 +647,10 @@ Result<nint, string> parsePostfix(ref Parser r, ref Program p) {
             }
         } else if c == '[' {
             term = try parseBrackets(ref r, ref p, term)
-        } else if c == '.' && (isIdentStart(byteAt(read r, r.at + 1)) || byteAt(read r, r.at + 1) == '"') {
+        } else if c == '.' && (isIdentStart(byteAt(r, r.at + 1)) || byteAt(r, r.at + 1) == '"') {
             r.at += 1
             term = try parseFieldAfterDot(ref r, ref p, term)
-        } else if c == '.' && byteAt(read r, r.at + 1) == '[' {
+        } else if c == '.' && byteAt(r, r.at + 1) == '[' {
             r.at += 1
             term = try parseBrackets(ref r, ref p, term)
         } else {
@@ -661,13 +661,13 @@ Result<nint, string> parsePostfix(ref Parser r, ref Program p) {
 
 // After a `.`: a name or a text.
 Result<nint, string> parseFieldAfterDot(ref Parser r, ref Program p, nint target) {
-    if byteAt(read r, r.at) == '"' {
+    if byteAt(r, r.at) == '"' {
         var key = try parseString(ref r, ref p, -1)
         if p.nodes[key].op == Op.Const {
             match read p.constants[p.nodes[key].x] {
                 String(s) => {
-                    var text = copyText(read s)
-                    nint textPlace = addText(ref p, read text)
+                    var text = copyText(s)
+                    nint textPlace = addText(ref p, text)
                     return Ok(addNode(ref p, Op.Field, target, -1, -1, -1, textPlace, 0))
                 }
                 _ => {}
@@ -676,7 +676,7 @@ Result<nint, string> parseFieldAfterDot(ref Parser r, ref Program p, nint target
         return Ok(addNode(ref p, Op.Index, target, key, -1, -1, -1, 0))
     }
     var name = readIdent(ref r) ?? ""
-    nint textPlace = addText(ref p, read name)
+    nint textPlace = addText(ref p, name)
     return Ok(addNode(ref p, Op.Field, target, -1, -1, -1, textPlace, 0))
 }
 
@@ -704,13 +704,13 @@ Result<nint, string> parseBrackets(ref Parser r, ref Program p, nint target) {
 
 Result<nint, string> parseTerm(ref Parser r, ref Program p) {
     skipSpace(ref r)
-    byte c = byteAt(read r, r.at)
+    byte c = byteAt(r, r.at)
     if c == '.' {
-        byte next = byteAt(read r, r.at + 1)
+        byte next = byteAt(r, r.at + 1)
         if next == '.' {
             r.at += 2
             // `..` is a call of `recurse`, as jq reads it: a filter may define its own.
-            return call(ref r, ref p, "recurse", read List<nint>())
+            return call(ref r, ref p, "recurse", List<nint>())
         }
         if isDigit(next) {
             return parseNumber(ref r, ref p)
@@ -733,7 +733,7 @@ Result<nint, string> parseTerm(ref Parser r, ref Program p) {
     if c == '@' {
         r.at += 1
         var name = readIdent(ref r) ?? ""
-        int format = formatOf(read name)
+        int format = formatOf(name)
         if format < 0 {
             return Error($"syntax error: {name} is not a valid format".toString())
         }
@@ -763,7 +763,7 @@ Result<nint, string> parseTerm(ref Parser r, ref Program p) {
     if c == '$' {
         r.at += 1
         var name = readIdent(ref r) ?? ""
-        return variable(ref r, ref p, read name)
+        return variable(ref r, ref p, name)
     }
     if atKeyword(ref r, "if") {
         return parseIf(ref r, ref p)
@@ -785,7 +785,7 @@ Result<nint, string> parseTerm(ref Parser r, ref Program p) {
     if isIdentStart(c) {
         nint start = r.at
         var name = readIdent(ref r) ?? ""
-        if isKeyword(read name) {
+        if isKeyword(name) {
             r.at = start
             return Error(syntaxError(ref r, "unexpected keyword"))
         }
@@ -810,13 +810,13 @@ Result<nint, string> parseTerm(ref Parser r, ref Program p) {
                 break
             }
         }
-        return call(ref r, ref p, read name, read args)
+        return call(ref r, ref p, name, args)
     }
     return Error(syntaxError(ref r, "unexpected text"))
 }
 
 Result<nint, string> variable(ref Parser r, ref Program p, read string name) {
-    nint hops = lookup(read r, BindingVar, name, 0)
+    nint hops = lookup(r, BindingVar, name, 0)
     if hops >= 0 {
         return Ok(addNode(ref p, Op.Var, -1, -1, hops, -1, -1, 0))
     }
@@ -889,8 +889,8 @@ Result<nint, string> parseNumber(ref Parser r, ref Program p) {
     if json[^1] == '.' {
         json = json[0..^1].clone()
     }
-    double value = doubleOfLiteral(read json)
-    var literal = canonicalLiteral(read json)
+    double value = doubleOfLiteral(json)
+    var literal = canonicalLiteral(json)
     if literal is null {
         return Ok(addConst(ref p, jvNumber(value)))
     }
@@ -947,7 +947,7 @@ Result<nint, string> parseString(ref Parser r, ref Program p, int format) {
             piece.write((char)e)
         } else if e == 'u' {
             int code = try hex4(ref r)
-            if code >= 0xD800 && code < 0xDC00 && byteAt(read r, r.at) == '\\' && byteAt(read r, r.at + 1) == 'u' {
+            if code >= 0xD800 && code < 0xDC00 && byteAt(r, r.at) == '\\' && byteAt(r, r.at + 1) == 'u' {
                 r.at += 2
                 int low = try hex4(ref r)
                 code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
@@ -964,7 +964,7 @@ Result<nint, string> parseString(ref Parser r, ref Program p, int format) {
         return Ok(addConst(ref p, jvText(piece)))
     }
     parts.add(textPiece(ref p, piece))
-    nint start = addList(ref p, read parts)
+    nint start = addList(ref p, parts)
     return Ok(addNode(ref p, Op.Interpolate, -1, -1, -1, start, (nint)format, (int)parts.length()))
 }
 
@@ -983,7 +983,7 @@ bool isTextPiece(read Program p, nint node) {
 Result<int, string> hex4(ref Parser r) {
     int code = 0
     for _ in 0..4 {
-        byte h = byteAt(read r, r.at)
+        byte h = byteAt(r, r.at)
         int digit = 0
         if h >= '0' && h <= '9' {
             digit = h - '0'
@@ -1008,7 +1008,7 @@ Result<nint, string> parseObject(ref Parser r, ref Program p) {
     if !accept(ref r, "}") {
         while true {
             skipSpace(ref r)
-            byte c = byteAt(read r, r.at)
+            byte c = byteAt(r, r.at)
             nint key = -1
             nint value = -1
             if c == '$' {
@@ -1016,10 +1016,10 @@ Result<nint, string> parseObject(ref Parser r, ref Program p) {
                 var name = readIdent(ref r) ?? ""
                 if peekByte(ref r) == ':' {
                     // `{$x: v}`: the key is the value of `$x`.
-                    key = try variable(ref r, ref p, read name)
+                    key = try variable(ref r, ref p, name)
                 } else {
                     key = addConst(ref p, jvText(name.clone()))
-                    value = try variable(ref r, ref p, read name)
+                    value = try variable(ref r, ref p, name)
                 }
             } else if c == '"' {
                 key = try parseString(ref r, ref p, -1)
@@ -1046,8 +1046,8 @@ Result<nint, string> parseObject(ref Parser r, ref Program p) {
                     }
                     match read p.constants[p.nodes[key].x] {
                         String(s) => {
-                            var text = copyText(read s)
-                            nint textPlace = addText(ref p, read text)
+                            var text = copyText(s)
+                            nint textPlace = addText(ref p, text)
                             value = addNode(ref p, Op.Field, -1, -1, -1, -1, textPlace, 0)
                         }
                         _ => return Error(syntaxError(ref r, "expected `:`"))
@@ -1055,11 +1055,11 @@ Result<nint, string> parseObject(ref Parser r, ref Program p) {
                 }
             }
             // A key that is a constant, as jq folds them, and not a text is refused when the filter is read.
-            var constant = constantOf(read p, key)
+            var constant = constantOf(p, key)
             if constant is not null {
                 match read constant {
                     String(_) => {}
-                    _ => return Error($"error: Cannot use {describe(read constant)} as object key".toString())
+                    _ => return Error($"error: Cannot use {describe(constant)} as object key".toString())
                 }
             }
             parts.add(key)
@@ -1071,7 +1071,7 @@ Result<nint, string> parseObject(ref Parser r, ref Program p) {
             break
         }
     }
-    nint start = addList(ref p, read parts)
+    nint start = addList(ref p, parts)
     return Ok(addNode(ref p, Op.Object, -1, -1, -1, start, -1, (int)(parts.length() / 2)))
 }
 
@@ -1153,7 +1153,7 @@ Result<nint, string> parseFold(ref Parser r, ref Program p) {
 // evaluator knows, or a native function.
 Result<nint, string> call(ref Parser r, ref Program p, read string name, read List<nint> args) {
     int arity = (int)args.length()
-    nint hops = lookup(read r, BindingDef, name, arity)
+    nint hops = lookup(r, BindingDef, name, arity)
     if hops >= 0 {
         var b = read r.scope[r.scope.length() - 1 - hops]
         if b.kind == BindingParam {
@@ -1162,7 +1162,7 @@ Result<nint, string> call(ref Parser r, ref Program p, read string name, read Li
         nint start = addList(ref p, args)
         return Ok(addNode(ref p, Op.CallLocal, -1, -1, hops, start, b.node, arity))
     }
-    nint? global = p.globals.get(read $"{name}/{arity}".toString())
+    nint? global = p.globals.get($"{name}/{arity}".toString())
     if arity == 0 && name == "recurse" && (p.recurse < 0 || (global ?? -1) == p.recurse) {
         return Ok(addNode(ref p, Op.Recurse, -1, -1, -1, -1, -1, 0))
     }

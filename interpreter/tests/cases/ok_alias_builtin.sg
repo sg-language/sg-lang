@@ -16,7 +16,7 @@ void main() {
     print(Big.MaxValue)
     print(Count.MinValue)
     var parts = List<string> { "a", "b" }
-    print(Text.join(", ", read parts))
+    print(Text.join(", ", parts))
     print(Ratio.Pi)
     print((Letter)65)
     print((Small)n)

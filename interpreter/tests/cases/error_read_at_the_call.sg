@@ -1,0 +1,259 @@
+// Where a declaration says that a value is only looked at, the value is lent as it is written,
+// and a `read` in front of it is a mistake that carries its fix: there is one way to write it.
+// A parameter, what a function returns or gives with `yield`, a field, what a variant carries,
+// an item, and the functions of the language. Where the value chooses between values the word
+// stays (`ok_lend_at_the_call`).
+extern {
+    nuint strlen(read CString text)
+}
+
+struct View<from source> {
+    read string text
+}
+
+struct Tag {
+    string text
+    int weight
+
+    read string name(read this) {
+        return read this.text
+    }
+
+    bool heavier(read this, read Tag other) {
+        return this.weight > other.weight
+    }
+}
+
+union Token<from source> {
+    Word(read string text)
+    End
+}
+
+void show(read string text) {
+    print(text)
+}
+
+nint size<T>(read T thing) {
+    return 1
+}
+
+string made() {
+    return "made".clone()
+}
+
+read string first(read List<string> names) from names {
+    return read names[0]
+}
+
+yield read string each(read List<string> names) {
+    for name in read names {
+        yield read name
+    }
+}
+
+Result<read string, string> found(read List<string> names) from names {
+    if names.length() == 0 {
+        return Error("nothing")
+    }
+    return Ok(read names[0])
+}
+
+void atTheCall() {
+    string s = "one"
+    show(read s)
+}
+
+void inParentheses() {
+    string s = "one"
+    show(read (s))
+}
+
+void aField() {
+    var tag = Tag { text = "field".clone(), weight = 1 }
+    show(read tag.text)
+}
+
+void anItem() {
+    var names = List<string> { "item".clone() }
+    show(read names[0])
+}
+
+void aFieldOfAnItem() {
+    var tags = List<Tag> { Tag { text = "item".clone(), weight = 1 } }
+    show(read tags[0].text)
+}
+
+void whatACallGives() {
+    show(read made())
+}
+
+void toAMethod() {
+    var tag = Tag { text = "one".clone(), weight = 1 }
+    var other = Tag { text = "two".clone(), weight = 2 }
+    print(tag.heavier(read other))
+}
+
+void toATypeParameter() {
+    string s = "one"
+    print(size(read s))
+}
+
+void toPrint() {
+    string s = "one"
+    print(read s)
+}
+
+void toPanic() {
+    string s = "one"
+    panic(read s)
+}
+
+void toWrite() {
+    string s = "one"
+    string to = ""
+    to.write(read s)
+    print(to)
+}
+
+void toSame() {
+    var a = new shared Tag { text = "a".clone(), weight = 1 }
+    var b = share a
+    print(same(read a, b))
+}
+
+void toAFieldWrittenOut() {
+    string s = "one"
+    var view = View { text = read s }
+    print(view.text)
+}
+
+void toAVariant() {
+    string s = "one"
+    var token = Token.Word(read s)
+    print(token is Word(_))
+}
+
+void toAListLookedIn() {
+    string s = "one"
+    var names = List<string> { "one".clone() }
+    print(names.contains(read s))
+}
+
+void toAKeyLookedUp() {
+    string s = "one"
+    var ages = HashMap<string, int> { {"one", 1} }
+    print(ages.get(read s) ?? 0)
+}
+
+void toAFieldByAssignment() {
+    string s = "one"
+    string t = "two"
+    var view = View { text = s }
+    view.text = read t
+    print(view.text)
+}
+
+void toAnItemByAssignment() {
+    string s = "one"
+    string t = "two"
+    var views = List<View> { View { text = s } }
+    views[0] = View { text = t }
+    var texts = List<read string> { s }
+    texts[0] = read t
+    print(texts[0])
+}
+
+void toCompare() {
+    string a = "a"
+    string b = "b"
+    print(a.compare(read b))
+}
+
+void toEquals() {
+    string a = "a"
+    string b = "b"
+    print(a.equals(read b))
+}
+
+void toTheOutput() {
+    string s = "one"
+    _ = Stdout.write(read s)
+}
+
+void toReplaceAll() {
+    string s = "one"
+    string with = "two"
+    print(s.replaceAll("o", read with))
+}
+
+void toSplit() {
+    string s = "one two"
+    string by = " "
+    for part in s.split(read by) {
+        print(part)
+    }
+}
+
+void toC() {
+    var text = CString.from("tea") ?? panic("zero byte")
+    print(unsafe strlen(read text))
+}
+
+void fromCText() {
+    var text = CString.from("tea") ?? panic("zero byte")
+    print(string.fromCString(read text) ?? "not text")
+}
+
+void toAFieldChangedInACopy() {
+    string s = "one"
+    string t = "two"
+    var view = View { text = s }
+    var other = view with { text = read t }
+    print(other.text)
+}
+
+void toAListOfBorrows() {
+    string s = "one"
+    var texts = List<read string> {}
+    texts.add(read s)
+    print(texts.length())
+}
+
+void toTheLibrary() {
+    string s = "one"
+    print(Path.join(read s, "two"))
+}
+
+void toAMethodOfANumber() {
+    int a = 5
+    int b = 6
+    print(a.max(read b))
+}
+
+nint length(read string text) {
+    return text.length()
+}
+
+void toAFunctionKept() {
+    string s = "one"
+    Func<read string, nint> measure = length
+    print(measure(read s))
+}
+
+async nint later(read string text) {
+    return text.length()
+}
+
+async void toATaskAwaited() {
+    string s = "one"
+    print(await later(read s))
+}
+
+void toTheStandardError() {
+    string s = "one"
+    printError(read s)
+}
+
+void main() {
+    atTheCall()
+}

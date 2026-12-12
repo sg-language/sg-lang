@@ -222,16 +222,16 @@ public interface IShape : shapes.INamed { double area(read this) }
 //                                                         ^ variable.special
 
 int count(read List<int> xs, int limit) {
-    return countIf(read xs, x => x > limit)
+    return countIf(xs, x => x > limit)
+    //                 ^ variable.parameter
+    //                   ^ operator
     //                      ^ variable.parameter
-    //                        ^ operator
-    //                           ^ variable.parameter
-    //                               ^ variable.parameter
+    //                          ^ variable.parameter
 }
 
 int sum(read List<int> xs) {
-    return fold(read xs, 0, (a, b) => a + b)
-    //                       ^ variable.parameter
-    //                          ^ variable.parameter
-    //                                ^ variable.parameter
+    return fold(xs, 0, (a, b) => a + b)
+    //                  ^ variable.parameter
+    //                     ^ variable.parameter
+    //                           ^ variable.parameter
 }

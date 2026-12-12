@@ -85,9 +85,9 @@ void main() {
     }
 
     // Generic functions.
-    var names = mapAll(read people, p => p.name.clone())
+    var names = mapAll(people, p => p.name.clone())
     print(names)
-    var doubled = mapAll(read people, p => {
+    var doubled = mapAll(people, p => {
         if p.age > 30 {
             return p.age * 2
         }
@@ -95,23 +95,23 @@ void main() {
     })
     print(doubled)
     var limit = 25
-    print(mapAll(read people, p => p.age > limit))
-    print(fold(read people, 0, (total, p) => total + p.age))
-    print(mapAll(read people, p => mapAll(read people, q => q.age + p.age).length()))
+    print(mapAll(people, p => p.age > limit))
+    print(fold(people, 0, (total, p) => total + p.age))
+    print(mapAll(people, p => mapAll(people, q => q.age + p.age).length()))
     print(pipe(3, x => x * 2, y => $"got {y}".toString()))
-    var pair = Pair.of(1, read people, list => list[0].name.clone())
+    var pair = Pair.of(1, people, list => list[0].name.clone())
     print(pair.second)
-    var other = Pair<int, nint>.of(2, read names, list => list.length())
+    var other = Pair<int, nint>.of(2, names, list => list.length())
     print(other.second)
 
     // `map`: a new list of what the function makes of each item.
     print(people.map(p => p.name.length()))
     print(people.map(nameOf))
-    print(keys(read people, p => p.age * 10))
+    print(keys(people, p => p.age * 10))
     var numbers = int[5] { 4, 1, 3, 5, 2 }
     print(numbers.map(x => x * x))
     print(numbers[1..4].map(x => $"<{x}>".toString()))
-    print(twice(read numbers))
+    print(twice(numbers))
     print(twice(numbers[3..]))
     print(twice(numbers[2..2]).length())
     print(namesIn(ref people))
@@ -121,15 +121,15 @@ void main() {
 
     // `sortByKey`: in the order of a key, equal keys in the order they had.
     people.sortByKey(p => read p.name)
-    show(read people)
+    show(people)
     people.sortByKey(p => p.age)
-    show(read people)
+    show(people)
     people.sortByKey(ageOf)
-    show(read people)
+    show(people)
     people.sortByKey(p => p.name.toUpper())
-    show(read people)
+    show(people)
     sortWith(ref people, p => -p.age)
-    show(read people)
+    show(people)
     numbers.sortByKey(x => -x)
     print(numbers)
     numbers[1..4].sortByKey(x => x)
@@ -144,5 +144,5 @@ void main() {
     print(people.binarySearchBy(36, byAge) ?? -1)
     people.sortByKey(p => read p.name)
     var who = "Bob"
-    print(people.binarySearchBy(read who, (p, name) => p.name.compare(name)) ?? -1)
+    print(people.binarySearchBy(who, (p, name) => p.name.compare(name)) ?? -1)
 }

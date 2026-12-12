@@ -252,7 +252,7 @@ impl Opener<'_> {
                 self.expr(iter, Use::Value)?;
                 if let Some(kept) = self.kept(mark) {
                     return Err(Diag::error(kept.span, "this borrows what a `shared checked` value holds, and such a borrow ends with its line; an iterator function keeps what it is given until the loop ends")
-                        .hint("lend it for the loop in a block around it: `read folder as f { for x in items(read f.names) { ... } }`"));
+                        .hint("lend it for the loop in a block around it: `read folder as f { for x in items(f.names) { ... } }`"));
                 }
                 self.block(body)?;
             }
@@ -396,7 +396,7 @@ impl Opener<'_> {
             (Use::Value, Ty::Read(_), true) => Use::Lend,
             (Use::Value, Ty::Ref(_), true) => Use::LendChange,
             // A text, a collection or a struct is looked at where it lies, not copied out
-            // (`$"{a.name} {grow(read b)}"`): it is lent until its line ends, so that another
+            // (`$"{a.name} {grow(b)}"`): it is lent until its line ends, so that another
             // owner that changes it meanwhile stops the program instead of freeing what is
             // looked at.
             (Use::Value, ty, true) if !matches!(ty, Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Char | Ty::Raw(_) | Ty::CFunc(..) | Ty::Func(..)) => Use::Lend,
@@ -408,7 +408,7 @@ impl Opener<'_> {
             ExprKind::Field { recv, .. } => self.reached(recv, used.of_holder_read())?,
             ExprKind::Index { recv, index, .. } => {
                 // The value an item is read out of is looked at while the index is computed
-                // (`a.name[grow(read b)]`): lent until the item is read, as to a call; when a
+                // (`a.name[grow(b)]`): lent until the item is read, as to a call; when a
                 // field of the item is read after it, until the line ends.
                 match used {
                     Use::Value => {
@@ -431,7 +431,7 @@ impl Opener<'_> {
                 let lent = if *mutable { Use::LendChange } else { Use::Lend };
                 self.expr(inner, lent)?;
             }
-            // `width(read node)`: what the `shared checked` value holds, lent.
+            // `width(node)`: what the `shared checked` value holds, lent.
             ExprKind::Unbox(inner) => {
                 let lent = if matches!(expr.ty, Ty::Ref(_)) { Use::LendChange } else { Use::Lend };
                 self.reached(inner, lent)?;
@@ -614,7 +614,7 @@ impl Opener<'_> {
                     false => self.expr(recv, used)?,
                 }
                 let lent = self.borrowed.len();
-                // What a collection keeps (`all.add(Word { text = read a.name })`) outlives
+                // What a collection keeps (`all.add(Word { text = a.name })`) outlives
                 // the line, and a borrow of a `shared checked` value ends with it.
                 let keeps = matches!(callee, Callee::Replace) || (matches!(callee, Callee::Plain) && matches!(name.as_str(), "add" | "getOrAdd"));
                 for arg in args {

@@ -52,7 +52,7 @@ struct Script : IStream {
     }
 
     public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
-        return this.writePieces(read pieces)
+        return this.writePieces(pieces)
     }
 
     public Result<void, IoError> flush(ref this) {
@@ -72,7 +72,7 @@ struct Script : IStream {
     }
 
     Result<void, IoError> closing(this) {
-        var text = string.fromUtf8(read this.output) ?? "(not UTF-8)"
+        var text = string.fromUtf8(this.output) ?? "(not UTF-8)"
         var answers = 0
         for _ in text.split("HTTP/1.1 200 OK") {
             answers += 1
@@ -170,35 +170,35 @@ async Result<void, IoError> main() {
     chunked(ref body, 65536, 1000)
 
     print("A body of 64 KB in chunks of 1,000 bytes, all of it there at once:")
-    try await serve(Script(read body, 1000000))
+    try await serve(Script(body, 1000000))
 
     print("The same body, 4,000 bytes at a time:")
-    try await serve(Script(read body, 4000))
+    try await serve(Script(body, 4000))
 
     print("The same body, 1,500 bytes at a time:")
-    try await serve(Script(read body, 1500))
+    try await serve(Script(body, 1500))
 
     print("The same body in chunks of 10 bytes, 4,000 bytes at a time:")
     var small = List<byte>()
     chunked(ref small, 65536, 10)
-    try await serve(Script(read small, 4000))
+    try await serve(Script(small, 4000))
 
     print("300 requests one after another, 4,000 bytes at a time, most reads ending in a head:")
     var many = List<byte>()
     for i in 0..300 {
-        get(ref many, read $"/{i}".toString())
+        get(ref many, $"/{i}".toString())
     }
-    try await serve(Script(read many, 4000))
+    try await serve(Script(many, 4000))
 
     print("Heads of 6 KB, 4,000 bytes at a time:")
     var large = List<byte>()
     for i in 0..3 {
-        get(ref large, read $"/large/{i}".toString(), 6000)
+        get(ref large, $"/large/{i}".toString(), 6000)
     }
-    try await serve(Script(read large, 4000))
+    try await serve(Script(large, 4000))
 
     print("The body in chunks and the 300 requests, from the calls that wait:")
-    try serveWaiting(Script(read body, 4000))
-    try serveWaiting(Script(read many, 4000))
+    try serveWaiting(Script(body, 4000))
+    try serveWaiting(Script(many, 4000))
     return Ok()
 }

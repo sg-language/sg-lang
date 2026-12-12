@@ -50,7 +50,7 @@ void main() {
     for i in 0..2000 {
         if i % 2 == 1 {
             string key = $"name {i}".toString()
-            _ = names.remove(read key)
+            _ = names.remove(key)
         }
     }
     print(names.length())
@@ -91,8 +91,8 @@ void main() {
     var tags = HashSet<Tag> { Tag.Named("a"), Tag.Numbered(1), Tag.None }
     print(tags.add(Tag.Named("a")))
     print(tags.add(Tag.Named("b")))
-    print(tags.contains(read Tag.Numbered(1)))
-    print(tags.contains(read Tag.Numbered(2)))
+    print(tags.contains(Tag.Numbered(1)))
+    print(tags.contains(Tag.Numbered(2)))
     print(tags.length())
 
     var copy = HashMap<int, long>()

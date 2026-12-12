@@ -4,7 +4,7 @@ enum IoError {
 }
 
 Result<string, IoError> load() {
-    return std.File.readText(read "notes.txt")
+    return std.File.readText("notes.txt")
 }
 
 void main() {

@@ -5,7 +5,7 @@ struct Reply {
     List<byte> extra
 
     void join(ref this) {
-        this.out.addAll(read this.extra)
+        this.out.addAll(this.extra)
         this.out.addAll(this.extra[0..1])
     }
 }

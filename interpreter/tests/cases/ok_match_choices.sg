@@ -123,11 +123,11 @@ void main() {
     print(sign(0))
     print(sign(7))
     var e = Expr.Add(new Expr.Number(2), new Expr.Mul(new Expr.Number(3), new Expr.Number(0)))
-    print(eval(read e))
+    print(eval(e))
     var m = Expr.Mul(new Expr.Number(3), new Expr.Negate(new Expr.Number(0)))
-    print(eval(read m))
+    print(eval(m))
     var one = Expr.Mul(new Expr.Number(5), new Expr.Number(1))
-    print(eval(read one))
+    print(eval(one))
     print(left(new Expr.Mul(new Expr.Name("a"), new Expr.Name("b"))))
     print(left(new Expr.Negate(new Expr.Name("c"))))
     print(left(new Expr.Name("d")))
@@ -149,9 +149,9 @@ void main() {
     string? nothing = null
     string? word = "four"
     string? empty = ""
-    print(length(read nothing))
-    print(length(read word))
-    print(length(read empty))
+    print(length(nothing))
+    print(length(word))
+    print(length(empty))
     print(count(null))
     print(count(2))
     print(count(9))

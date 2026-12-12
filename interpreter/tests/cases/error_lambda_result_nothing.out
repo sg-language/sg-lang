@@ -1,5 +1,5 @@
 error: this lambda returns no value, and the call of `mapAll` finds `U` from what it returns
-  --> error_lambda_result_nothing.sg:13:33
- 13 |     var found = mapAll(read xs, x => print(x))
-    |                                 ^^^^^^^^^^^^^
+  --> error_lambda_result_nothing.sg:13:28
+ 13 |     var found = mapAll(xs, x => print(x))
+    |                            ^^^^^^^^^^^^^
   hint: return a value, or write the types of the call after its name

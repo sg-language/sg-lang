@@ -115,7 +115,7 @@ void main() {
     for i in 1..6 {
         _ = pipe.out.send(i)
     }
-    print(firstTwo(read counts))
+    print(firstTwo(counts))
     print(counts.receive() ?? -1)
 
     // A token gives up on a wait.
@@ -123,18 +123,18 @@ void main() {
     var keep = empty.sender()
     var source = CancellationSource.after(20)
     var token = source.token()
-    match empty.receive(read token) {
+    match empty.receive(token) {
         Ok(value) => print($"got {value ?? -1}")
         Error(_) => print("cancelled")
     }
     // An item that is there is taken even after the token is cancelled.
     print(keep.send(9))
-    match empty.receive(read token) {
+    match empty.receive(token) {
         Ok(value) => print($"got {value ?? -1}")
         Error(_) => print("cancelled")
     }
     print(keep.send(10))
-    match keep.send(11, read token) {
+    match keep.send(11, token) {
         Ok(sent) => print($"sent {sent}")
         Error(_) => print("the send was cancelled")
     }

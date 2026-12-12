@@ -1,6 +1,6 @@
 // Counting the lines of two files in two tasks (the examples file), with the files made first.
 Result<void, IoError> countLines(string path, shared locked int total) {
-    var text = try File.readText(read path)
+    var text = try File.readText(path)
     int lines = 0
     for _ in text.lines() {
         lines += 1
@@ -14,8 +14,8 @@ Result<void, IoError> countLines(string path, shared locked int total) {
 Result<void, IoError> main(List<string> args) {
     var a = $"{args[0]}/a.txt".toString()
     var b = $"{args[0]}/b.txt".toString()
-    try File.writeText(read a, "one\ntwo\nthree\n")
-    try File.writeText(read b, "four\nfive\n")
+    try File.writeText(a, "one\ntwo\nthree\n")
+    try File.writeText(b, "four\nfive\n")
     var total = new shared locked 0
     var first = Task.run(countLines, a, share total)
     var second = Task.run(countLines, b, share total)

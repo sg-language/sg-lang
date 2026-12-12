@@ -4,6 +4,6 @@ error: `text` cannot be changed here: `words` borrows from it and is used again 
     |     ^^^^
   `words` borrowed it here:
   --> error_carrier_list_outlives.sg:12:21
- 12 |     words.add(first(read text))
-    |                     ^^^^^^^^^
+ 12 |     words.add(first(text))
+    |                     ^^^^
   hint: finish with `words` before this line: a borrow ends at its last use

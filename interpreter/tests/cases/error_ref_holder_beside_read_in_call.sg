@@ -13,5 +13,5 @@ void drive(ref Window w, read byte[] seen) {
 void main() {
     var body = List<byte> { 104, 105 }
     var w = Window { bytes = ref body }
-    drive(ref w, read body)
+    drive(ref w, body)
 }

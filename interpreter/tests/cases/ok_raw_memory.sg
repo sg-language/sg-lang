@@ -75,14 +75,14 @@ long total(read raw int items, nint count) {
 
 void main() {
     var numbers = Memory.allocate<int>(6)
-    print(total(read numbers, 6))
+    print(total(numbers, 6))
     unsafe {
         for i in 0..6 {
             numbers[i] = (int)i * 10
         }
         numbers[5] += 1
     }
-    print(total(read numbers, 6))
+    print(total(numbers, 6))
 
     // Moved by items, back and forth, and compared.
     raw int third = unsafe (numbers + 2)

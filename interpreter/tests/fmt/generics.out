@@ -16,5 +16,5 @@ void main() {
     print(larger<int>(1, 2))
     print(larger<int>(1, 2) < 3)
     var xs = none<List<int>>()
-    print(xs.length() < 1 || agree<int, string>(read 1, read 1, read "a"))
+    print(xs.length() < 1 || agree<int, string>(1, 1, "a"))
 }

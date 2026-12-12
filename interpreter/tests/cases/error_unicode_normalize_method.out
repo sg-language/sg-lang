@@ -3,4 +3,4 @@ error: type `string` has no method `normalize`
   --> error_unicode_normalize_method.sg:5:15
  5 |     print("x".normalize(1))
    |               ^^^^^^^^^
-  hint: `Unicode.normalize(read text, NormalizationForm.C)`
+  hint: `Unicode.normalize(text, NormalizationForm.C)`

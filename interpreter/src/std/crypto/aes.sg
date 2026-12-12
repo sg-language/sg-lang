@@ -58,7 +58,7 @@ public struct Aes128Gcm : IDisposable, IFormattable {
     // The key of these 16 bytes, which the program wipes when it has no more use for them
     // (`Memory.zeroSecurely(ref secret)`).
     public Aes128Gcm create(read byte[16] secret) {
-        return Aes128Gcm { held = aesHeld(read secret) }
+        return Aes128Gcm { held = aesHeld(secret) }
     }
 
     // Seals `plain` into `sealed`: the text encrypted, then a tag of 16 bytes over it and over
@@ -66,7 +66,7 @@ public struct Aes128Gcm : IDisposable, IFormattable {
     // for; it may be empty). `sealed` has 16 bytes more than `plain`: any other length is a
     // mistake of the program, and a panic.
     public void seal(read this, read byte[12] nonce, read byte[] plain, read byte[] extra, ref byte[] sealed) {
-        aesGcmSeal(read this.held, read nonce, plain, extra, ref sealed)
+        aesGcmSeal(this.held, nonce, plain, extra, ref sealed)
     }
 
     // Opens what `seal` made into `plain`, which has 16 bytes fewer than `sealed`: any other
@@ -74,7 +74,7 @@ public struct Aes128Gcm : IDisposable, IFormattable {
     // given: where it is wrong, or `extra`, the nonce or the key is not the one of `seal`, or
     // `sealed` is shorter than a tag, the answer is `CryptoError.Invalid` and `plain` is zeros.
     public Result<void, CryptoError> open(read this, read byte[12] nonce, read byte[] sealed, read byte[] extra, ref byte[] plain) {
-        return aesGcmOpen(read this.held, read nonce, sealed, extra, ref plain)
+        return aesGcmOpen(this.held, nonce, sealed, extra, ref plain)
     }
 
     // `***`: a key is never written.
@@ -96,19 +96,19 @@ public struct Aes256Gcm : IDisposable, IFormattable {
     // The key of these 32 bytes, which the program wipes when it has no more use for them
     // (`Memory.zeroSecurely(ref secret)`).
     public Aes256Gcm create(read byte[32] secret) {
-        return Aes256Gcm { held = aesHeld(read secret) }
+        return Aes256Gcm { held = aesHeld(secret) }
     }
 
     // Seals `plain` into `sealed`, the text encrypted and a tag of 16 bytes over it and over
     // `extra`, as `Aes128Gcm.seal` does.
     public void seal(read this, read byte[12] nonce, read byte[] plain, read byte[] extra, ref byte[] sealed) {
-        aesGcmSeal(read this.held, read nonce, plain, extra, ref sealed)
+        aesGcmSeal(this.held, nonce, plain, extra, ref sealed)
     }
 
     // Opens what `seal` made into `plain`, as `Aes128Gcm.open` does: `CryptoError.Invalid`,
     // with `plain` zeros, where the tag is wrong.
     public Result<void, CryptoError> open(read this, read byte[12] nonce, read byte[] sealed, read byte[] extra, ref byte[] plain) {
-        return aesGcmOpen(read this.held, read nonce, sealed, extra, ref plain)
+        return aesGcmOpen(this.held, nonce, sealed, extra, ref plain)
     }
 
     // `***`: a key is never written.
@@ -144,8 +144,8 @@ List<byte> aesHeld(read byte[] secret) {
     var counter = byte[16]
     var zeros = byte[16]
     var hashKey = byte[16]
-    aesCounter(held[0..keys], ref counter, read zeros, ref hashKey)
-    held[keys..].copyFrom(read hashKey)
+    aesCounter(held[0..keys], ref counter, zeros, ref hashKey)
+    held[keys..].copyFrom(hashKey)
     Memory.zeroSecurely(ref hashKey)
     return held
 }
@@ -169,8 +169,8 @@ void aesGcmSeal(read List<byte> held, read byte[12] nonce, read byte[] plain, re
     fits(length, extra.length())
     // The tag through a place of its own: a C function is given one address of `sealed`.
     var tag = byte[16]
-    if aesProven(read held) {
-        byte answer = unsafe sg_evercrypt_seal(aesProvenName(read held), held.pointer(), nonce.pointer(), extra.pointer(), (uint)extra.length(), plain.pointer(), (uint)length, sealed.pointer(), tag.pointer())
+    if aesProven(held) {
+        byte answer = unsafe sg_evercrypt_seal(aesProvenName(held), held.pointer(), nonce.pointer(), extra.pointer(), (uint)extra.length(), plain.pointer(), (uint)length, sealed.pointer(), tag.pointer())
         if answer != ProvenDone {
             panic($"the proven code of AES-GCM does not run on the processor it said it runs on (it answers {answer})")
         }
@@ -178,12 +178,12 @@ void aesGcmSeal(read List<byte> held, read byte[12] nonce, read byte[] plain, re
         nint keys = held.length() - 16
         var counter = byte[16]
         var mask = byte[16]
-        gcmStart(held[0..keys], read nonce, ref counter, ref mask)
+        gcmStart(held[0..keys], nonce, ref counter, ref mask)
         aesCounter(held[0..keys], ref counter, plain, ref sealed[0..length])
-        gcmTag(held[keys..], extra, sealed[0..length], read mask, ref tag)
+        gcmTag(held[keys..], extra, sealed[0..length], mask, ref tag)
         Memory.zeroSecurely(ref mask)
     }
-    sealed[length..].copyFrom(read tag)
+    sealed[length..].copyFrom(tag)
 }
 
 Result<void, CryptoError> aesGcmOpen(read List<byte> held, read byte[12] nonce, read byte[] sealed, read byte[] extra, ref byte[] plain) {
@@ -198,8 +198,8 @@ Result<void, CryptoError> aesGcmOpen(read List<byte> held, read byte[12] nonce, 
     fits(length, extra.length())
     var tag = byte[16]
     tag.copyFrom(sealed[length..])
-    if aesProven(read held) {
-        byte answer = unsafe sg_evercrypt_open(aesProvenName(read held), held.pointer(), nonce.pointer(), extra.pointer(), (uint)extra.length(), sealed.pointer(), (uint)length, tag.pointer(), plain.pointer())
+    if aesProven(held) {
+        byte answer = unsafe sg_evercrypt_open(aesProvenName(held), held.pointer(), nonce.pointer(), extra.pointer(), (uint)extra.length(), sealed.pointer(), (uint)length, tag.pointer(), plain.pointer())
         if answer == ProvenWrongTag {
             Memory.zeroSecurely(ref plain)
             return Error(CryptoError.Invalid)
@@ -214,9 +214,9 @@ Result<void, CryptoError> aesGcmOpen(read List<byte> held, read byte[12] nonce, 
     var counter = byte[16]
     var mask = byte[16]
     var expected = byte[16]
-    gcmStart(held[0..keys], read nonce, ref counter, ref mask)
-    gcmTag(held[keys..], extra, sealed[0..length], read mask, ref expected)
-    bool right = Bytes.equalInConstantTime(read expected, read tag)
+    gcmStart(held[0..keys], nonce, ref counter, ref mask)
+    gcmTag(held[keys..], extra, sealed[0..length], mask, ref expected)
+    bool right = Bytes.equalInConstantTime(expected, tag)
     Memory.zeroSecurely(ref mask)
     Memory.zeroSecurely(ref expected)
     if !right {
@@ -231,13 +231,13 @@ Result<void, CryptoError> aesGcmOpen(read List<byte> held, read byte[12] nonce, 
 // one; the cipher of that first block is `mask`, which the tag is added to, and the text is
 // encrypted from the count of two on, where `counter` is left.
 void gcmStart(read byte[] rounds, read byte[12] nonce, ref byte[] counter, ref byte[] mask) {
-    counter[0..12].copyFrom(read nonce)
+    counter[0..12].copyFrom(nonce)
     counter[12] = 0
     counter[13] = 0
     counter[14] = 0
     counter[15] = 1
     var zeros = byte[16]
-    aesCounter(rounds, ref counter, read zeros, ref mask)
+    aesCounter(rounds, ref counter, zeros, ref mask)
 }
 
 // The tag of a message: the GHASH, under `hashKey`, of what goes beside the text and of the
@@ -250,9 +250,9 @@ void gcmTag(read byte[] hashKey, read byte[] extra, read byte[] text, read byte[
     var lengths = byte[16]
     var extraBits = ((ulong)extra.length() << 3).toBigEndian()
     var textBits = ((ulong)text.length() << 3).toBigEndian()
-    lengths[0..8].copyFrom(read extraBits)
-    lengths[8..16].copyFrom(read textBits)
-    ghash(hashKey, ref sum, read lengths)
+    lengths[0..8].copyFrom(extraBits)
+    lengths[8..16].copyFrom(textBits)
+    ghash(hashKey, ref sum, lengths)
     for i in 0..16 {
         tag[i] = sum[i] ^ mask[i]
     }
@@ -267,7 +267,7 @@ void ghashFilled(read byte[] hashKey, ref byte[] sum, read byte[] data) {
     if whole < data.length() {
         var last = byte[16]
         last[0..data.length() - whole].copyFrom(data[whole..data.length()])
-        ghash(hashKey, ref sum, read last)
+        ghash(hashKey, ref sum, last)
     }
 }
 
@@ -327,8 +327,8 @@ void ghash(read byte[] hashKey, ref byte[] sum, read byte[] blocks) {
     }
     var high = y1.toBigEndian()
     var low = y0.toBigEndian()
-    sum[0..8].copyFrom(read high)
-    sum[8..16].copyFrom(read low)
+    sum[0..8].copyFrom(high)
+    sum[8..16].copyFrom(low)
 }
 
 // The low 64 bits of the product of two numbers without carries. Each is cut in four, a part
@@ -387,7 +387,7 @@ void aesCounter(read byte[] rounds, ref byte[] counter, read byte[] input, ref b
         q[6] = q[4]
         q[7] = q[4]
         aesAcross(ref q)
-        keys[round * 8..round * 8 + 8].copyFrom(read q)
+        keys[round * 8..round * 8 + 8].copyFrom(q)
     }
     uint at = uint.fromBigEndian(counter[12..16])
     // Four counter blocks, then their cipher.
@@ -398,14 +398,14 @@ void aesCounter(read byte[] rounds, ref byte[] counter, read byte[] input, ref b
         for i in 0..4 {
             var number = at.wrappingAdd((uint)i).toBigEndian()
             four[i * 16..i * 16 + 12].copyFrom(counter[0..12])
-            four[i * 16 + 12..i * 16 + 16].copyFrom(read number)
+            four[i * 16 + 12..i * 16 + 16].copyFrom(number)
             aesWordsIn(four[i * 16..i * 16 + 16], ref q, i)
         }
         aesAcross(ref q)
-        aesEncrypt(count, read keys, ref q)
+        aesEncrypt(count, keys, ref q)
         aesAcross(ref q)
         for i in 0..4 {
-            aesWordsOut(read q, i, ref four[i * 16..i * 16 + 16])
+            aesWordsOut(q, i, ref four[i * 16..i * 16 + 16])
         }
         nint taken = (length - done).min(64)
         for k in 0..taken {
@@ -415,7 +415,7 @@ void aesCounter(read byte[] rounds, ref byte[] counter, read byte[] input, ref b
         done += taken
     }
     var number = at.toBigEndian()
-    counter[12..16].copyFrom(read number)
+    counter[12..16].copyFrom(number)
     Memory.zeroSecurely(ref keys)
     Memory.zeroSecurely(ref q)
     Memory.zeroSecurely(ref four)
@@ -437,7 +437,7 @@ void aesRoundKeys(read byte[] secret, ref byte[] rounds) {
             before = aesSubWord(before)
         }
         var word = (before ^ back).toLittleEndian()
-        rounds[i * 4..i * 4 + 4].copyFrom(read word)
+        rounds[i * 4..i * 4 + 4].copyFrom(word)
     }
 }
 
@@ -492,10 +492,10 @@ void aesWordsOut(read ulong[] q, nint at, ref byte[] block) {
     var w1 = aesGathered(q[at + 4]).toLittleEndian()
     var w2 = aesGathered(q[at] >> 8).toLittleEndian()
     var w3 = aesGathered(q[at + 4] >> 8).toLittleEndian()
-    block[0..4].copyFrom(read w0)
-    block[4..8].copyFrom(read w1)
-    block[8..12].copyFrom(read w2)
-    block[12..16].copyFrom(read w3)
+    block[0..4].copyFrom(w0)
+    block[4..8].copyFrom(w1)
+    block[8..12].copyFrom(w2)
+    block[12..16].copyFrom(w3)
 }
 
 // The bits of `q[x]` and `q[y]` under `low` kept, and those above them changed over, `shift`

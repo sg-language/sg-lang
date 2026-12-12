@@ -28,7 +28,7 @@ void main() {
     print(base)
     var app = Package { name = "app", version = version, needs = base }
     print(app)
-    print(read app)
+    print(app)
 
     print(Status.Ready)
     print(Status.Failed("disk full", 28))

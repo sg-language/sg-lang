@@ -30,7 +30,7 @@ public struct P256 : IDisposable, IFormattable {
             return Error(CryptoError.Invalid)
         }
         var held = List<byte>.repeat(0, 32)
-        held.copyFrom(read secret)
+        held.copyFrom(secret)
         return Ok(P256 { secret = held })
     }
 

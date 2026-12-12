@@ -79,8 +79,8 @@ roots where it has not.
 5. **`TlsStream` wraps any async stream,** a server's side or a client's, and is one:
 
    ```sg
-   var tcp = try await TcpStream.connectAsync(read address, read token)
-   var tls = try await TlsStream.connectAsync(move tcp, "db.example.com", read options, read token)
+   var tcp = try await TcpStream.connectAsync(address, token)
+   var tls = try await TlsStream.connectAsync(move tcp, "db.example.com", options, token)
    ```
 
    Wrapping a stream that is already open is how PostgreSQL asks for TLS (a message, then the handshake on the same

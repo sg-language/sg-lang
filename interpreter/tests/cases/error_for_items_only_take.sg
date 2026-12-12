@@ -18,5 +18,5 @@ void each(read Takes takes) {
 
 void main() {
     var takes = Takes { xs = List<long> { 1 } }
-    each(read takes)
+    each(takes)
 }

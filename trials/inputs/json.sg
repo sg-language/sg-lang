@@ -92,7 +92,7 @@ void record(ref string out, ref Random random, long id, read List<string> words,
     if random.nextInt(0, 4) == 0 {
         out.write("null")
     } else {
-        out.write($"{JsonValue.String(note(ref random, read words))}")
+        out.write($"{JsonValue.String(note(ref random, words))}")
     }
     out.write(",\"history\":[")
     int history = random.nextInt(0, 4)
@@ -134,8 +134,8 @@ void main(List<string> args) {
         printError("usage: json-input records|lines|numbers <megabytes> <seed>")
         exit(2)
     }
-    long megabytes = long.parse(read args[1]) ?? panic("the megabytes are a whole number")
-    long seed = long.parse(read args[2]) ?? panic("the seed is a whole number")
+    long megabytes = long.parse(args[1]) ?? panic("the megabytes are a whole number")
+    long seed = long.parse(args[2]) ?? panic("the seed is a whole number")
     long wanted = megabytes * 1_000_000
     var random = Random.fromSeed(seed)
     var words = words()
@@ -157,7 +157,7 @@ void main(List<string> args) {
         if args[0] == "numbers" {
             polygon(ref out, ref random, id)
         } else {
-            record(ref out, ref random, id * 7919 % 1_000_000_007, read words, read users, read cities, read events)
+            record(ref out, ref random, id * 7919 % 1_000_000_007, words, users, cities, events)
         }
         written += out.length() + 2
         if !lines && written < wanted {

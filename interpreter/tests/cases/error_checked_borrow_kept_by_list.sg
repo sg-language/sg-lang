@@ -9,7 +9,7 @@ void main() {
     var a = new shared checked Counter { name = "a long text that lives on the heap, number one".clone() }
     var b = share a
     var all = List<Word>()
-    all.add(Word { text = read a.name })
+    all.add(Word { text = a.name })
     b.name = "changed to a new long text on the heap".clone()
     print(all[0].text)
 }

@@ -24,10 +24,10 @@ use memory
 
 Result<void, DbError> main(List<string> args) {
     var drivers = List<IDriver*> { new SqliteDriver(), new MemoryDriver() }
-    var db = try Sql.open(read drivers, read args[0])      // "sqlite:app.db" or "memory:"
+    var db = try Sql.open(drivers, args[0])                // "sqlite:app.db" or "memory:"
 
     _ = try db.execute("create table jobs (title text, salary integer)")
-    _ = try db.execute("insert into jobs values (?, ?)", read DbValue[2] { DbValue.Text("backend"), DbValue.Integer(90000) })
+    _ = try db.execute("insert into jobs values (?, ?)", DbValue[2] { DbValue.Text("backend"), DbValue.Integer(90000) })
 
     var rows = try db.query("select title, salary from jobs")
     while try rows.next() {

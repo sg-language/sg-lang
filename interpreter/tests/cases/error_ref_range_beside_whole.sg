@@ -8,5 +8,5 @@ void look(ref string[] window, read Holder whole) {
 }
 void main() {
     var holder = Holder { items = List<string> { "a", "b" } }
-    look(ref holder.items[0..1], read holder)
+    look(ref holder.items[0..1], holder)
 }

@@ -1,7 +1,7 @@
 void main() {
     var line = "a,b,c"
     var sep = ",".clone()
-    var parts = line.split(read sep)
+    var parts = line.split(sep)
     sep = ";".clone()
     print(parts.next() ?? "")
 }

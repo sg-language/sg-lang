@@ -156,7 +156,7 @@ public struct Compressor : IWriter {
             deflateRun(ref this.state, data[at..end], DeflateNoFlush)
             at = end
             if this.state.out.length() >= 65536 {
-                try this.target.writeBytes(read this.state.out)
+                try this.target.writeBytes(this.state.out)
                 this.state.out.clear()
             }
         }
@@ -169,10 +169,10 @@ public struct Compressor : IWriter {
     public Result<void, IoError> flush(ref this) {
         if !this.flushed {
             var none = List<byte>()
-            deflateRun(ref this.state, read none, DeflateSyncFlush)
+            deflateRun(ref this.state, none, DeflateSyncFlush)
             this.flushed = true
         }
-        try this.target.writeBytes(read this.state.out)
+        try this.target.writeBytes(this.state.out)
         this.state.out.clear()
         return this.target.flush()
     }
@@ -180,8 +180,8 @@ public struct Compressor : IWriter {
     // Ends the stream, writes what is left and closes the target.
     public Result<void, IoError> close(this) {
         var none = List<byte>()
-        deflateRun(ref this.state, read none, DeflateFinish)
-        try this.target.writeBytes(read this.state.out)
+        deflateRun(ref this.state, none, DeflateFinish)
+        try this.target.writeBytes(this.state.out)
         return this.target.close()
     }
 }
@@ -266,7 +266,7 @@ public struct Decompressor : IReader {
         while true {
             nint end = this.ready()
             // A character cut by the end of what is ready waits for its other bytes.
-            nint cut = utf8Whole(read this.inflater.out, this.given, end)
+            nint cut = utf8Whole(this.inflater.out, this.given, end)
             try this.text(ref text, this.given, cut)
             this.given = cut
             if !try this.open() {
@@ -346,7 +346,7 @@ public struct Decompressor : IReader {
             match this.inflater.run(stop) {
                 Ok => {}
                 Error(cause) => {
-                    this.keep(read cause)
+                    this.keep(cause)
                     if this.ready() - this.given > waiting {
                         return Ok(true)
                     }
@@ -745,7 +745,7 @@ DeflateState deflateNew(int format, int level, nint size) {
         } else if level < 2 {
             extra = 4
         }
-        s.out.addAll(read byte[10] { 0x1F, 0x8B, 8, 0, 0, 0, 0, 0, extra, 255 })
+        s.out.addAll(byte[10] { 0x1F, 0x8B, 8, 0, 0, 0, 0, 0, extra, 255 })
     }
     return s
 }
@@ -1361,10 +1361,10 @@ void downHeap(ref DeflateState s, nint tree, nint start) {
     int v = s.heap[k]
     nint j = k << 1
     while j <= s.heapLen {
-        if j < s.heapLen && smaller(read s, tree, s.heap[j + 1], s.heap[j]) {
+        if j < s.heapLen && smaller(s, tree, s.heap[j + 1], s.heap[j]) {
             j += 1
         }
-        if smaller(read s, tree, v, s.heap[j]) {
+        if smaller(s, tree, v, s.heap[j]) {
             break
         }
         s.heap[k] = s.heap[j]
@@ -1995,7 +1995,7 @@ struct Inflater {
                 match this.blockHeader() {
                     Ok => {}
                     Error(cause) => {
-                        if this.waits(read cause, pos, hold, bits) {
+                        if this.waits(cause, pos, hold, bits) {
                             return Ok()
                         }
                         return Error(cause)
@@ -2031,7 +2031,7 @@ struct Inflater {
                 match this.trailer() {
                     Ok => {}
                     Error(cause) => {
-                        if this.waits(read cause, pos, hold, bits) {
+                        if this.waits(cause, pos, hold, bits) {
                             return Ok()
                         }
                         return Error(cause)
@@ -2258,7 +2258,7 @@ struct Inflater {
             this.mode = InflateStored
         } else if kind == 1 {
             if !this.fixedTables {
-                this.lens[0..288].copyFrom(read DeflateStaticLength)
+                this.lens[0..288].copyFrom(DeflateStaticLength)
                 this.lenBits = inflateTable(TableLengths, this.lens[0..288], ref this.lenTable, ref this.work, 9)
                 for n in 0..32 {
                     this.lens[n] = 5
@@ -2387,7 +2387,7 @@ struct Inflater {
         }
         target = target.max(needed)
         while this.out.length() < target {
-            this.out.addAll(read DeflateZeroBytes)
+            this.out.addAll(DeflateZeroBytes)
         }
     }
 

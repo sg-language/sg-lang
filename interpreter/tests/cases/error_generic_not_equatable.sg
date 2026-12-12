@@ -4,5 +4,5 @@ bool alike<T>(read T a, read T b) {
 }
 
 void main() {
-    print(alike(read 1, read 2))
+    print(alike(1, 2))
 }

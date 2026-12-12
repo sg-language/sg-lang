@@ -5,52 +5,52 @@
 // folder makes no loop.
 Result<void, IoError> main() {
     var root = try Directory.createTemp()
-    try Directory.create(read Path.join(read root, "inside"))
-    var watcher = try Directory.watchAll(read root)
+    try Directory.create(Path.join(root, "inside"))
+    var watcher = try Directory.watchAll(root)
 
-    try File.writeText(read Path.join(read root, "çay ☕ list.txt"), "x")
+    try File.writeText(Path.join(root, "çay ☕ list.txt"), "x")
     // Linux keeps any bytes in a name; macOS and Windows refuse what is not UTF-8.
-    var odd = Path.join(read root, read Path.fromSystemBytes(read List<byte> { 0x6f, 0xff, 0x64 }))
-    var oddMade = File.writeText(read odd, "x") is Ok
+    var odd = Path.join(root, Path.fromSystemBytes(List<byte> { 0x6f, 0xff, 0x64 }))
+    var oddMade = File.writeText(odd, "x") is Ok
     // A link to the folder itself and one to a folder in it; Windows may refuse links.
-    var inside = Path.join(read root, "inside")
-    var loop = Path.join(read inside, "back")
-    var linked = File.createLink(read root, read loop) is Ok
-    try File.writeText(read Path.join(read inside, "after.txt"), "x")
-    try Directory.create(read Path.join(read root, "end"))
+    var inside = Path.join(root, "inside")
+    var loop = Path.join(inside, "back")
+    var linked = File.createLink(root, loop) is Ok
+    try File.writeText(Path.join(inside, "after.txt"), "x")
+    try Directory.create(Path.join(root, "end"))
 
     var seen = List<FileChange>()
     while true {
         var change = try watcher.next()
-        if change == FileChange.Created(Path.join(read root, "end")) {
+        if change == FileChange.Created(Path.join(root, "end")) {
             break
         }
         seen.add(change)
     }
-    print($"text: {seen.contains(read FileChange.Created(Path.join(read root, "çay ☕ list.txt")))}")
+    print($"text: {seen.contains(FileChange.Created(Path.join(root, "çay ☕ list.txt")))}")
     // Each name as `Directory.list` gives it: Windows keeps a name that is not UTF-8 in a form of
     // its own, which both give.
     var untold = 0
-    for entry in try Directory.list(read root) {
-        if entry.name != "inside" && entry.name != "end" && !seen.contains(read FileChange.Created(Path.join(read root, read entry.name))) {
+    for entry in try Directory.list(root) {
+        if entry.name != "inside" && entry.name != "end" && !seen.contains(FileChange.Created(Path.join(root, entry.name))) {
             untold += 1
         }
     }
     print($"each as listed: {untold == 0}")
-    print($"not utf-8: {!oddMade || OperatingSystem.isWindows() || seen.contains(read FileChange.Created(odd.clone()))}")
+    print($"not utf-8: {!oddMade || OperatingSystem.isWindows() || seen.contains(FileChange.Created(odd.clone()))}")
     if oddMade {
-        var text = try File.readText(read odd)
+        var text = try File.readText(odd)
         print($"opened by its name: {text}")
     } else {
         print("opened by its name: x")
     }
-    print($"a link: {!linked || seen.contains(read FileChange.Created(loop.clone()))}")
-    print($"after the link: {seen.contains(read FileChange.Created(Path.join(read inside, "after.txt")))}")
+    print($"a link: {!linked || seen.contains(FileChange.Created(loop.clone()))}")
+    print($"after the link: {seen.contains(FileChange.Created(Path.join(inside, "after.txt")))}")
     var through = 0
     for change in read seen {
         match change {
             Created(path) or Deleted(path) or Changed(path) or Lost(path) => {
-                if path.startsWith(read $"{loop}/".toString()) || path.startsWith(read $"{loop}\\".toString()) {
+                if path.startsWith($"{loop}/".toString()) || path.startsWith($"{loop}\\".toString()) {
                     through += 1
                     print($"through: {change}")
                 }
@@ -59,6 +59,6 @@ Result<void, IoError> main() {
         }
     }
     print($"through the link: {through}")
-    try Directory.deleteAll(read root)
+    try Directory.deleteAll(root)
     return Ok()
 }

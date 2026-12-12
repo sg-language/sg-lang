@@ -192,10 +192,10 @@ void remember(read weak locked Cache look, string name) {
 void main() {
     var cache = new shared locked Cache { names = List<string>() }
     var look = weak cache
-    remember(read look, "tea")
-    remember(read look, "bread")
+    remember(look, "tea")
+    remember(look, "bread")
     cache = new shared locked Cache { names = List<string>() }
-    remember(read look, "milk")
+    remember(look, "milk")
 }
 ```
 

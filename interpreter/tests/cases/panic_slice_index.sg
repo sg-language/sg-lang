@@ -4,6 +4,6 @@ int third(read int[] values) {
 
 void main() {
     var values = List<int> { 1, 2, 3 }
-    print(third(read values))
+    print(third(values))
     print(third(values[1..]))
 }

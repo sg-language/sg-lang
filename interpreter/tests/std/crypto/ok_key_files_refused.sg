@@ -12,7 +12,7 @@ string testing(read string text) {
 
 void privateDer(read string name, read string hex) {
     var der = Hex.decode(hex) ?? List<byte>()
-    match PrivateKey.fromDer(read der) {
+    match PrivateKey.fromDer(der) {
         Ok(_) => print($"{name}: read")
         Error(e) => print($"{name}: {e}")
     }
@@ -20,21 +20,21 @@ void privateDer(read string name, read string hex) {
 
 void publicDer(read string name, read string hex) {
     var der = Hex.decode(hex) ?? List<byte>()
-    match PublicKey.fromDer(read der) {
+    match PublicKey.fromDer(der) {
         Ok(_) => print($"{name}: read")
         Error(e) => print($"{name}: {e}")
     }
 }
 
 void privatePem(read string name, read string pem) {
-    match PrivateKey.fromPem(read testing(pem)) {
+    match PrivateKey.fromPem(testing(pem)) {
         Ok(_) => print($"{name}: read")
         Error(e) => print($"{name}: {e}")
     }
 }
 
 void publicPem(read string name, read string pem) {
-    match PublicKey.fromPem(read pem) {
+    match PublicKey.fromPem(pem) {
         Ok(_) => print($"{name}: read")
         Error(e) => print($"{name}: {e}")
     }
@@ -87,20 +87,20 @@ void main() {
         MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g
         -----END TESTING KEY-----
         """
-    privatePem("the key", read key)
+    privatePem("the key", key)
     privatePem("no block", "a key goes here")
-    privatePem("a public key", read """
+    privatePem("a public key", """
         -----BEGIN PUBLIC KEY-----
         MCowBQYDK2VwAyEA11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=
         -----END PUBLIC KEY-----
         """)
-    privatePem("two keys", read $"{key}\n{key}".toString())
-    privatePem("sealed with a password", read """
+    privatePem("two keys", $"{key}\n{key}".toString())
+    privatePem("sealed with a password", """
         -----BEGIN ENCRYPTED TESTING KEY-----
         MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g
         -----END ENCRYPTED TESTING KEY-----
         """)
-    privatePem("sealed the old way", read """
+    privatePem("sealed the old way", """
         -----BEGIN EC TESTING KEY-----
         Proc-Type: 4,ENCRYPTED
         DEK-Info: AES-256-CBC,0D001DD8E86430E64FA752401D09688A
@@ -108,83 +108,83 @@ void main() {
         MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g
         -----END EC TESTING KEY-----
         """)
-    privatePem("RSA's own", read """
+    privatePem("RSA's own", """
         -----BEGIN RSA TESTING KEY-----
         MAMCAQA=
         -----END RSA TESTING KEY-----
         """)
-    privatePem("OpenSSH's own", read """
+    privatePem("OpenSSH's own", """
         -----BEGIN OPENSSH TESTING KEY-----
         b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAAB
         -----END OPENSSH TESTING KEY-----
         """)
-    privatePem("DSA's own", read """
+    privatePem("DSA's own", """
         -----BEGIN DSA TESTING KEY-----
         MAMCAQA=
         -----END DSA TESTING KEY-----
         """)
-    privatePem("another END", read """
+    privatePem("another END", """
         -----BEGIN TESTING KEY-----
         MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g
         -----END EC TESTING KEY-----
         """)
-    privatePem("no END", read """
+    privatePem("no END", """
         -----BEGIN TESTING KEY-----
         MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g
         """)
-    privatePem("a character not of Base64", read """
+    privatePem("a character not of Base64", """
         -----BEGIN TESTING KEY-----
         MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g!
         -----END TESTING KEY-----
         """)
-    privatePem("the Base64 of URLs", read """
+    privatePem("the Base64 of URLs", """
         -----BEGIN TESTING KEY-----
         MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v_VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g
         -----END TESTING KEY-----
         """)
-    privatePem("a character short", read """
+    privatePem("a character short", """
         -----BEGIN TESTING KEY-----
         MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9
         -----END TESTING KEY-----
         """)
-    privatePem("padding where none is", read """
+    privatePem("padding where none is", """
         -----BEGIN TESTING KEY-----
         MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g====
         -----END TESTING KEY-----
         """)
-    privatePem("padding in the middle", read """
+    privatePem("padding in the middle", """
         -----BEGIN TESTING KEY-----
         MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/Vpg==oRK9JLsLMREScVpezJpGXA7rAMcrn9g
         -----END TESTING KEY-----
         """)
     // `QR==` is the byte `A` (0x41) with bits set past it: `QQ==` is its Base64.
-    privatePem("bits set past the end", read """
+    privatePem("bits set past the end", """
         -----BEGIN TESTING KEY-----
         QR==
         -----END TESTING KEY-----
         """)
-    privatePem("a label of two spaces", read """
+    privatePem("a label of two spaces", """
         -----BEGIN  TESTING KEY-----
         MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g
         -----END  TESTING KEY-----
         """)
-    privatePem("a BEGIN line with more after it", read """
+    privatePem("a BEGIN line with more after it", """
         -----BEGIN TESTING KEY----- here
         MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g
         -----END TESTING KEY-----
         """)
-    privatePem("a block that is not a key", read """
+    privatePem("a block that is not a key", """
         -----BEGIN TESTING KEY-----
         AAAA
         -----END TESTING KEY-----
         """)
-    publicPem("a private key", read testing(read key))
-    publicPem("RSA's own public key", read """
+    publicPem("a private key", testing(key))
+    publicPem("RSA's own public key", """
         -----BEGIN RSA PUBLIC KEY-----
         MAMCAQA=
         -----END RSA PUBLIC KEY-----
         """)
-    publicPem("a certificate", read """
+    publicPem("a certificate", """
         -----BEGIN CERTIFICATE-----
         MAMCAQA=
         -----END CERTIFICATE-----

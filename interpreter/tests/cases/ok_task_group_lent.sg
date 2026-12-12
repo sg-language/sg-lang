@@ -23,6 +23,6 @@ TaskGroup made(int limit) {
 
 async void main() {
     var group = made(10)
-    start(read group, 3)
+    start(group, 3)
     await finish(group)
 }

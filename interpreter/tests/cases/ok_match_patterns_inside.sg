@@ -35,7 +35,7 @@ Expr* simplify(Expr* e) {
 
 void main() {
     var e = Expr.Add(new Expr.Number(0), new Expr.Mul(new Expr.Number(3), new Expr.Negate(new Expr.Negate(new Expr.Number(4)))))
-    print(eval(read e))
+    print(eval(e))
     if e is Add(Number(0), Mul(_, right)) {
         print(right)
     }

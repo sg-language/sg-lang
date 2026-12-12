@@ -110,7 +110,7 @@ test "format: inside one written once for any type" {
 
 test "format: through a function of the package" {
     var label = Label { id = -11 }
-    places.show(read label)
+    places.show(label)
 }
 
 test "format: written to a stream" {
@@ -157,13 +157,13 @@ test "equals: written with ==" {
 
 test "equals: in a list" {
     var keys = List<Key> { Key { id = -15 } }
-    print(keys.contains(read Key { id = 15 }))
+    print(keys.contains(Key { id = 15 }))
 }
 
 test "equals: through a function of the package" {
     var a = Key { id = -16 }
     var b = Key { id = 16 }
-    print(places.alike(read a, read b))
+    print(places.alike(a, b))
 }
 
 test "compare: written with <" {
@@ -186,7 +186,7 @@ test "dispose: where the value ends" {
 void main() {
     var good = Label { id = 20 }
     print(good)
-    places.show(read good)
+    places.show(good)
     var labels = List<Label> { good, Label { id = -20 } }
     print($"all: {labels}")
 }

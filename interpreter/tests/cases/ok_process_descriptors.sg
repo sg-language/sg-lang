@@ -6,12 +6,12 @@
 // `sg-test-tool` (tests/tool), whose words are its steps.
 Result<void, ProcessError> main(List<string> args) {
     var dir = args[0].clone()
-    var path = Path.join(read dir, "open.txt")
-    var writer = try File.create(read path)
+    var path = Path.join(dir, "open.txt")
+    var writer = try File.create(path)
     try writer.writeLine("kept open")
     try writer.flush()
-    var reader = try File.open(read path)
-    var appender = try File.openAppend(read path)
+    var reader = try File.open(path)
+    var appender = try File.openAppend(path)
     var listener = try TcpListener.bind("127.0.0.1:0")
 
     var cat = Command("sg-test-tool")

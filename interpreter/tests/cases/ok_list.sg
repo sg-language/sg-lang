@@ -33,9 +33,9 @@ void main() {
     print(xs[0] + xs[3])
     xs[1] = 20
     xs[2] += 5
-    print(sum(read xs))
+    print(sum(xs))
     doubleAll(ref xs)
-    print(sum(read xs))
+    print(sum(xs))
 
     // An index that may be out of range: `get` gives null where `xs[i]` would panic.
     print(xs.get(1) ?? -1)

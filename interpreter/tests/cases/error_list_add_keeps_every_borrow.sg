@@ -7,8 +7,8 @@ void main() {
     var a = "first text that is long enough for the heap".clone()
     var b = "second text that is long enough for the heap".clone()
     var all = List<Word>()
-    all.add(Word { text = read a })
-    all.add(Word { text = read b })
+    all.add(Word { text = a })
+    all.add(Word { text = b })
     a = "changed".clone()
     print(all[0].text)
 }

@@ -77,9 +77,9 @@ void main() {
 
     // What a number type prints, it reads back.
     var least = int.MinValue.toString()
-    print(int.parse(read least) ?? 0)
+    print(int.parse(least) ?? 0)
     var most = ulong.MaxValue.toString()
-    print(ulong.parse(read most) ?? 0)
+    print(ulong.parse(most) ?? 0)
 
     // Fractional numbers: digits, a point, an exponent; `NaN` and `Infinity` as `print` writes them.
     var fractional = List<string> { "1.5", "-0.25", ".5", "5.", "1e3", "1E-3", "+2.5e+2", "0.1", "-0", "NaN", "Infinity", "-Infinity", "+Infinity", "-NaN", "nan", "inf", "1e", "1e+", ".", "-.", "e5", "1.2.3", "1,5", "0x1p3", " 2", "1e400", "-1e400", "1e-400", "1e99999999999999999999", "1e-99999999999999999999" }

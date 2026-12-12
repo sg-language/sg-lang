@@ -539,7 +539,7 @@ void writeFrame(ref List<byte> out, read Out f, read byte[] pixels, nint globalB
     for comment in read f.comments {
         out.add(0x21)
         out.add(0xFE)
-        putBlocks(ref out, read comment)
+        putBlocks(ref out, comment)
     }
     if f.disposal != 0 || f.delay != 0 || f.transparent >= 0 {
         out.add(0x21)
@@ -566,7 +566,7 @@ void writeFrame(ref List<byte> out, read Out f, read byte[] pixels, nint globalB
     nint bits = globalBits
     if f.tableBits > 0 {
         out.add((byte)(0x80 | (f.tableBits - 1)))
-        out.addAll(read f.table)
+        out.addAll(f.table)
         bits = f.tableBits
     } else {
         out.add(0)
@@ -725,7 +725,7 @@ List<List<byte>> commentsOf(read List<List<byte>> comments) {
     var out = List<List<byte>>()
     for c in read comments {
         var copy = List<byte>()
-        copy.addAll(read c)
+        copy.addAll(c)
         out.add(copy)
     }
     return out
@@ -753,7 +753,7 @@ Out indexFrame(read byte[] data, read Frame f, read byte[] pixels, View view, Op
     var out = Out {
         left = 0, top = 0, width = 1, height = 1, tableBits = f.localBits,
         table = tableCopy(data, f.localAt, f.localBits), transparent = 0, disposal = 1,
-        delay = f.delay, comments = commentsOf(read f.comments), pixels = List<byte>(),
+        delay = f.delay, comments = commentsOf(f.comments), pixels = List<byte>(),
     }
     whole = false
     if x0 >= x1 || y0 >= y1 {
@@ -988,8 +988,8 @@ Result<void, string> writePending(ref List<byte> out, ref Pending p, read HashMa
         tableBits = 0, table = List<byte>(), transparent = -1, disposal = p.disposal, delay = p.delay,
         comments = p.comments.replace(List<List<byte>>()), pixels = List<byte>(),
     }
-    try paletteOf(read p.colors, read global, globalBits, ref f)
-    writeFrame(ref out, read f, read f.pixels, globalBits, ref lzw)
+    try paletteOf(p.colors, global, globalBits, ref f)
+    writeFrame(ref out, f, f.pixels, globalBits, ref lzw)
     p.there = false
     return Ok()
 }
@@ -1113,9 +1113,9 @@ Result<List<byte>, string> rewrite(read byte[] data, read Gif gif, Options o) {
         if !together {
             var f = indexFrame(data, frame, indices[0..count], view, o, ref turned, ref whole)
             if whole {
-                writeFrame(ref out, read f, indices[0..count], gif.globalBits, ref lzw)
+                writeFrame(ref out, f, indices[0..count], gif.globalBits, ref lzw)
             } else {
-                writeFrame(ref out, read f, read turned, gif.globalBits, ref lzw)
+                writeFrame(ref out, f, turned, gif.globalBits, ref lzw)
             }
             continue
         }
@@ -1147,7 +1147,7 @@ Result<List<byte>, string> rewrite(read byte[] data, read Gif gif, Options o) {
                 canvas[y * gif.width + x] = colors[(nint)p]
             }
         }
-        walkColors(read canvas, screenWalk, ref now)
+        walkColors(canvas, screenWalk, ref now)
         if frame.disposal == 2 {
             for y in y0..y1 {
                 for x in x0..x1 {
@@ -1168,17 +1168,17 @@ Result<List<byte>, string> rewrite(read byte[] data, read Gif gif, Options o) {
         if o.optimize == 0 {
             var f = Out {
                 left = 0, top = 0, width = vw, height = vh, tableBits = 0, table = List<byte>(),
-                transparent = -1, disposal = 2, delay = frame.delay, comments = commentsOf(read frame.comments),
+                transparent = -1, disposal = 2, delay = frame.delay, comments = commentsOf(frame.comments),
                 pixels = List<byte>(),
             }
-            try paletteOf(read now, read global, gif.globalBits, ref f)
-            writeFrame(ref out, read f, read f.pixels, gif.globalBits, ref lzw)
+            try paletteOf(now, global, gif.globalBits, ref f)
+            writeFrame(ref out, f, f.pixels, gif.globalBits, ref lzw)
             continue
         }
         // -O: what was drawn and is clear now is cleared by the frame before, made larger to hold it.
-        base.copyFrom(read before)
+        base.copyFrom(before)
         if pending.there {
-            var gone = differing(read before, read now, vw, vh, true)
+            var gone = differing(before, now, vw, vh, true)
             if !isEmpty(gone) {
                 var grown = joined(pending.rect, gone)
                 var colorsBefore = List<uint>()
@@ -1204,27 +1204,27 @@ Result<List<byte>, string> rewrite(read byte[] data, read Gif gif, Options o) {
                     }
                 }
             }
-            try writePending(ref out, ref pending, read global, gif.globalBits, ref lzw)
+            try writePending(ref out, ref pending, global, gif.globalBits, ref lzw)
         }
-        var changed = differing(read base, read now, vw, vh, false)
+        var changed = differing(base, now, vw, vh, false)
         if isEmpty(changed) {
             changed = Rect { x0 = 0, y0 = 0, x1 = 1, y1 = 1 }
         }
         pending.there = true
         pending.rect = changed
-        cutColors(read now, read base, vw, changed, o.optimize == 2, ref pending.colors)
+        cutColors(now, base, vw, changed, o.optimize == 2, ref pending.colors)
         pending.delay = frame.delay
         pending.disposal = 1
-        pending.comments = commentsOf(read frame.comments)
-        before.copyFrom(read now)
+        pending.comments = commentsOf(frame.comments)
+        before.copyFrom(now)
     }
     if pending.there {
-        try writePending(ref out, ref pending, read global, gif.globalBits, ref lzw)
+        try writePending(ref out, ref pending, global, gif.globalBits, ref lzw)
     }
     for comment in read gif.endComments {
         out.add(0x21)
         out.add(0xFE)
-        putBlocks(ref out, read comment)
+        putBlocks(ref out, comment)
     }
     out.add(0x3B)
     return Ok(out)
@@ -1289,7 +1289,7 @@ string infoOf(read Gif gif, read string name) {
     }
     for c in read gif.endComments {
         s.write("  end comment ")
-        safeText(ref s, read c)
+        safeText(ref s, c)
         s.write('\n')
     }
     if gif.endExtensions > 0 {
@@ -1310,7 +1310,7 @@ string infoOf(read Gif gif, read string name) {
         s.write('\n')
         for c in read f.comments {
             s.write("    comment ")
-            safeText(ref s, read c)
+            safeText(ref s, c)
             s.write('\n')
         }
         if f.extensions > 0 {
@@ -1399,7 +1399,7 @@ void main(List<string> args) {
     cl.flag("rotate-270", null, "Turn a quarter the other way")
     cl.option("output", 'o', "OUT", "Where to write the GIF; the output when not given")
     cl.rest("files", "The GIF to read, the input when none; with --info, any number")
-    var a = cl.parseOrExit(read args)
+    var a = cl.parseOrExit(args)
     var files = a.rest()
 
     if a.flag("info") {
@@ -1416,7 +1416,7 @@ void main(List<string> args) {
             if name == "-" {
                 shown = "<stdin>"
             }
-            var data = match readInput(read name) {
+            var data = match readInput(name) {
                 Ok(d) => d
                 Error(cause) => {
                     printError($"giftool: {shown}: {cause}")
@@ -1424,9 +1424,9 @@ void main(List<string> args) {
                     continue
                 }
             }
-            match readGif(read data) {
+            match readGif(data) {
                 Ok(gif) => {
-                    match Stdout.write(infoOf(read gif, read shown)) {
+                    match Stdout.write(infoOf(gif, shown)) {
                         Ok => {}
                         Error(cause) => fail("<stdout>", $"{cause}".toString())
                     }
@@ -1527,21 +1527,21 @@ void main(List<string> args) {
     if name == "-" {
         shown = "<stdin>"
     }
-    var data = match readInput(read name) {
+    var data = match readInput(name) {
         Ok(d) => d
         Error(cause) => {
             fail(shown.clone(), $"{cause}".toString())
             List<byte>()
         }
     }
-    var gif = match readGif(read data) {
+    var gif = match readGif(data) {
         Ok(g) => g
         Error(message) => {
             fail(shown.clone(), message)
             return
         }
     }
-    var written = match rewrite(read data, read gif, o) {
+    var written = match rewrite(data, gif, o) {
         Ok(bytes) => bytes
         Error(message) => {
             fail(shown.clone(), message)
@@ -1551,7 +1551,7 @@ void main(List<string> args) {
     var output = a.option("output")
     var target = output ?? "-"
     if target == "-" {
-        match Stdout.writeBytes(read written) {
+        match Stdout.writeBytes(written) {
             Ok => {}
             Error(cause) => fail("<stdout>", $"{cause}".toString())
         }
@@ -1560,7 +1560,7 @@ void main(List<string> args) {
             Error(cause) => fail("<stdout>", $"{cause}".toString())
         }
     } else {
-        match File.writeBytes(read target, read written) {
+        match File.writeBytes(target, written) {
             Ok => {}
             Error(cause) => fail(target.clone(), $"{cause}".toString())
         }

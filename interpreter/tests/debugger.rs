@@ -29,7 +29,7 @@ void main(List<string> args) {
     var xs = List<int>()
     xs.add(3)
     xs.add(4)
-    print(sum(read xs))
+    print(sum(xs))
     print(shapes.area((int)args.length() + 2, 5))
 }
 ";
@@ -449,7 +449,7 @@ void main(List<string> args) {
     var deep = ("one", (1, 2.5), Point { x = 5, y = 6 }, 'ş')
     var owner = new shared Team { name = "shared", members = List<string>() }
     var second = share owner
-    var size = measure(read word, read many, null, many[1..4])
+    var size = measure(word, many, null, many[1..4])
     print(size + (int)args.length())
     print((good ?? 0) + (bad ?? 0))
     spend(fine)
@@ -556,7 +556,7 @@ void main(List<string> args) {
     var marks = HashSet<string> { "x", "y" }
     var shape = Shape.Circle(3)
     var bad = check(-1)
-    var size = measure(read big, read longs, longs[10..20])
+    var size = measure(big, longs, longs[10..20])
     print(size + (int)table.length() + (int)letters.length() + (int)marks.length() + (int)word.length())
     show(shape)
     spend(bad)
@@ -1011,7 +1011,7 @@ const PANIC_PLAIN: &str = r#"int pick(read List<int> xs, int at) {
 void main(List<string> args) {
     var xs = List<int> { 1, 2, 3 }
     var at = 7 + (int)args.length()
-    print(pick(read xs, at))
+    print(pick(xs, at))
 }
 "#;
 #[cfg(not(windows))]
@@ -1276,7 +1276,7 @@ fn the_stack_names_functions_as_sg_does() {
     // A loop over an iterator function (choice 2881): the copy of the function made for the
     // loop is named as the function, and the body of the loop, a function of C of its own, as
     // the function the loop is written in.
-    const ITERATOR: &str = "yield long multiples(read List<long> xs) {\n    for x in read xs {\n        if x % 3 == 0 {\n            yield x\n        }\n    }\n}\n\nstruct Node {\n    long value\n    Node*? left\n\n    yield long values(read this) {\n        var left = read this.left\n        if left is not null {\n            for v in left.values() {\n                yield v\n            }\n        }\n        long own = this.value\n        yield own\n    }\n}\n\nvoid main() {\n    var xs = List<long> { 3, 4 }\n    long total = 0\n    for x in multiples(read xs) {\n        total += x\n    }\n    var node = Node { value = 2, left = new Node { value = 1, left = null } }\n    for v in node.values() {\n        total += v\n    }\n    print(total)\n}\n";
+    const ITERATOR: &str = "yield long multiples(read List<long> xs) {\n    for x in read xs {\n        if x % 3 == 0 {\n            yield x\n        }\n    }\n}\n\nstruct Node {\n    long value\n    Node*? left\n\n    yield long values(read this) {\n        var left = read this.left\n        if left is not null {\n            for v in left.values() {\n                yield v\n            }\n        }\n        long own = this.value\n        yield own\n    }\n}\n\nvoid main() {\n    var xs = List<long> { 3, 4 }\n    long total = 0\n    for x in multiples(xs) {\n        total += x\n    }\n    var node = Node { value = 2, left = new Node { value = 1, left = null } }\n    for v in node.values() {\n        total += v\n    }\n    print(total)\n}\n";
     let dir = written_as("iterator", ITERATOR);
     let program = built(&dir, "prog", &[]);
     let stop = [place("main.sg", line_with(ITERATOR, "total += x")), place("main.sg", line_with(ITERATOR, "long own = this.value"))];
