@@ -2493,6 +2493,10 @@ fn mangle(ty: &Ty) -> Option<String> {
         // A connection of either kind is the same socket of the system.
         Ty::Socket(_) => "socket".to_string(),
         Ty::CString => "cstring".to_string(),
+        // The address of a record in the read-only data (choice 3398): a `TemplateText?` is
+        // kept by a `Url` that was made from a template.
+        Ty::TemplateText => "template".to_string(),
+        Ty::Place => "place".to_string(),
         Ty::Struct(name) => format!("S_{}", cname(name)),
         Ty::Enum(name) => format!("E_{}", cname(name)),
         // A value of an interface: `sg_I_...` is its two words, lent or owned.

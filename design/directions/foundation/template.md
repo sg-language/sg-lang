@@ -275,7 +275,9 @@ What SG takes from them, by what they had to take back ([choice
       the fragment. A value in the scheme, the host, the port or the user's part is a mistake of proposal 10, as is a
       width, or a character the fragment may not hold; a letter is taken. A `Url` at the start joins as the origin
       and the path; a `Url` elsewhere is its text, encoded (`?next={url}`). `segment()` and `query()` put an
-      address together while the program runs.
+      address together while the program runs. A value that is a whole segment of the path and is `""`, `.` or
+      `..` is a panic, since no encoding keeps a server from reading it as another path, and `segment()` gives it
+      back as an error (choice 3409). *Built on 12 December 2026.*
 
 ## `HtmlText`
 

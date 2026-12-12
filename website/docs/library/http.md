@@ -1,6 +1,6 @@
 ---
 title: HTTP
-description: HttpConnection, the server's side of HTTP/1.1, a request pulled and answered at a time, read where it lies, with the limits a server on the internet needs on from the start.
+description: HttpConnection, the server's side of HTTP/1.1, a request pulled and answered at a time, read where it lies, with the limits a server on the internet needs on from the start; Url, HttpHeaders and HttpMethod, which both sides share.
 sidebar_position: 20
 ---
 
@@ -29,7 +29,7 @@ async Result<void, IoError> serve(TcpStream stream) {
     var conn = HttpConnection(stream)
     while try await conn.receiveHeadAsync() {
         var req = conn.request()
-        if req.method() != "GET" && req.method() != "HEAD" {
+        if !(req.method() is Get or Head) {
             try conn.addHeader("allow", "GET, HEAD")
             try await conn.respondAsync(405, "text/plain", "method not allowed".asBytes())
         } else if req.target() == "/hello" {
@@ -152,7 +152,7 @@ What `conn.request()` gives: a view of the request in the connection's block, `H
 
 | Signature | What it does |
 |---|---|
-| `read string method(read this)` | `GET`, `POST`, as written: a token |
+| `HttpMethod method(read this)` | [`HttpMethod`](#httpmethod): `Get`, `Post`, or `Other` with the token as written, the one part of a request that is copied |
 | `read string target(read this)` | `/path?query`, as written, not decoded; a whole URL (`http://host/path`) when the client wrote one, as a proxy is asked; `*` for `OPTIONS *` |
 | `read byte[] host(read this)` | The host the request is for, with its port when it has one: from the target when it is a whole URL, from `Host` otherwise (RFC 9112 puts the URL's first); empty when there is none, as HTTP/1.0 may send |
 | `int minorVersion(read this)` | 0 for HTTP/1.0, 1 for HTTP/1.1 |
@@ -238,6 +238,102 @@ after an answer calls `closeAfterAnswer`, and the next `receiveHeadAsync` sends 
 `false`, or calls `flushAsync`; a connection let go of without either drops those answers, and the client,
 which has had no answer to them, asks again.
 
+## `Url`
+
+An address of HTTP (RFC 3986): `http` or `https` with a host, or a relative address, a path, a query and a
+fragment, that `resolve` puts on an absolute one. A `$"..."` given where a `Url` is asked for makes one, each
+value encoded for the part of the address it lands in, so that no value adds a segment, a parameter or a
+fragment, or changes the host:
+
+```sg
+void main() {
+    var name = "a/../b"
+    var status = "x&admin=1"
+    Url url = $"https://shop.example.com/users/{name}/orders?status={status}"
+    print(url)
+    print(url.path())
+    match url.segment("..") {
+        Ok(next) => print(next)
+        Error(error) => print(error)
+    }
+    match Url.parse("https://admin:secret@shop.example.com/") {
+        Ok(parsed) => print(parsed)
+        Error(error) => print(error)
+    }
+}
+```
+
+It prints:
+
+```text
+https://shop.example.com/users/a%2F..%2Fb/orders?status=x%26admin%3D1
+/users/a%2F..%2Fb/orders
+a segment of the path is empty, . or ..
+an address has no user's part
+```
+
+| Signature | What it does |
+|---|---|
+| `Url url = $"..."` | Each value encoded as `Percent.encode` does, in the path, a name or a value of the query, and the fragment; a letter is taken (`{price:F2}`). A `Url` at the start gives its origin and path (`$"{api}orders/{id}"`), one elsewhere is a value (`?next={url}`). A panic, at the template: a value in the scheme, the host or the port; a width; a template whose own text is not an address; a value that is a whole segment of the path and is `""`, `.` or `..` |
+| `Result<Url, UrlError> Url.parse(read string text)` | The address a text writes, checked and never encoded: see below |
+| `bool isAbsolute(read this)` | Whether it has a scheme and a host |
+| `read string scheme(read this)`, `read string host(read this)` | `https`, `shop.example.com`, in lower case; a v6 host without its brackets; empty for a relative address |
+| `int port(read this)` | The port written, or the scheme's own, 443 or 80; 0 for a relative address |
+| `read string path(read this)`, `read string queryText(read this)`, `read string fragment(read this)` | As they are written, encoded; the query without its `?`, the fragment without its `#`; empty when there is none. An absolute address has a path of `/` at least |
+| `read string origin(read this)`, `read string target(read this)` | `https://shop.example.com:8443`; `/path?query`, what a request asks for |
+| `Url resolve(read this, read Url relative)` | The address `relative` names from this one, as a link is followed (RFC 3986, 5.2), `.` and `..` taken away; a panic when this one is relative |
+| `Result<Url, UrlError> segment<T>(read this, read T value)` | One more segment at the end of the path, encoded, the query and the fragment kept; `DotSegment` for a value written `""`, `.` or `..`. A value from a user goes onto an address this way, so that its mistake is an error |
+| `Url query<T>(read this, read string name, read T value)` | `name=value` added at the end of the query, each encoded |
+| `==`, `clone()`, `print` | Equal when written the same; the address as it is sent |
+
+`Url.parse` takes `http` and `https` alone and refuses what is not an address rather than encoding it: a
+space, `\`, `<`, `>`, `"`, a control or a byte beyond ASCII; a `%` without two hex digits; a user's part
+(`user:password@`), since a password in an address reaches logs and histories; a v4 host written any way but
+four numbers (`127.1`, `0x7f.0.0.1` and `0177.0.0.1`, which a system reads as `127.0.0.1`, and a name whose
+last label is a number); a v6 zone; a port outside 1 to 65535; and a relative address that starts with `//`,
+which names another host. The scheme and the host are kept in lower case, the scheme's own port is left out,
+so that one address is written one way.
+
+A value that fills a segment of the path alone and is `..` is not changed by encoding, since `.` may stand in
+an address, and a server reads `/users/../orders` as `/orders`; `%2E%2E` is read the same way by servers that
+follow RFC 3986, and an empty segment is cleaned away by many. A template refuses the three with a panic; a value
+that is part of a segment (`{name}.json`) is free, and `segment` gives the three back as an error.
+
+## `UrlError`
+
+`Scheme`, `UserPart`, `Host`, `Port`, `Character`, `Escape`, `DotSegment`: an `open enum`, so a `match`
+outside `std` ends in `_`, printed in words (`the scheme is not http or https`).
+
+## `HttpHeaders`
+
+The headers of a request or an answer, in the order they were added; a name may come more than once.
+
+| Signature | What it does |
+|---|---|
+| `HttpHeaders HttpHeaders.create()` | No headers |
+| `Result<void, HttpHeaderError> add(ref this, read string name, read string value)` | A header after the others |
+| `Result<void, HttpHeaderError> set(ref this, read string name, read string value)` | The header with this value alone: the others of the name taken away, the new one where the first was |
+| `read string? get(read this, read string name)` | The value of the first of the name, in any case; `null` when there is none |
+| `List<string> getAll(read this, read string name)` | The values of every one of the name |
+| `bool has(read this, read string name)`, `bool remove(ref this, read string name)` | Whether one has the name; takes them all away, `true` when there was one |
+| `nint count(read this)`, `read string name(read this, nint i)`, `read string value(read this, nint i)` | Header `i`, in order |
+
+A name is a token and is kept in lower case, as HTTP/2 sends it. A value is kept without the spaces and tabs
+around it, and holds no control but a tab: a value from a user that holds a CR or an LF would end the header
+and start another, so it is `InvalidValue` where it is added, not a header nobody wrote.
+
+## `HttpHeaderError`
+
+`InvalidName`, a name that is not a token (empty, or with a space, `:`, a control or a byte beyond ASCII), or
+`InvalidValue`, a value with a control other than a tab; an `open enum`, printed in words.
+
+## `HttpMethod`
+
+`Get`, `Head`, `Post`, `Put`, `Delete`, `Options`, `Patch`, and `Other(string token)` for the rest, written as
+it is sent: methods are told apart by case. An `open union`, matched by name: `if req.method() is Get or Head`.
+`HttpMethod.parse(token)` gives the method a token names, or `null` when the text is not a token; `print`
+writes the token.
+
 ## How fast
 
 An HTTP server written on `HttpConnection`, with its limits on, answers within 2.2% of one written by hand
@@ -247,5 +343,5 @@ on `TcpStream` ([the tables](../benchmarks/library.md#http)). A server of files 
 
 ## Not here yet
 
-A client; HTTP/2 and TLS; a body larger than the block, read as a stream; `sendfile`; compression; cookies,
+A client (the types it shares with the server are here: `Url`, `HttpHeaders`, `HttpMethod`); HTTP/2 and TLS; a body larger than the block, read as a stream; `sendfile`; compression; cookies,
 forms and multipart; a router; WebSocket.

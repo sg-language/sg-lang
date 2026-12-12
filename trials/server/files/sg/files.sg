@@ -177,9 +177,9 @@ read string typeOf(read string path) {
 // Reads what the request asks out of its view into `asked`: the status of an answer the request
 // gets at once (400, 405), or 0.
 int take(read HttpRequest<TcpStream> req, ref Asked asked, ref List<byte> decoded) {
-    var get = req.method() == "GET"
-    asked.head = req.method() == "HEAD"
-    if !get && !asked.head {
+    var method = req.method()
+    asked.head = method == HttpMethod.Head
+    if !(method is Get or Head) {
         return 405
     }
     var target = req.target()

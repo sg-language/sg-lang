@@ -1,0 +1,678 @@
+// An address of HTTP (RFC 3986): the type both sides of HTTP share, read from a text by `parse` and
+// made from a template by the language, each value encoded for its place (choices 3126, 3403, 3405
+// to 3409).
+
+// Why a text is not an address.
+public open enum UrlError : ICopyable, IEquatable, IFormattable {
+    // The scheme is not `http` or `https`, or an absolute address has no `//` and host after it.
+    Scheme
+    // The address has a user's part (`user:password@host`); a user is named by a header.
+    UserPart
+    // The host is empty, is not a name of letters, digits, `-` and `_`, is not a v4 address of four
+    // numbers or a v6 one in brackets, or names a zone; or a relative address starts with `//`.
+    Host
+    // The port is not a number from 1 to 65535.
+    Port
+    // A character an address does not hold: a space, `\`, `<`, `>`, `"`, a control, a byte
+    // beyond ASCII, a bracket outside the host, a second `#`.
+    Character
+    // A `%` without two hex digits after it.
+    Escape
+    // A segment of the path would be `""`, `.` or `..`, which a server reads as another path.
+    DotSegment
+
+    // What is wrong, in words: `the scheme is not http or https`.
+    public void format(read this, ref Formatter f) {
+        match this {
+            Scheme => f.write("the scheme is not http or https")
+            UserPart => f.write("an address has no user's part")
+            Host => f.write("the host is not one")
+            Port => f.write("the port is not a number from 1 to 65535")
+            Character => f.write("a character an address does not hold")
+            Escape => f.write("a % without two hex digits")
+            DotSegment => f.write("a segment of the path is empty, . or ..")
+        }
+    }
+}
+
+// The part of an address a template is in, while a `Url` is made from it.
+enum UrlPart : ICopyable, IEquatable {
+    // Nothing written yet.
+    Start
+    // What may be a scheme: letters with no `:` after them yet.
+    Scheme
+    // After `scheme:`, then after its first `/`.
+    Colon
+    Slash
+    // After `//`: the host and its port.
+    Authority
+    Path
+    Query
+    Fragment
+}
+
+// An address: `http` or `https` with its host, its port, its path, its query and its fragment, or
+// a relative one (a path, a query and a fragment) that `resolve` puts on an absolute one. The
+// scheme and the host are kept in lower case and a port that is the scheme's own is left out, so
+// that one address is written one way.
+//
+// `Url url = $"https://shop.example.com/users/{name}/orders?status={status}"` encodes each value
+// for its place: `name = "a/b"` is written `a%2Fb` and `status = "x&y"` is `x%26y`, so that no
+// value adds a segment, a parameter or a fragment. A value in the scheme, the host or the port is a
+// panic, as is a width, and a value that is a whole segment of the path when it is `""`, `.` or
+// `..`; a letter is taken (`{price:F2}`). A `Url` at the start of the template gives its origin and
+// path (`$"{api}orders/{id}"`); one elsewhere is a value, its text encoded (`?next={url}`).
+public struct Url : IEquatable, IClonable, IFormattable, IFromTemplate {
+    // The address as it is written.
+    string written
+    // Where the host starts and ends in `written`, without the brackets of a v6 host; 0 and 0 for
+    // a relative address.
+    nint hostAt
+    nint hostEnd
+    // Where the path starts, and where `?` and `#` are, -1 for none.
+    nint pathAt
+    nint queryAt
+    nint fragmentAt
+    // The port as written, 0 when it is the scheme's own.
+    int number
+    // The template the address was made from; null when it was read by `parse` or put together by
+    // `resolve`, `segment` or `query`.
+    TemplateText? from
+    // While it is made from a template: the part the next value lands in, and where the last
+    // value starts and ends when it began a segment of the path, -1 when it did not.
+    UrlPart part
+    nint aloneAt
+    nint aloneEnd
+    Place? alone
+
+    // The address a text writes, checked by RFC 3986: `http` or `https` and a host, or a relative
+    // address that does not start with `//`. A user's part, a host that is not a name or a number
+    // written as RFC 3986 writes it (`127.1` and `0x7f.0.0.1` are not), a v6 zone, a port beyond
+    // 65535, a character an address does not hold and a `%` without two hex digits are refused,
+    // never encoded.
+    public Result<Url, UrlError> parse(read string text) {
+        for at in 0..text.length() {
+            var c = text[at]
+            if !urlByte(c) {
+                return Error(UrlError.Character)
+            }
+            if c == '%' && (at + 2 >= text.length() || hexValue(text[at + 1]) < 0 || hexValue(text[at + 2]) < 0) {
+                return Error(UrlError.Escape)
+            }
+        }
+        // Where the first of `:`, `/`, `?` and `#` is: a `:` first ends a scheme.
+        nint first = text.length()
+        for at in 0..text.length() {
+            var c = text[at]
+            if c == ':' || c == '/' || c == '?' || c == '#' {
+                first = at
+                break
+            }
+        }
+        if first == text.length() || text[first] != ':' {
+            if text.startsWith("//") {
+                return Error(UrlError.Host)
+            }
+            return Url.relative(text)
+        }
+        var scheme = text[..first]
+        var secure = scheme.equalsIgnoreAsciiCase("https")
+        if !secure && !scheme.equalsIgnoreAsciiCase("http") {
+            return Error(UrlError.Scheme)
+        }
+        if !text[first + 1..].startsWith("//") {
+            return Error(UrlError.Scheme)
+        }
+        var authorityAt = first + 3
+        var authorityEnd = text.length()
+        for at in authorityAt..text.length() {
+            var c = text[at]
+            if c == '/' || c == '?' || c == '#' {
+                authorityEnd = at
+                break
+            }
+        }
+        var authority = text[authorityAt..authorityEnd]
+        if authority.contains('@') {
+            return Error(UrlError.UserPart)
+        }
+        var made = string.withCapacity(text.length() + 1)
+        made.write(secure ? "https://" : "http://")
+        nint hostAt = 0
+        nint hostEnd = 0
+        // Where the port's `:` is in the authority, -1 for none.
+        nint colon = -1
+        if authority.startsWith('[') {
+            var close = authority.indexOf(']') ?? -1
+            if close < 0 {
+                return Error(UrlError.Host)
+            }
+            var inside = authority[1..close]
+            if inside.contains('%') || !inside.contains(':') || SocketAddress.parse($"[{inside}]:1".toString()) is Error(_) {
+                return Error(UrlError.Host)
+            }
+            if close + 1 < authority.length() {
+                if authority[close + 1] != ':' {
+                    return Error(UrlError.Host)
+                }
+                colon = close + 1
+            }
+            made.write('[')
+            hostAt = made.length()
+            writeLower(ref made, inside)
+            hostEnd = made.length()
+            made.write(']')
+        } else {
+            colon = authority.indexOf(':') ?? -1
+            var host = colon < 0 ? authority : authority[..colon]
+            if !hostName(host) {
+                return Error(UrlError.Host)
+            }
+            hostAt = made.length()
+            writeLower(ref made, host)
+            hostEnd = made.length()
+        }
+        var number = 0
+        if colon >= 0 {
+            var port = authority[colon + 1..]
+            if port.length() == 0 || port.length() > 5 {
+                return Error(UrlError.Port)
+            }
+            for at in 0..port.length() {
+                var c = port[at]
+                if c < '0' || c > '9' {
+                    return Error(UrlError.Port)
+                }
+                number = number * 10 + (c - '0')
+            }
+            if number < 1 || number > 65535 {
+                return Error(UrlError.Port)
+            }
+            if number == (secure ? 443 : 80) {
+                number = 0
+            } else {
+                made.write($":{number}")
+            }
+        }
+        var pathAt = made.length()
+        var rest = text[authorityEnd..]
+        if rest.length() == 0 || rest[0] != '/' {
+            made.write('/')
+        }
+        made.write(rest)
+        return Url.marked(made, hostAt, hostEnd, pathAt, number)
+    }
+
+    // A relative address: a path, a query and a fragment, with no scheme and no host.
+    Result<Url, UrlError> relative(read string text) {
+        return Url.marked(text.clone(), 0, 0, 0, 0)
+    }
+
+    // The address `written` with its host and its path where they are; a bracket or a second `#`
+    // after the path is `Character`.
+    Result<Url, UrlError> marked(string written, nint hostAt, nint hostEnd, nint pathAt, int number) {
+        var hashes = 0
+        for at in pathAt..written.length() {
+            var c = written[at]
+            if c == '[' || c == ']' {
+                return Error(UrlError.Character)
+            }
+            if c == '#' {
+                hashes += 1
+            }
+        }
+        if hashes > 1 {
+            return Error(UrlError.Character)
+        }
+        return Ok(Url.found(written, hostAt, hostEnd, pathAt, number))
+    }
+
+    // The address `written`, checked already, with the `?` and the `#` found after the path.
+    Url found(string written, nint hostAt, nint hostEnd, nint pathAt, int number) {
+        nint queryAt = -1
+        nint fragmentAt = -1
+        for at in pathAt..written.length() {
+            var c = written[at]
+            if c == '#' {
+                fragmentAt = at
+                break
+            }
+            if c == '?' && queryAt < 0 {
+                queryAt = at
+            }
+        }
+        return Url { written = written, hostAt = hostAt, hostEnd = hostEnd, pathAt = pathAt, queryAt = queryAt, fragmentAt = fragmentAt, number = number, from = null, part = UrlPart.Start, aloneAt = -1, aloneEnd = -1, alone = null }
+    }
+
+    // Whether the address has a scheme and a host; a relative one has neither.
+    public bool isAbsolute(read this) {
+        return this.pathAt > 0
+    }
+
+    // `http` or `https`, in lower case; empty for a relative address.
+    public read string scheme(read this) from this {
+        if this.pathAt == 0 {
+            return this.written[..0]
+        }
+        return this.written[..this.written.indexOf(':') ?? 0]
+    }
+
+    // The host in lower case, a v6 one without its brackets: `shop.example.com`, `10.0.0.1`,
+    // `::1`; empty for a relative address.
+    public read string host(read this) from this {
+        return this.written[this.hostAt..this.hostEnd]
+    }
+
+    // The port: the one written, or the scheme's own (443 for `https`, 80 for `http`); 0 for a
+    // relative address.
+    public int port(read this) {
+        if this.number != 0 {
+            return this.number
+        }
+        if this.pathAt == 0 {
+            return 0
+        }
+        return this.written.startsWith("https:") ? 443 : 80
+    }
+
+    // The path as it is written, encoded: `/users/a%2Fb/orders`. An absolute address has one of
+    // `/` at least.
+    public read string path(read this) from this {
+        return this.written[this.pathAt..this.pathEnd()]
+    }
+
+    // The query without its `?`, encoded: `status=x%26y`; empty when there is none.
+    public read string queryText(read this) from this {
+        if this.queryAt < 0 {
+            return this.written[..0]
+        }
+        var end = this.fragmentAt >= 0 ? this.fragmentAt : this.written.length()
+        return this.written[this.queryAt + 1..end]
+    }
+
+    // The fragment without its `#`; empty when there is none.
+    public read string fragment(read this) from this {
+        if this.fragmentAt < 0 {
+            return this.written[..0]
+        }
+        return this.written[this.fragmentAt + 1..]
+    }
+
+    // The scheme, the host and the port, as a request's origin is written:
+    // `https://shop.example.com`, `http://[::1]:8080`; empty for a relative address.
+    public read string origin(read this) from this {
+        return this.written[..this.pathAt]
+    }
+
+    // What a request of HTTP/1.1 asks for: the path and the query, without the fragment.
+    public read string target(read this) from this {
+        var end = this.fragmentAt >= 0 ? this.fragmentAt : this.written.length()
+        return this.written[this.pathAt..end]
+    }
+
+    // Where the path ends: at the `?`, the `#` or the end.
+    nint pathEnd(read this) {
+        if this.queryAt >= 0 {
+            return this.queryAt
+        }
+        if this.fragmentAt >= 0 {
+            return this.fragmentAt
+        }
+        return this.written.length()
+    }
+
+    // The address `relative` names from this one, as a browser follows a link (RFC 3986, 5.2):
+    // a path that starts with `/` from the origin, another from the folder of this path, `.` and
+    // `..` taken away; an absolute address is itself. A panic when this address is relative.
+    public Url resolve(read this, read Url relative) {
+        if this.pathAt == 0 {
+            panic("`resolve` puts a relative address on an absolute one, and this one is relative")
+        }
+        if relative.pathAt > 0 {
+            return relative.clone()
+        }
+        var made = string.withCapacity(this.pathAt + relative.written.length() + this.written.length())
+        made.write(this.origin())
+        var path = relative.path()
+        if path.length() == 0 {
+            made.write(this.path())
+            if relative.queryAt >= 0 {
+                made.write(relative.written[relative.queryAt..])
+            } else if this.queryAt >= 0 {
+                var end = this.fragmentAt >= 0 ? this.fragmentAt : this.written.length()
+                made.write(this.written[this.queryAt..end])
+                if relative.fragmentAt >= 0 {
+                    made.write(relative.written[relative.fragmentAt..])
+                }
+            } else if relative.fragmentAt >= 0 {
+                made.write(relative.written[relative.fragmentAt..])
+            }
+        } else {
+            var merged = string.withCapacity(this.written.length() + path.length())
+            if path.startsWith('/') {
+                merged.write(path)
+            } else {
+                var base = this.path()
+                merged.write(base[..(base.lastIndexOf('/') ?? 0) + 1])
+                merged.write(path)
+            }
+            writeWithoutDots(ref made, merged)
+            made.write(relative.written[relative.pathEnd()..])
+        }
+        return Url.found(made, this.hostAt, this.hostEnd, this.pathAt, this.number)
+    }
+
+    // This address with one more segment at the end of its path, encoded, its query and fragment
+    // kept: `api.segment(id)`. `DotSegment` when the value is written `""`, `.` or `..`, which a
+    // server reads as another path; a value from a user is put on an address this way, so that its
+    // mistake is an error and not a panic.
+    public Result<Url, UrlError> segment<T>(read this, read T value) where T : IFormattable {
+        var piece = ""
+        piece.write($"{value}")
+        if piece == "" || piece == "." || piece == ".." {
+            return Error(UrlError.DotSegment)
+        }
+        var end = this.pathEnd()
+        var made = string.withCapacity(this.written.length() + piece.length() * 3 + 1)
+        made.write(this.written[..end])
+        if end > this.pathAt && this.written[end - 1] != '/' {
+            made.write('/')
+        }
+        Percent.encodeInto(ref made, piece.asBytes())
+        made.write(this.written[end..])
+        return Ok(Url.found(made, this.hostAt, this.hostEnd, this.pathAt, this.number))
+    }
+
+    // This address with `name=value` added at the end of its query, each encoded, its fragment
+    // kept: `api.query("page", 2)`.
+    public Url query<T>(read this, read string name, read T value) where T : IFormattable {
+        var piece = ""
+        piece.write($"{value}")
+        var end = this.fragmentAt >= 0 ? this.fragmentAt : this.written.length()
+        var made = string.withCapacity(this.written.length() + (name.length() + piece.length()) * 3 + 2)
+        made.write(this.written[..end])
+        if this.queryAt < 0 {
+            made.write('?')
+        } else if end > this.queryAt + 1 {
+            made.write('&')
+        }
+        Percent.encodeInto(ref made, name.asBytes())
+        made.write('=')
+        Percent.encodeInto(ref made, piece.asBytes())
+        made.write(this.written[end..])
+        return Url.found(made, this.hostAt, this.hostEnd, this.pathAt, this.number)
+    }
+
+    // The address, as it is sent.
+    public void format(read this, ref Formatter f) {
+        f.write(this.written)
+    }
+
+    // A copy that owns its text; the template it was made from is the same.
+    public Url clone(read this) {
+        return Url { written = this.written.clone(), hostAt = this.hostAt, hostEnd = this.hostEnd, pathAt = this.pathAt, queryAt = this.queryAt, fragmentAt = this.fragmentAt, number = this.number, from = this.from, part = this.part, aloneAt = this.aloneAt, aloneEnd = this.aloneEnd, alone = this.alone }
+    }
+
+    // Equal when they are written the same, wherever they were made.
+    public bool equals(read this, read Url other) {
+        return this.written == other.written
+    }
+
+    // ---- made from a template (choices 3396 to 3404)
+
+    Url begin(TemplateText template) {
+        return Url { written = string.withCapacity(template.text().length() + 16), hostAt = 0, hostEnd = 0, pathAt = 0, queryAt = -1, fragmentAt = -1, number = 0, from = template, part = UrlPart.Start, aloneAt = -1, aloneEnd = -1, alone = null }
+    }
+
+    void text(ref this, read string piece) {
+        if this.aloneAt >= 0 && (piece[0] == '/' || piece[0] == '?' || piece[0] == '#') {
+            this.checkAlone()
+        }
+        this.aloneAt = -1
+        this.written.write(piece)
+        for at in 0..piece.length() {
+            this.part = stepOf(this.part, piece[at])
+        }
+    }
+
+    void value<T>(ref this, read T value, Place place) where T : IFormattable {
+        if place.width() != 0 {
+            this.refuse(place, "takes no width")
+        }
+        this.put(place.format(value), place)
+    }
+
+    void join(ref this, read Url other) {
+        if this.part == UrlPart.Start && this.written.length() == 0 {
+            this.written.write(other.written[..other.pathEnd()])
+            this.part = UrlPart.Path
+            return
+        }
+        this.put(other.written, null)
+    }
+
+    void end(ref this) {
+        if this.aloneAt >= 0 {
+            this.checkAlone()
+        }
+        match Url.parse(this.written) {
+            Ok(made) => {
+                this.hostAt = made.hostAt
+                this.hostEnd = made.hostEnd
+                this.pathAt = made.pathAt
+                this.queryAt = made.queryAt
+                this.fragmentAt = made.fragmentAt
+                this.number = made.number
+                this.written = made.written
+            }
+            Error(error) => {
+                var from = this.from
+                if from is not null {
+                    panic($"the address of `{from.text()}` is not one: {error}")
+                }
+                panic($"the address is not one: {error}")
+            }
+        }
+        this.part = UrlPart.Start
+    }
+
+    // A value's text written where the template is: encoded in the path, the query and the
+    // fragment, a panic in the scheme, the host and the port.
+    void put(ref this, read string value, Place? place) {
+        match this.part {
+            Colon or Slash or Authority => this.refuse(place, "is in the host of an address, which the template writes")
+            Start or Scheme => this.part = UrlPart.Path
+            _ => {}
+        }
+        var at = this.written.length()
+        Percent.encodeInto(ref this.written, value.asBytes())
+        // Values one after another with no text between them make one segment together:
+        // `/{a}{b}/` is `..` when `a` is `..` and `b` is empty.
+        var begins = at == 0 || this.written[at - 1] == '/'
+        if this.part == UrlPart.Path && this.aloneAt >= 0 {
+            this.aloneEnd = this.written.length()
+        } else if this.part == UrlPart.Path && begins {
+            this.aloneAt = at
+            this.aloneEnd = this.written.length()
+            this.alone = place
+        } else {
+            this.aloneAt = -1
+        }
+    }
+
+    // A value that was a whole segment of the path: `""`, `.` and `..` are a panic.
+    void checkAlone(ref this) {
+        var alone = this.written[this.aloneAt..this.aloneEnd]
+        if alone == "" || alone == "." || alone == ".." {
+            this.refuse(this.alone, $"is a whole segment of the path, and is `{alone}`, which a server reads as another path".toString())
+        }
+        this.aloneAt = -1
+    }
+
+    // The panic of a value the template does not take, with its place; the panic shows where the
+    // template is.
+    void refuse(read this, Place? place, read string why) {
+        if place is not null {
+            panic($"the value {{{place.written()}}} of a `Url` {why}")
+        }
+        panic($"a value of a `Url` {why}")
+    }
+}
+
+// What a template is in after the byte `c`.
+UrlPart stepOf(UrlPart part, byte c) {
+    match part {
+        Start or Scheme => {
+            if c == '/' {
+                return UrlPart.Path
+            }
+            if c == '?' {
+                return UrlPart.Query
+            }
+            if c == '#' {
+                return UrlPart.Fragment
+            }
+            if c == ':' && part == UrlPart.Scheme {
+                return UrlPart.Colon
+            }
+            if c == ':' {
+                return UrlPart.Path
+            }
+            return UrlPart.Scheme
+        }
+        Colon => return c == '/' ? UrlPart.Slash : UrlPart.Path
+        Slash => return c == '/' ? UrlPart.Authority : UrlPart.Path
+        Authority => {
+            if c == '/' {
+                return UrlPart.Path
+            }
+            if c == '?' {
+                return UrlPart.Query
+            }
+            if c == '#' {
+                return UrlPart.Fragment
+            }
+            return UrlPart.Authority
+        }
+        Path => {
+            if c == '?' {
+                return UrlPart.Query
+            }
+            if c == '#' {
+                return UrlPart.Fragment
+            }
+            return UrlPart.Path
+        }
+        Query => return c == '#' ? UrlPart.Fragment : UrlPart.Query
+        Fragment => return UrlPart.Fragment
+    }
+}
+
+// Whether an address may hold the byte: the unreserved characters, the delimiters of RFC 3986 and
+// `%`.
+bool urlByte(byte c) {
+    if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+        return true
+    }
+    match c {
+        '-' or '.' or '_' or '~' or ':' or '/' or '?' or '#' or '[' or ']' or '@' or '!' or '$' or '&' or '\'' or '(' or ')' or '*' or '+' or ',' or ';' or '=' or '%' => return true
+        _ => return false
+    }
+}
+
+// The value of a hex digit, or -1.
+int hexValue(byte c) {
+    if c >= '0' && c <= '9' {
+        return c - '0'
+    }
+    if c >= 'a' && c <= 'f' {
+        return (int)(c - 'a') + 10
+    }
+    if c >= 'A' && c <= 'F' {
+        return (int)(c - 'A') + 10
+    }
+    return -1
+}
+
+// Whether `host` is a name or a v4 address: labels of letters, digits, `-` and `_` between dots,
+// none empty or longer than 63, 253 at most in all. A name whose last label is a number (`127.1`)
+// or starts with `0x` is a v4 address as a system's `inet_aton` reads it, so it must be one of four
+// numbers, as RFC 3986 writes it.
+bool hostName(read string host) {
+    if host.length() == 0 || host.length() > 253 {
+        return false
+    }
+    nint labelAt = 0
+    for at in 0..host.length() + 1 {
+        if at == host.length() || host[at] == '.' {
+            if at == labelAt || at - labelAt > 63 {
+                return false
+            }
+            labelAt = at + 1
+            continue
+        }
+        var c = host[at]
+        if !c.isAsciiAlphanumeric() && c != '-' && c != '_' {
+            return false
+        }
+    }
+    var last = host[(host.lastIndexOf('.') ?? -1) + 1..]
+    var numeric = true
+    for at in 0..last.length() {
+        if !last[at].isAsciiDigit() {
+            numeric = false
+        }
+    }
+    var hex = last.length() >= 2 && last[0] == '0' && (last[1] == 'x' || last[1] == 'X')
+    if hex {
+        for at in 2..last.length() {
+            if hexValue(last[at]) < 0 {
+                hex = false
+            }
+        }
+    }
+    if numeric || hex {
+        return !(SocketAddress.parse($"{host}:1".toString()) is Error(_))
+    }
+    return true
+}
+
+// The text in lower case, `A` to `Z` only.
+void writeLower(ref string target, read string text) {
+    for at in 0..text.length() {
+        target.write((char)text[at].toAsciiLower())
+    }
+}
+
+// A path that starts with `/`, written with its `.` and `..` segments taken away (RFC 3986,
+// 5.2.4): a `..` takes away the segment before it, and one at the end leaves a `/`.
+void writeWithoutDots(ref string target, read string path) {
+    var kept = List<read string>()
+    var count = 1
+    for at in 1..path.length() {
+        if path[at] == '/' {
+            count += 1
+        }
+    }
+    var at = 0
+    for part in path[1..].split('/') {
+        at += 1
+        if part == "." || part == ".." {
+            if part == ".." && kept.length() > 0 {
+                _ = kept.removeLast()
+            }
+            if at == count {
+                kept.add("")
+            }
+            continue
+        }
+        kept.add(part)
+    }
+    for part in read kept {
+        target.write('/')
+        target.write(part)
+    }
+    if kept.length() == 0 {
+        target.write('/')
+    }
+}

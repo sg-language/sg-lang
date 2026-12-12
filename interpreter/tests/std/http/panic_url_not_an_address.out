@@ -1,0 +1,4 @@
+panic: the address of `https://admin:secret@shop.example.com/{1}` is not one: an address has no user's part
+  --> http/panic_url_not_an_address.sg:5:15
+ 5 |     Url url = $"https://admin:secret@shop.example.com/{1}"
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

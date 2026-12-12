@@ -2,7 +2,7 @@
 
 The module `std.http`, inside the language's own module (see [`std`](../README.md)). The server's side of HTTP/1.1 (RFC 9112) on any `IStream` (a `TcpStream`, a `UnixStream`, a stream of a program's own, choice 2997), generic in its type (choice 3006), which the connection owns and closes with `closeAsync`: the program pulls a request, looks at it and answers it, in an ordinary task; what is malformed or too large is refused by the module.
 
-Types: `HttpConnection`, `HttpRequest`, `HttpOptions`. Every method, with programs that run: [HTTP](https://sg-lang.org/library/http) on the site.
+Types: `HttpConnection`, `HttpRequest`, `HttpOptions`; and the types both sides of HTTP share (choices 3405 to 3409): `Url` and `UrlError`, an address read strictly or made from a template with each value encoded for its place; `HttpHeaders` and `HttpHeaderError`; `HttpMethod`. Every method, with programs that run: [HTTP](https://sg-lang.org/library/http) on the site.
 
 ## Naming its types
 
@@ -11,7 +11,9 @@ The types are seen from every file of a program, with no `require` line and no `
 
 ## What is here
 
-- `http.sg`: the module.
+- `http.sg`: the server.
+- `url.sg`: `Url`.
+- `headers.sg`: `HttpHeaders` and `HttpMethod`.
 - `interpreter/tests/std/http/`: programs of one file, each with the `.out` file of what it prints. `cargo test`
   in `interpreter/` runs each interpreted and compiled, under the
   sanitizers; `sg <name>.sg` there runs one, and `UPDATE_GOLDEN=1 cargo test --release --test golden` writes the

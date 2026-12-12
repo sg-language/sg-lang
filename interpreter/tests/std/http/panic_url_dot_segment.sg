@@ -1,0 +1,9 @@
+// A value that is a whole segment of the path and is `""`, `.` or `..` is a panic (choice 3409): a
+// server reads `/users/../orders` as `/orders`. A value from a user goes through `segment`, whose
+// error a program answers.
+
+void main() {
+    var name = ".."
+    Url url = $"https://shop.example.com/users/{name}/orders"
+    print(url)
+}

@@ -17,9 +17,8 @@ async Result<void, IoError> serve(TcpStream stream, HttpOptions options) {
     var conn = HttpConnection(stream, options)
     while try await conn.receiveHeadAsync() {
         var req = conn.request()
-        var get = req.method() == "GET"
-        var head = req.method() == "HEAD"
-        if !get && !head {
+        var method = req.method()
+        if !(method is Get or Head) {
             try conn.addHeader("allow", "GET, HEAD")
             try await conn.respondAsync(405, "text/plain", "method not allowed".asBytes())
         } else if req.target() == "/ping" {

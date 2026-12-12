@@ -1,0 +1,6 @@
+// A width in a template of a `Url` is a panic (choice 3403): an address has no columns.
+
+void main() {
+    Url url = $"https://shop.example.com/items/{7,4}"
+    print(url)
+}

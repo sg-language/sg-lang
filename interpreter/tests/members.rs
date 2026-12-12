@@ -45,6 +45,9 @@ fn values(owner: &str) -> &'static [&'static str] {
         "TcpStream" => &["ref TcpStream"],
         "UnixListener" => &["read UnixListener"],
         "UnixStream" => &["ref UnixStream"],
+        // The records of a template (choice 3398), given to `begin` and `value`.
+        "TemplateText" => &["TemplateText"],
+        "Place" => &["Place"],
         _ => &[],
     }
 }

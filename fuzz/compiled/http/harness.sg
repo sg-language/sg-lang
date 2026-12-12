@@ -87,7 +87,7 @@ const nint[4] Steps = { 0, 1, 7, 64 }
 const nint[4] FailAfter = { -1, 0, 50, 300 }
 
 void lookAt(read HttpRequest<Given> request) {
-    _ = request.method().length()
+    _ = request.method()
     _ = request.target().length()
     _ = request.host().length()
     _ = request.minorVersion()

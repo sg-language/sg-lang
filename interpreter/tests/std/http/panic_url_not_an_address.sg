@@ -1,0 +1,7 @@
+// A template whose text is not an address is a panic when it is made (choice 3402): here, a user's
+// part, which an address does not have (3406).
+
+void main() {
+    Url url = $"https://admin:secret@shop.example.com/{1}"
+    print(url)
+}
