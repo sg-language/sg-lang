@@ -1,0 +1,5 @@
+error: `Command` is given no width and no letter: its `value` takes no `Place`
+  what follows a value in a `$"..."` is given to the type in its `Place`, and `Command` writes each value as it is
+  --> error_template_width_without_place.sg:20:66
+ 20 |     Command command = $"select * from orders where total > {total:F2}"
+    |                                                                  ^^^

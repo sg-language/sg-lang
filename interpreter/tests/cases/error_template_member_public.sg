@@ -1,0 +1,20 @@
+// A member of `IFromTemplate` is not `public`: outside its module only the compiler calls it
+// (choice 3396).
+struct Command : IFromTemplate {
+    string sql
+
+    Command begin(TemplateText template) {
+        return Command { sql = "" }
+    }
+
+    public void text(ref this, read string piece) {
+        this.sql = $"{this.sql}{piece}".toString()
+    }
+
+    void value<T>(ref this, read T value) where T : IFormattable {
+        this.sql = $"{this.sql}?".toString()
+    }
+}
+
+void main() {
+}

@@ -619,6 +619,14 @@ impl Sources {
         self.files.get(self.files.partition_point(|file| file.end < offset)).unwrap_or_else(|| self.files.last().expect("a program has a file"))
     }
 
+    /// The file a byte of the program is in, as messages write it, and its line, counted from 1.
+    pub fn file_line(&self, offset: usize) -> (&str, usize) {
+        let file = self.file_at(offset);
+        let text = &self.text[file.start..file.end];
+        let at = offset.clamp(file.start, file.end) - file.start;
+        (&file.path, file.lines.get_or_init(|| crate::text::Lines::of(text)).line_at(text.len(), at).0 + 1)
+    }
+
     /// Location, source line and a marker under the span, in the file the span is in.
     pub fn snippet(&self, span: Span) -> String {
         let file = self.file_at(span.start);

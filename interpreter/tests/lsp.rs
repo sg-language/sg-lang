@@ -2762,6 +2762,27 @@ fn does_not_rename_what_is_called_by_its_name() {
     assert_eq!(client.finish(), 0);
 }
 
+/// The members of a type made from a `$"..."` are called by the compiler by their names (choice
+/// 3396): not renamed, and no other method of the type is renamed to one of them. A method of
+/// another type with the same name is renamed.
+#[test]
+fn does_not_rename_the_members_of_a_template() {
+    let dir = folder("does_not_rename_template_members");
+    let text = "struct Command : IFromTemplate {\n    string sql\n\n    Command begin(TemplateText template) {\n        return Command { sql = \"\" }\n    }\n\n    void text(ref this, read string piece) {\n        this.sql = $\"{this.sql}{piece}\".toString()\n    }\n\n    void value<T>(ref this, read T value) where T : IFormattable {\n        this.sql = $\"{this.sql}?\".toString()\n    }\n\n    nint size(read this) {\n        return this.sql.length()\n    }\n}\n\nstruct Note {\n    string body\n\n    string text(read this) {\n        return this.body.clone()\n    }\n}\n\nvoid main() {\n    Command command = $\"select {1}\"\n    print(command.size())\n    var note = Note { body = \"n\" }\n    print(note.text())\n}\n";
+    let path = dir.join("main.sg");
+    std::fs::write(&path, text).unwrap();
+    let uri = sg::lsp::path_to_uri(&path);
+    let mut client = Client::start();
+    client.open(&uri, text);
+    assert_eq!(client.diagnostics(&uri), Vec::<Json>::new());
+    assert!(client.rename(&uri, text, "begin", 0, "start").unwrap_err().contains("calls `begin`"));
+    assert!(client.rename(&uri, text, "text(ref", 0, "piece").unwrap_err().contains("calls `text`"));
+    assert!(client.rename(&uri, text, "size", 0, "end").unwrap_err().contains("calls a method named `end`"));
+    assert!(client.rename(&uri, text, "size", 0, "length").is_ok());
+    assert!(client.rename(&uri, text, "text(read", 0, "words").is_ok());
+    assert_eq!(client.finish(), 0);
+}
+
 /// The name of an item of a tuple is renamed where the type is written and where `.name` reads
 /// it; a variable `var (q, r)` takes apart keeps its own name (choice 2775).
 #[test]

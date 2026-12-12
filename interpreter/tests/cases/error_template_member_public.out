@@ -1,0 +1,6 @@
+error: `text` is a member of `IFromTemplate`, which only the compiler calls outside its module, so it is not `public`
+  a template is made by the compiler's calls, so a text made while the program runs never reaches the type as a piece
+  --> error_template_member_public.sg:10:17
+ 10 |     public void text(ref this, read string piece) {
+    |                 ^^^^
+  hint: take `public` away

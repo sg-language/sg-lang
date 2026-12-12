@@ -563,6 +563,15 @@ bool	equals	method	bool equals(read this, bool other)	What == is short for	https
 shared	makeUnique	method	ref T makeUnique(ref this)	For an IClonable value that is only read: the value itself when this is its only owner and nothing looks at it, otherwise a copy this owns alone from then on	https://sg-lang.org/library/types#shared-t
 Result	Ok	variant	Ok(T value)	The value; Ok() alone in a Result<void, E>	https://sg-lang.org/library/types#resultt-e
 Result	Error	variant	Error(E cause)	What went wrong	https://sg-lang.org/library/types#resultt-e
+TemplateText	text	method	string text(read this)	The template as written between its quotes, the braces and what is in them included: order {order.id} placed	https://sg-lang.org/library/types#templatetext
+TemplateText	file	method	string file(read this)	The file the template is written in	https://sg-lang.org/library/types#templatetext
+TemplateText	line	method	int line(read this)	The line it is written at, counted from 1	https://sg-lang.org/library/types#templatetext
+Place	index	method	int index(read this)	Its number among the values of the template, from 0	https://sg-lang.org/library/types#place
+Place	written	method	string written(read this)	The text the value was written by: order.id, lines.length()	https://sg-lang.org/library/types#place
+Place	width	method	int width(read this)	The width written after a comma, negative to fill on the right; 0 when none is written	https://sg-lang.org/library/types#place
+Place	letter	method	string letter(read this)	The letter written after a colon, with its number: F2, x; empty when none is written	https://sg-lang.org/library/types#place
+Place	template	method	TemplateText template(read this)	The template the place is in	https://sg-lang.org/library/types#place
+Place	format	method	string format<T>(read this, read T value)	The text $"..." writes of value at this place, with its width and its letter; as print writes it when neither is written	https://sg-lang.org/library/types#place
 	print	method	void print(x)	Writes whatever a $"..." takes to the standard output, with a line end	https://sg-lang.org/library/types#functions-of-the-language
 	printError	method	void printError(x)	The same to the standard error	https://sg-lang.org/library/types#functions-of-the-language
 	assert	method	void assert(bool condition)	Stops the program, or fails the test, when the condition is false, with the condition as its message	https://sg-lang.org/library/types#functions-of-the-language

@@ -304,6 +304,13 @@ impl<'p> Pass<'p> {
                     }
                 }
             }
+            ExprKind::Template { begin, calls, .. } => {
+                self.expr(begin);
+                for call in calls {
+                    self.expr(call);
+                }
+            }
+            ExprKind::Record { .. } => {}
             ExprKind::Field { recv: inner, .. }
             | ExprKind::Unary(_, inner)
             | ExprKind::New(inner)

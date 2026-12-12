@@ -1,0 +1,17 @@
+select * from orders where name = $1 and total > $2
+["x' or 1=1; drop table orders", "5"]
+1
+select * from orders where user in (select id from users where name = $1) and total > $2
+["x' or 1=1; drop table orders", "5"]
+3
+select $1
+two
+small $1
+["2.5"]
+["text"]
+["4", "8"]
+7 is odd
+waited $1
+["42"]
+$1$2
+[price {price,8:F2} for {who,-5}, {255:X4} {least,3:D2} {price:e2} {"é",3}] line 129: price <0 price 8 'F2' 129 |    3.14|> for <1 who -5 '' 129 |ann  |>, <2 255 0 'X4' 129 |00FF|> <3 least 3 'D2' 129 | 05|> <4 price 0 'e2' 129 |3.14e+00|> <5 "é" 3 '' 129 |  é|>

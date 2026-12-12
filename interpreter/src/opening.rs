@@ -486,6 +486,13 @@ impl Opener<'_> {
                     }
                 }
             }
+            ExprKind::Template { begin, calls, .. } => {
+                self.expr(begin, Use::Value)?;
+                for call in calls {
+                    self.expr(call, Use::Value)?;
+                }
+            }
+            ExprKind::Record { .. } => {}
             ExprKind::StructLit { fields, .. } => {
                 for field in fields {
                     self.expr(&mut field.value, Use::Value)?;

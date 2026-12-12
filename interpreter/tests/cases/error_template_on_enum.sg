@@ -1,0 +1,8 @@
+// A struct is made from a template, and keeps in its fields what its calls are given.
+enum Kind : IFromTemplate {
+    Plain
+    Bold
+}
+
+void main() {
+}

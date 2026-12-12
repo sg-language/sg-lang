@@ -151,6 +151,30 @@ A value or an error, as a function that can fail gives it.
 | `Ok(T value)` | The value; `Ok()` alone in a `Result<void, E>` |
 | `Error(E cause)` | What went wrong |
 
+## `TemplateText`
+
+The record of a `$"..."` given where a struct that names `IFromTemplate` is asked for: the compiler writes it in the
+read-only data of the program, and the struct's `begin` is given it (see `interface`). One word, copied.
+
+| Signature | What it does |
+|---|---|
+| `string text(read this)` | The template as written between its quotes, the braces and what is in them included: `order {order.id} placed` |
+| `string file(read this)` | The file the template is written in |
+| `int line(read this)` | The line it is written at, counted from 1 |
+
+## `Place`
+
+Where a value of such a template stands, given to the struct's `value` and `join` with the value.
+
+| Signature | What it does |
+|---|---|
+| `int index(read this)` | Its number among the values of the template, from 0 |
+| `string written(read this)` | The text the value was written by: `order.id`, `lines.length()` |
+| `int width(read this)` | The width written after a comma, negative to fill on the right; 0 when none is written |
+| `string letter(read this)` | The letter written after a colon, with its number: `F2`, `x`; empty when none is written |
+| `TemplateText template(read this)` | The template the place is in |
+| `string format<T>(read this, read T value)` | The text `$"..."` writes of `value` at this place, with its width and its letter; as `print` writes it when neither is written |
+
 ## Functions of the language
 
 | Signature | What it does |

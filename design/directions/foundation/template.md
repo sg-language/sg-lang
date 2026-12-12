@@ -4,10 +4,11 @@
 language before any of them started ([choice
 3137](../../decisions/2026-12-08.md#a-template-one-feature-for-texts-kept-apart)), and what `HtmlText` does with it
 was decided with the last measurement ([choice
-3143](../../decisions/2026-12-08.md#the-last-measurement-and-html-from-a-template)). Written on 8 December 2026,
-before any of it is built. The rest of it is gone over together before the first slice that takes it, `Message` or
-`SqlText`; the proposals are numbered on this page, and get the numbers of choices then. A proposal that says what
-3137 or 3143 decided is marked where it stands.*
+3143](../../decisions/2026-12-08.md#the-last-measurement-and-html-from-a-template)). Written on 8 December 2026.
+Its first slice, made at once, was gone over together when the client of HTTP started, and is built ([choices 3392
+and 3396 to 3404](../../decisions/2026-12-12.md#a-template-made-at-once)); proposals 1 to 6, 10 and 12 are decided,
+each marked where it stands. The rest, a template lent (proposals 7 to 9) and the types of the other parts, is gone
+over with the slice that takes it.*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The calls](#the-calls) · [The values](#the-values) ·
@@ -52,9 +53,10 @@ written, and gives a text made while the program runs no way in.
   writes `Log.debug(text)` as `if Log.isOn(LogLevel.Debug) { ... }`, so the text of a level that is off is never
   made and a call in it does not run. A program's own text made only when it is needed is a `read Func<string>`
   given a lambda (3064).
-- **No type takes a `$"..."` apart.** A program that keeps the template and the values apart writes them apart, a
-  text with `$1` and a list of values, and a review checks every command. `Message`, `SqlText`, `Url`, `LogText` and
-  `HtmlText` are decided, and none is built.
+- **A struct that names `IFromTemplate` takes a `$"..."` apart** ([the rules of
+  types](../../rules/types.md#a-type-made-from-a-template)): given where the struct is asked for, the template is
+  made into it at once, by calls of the struct (slice 1). `Message`, `SqlText`, `Url`, `LogText` and `HtmlText` are
+  decided, and none is built; a template lent to a function (slice 2) is not built.
 - **No code of a program runs in the compiler.** A const calls no function ([no call in a
   const](../../rules/types.md#no-call-in-a-const), choice 1606): a const given the value of a call was built in the
   hundred-and-fourth slice and taken out in the hundred-and-forty-fifth ([deferred](../../deferred.md)). There are
@@ -101,8 +103,9 @@ What SG takes from them, by what they had to take back ([choice
 1. **A type made from a template names `IFromTemplate`, an interface of the language.** *Decided before this page
    was written ([choice 3137](../../decisions/2026-12-08.md#a-template-one-feature-for-texts-kept-apart)): the
    compiler turns a `$"..."` into calls of the type, one for each piece of text and one for each value, and only the
-   compiler makes them.* Its members are found by their names and checked by the compiler, as `decode` of
-   [`IDecodable`](fields.md#the-two-interfaces) is, since one of them has a `where` of the type's own:
+   compiler makes them; and with slice 1 (choice 3396).* Its members are found by their names and checked by the
+   compiler, as `decode` of [`IDecodable`](fields.md#the-two-interfaces) is, since one of them has a `where` of the
+   type's own:
 
    ```sg
    Self begin(TemplateText template)                                    // a function of the type
@@ -113,12 +116,14 @@ What SG takes from them, by what they had to take back ([choice
    ```
 
    Every such type writes `text` and `value`; `begin`, `join` and `end` are written by a type that needs them, and a
-   call the type does not have is not made. Outside the package of the type only the compiler calls them, so
-   `command.text("drop table orders")` is an error, and no text made while the program runs reaches a type as a
-   piece.
+   call the type does not have is not made. The members are written without `public`, and `public` on one is an
+   error: inside its module the type calls them as any method, and outside it only the compiler does, so
+   `command.text("drop table orders")` is an error there, and no text made while the program runs reaches a type as
+   a piece.
 
 2. **A `$"..."` given where a value of the type is asked for is made into one at once:** a variable, a field or an
-   item of the type, an argument, what a function gives back. The compiler calls `begin` with the record of the
+   item of the type, an argument, what a function gives back, an arm of `?:`. *Decided with slice 1 (choice 3397).*
+   The compiler calls `begin` with the record of the
    template, then `text` for each piece and `value` for each value in the order they are written, then `end`; each
    value is read once, in that order, where the `$"..."` stands. Shown in SG for reading; the compiler makes it as a
    tree:
@@ -137,26 +142,31 @@ What SG takes from them, by what they had to take back ([choice
    `template#41` is the record of this `$"..."`, a const the compiler makes, as it makes `Order#names`
    ([`fields.md`, proposal 5](fields.md#writing)). A piece is a const and a value is lent, so the template allocates
    nothing; what the type keeps, it keeps in its own fields, by its own allocations (a `SqlText` its values, an
-   `HtmlText` its text). A piece that is empty, between two values, is not given. A type without `begin` is not made
-   this way: it is made by its own functions, and takes a template through `Template<R>` (proposal 7).
+   `HtmlText` its text). A piece that is empty, between two values, is not given. A value may hold `try` and
+   `await`, which leave or wait as anywhere in the function. A type without `begin` is not made this way: it is made
+   by its own functions, and takes a template through `Template<R>` (proposal 7); until slice 2, a `$"..."` given to
+   it is an error, as is a `$"..."` kept in a variable and given later (proposal 9).
 
-3. **The compiler writes two records for each template,** in the read-only data of the program:
+3. **The compiler writes two records for each template,** in the read-only data of the program. *Decided with slice
+   1 (choices 3398 and 3404).*
 
-   | Record | What it holds |
+   | Record | What it gives |
    |---|---|
-   | `TemplateText` | The text as written, `order {order.id} placed for {customer.id}`, with its widths and letters; its pieces, with their escapes read (`\n` a line break, `{{` one brace); its places; the file and the line it is written at; and a hash of its text, the same in every build and every run, by which a catalog read at the start finds a message without hashing it |
-   | `Place` | Its number among the values of the template, the text its value was written by (`order.id`, `lines.count()`), its width and its format as written (`F2`), and its `TemplateText` |
+   | `TemplateText` | `text()`, the text as written between the quotes, `order {order.id} placed for {customer.id}`, with its widths and letters; `file()` and `line()`, where it is written |
+   | `Place` | `index()`, its number among the values of the template; `written()`, the text its value was written by (`order.id`, `lines.count()`); `width()`; `letter()`, the letter and its number as written (`F2`, empty when none is); `template()`; and `format(value)`, the text `$"{value,8:F2}"` writes of the value at this place, as `print` writes it when no letter is |
 
    Each is given as the address of its record, one word that owns nothing and is copied, as a `Func` is, so a type
-   keeps one in a field (the key of a cache, the template of a line) with no copy and no borrow. They are structs of
-   `std`, which gain a field without breaking a type that reads them ([choice
-   3147](../../decisions/2026-12-08.md#growing-without-breaking)).
+   keeps one in a field (the key of a cache, the template of a line) with no copy and no borrow. They are types of
+   the language, which gain members without breaking a type that reads them ([choice
+   3147](../../decisions/2026-12-08.md#growing-without-breaking)): the pieces with their escapes read and the list
+   of the places when a type asks for them, and the hash of the text, the same in every build and every run, by
+   which a catalog read at the start finds a message without hashing it, with `Message`.
 
 ## The values
 
 4. **Each value reaches `value` as itself.** *Decided before this page was written (choice 3137): each value keeps
    its type, a type takes the values it can by `where`, a value it cannot take is an error at the value, and a value
-   reaches the type with the text it was written by and its format.* `value` has a type parameter, so a copy of it
+   reaches the type with the text it was written by and its format; and with slice 1 (choice 3399).* `value` has a type parameter, so a copy of it
    is made for each type of value a program gives, and the call goes straight to it: no box, no text made first, no
    table. The `where` names interfaces of the language ([form of `where`](../../rules/types.md#form-of-where)):
    `IFormattable` for the text of a value, `IEncodable` for what it is in [the model of
@@ -167,15 +177,16 @@ What SG takes from them, by what they had to take back ([choice
    are told apart (3094): it is how `HtmlText` knows a `Url` (proposal 13). The answer is known when the copy for
    that type is compiled, and costs nothing while the program runs.
 
-5. **A format is the language's.** A width and a letter after a value are checked against its type when the program
-   is compiled, as today, and the type is given them as written, in `place.width` and `place.format`. A type whose
+5. **A format is the language's.** *Decided with slice 1 (choice 3400).* A width and a letter after a value are
+   checked against its type when the program is compiled, as in any `$"..."`, and the type is given them as written,
+   in `place.width()` and `place.letter()`, and applied, in `place.format(value)`. A type whose
    `value` takes no `Place`, `value<T>(ref this, read T value)`, is given neither, and a width or a letter written
    for it is an error where it is written: `SqlText` takes none, since a parameter is not text. A letter that only
    one type takes, `N` in a message ([part 9, proposal 10](localization.md#numbers-dates-and-case)), is that part's
    to decide.
 
 6. **A value of the type itself joins the template.** *Decided before this page was written (choice 3137, as [choice
-   3111](../../decisions/2026-12-08.md#commands-of-a-database) has a `SqlText` do).* It goes to `join`, not to
+   3111](../../decisions/2026-12-08.md#commands-of-a-database) has a `SqlText` do), and with slice 1 (choice 3401).* It goes to `join`, not to
    `value`: a `SqlText` adds its text and its values to the command, the places numbered again; a `Url` at the start
    of a `Url` gives the origin and the path the rest goes on from; an `HtmlText` in the text of an element adds its
    markup as it is, escaped already. A type without `join` takes a value of its own type only as any value, if its
@@ -232,7 +243,7 @@ What SG takes from them, by what they had to take back ([choice
 
 ## A mistake in a template
 
-10. **A value where its type takes none is a mistake of the program.** A template is the same at every run, so a
+10. **A value where its type takes none is a mistake of the program.** *Decided with slice 1 (choice 3402).* A template is the same at every run, so a
     value in the host of a `Url`, or inside a `<script>` of an `HtmlText`, is refused at every run, and the first
     run finds it. The type stops the task with a panic that names the file and the line of the template and the
     place, as a link made from a name that no route has does ([part 7, proposal
@@ -252,15 +263,19 @@ What SG takes from them, by what they had to take back ([choice
     compiler, in [part 17](observability.md#the-log).
 
 12. **`SqlText` and `Url` are made at once, and kept:** a command put together in parts (choice 3111), an address
-    given to the client.
+    given to the client. *`Url` decided when the client started (choice 3403).*
 
     - `SqlText`: `value<T>(ref this, read T value) where T : IEncodable`, each value a parameter by its kind in the
       model of `fields.md`, and a struct of the program as JSON ([part 10, proposal 7](sql.md#commands)); no
       `Place`, so no format; `join` adds another's text and values; a text made while the program runs only through
       `SqlText.trusted`.
     - `Url`: `value<T>(ref this, read T value, Place place) where T : IFormattable`, its text encoded for the place
-      that the pieces before it give it ([part 14, proposal 4](http-client.md#addresses)); a value in the scheme,
-      the host or the port is a mistake of proposal 10; a `Url` at the start joins as the origin.
+      that the pieces before it give it ([part 14, proposal 4](http-client.md#addresses)): a segment of the path
+      with `/` and the other delimiters encoded, a name or a value of the query with `&`, `=`, `+`, `#` and space,
+      the fragment. A value in the scheme, the host, the port or the user's part is a mistake of proposal 10, as is a
+      width, or a character the fragment may not hold; a letter is taken. A `Url` at the start joins as the origin
+      and the path; a `Url` elsewhere is its text, encoded (`?next={url}`). `segment()` and `query()` put an
+      address together while the program runs.
 
 ## `HtmlText`
 
@@ -364,10 +379,10 @@ What SG takes from them, by what they had to take back ([choice
 
 ## The slices
 
-1. **Made at once.** `IFromTemplate`, its members found and checked, the two records, a `$"..."` made at once,
-   `join`, a format given or refused, and the errors of a value the `where` refuses and of a member called outside
-   the package of its type; interpreted and compiled. The rules of text and of types, the pages of the site and the
-   page from Rust to SG gain it.
+1. **Made at once.** *Built (choice 3392).* `IFromTemplate`, its members found and checked, the two records, a
+   `$"..."` made at once, `join`, a format given or refused, and the errors of a value the `where` refuses and of a
+   member called outside the module of its type; interpreted and compiled. The rules of text and of types, the
+   pages of the site and the page from Rust to SG gain it.
 2. **Lent.** `Template<R>`: given on, `template`, `into`, the values read then, `await` and `try` refused in its
    places, and a kept `$"..."` made later.
 

@@ -1,0 +1,18 @@
+// A type without `begin` is not made from a `$"..."` at once (choice 3397).
+struct Command : IFromTemplate {
+    string sql
+
+    void text(ref this, read string piece) {
+        this.sql = $"{this.sql}{piece}".toString()
+    }
+
+    void value<T>(ref this, read T value) where T : IFormattable {
+        this.sql = $"{this.sql}?".toString()
+    }
+}
+
+void main() {
+    int id = 3
+    Command command = $"select * from orders where id = {id}"
+    print(command.sql)
+}

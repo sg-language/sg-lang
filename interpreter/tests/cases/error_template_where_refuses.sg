@@ -1,0 +1,26 @@
+// A value the `where` of `value` refuses is told at the value, with the `where` (choice 3399).
+struct Command : IFromTemplate {
+    string sql
+
+    Command begin(TemplateText template) {
+        return Command { sql = "" }
+    }
+
+    void text(ref this, read string piece) {
+        this.sql = $"{this.sql}{piece}".toString()
+    }
+
+    void value<T>(ref this, read T value) where T : IEncodable {
+        this.sql = $"{this.sql}?".toString()
+    }
+}
+
+struct Secret {
+    string word
+}
+
+void main() {
+    var secret = Secret { word = "x" }
+    Command command = $"select * from orders where note = {secret}"
+    print(command.sql)
+}

@@ -23,6 +23,16 @@ use crate::source::Sources;
 /// does and still check; a `for` over the value holds no text of the name to rename with it.
 const CALLED_BY_THE_LANGUAGE: &[&str] = &["format", "equals", "hash", "compare", "clone", "dispose", "close", "create", "readItems", "refItems", "takeItems"];
 
+/// The members of a type that names `IFromTemplate` the compiler calls by their names, to make it
+/// from a `$"..."` (choice 3396): renamed, or another method named so, the type would be made
+/// another way and still check.
+const MADE_FROM_TEMPLATE: &[&str] = &["begin", "text", "value", "join", "end"];
+
+/// Whether `symbol` is a method of a type that names `IFromTemplate`.
+fn of_a_template(index: &Index, symbol: &crate::index::Symbol) -> bool {
+    symbol.kind == SymbolKind::Method && symbol.container.and_then(|owner| index.symbols.get(owner)).is_some_and(|owner| owner.interfaces.iter().any(|(name, _)| name == "IFromTemplate"))
+}
+
 /// The edits of a rename, by file (as `Sources::files` counts them): each place and the text
 /// written there, in the order of the file, no two sharing a byte.
 pub type Edits = HashMap<usize, Vec<(Span, String)>>;
@@ -45,6 +55,7 @@ pub fn refused(index: &Index, id: usize) -> Option<String> {
         _ if symbol.kind == SymbolKind::Parameter && name == "this" => Some("`this` is a word of the language".to_string()),
         _ if name == "_" => Some("`_` takes a value and names nothing".to_string()),
         _ if symbol.kind == SymbolKind::Method && CALLED_BY_THE_LANGUAGE.contains(&name.as_str()) => Some(format!("the language calls `{name}` by its name")),
+        _ if MADE_FROM_TEMPLATE.contains(&name.as_str()) && of_a_template(index, symbol) => Some(format!("the compiler calls `{name}` by its name, to make the type from a `$\"...\"`")),
         _ if symbol.kind == SymbolKind::Function && symbol.full == "main" => Some("the program starts at `main`, by its name".to_string()),
         // A method an interface of the language or of a package of the cache declares
         // (`readBytes` of `IReader`) keeps the name that interface gives it.
@@ -65,6 +76,7 @@ pub fn refused_as(index: &Index, id: usize, to: &str) -> Option<String> {
     match () {
         _ if !is_name(to) => Some(format!("`{to}` is not a name a program can declare")),
         _ if symbol.kind == SymbolKind::Method && CALLED_BY_THE_LANGUAGE.contains(&to) => Some(format!("the language calls a method named `{to}` by its name")),
+        _ if MADE_FROM_TEMPLATE.contains(&to) && of_a_template(index, symbol) => Some(format!("the compiler calls a method named `{to}` of a type made from a `$\"...\"` by its name")),
         _ if matches!(symbol.kind, SymbolKind::Struct | SymbolKind::Enum | SymbolKind::Alias | SymbolKind::TypeParameter) && !symbol.c_name && crate::diag::named_as_interface(to) => {
             Some(format!("`{to}` is named as an interface is: only the name of an interface starts with `I` and a capital letter"))
         }

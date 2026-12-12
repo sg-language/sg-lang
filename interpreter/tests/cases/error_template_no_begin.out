@@ -1,0 +1,6 @@
+error: `Command` has no `begin`, so a `$"..."` is not made into one
+  `Command` is `IFromTemplate`, and is made from a template by a call of its `begin`, given the record of the template
+  --> error_template_no_begin.sg:16:23
+ 16 |     Command command = $"select * from orders where id = {id}"
+    |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  hint: `Command begin(TemplateText template)`

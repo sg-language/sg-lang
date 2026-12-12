@@ -136,10 +136,11 @@ program cannot do without, to reach a service over HTTPS and to be reached over 
 6. An index of every integer type ([choice 3288](../../decisions/2026-12-10.md#a-cast-that-changes-nothing)).
 
 The other parts, and the other slices of these four, come after the preview in the order of the table. Until the
-preview the language gains no feature that a program writes; where one of these parts cannot be written without
-one, it is asked on its own (3306). Of [what the pages ask of the language](#what-the-pages-ask-of-the-language),
-that leaves the barrier of cryptography, which only `std` calls and which is built (3316), and the template that
-`Url` takes, asked when the client starts. The wipe was there already (`Memory.zeroSecurely`, 1240).
+preview the language gains a feature only when any program can use it; one that would serve `std` alone is done
+without (3306, as [3392](../../decisions/2026-12-12.md#a-template-made-at-once) reads it). Of [what the pages ask of
+the language](#what-the-pages-ask-of-the-language), that leaves the barrier of cryptography, which only `std` calls
+and which is built (3316), and the template that `Url` takes, whose first slice is built (3392). The wipe was there
+already (`Memory.zeroSecurely`, 1240).
 
 | | Page | What it sets out |
 |---|---|---|

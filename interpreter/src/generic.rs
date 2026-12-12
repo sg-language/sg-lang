@@ -232,6 +232,13 @@ fn expr(expr: &mut Expr, on: &mut Visit) {
                 }
             }
         }
+        ExprKind::Template { begin, calls, .. } => {
+            self::expr(begin, on);
+            for call in calls {
+                self::expr(call, on);
+            }
+        }
+        ExprKind::Record { .. } => {}
         ExprKind::SizeOf { item, .. } => type_expr(item, on),
         ExprKind::RawCast { ty, expr: inner } => {
             type_expr(ty, on);

@@ -709,6 +709,11 @@ pub enum Ty {
     Tuple(Vec<Ty>, Labels),
     /// What a `format` method writes into: `ref Formatter f`.
     Formatter,
+    /// The record of a template the compiler writes (choice 3398): one word, copied, owning
+    /// nothing, as the address of a function is.
+    TemplateText,
+    /// The record of one place of a template (choice 3398), the same.
+    Place,
     /// `T[N]`: a fixed number of items, kept where the value is.
     Array(Box<Ty>, usize),
     /// `vector T[N]`: the items of a `T[N]` of numbers as one vector of C, 8, 16, 32 or 64
@@ -803,7 +808,7 @@ impl Ty {
             }
             Ty::Result(a, b) | Ty::Map(a, b) | Ty::Entry(a, b) => a.has_distinct() || b.has_distinct(),
             Ty::Func(params, ret, _) | Ty::CFunc(params, ret) => params.iter().any(Ty::has_distinct) || ret.has_distinct(),
-            Ty::Int(_) | Ty::Float(_) | Ty::Param(..) | Ty::Bool | Ty::Char | Ty::Str | Ty::Fmt | Ty::Void | Ty::Never | Ty::Null | Ty::Struct(_) | Ty::Enum(_) | Ty::Interface(_) | Ty::Formatter | Ty::TextIter(_) | Ty::Reader(_) | Ty::Writer | Ty::Group | Ty::Source | Ty::Token | Ty::Listener(_) | Ty::Socket(_) | Ty::CString => false,
+            Ty::Int(_) | Ty::Float(_) | Ty::Param(..) | Ty::Bool | Ty::Char | Ty::Str | Ty::Fmt | Ty::Void | Ty::Never | Ty::Null | Ty::Struct(_) | Ty::Enum(_) | Ty::Interface(_) | Ty::Formatter | Ty::TemplateText | Ty::Place | Ty::TextIter(_) | Ty::Reader(_) | Ty::Writer | Ty::Group | Ty::Source | Ty::Token | Ty::Listener(_) | Ty::Socket(_) | Ty::CString => false,
         }
     }
 
@@ -975,6 +980,8 @@ impl Ty {
             "string" => Some(Ty::Str),
             "void" => Some(Ty::Void),
             "Formatter" => Some(Ty::Formatter),
+            "TemplateText" => Some(Ty::TemplateText),
+            "Place" => Some(Ty::Place),
             "StreamReader" => Some(Ty::Reader(false)),
             "StreamWriter" => Some(Ty::Writer),
             "CancellationSource" => Some(Ty::Source),
@@ -994,7 +1001,7 @@ impl Ty {
     /// copyable until there is a borrow checker.
     pub(crate) fn is_copyable(&self, declared: &crate::check::Said) -> bool {
         match self {
-            Ty::Int(_) | Ty::Float(_) | Ty::Distinct(..) | Ty::Bool | Ty::Char | Ty::Fmt | Ty::Void | Ty::Never | Ty::Null | Ty::Read(_) | Ty::Ref(_) | Ty::Func(..) | Ty::CFunc(..) | Ty::Raw(_) => true,
+            Ty::Int(_) | Ty::Float(_) | Ty::Distinct(..) | Ty::Bool | Ty::Char | Ty::Fmt | Ty::Void | Ty::Never | Ty::Null | Ty::Read(_) | Ty::Ref(_) | Ty::Func(..) | Ty::CFunc(..) | Ty::Raw(_) | Ty::TemplateText | Ty::Place => true,
             Ty::Nullable(inner) | Ty::Array(inner, _) => inner.is_copyable(declared),
             Ty::Vector(..) => true,
             Ty::Result(ok, error) => ok.is_copyable(declared) && error.is_copyable(declared),
@@ -1100,6 +1107,8 @@ impl fmt::Display for Ty {
             Ty::Param(name, _) if NAMING.with(std::cell::Cell::get) => write!(f, "{OPEN}{name}"),
             Ty::Param(name, _) => f.write_str(name),
             Ty::Formatter => f.write_str("Formatter"),
+            Ty::TemplateText => f.write_str("TemplateText"),
+            Ty::Place => f.write_str("Place"),
             Ty::Ptr(inner) => write!(f, "{inner}*"),
             Ty::Shared(inner, checked) => write!(f, "shared {}{inner}", if *checked { "checked " } else { "" }),
             Ty::Weak(inner, checked) => write!(f, "weak {}{inner}", if *checked { "checked " } else { "" }),

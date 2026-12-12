@@ -1,0 +1,22 @@
+// A letter is checked against the type of the value, as in any `$"..."` (choice 3400).
+struct Shown : IFromTemplate {
+    string made
+
+    Shown begin(TemplateText template) {
+        return Shown { made = "" }
+    }
+
+    void text(ref this, read string piece) {
+        this.made = $"{this.made}{piece}".toString()
+    }
+
+    void value<T>(ref this, read T value, Place place) where T : IFormattable {
+        this.made = $"{this.made}{place.format(value)}".toString()
+    }
+}
+
+void main() {
+    string name = "ann"
+    Shown shown = $"name {name:X2}"
+    print(shown.made)
+}

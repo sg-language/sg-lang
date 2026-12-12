@@ -1,0 +1,5 @@
+error: `text` is not public: it stays inside the `templated` module
+  `Command` is made from a template, and outside its module only the compiler calls `text`, so no text made while the program runs reaches it as a piece
+  --> error_template_member_outside.sg:8:13
+ 8 |     command.text("; drop table orders")
+   |             ^^^^

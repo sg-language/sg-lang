@@ -593,6 +593,9 @@ pub enum Value {
     Set(Rc<RefCell<Table<Value>>>),
     /// What `format` writes into.
     Formatter(Rc<RefCell<String>>),
+    /// `TemplateText`, the record of a template (choice 3398): its index among the program's,
+    /// and for a `Place` the index of the place in it.
+    Record(usize, Option<usize>),
     /// `T*`
     Ptr(Cell),
     /// `shared T`: one owner of the value. `Rc` counts the owners; a borrow of what it points
@@ -3826,7 +3829,7 @@ pub fn run_program<'a>(prog: &'a Program, sources: &'a crate::source::Sources, o
     let windows = Windows::of(prog);
     let libraries = libraries(prog);
     std::thread::scope(|scope| {
-        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: false, guards: Vec::new(), aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new() };
+        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: false, guards: Vec::new(), aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new() };
         // A fault of the interpreter itself still ends the tasks that wait, so that the scope
         // does not wait for their threads forever; then it goes on as the fault it is.
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_main(&mut interp)));
@@ -3896,7 +3899,7 @@ pub fn run_tests<'a>(prog: &'a Program, sources: &'a crate::source::Sources, out
     let windows = Windows::of(prog);
     let libraries = libraries(prog);
     std::thread::scope(|scope| {
-        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: true, guards: Vec::new(), aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new() };
+        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: true, guards: Vec::new(), aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new() };
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_each_test(&mut interp, prog, sources)));
         interp.end_fibers();
         result.unwrap_or_else(|crash| std::panic::resume_unwind(crash))
@@ -4099,6 +4102,8 @@ struct Interp<'a, 'e> {
     windows: &'a Windows<'a>,
     /// The hint of a panic at a place, where the checker wrote one (see `Program::hints`).
     hints: &'a std::collections::BTreeMap<(usize, usize), String>,
+    /// The records of the templates made into a type (choice 3398).
+    templates: &'a [TemplateRecord],
     /// The index or the range whose items the borrow being taken takes, and those items once it
     /// is reached.
     capture: *const Expr,
@@ -4308,7 +4313,7 @@ fn run_consts(prog: &Program, src: &str, given: &BTreeMap<String, (Ty, ConstVal)
     let windows = Windows::of(prog);
     let libraries = libraries(prog);
     std::thread::scope(|scope| {
-        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: false, guards: Vec::new(), aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new() };
+        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: false, guards: Vec::new(), aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new() };
         let mut found = BTreeMap::new();
         for decl in decls {
             let name = decl.local.clone().unwrap_or_else(|| short_name(&decl.name).to_string());
@@ -5993,6 +5998,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             started: Vec::new(),
             plain: self.plain,
             hints: self.hints,
+            templates: self.templates,
             foreign: self.foreign,
             libraries: self.libraries,
             errno: [0; 2],
@@ -6988,12 +6994,29 @@ impl<'a, 'e> Interp<'a, 'e> {
         Ok(Value::Bool((left.addr == right.addr) == (*op == BinOp::Eq)))
     }
 
+    /// A `$"..."` made into a type at once (choice 3397): `begin` makes the value into the
+    /// hidden local, each call works on it in turn, and the value is taken out of it.
+    fn template_value(&mut self, expr: &'a Expr, frame: &mut Frame) -> Res<Value> {
+        let ExprKind::Template { local, begin, calls } = &expr.kind else { unreachable!() };
+        let made = self.expr(begin, frame)?;
+        frame.scopes.push(Scope::default());
+        frame.declare(local, made);
+        let ran = calls.iter().try_for_each(|call| self.expr(call, frame).map(drop));
+        let mut scope = frame.scopes.pop().expect("the scope of the template");
+        ran?;
+        let slot = scope.remove(local).expect("declared above");
+        let made = std::mem::replace(&mut *slot.borrow_mut(), Value::Void);
+        Ok(made)
+    }
+
     /// What the program writes less often, apart from `plain_value`, so that the frame of
     /// the walk every call goes through stays small (choice 1823).
     #[inline(never)]
     fn expr_rare(&mut self, expr: &'a Expr, frame: &mut Frame) -> Res<Value> {
         match &expr.kind {
             ExprKind::Interp(..) => self.interp_value(expr, frame),
+            ExprKind::Template { .. } => self.template_value(expr, frame),
+            ExprKind::Record { template, place } => Ok(Value::Record(*template, *place)),
             // `Channel<T>(n)`: the end that receives, of a channel with room for `n` items.
             ExprKind::Collection { ty, .. } if ty.name == "Channel" => self.collection_value2(expr, frame),
             ExprKind::Collection { .. } => self.collection_value(expr, frame),
@@ -7183,6 +7206,35 @@ impl<'a, 'e> Interp<'a, 'e> {
             });
         }
         Ok(pieces)
+    }
+
+    /// A method of `TemplateText` or `Place`, the records of a template (choices 3398, 3404).
+    fn record_method(&mut self, template: usize, place: Option<usize>, name: &str, args: &'a [Expr], frame: &mut Frame) -> Res<Value> {
+        let record = &self.templates[template];
+        let text = |text: &str| Ok(Value::Str(Rc::new(text.to_string())));
+        let int = |number: i128| Ok(Value::Int(IntTy::Int, number));
+        let Some(index) = place else {
+            return match name {
+                "text" => text(&record.text),
+                "file" => text(self.io.sources.file_line(record.span.start).0),
+                _ => int(self.io.sources.file_line(record.span.start).1 as i128),
+            };
+        };
+        let at = &record.places[index];
+        match name {
+            "index" => int(index as i128),
+            "written" => text(&at.written),
+            "width" => int(i128::from(at.width())),
+            "letter" => text(&at.letter()),
+            "template" => Ok(Value::Record(template, None)),
+            _ => {
+                let spec = at.spec;
+                let value = self.expr(&args[0], frame)?;
+                let mut written = String::new();
+                self.write_pieces(&[FmtPiece::Value(value, spec, args[0].span)], &mut written)?;
+                Ok(Value::Str(Rc::new(written)))
+            }
+        }
     }
 
     /// Writes what `interp_pieces` gave, each value as its spec says.
@@ -8486,6 +8538,10 @@ impl<'a, 'e> Interp<'a, 'e> {
                 let lent = self.guards.len();
                 if let Value::Lines(lines) = &recv {
                     return Ok(self.next_line(lines, expr.span)?.unwrap_or(Value::Null));
+                }
+                // What a template's record gives (choices 3398, 3404).
+                if let Value::Record(template, place) = recv {
+                    return self.record_method(template, place, name, args, frame);
                 }
                 // `f.write(x)` inside a `format` method.
                 if let Value::Formatter(written) = &recv {

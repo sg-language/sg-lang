@@ -1,0 +1,9 @@
+error: `value` asks for an `IEncodable` type as `T`, and `Secret` is not `IEncodable`
+  --> error_template_where_refuses.sg:24:60
+ 24 |     Command command = $"select * from orders where note = {secret}"
+    |                                                            ^^^^^^
+  asked for here:
+  --> error_template_where_refuses.sg:13:43
+ 13 |     void value<T>(ref this, read T value) where T : IEncodable {
+    |                                           ^^^^^^^^^^^^^^^^^^^^
+  hint: add it to the definition: `Secret : IEncodable`

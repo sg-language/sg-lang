@@ -1,0 +1,5 @@
+error: this is not the `value` that `IFromTemplate` asks for
+  --> error_template_value_not_asked.sg:13:10
+ 13 |     void value(ref this, read int value) {
+    |          ^^^^^
+  hint: `void value<T>(ref this, read T value, Place place) where T : IFormattable`

@@ -7,7 +7,11 @@ get the numbers of choices then. It takes .NET's `HttpClient` with its chain of 
 [`tls.md`](tls.md); HTTP/2 joins it with [part 15](http2.md#the-client). Some were decided before the part started,
 on 8 December 2026, each marked where it stands: `Url` (proposal 4, choice 3126), a proxy only when named (proposal
 7, choice 3129), the set of resilience (proposal 9, choice 3127), what a client may reach, which every client says
-(proposal 11, choice 3128), and the template of an address in the log of a call (proposal 13, choice 3145).*
+(proposal 11, choice 3128), and the template of an address in the log of a call (proposal 13, choice 3145). Gone
+over when the part started, on 12 December 2026 ([choices 3392 to
+3395](../../decisions/2026-12-12.md#a-template-made-at-once)): the template that `Url` takes comes first, the client
+is built in four layers and four pull requests ([the slices](#the-slices)), and every call takes a token (proposal
+3). The other proposals stand as written.*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The client](#the-client) · [Addresses](#addresses) ·
@@ -71,8 +75,8 @@ open: a bound on connections and on their life, a time on every call, and trying
    into a type (`getJsonAsync<T>`) give `HttpClientError.Status` for a status that is not a success, with the
    problem of RFC 9457 when the remote sends one ([part 6](http-framework.md#errors)).
 
-3. **Every call takes a token:** the token of the request a server is answering cancels the calls it made, so a
-   client that left stops the work done for it.
+3. **Every call takes a token,** with no default. *Decided when the part started (choice 3395).* The token of the
+   request a server is answering cancels the calls it made, so a client that left stops the work done for it.
 
 ## Addresses
 
@@ -211,10 +215,10 @@ open: a bound on connections and on their life, a time on every call, and trying
 
 ## What the language gains
 
-Nothing. `Url` takes a template ([choice
+Nothing of its own. `Url` takes a template ([choice
 3137](../../decisions/2026-12-08.md#a-template-one-feature-for-texts-kept-apart)), a feature of the language with a
-[page of its own](template.md), as `Message` and `SqlText` do; the client, the pools and the handlers are code of
-`std`.
+[page of its own](template.md), as `Message` and `SqlText` do; its first slice, made at once, is built before the
+client (choice 3392). The client, the pools and the handlers are code of `std`.
 
 ## What it costs, and how it is measured
 
@@ -226,11 +230,20 @@ Nothing. `Url` takes a template ([choice
 
 ## The slices
 
-*Before the preview ([choices 3304 and 3305](../../decisions/2026-12-11.md#what-is-built-before-the-preview)): slices 1 and 2. The template that `Url` takes is asked when the part starts (3306). Slices 3 to 5 come after it.*
+*Before the preview ([choices 3304 and 3305](../../decisions/2026-12-11.md#what-is-built-before-the-preview)): slices 1 and 2. The template that `Url` takes is built before them ([choice 3392](../../decisions/2026-12-12.md#a-template-made-at-once)). Slices 3 to 5 come after it.*
 
-1. **`Url`** with `$"..."`, the client over HTTP/1.1, the pool, the limits, the policy of addresses, which every
-   client names from the first slice on.
-2. **HTTPS** with [part 12](tls.md).
+The client is four layers (choice 3393), each one a writer of a library can build on, and none of which can reach
+past the policy of addresses: `HttpClientConnection<S>`, one connection over an `IStream` with no pool, the twin of
+the server's `HttpConnection<S>`; the chain of `IHttpClientHandler` (proposal 8), whose handlers of trying again and
+of the breaker come with slice 3; `IConnector`, a program's own transport, `std`'s checking the `AddressPolicy` at the
+address it connects to; and the types both sides of HTTP share, `HttpHeaders`, `HttpMethod` and `Url`, the body of
+an answer an `IAsyncReader`. A header is checked on every path.
+
+1. **The client over HTTP/1.1,** in three pull requests (choice 3394): (a) `Url` and the shared types; (b)
+   `HttpClientConnection<S>`, its limits, its readers fuzzed; (c) `HttpClient`: the pool, `IConnector`, Happy
+   Eyeballs, the policy of addresses, which every client names from the first slice on, the handlers, `getJsonAsync`
+   and `postJsonAsync`.
+2. **HTTPS** with [part 12](tls.md), the fourth pull request (d).
 3. **The chain of handlers** and the set of resilience.
 4. **Redirects, decompression,** proxies.
 5. **HTTP/2,** with [part 15](http2.md).

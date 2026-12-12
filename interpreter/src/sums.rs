@@ -289,6 +289,11 @@ pub(crate) fn children<'a>(expr: &'a Expr, each: &mut dyn FnMut(&'a Expr)) {
                 }
             }
         }
+        ExprKind::Template { begin, calls, .. } => {
+            each(begin);
+            calls.iter().for_each(&mut *each);
+        }
+        ExprKind::Record { .. } => {}
         ExprKind::Field { recv: inner, .. }
         | ExprKind::Unary(_, inner)
         | ExprKind::Cast { expr: inner, .. }

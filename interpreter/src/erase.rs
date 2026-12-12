@@ -284,6 +284,11 @@ pub(crate) fn expr(expr: &mut Expr) {
                 }
             }
         }
+        ExprKind::Template { begin, calls, .. } => {
+            self::expr(begin);
+            calls.iter_mut().for_each(self::expr);
+        }
+        ExprKind::Record { .. } => {}
         ExprKind::Cast { ty: to, expr: inner } => {
             ty(to);
             self::expr(inner);

@@ -50,6 +50,9 @@ pub struct Program {
     pub interfaces: Vec<InterfaceDecl>,
     /// The files the program was read from, in the order of their text.
     pub files: Vec<FileScope>,
+    /// The record of each `$"..."` made into a type that names `IFromTemplate` (choice 3398):
+    /// what `ExprKind::Record` gives. Filled in by the checker.
+    pub templates: Vec<TemplateRecord>,
     /// The types of the fields of each struct that holds only plain data (numbers, `bool`,
     /// `char`, raw pointers, and arrays and structs of them), in the order they are declared:
     /// what lies in raw memory, laid out as C lays it out. Filled in by the checker.
@@ -2112,6 +2115,15 @@ pub enum ExprKind {
     Char(char),
     /// `$"{a}: {b}"`
     Interp(Vec<InterpPart>),
+    /// A `$"..."` made at once into a type that names `IFromTemplate` (choices 3396-3403),
+    /// written by the checker: `begin` makes the value into the hidden local `local`, each of
+    /// `calls` (`text`, `value`, `join`, `end`, in the order the template is written) works on
+    /// it, and the value is then what the local holds, moved out of it.
+    Template { local: String, begin: Box<Expr>, calls: Vec<Expr> },
+    /// The record the compiler writes for a template, `TemplateText`, or for one of its places,
+    /// `Place` (choice 3398): the index of the template in `Program::templates`, and of the
+    /// place in it.
+    Record { template: usize, place: Option<usize> },
     Null,
     Var(String),
     /// `a.b`; `index` is the field's position, set by the checker.
@@ -2485,6 +2497,41 @@ pub struct FieldInit {
     pub value: Expr,
     /// Position of the field in the struct, set by the checker.
     pub index: usize,
+}
+
+/// What the compiler writes of a `$"..."` made into a type (choice 3398), in the read-only data
+/// of the program: `TemplateText` is the address of one, and a `Place` of one of its places.
+#[derive(Clone, Debug)]
+pub struct TemplateRecord {
+    /// The text between the quotes, as written.
+    pub text: String,
+    /// Where the template is written: the back end tells the file and the line from it.
+    pub span: Span,
+    pub places: Vec<PlaceRecord>,
+}
+
+/// One value of a template, as it is written.
+#[derive(Clone, Debug)]
+pub struct PlaceRecord {
+    /// The text the value was written by: `order.id`, `lines.count()`.
+    pub written: String,
+    /// The width and the letter after the value, as `$"..."` writes them.
+    pub spec: Option<Spec>,
+}
+
+impl PlaceRecord {
+    pub fn width(&self) -> i32 {
+        self.spec.map_or(0, |spec| spec.width)
+    }
+
+    /// The letter after `:` and its number as written: `F2`, `x`; empty when none is.
+    pub fn letter(&self) -> String {
+        match self.spec.and_then(|spec| spec.letter) {
+            Some((letter, Some(digits))) => format!("{}{digits}", letter.name()),
+            Some((letter, None)) => letter.name().to_string(),
+            None => String::new(),
+        }
+    }
 }
 
 // A value is far larger than a piece of text, as it was before the spec came; a formatted

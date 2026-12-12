@@ -25,7 +25,7 @@ const TEXT_ITERATORS: &[&str] = &["Chars", "Split", "SplitWhitespace", "Lines"];
 
 const INTERFACES_NOT_YET: &[&str] = &["Iterator"];
 
-pub(crate) const INTERFACES: &[&str] = &["ICopyable", "IClonable", "IFormattable", "IEquatable", "IHashable", "IComparable", "IDisposable", "IClosable", "IEncodable", "IDecodable"];
+pub(crate) const INTERFACES: &[&str] = &["ICopyable", "IClonable", "IFormattable", "IEquatable", "IHashable", "IComparable", "IDisposable", "IClosable", "IEncodable", "IDecodable", "IFromTemplate"];
 
 pub const BUILTINS: &[&str] = &["print", "printError", "assert", "panic", "notImplemented", "exit", "same", "swap", "Ok", "Error", "embed"];
 
@@ -528,6 +528,9 @@ struct Names {
     decodable: Said,
     /// Types that carry a borrow, each with the name of its source: `struct Token<from source>`.
     carriers: HashMap<String, String>,
+    /// The structs written with `: IFromTemplate` (choice 3396): a `$"..."` given where one is
+    /// asked for is made into it at once, by the calls of its members.
+    from_template: HashSet<String>,
     /// The files of the program: a name is looked up from the file it is written in.
     files: Vec<FileScope>,
     /// The modules of the program besides the root.
@@ -1211,6 +1214,8 @@ fn closed_in(ty: &Ty, names: &Names) -> Option<String> {
         | Ty::Never
         | Ty::Null
         | Ty::Formatter
+        | Ty::TemplateText
+        | Ty::Place
         | Ty::TextIter(_)
         | Ty::Reader(_)
         | Ty::Writer
@@ -2410,6 +2415,7 @@ pub fn check_or_back<T, F: FnOnce(&Program, &Decls) -> T>(prog: &mut Program, sr
     // here and not by what the interpreter or the C would do with it.
     crate::erase::program(prog);
     prog.tuples = TUPLES.with(|found| found.borrow().clone());
+    prog.templates = TEMPLATES.with(|found| found.borrow().clone());
     prog.hints.extend(crate::erase::hints(src));
     if let (true, Some(span)) = (found.is_empty(), crate::erase::left(prog)) {
         found.push(Diag::error(span, "a distinct type was left on this value after the check, which is a mistake of `sg` itself").note("please report it, with the program it was checking"));
@@ -2463,7 +2469,7 @@ fn no_interface(written: &str, at: Span, names: &Names, of_type: bool) -> Res<Di
     Ok(match nearest_interface(short_name(written), INTERFACES.iter().copied().chain(own)) {
         Some(close) => diag.meant(close),
         None => diag
-            .note("the interfaces of the language: `ICopyable`, `IClonable`, `IFormattable`, `IEquatable`, `IHashable`, `IComparable`, `IDisposable`, `IClosable`, `IEncodable` and `IDecodable`")
+            .note("the interfaces of the language: `ICopyable`, `IClonable`, `IFormattable`, `IEquatable`, `IHashable`, `IComparable`, `IDisposable`, `IClosable`, `IEncodable`, `IDecodable` and `IFromTemplate`")
             .hint(format!("one of your own is declared at the top level of a file: `interface {} {{ ... }}`", with_interface_i(short_name(written)))),
     })
 }
@@ -3069,6 +3075,7 @@ fn declare(prog: &mut Program, src: &str, tests: bool, record: Option<Recorder>)
     CFUNCS.with(|found| found.borrow_mut().clear());
     WINDOWS.with(|found| found.borrow_mut().clear());
     TUPLES.with(|found| found.borrow_mut().clear());
+    TEMPLATES.with(|found| found.borrow_mut().clear());
     crate::types::clear_instances();
     PENDING.with(|found| found.borrow_mut().clear());
     WRITTEN_AT.with(|found| found.borrow_mut().clear());
@@ -3355,6 +3362,13 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
                 "IComparable" => comparable.insert(name.clone()),
                 "IEncodable" => encodable.insert(name.clone()),
                 "IDecodable" => decodable.insert(name.clone()),
+                "IFromTemplate" if prog.enums.iter().any(|decl| decl.name == *name) => {
+                    let word = prog.enums.iter().find(|decl| decl.name == *name).map_or("enum", |decl| decl.word());
+                    let a = if word == "enum" { "an" } else { "a" };
+                    return Err(Diag::error(*span, format!("{a} {word} is not made from a template: a struct is"))
+                        .note("a type made from a template keeps what its calls are given in its fields"));
+                }
+                "IFromTemplate" => names.from_template.insert(name.clone()),
                 "IDisposable" | "IClosable" if prog.enums.iter().any(|decl| decl.name == *name) => {
                     let method = if interface == "IClosable" { "close" } else { "dispose" };
                     let word = prog.enums.iter().find(|decl| decl.name == *name).map_or("enum", |decl| decl.word());
@@ -3374,7 +3388,7 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
                 }
                 _ if INTERFACES_NOT_YET.contains(&interface.as_str()) => {
                     return Err(Diag::error(*span, format!("`{interface}` is not in the language yet"))
-                        .note("the interfaces of the language: `ICopyable`, `IClonable`, `IFormattable`, `IEquatable`, `IHashable`, `IComparable`, `IDisposable`, `IClosable`, `IEncodable` and `IDecodable`"));
+                        .note("the interfaces of the language: `ICopyable`, `IClonable`, `IFormattable`, `IEquatable`, `IHashable`, `IComparable`, `IDisposable`, `IClosable`, `IEncodable`, `IDecodable` and `IFromTemplate`"));
                 }
                 // An interface of the program's own (choice 2907).
                 _ => match names.own_interface(interface, *span)? {
@@ -6857,7 +6871,7 @@ impl Zeros<'_> {
             Ty::Param(..) => named("a type parameter"),
             Ty::Interface(_) | Ty::Func(..) | Ty::Ptr(_) | Ty::Shared(..) | Ty::Weak(..) | Ty::Locked(_) | Ty::Task(_) | Ty::Group | Ty::Channel(_) | Ty::Sender(_) | Ty::Source | Ty::Token => none(None),
             Ty::Listener(_) | Ty::Socket(_) | Ty::Reader(_) | Ty::Writer | Ty::CString | Ty::Char | Ty::Read(_) | Ty::Ref(_) | Ty::Slice(_) | Ty::TextIter(_) => none(None),
-            Ty::Fmt | Ty::Void | Ty::Never | Ty::Null | Ty::Entry(..) | Ty::Formatter => none(None),
+            Ty::Fmt | Ty::Void | Ty::Never | Ty::Null | Ty::Entry(..) | Ty::Formatter | Ty::TemplateText | Ty::Place => none(None),
         }
     }
 }
@@ -7257,6 +7271,8 @@ thread_local! {
     static WINDOWS: std::cell::RefCell<std::collections::BTreeMap<(usize, usize), Vec<WindowCheck>>> = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
     /// Every tuple type found, by the types of its items without names, for `Program::tuples`.
     static TUPLES: std::cell::RefCell<Vec<Vec<Ty>>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The record of each template made into a type (choice 3398), for `Program::templates`.
+    static TEMPLATES: std::cell::RefCell<Vec<TemplateRecord>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Each generic struct written with its types (`Stack<int>`), where it is written and
     /// where each of the types is: what its `where` asks of them is looked at once every type
     /// of the program is known.
@@ -8791,6 +8807,9 @@ where
             None => {}
         }
     }
+    if sets.names.from_template.contains(base_name(name)) {
+        template_members(&this_ty, name_span, written, methods)?;
+    }
     let own = |method: &str| written.iter().find(|func| func.name == method);
     // The type as its own body writes it: `Pair<K, V>` for a generic struct.
     let shown = this_ty.to_string();
@@ -9261,6 +9280,100 @@ fn not_lent_why(diag: Diag, ty: &Ty) -> Diag {
     match ty {
         Ty::Read(inner) => diag.note(format!("an input lends the text and the bytes it holds, and no `{inner}`")).note(read).hint("hold a value of its own, or write `decode` yourself"),
         _ => diag.note(format!("a `{ty}` borrows inside it, which the compiler does not read for now")).note(read).hint("write `decode` yourself, or hold values of their own"),
+    }
+}
+
+/// The name of the hidden local a template is made in (choice 3397): no program writes it, since
+/// it starts with `(`.
+fn template_local(number: usize) -> String {
+    format!("(template {number})")
+}
+
+/// Whether a call of a member of a type is one the compiler makes of a template (choice 3396):
+/// `begin` is given the record of the template, and no program writes one.
+fn made_from_record(args: &[Expr]) -> bool {
+    matches!(args.first().map(|arg| &arg.kind), Some(ExprKind::Record { place: None, .. }))
+}
+
+/// The same for a method, called on the hidden local the template is made in.
+fn made_on_template(recv: &Expr) -> bool {
+    matches!(&recv.kind, ExprKind::Var(name) if name.starts_with("(template "))
+}
+
+/// The members `IFromTemplate` finds by their names (choice 3396): each written as the
+/// interface asks for it, none `public`, since outside its module only the compiler calls them;
+/// `text` and `value` are written by every such type.
+fn template_members(this_ty: &Ty, name_span: Span, written: &[Func], methods: &HashMap<String, FuncSig>) -> Res<()> {
+    let shown = this_ty.to_string();
+    let short = short_name(&shown);
+    for needed in ["text", "value"] {
+        if !methods.contains_key(needed) {
+            return Err(Diag::error(name_span, format!("`{short}` is `IFromTemplate`, and has no `{needed}`"))
+                .note("a template is made by a call of `text` for each piece and one of `value` for each value")
+                .hint(format!("`{}`", template_asked(short, needed))));
+        }
+    }
+    for func in written.iter().filter(|func| matches!(func.name.as_str(), "begin" | "text" | "value" | "join" | "end")) {
+        let sig = &methods[&func.name];
+        let plain = !sig.is_async && !sig.yields && sig.sources.is_empty();
+        let mutates = sig.this == Some(This::Ref) && sig.ret == Ty::Void && plain;
+        let place = |rest: &[Ty]| rest.is_empty() || rest == [Ty::Place];
+        let fits = match func.name.as_str() {
+            "begin" => sig.this.is_none() && sig.generics.is_empty() && sig.params == [Ty::TemplateText] && sig.ret == *this_ty && plain,
+            "text" => mutates && sig.generics.is_empty() && sig.params == [Ty::Read(Box::new(Ty::Str))],
+            "value" => match (sig.generics.as_slice(), sig.params.split_first()) {
+                ([param], Some((first, rest))) => mutates && *first == Ty::Read(Box::new(param.ty.clone())) && place(rest),
+                _ => false,
+            },
+            "join" => match sig.params.split_first() {
+                Some((first, rest)) => mutates && sig.generics.is_empty() && *first == Ty::Read(Box::new(this_ty.clone())) && place(rest),
+                None => false,
+            },
+            _ => mutates && sig.generics.is_empty() && sig.params.is_empty(),
+        };
+        if !fits {
+            return Err(Diag::error(func.name_span, format!("this is not the `{}` that `IFromTemplate` asks for", func.name))
+                .hint(format!("`{}`", template_asked(short, &func.name))));
+        }
+        if func.public {
+            return Err(Diag::error(func.name_span, format!("`{}` is a member of `IFromTemplate`, which only the compiler calls outside its module, so it is not `public`", func.name))
+                .note("a template is made by the compiler's calls, so a text made while the program runs never reaches the type as a piece")
+                .hint("take `public` away"));
+        }
+    }
+    Ok(())
+}
+
+/// The value written at `span` among the arguments of a call the compiler made of a template,
+/// once the call is checked, whatever it became.
+fn given_at(call: &Expr, span: Span) -> Option<&Expr> {
+    match &call.kind {
+        ExprKind::Method { args, .. } | ExprKind::Call { args, .. } => args.iter().find_map(|arg| match arg.span == span {
+            true => Some(arg),
+            false => given_at(arg, span),
+        }),
+        ExprKind::Borrow { expr, .. } if expr.span == span => Some(expr),
+        _ => None,
+    }
+}
+
+/// The text of a template between its quotes, as written: `order {order.id} placed`.
+fn template_written(src: &str, span: Span) -> String {
+    let written = &src[span.start..span.end];
+    let inner = written.trim_start_matches('$');
+    let quotes = inner.chars().take_while(|c| *c == '"').count().min(3);
+    let quotes = if quotes == 2 { 1 } else { quotes };
+    inner[quotes..inner.len().saturating_sub(quotes)].to_string()
+}
+
+/// A member of `IFromTemplate` as the interface asks for it (choice 3396).
+fn template_asked(short: &str, member: &str) -> String {
+    match member {
+        "begin" => format!("{short} begin(TemplateText template)"),
+        "text" => "void text(ref this, read string piece)".to_string(),
+        "value" => "void value<T>(ref this, read T value, Place place) where T : IFormattable".to_string(),
+        "join" => format!("void join(ref this, read {short} other, Place place)"),
+        _ => "void end(ref this)".to_string(),
     }
 }
 
@@ -9996,6 +10109,7 @@ struct Saved {
     /// `LOCKED`, `RAW` and `CFUNCS`.
     written: [usize; 3],
     tuples: usize,
+    templates: usize,
     pending: usize,
     called: usize,
     type_args: usize,
@@ -11100,7 +11214,13 @@ impl<'a> Checker<'a> {
         if crate::source::names_std(module_of(owner)) {
             return Diag::error(span, format!("`{}` keeps `{member}` to itself: its methods give what it holds", short_name(owner)));
         }
-        Diag::error(span, format!("`{member}` is not public: it stays inside the `{}` module", module_of(owner)))
+        let diag = Diag::error(span, format!("`{member}` is not public: it stays inside the `{}` module", module_of(owner)));
+        // Outside its module only the compiler calls a member of a type made from a template
+        // (choice 3396).
+        match self.names.from_template.contains(base_name(owner)) && matches!(member, "begin" | "text" | "value" | "join" | "end") {
+            true => diag.note(format!("`{}` is made from a template, and outside its module only the compiler calls `{member}`, so no text made while the program runs reaches it as a piece", short_name(base_name(owner)))),
+            false => diag,
+        }
     }
 
     /// The path of `Memory.offsetOf<T>(header.length)`: each name a field of the struct or union
@@ -12184,6 +12304,10 @@ impl<'a> Checker<'a> {
             // A number, a `bool`, a text that lasts for the run, a raw pointer, a value of C or a
             // const: nothing that borrows from a variable of the function.
             ExprKind::Int(..) | ExprKind::Float(..) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Char(_) | ExprKind::Interp(_) | ExprKind::Null | ExprKind::End => Vec::new(),
+            // A value made from a template keeps what its type keeps, by its own allocations
+            // (choice 3397): each value is only lent to `value` while it is called. The records
+            // last for the run.
+            ExprKind::Template { .. } | ExprKind::Record { .. } => Vec::new(),
             // What a lambda reaches it borrows only while it runs, within the call it is given
             // to (`lambda_args`): it keeps nothing.
             ExprKind::Lambda(_) => Vec::new(),
@@ -14820,6 +14944,7 @@ impl<'a> Checker<'a> {
             is_names: self.is_names.len(),
             written: [length(&LOCKED), length(&RAW), length(&CFUNCS)],
             tuples: TUPLES.with(|list| list.borrow().len()),
+            templates: TEMPLATES.with(|list| list.borrow().len()),
             pending: PENDING.with(|list| list.borrow().len()),
             called: CALLED.with(|list| list.borrow().len()),
             type_args: TYPE_ARGS.with(|list| list.borrow().len()),
@@ -14841,6 +14966,7 @@ impl<'a> Checker<'a> {
             list.with(|list| list.borrow_mut().truncate(length));
         }
         TUPLES.with(|list| list.borrow_mut().truncate(saved.tuples));
+        TEMPLATES.with(|list| list.borrow_mut().truncate(saved.templates));
         PENDING.with(|list| list.borrow_mut().truncate(saved.pending));
         CALLED.with(|list| list.borrow_mut().truncate(saved.called));
         TYPE_ARGS.with(|list| list.borrow_mut().truncate(saved.type_args));
@@ -16016,6 +16142,14 @@ impl<'a> Checker<'a> {
         }
         if found == *expected || found == Ty::Never {
             return Ok(());
+        }
+        // A `$"..."` kept in a variable is made into a type later, in the second slice of
+        // templates (choice 3397); for now it is written where the type is asked for.
+        if let (Ty::Fmt, Some(owner)) = (found.strip_borrow(), self.template_owner(expected)) {
+            let short = short_name(base_name(&owner)).to_string();
+            let text = &self.src[expr.span.start..expr.span.end];
+            return Err(Diag::error(expr.span, format!("`{text}` is a `$\"...\"` kept in a variable, and a `{short}` is made from one written where it is asked for"))
+                .hint(format!("write it as a `{short}`: `{short} {text} = $\"...\"`")));
         }
         // A tuple with names of its items goes where one without them goes, and back; two that
         // name them otherwise do not (choice 2758).
@@ -18193,9 +18327,17 @@ impl<'a> Checker<'a> {
             }
             expr.kind = ExprKind::Float(value.to_string(), to);
         }
+        // A `$"..."` where a type made from a template is asked for is made into one at once
+        // (choice 3397).
+        if let (ExprKind::Interp(_), Some(owner)) = (&expr.kind, expected.and_then(|ty| self.template_owner(ty))) {
+            return self.made_from_template(expr, &owner);
+        }
         match &mut expr.kind {
             // Put in after a function is checked; nothing is checked twice.
             ExprKind::Open { .. } | ExprKind::Within(_) => unreachable!("the opening of `shared checked` values comes after the check"),
+            ExprKind::Template { .. } => unreachable!("a template is made into a type by the checker, which checks nothing twice"),
+            ExprKind::Record { place: None, .. } => Ok(Ty::TemplateText),
+            ExprKind::Record { .. } => Ok(Ty::Place),
             // Put in by the checker with its type, where a literal leaves a field out.
             ExprKind::Zero(_) => unreachable!("a zero value is put in by the checker, which checks nothing twice"),
             // A lambda given where a `read Func` goes takes the type of the `Func`; its body is
@@ -22988,6 +23130,108 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The struct made from a template where `ty` is asked for (choice 3397): one that names
+    /// `IFromTemplate`, given as itself or lent.
+    fn template_owner(&self, ty: &Ty) -> Option<String> {
+        match ty {
+            Ty::Struct(name) if self.names.from_template.contains(base_name(name)) => Some(name.clone()),
+            Ty::Read(inner) => self.template_owner(inner),
+            _ => None,
+        }
+    }
+
+    /// `SqlText command = $"select * from orders where customer = {name}"`: the `$"..."` made
+    /// into the type at once (choices 3396-3403). Its record is written; `begin` makes the value
+    /// into a hidden local, `text` is called for each piece that is not empty and `value` for
+    /// each value, in the order they are written (`join` for a value of the type itself, when the
+    /// type has one), then `end`; the value is what the local holds. Each call is checked as any
+    /// is, so a value the `where` of `value` refuses is told at the value.
+    fn made_from_template(&mut self, expr: &mut Expr, owner: &str) -> Res<Ty> {
+        let span = expr.span;
+        let short = short_name(base_name(owner)).to_string();
+        let methods = self.methods_of(owner);
+        if !methods.contains_key("begin") {
+            return Err(Diag::error(span, format!("`{short}` has no `begin`, so a `$\"...\"` is not made into one"))
+                .note(format!("`{short}` is `IFromTemplate`, and is made from a template by a call of its `begin`, given the record of the template"))
+                .hint(format!("`{}`", template_asked(&short, "begin"))));
+        }
+        let takes_place = methods.get("value").is_some_and(|sig| sig.params.len() == 2);
+        let joins = methods.get("join").map(|sig| sig.params.len() == 2);
+        let ends = methods.contains_key("end");
+        let ExprKind::Interp(parts) = std::mem::replace(&mut expr.kind, ExprKind::Null) else { unreachable!("tested by the caller") };
+        let this_ty = Ty::Struct(owner.to_string());
+        let number = TEMPLATES.with(|list| list.borrow().len());
+        let places = parts
+            .iter()
+            .filter_map(|part| match part {
+                InterpPart::Expr(inner, spec) => Some(PlaceRecord { written: self.src[inner.span.start..inner.span.end].trim().to_string(), spec: *spec }),
+                InterpPart::Text(_) => None,
+            })
+            .collect();
+        TEMPLATES.with(|list| list.borrow_mut().push(TemplateRecord { text: template_written(self.src, span), span, places }));
+        let local = template_local(number);
+        let at = |kind: ExprKind, span: Span| Expr { kind, span, ty: Ty::Void, moved: false };
+        let record = |place: Option<usize>| at(ExprKind::Record { template: number, place }, span);
+        let mut args = vec![record(None)];
+        let mut callee = Callee::Plain;
+        self.static_call(owner, "begin", span, &mut args, &mut callee, span, false)?;
+        let begin = Expr { kind: ExprKind::Call { name: "begin".to_string(), name_span: span, args, callee }, span, ty: this_ty.clone(), moved: false };
+        self.scopes.push(Scope::default());
+        self.declare(&local, this_ty.clone(), span)?;
+        let mut calls = Vec::new();
+        let mut place = 0;
+        for part in parts {
+            let mut letter = None;
+            let (name, mut args, at_span) = match part {
+                InterpPart::Text(piece) if piece.is_empty() => continue,
+                InterpPart::Text(piece) => ("text", vec![at(ExprKind::Str(piece), span)], span),
+                InterpPart::Expr(inner, spec) => {
+                    let joined = joins.filter(|_| self.type_of_copy(&inner).is_some_and(|ty| *ty.strip_borrow() == this_ty));
+                    let given_place = match joined {
+                        Some(takes) => takes,
+                        None => takes_place,
+                    };
+                    if let (false, Some(spec)) = (given_place, spec) {
+                        let member = if joined.is_some() { "join" } else { "value" };
+                        return Err(Diag::error(spec.span, format!("`{short}` is given no width and no letter: its `{member}` takes no `Place`"))
+                            .note(format!("what follows a value in a `$\"...\"` is given to the type in its `Place`, and `{short}` writes each value as it is")));
+                    }
+                    let inner_span = inner.span;
+                    letter = spec.and_then(|spec| Some((spec.letter?.0, spec.span)));
+                    let mut args = vec![inner];
+                    if given_place {
+                        args.push(record(Some(place)));
+                    }
+                    place += 1;
+                    (if joined.is_some() { "join" } else { "value" }, args, inner_span)
+                }
+            };
+            let recv = Box::new(at(ExprKind::Var(local.clone()), span));
+            let mut call = at(ExprKind::Method { recv, name: name.to_string(), name_span: at_span, args: std::mem::take(&mut args), callee: Callee::Plain }, at_span);
+            self.expr(&mut call, None)?;
+            // A letter is checked against the type of the value, as in any `$"..."` (choice
+            // 3400).
+            if let Some((letter, letter_span)) = letter {
+                if let Some(value) = given_at(&call, at_span) {
+                    self.format_letter(&value.ty.strip_borrow().clone(), letter, letter_span, value)?;
+                }
+            }
+            calls.push(call);
+        }
+        if ends {
+            let recv = Box::new(at(ExprKind::Var(local.clone()), span));
+            let mut call = at(ExprKind::Method { recv, name: "end".to_string(), name_span: span, args: Vec::new(), callee: Callee::Plain }, span);
+            self.expr(&mut call, None)?;
+            calls.push(call);
+        }
+        // The value is moved out of the local, which is gone with the template.
+        let mut made = at(ExprKind::Var(local.clone()), span);
+        self.expr(&mut made, Some(&this_ty))?;
+        self.pop_scope(false)?;
+        expr.kind = ExprKind::Template { local, begin: Box::new(begin), calls };
+        Ok(this_ty)
+    }
+
     /// The type of an expression, found by reading a copy of it, with the checker and what it
     /// noted put back as they were (choice 3036): a place is looked at, not read, so a field of a
     /// borrow moves nothing. `None` when it is no value.
@@ -23361,7 +23605,7 @@ impl<'a> Checker<'a> {
                 None => diag,
             });
         };
-        if !sig.public && !self.inside(owner) {
+        if !sig.public && !self.inside(owner) && !made_from_record(args) {
             return Err(self.not_public(name, owner, name_span));
         }
         self.names.note(name_span, || Meant::Member { owner: owner.to_string(), name: name.to_string() });
@@ -23531,7 +23775,7 @@ impl<'a> Checker<'a> {
                 None => diag,
             });
         };
-        if !sig.public && !self.inside(owner) {
+        if !sig.public && !self.inside(owner) && !made_from_record(args) {
             return Err(self.not_public(name, owner, name_span));
         }
         // Noted before its arguments are counted: a call being written has too few, and the
@@ -26324,7 +26568,7 @@ impl<'a> Checker<'a> {
                     .hint(format!("add `IClonable` to the definition, and the language makes it: `{} : IClonable`", short_name(owner))));
             }
             if let Some(sig) = self.methods_of(owner).get(name) {
-                if !sig.public && !self.inside(owner) {
+                if !sig.public && !self.inside(owner) && !made_on_template(recv) {
                     return Err(self.not_public(name, owner, name_span));
                 }
                 // Noted before its arguments are counted (choice 2532), as a function of a type is.
@@ -26999,6 +27243,27 @@ impl<'a> Checker<'a> {
             }
             (Ty::TextIter(_), _) => Err(Diag::error(name_span, format!("`{target}` has no method `{name}`"))
                 .note("it has `next()`, and `for` goes over it")),
+            // What a template's record gives (choices 3398, 3404).
+            (Ty::TemplateText, "text" | "file") | (Ty::Place, "written" | "letter") => {
+                arity(0)?;
+                Ok(Ty::Str)
+            }
+            (Ty::TemplateText, "line") | (Ty::Place, "index" | "width") => {
+                arity(0)?;
+                Ok(Ty::Int(IntTy::Int))
+            }
+            (Ty::Place, "template") => {
+                arity(0)?;
+                Ok(Ty::TemplateText)
+            }
+            // The text of a value as the template writes it at this place, with its width and
+            // its letter: what `$"{value,8:F2}"` writes (choice 3404).
+            (Ty::Place, "format") => {
+                arity(1)?;
+                let ty = self.looked(&mut args[0], None, "format")?;
+                self.printable(&ty, args[0].span)?;
+                Ok(Ty::Str)
+            }
             (Ty::Formatter, "write") => {
                 arity(1)?;
                 if !writable {
@@ -28143,6 +28408,8 @@ fn parts(expr: &Expr) -> Vec<Part<'_>> {
                 }
             }
         }
+        ExprKind::Template { begin, calls, .. } => list.extend(std::iter::once(&**begin).chain(calls).map(Part::Expr)),
+        ExprKind::Record { .. } => {}
         ExprKind::Collection { args, items, .. } => {
             let given = items.iter().flatten().flat_map(|item| &item.values);
             list.extend(args.iter().chain(given).map(Part::Expr));

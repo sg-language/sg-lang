@@ -24,7 +24,7 @@ for	keyword	Keywords	goes over the numbers of a range or the items of a collecti
 from	keyword	Keywords	names where a borrow comes from: after the parameters of a function, the ones its result can come from, from a, b; in the <> of a type that carries a borrow, its source, struct Cursor<from source>		https://sg-lang.org/reference/#n-from
 if	keyword	Keywords	runs a block when a condition holds	if	https://sg-lang.org/reference/if
 in	keyword	Keywords	stands between the name and the items in a for	in	https://sg-lang.org/reference/in
-interface	keyword	Keywords	what a type can do: nine of the language, named after the colon of a type, and those a program declares itself, which are types of values too	interface	https://sg-lang.org/reference/interface
+interface	keyword	Keywords	what a type can do: those of the language, named after the colon of a type, and those a program declares itself, which are types of values too	interface	https://sg-lang.org/reference/interface
 is	keyword	Keywords	tests whether a value is one variant, or null, and names what it carries	is	https://sg-lang.org/reference/is
 lock	keyword	Keywords	a short block that alone touches a locked value; it waits for no other lock, task or channel	lock	https://sg-lang.org/reference/lock
 locked	keyword	Keywords	shared locked T: a value that tasks reach only inside a lock	locked	https://sg-lang.org/reference/locked
@@ -205,6 +205,7 @@ P384	library type	Types of the library	a type of the library, in Signatures and 
 Path	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#path
 Percent	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#percent
 Pipeline	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#pipeline
+Place	library type	Types of the library	a type of the library, in What every type has		https://sg-lang.org/library/types#place
 PrivateKey	library type	Types of the library	a type of the library, in Signatures and key exchange		https://sg-lang.org/library/signatures
 Process	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#process
 ProcessChange	library type	Types of the library	a type of the library, in Shells and terminals		https://sg-lang.org/library/shells#on-command-process-and-pipeline
@@ -240,6 +241,7 @@ Task	library type	Types of the library	a type of the library, in Tasks		https://
 TaskGroup	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#taskgroup
 TcpListener	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#tcplistener
 TcpStream	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#tcpstream
+TemplateText	library type	Types of the library	a type of the library, in What every type has		https://sg-lang.org/library/types#templatetext
 Terminal	library type	Types of the library	a type of the library, in Shells and terminals		https://sg-lang.org/library/shells#jobs-and-the-terminal
 TerminalSize	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#a-raw-terminal
 TextError	library type	Types of the library	a type of the library, in Memory and C		https://sg-lang.org/library/memory#cstring
