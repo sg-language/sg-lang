@@ -297,8 +297,8 @@ WHAT THE COMPILER REFUSES
             |          ^^^^^^
            hint: use `scores` as it is
 
-     A value with one owner is borrowed with read scores where it is needed,
-     or var view = read scores.
+     A value with one owner needs no block: it is lent as it is written where
+     a read T is declared, and var view = read scores keeps a borrow of it.
 
    A borrow of a checked value kept in a variable
          void main() {

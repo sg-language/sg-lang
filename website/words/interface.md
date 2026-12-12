@@ -584,9 +584,10 @@ void main() {
 27
 ```
 
-`twice` and `enlarge` are compiled once, and take a `Square` or a `Circle`: `read square` goes where a
-`read IShape` is asked for. The list owns two shapes of two types, and `shape.area()` in `total` runs the
-`area` of the type behind each. `last.grow(1.0)` changes the circle through its owner.
+`twice` and `enlarge` are compiled once, and take a `Square` or a `Circle`: `square` is lent as it is written
+where a `read IShape` is asked for, and `ref square` where a `ref IShape` is. The list owns two shapes of two
+types, and `shape.area()` in `total` runs the `area` of the type behind each. `last.grow(1.0)` changes the
+circle through its owner.
 
 ### A wrapper over any reader, and a value under its interface
 

@@ -56,7 +56,7 @@ A hint whose code is certain is a fix: the editor offers it as a quick fix, and 
 conversion, `(int)seats`; `.clone()` of a text that is only borrowed; `_ = ` before a value dropped on purpose;
 a missing `use`; and the hints of the syntax that name what to write, such as `count += 1` for `count++`, `&&`
 for `and`, `5.0` for `5.` and `}}` for a `}` alone in a text with `{ }`; and the hints of the checker that name the
-code for the place of the mistake, such as `read names` for a list given where a borrow goes, `count != 0` for a
+code for the place of the mistake, such as `names` for a `read names` written at a call, `count != 0` for a
 number written as a condition, `x.isNaN()` for `x == double.NaN`, `await` before a call that is awaited where it
 is written, and `readText` for `readAll`; and the hints whose code goes in another place: `Point : IEquatable` in
 the definition of a type that lacks it, `ref` for the `read` of a parameter through which a value is changed, the

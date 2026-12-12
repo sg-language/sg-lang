@@ -14,7 +14,7 @@ learn: ../docs/learn/book/07-ownership.md#pointers-t-and-new
 | `new x` | puts `x` on the heap and gives its `T*` |
 | `T*?` | the same, or `null`: a link that may be missing |
 | `p.field`, `p.method()` | a field or a method of the value it points to |
-| `read p`, `ref p` | a borrow of the value, where a `read T` or a `ref T` goes |
+| `p`, `ref p` | lends the value it points to, where a `read T` or a `ref T` goes |
 | `var q = p` | moves the pointer; `p` is not used after |
 | `node.next.take()` | the pointer in a `T*?` field, with `null` left in its place |
 | `shared T`, `weak T` | several owners, and a look that owns nothing: see `shared` |

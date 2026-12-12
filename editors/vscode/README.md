@@ -35,7 +35,8 @@ names (where a value was moved) is a link. A hint whose code is certain comes as
 quick fix (the light bulb, or Ctrl+. / Cmd+.): a conversion `(int)x`, `.clone()` of a text that is
 only borrowed, `_ = ` before a value dropped on purpose, a missing `use` line, and the hints of the
 syntax and of the checker that name what to write (`count += 1` for `count++`, `&&` for `and`,
-`read names` where a borrow goes, `count != 0` for a number as a condition), and of the code that
+`names` for a `read names` written where the list is lent already, `count != 0` for a number as a
+condition), and of the code that
 goes in another place (`Point : IEquatable` in the definition, `ref` for the `read` of a parameter
 through which a value is changed). A type that names an interface of the program and lacks methods
 of it has the quick fix `sg: implement `IShape``, which writes every missing method with the body

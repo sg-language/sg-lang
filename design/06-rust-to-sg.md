@@ -411,7 +411,7 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 | `std::io::Error::last_os_error()` | `IoError.fromCode(C.lastError())` | built | The system's last error: `errno` on Linux and macOS, `GetLastError` on Windows; `C.setLastError(n)` sets it. Each call of C keeps it as it left it, beside `errno` |
 | `#[cfg(windows)] extern "system" { fn Sleep(ms: u32); }` | `extern { void Sleep(uint ms) }`, called in `if OperatingSystem.isWindows() { ... }` | built | Declared on every system; a function of C called only in the branch of another system is not linked there |
 | `std::io::Error::from_raw_os_error(errno())`, `errno::set_errno` | `IoError.fromErrno(C.errno())`, `C.setErrno(n)` | built | No `unsafe`; `errno` is read right after the call it belongs to. Rust has one function for both numbers, which on Windows differ; `IoError.fromCode(C.errno())` is an error |
-| `CString::new(s)?`, `c.as_ptr()` | `try CString.from(s)`, `read c` as an argument | built | A zero byte inside is a `TextError` at its position |
+| `CString::new(s)?`, `c.as_ptr()` | `try CString.from(s)`, `c` as an argument (`read c` after the `...` of a function of C) | built | A zero byte inside is a `TextError` at its position |
 | `CStr::from_ptr(p).to_str()?.to_owned()` | `try unsafe string.fromCString(p)` | built | Copies and checks the UTF-8 |
 | `v.as_mut_ptr()`, `v.as_ptr()` | `v.pointer()` | built | Only as an argument of a C function, on a list, an array or a slice of plain data; it counts as a `ref` of `v` for the call |
 | `libc::malloc` / `libc::free` beside `Box` | `Memory.allocate` / `Memory.free` | built | One allocator: what C gives with `malloc` goes back with `Memory.free` |

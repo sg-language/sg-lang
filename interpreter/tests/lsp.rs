@@ -278,6 +278,10 @@ fn fixes_give_code_that_compiles() {
         ("cast", "void main() {\n    long big = 5\n    int small = big + 1\n    print(small)\n}\n"),
         ("clone", "string own(read string name) {\n    return name\n}\n\nvoid main() {\n    print(own(\"ada\"))\n}\n"),
         ("dropped", "int answer() {\n    return 42\n}\n\nvoid main() {\n    answer()\n}\n"),
+        // A `read` written where the value is lent already, at a call and at a side of an operator
+        // (choices 3355 and 3361): the fix takes the word out.
+        ("read_at_a_call", "nint length(read string text) {\n    return text.length()\n}\n\nvoid main() {\n    var name = \"ada\".clone()\n    print(length(read name))\n}\n"),
+        ("read_at_a_side", "void main() {\n    var a = \"ada\".clone()\n    var b = \"bob\".clone()\n    print(read a == b)\n}\n"),
     ];
     let mut client = Client::start();
     for (name, text) in programs {

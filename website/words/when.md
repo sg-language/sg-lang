@@ -28,9 +28,9 @@ needs arms that take every value without a condition: most often the same patter
 with `when` under an arm that already takes all its values can never run, and is an error.
 
 The condition only looks. It cannot move a value, since the arms below still need it when the condition fails;
-it reads, or lends with `read`. With `or`, the condition is computed once, with the names of the first pattern
-that fits. Below `null when ...`, a name is still a `T?`: only an arm `null` without a condition takes `null`
-away.
+it reads, or gives the value to what takes it as `read`. With `or`, the condition is computed once, with the
+names of the first pattern that fits. Below `null when ...`, a name is still a `T?`: only an arm `null` without
+a condition takes `null` away.
 
 In a `lock` block, `when` makes the task wait. The condition is computed under the lock; while it fails, the
 lock is let go and the task sleeps, and it looks again each time a `lock` block on the same value ends. Then the
@@ -254,7 +254,8 @@ void main() {
 kept hello
 ```
 
-The condition lends `body` with `read`; the arm then owns it and gives it away.
+The condition only looks at `body`, which `isLong` takes as a `read string`; the arm then owns it and gives
+it away.
 
 ### Waiting under a lock
 
@@ -400,7 +401,7 @@ error: `body` cannot be moved in a `when` condition
   --> example.sg:14:30
  14 |         Text(body) when keep(body) => print("kept")
     |                              ^^^^
-  hint: a condition only looks: lend the value with `read`, or test it inside the arm
+  hint: a condition only looks: give the value to what takes it as `read`, or test it inside the arm
 ```
 
 ### A name below `null when`

@@ -48,9 +48,10 @@ call where the `Func` returns nothing, `o => total += o.amount`) or a block that
 variables around it, and `this`, for as long as the call runs: a variable it only reads is lent to the call as
 `read`, one it changes as `ref`, as if it were one more argument, so nothing else changes them meanwhile and the
 lambda moves none of them out. `return` and `try` leave the lambda, `break` and `continue` only a loop of its
-own, and it does not `await` (one given to a `read async Func` may, below). A named function goes to such a parameter by its name, `count(xs, isOdd)`; a
-`Func` in a variable is lent, `read f`. The function given one calls it, or gives it on as it is to another
-`read Func` parameter, and does nothing else with it, since it cannot tell a lambda from a named function.
+own, and it does not `await` (one given to a `read async Func` may, below). A named function goes to such a
+parameter by its name, `count(xs, isOdd)`; a `Func` in a variable goes by its name too, `count(xs, f)`, and is
+lent. The function given one calls it, or gives it on as it is to another `read Func` parameter, and does
+nothing else with it, since it cannot tell a lambda from a named function.
 
 A `read async Func<...>` is a parameter of an async function, and nothing else: a function lent to the call that
 may wait. The function awaits it where it calls it, `await attempt(i)`, or gives it on as it is to another

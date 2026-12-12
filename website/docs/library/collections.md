@@ -438,10 +438,11 @@ It prints:
 
 ## Slices
 
-A slice is a window on the items of a list, an array or another slice. `read xs` and `ref xs` give one where a
-slice is expected, and so does a range: `xs[a..b]`, `xs[..b]`, `xs[a..]`, `xs[..]`, and `ref xs[a..b]` to write
-through. An end counted from the end is written `^n`: `xs[..^1]` is every item but the last, `xs[^3..]` the last
-three. A function that takes `read T[]` takes a list and an array alike.
+A slice is a window on the items of a list, an array or another slice. A list or an array given where a `read
+T[]` is declared is lent as one, `ref xs` gives one to write through, and so does a range: `xs[a..b]`,
+`xs[..b]`, `xs[a..]`, `xs[..]`, and `ref xs[a..b]` to write through. An end counted from the end is written
+`^n`: `xs[..^1]` is every item but the last, `xs[^3..]` the last three. A function that takes `read T[]` takes a
+list and an array alike.
 
 Two windows of one place go together when they share no item, one of them written through or both, as Rust's
 `split_at_mut` gives them: `var left = ref xs[..k]` beside `var right = ref xs[k..]`, or `merge(ref xs[..mid],

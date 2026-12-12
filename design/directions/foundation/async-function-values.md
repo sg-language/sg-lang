@@ -160,7 +160,7 @@ There are three ways among them.
    (2938): its frame does not lie in its caller's, so no circle of sizes is made. Only calls by name make the
    circle, and the error stays for them.
 
-6. **A value is lent on** to a `read async Func` parameter as a `Func` in a variable is, `read handler`; the
+6. **A value is lent on** to a `read async Func` parameter as a `Func` in a variable is, by its name, `handler`; the
    copy made for that call awaits through the record.
 
 ## The rules that follow calls

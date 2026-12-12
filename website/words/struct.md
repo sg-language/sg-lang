@@ -216,8 +216,9 @@ Morning
 ["Encore"]
 ```
 
-`read mix` lends the playlist, list and all, without copying. `var songs = mix.songs` moves the list out of
-the field: `mix.name` can still be used, but `mix` as a whole cannot until `mix.songs` has a value again.
+`totalLength` takes a `read Playlist`, so `mix` is lent to it, list and all, without copying. `var songs =
+mix.songs` moves the list out of the field: `mix.name` can still be used, but `mix` as a whole cannot until
+`mix.songs` has a value again.
 
 ### Layout: `packed` and `align`
 
