@@ -1,0 +1,37 @@
+a byte after the certificate: the certificate cannot be read: the bytes are not one SEQUENCE of DER
+the certificate cut short: the certificate cannot be read: the bytes are not one SEQUENCE of DER
+a length in more bytes than it needs: the certificate cannot be read: the bytes are not one SEQUENCE of DER
+version 4: the certificate cannot be read: the version of the certificate is not 1, 2 or 3
+extensions in a certificate of version 1: the certificate cannot be read: the certificate has extensions, and is not of version 3
+the two algorithms differ: the certificate cannot be read: the two algorithms of the signature the certificate names differ
+signed with SHA-1 (read, refused when checked): read
+a time with an offset: the certificate cannot be read: a UTCTime of the validity is not YYMMDDHHMMSSZ
+a time of month 13: the certificate cannot be read: a time of the validity is not a time of the calendar
+a time of 31 February: the certificate cannot be read: a time of the validity is not a time of the calendar
+a time without seconds: the certificate cannot be read: a UTCTime of the validity is not YYMMDDHHMMSSZ
+a time of digits that are not: the certificate cannot be read: a time of the validity is not digits that end in `Z`
+a time of the year 9999 (read): read
+a time that is a PrintableString: the certificate cannot be read: a time of the validity is neither a UTCTime nor a GeneralizedTime
+an extension twice: the certificate cannot be read: the certificate has an extension twice
+critical written FALSE: the certificate cannot be read: the critical flag of an extension is not TRUE as DER writes it
+an alternative name not ASCII: the certificate cannot be read: a name of DNS of the certificate is not printable ASCII
+an address of 5 bytes: the certificate cannot be read: an address of the alternative names is neither 4 nor 16 bytes
+no alternative names in their SEQUENCE: the certificate cannot be read: the alternative names are not a SEQUENCE of names
+a length of path for a certificate that is not a CA: the certificate cannot be read: the basic constraints bound the length of path of a certificate that is not a CA
+cA written FALSE: the certificate cannot be read: the flag cA of the basic constraints is not TRUE as DER writes it
+a negative length of path: the certificate cannot be read: the length of path of the basic constraints is not a number from 0 up
+a key usage of no bits: the certificate cannot be read: the key usage is not a BIT STRING that holds a bit
+no uses in the extended key usage: the certificate cannot be read: the extended key usage is not a SEQUENCE of uses
+the id of the subject's key critical: the certificate cannot be read: the certificate marks critical an extension RFC 5280 never marks so
+the access to the authority's information empty: the certificate cannot be read: the access to the authority's information is not a SEQUENCE of at least one
+a constraint of names with a minimum: the certificate cannot be read: a constraint of names has a minimum or a maximum, which RFC 5280 leaves out
+constraints of names empty: the certificate cannot be read: the constraints of names are not a SEQUENCE that holds some
+a constraint of addresses of 5 bytes: the certificate cannot be read: a constraint of addresses is neither 8 nor 32 bytes
+an unknown extension, critical (read, refused when checked): read
+no subject, and alternative names not critical: the certificate cannot be read: the certificate names no subject, and its alternative names are not marked critical
+no subject, and alternative names critical (read): read
+a CA that names no subject: the certificate cannot be read: the certificate of a CA names no subject
+an issuer's unique id (read): read
+an issuer's unique id in version 1: the certificate cannot be read: the certificate has an issuer's unique id that is not read
+more after the extensions: the certificate cannot be read: the TBSCertificate holds more after its extensions
+a signature of bits unused: the certificate cannot be read: the signature of the certificate is not a BIT STRING of whole bytes

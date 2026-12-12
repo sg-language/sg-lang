@@ -1,0 +1,129 @@
+// The check of a chain of certificates against the cases of x509-limbo (github.com/C2SP/x509-limbo,
+// under the Apache licence 2.0), written by `tools/limbo.py` (choice 3378): those not of BetterTLS,
+// and one in twenty of BetterTLS's. A line `c` gives a certificate as the base64 of its DER; a line
+// `t` a case: its id, the time it is checked at (`-` for now), the name, whether the chain is
+// taken, the roots, the certificates sent with the first, the first, and why SG answers otherwise
+// where it does (`-` where it does not). A line `s` is a case SG cannot ask, and why.
+//
+// Each case SG answers as x509-limbo expects is counted; each it answers otherwise is written
+// with its reason, or as `WRONG` where it has none, and one with a reason that SG now answers as
+// expected as `FIXED`, so that the list of reasons stays true.
+
+Result<void, IoError> main() {
+    var pems = List<string>()
+    var readable = List<bool>()
+    var ders = List<List<byte>>()
+    string line = ""
+    int agreed = 0
+    int known = 0
+    int wrong = 0
+    int skipped = 0
+    while try Stdin.readLine(ref line) {
+        if line.startsWith("c ") {
+            var der = Base64.decode(line[2..]) ?? List<byte>()
+            match Certificate.fromDer(der[..]) {
+                Ok(certificate) => {
+                    pems.add(certificate.toPem())
+                    readable.add(true)
+                }
+                Error(_) => {
+                    pems.add("")
+                    readable.add(false)
+                }
+            }
+            ders.add(der)
+            continue
+        }
+        if line.startsWith("s ") {
+            skipped += 1
+            continue
+        }
+        var parts = List<string>()
+        for part in line.split(" ") {
+            parts.add(part.clone())
+        }
+        string id = parts[1].clone()
+        bool expected = parts[4] == "SUCCESS"
+        string reason = ""
+        for i in 8..parts.length() {
+            if reason.length() > 0 {
+                reason.write(" ")
+            }
+            reason.write(parts[i])
+        }
+        // A certificate that is not read fails the case: SG takes no chain it cannot read.
+        bool taken = true
+        string got = ""
+        var rootsPem = ""
+        if parts[5] != "-" {
+            for n in parts[5].split(",") {
+                nint at = int.parse(n) ?? 0
+                if !readable[at] {
+                    taken = false
+                    got = "a root is not read"
+                }
+                rootsPem.write(pems[at])
+            }
+        }
+        var chainPem = ""
+        nint leaf = int.parse(parts[7]) ?? 0
+        if !readable[leaf] {
+            taken = false
+            got = "the certificate is not read"
+        }
+        chainPem.write(pems[leaf])
+        if parts[6] != "-" {
+            for n in parts[6].split(",") {
+                nint at = int.parse(n) ?? 0
+                if !readable[at] {
+                    taken = false
+                    got = "an intermediate is not read"
+                }
+                chainPem.write(pems[at])
+            }
+        }
+        if taken {
+            var at = DateTime.now()
+            if parts[2] != "-" {
+                at = DateTime.fromUnixSeconds(long.parse(parts[2]) ?? 0)
+            }
+            match Roots.fromPem(rootsPem) {
+                Ok(roots) => {
+                    match Certificate.fromPem(chainPem) {
+                        Ok(chain) => {
+                            match roots.check(chain, parts[3], at) {
+                                Ok() => got = "taken"
+                                Error(e) => {
+                                    taken = false
+                                    got = $"{e}".toString()
+                                }
+                            }
+                        }
+                        Error(e) => {
+                            taken = false
+                            got = $"{e}".toString()
+                        }
+                    }
+                }
+                Error(e) => {
+                    taken = false
+                    got = $"{e}".toString()
+                }
+            }
+        }
+        if taken == expected {
+            if reason != "-" {
+                print($"FIXED {id}: {got}")
+            }
+            agreed += 1
+        } else if reason != "-" {
+            print($"known {id} ({got}): {reason}")
+            known += 1
+        } else {
+            print($"WRONG {id}: expected {parts[4]}, got {got}")
+            wrong += 1
+        }
+    }
+    print($"{agreed} cases answered as expected, {known} otherwise for a known reason, {wrong} wrong, {skipped} not asked")
+    return Ok()
+}

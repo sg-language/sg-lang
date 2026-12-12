@@ -8,14 +8,15 @@ std.internal` is told so ([choice 3350](../../../../design/decisions/2026-12-11.
 of a file name it.
 
 What is here is what more than one part of `std` reads, and what a program is not promised: a program reads a
-key with `PrivateKey.fromPem`, not with a parser of its own. The server and the client of TLS will read their
-certificates with the same reader.
+key with `PrivateKey.fromPem`, not with a parser of its own. `std.tls` reads certificates with the same reader
+(choice 3376).
 
 ## What is here
 
 Each file is read for a file of `std` that names one of its types.
 
-- `der.sg`: `DerReader`, the reader of DER (ITU-T X.690) that `std.crypto` reads keys with. It holds places in
+- `der.sg`: `DerReader`, the reader of DER (ITU-T X.690) that `std.crypto` reads keys with and `std.tls`
+  certificates. It holds places in
   the bytes, not the bytes, so a copy of it looks ahead: an element of a tag (`next`), any element passed over
   (`skip`), an INTEGER that is not negative (`unsigned`) or a small one (`small`), a BIT STRING of whole bytes
   under its tag or an IMPLICIT one (`wholeBits`), and the contents of an OBJECT IDENTIFIER compared to the

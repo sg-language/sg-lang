@@ -83,11 +83,12 @@ above check the program again in the interpreter for each input.
 | `commandline` | a command line, a word a line, read by a declaration with a flag, an option, a word in its place, the words left and `--version`, and the help |
 | `http` | through a stream in memory (choice 3007, in place of the connection on 127.0.0.1 of 2680): an `HttpConnection` reads the input after its first byte as the requests of a client, looks at the method, target, host, version and headers of each, reads its body and answers it, until the input ends or a write fails. The first byte chooses the default limits or limits small enough to be reached; how many bytes a read gives at most (all there is room for, 1, 7 or 64); the calls that wait on the thread or the async ones; the form of the first answer, each request after taking the next (a body of a known length, 17,000 bytes begun with their length and written as one part, a body in two parts begun without a length, and one begun with a length of 10 and ended after 4 bytes); and whether the writes fail as if the client had gone, at once or past 50 or 300 bytes |
 | `crypto` | any bytes read as the DER of a private key and of a public key, and as a text of PEM of each; what is refused is `CryptoError.Key` with a message, and what is read is written back by `toDer` and `toPem` and read again as the same key; the bytes, in a block of PEM written with their Base64 under `PRIVATE KEY`, `EC PRIVATE KEY` and `RSA PRIVATE KEY`, give the key or the refusal `fromDer` gives, and a public key `fromDer` gives is given by one of `PUBLIC KEY` and `RSA PUBLIC KEY` (choices 3347 to 3353, and 3371 for RSA). Its first corpus is the public keys of Wycheproof, the keys of RSA read and refused by `ok_rsa_keys_refused`, and the keys of `ok_key_files` and `ok_rsa` |
+| `tls` | any bytes read as the DER of a certificate and as a block of PEM `CERTIFICATE`; what is refused is `CertificateError.Unreadable` with a message, and what is read gives back its bytes by `toDer` and `toPem`, its names, its times and its key; it is checked as a chain of itself under itself as the root, for its first name, a name it does not have and an address, at the start of its time, a second later and past its end; the input cut before each byte `0x30` is read as two certificates, the first checked under the second as its root (choices 3376 to 3378). Its first corpus is the certificates of `ok_limbo`, each alone and with the next, those of `ok_certificate` and those `ok_certificate_refused` refuses |
 
 What counts as a finding: a panic of the program (the modules give a `Result`, never a panic, for
 what they are given), a report of a sanitizer, a leak, more than 2 GB or more than 10 seconds.
 
-    fuzz/compiled.sh json 3600      # json, encoding, unicode, commandline, http or crypto, and how many seconds; JOBS=6 by default
+    fuzz/compiled.sh json 3600      # json, encoding, unicode, commandline, http, crypto or tls, and how many seconds; JOBS=6 by default
 
 It runs in the image of `Containerfile`, which has Clang with libFuzzer, builds `sg` in the volume
 (`/data/target-sg`), and keeps the corpus and what is found in `/data/corpus/compiled-<module>`
@@ -95,6 +96,12 @@ and `/data/artifacts/compiled-<module>`. The program is linked with the built-in
 which the check of a product of two `long`s calls, and `lsan.supp` keeps LeakSanitizer from telling
 of what the process that hands out the jobs keeps to its end, in libstdc++, which no program of SG
 uses.
+
+A run is killed ten minutes past the seconds asked. When a machine stalls, an input passes the 10
+seconds without being slow, and the handler that reports it can hang in the lock of the allocator if
+the alarm came inside `malloc`; the process that hands out the jobs waits for its merges, and would
+wait for ever. A timeout is a finding when the input is slow again alone, with `./fuzz <input>` in
+the image or the program built with `sg build`.
 
 ## Fuzzing for differences
 

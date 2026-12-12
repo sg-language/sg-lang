@@ -1,0 +1,56 @@
+2 certificates, for ["api.example.com", "*.example.org", "mixed.example.net", "192.0.2.1", "2001:db8::1"]
+from 2026-01-01T00:00:00Z to 2036-01-01T00:00:00Z
+api.example.com: taken
+API.Example.COM: taken
+api.example.com.: taken
+www.example.org: taken
+mixed.example.net: taken
+192.0.2.1: taken
+2001:db8::1: taken
+2001:0db8:0:0::1: taken
+example.com: NotForName
+example.org: NotForName
+a.b.example.org: NotForName
+192.0.2.2: NotForName
+::1: NotForName
+fe80::1%1: NotForName
+bad name: NotForName
+: NotForName
+*.example.org: NotForName
+café.example.org: NotForName
+-- each reason
+expired: Expired
+future: NotYetValid
+server in 2037: Expired
+client: NotForServers
+no uses named: taken
+critical: UnknownCriticalExtension
+sha1: AlgorithmRefused
+signed by a server: ConstraintBroken
+signed by a CA whose key may not: ConstraintBroken
+below a length of path of 0: ConstraintBroken
+no intermediate: NoPathToRoot
+another root: NoPathToRoot
+the intermediate as the root: taken
+the chain in another order: taken
+a signature changed: BadSignature
+-- constraints of names
+inside: taken
+inside, by address: taken
+outside: ConstraintBroken
+refused: ConstraintBroken
+a wildcard over a name refused: ConstraintBroken
+a name of mail under a constraint of mail: ConstraintBroken
+no name of mail under it: taken
+-- other algorithms
+Ed25519: taken
+RSA with PSS: taken
+RSA with PKCS #1 and SHA-512: taken
+-- reading
+forever: until 2262-04-11T23:47:15Z, taken
+one root: read
+a key: the certificate cannot be read: the PEM holds no certificate, only `PUBLIC KEY`
+no PEM: the certificate cannot be read: the text is not PEM: it has no line `-----BEGIN <label>-----`
+no bytes: the certificate cannot be read: the bytes are not one SEQUENCE of DER
+no chain: the certificate cannot be read: the chain holds no certificate
+true false

@@ -115,6 +115,8 @@ C	library type	Types of the library	a type of the library, in Memory and C		http
 CancellationSource	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#cancellationsource-and-cancellationtoken
 CancellationToken	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#cancellationsource-and-cancellationtoken
 Cancelled	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#cancellationsource-and-cancellationtoken
+Certificate	library type	Types of the library	a type of the library, in Certificates		https://sg-lang.org/library/certificates
+CertificateError	library type	Types of the library	a type of the library, in Certificates		https://sg-lang.org/library/certificates
 CFunc	library type	Types of the library	a pointer to a function as C calls it: an export function of SG or a function of C, called inside unsafe, and null where C has none	cfunc	https://sg-lang.org/reference/cfunc
 ChaCha20Poly1305	library type	Types of the library	a type of the library, in Encryption		https://sg-lang.org/library/crypto
 Channel	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#channelt-and-sendert
@@ -216,6 +218,7 @@ RegexError	library type	Types of the library	a type of the library, in Regular e
 RegexErrorKind	library type	Types of the library	a type of the library, in Regular expressions		https://sg-lang.org/library/regex#a-pattern-of-the-program-and-one-made-when-it-runs
 RegexMatch	library type	Types of the library	a type of the library, in Regular expressions		https://sg-lang.org/library/regex#matches-and-groups
 Result	library type	Types of the library	a type of the library, in What every type has		https://sg-lang.org/library/types#resultt-e
+Roots	library type	Types of the library	a type of the library, in Certificates		https://sg-lang.org/library/certificates
 SecureRandom	library type	Types of the library	a type of the library, in Random numbers		https://sg-lang.org/library/random#securerandom
 SeekFrom	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#one-file-read-and-written
 Sender	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#channelt-and-sendert
@@ -255,6 +258,7 @@ ZipMethod	library type	Types of the library	a type of the library, in Zip archiv
 ZipReader	library type	Types of the library	a type of the library, in Zip archives		https://sg-lang.org/library/zip#reading
 ZipWriter	library type	Types of the library	a type of the library, in Zip archives		https://sg-lang.org/library/zip#writing
 Zlib	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression
+Certificates	module	Modules of the library	Certificate, Roots and CertificateError, certificates of X.509 read from PEM and DER, and a chain of them checked against the roots a program trusts		https://sg-lang.org/library/certificates
 Collections	module	Modules of the library	arrays, slices, List, HashMap and HashSet, with all their methods		https://sg-lang.org/library/collections
 Compression	module	Modules of the library	Deflate, Zlib and Gzip, both ways, at once or as a stream; zlib's bytes at every level, and a limit on what is opened		https://sg-lang.org/library/compression
 CRC-32 and Adler-32	module	Modules of the library	Crc32, the checksum of gzip, PNG and ZIP, and Adler32, the checksum of zlib, at once or piece by piece		https://sg-lang.org/library/checksum

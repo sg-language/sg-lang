@@ -1,0 +1,40 @@
+known rfc5280::aki::leaf-missing-aki (taken): the ids of keys are not required: a path is found by the names of issuers, as Go and rustls find it
+known rfc5280::aki::intermediate-missing-aki (taken): the ids of keys are not required: a path is found by the names of issuers, as Go and rustls find it
+known rfc5280::aki::cross-signed-root-missing-aki (taken): the ids of keys are not required: a path is found by the names of issuers, as Go and rustls find it
+known rfc5280::nc::permitted-dns-match-noncritical (taken): constraints of names not marked critical are obeyed, as Go and rustls obey them
+known rfc5280::nc::invalid-dnsname-leading-period (taken): a constraint `.example.com` is read as the names below example.com, as Go reads it
+known rfc5280::pc::ica-noncritical-pc (taken): constraints of policies are not read: no policy is checked, as rustls checks none
+known rfc5280::san::underscore-dns (taken): a name of DNS may hold `_`, as Go takes it
+known rfc5280::serial::too-long (taken): the serial number is not read
+known rfc5280::serial::zero (taken): the serial number is not read
+known rfc5280::ski::root-missing-ski (taken): the ids of keys are not required: a path is found by the names of issuers, as Go and rustls find it
+known rfc5280::ski::intermediate-missing-ski (taken): the ids of keys are not required: a path is found by the names of issuers, as Go and rustls find it
+known rfc5280::root-non-critical-basic-constraints (taken): basic constraints not marked critical are obeyed, as Go obeys them
+known rfc9881::ml-dsa-44 (AlgorithmRefused): ML-DSA is not among the algorithms of signatures
+known rfc9881::ml-dsa-65 (AlgorithmRefused): ML-DSA is not among the algorithms of signatures
+known rfc9881::ml-dsa-87 (AlgorithmRefused): ML-DSA is not among the algorithms of signatures
+known webpki::aki::root-with-aki-missing-keyidentifier (taken): what a root says of the key that signed it is not read: a root is taken as it is
+known webpki::aki::root-with-aki-authoritycertissuer (taken): what a root says of the key that signed it is not read: a root is taken as it is
+known webpki::aki::root-with-aki-authoritycertserialnumber (taken): what a root says of the key that signed it is not read: a root is taken as it is
+known webpki::aki::root-with-aki-all-fields (taken): what a root says of the key that signed it is not read: a root is taken as it is
+known webpki::aki::root-with-aki-ski-mismatch (taken): what a root says of the key that signed it is not read: a root is taken as it is
+known webpki::cn::ipv4-hex-mismatch (taken): the common name is not read: a name is checked against the alternative names alone (RFC 9525)
+known webpki::cn::ipv4-leading-zeros-mismatch (taken): the common name is not read: a name is checked against the alternative names alone (RFC 9525)
+known webpki::cn::ipv6-uppercase-mismatch (taken): the common name is not read: a name is checked against the alternative names alone (RFC 9525)
+known webpki::cn::ipv6-uncompressed-mismatch (taken): the common name is not read: a name is checked against the alternative names alone (RFC 9525)
+known webpki::cn::ipv6-non-rfc5952-mismatch (taken): the common name is not read: a name is checked against the alternative names alone (RFC 9525)
+known webpki::cn::punycode-not-in-san (taken): the common name is not read: a name is checked against the alternative names alone (RFC 9525)
+known webpki::cn::utf8-vs-punycode-mismatch (taken): the common name is not read: a name is checked against the alternative names alone (RFC 9525)
+known webpki::cn::not-in-san (taken): the common name is not read: a name is checked against the alternative names alone (RFC 9525)
+known webpki::cn::case-mismatch (taken): the common name is not read: a name is checked against the alternative names alone (RFC 9525)
+known webpki::eku::ee-anyeku (taken): the uses are checked as Go and rustls check them: a certificate that names none, or any, is for a server
+known webpki::eku::ee-critical-eku (taken): the uses are checked as Go and rustls check them: a certificate that names none, or any, is for a server
+known webpki::eku::ee-without-eku (taken): the uses are checked as Go and rustls check them: a certificate that names none, or any, is for a server
+known webpki::eku::root-has-eku (taken): the uses are checked as Go and rustls check them: a certificate that names none, or any, is for a server
+known webpki::san::public-suffix-multi-label-wildcard-san (taken): no list of public suffixes is kept: `*.co.uk` stands for the names one label below co.uk
+known webpki::san::san-critical-with-nonempty-subject (taken): alternative names marked critical are taken, whatever the subject
+known webpki::forbidden-rsa-not-divisible-by-8-in-root (taken): a key of RSA of 2,048 to 8,192 bits is read, whole bytes or not (choice 3370)
+known webpki::forbidden-rsa-key-not-divisible-by-8-in-leaf (taken): a key of RSA of 2,048 to 8,192 bits is read, whole bytes or not (choice 3370)
+known webpki::ee-basicconstraints-ca (taken): a CA's certificate may end a chain, as Go and RFC 5280 take it (`rfc5280::ca-as-leaf`)
+known webpki::ca-as-leaf (taken): a CA's certificate may end a chain, as Go and RFC 5280 take it (`rfc5280::ca-as-leaf`)
+636 cases answered as expected, 39 otherwise for a known reason, 0 wrong, 39 not asked
