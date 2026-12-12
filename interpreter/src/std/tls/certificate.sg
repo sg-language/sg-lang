@@ -1,0 +1,876 @@
+// Certificates of X.509 (RFC 5280), read from PEM and DER, the way TLS meets them (choices 3119,
+// 3376 and 3377). The DER is read by the reader of `std.internal`, which takes DER and nothing
+// looser; what a certificate says is kept as places in its bytes, and the few things a check asks
+// for (its times, whether it is a CA, its uses, its names and the constraints on names below it)
+// are read once, as it is read. A certificate whose bytes are not what RFC 5280 writes is not read.
+
+// Why a certificate is not taken. More kinds may come, so a `match` outside `std` ends in `_`.
+public open union CertificateError : IEquatable, IFormattable {
+    // Bytes that are not a certificate, or PEM that holds none: what is wrong with them.
+    Unreadable(string message)
+    // A certificate of the chain whose time has passed, or has not come.
+    Expired
+    NotYetValid
+    // The certificate is not for the name the program reaches.
+    NotForName
+    // No certificate of the chain leads to one of the roots.
+    NoPathToRoot
+    // A certificate of the chain names the uses it is for (its extended key usage), and serving
+    // TLS is not one.
+    NotForServers
+    // A certificate that is not a CA signs another, a chain longer than a CA allows below it, or
+    // a name outside what a CA allows below it.
+    ConstraintBroken
+    // A signature of the chain that its issuer's key did not make.
+    BadSignature
+    // An algorithm SG does not check by: SHA-1, a key of RSA of fewer than 2,048 bits, a curve
+    // other than P-256 and P-384, or another.
+    AlgorithmRefused
+    // An extension marked critical that SG does not know, and so cannot obey.
+    UnknownCriticalExtension
+
+    // The kind, or `the certificate cannot be read: ` and what is wrong with it.
+    public void format(read this, ref Formatter f) {
+        match this {
+            Unreadable(message) => f.write($"the certificate cannot be read: {message}")
+            Expired => f.write("Expired")
+            NotYetValid => f.write("NotYetValid")
+            NotForName => f.write("NotForName")
+            NoPathToRoot => f.write("NoPathToRoot")
+            NotForServers => f.write("NotForServers")
+            ConstraintBroken => f.write("ConstraintBroken")
+            BadSignature => f.write("BadSignature")
+            AlgorithmRefused => f.write("AlgorithmRefused")
+            UnknownCriticalExtension => f.write("UnknownCriticalExtension")
+        }
+    }
+}
+
+// Some bytes of a certificate: where they start, and how many there are.
+struct Piece : ICopyable {
+    nint at
+    nint length
+}
+
+// The algorithm a certificate is signed by, from its AlgorithmIdentifier, which is held to the
+// bytes RFC 5758, RFC 4055 and RFC 8410 write for it; anything else is `Refused`.
+enum SignedBy : ICopyable, IEquatable {
+    EcdsaSha256
+    EcdsaSha384
+    Ed25519
+    RsaPkcs1Sha256
+    RsaPkcs1Sha384
+    RsaPkcs1Sha512
+    RsaPssSha256
+    RsaPssSha384
+    RsaPssSha512
+    Refused
+}
+
+// The uses a certificate names (its extended key usage, RFC 5280 section 4.2.1.12): `Any` when it
+// names none, or names `anyExtendedKeyUsage`; `Servers` when serving TLS is among them.
+enum Uses : ICopyable, IEquatable {
+    Any
+    Servers
+    Other
+}
+
+// An address of the internet a certificate names, 4 or 16 bytes.
+struct IpName : ICopyable {
+    byte[16] bytes
+    nint length
+}
+
+// The addresses a CA allows or refuses below it: those whose bits under `mask` are `address`'s.
+struct IpRange : ICopyable {
+    byte[16] address
+    byte[16] mask
+    nint length
+}
+
+// The constraints of names a CA puts on the certificates below it (RFC 5280 section 4.2.1.10):
+// names of DNS and addresses allowed and refused. SG checks no other kind: `others` is a constraint
+// on names of another kind a certificate may name among its alternative names (mail, URI), which
+// refuses a path through the CA to a certificate that names one; `directories` is one on the names
+// of directories every certificate has as its subject and issuer, which refuses every path
+// through it.
+struct Constraints {
+    List<string> permittedNames
+    List<string> excludedNames
+    List<IpRange> permittedAddresses
+    List<IpRange> excludedAddresses
+    bool others
+    bool directories
+}
+
+// A certificate of X.509, read from PEM or DER. It holds its bytes, and the places in them of what
+// is signed, the signature, the issuer, the subject and the key.
+public struct Certificate {
+    List<byte> der
+    Piece signed
+    SignedBy algorithm
+    Piece signature
+    Piece issuer
+    Piece subject
+    Piece key
+    long validFrom
+    long validUntil
+    // A CA: its basic constraints say so (RFC 5280 section 4.2.1.9).
+    bool isCa
+    // How many CAs may stand between it and a certificate it signs at the end of a chain, -1 for
+    // no bound.
+    int pathLength
+    // Its key usage is absent, or allows signing certificates; and it is there and does.
+    bool signsCertificates
+    bool saysSignsCertificates
+    Uses uses
+    // The names of its subject's alternative names: those of DNS as written, in small letters,
+    // and the addresses.
+    List<string> dnsNames
+    List<IpName> addresses
+    // It names a subject of another kind (mail, URI), which constraints of names may concern.
+    bool otherNames
+    // It has alternative names, and marks them critical.
+    bool hasNames
+    bool namesCritical
+    bool constrained
+    Constraints constraints
+    // An extension marked critical that SG does not know.
+    bool unknownCritical
+
+    // Every certificate in `pem`, in the order the blocks `-----BEGIN CERTIFICATE-----` come;
+    // blocks of other labels are passed over. A text with no certificate, a block that is not PEM
+    // and bytes that are not a certificate are `CertificateError.Unreadable`, with what is wrong.
+    public Result<List<Certificate>, CertificateError> fromPem(read string pem) {
+        var found = List<Certificate>()
+        string others = ""
+        nint at = 0
+        while true {
+            var bytes = List<byte>()
+            string label = ""
+            bool more = false
+            match Pem.next(pem, ref at, ref label, ref bytes) {
+                Ok(next) => more = next
+                Error(message) => return Error(CertificateError.Unreadable(message))
+            }
+            if !more {
+                break
+            }
+            if label != "CERTIFICATE" {
+                if others.length() > 0 {
+                    others.write(", ")
+                }
+                others.write($"`{label}`")
+                continue
+            }
+            match certificateOf(bytes) {
+                Ok(certificate) => found.add(certificate)
+                Error(e) => {
+                    match e {
+                        Unreadable(message) => return Error(CertificateError.Unreadable($"certificate {found.length() + 1} of the PEM: {message}".toString()))
+                        _ => return Error(CertificateError.Unreadable($"certificate {found.length() + 1} of the PEM is not read".toString()))
+                    }
+                }
+            }
+        }
+        if found.length() == 0 {
+            if others.length() == 0 {
+                return Error(CertificateError.Unreadable("the text is not PEM: it has no line `-----BEGIN <label>-----`"))
+            }
+            return Error(CertificateError.Unreadable($"the PEM holds no certificate, only {others}".toString()))
+        }
+        return Ok(found)
+    }
+
+    // The certificate in `der`, as `fromPem` reads each.
+    public Result<Certificate, CertificateError> fromDer(read byte[] der) {
+        var bytes = List<byte>.withCapacity(der.length())
+        bytes.addAll(der)
+        return certificateOf(bytes)
+    }
+
+    // The public key of the subject. A key SG does not read (a curve other than P-256 and P-384,
+    // RSA of fewer than 2,048 bits or more than 8,192) is `AlgorithmRefused`.
+    public Result<PublicKey, CertificateError> publicKey(read this) {
+        match PublicKey.fromDer(this.der[this.key.at..this.key.at + this.key.length]) {
+            Ok(key) => return Ok(key)
+            Error(_) => return Error(CertificateError.AlgorithmRefused)
+        }
+    }
+
+    // The names of the subject's alternative names, those of DNS as written and the addresses
+    // as text (`192.0.2.1`, `2001:db8::1`). The common name of the subject is not among them: a
+    // name is checked against these alone (RFC 9525).
+    public List<string> names(read this) {
+        var out = List<string>()
+        for name in read this.dnsNames {
+            out.add(name.clone())
+        }
+        for address in read this.addresses {
+            out.add(addressText(address))
+        }
+        return out
+    }
+
+    // When the certificate starts to be valid, and when it stops. A time past what a `DateTime`
+    // holds (the years 1678 to 2262), such as the `99991231235959Z` of a certificate that does not
+    // end, is the nearest a `DateTime` holds.
+    public DateTime notBefore(read this) {
+        return DateTime.fromUnixSeconds(heldSeconds(this.validFrom))
+    }
+
+    public DateTime notAfter(read this) {
+        return DateTime.fromUnixSeconds(heldSeconds(this.validUntil))
+    }
+
+    // The certificate as DER, the bytes it was read from.
+    public List<byte> toDer(read this) {
+        var out = List<byte>.withCapacity(this.der.length())
+        out.addAll(this.der[..])
+        return out
+    }
+
+    // The certificate as PEM, `-----BEGIN CERTIFICATE-----`.
+    public string toPem(read this) {
+        return Pem.write("CERTIFICATE", this.der[..])
+    }
+}
+
+// `seconds` brought within what a `DateTime` holds, whole seconds of nanoseconds in a `long`.
+long heldSeconds(long seconds) {
+    if seconds > 9223372035 {
+        return 9223372035
+    }
+    if seconds < -9223372035 {
+        return -9223372035
+    }
+    return seconds
+}
+
+// The tags of DER a certificate is made of; the INTEGERs and BIT STRINGs are read by `DerReader`.
+const byte TagBoolean = 0x01
+const byte TagInteger = 0x02
+const byte TagBits = 0x03
+const byte TagOctets = 0x04
+const byte TagObjectId = 0x06
+const byte TagSequence = 0x30
+const byte TagUtcTime = 0x17
+const byte TagGeneralTime = 0x18
+// `[0]` (the version, and the names allowed by a constraint), `[1]` and `[2]` (the unique ids of
+// RFC 5280 version 2, and the names refused by a constraint), `[3]` (the extensions).
+const byte TagFirst = 0xa0
+const byte TagSecond = 0xa1
+const byte TagIssuerId = 0x81
+const byte TagSubjectId = 0x82
+const byte TagExtensions = 0xa3
+// The kinds of a GeneralName: a name of DNS (`[2]`) and an address (`[7]`).
+const byte TagDnsName = 0x82
+const byte TagAddress = 0x87
+const byte TagDirectory = 0xa4
+
+// The AlgorithmIdentifiers of the signatures SG checks, as DER writes them: ECDSA with SHA-256 and
+// SHA-384 (RFC 5758, no parameters), Ed25519 (RFC 8410), RSA with PKCS #1 v1.5 and SHA-256,
+// SHA-384 and SHA-512 (RFC 4055, with their NULL), and RSA with PSS by the same hash, MGF1 of it and
+// a salt as long as it (RFC 4055), the three forms TLS names.
+const byte[12] EcdsaSha256Id = { 0x30, 0x0a, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02 }
+const byte[12] EcdsaSha384Id = { 0x30, 0x0a, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x03 }
+const byte[7] Ed25519SignedId = { 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70 }
+const byte[15] RsaSha256Id = { 0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b, 0x05, 0x00 }
+const byte[15] RsaSha384Id = { 0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0c, 0x05, 0x00 }
+const byte[15] RsaSha512Id = { 0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0d, 0x05, 0x00 }
+const byte[67] RsaPssSha256Id = { 0x30, 0x41, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0a, 0x30, 0x34, 0xa0, 0x0f, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0xa1, 0x1c, 0x30, 0x1a, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x08, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0xa2, 0x03, 0x02, 0x01, 0x20 }
+const byte[67] RsaPssSha384Id = { 0x30, 0x41, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0a, 0x30, 0x34, 0xa0, 0x0f, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02, 0x05, 0x00, 0xa1, 0x1c, 0x30, 0x1a, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x08, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02, 0x05, 0x00, 0xa2, 0x03, 0x02, 0x01, 0x30 }
+const byte[67] RsaPssSha512Id = { 0x30, 0x41, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0a, 0x30, 0x34, 0xa0, 0x0f, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03, 0x05, 0x00, 0xa1, 0x1c, 0x30, 0x1a, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x08, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03, 0x05, 0x00, 0xa2, 0x03, 0x02, 0x01, 0x40 }
+
+// The OBJECT IDENTIFIERs of the extensions SG reads (RFC 5280 section 4.2), as DER writes them:
+// basic constraints, key usage, extended key usage, subject's alternative names, constraints of
+// names; and those it reads past, which say nothing a check needs: certificate policies, the ids
+// of the subject's and the authority's keys, and where the authority's information and its lists
+// of revoked certificates are.
+const byte[3] BasicConstraintsId = { 0x55, 0x1d, 0x13 }
+const byte[3] KeyUsageId = { 0x55, 0x1d, 0x0f }
+const byte[3] UsesId = { 0x55, 0x1d, 0x25 }
+const byte[3] AlternativeNamesId = { 0x55, 0x1d, 0x11 }
+const byte[3] NameConstraintsId = { 0x55, 0x1d, 0x1e }
+const byte[3] PoliciesId = { 0x55, 0x1d, 0x20 }
+const byte[3] SubjectKeyId = { 0x55, 0x1d, 0x0e }
+const byte[3] AuthorityKeyId = { 0x55, 0x1d, 0x23 }
+const byte[3] RevokedListsId = { 0x55, 0x1d, 0x1f }
+const byte[8] AuthorityInfoId = { 0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x01, 0x01 }
+
+// The uses of extended key usage: serving TLS, and any use.
+const byte[8] ServerAuthId = { 0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x01 }
+const byte[4] AnyUseId = { 0x55, 0x1d, 0x25, 0x00 }
+
+// The certificate whose DER `der` is.
+Result<Certificate, CertificateError> certificateOf(List<byte> der) {
+    var top = DerReader.over(der[..])
+    var whole = top
+    if !top.next(der[..], TagSequence, ref whole) || !top.isEmpty() {
+        return Error(CertificateError.Unreadable("the bytes are not one SEQUENCE of DER"))
+    }
+    nint signedAt = whole.start()
+    var tbs = whole
+    if !whole.next(der[..], TagSequence, ref tbs) {
+        return Error(CertificateError.Unreadable("the certificate holds no TBSCertificate"))
+    }
+    var signed = Piece { at = signedAt, length = whole.start() - signedAt }
+    nint algorithmAt = whole.start()
+    var outer = whole
+    if !whole.next(der[..], TagSequence, ref outer) {
+        return Error(CertificateError.Unreadable("the certificate names no algorithm of its signature"))
+    }
+    var algorithm = Piece { at = algorithmAt, length = whole.start() - algorithmAt }
+    var bits = whole
+    if !whole.wholeBits(der[..], TagBits, ref bits) || !whole.isEmpty() {
+        return Error(CertificateError.Unreadable("the signature of the certificate is not a BIT STRING of whole bytes"))
+    }
+    var signature = Piece { at = bits.start(), length = bits.length() }
+
+    int version = 0
+    if tbs.peek(der[..], TagFirst) {
+        var explicit = tbs
+        _ = tbs.next(der[..], TagFirst, ref explicit)
+        if !explicit.small(der[..], ref version) || !explicit.isEmpty() || version > 2 {
+            return Error(CertificateError.Unreadable("the version of the certificate is not 1, 2 or 3"))
+        }
+    }
+    var serial = tbs
+    if !tbs.next(der[..], TagInteger, ref serial) {
+        return Error(CertificateError.Unreadable("the certificate has no serial number"))
+    }
+    nint innerAt = tbs.start()
+    var inner = tbs
+    if !tbs.next(der[..], TagSequence, ref inner) {
+        return Error(CertificateError.Unreadable("the TBSCertificate names no algorithm of its signature"))
+    }
+    if !samePiece(der[..], Piece { at = innerAt, length = tbs.start() - innerAt }, algorithm) {
+        return Error(CertificateError.Unreadable("the two algorithms of the signature the certificate names differ"))
+    }
+    nint issuerAt = tbs.start()
+    var name = tbs
+    if !tbs.next(der[..], TagSequence, ref name) {
+        return Error(CertificateError.Unreadable("the certificate names no issuer"))
+    }
+    var issuer = Piece { at = issuerAt, length = tbs.start() - issuerAt }
+    var validity = tbs
+    if !tbs.next(der[..], TagSequence, ref validity) {
+        return Error(CertificateError.Unreadable("the certificate has no validity"))
+    }
+    long notBefore = try timeOf(der[..], ref validity)
+    long notAfter = try timeOf(der[..], ref validity)
+    if !validity.isEmpty() {
+        return Error(CertificateError.Unreadable("the validity of the certificate holds more than its two times"))
+    }
+    nint subjectAt = tbs.start()
+    if !tbs.next(der[..], TagSequence, ref name) {
+        return Error(CertificateError.Unreadable("the certificate names no subject"))
+    }
+    var subject = Piece { at = subjectAt, length = tbs.start() - subjectAt }
+    nint keyAt = tbs.start()
+    var spki = tbs
+    if !tbs.next(der[..], TagSequence, ref spki) {
+        return Error(CertificateError.Unreadable("the certificate holds no public key"))
+    }
+    var key = Piece { at = keyAt, length = tbs.start() - keyAt }
+    var certificate = Certificate {
+        der = List<byte>(),
+        signed = signed,
+        algorithm = signedBy(der[..], algorithm),
+        signature = signature,
+        issuer = issuer,
+        subject = subject,
+        key = key,
+        validFrom = notBefore,
+        validUntil = notAfter,
+        isCa = false,
+        pathLength = -1,
+        signsCertificates = true,
+        saysSignsCertificates = false,
+        uses = Uses.Any,
+        dnsNames = List<string>(),
+        addresses = List<IpName>(),
+        otherNames = false,
+        hasNames = false,
+        namesCritical = false,
+        constrained = false,
+        constraints = Constraints { permittedNames = List<string>(), excludedNames = List<string>(), permittedAddresses = List<IpRange>(), excludedAddresses = List<IpRange>(), others = false, directories = false },
+        unknownCritical = false,
+    }
+    var unique = tbs
+    if tbs.peek(der[..], TagIssuerId) {
+        if version < 1 || !tbs.next(der[..], TagIssuerId, ref unique) {
+            return Error(CertificateError.Unreadable("the certificate has an issuer's unique id that is not read"))
+        }
+    }
+    if tbs.peek(der[..], TagSubjectId) {
+        if version < 1 || !tbs.next(der[..], TagSubjectId, ref unique) {
+            return Error(CertificateError.Unreadable("the certificate has a subject's unique id that is not read"))
+        }
+    }
+    if tbs.peek(der[..], TagExtensions) {
+        var explicit = tbs
+        var extensions = tbs
+        if version != 2 {
+            return Error(CertificateError.Unreadable("the certificate has extensions, and is not of version 3"))
+        }
+        if !tbs.next(der[..], TagExtensions, ref explicit) || !explicit.next(der[..], TagSequence, ref extensions) || !explicit.isEmpty() || extensions.isEmpty() {
+            return Error(CertificateError.Unreadable("the extensions of the certificate are not a SEQUENCE of them"))
+        }
+        try readExtensions(der[..], extensions, ref certificate)
+    }
+    if !tbs.isEmpty() {
+        return Error(CertificateError.Unreadable("the TBSCertificate holds more after its extensions"))
+    }
+    // A subject that names nothing (RFC 5280 section 4.1.2.6): never a CA's, and the certificate's
+    // alternative names marked critical in its place.
+    if subject.length == 2 {
+        if certificate.isCa {
+            return Error(CertificateError.Unreadable("the certificate of a CA names no subject"))
+        }
+        if !certificate.hasNames || !certificate.namesCritical {
+            return Error(CertificateError.Unreadable("the certificate names no subject, and its alternative names are not marked critical"))
+        }
+    }
+    certificate.der = der
+    return Ok(certificate)
+}
+
+// Whether the bytes of `a` and `b` are the same.
+bool samePiece(read byte[] der, Piece a, Piece b) {
+    if a.length != b.length {
+        return false
+    }
+    for i in 0..a.length {
+        if der[a.at + i] != der[b.at + i] {
+            return false
+        }
+    }
+    return true
+}
+
+// Whether the bytes of `a` in `x` are those of `b` in `y`.
+bool sameIn(read byte[] x, Piece a, read byte[] y, Piece b) {
+    if a.length != b.length {
+        return false
+    }
+    for i in 0..a.length {
+        if x[a.at + i] != y[b.at + i] {
+            return false
+        }
+    }
+    return true
+}
+
+// Whether the bytes of `piece` are `expected`.
+bool pieceHolds(read byte[] der, Piece piece, read byte[] expected) {
+    if piece.length != expected.length() {
+        return false
+    }
+    for i in 0..piece.length {
+        if der[piece.at + i] != expected[i] {
+            return false
+        }
+    }
+    return true
+}
+
+// The algorithm the AlgorithmIdentifier at `algorithm` names.
+SignedBy signedBy(read byte[] der, Piece algorithm) {
+    if pieceHolds(der, algorithm, EcdsaSha256Id) {
+        return SignedBy.EcdsaSha256
+    }
+    if pieceHolds(der, algorithm, EcdsaSha384Id) {
+        return SignedBy.EcdsaSha384
+    }
+    if pieceHolds(der, algorithm, Ed25519SignedId) {
+        return SignedBy.Ed25519
+    }
+    if pieceHolds(der, algorithm, RsaSha256Id) {
+        return SignedBy.RsaPkcs1Sha256
+    }
+    if pieceHolds(der, algorithm, RsaSha384Id) {
+        return SignedBy.RsaPkcs1Sha384
+    }
+    if pieceHolds(der, algorithm, RsaSha512Id) {
+        return SignedBy.RsaPkcs1Sha512
+    }
+    if pieceHolds(der, algorithm, RsaPssSha256Id) {
+        return SignedBy.RsaPssSha256
+    }
+    if pieceHolds(der, algorithm, RsaPssSha384Id) {
+        return SignedBy.RsaPssSha384
+    }
+    if pieceHolds(der, algorithm, RsaPssSha512Id) {
+        return SignedBy.RsaPssSha512
+    }
+    return SignedBy.Refused
+}
+
+// The next time of a validity, UTCTime or GeneralizedTime, as seconds since 1970 (RFC 5280
+// section 4.1.2.5): `YYMMDDHHMMSSZ`, a year below 50 in this century, or `YYYYMMDDHHMMSSZ`, in UTC
+// and to the second, as RFC 5280 writes them. The years are from 0 on, so the days are too.
+Result<long, CertificateError> timeOf(read byte[] der, ref DerReader validity) {
+    var time = validity
+    int year = 0
+    nint at = 0
+    if validity.peek(der, TagUtcTime) {
+        _ = validity.next(der, TagUtcTime, ref time)
+        if time.length() != 13 {
+            return Error(CertificateError.Unreadable("a UTCTime of the validity is not YYMMDDHHMMSSZ"))
+        }
+        at = time.start()
+        year = digits(der, at, 2)
+        if year >= 0 {
+            year += year < 50 ? 2000 : 1900
+        }
+        at += 2
+    } else if validity.peek(der, TagGeneralTime) {
+        _ = validity.next(der, TagGeneralTime, ref time)
+        if time.length() != 15 {
+            return Error(CertificateError.Unreadable("a GeneralizedTime of the validity is not YYYYMMDDHHMMSSZ"))
+        }
+        at = time.start()
+        year = digits(der, at, 4)
+        at += 4
+    } else {
+        return Error(CertificateError.Unreadable("a time of the validity is neither a UTCTime nor a GeneralizedTime"))
+    }
+    int month = digits(der, at, 2)
+    int day = digits(der, at + 2, 2)
+    int hour = digits(der, at + 4, 2)
+    int minute = digits(der, at + 6, 2)
+    int second = digits(der, at + 8, 2)
+    if year < 0 || month < 0 || day < 0 || hour < 0 || minute < 0 || second < 0 || der[at + 10] != 0x5a {
+        return Error(CertificateError.Unreadable("a time of the validity is not digits that end in `Z`"))
+    }
+    if month < 1 || month > 12 || day < 1 || day > daysIn(year, month) || hour > 23 || minute > 59 || second > 59 {
+        return Error(CertificateError.Unreadable("a time of the validity is not a time of the calendar"))
+    }
+    return Ok(daysSince1970(year, month, day) * 86400 + (hour * 3600 + minute * 60 + second))
+}
+
+// The days in `month` of `year`.
+int daysIn(int year, int month) {
+    if month == 2 {
+        return year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) ? 29 : 28
+    }
+    return month == 4 || month == 6 || month == 9 || month == 11 ? 30 : 31
+}
+
+// The days from 1 January 1970 to a day of the calendar (Howard Hinnant's `days_from_civil`): a
+// time of a certificate runs to the year 9999, past what a `DateTime` holds.
+long daysSince1970(int year, int month, int day) {
+    long y = month <= 2 ? (long)year - 1 : (long)year
+    long era = y / 400
+    long ofEra = y - era * 400
+    long shifted = month > 2 ? (long)month - 3 : (long)month + 9
+    long ofYear = (153 * shifted + 2) / 5 + day - 1
+    long ofCycle = ofEra * 365 + ofEra / 4 - ofEra / 100 + ofYear
+    return era * 146097 + ofCycle - 719468
+}
+
+// The number of the `count` digits at `at`, or -1 where one is not a digit.
+int digits(read byte[] der, nint at, nint count) {
+    int number = 0
+    for i in 0..count {
+        byte b = der[at + i]
+        if b < 0x30 || b > 0x39 {
+            return -1
+        }
+        number = number * 10 + (b - 0x30)
+    }
+    return number
+}
+
+// The extensions whose SEQUENCE `list` holds, into `certificate`. One that comes twice is not read
+// (RFC 5280 section 4.2).
+Result<void, CertificateError> readExtensions(read byte[] der, DerReader list, ref Certificate certificate) {
+    var seen = List<Piece>()
+    while !list.isEmpty() {
+        var extension = list
+        var id = list
+        var flag = list
+        var value = list
+        if !list.next(der, TagSequence, ref extension) || !extension.next(der, TagObjectId, ref id) {
+            return Error(CertificateError.Unreadable("an extension is not a SEQUENCE that starts with its OBJECT IDENTIFIER"))
+        }
+        var named = Piece { at = id.start(), length = id.length() }
+        for earlier in read seen {
+            if samePiece(der, earlier, named) {
+                return Error(CertificateError.Unreadable("the certificate has an extension twice"))
+            }
+        }
+        seen.add(named)
+        bool critical = false
+        if extension.next(der, TagBoolean, ref flag) {
+            // DER leaves out a value that is the default, so `critical` is only ever written TRUE.
+            if flag.length() != 1 || der[flag.start()] != 0xff {
+                return Error(CertificateError.Unreadable("the critical flag of an extension is not TRUE as DER writes it"))
+            }
+            critical = true
+        }
+        if !extension.next(der, TagOctets, ref value) || !extension.isEmpty() {
+            return Error(CertificateError.Unreadable("the value of an extension is not an OCTET STRING"))
+        }
+        if id.holds(der, BasicConstraintsId) {
+            try readBasicConstraints(der, value, ref certificate)
+        } else if id.holds(der, KeyUsageId) {
+            try readKeyUsage(der, value, ref certificate)
+        } else if id.holds(der, UsesId) {
+            try readUses(der, value, ref certificate)
+        } else if id.holds(der, AlternativeNamesId) {
+            try readNames(der, value, ref certificate)
+            certificate.namesCritical = critical
+            certificate.hasNames = true
+        } else if id.holds(der, NameConstraintsId) {
+            try readConstraints(der, value, ref certificate)
+        } else if id.holds(der, SubjectKeyId) || id.holds(der, AuthorityKeyId) || id.holds(der, AuthorityInfoId) {
+            // Read past, but RFC 5280 has them never critical, and the access to the authority's
+            // information a SEQUENCE of at least one.
+            if critical {
+                return Error(CertificateError.Unreadable("the certificate marks critical an extension RFC 5280 never marks so"))
+            }
+            var access = value
+            if id.holds(der, AuthorityInfoId) && (!value.next(der, TagSequence, ref access) || !value.isEmpty() || access.isEmpty()) {
+                return Error(CertificateError.Unreadable("the access to the authority's information is not a SEQUENCE of at least one"))
+            }
+        } else if id.holds(der, PoliciesId) || id.holds(der, RevokedListsId) {
+            // Read past: nothing a check needs.
+        } else if critical {
+            certificate.unknownCritical = true
+        }
+    }
+    return Ok()
+}
+
+// Basic constraints: `SEQUENCE { cA BOOLEAN DEFAULT FALSE, pathLenConstraint INTEGER OPTIONAL }`.
+Result<void, CertificateError> readBasicConstraints(read byte[] der, DerReader value, ref Certificate certificate) {
+    var fields = value
+    var flag = value
+    if !value.next(der, TagSequence, ref fields) || !value.isEmpty() {
+        return Error(CertificateError.Unreadable("the basic constraints are not a SEQUENCE"))
+    }
+    if fields.next(der, TagBoolean, ref flag) {
+        if flag.length() != 1 || der[flag.start()] != 0xff {
+            return Error(CertificateError.Unreadable("the flag cA of the basic constraints is not TRUE as DER writes it"))
+        }
+        certificate.isCa = true
+    }
+    if fields.peek(der, TagInteger) {
+        int length = 0
+        if !fields.small(der, ref length) {
+            return Error(CertificateError.Unreadable("the length of path of the basic constraints is not a number from 0 up"))
+        }
+        if !certificate.isCa {
+            return Error(CertificateError.Unreadable("the basic constraints bound the length of path of a certificate that is not a CA"))
+        }
+        certificate.pathLength = length
+    }
+    if !fields.isEmpty() {
+        return Error(CertificateError.Unreadable("the basic constraints hold more than cA and the length of path"))
+    }
+    return Ok()
+}
+
+// Key usage: a BIT STRING whose sixth bit, `keyCertSign`, allows signing certificates.
+Result<void, CertificateError> readKeyUsage(read byte[] der, DerReader value, ref Certificate certificate) {
+    var bits = value
+    if !value.next(der, TagBits, ref bits) || !value.isEmpty() || bits.length() < 2 || der[bits.start()] > 7 {
+        return Error(CertificateError.Unreadable("the key usage is not a BIT STRING that holds a bit"))
+    }
+    certificate.signsCertificates = der[bits.start() + 1] & 0x04 != 0
+    certificate.saysSignsCertificates = certificate.signsCertificates
+    return Ok()
+}
+
+// Extended key usage: a SEQUENCE of the OBJECT IDENTIFIERs of uses, at least one.
+Result<void, CertificateError> readUses(read byte[] der, DerReader value, ref Certificate certificate) {
+    var list = value
+    if !value.next(der, TagSequence, ref list) || !value.isEmpty() || list.isEmpty() {
+        return Error(CertificateError.Unreadable("the extended key usage is not a SEQUENCE of uses"))
+    }
+    var uses = Uses.Other
+    while !list.isEmpty() {
+        var id = list
+        if !list.next(der, TagObjectId, ref id) {
+            return Error(CertificateError.Unreadable("a use of the extended key usage is not an OBJECT IDENTIFIER"))
+        }
+        if id.holds(der, AnyUseId) {
+            uses = Uses.Any
+        } else if id.holds(der, ServerAuthId) && uses == Uses.Other {
+            uses = Uses.Servers
+        }
+    }
+    certificate.uses = uses
+    return Ok()
+}
+
+// The subject's alternative names: a SEQUENCE of GeneralNames, at least one. Names of DNS are kept
+// in small letters, and addresses as their bytes; a name of DNS that is not ASCII is not read.
+Result<void, CertificateError> readNames(read byte[] der, DerReader value, ref Certificate certificate) {
+    var list = value
+    if !value.next(der, TagSequence, ref list) || !value.isEmpty() || list.isEmpty() {
+        return Error(CertificateError.Unreadable("the alternative names are not a SEQUENCE of names"))
+    }
+    while !list.isEmpty() {
+        var name = list
+        if list.next(der, TagDnsName, ref name) {
+            certificate.dnsNames.add(try dnsName(der, name))
+        } else if list.next(der, TagAddress, ref name) {
+            if name.length() != 4 && name.length() != 16 {
+                return Error(CertificateError.Unreadable("an address of the alternative names is neither 4 nor 16 bytes"))
+            }
+            var address = IpName { bytes = byte[16], length = name.length() }
+            for i in 0..name.length() {
+                address.bytes[i] = der[name.start() + i]
+            }
+            certificate.addresses.add(address)
+        } else if list.skip(der) {
+            certificate.otherNames = true
+        } else {
+            return Error(CertificateError.Unreadable("an alternative name is not an element of DER"))
+        }
+    }
+    return Ok()
+}
+
+// The name of DNS at `name`, an IA5String, in small letters.
+Result<string, CertificateError> dnsName(read byte[] der, DerReader name) {
+    var text = string.withCapacity(name.length())
+    for i in name.start()..name.start() + name.length() {
+        byte b = der[i]
+        if b < 0x21 || b > 0x7e {
+            return Error(CertificateError.Unreadable("a name of DNS of the certificate is not printable ASCII"))
+        }
+        text.write(((char)b.toAsciiLower()))
+    }
+    return Ok(text)
+}
+
+// Constraints of names: `SEQUENCE { permittedSubtrees [0], excludedSubtrees [1] }`, at least one,
+// each a SEQUENCE of GeneralSubtrees whose minimum and maximum are left out (RFC 5280 section
+// 4.2.1.10).
+Result<void, CertificateError> readConstraints(read byte[] der, DerReader value, ref Certificate certificate) {
+    var fields = value
+    var subtrees = value
+    if !value.next(der, TagSequence, ref fields) || !value.isEmpty() || fields.isEmpty() {
+        return Error(CertificateError.Unreadable("the constraints of names are not a SEQUENCE that holds some"))
+    }
+    certificate.constrained = true
+    if fields.next(der, TagFirst, ref subtrees) {
+        try readSubtrees(der, subtrees, ref certificate.constraints, true)
+    }
+    if fields.next(der, TagSecond, ref subtrees) {
+        try readSubtrees(der, subtrees, ref certificate.constraints, false)
+    }
+    if !fields.isEmpty() {
+        return Error(CertificateError.Unreadable("the constraints of names hold more than names allowed and names refused"))
+    }
+    return Ok()
+}
+
+Result<void, CertificateError> readSubtrees(read byte[] der, DerReader list, ref Constraints constraints, bool permitted) {
+    if list.isEmpty() {
+        return Error(CertificateError.Unreadable("a list of the constraints of names is empty"))
+    }
+    while !list.isEmpty() {
+        var subtree = list
+        var base = list
+        if !list.next(der, TagSequence, ref subtree) {
+            return Error(CertificateError.Unreadable("a constraint of names is not a SEQUENCE"))
+        }
+        if subtree.next(der, TagDnsName, ref base) {
+            string name = try constraintName(der, base)
+            if permitted {
+                constraints.permittedNames.add(name)
+            } else {
+                constraints.excludedNames.add(name)
+            }
+        } else if subtree.next(der, TagAddress, ref base) {
+            if base.length() != 8 && base.length() != 32 {
+                return Error(CertificateError.Unreadable("a constraint of addresses is neither 8 nor 32 bytes"))
+            }
+            nint half = base.length() / 2
+            var range = IpRange { address = byte[16], mask = byte[16], length = half }
+            for i in 0..half {
+                range.mask[i] = der[base.start() + half + i]
+                range.address[i] = der[base.start() + i] & range.mask[i]
+            }
+            if permitted {
+                constraints.permittedAddresses.add(range)
+            } else {
+                constraints.excludedAddresses.add(range)
+            }
+        } else if subtree.peek(der, TagDirectory) && subtree.skip(der) {
+            constraints.directories = true
+        } else if subtree.skip(der) {
+            constraints.others = true
+        } else {
+            return Error(CertificateError.Unreadable("a constraint of names holds no name"))
+        }
+        if !subtree.isEmpty() {
+            return Error(CertificateError.Unreadable("a constraint of names has a minimum or a maximum, which RFC 5280 leaves out"))
+        }
+    }
+    return Ok()
+}
+
+// The name of DNS of a constraint, in small letters: empty for every name, `example.com` for it and
+// the names below it, `.example.com` for the names below it alone.
+Result<string, CertificateError> constraintName(read byte[] der, DerReader name) {
+    var text = string.withCapacity(name.length())
+    for i in name.start()..name.start() + name.length() {
+        byte b = der[i]
+        if b < 0x21 || b > 0x7e {
+            return Error(CertificateError.Unreadable("a constraint of names of DNS is not printable ASCII"))
+        }
+        text.write(((char)b.toAsciiLower()))
+    }
+    return Ok(text)
+}
+
+// An address as text: `192.0.2.1`, or v6 as RFC 5952 writes it, `2001:db8::1`.
+string addressText(IpName address) {
+    var text = ""
+    if address.length == 4 {
+        text.write($"{address.bytes[0]}.{address.bytes[1]}.{address.bytes[2]}.{address.bytes[3]}")
+        return text
+    }
+    var groups = int[8]
+    for i in 0..8 {
+        groups[i] = (int)address.bytes[2 * i] << 8 | address.bytes[2 * i + 1]
+    }
+    // The longest run of two groups of zeros or more, the first of the longest, is written `::`.
+    nint best = -1
+    nint bestLength = 1
+    nint i = 0
+    while i < 8 {
+        if groups[i] == 0 {
+            nint start = i
+            while i < 8 && groups[i] == 0 {
+                i += 1
+            }
+            if i - start > bestLength {
+                best = start
+                bestLength = i - start
+            }
+        } else {
+            i += 1
+        }
+    }
+    i = 0
+    while i < 8 {
+        if i == best {
+            text.write("::")
+            i += bestLength
+            continue
+        }
+        if i > 0 && i != best + bestLength {
+            text.write(":")
+        }
+        text.write($"{groups[i]:x}")
+        i += 1
+    }
+    return text
+}

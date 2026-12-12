@@ -7,7 +7,10 @@ get the numbers of choices then. Choice [3066](../../decisions/2026-12-07.md#the
 TLS written for HTTP. Its arithmetic is that of [`crypto.md`](crypto.md); the protocol, the certificates and every
 check of what the other side sends are SG. Some were decided before the part started, on 8 December 2026, each
 marked where it stands: TLS 1.2 kept beside 1.3 (proposal 1, choice 3120), how a server's certificate is checked
-(proposals 12 to 14, choice 3119), and no checking turned off (proposal 15, choice 3121).*
+(proposals 12 to 14, choice 3119), and no checking turned off (proposal 15, choice 3121). The part started on 12
+December 2026 with its client ([choices 3372 to 3378](../../decisions/2026-12-12.md#tls-the-client-and-certificates)):
+four pieces, a module of its own, its errors, and certificates; the first piece, certificates and SG's own check,
+is built. Each is marked where it stands.*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [What it speaks](#what-it-speaks) · [The stream](#the-stream) ·
@@ -31,7 +34,8 @@ buffer; and handshakes and bytes as fast as the fastest library of the rivals.
 
 ## Where SG stands
 
-- No TLS. A program reaches HTTPS through a C library wrapped by a module (`examples/curl`).
+- No TLS. A program reaches HTTPS through a C library wrapped by a module (`examples/curl`). Certificates are read
+  and checked against the roots a program names (`std.tls`, proposal 13).
 - A listener's options of [part 5](http-server.md#listeners-and-transports) name the stream that wraps a
   connection, a type of its own and not a link, so that its methods stay calls of its type.
 - `IoError.InvalidData` is what a wrapper gives for data that broke its rules
@@ -88,6 +92,11 @@ roots where it has not.
    ([part 5](http-server.md#listeners-and-transports)), and every connection there is wrapped before the server
    reads its first byte.
 
+   *Decided as the part started ([choice 3373](../../decisions/2026-12-12.md#tls-the-client-and-certificates)):* the
+   types are in a module of their own, `std.tls`, and the stream is `TlsStream<S> where S : IStream`, generic as
+   `HttpConnection<S>` is and an `IStream` itself; the protocol chosen by ALPN is `tls.protocol()`. Options that
+   name no roots check by the system once proposal 12 is built.
+
 6. **An idle connection holds its keys and no buffer.** A record is read into a block of the pool of
    [part 5](http-server.md#the-memory-of-a-connection) when its bytes come, and the block goes back when the record
    is read; only a record that came in part keeps it. An idle connection of TLS then holds its keys and the state of
@@ -139,6 +148,16 @@ roots where it has not.
     constraints of names and of the path, and a signature by an algorithm of proposal 2 (never SHA-1); RSA keys of
     2,048 bits or more.
 
+    *Built with the first piece of the client ([choices 3376 to
+    3378](../../decisions/2026-12-12.md#tls-the-client-and-certificates)):* `Certificate.fromPem(pem)` gives every
+    certificate of a text, `Certificate.fromDer(der)` one, `Roots.fromPem(pem)` the roots, and `roots.check(chain,
+    name, at)` the check; a certificate gives its key, its names, its two times and its bytes, and nothing else. A
+    path is built by the names of issuers, roots first, with 100 certificates looked at and 8 in a path at most;
+    each CA, a root too, is held to its time, its uses, its constraints and its key's use, and the constraints of
+    names reach names of DNS and addresses, with 250,000 comparisons at most. Held to x509-limbo: its 9,807 cases
+    answered as it expects but 39 not asked and 39 answered as Go and rustls answer them, each with its reason in
+    `tools/limbo.py`.
+
 14. **Roots a program names.** *Decided before the part started ([choice
     3119](../../decisions/2026-12-08.md#the-check-of-a-certificate-and-tls-12)).* A private CA (`sslrootcert` of
     PostgreSQL, a mesh) is given as a PEM file, and only it is trusted, by SG's check on every system.
@@ -183,6 +202,14 @@ roots where it has not.
     `IoError.InvalidData` to a reader, as a wrapper does, and the connection's context holds the `TlsError`, until the
     rich error of a wrapper comes ([interfaces](../interfaces.md#invalid-data)).
 
+    *Decided as the part started ([choices 3374 and
+    3377](../../decisions/2026-12-12.md#tls-the-client-and-certificates)):* `connectAsync` gives `Result<TlsStream<S>,
+    TlsError>`, and `TlsError` is an `open` union of `Io(IoError)`, `AlertSent(TlsAlert)`, `AlertReceived(TlsAlert)`
+    and `Certificate(CertificateError)`; after the handshake, `tls.error()` gives it. `CertificateError` is an
+    `open` union too, built with the first piece: `Unreadable(string)`, `Expired`, `NotYetValid`, `NotForName`,
+    `NoPathToRoot`, `NotForServers`, `ConstraintBroken`, `BadSignature`, `AlgorithmRefused` and
+    `UnknownCriticalExtension`.
+
 ## Not taken
 
 - **SSL 3.0, TLS 1.0 and 1.1, renegotiation, compression,** suites without ECDHE or without AEAD, RSA's key
@@ -215,6 +242,12 @@ the kernel's TLS on Linux, are calls of C that only `std` makes, as its other ca
 ## The slices
 
 *Before the preview ([choices 3304 and 3305](../../decisions/2026-12-11.md#what-is-built-before-the-preview)): slices 1, 3 and 4 on the client's side first, then, once the server of [part 5](http-server.md) stands, slice 2 and the server's side of slice 3. Slices 5 and 6 come after it.*
+
+*The client's side in four pieces, in order ([choice 3372](../../decisions/2026-12-12.md#tls-the-client-and-certificates)):
+(a) certificates and SG's check with given roots, held to x509-limbo, built on 12 December 2026; (b) the client of TLS
+1.3 and `TlsStream`, held to the handshakes of RFC 8448 and to servers of OpenSSL and Go; (c) TLS 1.2 and BoGo, on
+Linux in CI ([choice 3375](../../decisions/2026-12-12.md#tls-the-client-and-certificates)); (d) the system's check,
+the roots of Linux and `Roots.mozilla()`.*
 
 1. **The client of TLS 1.3,** SG's check with given roots, against servers of OpenSSL and Go.
 2. **The server of TLS 1.3,** certificates from files, SNI, ALPN, the limits; the listener of part 5 speaks HTTPS.

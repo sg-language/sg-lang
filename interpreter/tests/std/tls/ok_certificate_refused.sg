@@ -1,0 +1,17 @@
+// Certificates that are not read (choice 3377): the certificate `server` of `ok_certificate.in`
+// changed by `refused.py` in each way RFC 5280 or DER does not write one, a line `<what was
+// changed>|<the DER in hex>` for each. Each is refused with what is wrong, but the few marked
+// `read`, which RFC 5280 writes and a check refuses or takes.
+
+Result<void, IoError> main() {
+    string line = ""
+    while try Stdin.readLine(ref line) {
+        nint bar = line.indexOf('|') ?? panic("a line holds `|`")
+        var der = Hex.decode(line[bar + 1..]) ?? panic("the DER is hex")
+        match Certificate.fromDer(der[..]) {
+            Ok(_) => print($"{line[..bar]}: read")
+            Error(e) => print($"{line[..bar]}: {e}")
+        }
+    }
+    return Ok()
+}

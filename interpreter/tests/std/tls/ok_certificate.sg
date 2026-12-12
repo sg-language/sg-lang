@@ -1,0 +1,136 @@
+// Certificates of X.509 read and checked (choices 3119 and 3376 to 3377), against the certificates
+// `certificates.sh` made with OpenSSL, given on the input as `== name` and the PEM of each. They
+// are checked on 1 June 2027, when each is valid but those made out of their time.
+//
+// A chain is taken through an intermediate of P-384 to a root of P-256, by its names of DNS (in
+// any case, a wildcard for one label only) and its addresses; each reason a chain is refused is
+// met once: a time passed and to come, a use that is not serving, a critical extension SG does not
+// know, SHA-1, a certificate that is not a CA signing, a CA whose key may not sign certificates, a
+// length of path, the constraints of names (allowed, refused, a wildcard that reaches a name
+// refused, a kind SG does not check), a signature changed, and no path to a root. Roots and chains
+// of Ed25519, RSA with PSS and RSA with PKCS #1 v1.5 and SHA-512 are taken. A time of the year 9999
+// is read. A certificate is written to PEM and DER and read back as itself.
+
+Result<void, IoError> main() {
+    var pems = HashMap<string, string>()
+    string line = ""
+    string name = ""
+    var pem = ""
+    while try Stdin.readLine(ref line) {
+        if line.startsWith("== ") {
+            if name.length() > 0 {
+                pems.add(name, pem)
+            }
+            name = line[3..].clone()
+            pem = ""
+            continue
+        }
+        pem.write(line)
+        pem.write("\n")
+    }
+    pems.add(name, pem)
+
+    var at = DateTime.fromUnixSeconds(1811808000)
+
+    var chain = chainOf(pems, "server mid")
+    print($"{chain.length()} certificates, for {chain[0].names()}")
+    print($"from {chain[0].notBefore()} to {chain[0].notAfter()}")
+    var roots = rootsOf(pems, "other root")
+    for reached in (List<string> { "api.example.com", "API.Example.COM", "api.example.com.", "www.example.org", "mixed.example.net", "192.0.2.1", "2001:db8::1", "2001:0db8:0:0::1" }) {
+        print($"{reached}: {said(roots.check(chain, reached, at))}")
+    }
+    for reached in (List<string> { "example.com", "example.org", "a.b.example.org", "192.0.2.2", "::1", "fe80::1%1", "bad name", "", "*.example.org", "café.example.org" }) {
+        print($"{reached}: {said(roots.check(chain, reached, at))}")
+    }
+
+    print("-- each reason")
+    print($"expired: {said(roots.check(chainOf(pems, "expired mid"), "api.example.com", at))}")
+    print($"future: {said(roots.check(chainOf(pems, "future mid"), "api.example.com", at))}")
+    print($"server in 2037: {said(roots.check(chain, "api.example.com", DateTime.fromUnixSeconds(2114380800)))}")
+    print($"client: {said(roots.check(chainOf(pems, "client mid"), "api.example.com", at))}")
+    print($"no uses named: {said(roots.check(chainOf(pems, "noUses mid"), "api.example.com", at))}")
+    print($"critical: {said(roots.check(chainOf(pems, "critical mid"), "api.example.com", at))}")
+    print($"sha1: {said(roots.check(chainOf(pems, "sha1 mid"), "api.example.com", at))}")
+    print($"signed by a server: {said(roots.check(chainOf(pems, "byServer server mid"), "api.example.com", at))}")
+    print($"signed by a CA whose key may not: {said(roots.check(chainOf(pems, "underNoSign noSign"), "api.example.com", at))}")
+    print($"below a length of path of 0: {said(roots.check(chainOf(pems, "leafBelow0 below0 mid0"), "api.example.com", at))}")
+    print($"no intermediate: {said(roots.check(chainOf(pems, "server"), "api.example.com", at))}")
+    print($"another root: {said(rootsOf(pems, "other").check(chain, "api.example.com", at))}")
+    print($"the intermediate as the root: {said(rootsOf(pems, "mid").check(chain, "api.example.com", at))}")
+    print($"the chain in another order: {said(roots.check(chainOf(pems, "server other mid root"), "api.example.com", at))}")
+
+    var changed = chain[0].toDer()
+    changed[^1] ^= 0x01
+    var broken = List<Certificate>()
+    broken.add(Certificate.fromDer(changed) ?? panic("a changed signature is still read"))
+    broken.add(Certificate.fromDer(chain[1].toDer()) ?? panic("the intermediate is read"))
+    print($"a signature changed: {said(roots.check(broken, "api.example.com", at))}")
+
+    print("-- constraints of names")
+    print($"inside: {said(roots.check(chainOf(pems, "inside constrained"), "api.example.com", at))}")
+    print($"inside, by address: {said(roots.check(chainOf(pems, "inside constrained"), "192.0.2.7", at))}")
+    print($"outside: {said(roots.check(chainOf(pems, "outside constrained"), "api.example.org", at))}")
+    print($"refused: {said(roots.check(chainOf(pems, "excluded constrained"), "www.bad.example.com", at))}")
+    print($"a wildcard over a name refused: {said(roots.check(chainOf(pems, "wildExcluded constrained"), "www.example.com", at))}")
+    print($"a name of mail under a constraint of mail: {said(roots.check(chainOf(pems, "mailLeaf mailCa"), "api.example.com", at))}")
+    print($"no name of mail under it: {said(roots.check(chainOf(pems, "plainUnderMail mailCa"), "api.example.com", at))}")
+
+    print("-- other algorithms")
+    print($"Ed25519: {said(rootsOf(pems, "edRoot").check(chainOf(pems, "edLeaf"), "api.example.com", at))}")
+    print($"RSA with PSS: {said(rootsOf(pems, "rsaRoot").check(chainOf(pems, "pss"), "api.example.com", at))}")
+    print($"RSA with PKCS #1 and SHA-512: {said(rootsOf(pems, "rsaRoot").check(chainOf(pems, "pkcs1"), "api.example.com", at))}")
+
+    print("-- reading")
+    var forever = chainOf(pems, "forever mid")
+    print($"forever: until {forever[0].notAfter()}, {said(roots.check(forever, "forever.example.com", at))}")
+    var again = Certificate.fromPem(chain[0].toPem()) ?? panic("a certificate written as PEM is read")
+    assert(again[0].toDer() == chain[0].toDer())
+    var key = chain[0].publicKey() ?? panic("the key of the server is read")
+    assert(key.toDer().length() == 294)
+    print($"one root: {why(Roots.fromPem(pems["root"]))}")
+    print($"a key: {why(Roots.fromPem("-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAGb9ECWmEzf6FQbrBZ9w7lshQhqowtrbLDFw4rXAxZuE=\n-----END PUBLIC KEY-----\n"))}")
+    print($"no PEM: {why(Certificate.fromPem("hello"))}")
+    print($"no bytes: {why(Certificate.fromDer(List<byte>()))}")
+    print($"no chain: {said(roots.check(List<Certificate>(), "api.example.com", at))}")
+    print($"{CertificateError.NotForName == CertificateError.NotForName} {CertificateError.Expired == CertificateError.NotYetValid}")
+    return Ok()
+}
+
+// The certificates named, each a name of `pems`, one after the other.
+List<Certificate> chainOf(read HashMap<string, string> pems, read string names) {
+    var text = ""
+    for name in names.split(" ") {
+        text.write(pems[name])
+    }
+    match Certificate.fromPem(text) {
+        Ok(chain) => return chain
+        Error(e) => panic($"{names}: {e}")
+    }
+}
+
+Roots rootsOf(read HashMap<string, string> pems, read string names) {
+    var text = ""
+    for name in names.split(" ") {
+        text.write(pems[name])
+    }
+    match Roots.fromPem(text) {
+        Ok(roots) => return roots
+        Error(e) => panic($"{names}: {e}")
+    }
+}
+
+// What a check said: `taken`, or why not.
+string said(read Result<void, CertificateError> result) {
+    match result {
+        Ok() => return "taken"
+        Error(e) => return $"{e}".toString()
+    }
+}
+
+// Why a reading failed, or `read`.
+string why<T>(read Result<T, CertificateError> result) {
+    match result {
+        Ok(_) => return "read"
+        Error(e) => return $"{e}".toString()
+    }
+}

@@ -1,0 +1,582 @@
+// The roots a program trusts, and SG's own check of a chain of certificates against them (choices
+// 3119 and 3376): a path is built from the certificate of the other side, through the
+// certificates it sent with it, to a root, with a bound on its length and on the certificates
+// tried; each certificate of the path is checked for its time, its uses, the constraints on the
+// path and on names, and a signature by an algorithm SG checks by, never SHA-1. The name the
+// program reaches is checked against the subject's alternative names alone (RFC 9525).
+
+// How many certificates a path holds at most, the root left out, and how many certificates a check
+// looks at to build one: enough for every chain a server sends, and no more work than that for one
+// made to make a client work.
+const nint LongestPath = 8
+const int MostSteps = 100
+// How many names a check compares with the constraints of names at most: a chain with thousands
+// of each is refused before the work grows as their product (as webpki bounds it).
+const int MostComparisons = 250000
+
+// The certificates a program trusts as roots. A root is held to what each CA of a path is: its
+// time, its uses, that it is a CA whose key may sign certificates, no extension marked critical it
+// does not know, the length of path and the constraints of names it puts on the paths below it,
+// as Go holds a root; what it says of the key that signed it is not read.
+public struct Roots {
+    List<Certificate> held
+
+    // Every certificate in `pem`, as `Certificate.fromPem` reads them.
+    public Result<Roots, CertificateError> fromPem(read string pem) {
+        return Ok(Roots { held = try Certificate.fromPem(pem) })
+    }
+
+    // Checks that `chain` (the certificate of the other side first, then those it sent with it, in
+    // any order) leads to one of these roots at the time `at`, and that its first certificate is
+    // for `name`, a name of DNS (`api.example.com`) or an address (`192.0.2.1`, `2001:db8::1`).
+    // What is wrong is told by the kind of `CertificateError`; when no path is found, the reason
+    // the path that came closest failed for.
+    public Result<void, CertificateError> check(read this, read List<Certificate> chain, read string name, DateTime at) {
+        if chain.length() == 0 {
+            return Error(CertificateError.Unreadable("the chain holds no certificate"))
+        }
+        var reference = try referenceOf(name)
+        long now = at.unixSeconds()
+        try ownChecks(chain[0], now, false)
+        try leafChecks(chain[0])
+        var search = Search { steps = 0, comparisons = 0, best = CertificateError.NoPathToRoot, rank = 0, exhausted = false }
+        var path = List<nint>()
+        path.add(0)
+        if !this.extend(chain, ref path, now, ref search) {
+            return Error(search.best)
+        }
+        if !matches(chain[0], reference) {
+            return Error(CertificateError.NotForName)
+        }
+        return Ok()
+    }
+
+    // Whether the path from the end of `path` up leads to a root that takes it: a root that
+    // issued its last certificate first, then a certificate of `chain` that did, tried in turn.
+    bool extend(read this, read List<Certificate> chain, ref List<nint> path, long now, ref Search search) {
+        nint last = path[path.length() - 1]
+        for r in 0..this.held.length() {
+            if !issued(this.held[r], chain[last]) {
+                continue
+            }
+            if !search.step() {
+                return false
+            }
+            match ownChecks(this.held[r], now, true) {
+                Ok() => {}
+                Error(e) => {
+                    search.note(e, 2)
+                    continue
+                }
+            }
+            match signatureOf(chain[last], this.held[r]) {
+                Ok() => {}
+                Error(e) => {
+                    search.note(e, 1)
+                    continue
+                }
+            }
+            match this.pathChecks(chain, path, r, ref search) {
+                Ok() => return true
+                Error(e) => search.note(e, 3)
+            }
+        }
+        if path.length() >= LongestPath {
+            return false
+        }
+        for i in 1..chain.length() {
+            if path.contains(i) || !issued(chain[i], chain[last]) {
+                continue
+            }
+            if !search.step() {
+                return false
+            }
+            match ownChecks(chain[i], now, true) {
+                Ok() => {}
+                Error(e) => {
+                    search.note(e, 2)
+                    continue
+                }
+            }
+            match signatureOf(chain[last], chain[i]) {
+                Ok() => {}
+                Error(e) => {
+                    search.note(e, 1)
+                    continue
+                }
+            }
+            path.add(i)
+            if this.extend(chain, ref path, now, ref search) {
+                return true
+            }
+            _ = path.removeLast()
+            if search.exhausted {
+                return false
+            }
+        }
+        return false
+    }
+
+    // The checks of a whole path, the certificates of `chain` at `path` and the root `root`
+    // above them: the length of path each CA allows below it, and the constraints of names each
+    // puts on the certificates below it.
+    Result<void, CertificateError> pathChecks(read this, read List<Certificate> chain, read List<nint> path, nint root, ref Search search) {
+        nint top = path.length()
+        for p in 1..top + 1 {
+            bool atRoot = p == top
+            int allowed = atRoot ? this.held[root].pathLength : chain[path[p]].pathLength
+            if allowed >= 0 {
+                // The CAs between it and the end of the path, those that issued themselves left
+                // out (RFC 5280 section 4.2.1.9).
+                int between = 0
+                for q in 1..p {
+                    if !selfIssued(chain[path[q]]) {
+                        between += 1
+                    }
+                }
+                if between > allowed {
+                    return Error(CertificateError.ConstraintBroken)
+                }
+            }
+            bool constrained = atRoot ? this.held[root].constrained : chain[path[p]].constrained
+            if !constrained {
+                continue
+            }
+            for q in 0..p {
+                // A CA that issued itself is not held to the constraints above it, but the
+                // certificate at the end of the path is (RFC 5280 section 6.1.4).
+                if q > 0 && selfIssued(chain[path[q]]) {
+                    continue
+                }
+                bool within = atRoot ? namesWithin(this.held[root].constraints, chain[path[q]], ref search) : namesWithin(chain[path[p]].constraints, chain[path[q]], ref search)
+                if !within {
+                    return Error(CertificateError.ConstraintBroken)
+                }
+            }
+        }
+        return Ok()
+    }
+}
+
+// How far a search for a path went: the steps it took, and the reason the path that came
+// closest failed for, ranked by how close: a signature (1), a certificate of the chain (2), a
+// whole path to a root (3).
+struct Search {
+    int steps
+    int comparisons
+    CertificateError best
+    int rank
+    bool exhausted
+
+    bool step(ref this) {
+        this.steps += 1
+        if this.steps > MostSteps {
+            this.exhausted = true
+            return false
+        }
+        return true
+    }
+
+    // Whether `count` more comparisons of names stay within the bound.
+    bool compare(ref this, int count) {
+        this.comparisons += count
+        if this.comparisons > MostComparisons {
+            this.exhausted = true
+            return false
+        }
+        return true
+    }
+
+    void note(ref this, CertificateError e, int rank) {
+        if rank > this.rank {
+            this.best = e
+            this.rank = rank
+        }
+    }
+}
+
+// What a certificate of the chain says of itself: an extension it must obey and does not know,
+// its time, its uses, and for a certificate that signs another, that it is a CA whose key may
+// sign certificates.
+Result<void, CertificateError> ownChecks(read Certificate certificate, long now, bool signs) {
+    if certificate.unknownCritical {
+        return Error(CertificateError.UnknownCriticalExtension)
+    }
+    if now < certificate.validFrom {
+        return Error(CertificateError.NotYetValid)
+    }
+    if now > certificate.validUntil {
+        return Error(CertificateError.Expired)
+    }
+    if certificate.uses == Uses.Other {
+        return Error(CertificateError.NotForServers)
+    }
+    if signs && (!certificate.isCa || !certificate.signsCertificates) {
+        return Error(CertificateError.ConstraintBroken)
+    }
+    return Ok()
+}
+
+// What only the certificate at the end of a chain is held to: one that is not a CA neither
+// constrains names nor says its key signs certificates (RFC 5280 sections 4.2.1.10 and 4.2.1.3),
+// and its key is one SG reads, for the other side signs with it.
+Result<void, CertificateError> leafChecks(read Certificate certificate) {
+    if !certificate.isCa && (certificate.constrained || certificate.saysSignsCertificates) {
+        return Error(CertificateError.ConstraintBroken)
+    }
+    _ = try certificate.publicKey()
+    return Ok()
+}
+
+// Whether `issuer` is named as the issuer of `subject`: the bytes of the two names are the same.
+bool issued(read Certificate issuer, read Certificate subject) {
+    return sameIn(issuer.der[..], issuer.subject, subject.der[..], subject.issuer)
+}
+
+// Whether a certificate names itself as its issuer.
+bool selfIssued(read Certificate certificate) {
+    return samePiece(certificate.der[..], certificate.subject, certificate.issuer)
+}
+
+// The kinds of key a certificate holds, by the algorithm of its SPKI.
+enum KeyOf : ICopyable, IEquatable {
+    Ed25519
+    P256
+    P384
+    Rsa
+    Other
+}
+
+// The OBJECT IDENTIFIERs of the keys of an SPKI: Ed25519 (RFC 8410), a key of an elliptic curve
+// (RFC 5480) and its curves P-256 and P-384, and RSA (RFC 3279).
+const byte[3] Ed25519KeyId = { 0x2b, 0x65, 0x70 }
+const byte[7] EcKeyId = { 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01 }
+const byte[8] P256CurveId = { 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07 }
+const byte[5] P384CurveId = { 0x2b, 0x81, 0x04, 0x00, 0x22 }
+const byte[9] RsaKeyId = { 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01 }
+
+KeyOf keyOf(read byte[] spki) {
+    var top = DerReader.over(spki)
+    var info = top
+    var algorithm = top
+    var id = top
+    if !top.next(spki, TagSequence, ref info) || !info.next(spki, TagSequence, ref algorithm) || !algorithm.next(spki, TagObjectId, ref id) {
+        return KeyOf.Other
+    }
+    if id.holds(spki, Ed25519KeyId) {
+        return KeyOf.Ed25519
+    }
+    if id.holds(spki, RsaKeyId) {
+        return KeyOf.Rsa
+    }
+    var curve = algorithm
+    if id.holds(spki, EcKeyId) && algorithm.next(spki, TagObjectId, ref curve) {
+        if curve.holds(spki, P256CurveId) {
+            return KeyOf.P256
+        }
+        if curve.holds(spki, P384CurveId) {
+            return KeyOf.P384
+        }
+    }
+    return KeyOf.Other
+}
+
+// The algorithm of `crypto` that checks a signature `by` made with a key of the kind `key`, or
+// null for a pairing SG does not check: ECDSA's hash goes with its curve, SHA-256 with P-256 and
+// SHA-384 with P-384, as TLS 1.3 pairs them.
+Signature? algorithmOf(SignedBy by, KeyOf key) {
+    match by {
+        EcdsaSha256 => return key == KeyOf.P256 ? Signature.EcdsaP256Sha256 : null
+        EcdsaSha384 => return key == KeyOf.P384 ? Signature.EcdsaP384Sha384 : null
+        Ed25519 => return key == KeyOf.Ed25519 ? Signature.Ed25519 : null
+        RsaPkcs1Sha256 => return key == KeyOf.Rsa ? Signature.RsaPkcs1Sha256 : null
+        RsaPkcs1Sha384 => return key == KeyOf.Rsa ? Signature.RsaPkcs1Sha384 : null
+        RsaPkcs1Sha512 => return key == KeyOf.Rsa ? Signature.RsaPkcs1Sha512 : null
+        RsaPssSha256 => return key == KeyOf.Rsa ? Signature.RsaPssSha256 : null
+        RsaPssSha384 => return key == KeyOf.Rsa ? Signature.RsaPssSha384 : null
+        RsaPssSha512 => return key == KeyOf.Rsa ? Signature.RsaPssSha512 : null
+        Refused => return null
+    }
+}
+
+// Checks that the key of `issuer` made the signature of `subject`.
+Result<void, CertificateError> signatureOf(read Certificate subject, read Certificate issuer) {
+    var spki = issuer.der[issuer.key.at..issuer.key.at + issuer.key.length]
+    Signature? algorithm = algorithmOf(subject.algorithm, keyOf(spki))
+    if algorithm is null {
+        return Error(CertificateError.AlgorithmRefused)
+    }
+    PublicKey key = try issuer.publicKey()
+    var signed = subject.der[subject.signed.at..subject.signed.at + subject.signed.length]
+    var signature = subject.der[subject.signature.at..subject.signature.at + subject.signature.length]
+    match key.verify(algorithm, signed, signature) {
+        Ok() => return Ok()
+        Error(_) => return Error(CertificateError.BadSignature)
+    }
+}
+
+// --- Names ---------------------------------------------------------------------------------------
+
+// The name a program reaches: a name of DNS in small letters, without the dot at its end, or an
+// address.
+struct Reference {
+    string name
+    IpName address
+    bool isAddress
+}
+
+// The name `name` is, or `NotForName` when it is neither a name of DNS nor an address.
+Result<Reference, CertificateError> referenceOf(read string name) {
+    var reference = Reference { name = "", address = IpName { bytes = byte[16], length = 0 }, isAddress = false }
+    if name.contains(':') {
+        if name.contains('%') {
+            return Error(CertificateError.NotForName)
+        }
+        match SocketAddress.parse($"[{name}]:0".toString()) {
+            Ok(address) => {
+                reference.address = ipOf(address)
+                reference.isAddress = true
+                return Ok(reference)
+            }
+            Error(_) => return Error(CertificateError.NotForName)
+        }
+    }
+    bool numbers = name.length() > 0
+    for b in name.asBytes() {
+        if b != 0x2e && (b < 0x30 || b > 0x39) {
+            numbers = false
+        }
+    }
+    if numbers {
+        match SocketAddress.parse($"{name}:0".toString()) {
+            Ok(address) => {
+                reference.address = ipOf(address)
+                reference.isAddress = true
+                return Ok(reference)
+            }
+            Error(_) => return Error(CertificateError.NotForName)
+        }
+    }
+    nint end = name.endsWith(".") ? name.length() - 1 : name.length()
+    if end == 0 || end > 253 {
+        return Error(CertificateError.NotForName)
+    }
+    nint label = 0
+    for b in name[..end].asBytes() {
+        if b == 0x2e {
+            if label == 0 {
+                return Error(CertificateError.NotForName)
+            }
+            label = 0
+            continue
+        }
+        bool letter = b >= 0x61 && b <= 0x7a || b >= 0x41 && b <= 0x5a || b >= 0x30 && b <= 0x39 || b == 0x2d || b == 0x5f
+        if !letter || label >= 63 {
+            return Error(CertificateError.NotForName)
+        }
+        label += 1
+    }
+    if label == 0 {
+        return Error(CertificateError.NotForName)
+    }
+    reference.name = lowerAscii(name[..end])
+    return Ok(reference)
+}
+
+string lowerAscii(read string text) {
+    var out = string.withCapacity(text.length())
+    for b in text.asBytes() {
+        out.write((char)b.toAsciiLower())
+    }
+    return out
+}
+
+IpName ipOf(read SocketAddress address) {
+    var bytes = address.hostBytes()
+    var ip = IpName { bytes = byte[16], length = bytes.length() }
+    for i in 0..bytes.length() {
+        ip.bytes[i] = bytes[i]
+    }
+    return ip
+}
+
+// Whether the certificate is for `reference`: an address among its addresses, or a name of DNS
+// among its names, where a name `*.example.com` stands for any name of one more label before
+// `example.com` and for no other (RFC 9525 section 6.3): not for `example.com`, not for
+// `a.b.example.com`, and a `*` that is not the whole first label stands for nothing.
+bool matches(read Certificate certificate, read Reference reference) {
+    if reference.isAddress {
+        for address in read certificate.addresses {
+            if sameAddress(address, reference.address) {
+                return true
+            }
+        }
+        return false
+    }
+    for name in read certificate.dnsNames {
+        if name == reference.name {
+            return true
+        }
+        if name.length() > 2 && name.startsWith("*.") {
+            var rest = name[2..]
+            nint? dot = reference.name.indexOf('.')
+            if dot is not null && dot > 0 && rest.contains('.') && reference.name[dot + 1..] == rest {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+bool sameAddress(read IpName a, read IpName b) {
+    if a.length != b.length {
+        return false
+    }
+    for i in 0..a.length {
+        if a.bytes[i] != b.bytes[i] {
+            return false
+        }
+    }
+    return true
+}
+
+// Whether the names of `certificate` are within `constraints` (RFC 5280 section 4.2.1.10): each
+// name of DNS and each address within one allowed, when names of its kind are allowed, and in none
+// refused. A CA that constrains names of a kind SG does not check holds no name within it.
+bool namesWithin(read Constraints constraints, read Certificate certificate, ref Search search) {
+    if constraints.directories || constraints.others && certificate.otherNames {
+        return false
+    }
+    int names = (int)(certificate.dnsNames.length() + certificate.addresses.length())
+    int bases = (int)(constraints.permittedNames.length() + constraints.excludedNames.length() + constraints.permittedAddresses.length() + constraints.excludedAddresses.length())
+    if !search.compare(names * bases) {
+        return false
+    }
+    for name in read certificate.dnsNames {
+        if !validName(name) {
+            return false
+        }
+        if constraints.permittedNames.length() > 0 {
+            bool found = false
+            for base in read constraints.permittedNames {
+                if allWithin(name, base) {
+                    found = true
+                }
+            }
+            if !found {
+                return false
+            }
+        }
+        for base in read constraints.excludedNames {
+            if someWithin(name, base) {
+                return false
+            }
+        }
+    }
+    for address in read certificate.addresses {
+        if constraints.permittedAddresses.length() > 0 {
+            bool found = false
+            for range in read constraints.permittedAddresses {
+                if inRange(address, range) {
+                    found = true
+                }
+            }
+            if !found {
+                return false
+            }
+        }
+        for range in read constraints.excludedAddresses {
+            if inRange(address, range) {
+                return false
+            }
+        }
+    }
+    return true
+}
+
+// Whether a name of DNS of a certificate is one: labels of letters, digits, `-` and `_`, each of 1
+// to 63 bytes, the first of them `*` where it stands for any.
+bool validName(read string name) {
+    var rest = name.startsWith("*.") ? name[2..] : name[..]
+    if rest.length() == 0 || rest.length() > 253 {
+        return false
+    }
+    nint label = 0
+    for b in rest.asBytes() {
+        if b == 0x2e {
+            if label == 0 {
+                return false
+            }
+            label = 0
+        } else if b >= 0x61 && b <= 0x7a || b >= 0x30 && b <= 0x39 || b == 0x2d || b == 0x5f {
+            if label >= 63 {
+                return false
+            }
+            label += 1
+        } else {
+            return false
+        }
+    }
+    return label > 0
+}
+
+// Whether `name` is under the constraint `base`: any name for an empty one, the names below
+// `example.com` for `.example.com`, and `example.com` with the names below it for `example.com`.
+bool inTree(read string name, read string base) {
+    if base.length() == 0 {
+        return true
+    }
+    if base.startsWith(".") {
+        return name.length() > base.length() && name.endsWith(base)
+    }
+    if name == base {
+        return true
+    }
+    return name.length() > base.length() && name.endsWith(base) && name[name.length() - base.length() - 1] == 0x2e
+}
+
+// Whether every name `name` stands for is under `base`: for `*.rest`, those of `rest`.
+bool allWithin(read string name, read string base) {
+    if name.startsWith("*.") {
+        var rest = name[2..]
+        if base.startsWith(".") {
+            return inTree(rest, base[1..])
+        }
+        return inTree(rest, base)
+    }
+    return inTree(name, base)
+}
+
+// Whether some name `name` stands for is under `base`: for `*.rest`, also the one name of one
+// label more than `rest` that `base` may be.
+bool someWithin(read string name, read string base) {
+    if name.startsWith("*.") {
+        var rest = name[2..]
+        if base.length() == 0 {
+            return true
+        }
+        if base.startsWith(".") {
+            return inTree(rest, base[1..])
+        }
+        if inTree(rest, base) {
+            return true
+        }
+        if base.length() > rest.length() + 1 && base.endsWith(rest) && base[base.length() - rest.length() - 1] == 0x2e {
+            return !base[..base.length() - rest.length() - 1].contains('.')
+        }
+        return false
+    }
+    return inTree(name, base)
+}
+
+bool inRange(read IpName address, read IpRange range) {
+    if address.length != range.length {
+        return false
+    }
+    for i in 0..address.length {
+        if address.bytes[i] & range.mask[i] != range.address[i] {
+            return false
+        }
+    }
+    return true
+}

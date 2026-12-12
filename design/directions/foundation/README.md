@@ -114,6 +114,9 @@ of keys. The first half of the fourth is built, the files of keys of the kinds a
 3366](../../decisions/2026-12-12.md#the-bit-of-time-that-does-not-depend-on-data)), and the other half is built:
 RSA's signatures, PKCS #1 v1.5 and PSS, over HACL\*'s arithmetic, and its own files of keys ([3368 to
 3371](../../decisions/2026-12-12.md#signatures-rsa)). The four slices before the preview are built.
+The page of part 12, TLS, was gone over for its client on 12 December 2026 ([3372 to
+3378](../../decisions/2026-12-12.md#tls-the-client-and-certificates)): the client in four pieces, in a module of its
+own, `std.tls`; the first is built, certificates and SG's own check of a chain against the roots a program names.
 No other part is decided yet; some of their proposals were decided before their parts start, on 8 December 2026
 (choices [3092 to 3158](../../decisions/2026-12-08.md)) and on 9 December 2026 (choice
 [3186](../../decisions/2026-12-09.md#a-decimal-number-of-the-language)), each marked where it stands on its page.

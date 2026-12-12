@@ -1,0 +1,95 @@
+// The reader of certificates of `std.tls` and its check, fuzzed compiled (choices 3376 to 3378): the
+// input is read as the DER of a certificate and, in a block `CERTIFICATE`, as its PEM; each ends
+// with the certificate or `CertificateError.Unreadable` that says what is wrong, never a panic. A
+// certificate read gives its bytes back as they came, by DER and by PEM, and its names and times;
+// it is then checked as a chain of itself, under itself as the root, for its first name and for a
+// name it does not have, at the start of its time and past its end: each check ends with taken or
+// a `CertificateError`. The input is also cut in two, each half read as a certificate, the first
+// checked under the second, so that a path through an issuer the fuzzer made is built.
+
+extern {
+    void sgFuzzInput(raw byte target)
+}
+
+// The error a certificate is refused with says what is wrong.
+void told(read CertificateError e) {
+    match e {
+        Unreadable(message) => assert(message.length() > 0)
+        _ => panic($"a certificate is refused with {e}, not with `Unreadable`")
+    }
+}
+
+// `bytes` in a block of PEM labelled `CERTIFICATE`, in lines of 64 characters.
+string block(read byte[] bytes) {
+    var text = "-----BEGIN CERTIFICATE-----\n"
+    var base64 = Base64.encode(bytes)
+    nint at = 0
+    while at < base64.length() {
+        nint end = (at + 64).min(base64.length())
+        text.write(base64[at..end])
+        text.write("\n")
+        at = end
+    }
+    text.write("-----END CERTIFICATE-----\n")
+    return text
+}
+
+// The checks of `chain` under `roots`, for its first name, a name it does not have and an
+// address, before its time, at its start and past its end.
+void checks(read Roots roots, read List<Certificate> chain) {
+    var names = chain[0].names()
+    var name = names.length() > 0 ? names[0].clone() : "example.com"
+    var start = chain[0].notBefore()
+    var times = List<DateTime> { start, start.plus(Duration.fromSeconds(1)), chain[0].notAfter().plus(Duration.fromSeconds(1)) }
+    for at in times {
+        _ = roots.check(chain, name, at)
+        _ = roots.check(chain, "not.among.its.names.example", at)
+        _ = roots.check(chain, "192.0.2.1", at)
+    }
+}
+
+export int sgFuzz(nint length) {
+    var bytes = List<byte>.repeat(0, length)
+    unsafe sgFuzzInput(bytes.pointer())
+
+    match Certificate.fromDer(bytes[..]) {
+        Ok(certificate) => {
+            assert(certificate.toDer() == bytes)
+            _ = certificate.publicKey()
+            var pem = certificate.toPem()
+            match Certificate.fromPem(pem) {
+                Ok(again) => assert(again.length() == 1 && again[0].toDer() == bytes)
+                Error(e) => panic($"a certificate written as PEM does not read back: {e}")
+            }
+            var roots = Roots.fromPem(pem) ?? panic("a certificate read is a root")
+            var chain = Certificate.fromPem(pem) ?? panic("a certificate read is a chain")
+            checks(roots, chain)
+        }
+        Error(e) => told(e)
+    }
+    match Certificate.fromPem(block(bytes[..])) {
+        Ok(found) => assert(found[0].toDer() == bytes)
+        Error(e) => told(e)
+    }
+
+    // Two certificates, the input cut where its second half starts with the tag of a SEQUENCE.
+    for cut in 1..length {
+        if bytes[cut] != 0x30 {
+            continue
+        }
+        match Certificate.fromDer(bytes[..cut]) {
+            Ok(first) => {
+                var second = block(bytes[cut..])
+                match Roots.fromPem(second) {
+                    Ok(roots) => {
+                        var chain = Certificate.fromPem(first.toPem()) ?? panic("a certificate read is a chain")
+                        checks(roots, chain)
+                    }
+                    Error(e) => told(e)
+                }
+            }
+            Error(e) => told(e)
+        }
+    }
+    return 0
+}

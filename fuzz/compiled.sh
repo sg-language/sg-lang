@@ -8,7 +8,7 @@
 # /data/corpus/compiled-<module> and /data/artifacts/compiled-<module>. The first run starts the
 # corpus from what fuzz/compiled/<module>/seeds.sh writes. JOBS sets how many run at once (6).
 set -euo pipefail
-package=${1:?the module: json, encoding, unicode, commandline, http or crypto}
+package=${1:?the module: json, encoding, unicode, commandline, http, crypto or tls}
 seconds=${2:-3600}
 jobs=${JOBS:-6}
 cd "$(dirname "$0")/.."
@@ -37,7 +37,10 @@ if [ -z "$(ls -A "$corpus")" ]; then
   bash "$PACKAGE/seeds.sh" ~/work "$corpus"
 fi
 cd "$built"
-LSAN_OPTIONS=suppressions=$HOME/work/fuzz/compiled/lsan.supp ./fuzz "$corpus" -timeout=10 -rss_limit_mb=2048 -max_len=65536 -fork="$JOBS" \
+# With -fork, the parent waits for each merge it starts, and a merge whose input passed the timeout
+# can hang in the handler that reports it (the lock of the allocator taken again when the alarm comes
+# inside malloc): the whole run then waits for ever. Ten minutes past the time asked, it is killed.
+LSAN_OPTIONS=suppressions=$HOME/work/fuzz/compiled/lsan.supp timeout -k 30 $((SECONDS_ + 600)) ./fuzz "$corpus" -timeout=10 -rss_limit_mb=2048 -max_len=65536 -fork="$JOBS" \
   -ignore_crashes=1 -ignore_timeouts=1 -ignore_ooms=1 -max_total_time="$SECONDS_" \
   -artifact_prefix=/data/artifacts/compiled-$PACKAGE/ -print_final_stats=1
 '

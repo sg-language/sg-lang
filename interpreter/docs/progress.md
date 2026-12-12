@@ -1268,6 +1268,13 @@ SHA-384 and SHA-512 over HACL\*'s `Hacl_Bignum64`, a signature made from the two
 exponent blinded and checked before it is given, and keys of 2,048 to 8,192 bits read from PKCS #1, PKCS #8 and
 SPKI and checked as they are read.
 
+The part of TLS starts with its client, in four pieces, in a module of its own, `std.tls` ([choices 3372 to
+3378](../../design/decisions/2026-12-12.md#tls-the-client-and-certificates)). The first is built: certificates of
+X.509 read from PEM and DER, `Certificate.fromPem` and `Roots.fromPem`, and `roots.check(chain, name, at)`, SG's
+own check of a chain against the roots a program names, its path, times, uses, constraints and signatures, and
+the name against the alternative names alone. It is held to x509-limbo: 9,729 of its 9,807 cases answered as it
+expects, 39 not asked and 39 answered as Go and rustls answer them, each with its reason.
+
 A value given where a `read T` is declared is lent with no word ([choices 3354 to
 3360](../../design/decisions/2026-12-12.md#lent-where-it-is-declared)): an argument, what a function returns or
 gives with `yield`, a field, an item of a list of borrows, what a variant carries. `read` written there is an

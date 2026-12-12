@@ -254,6 +254,15 @@ pub static STD_MODULES: &[StdModule] = &[
         ],
         types: &["ChaCha20Poly1305", "CryptoError", "Aes128Gcm", "Aes256Gcm", "X25519", "P256", "Signature", "PublicKey", "PrivateKey"],
     },
+    StdModule {
+        name: "tls",
+        module: "std.tls",
+        files: &[
+            ("tls/certificate.sg", include_str!("std/tls/certificate.sg"), &["Certificate", "CertificateError"]),
+            ("tls/roots.sg", include_str!("std/tls/roots.sg"), &["Roots"]),
+        ],
+        types: &["Certificate", "CertificateError", "Roots"],
+    },
     // Kept for the modules of `std` (choices 1561 and 3350): a program does not see its types.
     StdModule {
         name: "internal",

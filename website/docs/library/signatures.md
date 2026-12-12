@@ -10,7 +10,8 @@ A `PrivateKey` signs a message, and anyone with its `PublicKey` checks that the 
 and that no one else signed it: a certificate of TLS, a token of JWT, a file a program downloads. `X25519` and
 `P256` are the other half of a connection's security: two sides that have never met each send a public value,
 and both come to the same secret, which no one who saw the two values can make. They are in `std.crypto`,
-inside the module `std`, beside the [keys that seal messages](crypto.md).
+inside the module `std`, beside the [keys that seal messages](crypto.md); a certificate is read and its chain
+checked on [its own page](certificates.md).
 
 | Signature | What it does |
 |---|---|
