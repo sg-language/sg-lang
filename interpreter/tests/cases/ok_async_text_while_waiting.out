@@ -1,0 +1,31 @@
+name0 5 spot0 2 0
+5 [spot0] 3
+no size for 0
+name0 5 spot0 2 1
+5 [spot0] 3
+name0 spot0 5
+name0 5 spot0 2 2
+5 [spot0] 3
+name0 spot0 5
+name0 5 spot0 2 3
+5 [spot0] 3
+no size for 3
+name0 5 spot0 2 4
+5 [spot0] 3
+name0 spot0 5
+name1 5 spot1 2 0
+5 [spot1] 3
+name1 spot1 5
+name1 5 spot1 2 1
+5 [spot1] 3
+name1 spot1 5
+name1 5 spot1 2 2
+5 [spot1] 3
+no size for 3
+name1 5 spot1 2 3
+5 [spot1] 3
+name1 spot1 5
+name1 5 spot1 2 4
+5 [spot1] 3
+name1 spot1 5
+600 lines, 0 wrong

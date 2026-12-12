@@ -1,0 +1,87 @@
+// A text a line writes before it waits is its own until the line ends: forty tasks write texts
+// of a type of their own, a text the line copies since a later value may change it, and a
+// template inside a template, each before and between `await`s, and each task reads back
+// exactly the lines it wrote. A line left by `try` lets its texts go too.
+
+struct Spot : IFormattable {
+    int port
+
+    public void format(read this, ref Formatter f) {
+        f.write($"spot{this.port}")
+    }
+}
+
+async nint size(read string text) {
+    await Task.delay(1)
+    return text.length()
+}
+
+async Result<nint, string> sizeOrNot(read string text, int k) {
+    await Task.delay(1)
+    if k % 3 == 0 {
+        return Error($"no size for {k}".toString())
+    }
+    return Ok(text.length())
+}
+
+async Result<string, string> refused(read string name, read Spot to, int k) {
+    return Ok($"{name} {to} {try await sizeOrNot(name, k)}".toString())
+}
+
+async List<string> job(int k) {
+    var name = $"name{k}".toString()
+    var to = Spot { port = k }
+    var lines = List<string>()
+    for round in 0..5 {
+        lines.add($"{name} {await size(name)} {to} {await size("ab")} {round}".toString())
+        lines.add($"{await size($"{to}".toString())} {$"[{to}]"} {await size("abc")}".toString())
+        match await refused(name, to, k + round) {
+            Ok(line) => lines.add(line)
+            Error(why) => lines.add(why)
+        }
+    }
+    return lines
+}
+
+// The three lines task `k` writes in round `round`, as they read when nothing is mixed up.
+List<string> expected(int k, int round) {
+    var name = $"name{k}".toString()
+    var spot = $"spot{k}".toString()
+    var lines = List<string>()
+    lines.add($"{name} {name.length()} {spot} 2 {round}".toString())
+    lines.add($"{spot.length()} [{spot}] 3".toString())
+    if (k + round) % 3 == 0 {
+        lines.add($"no size for {k + round}".toString())
+    } else {
+        lines.add($"{name} {spot} {name.length()}".toString())
+    }
+    return lines
+}
+
+async void main() {
+    var tasks = List<Task<List<string>>>()
+    for k in 0..40 {
+        tasks.add(job(k))
+    }
+    var all = await Task.whenAll(tasks)
+    var wrong = 0
+    var count = 0
+    for k in 0..40 {
+        var want = List<string>()
+        for round in 0..5 {
+            for line in expected(k, round) {
+                want.add(line)
+            }
+        }
+        for i in 0..all[k].length() {
+            count += 1
+            if k < 2 {
+                print(all[k][i])
+            }
+            if i >= want.length() || all[k][i] != want[i] {
+                wrong += 1
+            }
+        }
+    }
+    print($"{count} lines, {wrong} wrong")
+}

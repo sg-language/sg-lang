@@ -757,6 +757,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         quiet: crate::quiet::Quiet::find(prog),
         vectors: None,
         clean: false,
+        stmt_waits: false,
         renamed: None,
         variadic: Default::default(),
         async_methods: HashSet::new(),
@@ -2697,6 +2698,17 @@ fn lambda_waits(lambda: &Lambda) -> bool {
     crate::waits::block_waits(&lambda.body)
 }
 
+/// Whether a statement waits anywhere in it (see `Emitter::stmt_waits`).
+fn stmt_waits(stmt: &Stmt) -> bool {
+    let (mut waits, mut locks) = (matches!(stmt.kind, StmtKind::ForEach { awaited: true, .. }), false);
+    crate::waits::walk_stmt(
+        stmt,
+        &mut |expr| waits |= matches!(expr.kind, ExprKind::Await(_) | ExprKind::Select { awaited: true, .. }),
+        &mut |stmt| locks |= matches!(stmt.kind, StmtKind::Lock { awaited: true, .. }),
+    );
+    waits || locks
+}
+
 /// Whether the expression holds an `await`.
 fn holds_await(expr: &Expr) -> bool {
     let mut found = matches!(expr.kind, ExprKind::Await(_) | ExprKind::Select { awaited: true, .. });
@@ -3361,6 +3373,10 @@ struct Emitter<'a> {
     /// The block of the output holds nothing of this thread here: inside a quiet function, or a
     /// quiet loop given the block before it. A call of C does not give it.
     clean: bool,
+    /// The statement being written waits: it holds an `await`, an awaited `select`, `lock` or
+    /// `for`. The texts of its templates then go into texts of their own, dropped after the
+    /// statement, and not into the scratch block of the thread.
+    stmt_waits: bool,
     /// The name the next call is written with, where it differs from the one its parameters are
     /// known by: the adapter of C that does not give the block (`sg_xq_`), or the door of a
     /// quiet function that gives it (`_given`).
@@ -8775,6 +8791,7 @@ impl<'a> Emitter<'a> {
         self.reserving = None;
         self.line_mark(stmt.span, out);
         let start = out.len();
+        let waits_around = std::mem::replace(&mut self.stmt_waits, stmt_waits(stmt));
         let named = match &stmt.kind {
             StmtKind::While { label: Some(label), .. } | StmtKind::For { label: Some(label), .. } | StmtKind::ForEach { label: Some(label), .. } => {
                 let (end, next) = (self.temp(), self.temp());
@@ -8795,6 +8812,7 @@ impl<'a> Emitter<'a> {
             self.clean = false;
         }
         (self.stmt_scope, self.in_arm) = outer;
+        self.stmt_waits = waits_around;
         if named {
             self.loop_names.pop();
         }
@@ -12075,12 +12093,21 @@ impl<'a> Emitter<'a> {
                             late.extend(inner_late);
                             let (temp, given) = (self.temp(), inner_values.iter().map(|value| format!(", {value}")).collect::<String>());
                             let inner_format = c_string(&inner_format);
-                            late.push(format!(
-                                "int64_t {temp} = sg_scratch.len; sg_room(&sg_scratch, sg_measuref({inner_format}{given})); sg_putf(&sg_scratch, {inner_format}{given}); int64_t {temp}n = sg_scratch.len - {temp};"
-                            ));
-                            self.post.push(format!("sg_scratch_back({temp});"));
                             format.push_str("%.*s");
-                            values.extend([format!("{temp}n"), format!("(const char*)sg_scratch.ptr + {temp}")]);
+                            if self.stmt_waits {
+                                // Made empty before the values, any of which may leave the
+                                // line by `try`, where it is dropped.
+                                self.pre.push(format!("sg_string {temp} = {{ 0 }};"));
+                                late.push(format!("sg_room(&{temp}, sg_measuref({inner_format}{given})); sg_putf(&{temp}, {inner_format}{given});"));
+                                self.post.push(format!("sg_drop_string(&{temp});"));
+                                values.extend([format!("(int)({temp}.len)"), format!("(const char*){temp}.ptr")]);
+                            } else {
+                                late.push(format!(
+                                    "int64_t {temp} = sg_scratch.len; sg_room(&sg_scratch, sg_measuref({inner_format}{given})); sg_putf(&sg_scratch, {inner_format}{given}); int64_t {temp}n = sg_scratch.len - {temp};"
+                                ));
+                                self.post.push(format!("sg_scratch_back({temp});"));
+                                values.extend([format!("{temp}n"), format!("(const char*)sg_scratch.ptr + {temp}")]);
+                            }
                             widen(&mut format, spec.map_or(0, |spec| spec.width));
                         }
                         InterpPart::Expr(expr, spec) if has_helper(&expr.ty) => {
@@ -12110,10 +12137,16 @@ impl<'a> Emitter<'a> {
                             // the statement; they are found from the block's start when used,
                             // as the block can move while it grows.
                             let (view, temp) = (self.view(expr)?, self.temp());
-                            self.pre.push(format!("int64_t {temp} = sg_scratch.len; {{ sg_str {temp}v = {view}; sg_put(&sg_scratch, {temp}v.ptr, {temp}v.len); }} int64_t {temp}n = sg_scratch.len - {temp};"));
-                            self.post.push(format!("sg_scratch_back({temp});"));
                             format.push_str("%.*s");
-                            values.extend([format!("{temp}n"), format!("(const char*)sg_scratch.ptr + {temp}")]);
+                            if self.stmt_waits {
+                                self.pre.push(format!("sg_string {temp} = sg_concat(1, (sg_str[]){{ {view} }});"));
+                                self.post.push(format!("sg_drop_string(&{temp});"));
+                                values.extend([format!("(int)({temp}.len)"), format!("(const char*){temp}.ptr")]);
+                            } else {
+                                self.pre.push(format!("int64_t {temp} = sg_scratch.len; {{ sg_str {temp}v = {view}; sg_put(&sg_scratch, {temp}v.ptr, {temp}v.len); }} int64_t {temp}n = sg_scratch.len - {temp};"));
+                                self.post.push(format!("sg_scratch_back({temp});"));
+                                values.extend([format!("{temp}n"), format!("(const char*)sg_scratch.ptr + {temp}")]);
+                            }
                             widen(&mut format, spec.map_or(0, |spec| spec.width));
                         }
                         InterpPart::Expr(expr, spec) => {
@@ -12244,6 +12277,14 @@ impl<'a> Emitter<'a> {
     fn shown(&mut self, shower: &str, at: &str, format: &mut String, values: &mut Vec<String>) -> String {
         let temp = self.temp();
         format.push_str("%.*s");
+        if self.stmt_waits {
+            // Made empty before the values, any of which may leave the line by `try`, where it
+            // is dropped.
+            self.pre.push(format!("sg_string {temp} = {{ 0 }};"));
+            self.post.push(format!("sg_drop_string(&{temp});"));
+            values.extend([format!("(int)({temp}.len)"), format!("(const char*){temp}.ptr")]);
+            return format!("{shower}(&{temp}, {at});");
+        }
         self.post.push(format!("sg_scratch_back({temp});"));
         values.extend([format!("{temp}n"), format!("(const char*)sg_scratch.ptr + {temp}")]);
         format!("int64_t {temp} = sg_scratch.len; {shower}(&sg_scratch, {at}); int64_t {temp}n = sg_scratch.len - {temp};")
