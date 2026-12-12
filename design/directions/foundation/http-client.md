@@ -13,7 +13,10 @@ over when the part started, on 12 December 2026 ([choices 3392 to
 is built in four layers and four pull requests ([the slices](#the-slices)), and every call takes a token (proposal
 3). The types both sides share were gone over and built in the first pull request ([choices 3405 to
 3409](../../decisions/2026-12-12.md#the-address-the-headers-and-the-method)): a `Url` relative or absolute, read
-strictly and with no user's part, `HttpHeaders`, `HttpMethod`. The other proposals stand as written.*
+strictly and with no user's part, `HttpHeaders`, `HttpMethod`. The connection of a client was gone over and built in
+the second ([choices 3410 to 3413](../../decisions/2026-12-12.md#the-connection-of-a-client)): the twin of the
+server's, its head read where it lies, `HttpClientError` from then on, a twin that waits on the thread for every
+async call, an answer read strictly. The other proposals stand as written.*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The client](#the-client) · [Addresses](#addresses) ·
@@ -208,7 +211,10 @@ open: a bound on connections and on their life, a time on every call, and trying
 14. **`HttpClientError`:** `Connect(IoError)`, `Tls(TlsError)`, `Timeout`, `Cancelled`, `Status(int status,
     Problem? problem)`, `TooLarge`, `TooManyRedirects`, `Refused` (an address the policy refuses, without saying
     which address, since a user may have given the name), `BreakerOpen`, `Protocol` (the remote broke HTTP). Part
-    6's `HttpError` gains `Client(HttpClientError)`, a 502 by default and nothing of it in the answer.
+    6's `HttpError` gains `Client(HttpClientError)`, a 502 by default and nothing of it in the answer. *Built with
+    the connection ([choice 3411](../../decisions/2026-12-12.md#the-connection-of-a-client)) with `Io(IoError)`, the
+    stream failing after it was connected, and `Header(name)`, a header the connection writes itself given with a
+    request; the others come with the pull requests that give rise to them.*
 
 ## Not taken
 
@@ -247,7 +253,8 @@ an answer an `IAsyncReader`. A header is checked on every path.
 
 1. **The client over HTTP/1.1,** in three pull requests (choice 3394): (a) `Url` and the shared types, built
    ([choices 3405 to 3409](../../decisions/2026-12-12.md#the-address-the-headers-and-the-method)); (b)
-   `HttpClientConnection<S>`, its limits, its readers fuzzed; (c) `HttpClient`: the pool, `IConnector`, Happy
+   `HttpClientConnection<S>`, its limits, its readers fuzzed, built ([choices 3410 to
+   3413](../../decisions/2026-12-12.md#the-connection-of-a-client)); (c) `HttpClient`: the pool, `IConnector`, Happy
    Eyeballs, the policy of addresses, which every client names from the first slice on, the handlers, `getJsonAsync`
    and `postJsonAsync`.
 2. **HTTPS** with [part 12](tls.md), the fourth pull request (d).

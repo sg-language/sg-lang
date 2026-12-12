@@ -1,0 +1,13 @@
+// A connection carries one request at a time (no pipelining): the answer to one is received before
+// the next is sent, and sending first is a panic.
+
+async Result<void, IoError> main() {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var conn = HttpClientConnection(try await TcpStream.connectAsync($"127.0.0.1:{listener.port()}".toString()))
+    Url url = $"http://127.0.0.1/a"
+    var token = CancellationToken.None
+    _ = await conn.sendAsync(HttpMethod.Get, url, HttpHeaders(), "".asBytes(), token)
+    _ = await conn.sendAsync(HttpMethod.Get, url, HttpHeaders(), "".asBytes(), token)
+    _ = await conn.closeAsync()
+    return Ok()
+}

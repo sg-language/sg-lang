@@ -1300,3 +1300,10 @@ read strictly with no user's part and a v4 host written one way, made from a tem
 its place, a value in the host or a whole segment `..` a panic, `segment` and `query` for an address put together
 while the program runs, `resolve` by RFC 3986; `HttpHeaders`, whose `add` and `set` refuse a CR or an LF in a
 value; and `HttpMethod`, which the server's `request.method()` gives.
+
+Its second pull request brings the client's side of one connection ([choices 3410 to
+3413](../../design/decisions/2026-12-12.md#the-connection-of-a-client)): `HttpClientConnection<S>`, the twin of the
+server's, which sends a request (whole, or in parts of a length or in chunks) and reads its answer's head where it
+lies, its body as a stream or whole within a limit; `HttpClientError`; a twin that waits on the thread for every
+async call; an answer read strictly, a length with chunks or a folded line refused, and a connection that carries no
+more once an answer could be read two ways.

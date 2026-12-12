@@ -1,0 +1,4 @@
+panic: a client of HTTP sends no `connect`
+  --> http/panic_http_client_connect.sg:7:15
+ 7 |     _ = await conn.sendAsync(HttpMethod.Other("connect"), url, HttpHeaders(), "".asBytes(), CancellationToken.None)
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -1,0 +1,401 @@
+// `HttpClientConnection` against a remote in memory (choices 3410 to 3413): each scenario sends
+// its requests and reads their answers four ways, async and waiting on the thread, with the
+// remote's bytes coming all at once and one at a read, and the four must read the same. What the
+// connection wrote is shown once. A request is a line of words: its method and path, then what to
+// do: `body=text`, `big` (a body of 20,000 bytes, sent as pieces), `begin` or `begin=N` and
+// `parts=a,b` (a body sent in parts, in chunks or of a length), `parts` (the answer read 3 bytes
+// at a time), `skip` (the answer's body not read), `close` (`closeAfterAnswer` first),
+// `header=name` (a header the connection writes itself).
+
+// The remote: answer `i` comes once request `i` is written whole, `step` bytes at a read at most.
+struct Remote : IStream {
+    List<byte> input
+    List<nint> ends
+    nint at
+    nint step
+    List<byte> output
+    nint asked
+    bool show
+
+    public Remote create(read List<string> answers, nint step, bool show) {
+        var input = List<byte>()
+        var ends = List<nint>()
+        for answer in answers {
+            input.addAll(answer.asBytes())
+            ends.add(input.length())
+        }
+        return Remote { input = input, ends = ends, at = 0, step = step, output = List<byte>(), asked = 0, show = show }
+    }
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        nint end = 0
+        if this.asked > 0 && this.ends.length() > 0 {
+            end = this.ends[(this.asked - 1).min(this.ends.length() - 1)]
+        }
+        nint count = buffer.length().min(this.step).min(end - this.at).max(0)
+        buffer[0..count].copyFrom(this.input[this.at..this.at + count])
+        this.at += count
+        return Ok(count)
+    }
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return this.readBytes(ref buffer)
+    }
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        this.output.addAll(bytes)
+        this.count()
+        return Ok()
+    }
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        return this.writeBytes(bytes)
+    }
+
+    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        for piece in pieces {
+            this.output.addAll(piece)
+        }
+        this.count()
+        return Ok()
+    }
+
+    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        return this.writePieces(pieces)
+    }
+
+    // The requests written whole: a head without a body, a body of its length, or the last chunk.
+    void count(ref this) {
+        var text = string.fromUtf8(this.output) ?? ""
+        nint n = 0
+        nint at = 0
+        while true {
+            var head = text[at..].indexOf("\r\n\r\n") ?? -1
+            if head < 0 {
+                break
+            }
+            var stop = at + head + 4
+            var lines = text[at..stop]
+            var length = lines.indexOf("content-length: ") ?? -1
+            if length >= 0 {
+                var from = length + 16
+                var digits = lines[from..from + (lines[from..].indexOf("\r") ?? 0)]
+                stop += (nint)(long.parse(digits) ?? 0)
+            } else if lines.contains("transfer-encoding: chunked") {
+                var last = text[stop..].indexOf("0\r\n\r\n") ?? -1
+                if last < 0 {
+                    break
+                }
+                stop += last + 5
+            }
+            if stop > text.length() {
+                break
+            }
+            n += 1
+            at = stop
+        }
+        this.asked = n
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public Result<void, IoError> close(this) {
+        if this.show {
+            print("  written:")
+            var text = string.fromUtf8(this.output) ?? "(not UTF-8)"
+            for line in text.split("\r\n") {
+                if line.length() > 60 {
+                    print($"    ({line.length()} bytes)")
+                } else {
+                    print($"    {line}")
+                }
+            }
+        }
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        return this.close()
+    }
+}
+
+// What a body reads as: its text, or its length when it is long or not UTF-8.
+string shown(read byte[] body) {
+    if body.length() > 40 || string.fromUtf8(body) is Error(_) {
+        return $"({body.length()} bytes)".toString()
+    }
+    return $"\"{string.fromUtf8(body) ?? ""}\"".toString()
+}
+
+// The head of the answer, in lines.
+void describe<S>(ref string log, read HttpAnswerHead<S> head) where S : IStream {
+    log.write($"  {head.status()} \"{head.reason()}\" HTTP/1.{head.minorVersion()}, {head.headerCount()} headers, body {head.hasBody()}\n")
+    for i in 0..head.headerCount() {
+        log.write($"    {head.headerName(i)}: {shown(head.headerValue(i))}\n")
+    }
+}
+
+// Sends each request and reads its answer, `sync` waiting on the thread; what happened, in lines.
+async string scenario(read List<string> requests, read List<string> answers, nint step, bool sync, bool show, HttpClientConnectionOptions options) {
+    var log = string.withCapacity(256)
+    var conn = HttpClientConnection(Remote(answers, step, show), options)
+    var token = CancellationToken.None
+    Url base = $"http://shop.example.com/"
+    for request in requests {
+        var words = List<string>()
+        for word in request.split(" ") {
+            words.add(word.clone())
+        }
+        var method = HttpMethod.parse(words[0]) ?? HttpMethod.Get
+        var relative = Url.parse(words[1]) ?? base.clone()
+        var url = base.resolve(relative)
+        var headers = HttpHeaders()
+        _ = headers.add("accept", "*/*")
+        var body = List<byte>()
+        long? length = null
+        var begun = false
+        var parts = List<string>()
+        var byParts = false
+        var skip = false
+        for word in words[2..] {
+            if word.startsWith("body=") {
+                body.addAll(word[5..].asBytes())
+            } else if word == "big" {
+                body = List<byte>.repeat('x', 20000)
+            } else if word == "begin" {
+                begun = true
+            } else if word.startsWith("begin=") {
+                begun = true
+                length = long.parse(word[6..]) ?? 0
+            } else if word.startsWith("parts=") {
+                for part in word[6..].split(",") {
+                    parts.add(part.clone())
+                }
+            } else if word == "parts" {
+                byParts = true
+            } else if word == "skip" {
+                skip = true
+            } else if word == "close" {
+                conn.closeAfterAnswer()
+            } else if word.startsWith("header=") {
+                _ = headers.add(word[7..], "1")
+            }
+        }
+        log.write($"{request}\n")
+        Result<bool, HttpClientError> sent = Ok(false)
+        if begun {
+            sent = sync ? conn.begin(method, url, headers, length) : await conn.beginAsync(method, url, headers, length, token)
+            if sent is Ok(true) {
+                for part in parts {
+                    var wrote = sync ? conn.write(part.asBytes()) : await conn.writeAsync(part.asBytes(), token)
+                    if wrote is Error(e) {
+                        log.write($"  write: {e}\n")
+                    }
+                }
+                var ended = sync ? conn.end() : await conn.endAsync(token)
+                if ended is Error(e) {
+                    log.write($"  end: {e}\n")
+                }
+            }
+        } else {
+            sent = sync ? conn.send(method, url, headers, body[..]) : await conn.sendAsync(method, url, headers, body[..], token)
+        }
+        match sent {
+            Ok(true) => {}
+            Ok(false) => {
+                log.write("  not sent: the connection carries no more\n")
+                continue
+            }
+            Error(e) => {
+                log.write($"  not sent: {e}\n")
+                continue
+            }
+        }
+        var head = sync ? conn.receiveHead() : await conn.receiveHeadAsync(token)
+        if head is Error(e) {
+            log.write($"  head: {e}\n")
+            continue
+        }
+        describe(ref log, conn.answer())
+        if skip {
+            continue
+        }
+        if byParts {
+            var got = List<byte>()
+            var buffer = byte[3](0)
+            while true {
+                var got1 = sync ? conn.readBytes(ref buffer[..]) : await conn.readBytesAsync(ref buffer[..], token)
+                match got1 {
+                    Ok(0) => break
+                    Ok(n) => got.addAll(buffer[0..n])
+                    Error(e) => {
+                        log.write($"  read: {e}, the connection's error: {conn.error() ?? HttpClientError.Protocol}\n")
+                        break
+                    }
+                }
+            }
+            log.write($"  by parts: {shown(got[..])}\n")
+            continue
+        }
+        var whole = sync ? conn.receiveBody() : await conn.receiveBodyAsync(token)
+        match whole {
+            Ok => log.write($"  body: {shown(conn.body())}\n")
+            Error(e) => log.write($"  body: {e}\n")
+        }
+    }
+    if sync {
+        _ = conn.close()
+    } else {
+        _ = await conn.closeAsync()
+    }
+    return log
+}
+
+// Runs a scenario the four ways: the first is shown, and the others are said to read the same.
+async void run(read string title, read List<string> requests, read List<string> answers, HttpClientConnectionOptions options = HttpClientConnectionOptions {}) {
+    if title.length() > 0 {
+        print($"{title}:")
+    }
+    var first = await scenario(requests, answers, 1 << 20, false, true, options)
+    print(first.trimEnd())
+    for way in 1..4 {
+        var other = await scenario(requests, answers, way % 2 == 1 ? 1 : 1 << 20, way >= 2, false, options)
+        if other != first {
+            print($"  way {way} reads otherwise:")
+            print(other.trimEnd())
+        }
+    }
+}
+
+const string Ok5 = "HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nhello"
+
+async void main() {
+    await run("a length, chunks with trailers, answers of 1xx, an answer with no reason", List<string> {
+        "GET /a?x=1",
+        "POST /b body=xyz parts",
+        "GET /c",
+        "DELETE /d",
+    }, List<string> {
+            "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nX-Many: 1\r\nX-Many:  2 \r\n\r\nhello",
+            "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\nLink: </s.css>\r\n\r\nHTTP/1.1 201 Created\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0a;name=value\r\n0123456789\r\n0\r\nTrailer-One: 1\r\n\r\n",
+            "HTTP/1.1 204\r\n\r\n",
+            "HTTP/1.1 200 Done\nContent-Length: 2\n\nok",
+        })
+
+    await run("what is sent: an empty POST, a large body, bodies in parts, a cut body", List<string> {
+        "POST /e",
+        "PUT /f big",
+        "PUT /g begin=5 parts=ab,cde",
+        "PATCH /h begin parts=one,,two",
+        "PUT /i begin=5 parts=ab",
+        "GET /j",
+    }, List<string> { Ok5, Ok5, Ok5, Ok5, Ok5, Ok5 })
+
+    await run("HEAD, 304 and a length of 0 have no body; a body left unread is let go of", List<string> {
+        "HEAD /k",
+        "GET /l",
+        "GET /m skip",
+        "GET /n",
+        "GET /o",
+    }, List<string> {
+            "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n",
+            "HTTP/1.1 304 Not Modified\r\nETag: \"1\"\r\n\r\n",
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n",
+            "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
+            Ok5,
+        })
+
+    var ys = "y".repeat(70000)
+    var large = $"HTTP/1.1 200 OK\r\nContent-Length: 70000\r\n\r\n{ys}".toString()
+    await run("a body left unread past 64 KB, and one with no length, end the connection", List<string> {
+        "GET /p skip",
+        "GET /q",
+    }, List<string> { large, Ok5 })
+    await run("", List<string> { "GET /r parts", "GET /s" }, List<string> { "HTTP/1.1 200 OK\r\n\r\nto the end", Ok5 })
+
+    await run("the connection closes: asked by the program, by the remote, by HTTP/1.0", List<string> {
+        "GET /t close",
+        "GET /u",
+    }, List<string> { Ok5, Ok5 })
+    await run("", List<string> { "GET /v", "GET /w" }, List<string> { "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok", Ok5 })
+    await run("", List<string> { "GET /x", "GET /y", "GET /z" }, List<string> {
+        "HTTP/1.0 200 OK\r\nConnection: keep-alive\r\nContent-Length: 2\r\n\r\nok",
+        "HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nok",
+        Ok5,
+    })
+    // Seen with the answer, what the remote sent past it ends the connection; seen only after it,
+    // it is read as the start of the next answer, which it breaks.
+    await run("the remote sends past its answer", List<string> { "GET /a", "GET /b" }, List<string> { $"{Ok5}HTTP/1.1 200 OK\r\n".toString(), Ok5 })
+
+    await run("headers the connection writes itself are refused, and nothing is sent", List<string> {
+        "GET /a header=Host",
+        "POST /b header=content-length",
+        "POST /c header=transfer-encoding",
+        "GET /d header=connection",
+        "GET /e header=upgrade",
+        "GET /f header=te",
+        "GET /g header=trailer",
+        "GET /h header=keep-alive",
+        "GET /i header=proxy-connection",
+        "GET /j header=x-fine",
+    }, List<string> { Ok5 })
+
+    // Each answer is read on a connection of its own.
+    print("answers that break HTTP, or pass the limits:")
+    var continues = "HTTP/1.1 100 Continue\r\n\r\n".repeat(17)
+    var spaces = " ".repeat(5000)
+    var zs = "z".repeat(60)
+    var ts = "t".repeat(70)
+    var broken = List<string> {
+        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nTransfer-Encoding: chunked\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 3\r\n\r\nok",
+        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\nok",
+        "HTTP/1.1 200 OK\r\nContent-Length: +2\r\n\r\nok",
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n",
+        "HTTP/1.0 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nX-A: 1\r\n folded\r\nContent-Length: 0\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nX-A: a\rb\r\nContent-Length: 0\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nX-A: 1\nContent-Length: 0\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nX A: 1\r\nContent-Length: 0\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nX-A : 1\r\nContent-Length: 0\r\n\r\n",
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\r\n",
+        "HTTP/2.0 200 OK\r\n\r\n",
+        "HTTP/1.1 20 OK\r\n\r\n",
+        "HTTP/1.1 099 Low\r\n\r\n",
+        "HTTP/1.1 200OK\r\n\r\n",
+        "http/1.1 200 OK\r\n\r\n",
+        "\r\nHTTP/1.1 200 OK\r\n\r\n",
+        "HTTP/1.1 200 O\u{1}K\r\nContent-Length: 0\r\n\r\n",
+        $"{continues}{Ok5}".toString(),
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nz\r\n",
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabcd\r\n0\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\nabc\r\n0\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n10000000000000000\r\n",
+        $"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3{spaces}\r\nabc\r\n0\r\n\r\n".toString(),
+        "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nshort",
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n",
+        "",
+        "HTTP/1.1 200 OK\r\nContent-",
+    }
+    for answer in broken {
+        var title = answer[..answer.length().min(50)]
+        await run($"  {title.replaceAll("\r", "\\r").replaceAll("\n", "\\n")}".toString(), List<string> { "GET /a", "GET /b" }, List<string> { answer, Ok5 })
+    }
+
+    var small = HttpClientConnectionOptions { maxHeadBytes = 64, maxHeaders = 2, maxBodyBytes = 4 }
+    await run("limits: a head of 64 bytes, 2 headers, a body of 4 bytes", List<string> {
+        "GET /a",
+    }, List<string> { $"HTTP/1.1 200 OK\r\nX-Long: {zs}\r\n\r\n".toString() }, small)
+    await run("", List<string> { "GET /b" }, List<string> { "HTTP/1.1 200 OK\r\nA: 1\r\nB: 2\r\nC: 3\r\n\r\n" }, small)
+    await run("", List<string> { "GET /c", "GET /d" }, List<string> { Ok5, Ok5 }, small)
+    await run("", List<string> { "GET /e" }, List<string> { "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n" }, small)
+    await run("", List<string> { "GET /f parts" }, List<string> { "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nhello!" }, small)
+    await run("", List<string> { "GET /g parts" }, List<string> { $"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nT: {ts}\r\n\r\n".toString() }, small)
+}

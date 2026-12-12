@@ -182,10 +182,11 @@ pub static STD_MODULES: &[StdModule] = &[
         module: "std.http",
         files: &[
             ("http/http.sg", include_str!("std/http/http.sg"), HTTP),
-            ("http/headers.sg", include_str!("std/http/headers.sg"), &["HttpHeaders", "HttpHeaderError", "HttpMethod", "HttpConnection", "HttpRequest"]),
-            ("http/url.sg", include_str!("std/http/url.sg"), &["Url", "UrlError"]),
+            ("http/headers.sg", include_str!("std/http/headers.sg"), &["HttpHeaders", "HttpHeaderError", "HttpMethod", "HttpConnection", "HttpRequest", "HttpClientConnection"]),
+            ("http/url.sg", include_str!("std/http/url.sg"), &["Url", "UrlError", "HttpClientConnection"]),
+            ("http/client.sg", include_str!("std/http/client.sg"), HTTP_CLIENT),
         ],
-        types: &["HttpConnection", "HttpRequest", "HttpOptions", "HttpHeaders", "HttpHeaderError", "HttpMethod", "Url", "UrlError"],
+        types: &["HttpConnection", "HttpRequest", "HttpOptions", "HttpHeaders", "HttpHeaderError", "HttpMethod", "Url", "UrlError", "HttpClientConnection", "HttpClientConnectionOptions", "HttpAnswerHead", "HttpClientError"],
     },
     StdModule {
         name: "encoding",
@@ -289,7 +290,9 @@ pub static STD_MODULES: &[StdModule] = &[
 
 const JSON: &[&str] = &["Json", "JsonValue", "JsonObject", "JsonOptions", "JsonError", "JsonErrorKind", "JsonReader", "JsonToken", "JsonText", "JsonWriter", "JsonValueError", "JsonValues", "JsonInPlace"];
 const REGEX: &[&str] = &["Regex", "RegexError", "RegexErrorKind", "RegexMatch", "RegexCaptures"];
-const HTTP: &[&str] = &["HttpConnection", "HttpRequest", "HttpOptions"];
+const HTTP: &[&str] = &["HttpConnection", "HttpRequest", "HttpOptions", "HttpClientConnection"];
+/// The client's side of a connection (choice 3410), which reads with the helpers of `http.sg`.
+const HTTP_CLIENT: &[&str] = &["HttpClientConnection", "HttpClientConnectionOptions", "HttpAnswerHead", "HttpClientError"];
 const ENCODING: &[&str] = &["Hex", "Base64", "Percent", "EncodingError"];
 const MODEL: &[&str] = &["IEncoder", "NameCase", "TypeNames", "SpecialValue", "IDecoder", "ILendingDecoder", "DecodeError", "ValueKind", "SpecialKind"];
 /// What brings the file of the model that writes and reads a `SocketAddress`: a name no program
