@@ -139,15 +139,21 @@ another name
 a wrong key pinned
   client: refused: NoPathToRoot
   server: the client sent the alert BadCertificate
+a key that may not sign
+  client: refused: NotForServers
+  server: the client sent the alert BadCertificate
+a key that may not sign, pinned
+  client: refused: NotForServers
+  server: the client sent the alert BadCertificate
 a token cancelled
   client: refused: the connection broke: cancelled
   server: the client closed the connection
 a server of HTTP
   client: refused: this side sent the alert UnexpectedMessage
   server: answered in HTTP
-nothing to check by
-  client: refused: the connection broke: invalid input
-  server: the client closed the connection
+by the system, which does not know the root
+  client: refused: the system does not take the test's chain
+  server: the client sent the alert UnknownCa or BadCertificate
 a name that is not one
   client: refused: the connection broke: invalid input
   server: the client closed the connection

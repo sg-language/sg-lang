@@ -20,10 +20,75 @@ const int MostComparisons = 250000
 // as Go holds a root; what it says of the key that signed it is not read.
 public struct Roots {
     List<Certificate> held
+    // Roots kept as their bytes and their subject (the system's, Mozilla's), each read only when
+    // a chain names it as its issuer: a set of a hundred or more costs a check the one or two it
+    // meets, not all of them, which the interpreter would take seconds to read.
+    List<UnreadRoot> unread
 
     // Every certificate in `pem`, as `Certificate.fromPem` reads them.
     public Result<Roots, CertificateError> fromPem(read string pem) {
-        return Ok(Roots { held = try Certificate.fromPem(pem) })
+        return Ok(Roots { held = try Certificate.fromPem(pem), unread = List<UnreadRoot>() })
+    }
+
+    // Mozilla's roots for servers of TLS, built into the program (choice 3390): for a machine that
+    // keeps none in a file, as a container made `FROM scratch`. Those CCADB lists as included by
+    // Mozilla with the trust bit of websites, but those Mozilla trusts only until a date or only
+    // for some names; `src/std/tls/mozilla.sg` names them, and the workflow `tls` holds it to the
+    // list each week.
+    public Roots mozilla() {
+        var roots = Roots.none()
+        _ = roots.keepFromPem(MozillaRootsPem)
+        return roots
+    }
+
+    // No roots.
+    Roots none() {
+        return Roots { held = List<Certificate>(), unread = List<UnreadRoot>() }
+    }
+
+    // Keeps each block of `CERTIFICATE` in `pem` unread, as a file of the system's roots holds
+    // them; a block that is not Base64, or bytes not laid out as a certificate, is passed over,
+    // as Go passes it over, and so is a certificate already kept. How many were kept.
+    int keepFromPem(ref this, read string pem) {
+        int kept = 0
+        nint at = 0
+        while true {
+            var bytes = List<byte>()
+            string label = ""
+            match Pem.next(pem, ref at, ref label, ref bytes) {
+                Ok(more) => {
+                    if !more {
+                        break
+                    }
+                }
+                Error(_) => break
+            }
+            if label == "CERTIFICATE" && this.keep(bytes) {
+                kept += 1
+            }
+        }
+        return kept
+    }
+
+    // Keeps the certificate `der` unread, when its subject is found and it is not kept already.
+    bool keep(ref this, List<byte> der) {
+        match subjectOf(der[..]) {
+            null => return false
+            var subject => {
+                for root in read this.unread {
+                    if root.der == der {
+                        return false
+                    }
+                }
+                this.unread.add(UnreadRoot { der = der, subject = subject })
+                return true
+            }
+        }
+    }
+
+    // How many roots there are.
+    nint count(read this) {
+        return this.held.length() + this.unread.length()
     }
 
     // Checks that `chain` (the certificate of the other side first, then those it sent with it, in
@@ -55,30 +120,29 @@ public struct Roots {
     // issued its last certificate first, then a certificate of `chain` that did, tried in turn.
     bool extend(read this, read List<Certificate> chain, ref List<nint> path, long now, ref Search search) {
         nint last = path[path.length() - 1]
-        for r in 0..this.held.length() {
-            if !issued(this.held[r], chain[last]) {
+        for root in read this.held {
+            if !issued(root, chain[last]) {
                 continue
             }
-            if !search.step() {
-                return false
+            match tryRoot(root, chain, path, now, ref search) {
+                Taken => return true
+                Stop => return false
+                Next => {}
             }
-            match ownChecks(this.held[r], now, true) {
-                Ok() => {}
-                Error(e) => {
-                    search.note(e, 2)
-                    continue
+        }
+        for kept in read this.unread {
+            if !sameIn(kept.der[..], kept.subject, chain[last].der[..], chain[last].issuer) {
+                continue
+            }
+            match certificateOf(kept.der.clone()) {
+                Ok(root) => {
+                    match tryRoot(root, chain, path, now, ref search) {
+                        Taken => return true
+                        Stop => return false
+                        Next => {}
+                    }
                 }
-            }
-            match signatureOf(chain[last], this.held[r]) {
-                Ok() => {}
-                Error(e) => {
-                    search.note(e, 1)
-                    continue
-                }
-            }
-            match this.pathChecks(chain, path, r, ref search) {
-                Ok() => return true
-                Error(e) => search.note(e, 3)
+                Error(_) => {}
             }
         }
         if path.length() >= LongestPath {
@@ -116,46 +180,89 @@ public struct Roots {
         }
         return false
     }
+}
 
-    // The checks of a whole path, the certificates of `chain` at `path` and the root `root`
-    // above them: the length of path each CA allows below it, and the constraints of names each
-    // puts on the certificates below it.
-    Result<void, CertificateError> pathChecks(read this, read List<Certificate> chain, read List<nint> path, nint root, ref Search search) {
-        nint top = path.length()
-        for p in 1..top + 1 {
-            bool atRoot = p == top
-            int allowed = atRoot ? this.held[root].pathLength : chain[path[p]].pathLength
-            if allowed >= 0 {
-                // The CAs between it and the end of the path, those that issued themselves left
-                // out (RFC 5280 section 4.2.1.9).
-                int between = 0
-                for q in 1..p {
-                    if !selfIssued(chain[path[q]]) {
-                        between += 1
-                    }
-                }
-                if between > allowed {
-                    return Error(CertificateError.ConstraintBroken)
+// A root kept unread: its bytes, and where its subject lies in them.
+struct UnreadRoot {
+    List<byte> der
+    Piece subject
+}
+
+// What a root that issued the last certificate of a path said of it: the path is taken, the
+// search has looked at as many certificates as it may, or the next root is to be tried.
+enum RootSaid : ICopyable, IEquatable {
+    Taken
+    Stop
+    Next
+}
+
+// Whether `root`, which issued the last certificate of `path`, takes the path: it is held to what
+// a CA is, its key made the signature, and the whole path keeps the constraints.
+RootSaid tryRoot(read Certificate root, read List<Certificate> chain, read List<nint> path, long now, ref Search search) {
+    if !search.step() {
+        return RootSaid.Stop
+    }
+    match ownChecks(root, now, true) {
+        Ok() => {}
+        Error(e) => {
+            search.note(e, 2)
+            return RootSaid.Next
+        }
+    }
+    match signatureOf(chain[path[path.length() - 1]], root) {
+        Ok() => {}
+        Error(e) => {
+            search.note(e, 1)
+            return RootSaid.Next
+        }
+    }
+    match pathChecks(chain, path, root, ref search) {
+        Ok() => return RootSaid.Taken
+        Error(e) => {
+            search.note(e, 3)
+            return RootSaid.Next
+        }
+    }
+}
+
+// The checks of a whole path, the certificates of `chain` at `path` and the root `root`
+// above them: the length of path each CA allows below it, and the constraints of names each
+// puts on the certificates below it.
+Result<void, CertificateError> pathChecks(read List<Certificate> chain, read List<nint> path, read Certificate root, ref Search search) {
+    nint top = path.length()
+    for p in 1..top + 1 {
+        bool atRoot = p == top
+        int allowed = atRoot ? root.pathLength : chain[path[p]].pathLength
+        if allowed >= 0 {
+            // The CAs between it and the end of the path, those that issued themselves left
+            // out (RFC 5280 section 4.2.1.9).
+            int between = 0
+            for q in 1..p {
+                if !selfIssued(chain[path[q]]) {
+                    between += 1
                 }
             }
-            bool constrained = atRoot ? this.held[root].constrained : chain[path[p]].constrained
-            if !constrained {
-                continue
-            }
-            for q in 0..p {
-                // A CA that issued itself is not held to the constraints above it, but the
-                // certificate at the end of the path is (RFC 5280 section 6.1.4).
-                if q > 0 && selfIssued(chain[path[q]]) {
-                    continue
-                }
-                bool within = atRoot ? namesWithin(this.held[root].constraints, chain[path[q]], ref search) : namesWithin(chain[path[p]].constraints, chain[path[q]], ref search)
-                if !within {
-                    return Error(CertificateError.ConstraintBroken)
-                }
+            if between > allowed {
+                return Error(CertificateError.ConstraintBroken)
             }
         }
-        return Ok()
+        bool constrained = atRoot ? root.constrained : chain[path[p]].constrained
+        if !constrained {
+            continue
+        }
+        for q in 0..p {
+            // A CA that issued itself is not held to the constraints above it, but the
+            // certificate at the end of the path is (RFC 5280 section 6.1.4).
+            if q > 0 && selfIssued(chain[path[q]]) {
+                continue
+            }
+            bool within = atRoot ? namesWithin(root.constraints, chain[path[q]], ref search) : namesWithin(chain[path[p]].constraints, chain[path[q]], ref search)
+            if !within {
+                return Error(CertificateError.ConstraintBroken)
+            }
+        }
     }
+    return Ok()
 }
 
 // How far a search for a path went: the steps it took, and the reason the path that came

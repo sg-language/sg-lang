@@ -24,7 +24,7 @@ top of the repository, checks them before a commit.
 | [Tasks, locks and async](concurrency.md) | Tasks and the thread rule, `lock` and `locked`, async and cancellation, atomics. | 91 |
 | [Files, streams, the network and other programs](input-output.md) | Reading and writing files and the standard streams, the network, signals, folders, watching them and keeping paths inside them, and other programs. | 79 |
 | [C and the machine](c-and-the-machine.md) | Raw memory, calling C and being called from it, the layout of C, and programs without an operating system. | 39 |
-| [The standard library](library.md) | The language's own module, `std`: time, random numbers, checksums and hashes, and log; and the modules inside it that were packages. | 28 |
+| [The standard library](library.md) | The language's own module, `std`: time, random numbers, checksums and hashes, and log; and the modules inside it that were packages. | 29 |
 | [The compiler and its tools](tools.md) | The back end, the `sg` command, flags of C, debugging, tests, the editor, hardening, limits, the leak report, several mistakes told at once, a file that does not read, and a declaration that is wrong. | 19 |
 
 ## Every topic, A to Z

@@ -10291,6 +10291,9 @@ impl<'a, 'e> Interp<'a, 'e> {
         ) {
             return self.datagrams(call, args, frame);
         }
+        if call == SystemCall::TrustAsync {
+            return self.trust(args, frame);
+        }
         let mut values = Vec::new();
         for (at, arg) in args.iter().enumerate() {
             let value = self.expr(arg, frame)?;
@@ -10726,6 +10729,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             | SystemCall::InterfaceIndex
             | SystemCall::Lookup
             | SystemCall::LookupAsync
+            | SystemCall::TrustAsync
             | SystemCall::SignalListen
             | SystemCall::SignalNext
             | SystemCall::SignalNextAsync
@@ -11262,6 +11266,52 @@ impl<'a, 'e> Interp<'a, 'e> {
                 Ok(self.ended_task(value, at))
             }
         }
+    }
+
+    /// `System.trustAsync(chain, lengths, ref message, token)`: the system's check of a server's
+    /// chain (`crate::trust`) on a thread of its own, which a cancel leaves; what it said, and its
+    /// words added to `message`. The task it gives has ended, and the module awaits it where it is
+    /// written.
+    fn trust(&mut self, args: &'a [Expr], frame: &mut Frame) -> Res<Value> {
+        let at = args[0].span;
+        let chain = byte_values(&owned(self.expr(&args[0], frame)?));
+        let lengths = owned(self.expr(&args[1], frame)?);
+        let message = owned(self.expr(&args[2], frame)?);
+        let source = self.token(&args[3], frame)?;
+        let mut certificates = Vec::new();
+        let mut from = 0;
+        for cell in cells_of(&lengths).cells().iter() {
+            let Value::Int(_, length) = *cell.borrow() else { unreachable!("the checker makes the lengths numbers") };
+            let to = (from + length.max(0) as usize).min(chain.len());
+            certificates.push(chain[from..to].to_vec());
+            from = to;
+        }
+        let value = match source.as_ref().is_some_and(|source| source.borrow().cancelled) {
+            true => failed(io_cancelled()),
+            false => {
+                let (id, done) = self.work(at)?;
+                let slot = std::sync::Arc::new(Mutex::new(None));
+                let kept = slot.clone();
+                beside(at, "a check of certificates", move || {
+                    let said = crate::trust::check(&certificates);
+                    *kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(said);
+                    done.tell(id);
+                })?;
+                let said = match self.wait_for(Outside::Work(id), source.as_ref(), at)? {
+                    true => None,
+                    false => slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take(),
+                };
+                match said {
+                    None => failed(io_cancelled()),
+                    Some((kind, words)) => {
+                        let Value::List(into) = &message else { unreachable!("the checker makes it a list") };
+                        into.add_bytes(words.as_bytes());
+                        ok(Value::Int(IntTy::Int, i128::from(kind)))
+                    }
+                }
+            }
+        };
+        Ok(self.ended_task(value, at))
     }
 
     /// The calls of the system under `UdpSocket` and `SocketAddress`. A socket is the number of a

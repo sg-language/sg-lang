@@ -1,13 +1,13 @@
 ---
 title: TLS
-description: TlsStream and TlsClientOptions, a client's connection of TLS 1.3 or 1.2 over any stream, the server checked by the roots a program trusts or a key it pins, and TlsError and TlsAlert.
+description: TlsStream and TlsClientOptions, a client's connection of TLS 1.3 or 1.2 over any stream, the server checked by the system, by the roots a program trusts or by a key it pins, and TlsError and TlsAlert.
 sidebar_position: 11.9
 ---
 
 # TLS
 
 `TlsStream` speaks TLS 1.3, and TLS 1.2 with a server that speaks no newer, on the client's side over a stream that is open, a `TcpStream` as a rule. It
-checks the server's certificates the way [`Roots`](./certificates.md) checks a chain, and the stream it gives
+checks the server's certificates as the system does, or the way [`Roots`](./certificates.md) checks a chain, and the stream it gives
 is an `IStream` itself. What is written goes out sealed, and what is read was opened and checked. It is in
 `std.tls`, inside the module `std`, and written in SG over the hashes, ciphers and signatures of `std`.
 
@@ -30,24 +30,45 @@ stream a program wrote, as one that sends a message first and then the handshake
 
 | Field | What it says |
 |---|---|
-| `Roots? roots` | The roots the server's chain must lead to, its first certificate being for `host`, at this time |
+| `Roots? roots` | The roots the server's chain must lead to, its first certificate being for `host`, at this time; [`Roots.mozilla()`](./certificates.md#mozillas-roots) for those of the web, whatever the system |
 | `PublicKey? pinnedKey` | The key the server's first certificate must hold. Alone, it is the whole check, with no time, name or path, for a server whose certificate cannot be checked otherwise; with `roots`, both are checked |
 | `List<string> protocols` | The protocols offered by ALPN (RFC 7301), the one preferred first: `h2`, `http/1.1`. Each is 1 to 255 bytes |
 | `TlsVersion lowest` | The oldest version spoken: `Tls12`, by default, or `Tls13` for TLS 1.3 alone. TLS 1.3 is chosen whenever the server speaks it |
 
-Options with neither `roots` nor `pinnedKey` are `TlsError.Io(IoError.InvalidInput)`, and nothing is sent.
-There is no option that takes any certificate: a test reaches a server of its own by naming its certificate
-as the root.
+Options with neither `roots` nor `pinnedKey`, as `TlsClientOptions {}`, have the server checked the way the
+system checks one (see below). There is no option that takes any certificate: a test reaches a server of its
+own by naming its certificate as the root.
+
+### The system's check
+
+With neither `roots` nor `pinnedKey`, the chain is checked by the system's roots, so a certificate the
+browsers of that machine take is taken, and one its administrator added too:
+
+- **macOS** checks it with `SecTrustEvaluateWithError`, as a server of TLS, with the system's roots, those
+  added to its keychains, and what it knows of certificates revoked.
+- **Windows** checks it with `CertGetCertificateChain`, for serving TLS, with the system's stores, revocation
+  asked for each certificate but the root; an answer about revocation the system cannot get is passed over.
+- **Linux** has no check of its own, so SG checks the chain, as `Roots.check` does, with the roots of the file
+  `SSL_CERT_FILE` names, else the first of the files the distributions keep (`/etc/ssl/certs/ca-certificates.crt`,
+  `/etc/pki/tls/certs/ca-bundle.crt` and the others Go looks for), and the folders of `SSL_CERT_DIR`, split
+  by `:`, else `/etc/ssl/certs` when no file holds a root. They are read once and read again when a file
+  changes. With no root found, the connection is `Io(IoError.NotFound)`, before anything is sent.
+
+On every system the name is SG's to check, the same way as with `roots`. A refusal is a `CertificateError`:
+`Expired`, `NoPathToRoot`, `Revoked` and the others the system gives a reason for, and
+`RefusedBySystem(message)`, in the system's own words, for a reason SG has no name for. The check may wait for
+the network (an intermediate the server did not send, revocation); it runs on a thread of input and output,
+within the handshake's time.
 
 `TlsVersion`, `TlsCipher` and `TlsGroup` are `open` enums, so a `match` on one ends in `_`; each writes its
 name, as `Tls13`. `TlsError` is an `open` union too:
 
 | Variant | What it says |
 |---|---|
-| `Io(IoError error)` | The stream failed; a token was cancelled or the handshake took 10 seconds (`Cancelled`); the options or the name cannot be used (`InvalidInput`); the stream ended without the server's `CloseNotify` (`InvalidData`) |
+| `Io(IoError error)` | The stream failed; a token was cancelled or the handshake took 10 seconds (`Cancelled`); the options or the name cannot be used (`InvalidInput`); on Linux, the system has no roots (`NotFound`); the stream ended without the server's `CloseNotify` (`InvalidData`) |
 | `AlertSent(TlsAlert alert)` | The server broke the protocol, and the client ended the connection with this alert |
 | `AlertReceived(TlsAlert alert)` | The server ended the connection with this alert |
-| `Certificate(CertificateError error)` | The server's certificate is refused, as `roots.check` says; a pinned key it does not hold is `NoPathToRoot` |
+| `Certificate(CertificateError error)` | The server's certificate is refused, as `roots.check` or the system says; a pinned key it does not hold is `NoPathToRoot`; a key the certificate's key usage does not let sign is `NotForServers` |
 
 `TlsAlert` is an `open` enum of the alerts of RFC 8446 by their names, `CloseNotify`, `UnexpectedMessage`,
 `BadRecordMac`, `HandshakeFailure`, `BadCertificate`, `DecodeError`, `DecryptError`, `ProtocolVersion`,
@@ -56,9 +77,9 @@ neither names is `Unknown`.
 
 ## Opening a connection
 
-The program asks a server for its page and prints the first line of the answer. Given a file of roots and a
-name (`sg example.sg roots.pem example.com`), it reaches that server on the internet, as a client of HTTP
-would. Without them it reaches a server of its own that answers in plain text, as one that does not speak TLS,
+The program asks a server for its page and prints the first line of the answer. Given a name
+(`sg example.sg example.com`), it reaches that server on the internet and has the system check it, as a client
+of HTTP would. Without them it reaches a server of its own that answers in plain text, as one that does not speak TLS,
 and the handshake ends there.
 
 ```sg
@@ -97,18 +118,10 @@ async Result<void, IoError> plainServer(TcpListener listener) {
 }
 
 async Result<void, IoError> main(List<string> args) {
-    // `sg example.sg roots.pem example.com` reaches a server of the internet, checked by the
-    // roots of the file.
-    if args.length() == 2 {
-        var roots = match Roots.fromPem(try await File.readTextAsync(args[0])) {
-            Ok(given) => given
-            Error(e) => {
-                print(e)
-                return Ok()
-            }
-        }
-        var options = TlsClientOptions { roots = roots, protocols = List<string> { "http/1.1" } }
-        print(try await firstLine($"{args[1]}:443".toString(), args[1].clone(), options))
+    // `sg example.sg example.com` reaches a server of the internet, checked by the system.
+    if args.length() == 1 {
+        var options = TlsClientOptions { protocols = List<string> { "http/1.1" } }
+        print(try await firstLine($"{args[0]}:443".toString(), args[0].clone(), options))
         return Ok()
     }
     // Without them, a server here that does not speak TLS.
@@ -132,7 +145,7 @@ It prints:
 refused: this side sent the alert UnexpectedMessage
 ```
 
-and, given Mozilla's roots (the file `cacert.pem` that curl publishes) and `example.com`, `HTTP/1.1 200 OK`.
+and, given `example.com`, `HTTP/1.1 200 OK`.
 The options are made once and lent to each connection.
 
 ## What the client speaks

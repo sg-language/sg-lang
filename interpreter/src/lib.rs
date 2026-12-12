@@ -59,6 +59,7 @@ pub mod lsp;
 pub mod sums;
 pub(crate) mod sys;
 pub mod text;
+pub mod trust;
 pub mod types;
 pub mod unicode;
 pub mod unicode_tables;

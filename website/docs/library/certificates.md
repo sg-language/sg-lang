@@ -1,6 +1,6 @@
 ---
 title: Certificates
-description: Certificate, Roots and CertificateError, certificates of X.509 read from PEM and DER, and a chain of them checked against the roots a program trusts.
+description: Certificate, Roots and CertificateError, certificates of X.509 read from PEM and DER, and a chain of them checked against the roots a program trusts or Mozilla's.
 sidebar_position: 11.8
 ---
 
@@ -21,6 +21,7 @@ and the client of [TLS](./tls.md) checks a server with the same check.
 | `DateTime c.notBefore()`, `DateTime c.notAfter()` | When it starts to be valid and when it stops; a time past what a `DateTime` holds, as the year 9999, is the nearest it holds |
 | `List<byte> c.toDer()`, `string c.toPem()` | The bytes it was read from, as DER or as PEM |
 | `Result<Roots, CertificateError> Roots.fromPem(read string pem)` | The roots a program trusts, every certificate of the text |
+| `Roots Roots.mozilla()` | The roots Mozilla trusts for the web, held in the program (see below) |
 | `Result<void, CertificateError> roots.check(read List<Certificate> chain, read string name, DateTime at)` | `Ok` when the chain leads to one of the roots at `at` and its first certificate is for `name`, a name of DNS or an address; else why not |
 
 `CertificateError` is an `open` union, so a `match` on it ends in `_`:
@@ -36,6 +37,8 @@ and the client of [TLS](./tls.md) checks a server with the same check.
 | `BadSignature` | A signature its issuer's key did not make |
 | `AlgorithmRefused` | A signature or a key SG does not check by: SHA-1, RSA of fewer than 2,048 bits, a curve other than P-256 and P-384 |
 | `UnknownCriticalExtension` | An extension marked critical that SG does not know, and so cannot obey |
+| `Revoked` | The system knows a certificate of the chain to be revoked ([TLS](./tls.md#the-systems-check)) |
+| `RefusedBySystem(string message)` | The system refused the chain for a reason SG has no name for, in its words |
 
 ## Checking a chain
 
@@ -128,3 +131,15 @@ Expired
 
 A certificate whose bytes RFC 5280 or DER does not write is not read at all: an extension twice, a time that is
 not in UTC to the second, a flag written as DER never writes it.
+
+## Mozilla's roots
+
+`Roots.mozilla()` gives the roots Mozilla trusts to say who a web site is, as its program of roots
+publishes them in CCADB, the same on every system: for a program that is to trust the roots of the web and
+not those of the machine it runs on, as a container without the system's file of roots. They are held in the
+program, about 180 KB of it in a program that calls `mozilla()` and nothing in one that does not, and each is
+read only when a chain is checked through it. A root Mozilla trusts only until a date, or only for the names
+below some domains, is left out, as SG cannot keep that limit. A client of [TLS](./tls.md) takes them as
+`TlsClientOptions { roots = Roots.mozilla() }`.
+
+The roots are those of the day SG was released; a newer SG brings the roots Mozilla added or took out since.

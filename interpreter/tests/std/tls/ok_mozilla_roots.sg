@@ -1,0 +1,35 @@
+// The roots `Roots.mozilla()` gives (choice 3390), held to a chain a server of the web sent: that of
+// www.mozilla.org on 12 December 2026, given on the input, its first certificate issued by Let's
+// Encrypt's YR1 under ISRG's Root YR, which ISRG Root X1, one of Mozilla's roots, signed. It is
+// checked at a time it was valid, for its name and another, after it ended, and against roots
+// that do not hold ISRG's.
+
+Result<void, IoError> main() {
+    var pem = try Stdin.readText()
+    var chain = match Certificate.fromPem(pem) {
+        Ok(certificates) => certificates
+        Error(e) => panic($"{e}")
+    }
+    var roots = Roots.mozilla()
+    var at = DateTime.fromUnixSeconds(1797120000)
+    print($"{chain.length()} certificates, for {chain[0].names()}")
+    print($"www.mozilla.org: {said(roots.check(chain, "www.mozilla.org", at))}")
+    print($"mozilla.org: {said(roots.check(chain, "mozilla.org", at))}")
+    print($"in 2028: {said(roots.check(chain, "www.mozilla.org", DateTime.fromUnixSeconds(1830297600)))}")
+    var leaf = Certificate.fromPem(chain[0].toPem()) ?? panic("the leaf is read")
+    print($"without the intermediates: {said(roots.check(leaf, "www.mozilla.org", at))}")
+    var own = Roots.fromPem(chain[2].toPem()) ?? panic("ISRG's Root YR is read")
+    print($"Root YR as the root: {said(own.check(chain, "www.mozilla.org", at))}")
+    var other = Roots.fromPem(chain[0].toPem()) ?? panic("the leaf is read")
+    print($"roots without ISRG's: {said(other.check(chain, "www.mozilla.org", at))}")
+    print($"twice: {said(Roots.mozilla().check(chain, "www.mozilla.org", at))}")
+    return Ok()
+}
+
+// What a check said: `taken`, or why not.
+string said(read Result<void, CertificateError> result) {
+    match result {
+        Ok() => return "taken"
+        Error(e) => return $"{e}".toString()
+    }
+}

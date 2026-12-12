@@ -11,7 +11,16 @@
 //   no time, no name, no path, for a server whose certificate cannot be checked otherwise. With
 //   `roots`, both checks are made.
 //
-// Until SG checks by the system's roots, options with neither are `InvalidInput`.
+// With neither, the server is checked as the system would check it (choice 3388). On Linux that
+// is SG's check against the roots of the system's file (`SSL_CERT_FILE`, else the file of the
+// distribution, as Go finds it; `SSL_CERT_DIR`, else its folders), read once and again when it
+// changes; a system with none gives `Io(IoError.NotFound)` before anything is sent. On macOS and
+// Windows the system checks the chain (`SecTrustEvaluateWithError`, `CertGetCertificateChain`), so
+// the roots an administrator added and what the system knows of revoked certificates count, and
+// SG checks the name.
+//
+// The certificate of the server, checked in any of these ways, must allow its key to sign
+// (`digitalSignature`) when it names a key usage (choice 3391).
 public struct TlsClientOptions {
     public Roots? roots = null
     public PublicKey? pinnedKey = null
@@ -97,6 +106,17 @@ public struct TlsStream<S> : IStream where S : IStream {
                 return Error(e)
             }
         }
+        if options.roots is null && options.pinnedKey is null && OperatingSystem.isLinux() {
+            // The roots of the system, read before anything is sent (choice 3388): reading them
+            // is not part of the handshake's time.
+            match await systemRootsAsync(token) {
+                Ok() => {}
+                Error(e) => {
+                    _ = await stream.closeAsync()
+                    return Error(TlsError.Io(e))
+                }
+            }
+        }
         var limit = CancellationSource.linked(token)
         if !token.canBeCancelled() {
             limit.cancelAfter(HandshakeMilliseconds)
@@ -117,6 +137,20 @@ public struct TlsStream<S> : IStream where S : IStream {
             }
             if client.connected() {
                 break
+            }
+            if client.checkWanted {
+                if OperatingSystem.isLinux() {
+                    client.systemChecked(checkBySystemRoots(client.chain, client.host), options)
+                } else {
+                    match await checkBySystemAsync(client.chain, client.host, limit.token()) {
+                        Ok(said) => client.systemChecked(said, options)
+                        Error(e) => {
+                            _ = await stream.closeAsync()
+                            return Error(TlsError.Io(e))
+                        }
+                    }
+                }
+                continue
             }
             client.compact()
             match await stream.readBytesAsync(ref client.received[client.receivedEnd..], limit.token()) {

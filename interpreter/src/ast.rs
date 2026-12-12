@@ -1669,6 +1669,12 @@ pub enum SystemCall {
     /// `System.lookupAsync(host, ref bits, token)`: the same on a thread of its own, which a
     /// cancel leaves.
     LookupAsync,
+    /// `System.trustAsync(chain, lengths, ref message, token)`: the system's check of a server's
+    /// chain of certificates (`chain`, the DER of each one after the other, `lengths` long each),
+    /// on macOS and Windows, on a thread of its own, which a cancel leaves (choices 3388 and
+    /// 3389): what it said, 0 for taken or a kind of `CertificateError` (`runtime/trust.c`), and
+    /// the system's words added to `message`.
+    TrustAsync,
     /// `System.errorAt(cause, path)`: the `IoError` with the path it names, for an error the
     /// language's own module finds before the system is asked (choice 2443). A cause that names a
     /// path already keeps it.

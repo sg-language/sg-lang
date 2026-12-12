@@ -149,6 +149,9 @@ struct TlsClient {
     bool sentChangeCipherSpec
     // The server's record of compatibility, taken once in TLS 1.3.
     bool tookChangeCipherSpec
+    // The server's chain waits for the system's check (choice 3388): nothing more is read until
+    // `systemChecked` gives what the check said.
+    bool checkWanted
     int emptyRecords
     long bytesRead
     long keyUpdates
@@ -159,9 +162,6 @@ struct TlsClient {
     // A client that reaches `host` and has its first hello waiting to be sent; `InvalidInput`
     // for a name that is neither a name of DNS of ASCII nor an address.
     Result<TlsClient, TlsError> start(read string host, read TlsClientOptions options) {
-        if options.roots is null && options.pinnedKey is null {
-            return Error(TlsError.Io(IoError.InvalidInput))
-        }
         string name = host.endsWith(".") ? host[..host.length() - 1].clone() : host.clone()
         bool isAddress = false
         match referenceOf(name) {
@@ -187,7 +187,7 @@ struct TlsClient {
             group = X25519Group, x25519 = null, p256 = null, p384 = null, random = byte[32], serverRandom = byte[32], sessionId = byte[32],
             agreed = Secret.none(), point = List<byte>(), master = Secret.none(), pending = Protection.clear(), serverSignature = Signature.Ed25519, warningAlerts = 0,
             retried = false, cookie = List<byte>(), certificateRequested = false, requestContext = List<byte>(),
-            chain = List<Certificate>(), serverKey = null, protocol = null, sentChangeCipherSpec = false, tookChangeCipherSpec = false,
+            chain = List<Certificate>(), serverKey = null, protocol = null, sentChangeCipherSpec = false, tookChangeCipherSpec = false, checkWanted = false,
             emptyRecords = 0, bytesRead = 0, keyUpdates = 0, updateAnswered = false, failure = null
         }
         SecureRandom.fill(ref client.random)
@@ -597,7 +597,7 @@ struct TlsClient {
     // connection is given to the program, the same whether it came with the Finished or after it.
     void process(ref this, read TlsClientOptions options) {
         bool handshaking = this.step != Step.Connected
-        while this.step != Step.Failed && this.step != Step.Closed && this.plainStart == this.plainEnd {
+        while this.step != Step.Failed && this.step != Step.Closed && this.plainStart == this.plainEnd && !this.checkWanted {
             if handshaking && this.step == Step.Connected {
                 return
             }
@@ -716,7 +716,13 @@ struct TlsClient {
             this.handshakeAt = 0
         }
         this.handshake.addAll(this.plain[..length])
-        while this.step != Step.Failed {
+        this.messages(options)
+    }
+
+    // Takes the messages of the handshake that came whole, in turn, until one waits for the
+    // system's check.
+    void messages(ref this, read TlsClientOptions options) {
+        while this.step != Step.Failed && !this.checkWanted {
             nint have = this.handshake.length() - this.handshakeAt
             if have < 4 {
                 break
@@ -1555,7 +1561,7 @@ struct TlsClient {
             this.fail(TlsAlert.DecodeError)
             return
         }
-        // The key the options pin, then the roots (choice 3379).
+        // The key the options pin, then the roots (choice 3379); with neither, the system's check.
         match read options.pinnedKey {
             null => {}
             var pinned => {
@@ -1578,6 +1584,37 @@ struct TlsClient {
                     }
                 }
             }
+        }
+        if options.roots is null && options.pinnedKey is null {
+            this.checkWanted = true
+            return
+        }
+        this.trusted()
+    }
+
+    // What the system's check of the server's chain said (`Ok` when it took it), and then the
+    // messages and the records that came after the chain.
+    void systemChecked(ref this, Result<void, CertificateError> result, read TlsClientOptions options) {
+        this.checkWanted = false
+        match result {
+            Ok() => {}
+            Error(e) => {
+                var alert = alertFor(e)
+                this.fail(alert, TlsError.Certificate(e))
+                return
+            }
+        }
+        this.trusted()
+        this.messages(options)
+        this.process(options)
+    }
+
+    // The server's chain is taken: its key, which signs the handshake, so a key usage its
+    // certificate names allows signing (`digitalSignature`), as BoringSSL holds it (choice 3391).
+    void trusted(ref this) {
+        if !this.chain[0].signsData {
+            this.fail(TlsAlert.BadCertificate, TlsError.Certificate(CertificateError.NotForServers))
+            return
         }
         match this.chain[0].publicKey() {
             Ok(key) => this.serverKey = key
@@ -1825,6 +1862,7 @@ TlsAlert alertFor(read CertificateError e) {
         NotYetValid => return TlsAlert.CertificateExpired
         NoPathToRoot => return TlsAlert.UnknownCa
         AlgorithmRefused => return TlsAlert.UnsupportedCertificate
+        Revoked => return TlsAlert.CertificateRevoked
         _ => return TlsAlert.BadCertificate
     }
 }

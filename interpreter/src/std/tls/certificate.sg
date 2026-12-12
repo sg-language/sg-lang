@@ -16,7 +16,8 @@ public open union CertificateError : IEquatable, IFormattable {
     // No certificate of the chain leads to one of the roots.
     NoPathToRoot
     // A certificate of the chain names the uses it is for (its extended key usage), and serving
-    // TLS is not one.
+    // TLS is not one; or the certificate of the other side names what its key may do (its key
+    // usage), and signing as TLS signs (`digitalSignature`) is not one.
     NotForServers
     // A certificate that is not a CA signs another, a chain longer than a CA allows below it, or
     // a name outside what a CA allows below it.
@@ -28,8 +29,14 @@ public open union CertificateError : IEquatable, IFormattable {
     AlgorithmRefused
     // An extension marked critical that SG does not know, and so cannot obey.
     UnknownCriticalExtension
+    // The system's check (on macOS and Windows) knows a certificate of the chain was revoked.
+    Revoked
+    // The system's check refused the chain for a reason none of the others names: what the
+    // system said.
+    RefusedBySystem(string message)
 
-    // The kind, or `the certificate cannot be read: ` and what is wrong with it.
+    // The kind, `the certificate cannot be read: ` and what is wrong with it, or `the system
+    // refused the certificate: ` and what it said.
     public void format(read this, ref Formatter f) {
         match this {
             Unreadable(message) => f.write($"the certificate cannot be read: {message}")
@@ -42,6 +49,8 @@ public open union CertificateError : IEquatable, IFormattable {
             BadSignature => f.write("BadSignature")
             AlgorithmRefused => f.write("AlgorithmRefused")
             UnknownCriticalExtension => f.write("UnknownCriticalExtension")
+            Revoked => f.write("Revoked")
+            RefusedBySystem(message) => f.write($"the system refused the certificate: {message}")
         }
     }
 }
@@ -123,6 +132,9 @@ public struct Certificate {
     // Its key usage is absent, or allows signing certificates; and it is there and does.
     bool signsCertificates
     bool saysSignsCertificates
+    // Its key usage is absent, or allows signatures other than of certificates and lists of
+    // revoked ones (`digitalSignature`), which the other side of TLS makes with it.
+    bool signsData
     Uses uses
     // The names of its subject's alternative names: those of DNS as written, in small letters,
     // and the addresses.
@@ -303,6 +315,34 @@ const byte[8] ServerAuthId = { 0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x01 }
 const byte[4] AnyUseId = { 0x55, 0x1d, 0x25, 0x00 }
 
 // The certificate whose DER `der` is.
+// The subject of the certificate `der`, found by passing over what comes before it and reading
+// nothing else, or `null` when the bytes are not laid out as a certificate is: what a root kept
+// unread is looked up by.
+Piece? subjectOf(read byte[] der) {
+    var top = DerReader.over(der)
+    var whole = top
+    if !top.next(der, TagSequence, ref whole) || !top.isEmpty() {
+        return null
+    }
+    var tbs = whole
+    if !whole.next(der, TagSequence, ref tbs) {
+        return null
+    }
+    var skipped = tbs
+    if tbs.peek(der, TagFirst) && !tbs.next(der, TagFirst, ref skipped) {
+        return null
+    }
+    // The serial number, the algorithm, the issuer and the validity.
+    if !tbs.next(der, TagInteger, ref skipped) || !tbs.next(der, TagSequence, ref skipped) || !tbs.next(der, TagSequence, ref skipped) || !tbs.next(der, TagSequence, ref skipped) {
+        return null
+    }
+    nint subjectAt = tbs.start()
+    if !tbs.next(der, TagSequence, ref skipped) {
+        return null
+    }
+    return Piece { at = subjectAt, length = tbs.start() - subjectAt }
+}
+
 Result<Certificate, CertificateError> certificateOf(List<byte> der) {
     var top = DerReader.over(der[..])
     var whole = top
@@ -387,6 +427,7 @@ Result<Certificate, CertificateError> certificateOf(List<byte> der) {
         pathLength = -1,
         signsCertificates = true,
         saysSignsCertificates = false,
+        signsData = true,
         uses = Uses.Any,
         dnsNames = List<string>(),
         addresses = List<IpName>(),
@@ -673,7 +714,8 @@ Result<void, CertificateError> readBasicConstraints(read byte[] der, DerReader v
     return Ok()
 }
 
-// Key usage: a BIT STRING whose sixth bit, `keyCertSign`, allows signing certificates.
+// Key usage: a BIT STRING whose first bit, `digitalSignature`, allows signatures such as those of
+// TLS, and whose sixth, `keyCertSign`, allows signing certificates.
 Result<void, CertificateError> readKeyUsage(read byte[] der, DerReader value, ref Certificate certificate) {
     var bits = value
     if !value.next(der, TagBits, ref bits) || !value.isEmpty() || bits.length() < 2 || der[bits.start()] > 7 {
@@ -681,6 +723,7 @@ Result<void, CertificateError> readKeyUsage(read byte[] der, DerReader value, re
     }
     certificate.signsCertificates = der[bits.start() + 1] & 0x04 != 0
     certificate.saysSignsCertificates = certificate.signsCertificates
+    certificate.signsData = der[bits.start() + 1] & 0x80 != 0
     return Ok()
 }
 

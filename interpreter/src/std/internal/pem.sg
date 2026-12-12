@@ -17,18 +17,12 @@ public struct Pem {
     public Result<bool, string> next(read string text, ref nint at, ref string label, ref List<byte> bytes) {
         var t = text.asBytes()
         nint n = t.length()
-        nint line = 1
-        for i in 0..at {
-            if t[i] == '\n' {
-                line += 1
-            }
-        }
-        // The BEGIN line.
+        // The BEGIN line. The number of a line is counted only for an error, so that reading the
+        // blocks of a text one after the other reads it once.
         nint start = at
         while start < n && !startsWith(t, start, "-----BEGIN ".asBytes()) {
             nint end = lineEnd(t, start)
             start = end < n ? end + 1 : n
-            line += 1
         }
         if start >= n {
             at = n
@@ -37,7 +31,7 @@ public struct Pem {
         nint begin = start + 11
         nint close = labelEnd(t, begin)
         if close < 0 || !blank(t, close + 5, lineEnd(t, close)) {
-            return Error($"line {line} of the PEM is not a line `-----BEGIN <label>-----`".toString())
+            return Error($"line {lineOf(t, start)} of the PEM is not a line `-----BEGIN <label>-----`".toString())
         }
         var name = text[begin..close].clone()
         // The bytes, in a list of their own that is wiped: none goes into `bytes` before the
@@ -50,7 +44,6 @@ public struct Pem {
         nint row = lineEnd(t, start) + 1
         string? wrong = null
         while wrong is null {
-            line += 1
             if row >= n {
                 wrong = $"the block `{name}` of the PEM has no line `-----END {name}-----`".toString()
                 break
@@ -59,7 +52,7 @@ public struct Pem {
             if startsWith(t, row, "-----END ".asBytes()) {
                 nint after = row + 9 + name.length()
                 if !startsWith(t, row + 9, name.asBytes()) || !startsWith(t, after, "-----".asBytes()) || !blank(t, after + 5, end) {
-                    wrong = $"the block `{name}` of the PEM ends on line {line}, which is not `-----END {name}-----`".toString()
+                    wrong = $"the block `{name}` of the PEM ends on line {lineOf(t, row)}, which is not `-----END {name}-----`".toString()
                     break
                 }
                 at = end < n ? end + 1 : n
@@ -67,7 +60,7 @@ public struct Pem {
             }
             // A header, `Proc-Type: 4,ENCRYPTED`, has a colon, which Base64 has not.
             if has(t, row, end, 0x3a) {
-                wrong = $"line {line} of the block `{name}` of the PEM is a header, as OpenSSL's old way of sealing a key with a password writes".toString()
+                wrong = $"line {lineOf(t, row)} of the block `{name}` of the PEM is a header, as OpenSSL's old way of sealing a key with a password writes".toString()
                 break
             }
             for i in row..end {
@@ -81,7 +74,7 @@ public struct Pem {
                 }
                 ulong valid = within(c, 0x41, 0x5a) | within(c, 0x61, 0x7a) | within(c, 0x30, 0x39) | within(c, 0x2b, 0x2b) | within(c, 0x2f, 0x2f)
                 if padding > 0 || valid == 0 {
-                    wrong = $"line {line} of the block `{name}` of the PEM is not Base64".toString()
+                    wrong = $"line {lineOf(t, row)} of the block `{name}` of the PEM is not Base64".toString()
                     break
                 }
                 group = group << 6 | value(c)
@@ -179,6 +172,17 @@ bool has(read byte[] t, nint from, nint to, byte b) {
         }
     }
     return false
+}
+
+// The number of the line of `t` that `at` is on, counted from 1.
+nint lineOf(read byte[] t, nint at) {
+    nint line = 1
+    for i in 0..at {
+        if t[i] == 0x0a {
+            line += 1
+        }
+    }
+    return line
 }
 
 // Where the line of `t` that `at` is on ends: at its line feed, or at the end of `t`.

@@ -1,0 +1,211 @@
+// The check of a server when a program names no roots and no key (choices 3119, 3388 and 3389):
+// on macOS and Windows the system's own, so that the roots an administrator added, the constraints
+// the system puts on a root and what it knows of revoked certificates count; on Linux SG's own,
+// with the roots the system keeps in a file, found where Go looks for it, read once and read again
+// when it changes. The name is checked by SG on every system.
+
+// The files of roots of the distributions of Linux, the first that holds a certificate read, as
+// Go reads them: Debian, Ubuntu and Gentoo; Fedora and RHEL 6; OpenSUSE; OpenELEC; CentOS and
+// RHEL 7; Alpine.
+List<string> rootFiles() {
+    return List<string> {
+        "/etc/ssl/certs/ca-certificates.crt",
+        "/etc/pki/tls/certs/ca-bundle.crt",
+        "/etc/ssl/ca-bundle.pem",
+        "/etc/pki/tls/cacert.pem",
+        "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+        "/etc/ssl/cert.pem"
+    }
+}
+
+// The folders of roots, each file in them read, when no file of roots holds one: SLES, Fedora and
+// RHEL.
+List<string> rootFolders() {
+    return List<string> { "/etc/ssl/certs", "/etc/pki/tls/certs" }
+}
+
+// When a file or a folder was last changed, and its size: the roots read from it are read again
+// when either is not what it was.
+struct Stamp : ICopyable, IEquatable {
+    DateTime modified
+    long size
+}
+
+// The roots of the system as they were last read: what `SSL_CERT_FILE` and `SSL_CERT_DIR` said
+// then, the files and folders read with their stamps, and the roots.
+struct SystemRoots {
+    string fileVariable
+    string folderVariable
+    List<string> sources
+    List<Stamp> stamps
+    Roots roots
+}
+
+static locked SystemRoots TlsSystemRoots = SystemRoots { fileVariable = "", folderVariable = "", sources = List<string>(), stamps = List<Stamp>(), roots = Roots.none() }
+
+// Reads the roots of the system, unless those read last still stand: the variables
+// `SSL_CERT_FILE` (a file) and `SSL_CERT_DIR` (folders, apart by `:`) say the same, and each file
+// and folder they were read from has its stamp. `SSL_CERT_FILE` takes the place of the files
+// above, `SSL_CERT_DIR` of the folders, and the folders are read also when it names them, as Go
+// and OpenSSL read them. `NotFound` when no certificate is found.
+async Result<void, IoError> systemRootsAsync(read CancellationToken token) {
+    string file = Environment.get("SSL_CERT_FILE") ?? ""
+    string folder = Environment.get("SSL_CERT_DIR") ?? ""
+    var sources = List<string>()
+    var stamps = List<Stamp>()
+    bool same = false
+    lock TlsSystemRoots as kept {
+        same = kept.sources.length() > 0 && kept.fileVariable == file && kept.folderVariable == folder
+        sources = kept.sources.clone()
+        stamps = kept.stamps.clone()
+    }
+    if same {
+        for i in 0..sources.length() {
+            if await stampAsync(sources[i], token) != stamps[i] {
+                same = false
+                break
+            }
+        }
+        if same {
+            return Ok()
+        }
+    }
+    var roots = Roots.none()
+    sources.clear()
+    stamps.clear()
+    var files = rootFiles()
+    if file.length() > 0 {
+        files = List<string> { file.clone() }
+    }
+    for path in read files {
+        var stamp = try await readRootsAsync(path, ref roots, token)
+        if roots.count() > 0 {
+            sources.add(path.clone())
+            stamps.add(stamp)
+            break
+        }
+    }
+    if roots.count() == 0 || folder.length() > 0 {
+        var folders = rootFolders()
+        if folder.length() > 0 {
+            folders.clear()
+            for path in folder.split(":") {
+                if path.length() > 0 {
+                    folders.add(path.clone())
+                }
+            }
+        }
+        for path in read folders {
+            var stamp = await stampAsync(path, token)
+            match await Directory.listAsync(path, token) {
+                Ok(entries) => {
+                    for entry in read entries {
+                        if entry.kind == FileKind.File || entry.kind == FileKind.Link {
+                            _ = try await readRootsAsync(Path.join(path, entry.name), ref roots, token)
+                        }
+                    }
+                    sources.add(path.clone())
+                    stamps.add(stamp)
+                }
+                Error(e) => {
+                    if token.isCancelled() {
+                        return Error(e)
+                    }
+                }
+            }
+        }
+    }
+    if roots.count() == 0 {
+        return Error(IoError.NotFound)
+    }
+    lock TlsSystemRoots as kept {
+        kept.fileVariable = file
+        kept.folderVariable = folder
+        kept.sources = sources
+        kept.stamps = stamps
+        kept.roots = roots
+    }
+    return Ok()
+}
+
+// Keeps the certificates of the file `path` in `roots`, and gives the file's stamp; a file that
+// cannot be read, or is not text, adds nothing.
+async Result<Stamp, IoError> readRootsAsync(read string path, ref Roots roots, read CancellationToken token) {
+    var stamp = await stampAsync(path, token)
+    match await File.readTextAsync(path, token) {
+        Ok(text) => _ = roots.keepFromPem(text)
+        Error(e) => {
+            if token.isCancelled() {
+                return Error(e)
+            }
+        }
+    }
+    return Ok(stamp)
+}
+
+// The stamp of the file or folder at `path`, or that of the start of 1970 and no size when it is
+// not there.
+async Stamp stampAsync(read string path, read CancellationToken token) {
+    match await File.infoAsync(path, token) {
+        Ok(info) => return Stamp { modified = info.modified, size = info.size }
+        Error(_) => return Stamp { modified = DateTime.fromUnixSeconds(0), size = -1 }
+    }
+}
+
+// SG's check of `chain` for `host` against the roots of the system as last read.
+Result<void, CertificateError> checkBySystemRoots(read List<Certificate> chain, read string host) {
+    lock TlsSystemRoots as kept {
+        return kept.roots.check(chain, host, DateTime.now())
+    }
+}
+
+// The system's check of `chain` on macOS and Windows (`System.trustAsync`, on a thread of input and
+// output), then SG's of the name: what was wrong, or `Ok`. A time the system says is not that of a
+// certificate is `NotYetValid` when one of the chain has not begun, as Windows says one word for
+// both. Only a cancel is an `IoError`.
+async Result<Result<void, CertificateError>, IoError> checkBySystemAsync(read List<Certificate> chain, read string host, read CancellationToken token) {
+    var bytes = List<byte>()
+    var lengths = List<long>()
+    for certificate in read chain {
+        bytes.addAll(certificate.der[..])
+        lengths.add(certificate.der.length())
+    }
+    var words = List<byte>()
+    int said = try await System.trustAsync(bytes[..], lengths[..], ref words, token)
+    long now = DateTime.now().unixSeconds()
+    match said {
+        0 => {}
+        1 => {
+            for certificate in read chain {
+                if now < certificate.validFrom {
+                    return Ok(Error(CertificateError.NotYetValid))
+                }
+            }
+            return Ok(Error(CertificateError.Expired))
+        }
+        2 => return Ok(Error(CertificateError.NotYetValid))
+        3 => return Ok(Error(CertificateError.NoPathToRoot))
+        4 => return Ok(Error(CertificateError.NotForServers))
+        5 => return Ok(Error(CertificateError.ConstraintBroken))
+        6 => return Ok(Error(CertificateError.BadSignature))
+        7 => return Ok(Error(CertificateError.AlgorithmRefused))
+        8 => return Ok(Error(CertificateError.Revoked))
+        9 => return Ok(Error(CertificateError.UnknownCriticalExtension))
+        _ => {
+            var message = match string.fromUtf8(words) {
+                Ok(text) => text.clone()
+                Error(_) => "words that are not UTF-8".clone()
+            }
+            return Ok(Error(CertificateError.RefusedBySystem(message)))
+        }
+    }
+    match referenceOf(host) {
+        Ok(reference) => {
+            if !matches(chain[0], reference) {
+                return Ok(Error(CertificateError.NotForName))
+            }
+        }
+        Error(e) => return Ok(Error(e))
+    }
+    return Ok(Ok())
+}

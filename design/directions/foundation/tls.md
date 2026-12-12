@@ -149,6 +149,13 @@ roots where it has not.
     revoked certificates reach a program only through the system's check. The cost: a certificate a Mac accepts
     can be refused on Linux.
 
+    *Built with the fourth piece of the client ([choices 3388 to
+    3391](../../decisions/2026-12-12.md#tls-the-systems-check-and-mozillas-roots)):* options with no roots and no key
+    have the system check the chain, `System.trustAsync` on a thread of input and output, the system's reasons given
+    as `CertificateError`, `Revoked` and `RefusedBySystem(message)` among them. On Linux the roots of `SSL_CERT_FILE`
+    or the distribution's file, and of `SSL_CERT_DIR` or `/etc/ssl/certs`, read again when one changes; none found is
+    `Io(IoError.NotFound)`.
+
 13. **SG's own check,** on Linux and wherever a program names its roots. *Decided before the part started ([choice
     3119](../../decisions/2026-12-08.md#the-check-of-a-certificate-and-tls-12)).* The certificate is read by the
     reader of DER of [`crypto.md`](crypto.md#keys-in-files); a path to a root is built with a bound on the
@@ -170,7 +177,10 @@ roots where it has not.
     3119](../../decisions/2026-12-08.md#the-check-of-a-certificate-and-tls-12)).* A private CA (`sslrootcert` of
     PostgreSQL, a mesh) is given as a PEM file, and only it is trusted, by SG's check on every system.
     `Roots.mozilla()` gives Mozilla's set, built into the program, for a container that has no file of roots
-    (`scratch`, distroless), as Rust's `webpki-roots`.
+    (`scratch`, distroless), as Rust's `webpki-roots`. *Built with the fourth piece ([choice
+    3390](../../decisions/2026-12-12.md#tls-the-systems-check-and-mozillas-roots)):* the roots of CCADB with the bit
+    for web sites, less those Mozilla trusts only until a date or for some names, written by
+    `tools/mozilla_roots.py` and checked against CCADB each week.
 
 15. **No checking turned off.** *Decided before the part started ([choice
     3121](../../decisions/2026-12-08.md#the-check-of-a-certificate-and-tls-12)).* There is no option that accepts
@@ -264,7 +274,8 @@ the whole of x509-limbo), built the same day; (c) TLS 1.2 and BoGo, on
 Linux in CI ([choice 3375](../../decisions/2026-12-12.md#tls-the-client-and-certificates)), with ECDH over P-384 and
 what a program reads of a connection, built the same day
 ([choices 3383 to 3387](../../decisions/2026-12-12.md#tls-the-client-of-tls-12-and-bogo)); (d) the system's check,
-the roots of Linux and `Roots.mozilla()`.*
+the roots of Linux and `Roots.mozilla()`, with the test's root in the system's trust on GitHub's macOS and Windows
+each week, built the same day ([choices 3388 to 3391](../../decisions/2026-12-12.md#tls-the-systems-check-and-mozillas-roots)).*
 
 1. **The client of TLS 1.3,** SG's check with given roots, against servers of OpenSSL and Go.
 2. **The server of TLS 1.3,** certificates from files, SNI, ALPN, the limits; the listener of part 5 speaks HTTPS.
