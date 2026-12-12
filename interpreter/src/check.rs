@@ -16059,10 +16059,14 @@ impl<'a> Checker<'a> {
         // name: it ends with that part, where the place it goes to looks at it longer, so the
         // word in front of it is refused (`unnamed_in_arm`). It is given a name, and that is lent.
         let in_arm = self.arm == Some(expr.span);
-        let unnamed_arm = in_arm && unnamed_owner(base_of(peel_widen(expr)));
+        let unnamed = unnamed_owner(base_of(peel_widen(expr)));
+        let unnamed_arm = in_arm && unnamed;
         let name_first = |word: &str| mismatch(Some(format!("give the value a name first: `var value = {text}`, then lend it: `{word} value`")));
         let lend = |word: &str| match is_simple(expr) {
             true if unnamed_arm => name_first(word),
+            // `change(make(3))`: a value with no name is not a place to write to, so `ref` is
+            // not written in front of it.
+            true if unnamed && word == "ref" => name_first(word),
             true => fixed(format!("lend it with `{word}`: `{word} {text}`"), format!("{word} {text}")),
             false => match self.lent_sides(expr, in_arm).filter(|_| word == "read" && !found.is_copyable(self.copyable)) {
                 // `maybe ?? make() ?? name`: what `make()` gives ends with the right side it
@@ -16073,7 +16077,7 @@ impl<'a> Checker<'a> {
                 // the place only looks. The word in front of each looks at them (choice 3356).
                 Some((written, 1, None)) => fixed(format!("lend it with `read`: `{written}`"), written),
                 Some((written, _, None)) => fixed(format!("lend each value with `read`: `{written}`"), written),
-                None if unnamed_arm => name_first(word),
+                None if unnamed_arm || (unnamed && word == "ref") => name_first(word),
                 None => mismatch(Some(format!("lend it with `{word}`: `{word} {}`", lent_operand(expr, text, false)))),
             },
         };
@@ -16392,6 +16396,20 @@ impl<'a> Checker<'a> {
                 wrap(expr, ExprKind::Unbox);
                 expr.ty = expected.clone();
                 Ok(())
+            }
+            // A `weak` value only looks: what it looks at may be gone, so it is lent through an
+            // owner asked for first, which is `null` if it is gone.
+            (_, Ty::Read(to) | Ty::Ref(to)) if matches!(found.strip_borrow(), Ty::Weak(inner, _) if inner == to || matches!(&**inner, Ty::Locked(held) if held == to)) => {
+                let weak = match &expr.kind {
+                    ExprKind::Borrow { expr: inner, .. } => &self.src[inner.span.start..inner.span.end],
+                    _ => text,
+                };
+                let locked = matches!(found.strip_borrow(), Ty::Weak(inner, _) if matches!(&**inner, Ty::Locked(_)));
+                let word = if matches!(expected, Ty::Ref(_)) { "ref " } else { "" };
+                let used = if locked { format!("lock owner as v {{ ... {word}v ... }}") } else { format!("... {word}owner ...") };
+                Err(Diag::error(expr.span, format!("expected `{expected}`, found `{found}`"))
+                    .note("a `weak` value only looks at a `shared` one, which may be gone")
+                    .hint(format!("ask for an owner first: `var owner = share {weak}`, which is `null` if it is gone, then `if owner is not null {{ {used} }}`")))
             }
             // What a `shared checked` value points to is lent to be changed with `ref`.
             // The node has the type it stands in for: `opening` lends a `ref` of it to be changed
@@ -19245,7 +19263,9 @@ impl<'a> Checker<'a> {
                 let (ty, writable) = match self.place(inner)? {
                     Some(place) => place,
                     None if *mutable => {
-                        return Err(Diag::error(inner.span, "`ref` needs a variable or a field to write to"));
+                        let text = self.src[inner.span.start..inner.span.end].trim();
+                        return Err(Diag::error(inner.span, "`ref` needs a variable or a field to write to")
+                            .hint(format!("give the value a name first: `var value = {text}`, then lend it: `ref value`")));
                     }
                     None => (self.expr(inner, None)?, false),
                 };

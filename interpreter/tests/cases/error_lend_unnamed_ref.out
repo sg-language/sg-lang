@@ -1,0 +1,17 @@
+error: expected `ref Counter`, found `Counter`
+  --> error_lend_unnamed_ref.sg:19:12
+ 19 |     change(make(3))
+    |            ^^^^^^^
+  hint: give the value a name first: `var value = make(3)`, then lend it: `ref value`
+
+error: expected `ref Counter`, found `Counter`
+  --> error_lend_unnamed_ref.sg:23:12
+ 23 |     change(Counter { n = 1 })
+    |            ^^^^^^^^^^^^^^^^^
+  hint: give the value a name first: `var value = Counter { n = 1 }`, then lend it: `ref value`
+
+error: `ref` needs a variable or a field to write to
+  --> error_lend_unnamed_ref.sg:27:16
+ 27 |     change(ref make(3))
+    |                ^^^^^^^
+  hint: give the value a name first: `var value = make(3)`, then lend it: `ref value`

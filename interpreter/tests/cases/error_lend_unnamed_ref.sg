@@ -1,0 +1,31 @@
+// A value with no name is not a place that a `ref` can write to, so `ref` in front of it is
+// refused. Where a `ref T` is declared and such a value is given, the hint does not write the
+// word in front of it: it gives the value a name first and lends the name, as in an arm
+// (`error_lend_unnamed_in_arm`). Where `ref` is written in front of it, the mistake says the
+// same.
+struct Counter {
+    int n
+}
+
+Counter make(int n) {
+    return Counter { n = n }
+}
+
+void change(ref Counter counter) {
+    counter.n += 1
+}
+
+void given() {
+    change(make(3))
+}
+
+void givenMadeInPlace() {
+    change(Counter { n = 1 })
+}
+
+void written() {
+    change(ref make(3))
+}
+
+void main() {
+}

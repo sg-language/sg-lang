@@ -25,7 +25,7 @@ The value is let go when its last owner ends, however many looks remain. `weak w
 at the same value.
 
 A look is never followed by itself, since what it looks at may be gone. A `weak` value is not printed,
-compared or reached into, and it is not opened with `read ... as` or `lock`. `share w` asks for an owner
+compared, reached into or lent as what it looks at, and it is not opened with `read ... as` or `lock`. `share w` asks for an owner
 first: a `shared T?`, which is the value while it is alive and `null` once it is gone. Once tested, that owner
 keeps the value alive for as long as it lives.
 
