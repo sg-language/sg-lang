@@ -261,7 +261,9 @@ the kernel's TLS on Linux, are calls of C that only `std` makes, as its other ca
 (a) certificates and SG's check with given roots, held to x509-limbo, built on 12 December 2026; (b) the client of TLS
 1.3 and `TlsStream`, held to a server the test plays and to servers of OpenSSL and Go (each week on Linux in CI, with
 the whole of x509-limbo), built the same day; (c) TLS 1.2 and BoGo, on
-Linux in CI ([choice 3375](../../decisions/2026-12-12.md#tls-the-client-and-certificates)); (d) the system's check,
+Linux in CI ([choice 3375](../../decisions/2026-12-12.md#tls-the-client-and-certificates)), with ECDH over P-384 and
+what a program reads of a connection, built the same day
+([choices 3383 to 3387](../../decisions/2026-12-12.md#tls-the-client-of-tls-12-and-bogo)); (d) the system's check,
 the roots of Linux and `Roots.mozilla()`.*
 
 1. **The client of TLS 1.3,** SG's check with given roots, against servers of OpenSSL and Go.

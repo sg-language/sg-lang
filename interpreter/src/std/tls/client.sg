@@ -1,4 +1,4 @@
-// The client of TLS 1.3 (RFC 8446), without its stream: what a `TlsStream` hands bytes to and takes
+// The client of TLS 1.3 (RFC 8446) and 1.2 (RFC 5246), without its stream: what a `TlsStream` hands bytes to and takes
 // bytes to send from. It reads records, checks every message of the server's handshake as it comes,
 // and keeps the keys and the text read; it sends nothing itself, so the same code serves any stream.
 // Every read of what the server sends is bounded (choice 3372 and the limits of the page of TLS).
@@ -11,35 +11,51 @@ enum Step : ICopyable, IEquatable {
     ServerCertificate
     CertificateVerify
     ServerFinished
+    // TLS 1.2: the server's certificate, its share of ECDHE signed, a request for the client's
+    // certificate or the end of its hellos, its change of cipher spec and its Finished.
+    ServerCertificate12
+    ServerKeyExchange
+    RequestOrHelloDone
+    ServerHelloDone
+    ServerChangeCipherSpec
+    ServerFinished12
     Connected
     Closed
     Failed
 }
 
-// The kinds of message of the handshake (RFC 8446 section 4).
+// The kinds of message of the handshake (RFC 8446 section 4, RFC 5246 section 7.4).
+const byte HelloRequestMessage = 0
 const byte ClientHelloMessage = 1
 const byte ServerHelloMessage = 2
 const byte NewSessionTicketMessage = 4
 const byte EncryptedExtensionsMessage = 8
 const byte CertificateMessage = 11
+const byte ServerKeyExchangeMessage = 12
 const byte CertificateRequestMessage = 13
+const byte ServerHelloDoneMessage = 14
 const byte CertificateVerifyMessage = 15
+const byte ClientKeyExchangeMessage = 16
 const byte FinishedMessage = 20
 const byte KeyUpdateMessage = 24
 
 // The extensions SG sends or reads (RFC 8446 section 4.2, RFC 6066, RFC 7301).
 const ushort ServerNameExtension = 0
+const ushort EcPointFormatsExtension = 11
 const ushort SupportedGroupsExtension = 10
 const ushort SignatureAlgorithmsExtension = 13
 const ushort AlpnExtension = 16
+const ushort ExtendedMasterSecretExtension = 23
 const ushort SupportedVersionsExtension = 43
 const ushort CookieExtension = 44
 const ushort KeyShareExtension = 51
+const ushort RenegotiationInfoExtension = 0xff01
 
 // The groups of the key exchange: X25519 first, its share in the first hello; P-256 when the server
 // asks for it.
 const ushort X25519Group = 0x001d
 const ushort P256Group = 0x0017
+const ushort P384Group = 0x0018
 
 // The schemes of signature a server's CertificateVerify may use (RFC 8446 section 4.2.3), and those
 // of PKCS #1 v1.5, for certificates alone.
@@ -56,19 +72,30 @@ const ushort RsaPkcs1Sha512Scheme = 0x0601
 // The random of a server's hello that asks the client to try again (RFC 8446 section 4.1.3).
 const byte[32] RetryRandom = { 0xcf, 0x21, 0xad, 0x74, 0xe5, 0x9a, 0x61, 0x11, 0xbe, 0x1d, 0x8c, 0x02, 0x1e, 0x65, 0xb8, 0x91, 0xc2, 0xa2, 0x11, 0x16, 0x7a, 0xbb, 0x8c, 0x5e, 0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c }
 
+// The last 8 bytes of a server's random when a server of TLS 1.3 speaks 1.2 or older (RFC 8446
+// section 4.1.3): a client that offered 1.3 is then refused it by someone between.
+const byte[7] DowngradeRandom = { 0x44, 0x4f, 0x57, 0x4e, 0x47, 0x52, 0x44 }
+
 // The limits of the page of TLS (proposal 17): a message of the handshake, the certificates of a
 // chain, records with nothing in them in a row, and key updates for each gigabyte read.
 const nint MostHandshakeBytes = 65536
 const nint MostCertificates = 10
 const int MostEmptyRecords = 16
+// The warning alerts of TLS 1.2, and `UserCanceled`, taken in a row, as BoringSSL takes them.
+const int MostWarningAlerts = 4
 const long KeyUpdatesPerGigabyte = 32
 // Records sealed under one key before this side updates it: AES-GCM is safe for 2^24.5 (RFC 8446
 // section 5.5).
 const ulong RecordsBeforeUpdate = 16777216
 
-// The client's side of a connection of TLS 1.3, between the bytes of the stream and the text.
+// The client's side of a connection of TLS 1.3 or 1.2, between the bytes of the stream and the text.
 struct TlsClient {
     Step step
+    // TLS 1.2 was chosen; the options asked for 1.3 alone.
+    bool legacy
+    bool only13
+    // The suite of TLS 1.2 signs with ECDSA or Ed25519 (else RSA).
+    bool ecdsaSuite
     // The name reached, in small letters, and whether it is an address (no SNI is sent for one).
     string host
     bool hostIsAddress
@@ -95,12 +122,23 @@ struct TlsClient {
     bool suiteKnown
     Secret handshakeSecret
     Secret clientHandshake
-    // The key exchange of the hello sent: its group, and the secret of X25519 or of P-256.
+    // The key exchange of the hello sent: its group, and the secret of X25519, P-256 or P-384.
     ushort group
     X25519? x25519
     P256? p256
+    P384? p384
     byte[32] random
+    byte[32] serverRandom
     byte[32] sessionId
+    // TLS 1.2: the secret ECDHE agreed and the master secret made from it, and the key of the
+    // server's records, taken when its change of cipher spec comes.
+    Secret agreed
+    // The client's share of ECDHE, sent in its ClientKeyExchange.
+    List<byte> point
+    Secret master
+    Protection pending
+    Signature serverSignature
+    int warningAlerts
     bool retried
     List<byte> cookie
     bool certificateRequested
@@ -109,9 +147,13 @@ struct TlsClient {
     PublicKey? serverKey
     string? protocol
     bool sentChangeCipherSpec
+    // The server's record of compatibility, taken once in TLS 1.3.
+    bool tookChangeCipherSpec
     int emptyRecords
     long bytesRead
     long keyUpdates
+    // A request for a key update was answered, and nothing written since.
+    bool updateAnswered
     TlsError? failure
 
     // A client that reaches `host` and has its first hello waiting to be sent; `InvalidInput`
@@ -132,7 +174,8 @@ struct TlsClient {
             }
         }
         var client = TlsClient {
-            step = Step.ServerHello, host = lowerAscii(name), hostIsAddress = isAddress,
+            step = Step.ServerHello, legacy = false, only13 = options.lowest == TlsVersion.Tls13, ecdsaSuite = false,
+            host = lowerAscii(name), hostIsAddress = isAddress,
             received = List<byte>.repeat(0, RecordHeaderBytes + MostSealedBytes), receivedStart = 0, receivedEnd = 0,
             plain = List<byte>.repeat(0, MostSealedBytes), plainStart = 0, plainEnd = 0,
             out = List<byte>.repeat(0, RecordHeaderBytes + MostSealedBytes), outLength = 0,
@@ -141,10 +184,11 @@ struct TlsClient {
             reading = Protection.clear(), writing = Protection.clear(), transcript = Transcript(),
             suite = Suite.Aes128GcmSha256, suiteKnown = false,
             handshakeSecret = Secret.none(), clientHandshake = Secret.none(),
-            group = X25519Group, x25519 = null, p256 = null, random = byte[32], sessionId = byte[32],
+            group = X25519Group, x25519 = null, p256 = null, p384 = null, random = byte[32], serverRandom = byte[32], sessionId = byte[32],
+            agreed = Secret.none(), point = List<byte>(), master = Secret.none(), pending = Protection.clear(), serverSignature = Signature.Ed25519, warningAlerts = 0,
             retried = false, cookie = List<byte>(), certificateRequested = false, requestContext = List<byte>(),
-            chain = List<Certificate>(), serverKey = null, protocol = null, sentChangeCipherSpec = false,
-            emptyRecords = 0, bytesRead = 0, keyUpdates = 0, failure = null
+            chain = List<Certificate>(), serverKey = null, protocol = null, sentChangeCipherSpec = false, tookChangeCipherSpec = false,
+            emptyRecords = 0, bytesRead = 0, keyUpdates = 0, updateAnswered = false, failure = null
         }
         SecureRandom.fill(ref client.random)
         SecureRandom.fill(ref client.sessionId)
@@ -155,15 +199,31 @@ struct TlsClient {
 
     // A new secret of `group` for the key exchange of the next hello.
     void newShare(ref this, ushort group) {
-        var secret = byte[32]
         this.group = group
+        if group == P384Group {
+            // A secret of P-384 that is not below the order of the curve is drawn again.
+            var wide = byte[48]
+            while true {
+                SecureRandom.fill(ref wide)
+                match P384(wide) {
+                    Ok(key) => {
+                        this.p384 = key
+                        break
+                    }
+                    Error(_) => {}
+                }
+            }
+            Memory.zeroSecurely(ref wide)
+            return
+        }
+        var secret = byte[32]
         while true {
             SecureRandom.fill(ref secret)
             if group == X25519Group {
                 this.x25519 = X25519(secret)
                 break
             }
-            // A secret of P-256 that is not below the order of the curve is drawn again.
+            // So is one of P-256.
             match P256(secret) {
                 Ok(key) => {
                     this.p256 = key
@@ -173,6 +233,54 @@ struct TlsClient {
             }
         }
         Memory.zeroSecurely(ref secret)
+    }
+
+    // The secret agreed with the other side's share `theirs` of the group of this side's secret,
+    // into `agreed`, and how many bytes it is (32, or 48 for P-384); 0 for a share that is not
+    // one. This side's secret ends here, and its public value is added to `ours` first.
+    nint agree(ref this, read byte[] theirs, ref byte[48] agreed, ref List<byte> ours) {
+        nint length = 0
+        if this.group == X25519Group && theirs.length() == 32 {
+            var given = byte[32]
+            given.copyFrom(theirs)
+            match this.x25519.take() {
+                null => {}
+                var key => {
+                    ours.addAll(key.publicValue())
+                    var narrow = byte[32]
+                    length = key.agree(given, ref narrow) is Ok ? 32 : 0
+                    agreed[..32].copyFrom(narrow)
+                    Memory.zeroSecurely(ref narrow)
+                }
+            }
+        } else if this.group == P256Group && theirs.length() == 65 {
+            var given = byte[65]
+            given.copyFrom(theirs)
+            match this.p256.take() {
+                null => {}
+                var key => {
+                    ours.addAll(key.publicValue())
+                    var narrow = byte[32]
+                    length = key.agree(given, ref narrow) is Ok ? 32 : 0
+                    agreed[..32].copyFrom(narrow)
+                    Memory.zeroSecurely(ref narrow)
+                }
+            }
+        } else if this.group == P384Group && theirs.length() == 97 {
+            var given = byte[97]
+            given.copyFrom(theirs)
+            match this.p384.take() {
+                null => {}
+                var key => {
+                    ours.addAll(key.publicValue())
+                    length = key.agree(given, ref agreed) is Ok ? 48 : 0
+                }
+            }
+        }
+        this.x25519 = null
+        this.p256 = null
+        this.p384 = null
+        return length
     }
 
     // The client's hello (RFC 8446 section 4.1.2), added to the hash of the handshake and to what
@@ -185,8 +293,9 @@ struct TlsClient {
         m.addAll(this.random)
         m.add(32)
         m.addAll(this.sessionId)
-        // The suites, AES first where the processor has its instructions (as Go orders them).
-        put16(ref m, 6)
+        // The suites, AES first where the processor has its instructions (as Go orders them); those
+        // of TLS 1.2 after those of 1.3, ECDSA before RSA.
+        put16(ref m, this.only13 ? 6 : 18)
         if aesInHardware() {
             put16(ref m, 0x1301)
             put16(ref m, 0x1302)
@@ -195,6 +304,23 @@ struct TlsClient {
             put16(ref m, 0x1303)
             put16(ref m, 0x1301)
             put16(ref m, 0x1302)
+        }
+        if !this.only13 {
+            if aesInHardware() {
+                put16(ref m, 0xc02b)
+                put16(ref m, 0xc02f)
+                put16(ref m, 0xc02c)
+                put16(ref m, 0xc030)
+                put16(ref m, 0xcca9)
+                put16(ref m, 0xcca8)
+            } else {
+                put16(ref m, 0xcca9)
+                put16(ref m, 0xcca8)
+                put16(ref m, 0xc02b)
+                put16(ref m, 0xc02f)
+                put16(ref m, 0xc02c)
+                put16(ref m, 0xc030)
+            }
         }
         // No compression.
         m.add(1)
@@ -210,14 +336,33 @@ struct TlsClient {
             m.addAll(this.host.asBytes())
         }
         put16(ref m, SupportedVersionsExtension)
-        put16(ref m, 3)
-        m.add(2)
-        put16(ref m, 0x0304)
+        if this.only13 {
+            put16(ref m, 3)
+            m.add(2)
+            put16(ref m, 0x0304)
+        } else {
+            put16(ref m, 5)
+            m.add(4)
+            put16(ref m, 0x0304)
+            put16(ref m, 0x0303)
+            // TLS 1.2: always the extended master secret (RFC 7627), no renegotiation (RFC 5746,
+            // with nothing renegotiated), points written whole (RFC 8422).
+            put16(ref m, ExtendedMasterSecretExtension)
+            put16(ref m, 0)
+            put16(ref m, RenegotiationInfoExtension)
+            put16(ref m, 1)
+            m.add(0)
+            put16(ref m, EcPointFormatsExtension)
+            put16(ref m, 2)
+            m.add(1)
+            m.add(0)
+        }
         put16(ref m, SupportedGroupsExtension)
+        put16(ref m, 8)
         put16(ref m, 6)
-        put16(ref m, 4)
         put16(ref m, X25519Group)
         put16(ref m, P256Group)
+        put16(ref m, P384Group)
         put16(ref m, SignatureAlgorithmsExtension)
         put16(ref m, 20)
         put16(ref m, 18)
@@ -240,12 +385,21 @@ struct TlsClient {
                 null => {}
                 var key => m.addAll(key.publicValue())
             }
-        } else {
+        } else if this.group == P256Group {
             put16(ref m, 71)
             put16(ref m, 69)
             put16(ref m, P256Group)
             put16(ref m, 65)
             match read this.p256 {
+                null => {}
+                var key => m.addAll(key.publicValue())
+            }
+        } else {
+            put16(ref m, 103)
+            put16(ref m, 101)
+            put16(ref m, P384Group)
+            put16(ref m, 97)
+            match read this.p384 {
                 null => {}
                 var key => m.addAll(key.publicValue())
             }
@@ -272,7 +426,13 @@ struct TlsClient {
         set16(ref m, extensions, m.length() - extensions - 2)
         set24(ref m, 1, m.length() - 4)
         this.transcript.add(m)
+        nint header = this.outLength
         this.send(RecordHandshake, m)
+        if !this.retried {
+            // The first hello's record says TLS 1.0, as RFC 8446 section 5.1 allows, for servers
+            // that refuse a newer number there.
+            this.out[header + 2] = 1
+        }
     }
 
     // ---- what is sent
@@ -328,9 +488,10 @@ struct TlsClient {
     // Seals the application data `text`, as records of 16 KB at most, after a key update when the
     // key has sealed as many records as is safe.
     void seal(ref this, read byte[] text) {
+        this.updateAnswered = false
         nint at = 0
         while at < text.length() {
-            if this.writing.sequence >= RecordsBeforeUpdate {
+            if !this.legacy && this.writing.sequence >= RecordsBeforeUpdate {
                 this.updateKey(false)
             }
             nint count = (text.length() - at).min(MostPlainBytes)
@@ -360,6 +521,11 @@ struct TlsClient {
     void fail(ref this, TlsAlert alert, TlsError? error = null) {
         if this.step == Step.Failed {
             return
+        }
+        // An alert sealed under the keys of the handshake follows the record of compatibility, as
+        // the client's second flight would.
+        if !this.legacy && !this.writing.isClear() {
+            this.changeCipherSpec()
         }
         var message = byte[2] { 2, (byte)alert }
         this.send(RecordAlert, message)
@@ -427,9 +593,14 @@ struct TlsClient {
 
     // Reads the records that came, while no application data waits to be read: each record
     // checked, opened, and its messages taken in turn. What is to be sent in answer is added to
-    // what waits.
+    // what waits. The handshake's last record ends a call: what comes after it is read once the
+    // connection is given to the program, the same whether it came with the Finished or after it.
     void process(ref this, read TlsClientOptions options) {
+        bool handshaking = this.step != Step.Connected
         while this.step != Step.Failed && this.step != Step.Closed && this.plainStart == this.plainEnd {
+            if handshaking && this.step == Step.Connected {
+                return
+            }
             nint have = this.receivedEnd - this.receivedStart
             if have < RecordHeaderBytes {
                 return
@@ -449,13 +620,34 @@ struct TlsClient {
             if have < RecordHeaderBytes + length {
                 return
             }
+            if this.legacy && (this.received[at + 1] != 3 || this.received[at + 2] != 3) {
+                // Once TLS 1.2 is chosen, every record says so.
+                this.fail(TlsAlert.ProtocolVersion)
+                return
+            }
             this.receivedStart += RecordHeaderBytes + length
             if kind == RecordChangeCipherSpec {
-                // Between the hellos and the server's Finished, as it is, one byte 1; passed over.
-                if this.step == Step.Connected || length != 1 || this.received[at + RecordHeaderBytes] != 1 {
+                if length != 1 || this.received[at + RecordHeaderBytes] != 1 {
                     this.fail(TlsAlert.UnexpectedMessage)
                     return
                 }
+                if this.legacy {
+                    // TLS 1.2: the server's records are sealed from here, and its Finished is next;
+                    // no message may run past it.
+                    if this.step != Step.ServerChangeCipherSpec || this.handshakeAt != this.handshake.length() {
+                        this.fail(TlsAlert.UnexpectedMessage)
+                        return
+                    }
+                    this.reading = this.pending.replace(Protection.clear())
+                    this.step = Step.ServerFinished12
+                    continue
+                }
+                // TLS 1.3: between the hellos and the server's Finished, passed over once.
+                if this.step == Step.Connected || this.tookChangeCipherSpec {
+                    this.fail(TlsAlert.UnexpectedMessage)
+                    return
+                }
+                this.tookChangeCipherSpec = true
                 continue
             }
             if this.reading.isClear() {
@@ -467,7 +659,7 @@ struct TlsClient {
                 this.inner(kind, length, options)
                 continue
             }
-            if kind != RecordApplicationData {
+            if !this.reading.legacy && kind != RecordApplicationData {
                 this.fail(TlsAlert.UnexpectedMessage)
                 return
             }
@@ -487,14 +679,18 @@ struct TlsClient {
     // The text of a record, `plain[..length]`, of the kind `kind`.
     void inner(ref this, byte kind, nint length, read TlsClientOptions options) {
         if length == 0 {
-            // A record with nothing in it: allowed for application data only, and 16 in a row.
+            // A record with nothing in it: allowed for application data only, once connected,
+            // and 16 in a row.
             this.emptyRecords += 1
-            if kind != RecordApplicationData || this.emptyRecords > MostEmptyRecords {
+            if kind != RecordApplicationData || this.step != Step.Connected || this.emptyRecords > MostEmptyRecords {
                 this.fail(TlsAlert.UnexpectedMessage)
             }
             return
         }
         this.emptyRecords = 0
+        if kind != RecordAlert {
+            this.warningAlerts = 0
+        }
         if kind == RecordApplicationData {
             if this.step != Step.Connected {
                 this.fail(TlsAlert.UnexpectedMessage)
@@ -552,7 +748,22 @@ struct TlsClient {
             this.fail(TlsAlert.DecodeError)
             return
         }
+        if this.plain[0] != 1 && this.plain[0] != 2 {
+            this.fail(TlsAlert.IllegalParameter)
+            return
+        }
         var alert = TlsAlert.fromValue(this.plain[1]) ?? TlsAlert.Unknown
+        // A warning of TLS 1.2, also before the server's hello says the version when TLS 1.2 is
+        // offered, and `UserCanceled` in either, are taken and passed over, four in a row at most.
+        bool mayBe12 = this.legacy || (!this.only13 && !this.retried && this.step == Step.ServerHello)
+        bool warning = mayBe12 && this.plain[0] == 1 && alert != TlsAlert.CloseNotify
+        if warning || alert == TlsAlert.UserCanceled {
+            this.warningAlerts += 1
+            if this.warningAlerts > MostWarningAlerts {
+                this.fail(TlsAlert.UnexpectedMessage)
+            }
+            return
+        }
         if alert == TlsAlert.CloseNotify {
             if this.step == Step.Connected {
                 this.step = Step.Closed
@@ -560,9 +771,6 @@ struct TlsClient {
             }
             this.step = Step.Failed
             this.failure = TlsError.AlertReceived(alert)
-            return
-        }
-        if alert == TlsAlert.UserCanceled {
             return
         }
         this.step = Step.Failed
@@ -573,6 +781,22 @@ struct TlsClient {
     void message(ref this, read byte[] message, read TlsClientOptions options) {
         byte kind = message[0]
         var body = message[4..]
+        if kind == HelloRequestMessage && this.legacy {
+            // A request of TLS 1.2 to renegotiate, never taken (choice 3385): once connected, it is
+            // answered with the warning `NoRenegotiation` and the connection goes on; during the
+            // handshake, nothing asks for one.
+            if body.length() != 0 {
+                this.fail(TlsAlert.DecodeError)
+                return
+            }
+            if this.step != Step.Connected {
+                this.fail(TlsAlert.UnexpectedMessage)
+                return
+            }
+            var warning = byte[2] { 1, (byte)TlsAlert.NoRenegotiation }
+            this.send(RecordAlert, warning)
+            return
+        }
         match this.step {
             ServerHello => {
                 if kind != ServerHelloMessage {
@@ -625,7 +849,57 @@ struct TlsClient {
                 }
                 this.serverFinished(message, body)
             }
+            ServerCertificate12 => {
+                if kind != CertificateMessage {
+                    this.fail(TlsAlert.UnexpectedMessage)
+                    return
+                }
+                this.certificate(body, options)
+                this.transcript.add(message)
+            }
+            ServerKeyExchange => {
+                if kind != ServerKeyExchangeMessage {
+                    this.fail(TlsAlert.UnexpectedMessage)
+                    return
+                }
+                this.serverKeyExchange(body)
+                this.transcript.add(message)
+            }
+            RequestOrHelloDone => {
+                if kind == CertificateRequestMessage {
+                    this.certificateRequest12(body)
+                    this.transcript.add(message)
+                    return
+                }
+                if kind != ServerHelloDoneMessage {
+                    this.fail(TlsAlert.UnexpectedMessage)
+                    return
+                }
+                this.transcript.add(message)
+                this.serverHelloDone(body)
+            }
+            ServerHelloDone => {
+                if kind != ServerHelloDoneMessage {
+                    this.fail(TlsAlert.UnexpectedMessage)
+                    return
+                }
+                this.transcript.add(message)
+                this.serverHelloDone(body)
+            }
+            ServerChangeCipherSpec => this.fail(TlsAlert.UnexpectedMessage)
+            ServerFinished12 => {
+                if kind != FinishedMessage {
+                    this.fail(TlsAlert.UnexpectedMessage)
+                    return
+                }
+                this.serverFinished12(body)
+            }
             Connected => {
+                if this.legacy {
+                    // TLS 1.2 has no ticket not asked for, and no key update.
+                    this.fail(TlsAlert.UnexpectedMessage)
+                    return
+                }
                 if kind == NewSessionTicketMessage {
                     // Tickets are not kept: SG does not resume (yet). Read as one, and passed over.
                     var wire = Wire.over(body)
@@ -669,7 +943,31 @@ struct TlsClient {
             this.fail(TlsAlert.DecodeError)
             return
         }
-        if version != 0x0303 || compression != 0 {
+        // A server of TLS 1.3 says so by `supported_versions`; a hello without it is of 1.2 or
+        // older (RFC 8446 section 4.2.1).
+        bool speaks13 = false
+        var scan = Wire.over(body[extensionsAt..extensionsAt + extensionsLength])
+        while !scan.atEnd() {
+            ushort type = scan.u16()
+            nint length = scan.u16()
+            _ = scan.take(length)
+            if scan.bad {
+                this.fail(TlsAlert.DecodeError)
+                return
+            }
+            if type == SupportedVersionsExtension {
+                speaks13 = true
+            }
+        }
+        if compression != 0 {
+            this.fail(TlsAlert.IllegalParameter)
+            return
+        }
+        if !speaks13 {
+            this.serverHello12(message, body, version, random, session, sessionLength, suiteCodeOf, extensionsAt, extensionsLength, options)
+            return
+        }
+        if version != 0x0303 {
             this.fail(TlsAlert.IllegalParameter)
             return
         }
@@ -742,8 +1040,8 @@ struct TlsClient {
             }
         }
         if selected != 0x0304 {
-            // A server that answers with TLS 1.2 or older: this client speaks 1.3 alone.
-            this.fail(TlsAlert.ProtocolVersion)
+            // `supported_versions` names TLS 1.3 alone, the one version it was offered for.
+            this.fail(TlsAlert.IllegalParameter)
             return
         }
         if retry {
@@ -760,31 +1058,15 @@ struct TlsClient {
         this.transcript.choose(wide)
         this.transcript.add(message)
         // The secret both sides agree on.
-        var agreedSecret = byte[32]
-        bool agreed = false
-        if group == X25519Group && shareLength == 32 {
-            var theirs = byte[32]
-            theirs.copyFrom(extensions[shareAt..shareAt + 32])
-            match this.x25519.take() {
-                null => {}
-                var key => agreed = key.agree(theirs, ref agreedSecret) is Ok
-            }
-        } else if group == P256Group && shareLength == 65 {
-            var theirs = byte[65]
-            theirs.copyFrom(extensions[shareAt..shareAt + 65])
-            match this.p256.take() {
-                null => {}
-                var key => agreed = key.agree(theirs, ref agreedSecret) is Ok
-            }
-        }
-        this.x25519 = null
-        this.p256 = null
-        if !agreed {
+        var agreedSecret = byte[48]
+        var unused = List<byte>()
+        nint agreed = this.agree(extensions[shareAt..shareAt + shareLength], ref agreedSecret, ref unused)
+        if agreed == 0 {
             Memory.zeroSecurely(ref agreedSecret)
             this.fail(TlsAlert.IllegalParameter)
             return
         }
-        // The schedule (RFC 8446 section 7.1), with no key agreedSecret before.
+        // The schedule (RFC 8446 section 7.1), with no key shared before.
         nint size = hashBytes(wide)
         var zeros = byte[48]
         var early = Secret.none()
@@ -793,7 +1075,7 @@ struct TlsClient {
         _ = emptyHash(wide, ref empty)
         var derived = Secret.none()
         deriveSecret(wide, early, "derived", empty[..size], ref derived)
-        extract(wide, derived.bytes[..size], agreedSecret, ref this.handshakeSecret)
+        extract(wide, derived.bytes[..size], agreedSecret[..agreed], ref this.handshakeSecret)
         Memory.zeroSecurely(ref agreedSecret)
         var hash = byte[48]
         _ = this.transcript.current(ref hash)
@@ -818,7 +1100,7 @@ struct TlsClient {
             return
         }
         this.retried = true
-        if hasGroup && (group == this.group || (group != X25519Group && group != P256Group)) {
+        if hasGroup && (group == this.group || (group != X25519Group && group != P256Group && group != P384Group)) {
             this.fail(TlsAlert.IllegalParameter)
             return
         }
@@ -840,6 +1122,7 @@ struct TlsClient {
         if hasGroup {
             this.x25519 = null
             this.p256 = null
+            this.p384 = null
             this.newShare(group)
         }
         this.changeCipherSpec()
@@ -878,25 +1161,10 @@ struct TlsClient {
                 nint groups = data.u16()
                 _ = data.take(groups)
             } else if type == AlpnExtension && options.protocols.length() > 0 {
-                nint listLength = data.u16()
-                nint nameLength = data.u8()
-                nint name = data.take(nameLength)
-                if data.bad || listLength != nameLength + 1 || nameLength == 0 {
-                    this.fail(TlsAlert.DecodeError)
+                if !this.chooseProtocol(extensions[from..from + size], options) {
                     return
                 }
-                var chosen = extensions[from + name..from + name + nameLength]
-                bool offered = false
-                for protocol in read options.protocols {
-                    if protocol.asBytes() == chosen {
-                        offered = true
-                        this.protocol = protocol.clone()
-                    }
-                }
-                if !offered {
-                    this.fail(TlsAlert.IllegalParameter)
-                    return
-                }
+                _ = data.take(size)
             } else {
                 this.fail(TlsAlert.UnsupportedExtension)
                 return
@@ -907,6 +1175,313 @@ struct TlsClient {
             }
         }
         this.step = Step.CertificateOrRequest
+    }
+
+    // The protocol of ALPN the server chose, in the extension's `data`: one name, and one the options
+    // offered. False when the handshake failed on it.
+    bool chooseProtocol(ref this, read byte[] data, read TlsClientOptions options) {
+        var wire = Wire.over(data)
+        nint listLength = wire.u16()
+        nint nameLength = wire.u8()
+        nint name = wire.take(nameLength)
+        if wire.bad || !wire.atEnd() || listLength != nameLength + 1 || nameLength == 0 {
+            this.fail(TlsAlert.DecodeError)
+            return false
+        }
+        var chosen = data[name..name + nameLength]
+        for protocol in read options.protocols {
+            if protocol.asBytes() == chosen {
+                this.protocol = protocol.clone()
+                return true
+            }
+        }
+        this.fail(TlsAlert.IllegalParameter)
+        return false
+    }
+
+    // ---- TLS 1.2 (RFC 5246, with RFC 8422, 7627, 5746, 5288 and 7905)
+
+    // The server's hello of TLS 1.2: a suite of ECDHE and an AEAD, the extended master secret, no
+    // session resumed, and no sign that 1.3 was taken out of the client's hello.
+    void serverHello12(ref this, read byte[] message, read byte[] body, ushort version, nint random, nint session, nint sessionLength, ushort code, nint extensionsAt, nint extensionsLength, read TlsClientOptions options) {
+        if this.only13 || version != 0x0303 {
+            this.fail(TlsAlert.ProtocolVersion)
+            return
+        }
+        if this.retried {
+            // A server that asked to try again speaks 1.3.
+            this.fail(TlsAlert.IllegalParameter)
+            return
+        }
+        if body[random + 24..random + 31] == DowngradeRandom[..] && body[random + 31] <= 1 {
+            this.fail(TlsAlert.IllegalParameter)
+            return
+        }
+        if sessionLength > 32 {
+            this.fail(TlsAlert.DecodeError)
+            return
+        }
+        if sessionLength == 32 && body[session..session + 32] == this.sessionId[..] {
+            // The session the client named is a random one, never resumed.
+            this.fail(TlsAlert.IllegalParameter)
+            return
+        }
+        Suite suite = Suite.Aes128GcmSha256
+        if code == 0xc02b || code == 0xc02f {
+            suite = Suite.Aes128GcmSha256
+        } else if code == 0xc02c || code == 0xc030 {
+            suite = Suite.Aes256GcmSha384
+        } else if code == 0xcca9 || code == 0xcca8 {
+            suite = Suite.ChaCha20Poly1305Sha256
+        } else {
+            this.fail(TlsAlert.IllegalParameter)
+            return
+        }
+        bool masterExtended = false
+        var seen = List<ushort>()
+        var extensions = body[extensionsAt..extensionsAt + extensionsLength]
+        var list = Wire.over(extensions)
+        while !list.atEnd() {
+            ushort type = list.u16()
+            nint length = list.u16()
+            nint at = list.take(length)
+            if seen.contains(type) {
+                this.fail(TlsAlert.IllegalParameter)
+                return
+            }
+            seen.add(type)
+            var data = extensions[at..at + length]
+            if type == RenegotiationInfoExtension {
+                // Nothing renegotiated, as this connection is the first (RFC 5746 section 3.4).
+                if length != 1 || data[0] != 0 {
+                    this.fail(TlsAlert.HandshakeFailure)
+                    return
+                }
+            } else if type == ExtendedMasterSecretExtension {
+                if length != 0 {
+                    this.fail(TlsAlert.DecodeError)
+                    return
+                }
+                masterExtended = true
+            } else if type == EcPointFormatsExtension {
+                // The formats of points the server reads: whole points must be one.
+                var formats = Wire.over(data)
+                nint count = formats.u8()
+                nint from = formats.take(count)
+                if formats.bad || !formats.atEnd() || count == 0 {
+                    this.fail(TlsAlert.DecodeError)
+                    return
+                }
+                bool whole = false
+                for format in data[from..from + count] {
+                    whole = whole || format == 0
+                }
+                if !whole {
+                    this.fail(TlsAlert.IllegalParameter)
+                    return
+                }
+            } else if type == ServerNameExtension && !this.hostIsAddress {
+                if length != 0 {
+                    this.fail(TlsAlert.DecodeError)
+                    return
+                }
+            } else if type == AlpnExtension && options.protocols.length() > 0 {
+                if !this.chooseProtocol(data, options) {
+                    return
+                }
+            } else {
+                this.fail(TlsAlert.UnsupportedExtension)
+                return
+            }
+        }
+        if !masterExtended {
+            // TLS 1.2 is spoken only with the extended master secret (choice 3120).
+            this.fail(TlsAlert.HandshakeFailure)
+            return
+        }
+        this.legacy = true
+        this.ecdsaSuite = code == 0xc02b || code == 0xc02c || code == 0xcca9
+        this.suite = suite
+        this.suiteKnown = true
+        this.transcript.choose(suiteWide(suite))
+        this.transcript.add(message)
+        this.serverRandom.copyFrom(body[random..random + 32])
+        // The share of the hello is not used: ECDHE takes a secret of its own for the group the
+        // server names.
+        this.x25519 = null
+        this.p256 = null
+        this.p384 = null
+        this.step = Step.ServerCertificate12
+    }
+
+    // The server's share of ECDHE (RFC 8422 section 5.4), signed with the randoms of both hellos by
+    // the key of its certificate, and the secret agreed with it.
+    void serverKeyExchange(ref this, read byte[] body) {
+        var wire = Wire.over(body)
+        nint curveType = wire.u8()
+        ushort group = wire.u16()
+        nint pointLength = wire.u8()
+        nint point = wire.take(pointLength)
+        nint signedEnd = point + pointLength
+        ushort scheme = wire.u16()
+        nint length = wire.u16()
+        nint at = wire.take(length)
+        if wire.bad || !wire.atEnd() {
+            this.fail(TlsAlert.DecodeError)
+            return
+        }
+        // A named group the client offered.
+        if curveType != 3 || (group != X25519Group && group != P256Group && group != P384Group) {
+            this.fail(TlsAlert.IllegalParameter)
+            return
+        }
+        Signature algorithm = Signature.Ed25519
+        match schemeSignature(scheme) {
+            null => {
+                this.fail(TlsAlert.IllegalParameter)
+                return
+            }
+            var known => algorithm = known
+        }
+        // In TLS 1.2 a scheme of ECDSA names its hash alone, over either curve (choice 3387).
+        if this.chain.length() > 0 {
+            var leaf = read this.chain[0]
+            var curve = keyOf(leaf.der[leaf.key.at..leaf.key.at + leaf.key.length])
+            if algorithm == Signature.EcdsaP256Sha256 && curve == KeyOf.P384 {
+                algorithm = Signature.EcdsaP384Sha256
+            } else if algorithm == Signature.EcdsaP384Sha384 && curve == KeyOf.P256 {
+                algorithm = Signature.EcdsaP256Sha384
+            }
+        }
+        // The suite says the kind of key: ECDSA (or Ed25519, RFC 8422) or RSA.
+        if isRsa(algorithm) == this.ecdsaSuite {
+            this.fail(TlsAlert.IllegalParameter)
+            return
+        }
+        var signed = List<byte>.withCapacity(64 + signedEnd)
+        signed.addAll(this.random)
+        signed.addAll(this.serverRandom)
+        signed.addAll(body[..signedEnd])
+        bool right = false
+        match read this.serverKey {
+            null => {}
+            var key => right = key.verify(algorithm, signed, body[at..at + length]) is Ok
+        }
+        if !right {
+            this.fail(TlsAlert.DecryptError)
+            return
+        }
+        this.serverSignature = algorithm
+        this.newShare(group)
+        var agreedSecret = byte[48]
+        var ours = List<byte>()
+        nint agreed = this.agree(body[point..point + pointLength], ref agreedSecret, ref ours)
+        if agreed == 0 {
+            Memory.zeroSecurely(ref agreedSecret)
+            this.fail(TlsAlert.IllegalParameter)
+            return
+        }
+        this.agreed.bytes.copyFrom(agreedSecret)
+        this.agreed.length = agreed
+        Memory.zeroSecurely(ref agreedSecret)
+        this.point = ours
+        this.step = Step.RequestOrHelloDone
+    }
+
+    // The server asks for a certificate of the client (RFC 5246 section 7.4.4): this client has
+    // none, and answers with an empty one.
+    void certificateRequest12(ref this, read byte[] body) {
+        var wire = Wire.over(body)
+        nint types = wire.u8()
+        _ = wire.take(types)
+        nint algorithms = wire.u16()
+        _ = wire.take(algorithms)
+        nint authorities = wire.u16()
+        _ = wire.take(authorities)
+        if wire.bad || !wire.atEnd() {
+            this.fail(TlsAlert.DecodeError)
+            return
+        }
+        this.certificateRequested = true
+        this.step = Step.ServerHelloDone
+    }
+
+    // The end of the server's hellos, and the client's flight: the empty certificate a request
+    // asked for, its share of ECDHE, the master secret over the hash of the handshake so far (RFC
+    // 7627), the keys of the key block, the change of cipher spec and the client's Finished.
+    void serverHelloDone(ref this, read byte[] body) {
+        if body.length() != 0 {
+            this.fail(TlsAlert.DecodeError)
+            return
+        }
+        // The keys change after it: no message may run past it.
+        if this.handshakeAt != this.handshake.length() {
+            this.fail(TlsAlert.UnexpectedMessage)
+            return
+        }
+        bool wide = suiteWide(this.suite)
+        if this.certificateRequested {
+            var certificate = byte[7] { CertificateMessage, 0, 0, 3, 0, 0, 0 }
+            this.transcript.add(certificate)
+            this.send(RecordHandshake, certificate)
+        }
+        var exchange = List<byte>.withCapacity(5 + this.point.length())
+        exchange.add(ClientKeyExchangeMessage)
+        put24(ref exchange, 1 + this.point.length())
+        exchange.add((byte)this.point.length())
+        exchange.addAll(this.point)
+        this.point = List<byte>()
+        this.transcript.add(exchange)
+        this.send(RecordHandshake, exchange)
+        var hash = byte[48]
+        nint size = this.transcript.current(ref hash)
+        this.master.length = 48
+        prf12(wide, this.agreed.bytes[..this.agreed.length], "extended master secret", hash[..size], ref this.master.bytes)
+        this.agreed = Secret.none()
+        // The key block: the client's key, the server's, then their nonces.
+        nint keyLength = this.suite == Suite.Aes128GcmSha256 ? 16 : 32
+        nint ivLength = this.suite == Suite.ChaCha20Poly1305Sha256 ? 12 : 4
+        var seed = byte[64]
+        seed[..32].copyFrom(this.serverRandom)
+        seed[32..].copyFrom(this.random)
+        var block = List<byte>.repeat(0, 2 * (keyLength + ivLength))
+        prf12(wide, this.master.bytes, "key expansion", seed, ref block)
+        nint ivs = 2 * keyLength
+        this.pending = Protection.of12(this.suite, block[keyLength..ivs], block[ivs + ivLength..ivs + 2 * ivLength])
+        var writing = Protection.of12(this.suite, block[..keyLength], block[ivs..ivs + ivLength])
+        Memory.zeroSecurely(ref block)
+        this.changeCipherSpec()
+        this.writing = writing
+        var finished = List<byte>.repeat(0, 16)
+        finished[0] = FinishedMessage
+        finished[3] = 12
+        _ = this.transcript.current(ref hash)
+        prf12(wide, this.master.bytes, "client finished", hash[..size], ref finished[4..])
+        this.transcript.add(finished)
+        this.send(RecordHandshake, finished)
+        this.step = Step.ServerChangeCipherSpec
+    }
+
+    // The server's Finished of TLS 1.2, over the handshake through the client's.
+    void serverFinished12(ref this, read byte[] body) {
+        bool wide = suiteWide(this.suite)
+        var hash = byte[48]
+        nint size = this.transcript.current(ref hash)
+        var expected = byte[12]
+        prf12(wide, this.master.bytes, "server finished", hash[..size], ref expected)
+        if body.length() != 12 || !Bytes.equalInConstantTime(body, expected) {
+            this.fail(TlsAlert.DecryptError)
+            return
+        }
+        if this.handshakeAt != this.handshake.length() {
+            this.fail(TlsAlert.UnexpectedMessage)
+            return
+        }
+        // What only the handshake needed goes.
+        this.master = Secret.none()
+        this.handshake = List<byte>()
+        this.handshakeAt = 0
+        this.step = Step.Connected
     }
 
     // The server asks for a certificate of the client: this client has none, and answers with an
@@ -926,11 +1501,15 @@ struct TlsClient {
         this.step = Step.ServerCertificate
     }
 
-    // The server's chain, checked against the roots or the key the options name.
+    // The server's chain, checked against the roots or the key the options name. TLS 1.2 writes it
+    // with no context and no extensions of a certificate.
     void certificate(ref this, read byte[] body, read TlsClientOptions options) {
         var wire = Wire.over(body)
-        nint contextLength = wire.u8()
-        _ = wire.take(contextLength)
+        nint contextLength = 0
+        if !this.legacy {
+            contextLength = wire.u8()
+            _ = wire.take(contextLength)
+        }
         nint listLength = wire.u24()
         nint listAt = wire.take(listLength)
         if wire.bad || !wire.atEnd() {
@@ -946,8 +1525,11 @@ struct TlsClient {
         while !entries.atEnd() {
             nint size = entries.u24()
             nint at = entries.take(size)
-            nint extensions = entries.u16()
-            _ = entries.take(extensions)
+            nint extensions = 0
+            if !this.legacy {
+                extensions = entries.u16()
+                _ = entries.take(extensions)
+            }
             if entries.bad || size == 0 {
                 this.fail(TlsAlert.DecodeError)
                 return
@@ -1004,7 +1586,7 @@ struct TlsClient {
                 return
             }
         }
-        this.step = Step.CertificateVerify
+        this.step = this.legacy ? Step.ServerKeyExchange : Step.CertificateVerify
     }
 
     // The server's signature over the handshake so far, by the key of its certificate.
@@ -1053,6 +1635,7 @@ struct TlsClient {
             this.fail(TlsAlert.DecryptError)
             return
         }
+        this.serverSignature = algorithm
         this.step = Step.ServerFinished
     }
 
@@ -1106,8 +1689,7 @@ struct TlsClient {
         finishedOf(wide, this.clientHandshake, hash[..size], ref finished[4..])
         this.send(RecordHandshake, finished)
         this.writing = Protection.of(this.suite, client)
-        // What only the handshake needed goes.
-        this.chain = List<Certificate>()
+        // What only the handshake needed goes; the chain is kept for `peerCertificates()`.
         this.handshake = List<byte>()
         this.handshakeAt = 0
         this.cookie = List<byte>()
@@ -1132,14 +1714,35 @@ struct TlsClient {
             return
         }
         this.reading = this.reading.next()
-        if body[0] == 1 {
+        // Requests that come before this side writes again are answered by one update.
+        if body[0] == 1 && !this.updateAnswered {
             this.updateKey(false)
+            this.updateAnswered = true
         }
     }
 
     // The protocol ALPN chose, or `null`.
     read string? chosenProtocol(read this) from this {
         return this.protocol
+    }
+
+    TlsVersion chosenVersion(read this) {
+        return this.legacy ? TlsVersion.Tls12 : TlsVersion.Tls13
+    }
+
+    TlsCipher chosenCipher(read this) {
+        match this.suite {
+            Aes128GcmSha256 => return TlsCipher.Aes128Gcm
+            Aes256GcmSha384 => return TlsCipher.Aes256Gcm
+            ChaCha20Poly1305Sha256 => return TlsCipher.ChaCha20Poly1305
+        }
+    }
+
+    TlsGroup chosenGroup(read this) {
+        if this.group == X25519Group {
+            return TlsGroup.X25519
+        }
+        return this.group == P256Group ? TlsGroup.P256 : TlsGroup.P384
     }
 }
 
@@ -1169,6 +1772,50 @@ Suite? suiteOf(ushort code) {
         return Suite.ChaCha20Poly1305Sha256
     }
     return null
+}
+
+// The algorithm of a scheme of signature the client offers, or `null` for one it does not.
+Signature? schemeSignature(ushort scheme) {
+    if scheme == EcdsaP256Scheme {
+        return Signature.EcdsaP256Sha256
+    }
+    if scheme == EcdsaP384Scheme {
+        return Signature.EcdsaP384Sha384
+    }
+    if scheme == Ed25519Scheme {
+        return Signature.Ed25519
+    }
+    if scheme == RsaPssSha256Scheme {
+        return Signature.RsaPssSha256
+    }
+    if scheme == RsaPssSha384Scheme {
+        return Signature.RsaPssSha384
+    }
+    if scheme == RsaPssSha512Scheme {
+        return Signature.RsaPssSha512
+    }
+    if scheme == RsaPkcs1Sha256Scheme {
+        return Signature.RsaPkcs1Sha256
+    }
+    if scheme == RsaPkcs1Sha384Scheme {
+        return Signature.RsaPkcs1Sha384
+    }
+    if scheme == RsaPkcs1Sha512Scheme {
+        return Signature.RsaPkcs1Sha512
+    }
+    return null
+}
+
+bool isRsa(Signature algorithm) {
+    match algorithm {
+        RsaPkcs1Sha256 => return true
+        RsaPkcs1Sha384 => return true
+        RsaPkcs1Sha512 => return true
+        RsaPssSha256 => return true
+        RsaPssSha384 => return true
+        RsaPssSha512 => return true
+        _ => return false
+    }
 }
 
 // The alert sent for a certificate refused, as Go and rustls send them.

@@ -1158,6 +1158,7 @@ fn std_makers(short: &str) -> &'static str {
         "Aes256Gcm" => "`Aes256Gcm(secret)`, from 32 secret bytes (a `byte[32]`)",
         "X25519" => "`X25519(secret)`, from 32 secret bytes (a `byte[32]`)",
         "P256" => "`P256(secret)`, from 32 secret bytes (a `byte[32]`), which gives a `Result`",
+        "P384" => "`P384(secret)`, from 48 secret bytes (a `byte[48]`), which gives a `Result`",
         "PublicKey" => "`PublicKey.fromPem(pem)`, `PublicKey.ed25519(key)`, `PublicKey.ecdsaP256(point)`, `PublicKey.ecdsaP384(point)`, or `signer.publicKey()`",
         "PrivateKey" => "`PrivateKey.fromPem(pem)`, `PrivateKey.ed25519(seed)`, or `PrivateKey.ecdsaP256(secret)` or `PrivateKey.ecdsaP384(secret)`, which give a `Result`",
         "Certificate" => "`Certificate.fromPem(pem)`, which gives every certificate of the text, or `Certificate.fromDer(der)`",

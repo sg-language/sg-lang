@@ -1,0 +1,72 @@
+// The key exchange over P-384 (choice 3386) against the vectors of Wycheproof
+// (`ecdh_secp384r1_ecpoint_test.json` of github.com/C2SP/wycheproof at c0cfeee0, under the Apache
+// licence 2.0), a line of the input each: its number, `valid`, `invalid` or `acceptable`, then the
+// secret (48 bytes), the public value of the other side as a point and the secret they share,
+// in hex, `-` for no bytes. A valid one comes to its shared secret; an invalid one (a point off
+// the curve, of another curve, or badly written) is refused with zeros where the secret would
+// be. `P384` takes a point uncompressed, 97 bytes: a value of another length cannot be written,
+// and is counted.
+
+List<byte> bytesOf(read string hex) {
+    if hex == "-" {
+        return List<byte>()
+    }
+    return Hex.decode(hex) ?? List<byte>()
+}
+
+bool zeros(read byte[] bytes) {
+    for b in bytes {
+        if b != 0 {
+            return false
+        }
+    }
+    return true
+}
+
+Result<void, IoError> main() {
+    string line = ""
+    int valid = 0
+    int invalid = 0
+    int unwritten = 0
+    int failed = 0
+    while try Stdin.readLine(ref line) {
+        var parts = List<string>()
+        for part in line.split(" ") {
+            parts.add(part.clone())
+        }
+        var theirs = bytesOf(parts[3])
+        if theirs.length() != 97 {
+            unwritten += 1
+            continue
+        }
+        var secret = byte[48]
+        secret.copyFrom(bytesOf(parts[2]))
+        var point = byte[97]
+        point.copyFrom(theirs)
+        var expected = bytesOf(parts[4])
+        var made = byte[48]
+        made.copyFrom(List<byte>.repeat(0xAA, 48))
+        bool agreed = false
+        match P384(secret) {
+            Ok(mine) => agreed = mine.agree(point, ref made) is Ok
+            Error(_) => print($"vector {parts[0]} has a secret that is not one")
+        }
+        if parts[1] == "valid" {
+            if agreed && Bytes.equalInConstantTime(made, expected) {
+                valid += 1
+            } else {
+                failed += 1
+                print($"vector {parts[0]} is valid, and did not come to its shared secret")
+            }
+        } else {
+            if !agreed && zeros(made) {
+                invalid += 1
+            } else {
+                failed += 1
+                print($"vector {parts[0]} is {parts[1]}, and was taken")
+            }
+        }
+    }
+    print($"{valid} valid vectors came to their shared secret, {invalid} invalid ones refused, {unwritten} not of 97 bytes, {failed} failed")
+    return Ok()
+}

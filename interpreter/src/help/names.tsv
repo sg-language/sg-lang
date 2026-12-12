@@ -201,6 +201,7 @@ NormalizationForm	library type	Types of the library	a type of the library, in No
 NumberError	library type	Types of the library	a type of the library, in Numbers		https://sg-lang.org/library/numbers#numbers-from-text
 OperatingSystem	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#operatingsystem
 P256	library type	Types of the library	a type of the library, in Signatures and key exchange		https://sg-lang.org/library/signatures
+P384	library type	Types of the library	a type of the library, in Signatures and key exchange		https://sg-lang.org/library/signatures
 Path	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#path
 Percent	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#percent
 Pipeline	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#pipeline
@@ -243,9 +244,12 @@ Terminal	library type	Types of the library	a type of the library, in Shells and 
 TerminalSize	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#a-raw-terminal
 TextError	library type	Types of the library	a type of the library, in Memory and C		https://sg-lang.org/library/memory#cstring
 TlsAlert	library type	Types of the library	a type of the library, in TLS		https://sg-lang.org/library/tls
+TlsCipher	library type	Types of the library	a type of the library, in TLS		https://sg-lang.org/library/tls
 TlsClientOptions	library type	Types of the library	a type of the library, in TLS		https://sg-lang.org/library/tls#opening-a-connection
 TlsError	library type	Types of the library	a type of the library, in TLS		https://sg-lang.org/library/tls
+TlsGroup	library type	Types of the library	a type of the library, in TLS		https://sg-lang.org/library/tls
 TlsStream	library type	Types of the library	a type of the library, in TLS		https://sg-lang.org/library/tls
+TlsVersion	library type	Types of the library	a type of the library, in TLS		https://sg-lang.org/library/tls
 TypeNames	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#typenames-and-namecase
 UdpOptions	library type	Types of the library	a type of the library, in Socket options		https://sg-lang.org/library/netoptions#udpoptions
 UdpSocket	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#udpsocket
@@ -288,7 +292,7 @@ Text	module	Modules of the library	string, read string and char, with every meth
 The command line	module	Modules of the library	CommandLine and CommandLineArguments, the flags, options and words a program takes, read the GNU way		https://sg-lang.org/library/commandline
 The network	module	Modules of the library	TcpListener and TcpStream, UnixListener and UnixStream for sockets of the machine, UdpSocket for datagrams, and SocketAddress		https://sg-lang.org/library/network
 Time	module	Modules of the library	Duration, Instant, DateTime and DateTimeOffset, and the clocks under them		https://sg-lang.org/library/time
-TLS	module	Modules of the library	TlsStream and TlsClientOptions, a client's connection of TLS 1.3 over any stream, the server checked by the roots a program trusts or a key it pins, and TlsError and TlsAlert		https://sg-lang.org/library/tls
+TLS	module	Modules of the library	TlsStream and TlsClientOptions, a client's connection of TLS 1.3 or 1.2 over any stream, the server checked by the roots a program trusts or a key it pins, and TlsError and TlsAlert		https://sg-lang.org/library/tls
 What every type has	module	Modules of the library	the methods the language gives a struct, a union, an enum, a T?, a bool, a shared T and any value, the variants of Result, and the functions of the language		https://sg-lang.org/library/types
 Zip archives	module	Modules of the library	ZipReader and ZipWriter, archives read and written as Go reads and writes them, checked for Zip Slip and bombs before anything is read		https://sg-lang.org/library/zip
 sg	command	Commands	runs a program in the interpreter, from a file or a folder; the words after it are the program's own	sg	https://sg-lang.org/reference/sg

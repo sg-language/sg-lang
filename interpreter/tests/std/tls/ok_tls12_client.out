@@ -1,0 +1,129 @@
+ECDHE-ECDSA with AES-128-GCM, X25519
+  client: connected (Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 21 bytes, then the end: hello from the server
+  server: the client's Finished is right, then the end
+ECDHE-ECDSA with AES-256-GCM
+  client: connected (Tls12, Aes256Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 21 bytes, then the end: hello from the server
+  server: the client's Finished is right, then the end
+ECDHE-ECDSA with ChaCha20-Poly1305
+  client: connected (Tls12, ChaCha20Poly1305, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 21 bytes, then the end: hello from the server
+  server: the client's Finished is right, then the end
+ECDHE over P-256
+  client: connected (Tls12, Aes128Gcm, P256, EcdsaP256Sha256, a chain of 1), protocol none, read 21 bytes, then the end: hello from the server
+  server: the client's Finished is right, then the end
+ECDHE over P-384
+  client: connected (Tls12, Aes128Gcm, P384, EcdsaP256Sha256, a chain of 1), protocol none, read 21 bytes, then the end: hello from the server
+  server: the client's Finished is right, then the end
+ECDHE-RSA with AES-128-GCM, PKCS #1 v1.5
+  client: connected (Tls12, Aes128Gcm, X25519, RsaPkcs1Sha256, a chain of 1), protocol none, read 21 bytes, then the end: hello from the server
+  server: the client's Finished is right, then the end
+ECDHE-RSA with AES-256-GCM, PSS
+  client: connected (Tls12, Aes256Gcm, X25519, RsaPssSha256, a chain of 1), protocol none, read 21 bytes, then the end: hello from the server
+  server: the client's Finished is right, then the end
+ECDHE-RSA with ChaCha20-Poly1305
+  client: connected (Tls12, ChaCha20Poly1305, X25519, RsaPkcs1Sha256, a chain of 1), protocol none, read 21 bytes, then the end: hello from the server
+  server: the client's Finished is right, then the end
+an Ed25519 server
+  client: connected (Tls12, Aes128Gcm, X25519, Ed25519, a chain of 1), protocol none, read 21 bytes, then the end: hello from the server
+  server: the client's Finished is right, then the end
+reached by address
+  client: connected (Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 21 bytes, then the end: hello from the server
+  server: the client's Finished is right, then the end
+a protocol chosen
+  client: connected (Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol http/1.1, read 21 bytes, then the end: hello from the server
+  server: the client's Finished is right, then the end
+a certificate asked of the client
+  client: connected (Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 21 bytes, then the end: hello from the server
+  server: an empty certificate, the client's Finished is right, then the end
+a byte to each record
+  client: connected (Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 21 bytes, then the end: hello from the server
+  server: the client's Finished is right, then the end
+four warnings passed over
+  client: connected (Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 21 bytes, then the end: hello from the server
+  server: the client's Finished is right, then the end
+a warning before the hello
+  client: connected (Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 21 bytes, then the end: hello from the server
+  server: the client's Finished is right, then the end
+a request to renegotiate
+  client: connected (Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 21 bytes, then the end: hello from the server
+  server: the client's Finished is right, refused to renegotiate with a warning, then the end
+40,000 bytes each way
+  client: connected (Tls12, Aes256Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 40021 bytes, then the end
+  server: the client's Finished is right, echoed 40000 bytes, then the end
+40,000 bytes each way, ChaCha20-Poly1305
+  client: connected (Tls12, ChaCha20Poly1305, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 40021 bytes, then the end
+  server: the client's Finished is right, echoed 40000 bytes, then the end
+a key pinned, no roots
+  client: connected (Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 21 bytes, then the end: hello from the server
+  server: the client's Finished is right, then the end
+no extended master secret
+  client: refused: this side sent the alert HandshakeFailure
+  server: broke the handshake, then the alert HandshakeFailure
+a random that says 1.3 was taken away
+  client: refused: this side sent the alert IllegalParameter
+  server: broke the handshake, then the alert IllegalParameter
+the client's session named
+  client: refused: this side sent the alert IllegalParameter
+  server: broke the handshake, then the alert IllegalParameter
+a suite not offered
+  client: refused: this side sent the alert IllegalParameter
+  server: broke the handshake, then the alert IllegalParameter
+a suite of RSA for a key of ECDSA
+  client: refused: this side sent the alert IllegalParameter
+  server: broke the handshake, then the alert IllegalParameter
+a signature of SHA-1
+  client: refused: this side sent the alert IllegalParameter
+  server: broke the handshake, then the alert IllegalParameter
+a group not offered
+  client: refused: this side sent the alert IllegalParameter
+  server: broke the handshake, then the alert IllegalParameter
+a signature changed
+  client: refused: this side sent the alert DecryptError
+  server: broke the handshake, then the alert DecryptError
+a Finished changed
+  client: refused: this side sent the alert DecryptError
+  server: the client's Finished is right, then the alert DecryptError
+renegotiation_info with a connection in it
+  client: refused: this side sent the alert HandshakeFailure
+  server: broke the handshake, then the alert HandshakeFailure
+points written compressed alone
+  client: refused: this side sent the alert IllegalParameter
+  server: broke the handshake, then the alert IllegalParameter
+a ticket not asked for
+  client: refused: this side sent the alert UnsupportedExtension
+  server: broke the handshake, then the alert UnsupportedExtension
+a protocol never offered
+  client: refused: this side sent the alert UnsupportedExtension
+  server: broke the handshake, then the alert UnsupportedExtension
+five warnings in a row
+  client: refused: this side sent the alert UnexpectedMessage
+  server: broke the handshake, then the alert UnexpectedMessage
+an empty record of text before the Finished
+  client: refused: this side sent the alert UnexpectedMessage
+  server: the client's Finished is right, sent an empty record of text early, then the alert UnexpectedMessage
+a request to renegotiate during the handshake
+  client: refused: this side sent the alert UnexpectedMessage
+  server: broke the handshake, then the alert UnexpectedMessage
+a change of cipher spec before the hellos end
+  client: refused: this side sent the alert UnexpectedMessage
+  server: changed its cipher spec early, then the alert UnexpectedMessage
+text before the Finished
+  client: refused: this side sent the alert UnexpectedMessage
+  server: the client's Finished is right, sent text early, then the alert UnexpectedMessage
+a record of TLS 1.0 after the handshake
+  client: connected (Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 0 bytes, then invalid data (this side sent the alert ProtocolVersion)
+  server: the client's Finished is right, then the alert ProtocolVersion
+a ticket after the handshake
+  client: connected (Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 0 bytes, then invalid data (this side sent the alert UnexpectedMessage)
+  server: the client's Finished is right, then the alert UnexpectedMessage
+a key update after the handshake
+  client: connected (Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 0 bytes, then invalid data (this side sent the alert UnexpectedMessage)
+  server: the client's Finished is right, then the alert UnexpectedMessage
+the end without CloseNotify
+  client: connected (Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 21 bytes, then invalid data (the connection broke: invalid data): hello from the server
+  server: the client's Finished is right, then closed the connection
+another name
+  client: refused: NotForName
+  server: the client sent the alert BadCertificate
+a wrong key pinned
+  client: refused: NoPathToRoot
+  server: the client sent the alert BadCertificate

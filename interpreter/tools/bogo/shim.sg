@@ -1,0 +1,315 @@
+// The shim of BoGo, BoringSSL's tests of TLS (`ssl/test/runner`), for the client of `std.tls`
+// (choices 3375 and 3384): the runner starts it once for each test with the flags of the test,
+// plays the server, and judges what the shim does. The shim reaches the runner over the loopback,
+// names itself by the 8 bytes of its id, opens TLS checked by the root the runner gives
+// (`-trust-cert`), checks what the flags expect of the connection, then sends back what it reads
+// with each byte flipped (`^ 0xff`) until the runner closes, and closes with `CloseNotify`.
+//
+// A flag it cannot obey, a server's test, or a version it cannot keep to, ends it with 89, which
+// the runner counts as not implemented (`PORTING.md` of BoringSSL). A failure is written to the
+// error output and ends it with 1. `run.sh` beside it runs the whole suite.
+
+// What the flags ask.
+struct Flags {
+    int port = 0
+    ulong shimId = 0
+    bool ipv6 = false
+    string trust = ""
+    string host = "test"
+    int expectVersion = 0
+    int expectCipher = 0
+    int expectCurve = 0
+    int expectSignature = 0
+    bool expectsProtocol = false
+    string expectProtocol = ""
+    string expectChain = ""
+    List<string> protocols = List<string>()
+    bool only13 = false
+    bool writesFirst = false
+    bool shutsDown = false
+    bool checkCloseNotify = false
+    string initialWrite = "hello"
+    nint readSize = 512
+}
+
+// The flags that only say what SG does anyway: BoringSSL's own ways of reading (`-async`), a peer
+// always checked, the extended master secret always used, no session kept.
+bool agreed(read string flag) {
+    match flag {
+        "-async" or "-verify-peer" or "-expect-extended-master-secret" or "-expect-no-session" => return true
+        _ => return false
+    }
+}
+
+void unimplemented(read string why) {
+    printError($"unimplemented: {why}")
+    exit(89)
+}
+
+void failed(read string why) {
+    printError(why)
+    exit(1)
+}
+
+// The protocols of `-advertise-alpn`, as ALPN writes them: each its length, then its bytes.
+List<string> protocolsOf(read string wire) {
+    var protocols = List<string>()
+    var bytes = wire.asBytes()
+    nint at = 0
+    while at < bytes.length() {
+        nint length = bytes[at]
+        if at + 1 + length > bytes.length() {
+            unimplemented("a list of ALPN that does not read")
+        }
+        protocols.add((string.fromUtf8(bytes[at + 1..at + 1 + length]) ?? "").clone())
+        at += 1 + length
+    }
+    return protocols
+}
+
+Flags flagsOf(read List<string> args) {
+    var flags = Flags {}
+    nint i = 0
+    while i < args.length() {
+        var flag = args[i]
+        if agreed(flag) {
+            i += 1
+            continue
+        }
+        if flag == "-is-handshaker-supported" {
+            print("No")
+            exit(0)
+        }
+        if flag == "-ipv6" {
+            flags.ipv6 = true
+            i += 1
+            continue
+        }
+        if flag == "-shim-writes-first" {
+            flags.writesFirst = true
+            i += 1
+            continue
+        }
+        if flag == "-shim-shuts-down" {
+            flags.shutsDown = true
+            i += 1
+            continue
+        }
+        if flag == "-check-close-notify" {
+            flags.checkCloseNotify = true
+            i += 1
+            continue
+        }
+        if i + 1 >= args.length() {
+            unimplemented(flag)
+        }
+        var value = args[i + 1]
+        i += 2
+        if flag == "-port" {
+            flags.port = int.parse(value) ?? 0
+        } else if flag == "-shim-id" {
+            flags.shimId = ulong.parse(value) ?? 0
+        } else if flag == "-trust-cert" {
+            flags.trust = value.clone()
+        } else if flag == "-host-name" {
+            flags.host = value.clone()
+        } else if flag == "-write-settings" {
+            // Transcripts of BoringSSL's own: nothing to write.
+        } else if flag == "-resume-count" {
+            if value != "0" {
+                unimplemented("resuming")
+            }
+        } else if flag == "-min-version" {
+            int version = int.parse(value) ?? 0
+            if version > 0x0304 {
+                unimplemented(flag)
+            }
+            flags.only13 = version == 0x0304
+        } else if flag == "-max-version" {
+            // SG offers 1.3 always: a client of 1.2 alone, or older, it cannot be.
+            if (int.parse(value) ?? 0) < 0x0304 {
+                unimplemented("a client of TLS 1.2 alone")
+            }
+        } else if flag == "-expect-version" {
+            flags.expectVersion = int.parse(value) ?? 0
+        } else if flag == "-expect-cipher" {
+            flags.expectCipher = int.parse(value) ?? 0
+        } else if flag == "-expect-curve-id" {
+            flags.expectCurve = int.parse(value) ?? 0
+        } else if flag == "-expect-peer-signature-algorithm" {
+            flags.expectSignature = int.parse(value) ?? 0
+        } else if flag == "-advertise-alpn" {
+            flags.protocols = protocolsOf(value)
+        } else if flag == "-expect-alpn" {
+            flags.expectsProtocol = true
+            flags.expectProtocol = value.clone()
+        } else if flag == "-expect-peer-cert-file" {
+            flags.expectChain = value.clone()
+        } else if flag == "-shim-initial-write" {
+            flags.initialWrite = value.clone()
+        } else if flag == "-read-size" {
+            flags.readSize = nint.parse(value) ?? 512
+        } else {
+            unimplemented(flag)
+        }
+    }
+    if flags.shutsDown && flags.checkCloseNotify {
+        // The CloseNotify of both sides over a stream left open: `closeAsync` closes the stream.
+        unimplemented("-check-close-notify with -shim-shuts-down")
+    }
+    if flags.trust.length() == 0 {
+        unimplemented("a client that checks nothing")
+    }
+    return flags
+}
+
+// The code of TLS of the cipher of the connection: its suite of 1.3, or of 1.2 by the kind of the
+// server's key, which its signature says.
+int suiteOf(read TlsStream<TcpStream> tls) {
+    bool rsa = false
+    match tls.signature() {
+        RsaPkcs1Sha256 => rsa = true
+        RsaPkcs1Sha384 => rsa = true
+        RsaPkcs1Sha512 => rsa = true
+        RsaPssSha256 => rsa = true
+        RsaPssSha384 => rsa = true
+        RsaPssSha512 => rsa = true
+        _ => {}
+    }
+    bool legacy = tls.version() == TlsVersion.Tls12
+    match tls.cipher() {
+        Aes128Gcm => return !legacy ? 0x1301 : rsa ? 0xc02f : 0xc02b
+        Aes256Gcm => return !legacy ? 0x1302 : rsa ? 0xc030 : 0xc02c
+        ChaCha20Poly1305 => return !legacy ? 0x1303 : rsa ? 0xcca8 : 0xcca9
+        _ => return 0
+    }
+}
+
+int groupOf(TlsGroup group) {
+    match group {
+        X25519 => return 29
+        P256 => return 23
+        P384 => return 24
+        _ => return 0
+    }
+}
+
+// The scheme of the server's signature, as TLS names it: in 1.2 a scheme of ECDSA names its hash
+// alone, whatever the curve.
+int schemeOf(Signature signature) {
+    match signature {
+        EcdsaP256Sha256 => return 0x0403
+        EcdsaP384Sha256 => return 0x0403
+        EcdsaP384Sha384 => return 0x0503
+        EcdsaP256Sha384 => return 0x0503
+        Ed25519 => return 0x0807
+        RsaPssSha256 => return 0x0804
+        RsaPssSha384 => return 0x0805
+        RsaPssSha512 => return 0x0806
+        RsaPkcs1Sha256 => return 0x0401
+        RsaPkcs1Sha384 => return 0x0501
+        RsaPkcs1Sha512 => return 0x0601
+        _ => return 0
+    }
+}
+
+async Result<void, IoError> main(List<string> args) {
+    var flags = flagsOf(args)
+    var pem = try await File.readTextAsync(flags.trust)
+    var roots = match Roots.fromPem(pem) {
+        Ok(given) => given
+        Error(e) => {
+            failed($"the root of -trust-cert: {e}".toString())
+            return Ok()
+        }
+    }
+    var options = TlsClientOptions { roots = roots, protocols = flags.protocols.clone() }
+    if flags.only13 {
+        options.lowest = TlsVersion.Tls13
+    }
+    var address = flags.ipv6 ? $"[::1]:{flags.port}".toString() : $"127.0.0.1:{flags.port}".toString()
+    var tcp = try await TcpStream.connectAsync(address)
+    var id = byte[8]
+    for i in 0..8 {
+        id[i] = (byte)(flags.shimId >> (8 * i) & 0xff)
+    }
+    try await tcp.writeBytesAsync(id)
+    var tls = match await TlsStream.connectAsync(tcp, flags.host, options) {
+        Ok(opened) => opened
+        Error(e) => {
+            failed($"handshake: {e}".toString())
+            return Ok()
+        }
+    }
+    // What the flags expect of the connection.
+    int version = tls.version() == TlsVersion.Tls12 ? 0x0303 : 0x0304
+    if flags.expectVersion != 0 && flags.expectVersion != version {
+        failed($"version {version}, not {flags.expectVersion}".toString())
+    }
+    if flags.expectCipher != 0 && flags.expectCipher != suiteOf(tls) {
+        failed($"cipher {suiteOf(tls)}, not {flags.expectCipher}".toString())
+    }
+    if flags.expectCurve != 0 && flags.expectCurve != groupOf(tls.group()) {
+        failed($"group {groupOf(tls.group())}, not {flags.expectCurve}".toString())
+    }
+    if flags.expectSignature != 0 && flags.expectSignature != schemeOf(tls.signature()) {
+        failed($"signature {schemeOf(tls.signature())}, not {flags.expectSignature}".toString())
+    }
+    if flags.expectsProtocol && (tls.protocol() ?? "") != flags.expectProtocol {
+        failed($"protocol {tls.protocol() ?? "none"}, not {flags.expectProtocol}".toString())
+    }
+    if flags.expectChain.length() > 0 {
+        var text = try await File.readTextAsync(flags.expectChain)
+        var expected = match Certificate.fromPem(text) {
+            Ok(chain) => chain
+            Error(e) => {
+                failed($"-expect-peer-cert-file: {e}".toString())
+                _ = await tls.closeAsync()
+                return Ok()
+            }
+        }
+        var chain = tls.peerCertificates()
+        bool same = chain.length() == expected.length()
+        for i in 0..chain.length().min(expected.length()) {
+            same = same && chain[i].toDer()[..] == expected[i].toDer()[..]
+        }
+        if !same {
+            failed("the server's chain is not the one expected")
+        }
+    }
+    // The exchange: each byte read sent back flipped, until the runner's end.
+    if flags.writesFirst {
+        try await tls.writeBytesAsync(flags.initialWrite.asBytes())
+    }
+    if !flags.shutsDown {
+        var buffer = List<byte>.repeat(0, flags.readSize)
+        while true {
+            match await tls.readBytesAsync(ref buffer[..]) {
+                Ok(n) => {
+                    if n == 0 {
+                        break
+                    }
+                    for i in 0..n {
+                        buffer[i] ^= 0xff
+                    }
+                    try await tls.writeBytesAsync(buffer[..n])
+                }
+                Error(e) => {
+                    // An end without `CloseNotify` is an end, as BoringSSL's shim takes it,
+                    // unless the test checks for one.
+                    var ended = false
+                    match tls.error() {
+                        Io(InvalidData) => ended = !flags.checkCloseNotify
+                        _ => {}
+                    }
+                    if ended {
+                        break
+                    }
+                    failed($"read: {e}".toString())
+                }
+            }
+        }
+    }
+    _ = await tls.closeAsync()
+    return Ok()
+}

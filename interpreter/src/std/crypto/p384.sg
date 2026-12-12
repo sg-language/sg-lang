@@ -1,5 +1,5 @@
-// The curve P-384 of NIST (FIPS 186-5, SP 800-186), for ECDSA over it in `PrivateKey` and
-// `PublicKey` (choices 3343 to 3346). The arithmetic of its field and of its scalars is
+// The curve P-384 of NIST (FIPS 186-5, SP 800-186, SP 800-56A): a key exchange here (choice
+// 3386), and ECDSA over it in `PrivateKey` and `PublicKey` (choices 3343 to 3346). The arithmetic of its field and of its scalars is
 // fiat-crypto's (`fiat/p384.c`), proven correct and free of branches and of reads of memory that
 // depend on what it computes. Its points are SG's, as Go's are: the complete formulas of Renes,
 // Costello and Batina ("Complete addition formulas for prime order elliptic curves", 2015,
@@ -24,6 +24,78 @@ extern "./fiat/p384.c" {
     void sg_p384_scalar_add(raw ulong out, raw ulong a, raw ulong b)
     void sg_p384_scalar_from_bytes(raw ulong out, raw byte bytes)
     void sg_p384_scalar_to_bytes(raw byte bytes, raw ulong a)
+}
+
+// A secret of a key exchange over P-384 (ECDH), made for one exchange and wiped after it, as `P256`
+// is (choice 3386). It is not copied, not compared, written as `***`, and wiped where it ends. Its
+// public value is a point, uncompressed: `0x04`, then x and y, 48 bytes each (SEC 1), as TLS sends
+// it.
+public struct P384 : IDisposable, IFormattable {
+    // The scalar, 48 bytes big-endian, in memory of its own.
+    List<byte> secret
+
+    // The secret of these 48 bytes, which the program fills with `SecureRandom` and wipes when it
+    // has no more use for them. A scalar that is zero or not below the order of the curve is
+    // `CryptoError.Invalid`: 48 random bytes are one about once in 2¹⁹⁰ tries.
+    public Result<P384, CryptoError> create(read byte[48] secret) {
+        if !p384InRange(secret) {
+            return Error(CryptoError.Invalid)
+        }
+        var held = List<byte>.repeat(0, 48)
+        held.copyFrom(secret)
+        return Ok(P384 { secret = held })
+    }
+
+    // The public value sent to the other side: 97 bytes, `0x04`, x and y.
+    public byte[97] publicValue(read this) {
+        var held = byte[96]
+        bool was = System.timingBegin()
+        p384PublicKey(this.secret, ref held)
+        System.timingEnd(was)
+        var value = byte[97]
+        value[0] = 0x04
+        value[1..].copyFrom(held)
+        return value
+    }
+
+    // Comes to the secret both sides share, the x of the point they agree on (48 bytes, as TLS
+    // takes it), from the public value of the other side, and ends this one: it is wiped here. A
+    // public value that does not start with `0x04`, has a coordinate not below the prime, or is
+    // not a point of the curve is `CryptoError.Invalid`, and `agreed` is zeros.
+    public Result<void, CryptoError> agree(this, read byte[97] theirs, ref byte[48] agreed) {
+        var x = byte[48]
+        var y = byte[48]
+        x.copyFrom(theirs[1..49])
+        y.copyFrom(theirs[49..])
+        var point = p384Point(x, y)
+        if theirs[0] != 0x04 || point is null {
+            Memory.zeroSecurely(ref agreed)
+            return Error(CryptoError.Invalid)
+        }
+        var scalar = byte[48]
+        scalar.copyFrom(this.secret)
+        bool was = System.timingBegin()
+        bool right = p384Affine(p384Multiply(point, scalar), ref x, ref y)
+        System.timingEnd(was)
+        Memory.zeroSecurely(ref scalar)
+        if !right {
+            Memory.zeroSecurely(ref agreed)
+            return Error(CryptoError.Invalid)
+        }
+        agreed.copyFrom(x)
+        Memory.zeroSecurely(ref x)
+        Memory.zeroSecurely(ref y)
+        return Ok()
+    }
+
+    // `***`: a secret is never written.
+    public void format(read this, ref Formatter f) {
+        f.write("***")
+    }
+
+    void dispose(ref this) {
+        Memory.zeroSecurely(ref this.secret)
+    }
 }
 
 // The prime of the field, p = 2³⁸⁴ - 2¹²⁸ - 2⁹⁶ + 2³² - 1.
@@ -246,6 +318,7 @@ P384Point? p384Point(read byte[48] x, read byte[48] y) {
     if p384Bytes(left) != p384Bytes(right) {
         return null
     }
+
     return P384Point { x = px, y = py, z = P384One }
 }
 
@@ -254,6 +327,7 @@ bool p384Affine(read P384Point point, ref byte[48] x, ref byte[48] y) {
     var inverse = p384Invert(point.z)
     x = p384Bytes(p384Mul(point.x, inverse))
     y = p384Bytes(p384Mul(point.y, inverse))
+
     return !p384Zero(p384Bytes(point.z))
 }
 
@@ -265,19 +339,23 @@ P384Point p384PointAdd(read P384Point p, read P384Point q) {
     var t2 = p384Mul(p.z, q.z)
     var t3 = p384Add(p.x, p.y)
     var t4 = p384Add(q.x, q.y)
+
     t3 = p384Mul(t3, t4)
     t4 = p384Add(t0, t1)
     t3 = p384Sub(t3, t4)
     t4 = p384Add(p.y, p.z)
+
     var x3 = p384Add(q.y, q.z)
     t4 = p384Mul(t4, x3)
     x3 = p384Add(t1, t2)
     t4 = p384Sub(t4, x3)
     x3 = p384Add(p.x, p.z)
+
     var y3 = p384Add(q.x, q.z)
     x3 = p384Mul(x3, y3)
     y3 = p384Add(t0, t2)
     y3 = p384Sub(x3, y3)
+
     var z3 = p384Mul(P384Coefficient, t2)
     x3 = p384Sub(y3, z3)
     z3 = p384Add(x3, x3)
@@ -303,6 +381,7 @@ P384Point p384PointAdd(read P384Point p, read P384Point q) {
     z3 = p384Mul(t4, z3)
     t1 = p384Mul(t3, t0)
     z3 = p384Add(z3, t1)
+
     return P384Point { x = x3, y = y3, z = z3 }
 }
 

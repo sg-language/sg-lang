@@ -1,0 +1,87 @@
+// The key exchange over P-384 (choice 3386): the public value of the secret 1 is the base point; two sides that
+// draw their secrets come to the same secret; a secret against the base point gives the x of its
+// own public value; public values that are not points are refused, with zeros written; scalars
+// that are not secrets; and a secret that is never written.
+
+List<byte> bytesOf(read string hex) {
+    return Hex.decode(hex) ?? List<byte>()
+}
+
+byte[48] scalarOf(read string hex) {
+    var out = byte[48]
+    out.copyFrom(bytesOf(hex))
+    return out
+}
+
+byte[97] pointOf(read string hex) {
+    var out = byte[97]
+    out.copyFrom(bytesOf(hex))
+    return out
+}
+
+void refused(read string name, read string hex) {
+    var mine = P384(scalarOf("6b9d3dad2e1b8c1c05b19875b6659f4de23c3b667bf297ba9aa47740787137d896d5724e4c70a825f872c9ea60d2edf5")) ?? panic("a secret")
+    var agreed = scalarOf("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    match mine.agree(pointOf(hex), ref agreed) {
+        Ok() => print($"{name}: taken")
+        Error(e) => print($"{name}: {e}, {Hex.encode(agreed)}")
+    }
+}
+
+void secretCalled(read string name, read string hex) {
+    match P384(scalarOf(hex)) {
+        Ok(_) => print($"{name}: a secret")
+        Error(e) => print($"{name}: {e}")
+    }
+}
+
+Result<void, CryptoError> main() {
+    var one = try P384(scalarOf("000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001"))
+    var base = one.publicValue()
+    print(Hex.encode(base))
+
+    // The secret of RFC 6979 (A.2.6) against the base point: the x of its public value.
+    var mine = try P384(scalarOf("6b9d3dad2e1b8c1c05b19875b6659f4de23c3b667bf297ba9aa47740787137d896d5724e4c70a825f872c9ea60d2edf5"))
+    print(Hex.encode(mine.publicValue()))
+    var agreed = byte[48]
+    try mine.agree(base, ref agreed)
+    print(Hex.encode(agreed))
+
+    // Two sides that draw their secrets.
+    int same = 0
+    for _ in 0..50 {
+        var a = byte[48]
+        var b = byte[48]
+        SecureRandom.fill(ref a)
+        SecureRandom.fill(ref b)
+        var alice = try P384(a)
+        var bob = try P384(b)
+        Memory.zeroSecurely(ref a)
+        Memory.zeroSecurely(ref b)
+        var fromAlice = alice.publicValue()
+        var fromBob = bob.publicValue()
+        var hers = byte[48]
+        var his = byte[48]
+        try alice.agree(fromBob, ref hers)
+        try bob.agree(fromAlice, ref his)
+        if Bytes.equalInConstantTime(hers, his) {
+            same += 1
+        }
+    }
+    print($"{same} of 50 exchanges came to the same secret")
+
+    // Public values that are not points of the curve.
+    refused("compressed", "03aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab73617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f")
+    refused("off the curve", "04aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab73617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e60")
+    refused("zeros", "04000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000")
+
+    // Scalars that are not secrets.
+    secretCalled("zero", "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000")
+    secretCalled("the order", "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973")
+    secretCalled("all ones", "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff")
+
+    // A secret is written as `***`.
+    print(one)
+    print($"{one}")
+    return Ok()
+}

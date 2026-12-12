@@ -1,5 +1,7 @@
-// The client of `run.sh`: opens TLS to a server of OpenSSL or Go and says in one line what came.
+// The client of `run.sh`: opens TLS to a server of OpenSSL or Go and says in one line what came:
+// the version, cipher, group and signature of the connection, the protocol, and the answer.
 //   sg client.sg get <roots.pem> <address> <name> [protocol...]    a request of HTTP/1.0, its answer read to the end
+//   sg client.sg get13 <roots.pem> <address> <name> [protocol...]  the same, offering TLS 1.3 alone
 //   sg client.sg echo <roots.pem> <address> <name> [protocol...]   1 MiB written and read back
 async Result<void, IoError> main(List<string> args) {
     var pem = try await File.readTextAsync(args[1])
@@ -11,6 +13,9 @@ async Result<void, IoError> main(List<string> args) {
         }
     }
     var options = TlsClientOptions { roots = roots }
+    if args[0] == "get13" {
+        options.lowest = TlsVersion.Tls13
+    }
     for protocol in args[4..] {
         options.protocols.add(protocol.clone())
     }
@@ -22,8 +27,8 @@ async Result<void, IoError> main(List<string> args) {
             return Ok()
         }
     }
-    var said = $"connected, protocol {tls.protocol() ?? "none"}".toString()
-    if args[0] == "get" {
+    var said = $"connected ({tls.version()}, {tls.cipher()}, {tls.group()}, {tls.signature()}), protocol {tls.protocol() ?? "none"}".toString()
+    if args[0] != "echo" {
         try await tls.writeBytesAsync("GET / HTTP/1.0\r\n\r\n".asBytes())
         var all = List<byte>()
         var buffer = byte[4096]

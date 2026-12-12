@@ -1,0 +1,78 @@
+// ECDSA over P-256 with SHA-384 and over P-384 with SHA-256 (choice 3387): signatures OpenSSL made
+// (`openssl dgst -sha384 -sign` with a key of P-256, `-sha256` with one of P-384), one to a line of
+// the input: the pairing, the public key uncompressed, the message (`-` for none) and the signature
+// in DER, in hex. Each is taken; with a byte of the message or of the signature changed, or checked
+// by the pairing of the other hash, it is refused. Then keys of each curve sign by the new pairing
+// and their public keys check it, a key of the other curve is refused, and a signature by the
+// pairing of the same curve and the other hash does not check.
+
+List<byte> bytesOf(read string hex) {
+    if hex == "-" {
+        return List<byte>()
+    }
+    return Hex.decode(hex) ?? List<byte>()
+}
+
+Result<PublicKey, CryptoError> keyOf(read string pairing, read byte[] point) {
+    if pairing == "p256-sha384" {
+        var held = byte[65]
+        held.copyFrom(point)
+        return PublicKey.ecdsaP256(held)
+    }
+    var held = byte[97]
+    held.copyFrom(point)
+    return PublicKey.ecdsaP384(held)
+}
+
+Result<void, IoError> main() {
+    string line = ""
+    while try Stdin.readLine(ref line) {
+        var parts = List<string>()
+        for part in line.split(" ") {
+            parts.add(part.clone())
+        }
+        var key = match keyOf(parts[0], bytesOf(parts[1])) {
+            Ok(made) => made
+            Error(e) => panic($"{e}")
+        }
+        Signature algorithm = parts[0] == "p256-sha384" ? Signature.EcdsaP256Sha384 : Signature.EcdsaP384Sha256
+        Signature other = parts[0] == "p256-sha384" ? Signature.EcdsaP256Sha256 : Signature.EcdsaP384Sha384
+        var message = bytesOf(parts[2])
+        var signature = bytesOf(parts[3])
+        bool taken = key.verify(algorithm, message, signature) is Ok
+        var changed = List<byte>()
+        changed.addAll(message)
+        changed.add(0)
+        bool changedTaken = key.verify(algorithm, changed, signature) is Ok
+        var forged = List<byte>()
+        forged.addAll(signature)
+        forged[forged.length() - 1] ^= 1
+        bool forgedTaken = key.verify(algorithm, message, forged) is Ok
+        bool otherTaken = key.verify(other, message, signature) is Ok
+        print($"{parts[0]}, a message of {message.length()} bytes: taken {taken}, changed {changedTaken}, forged {forgedTaken}, by {other} {otherTaken}")
+    }
+
+    // Keys of SG sign by the pairings.
+    var narrow = byte[32]
+    narrow[31] = 7
+    var wide = byte[48]
+    wide[47] = 7
+    var p256 = PrivateKey.ecdsaP256(narrow) ?? panic("a key of P-256")
+    var p384 = PrivateKey.ecdsaP384(wide) ?? panic("a key of P-384")
+    var message = "a message signed by a pairing".asBytes()
+    for _ in 0..3 {
+        var by256 = p256.sign(Signature.EcdsaP256Sha384, message) ?? panic("signed")
+        var by384 = p384.sign(Signature.EcdsaP384Sha256, message) ?? panic("signed")
+        print($"P-256 with SHA-384: {p256.publicKey().verify(Signature.EcdsaP256Sha384, message, by256) is Ok}, by SHA-256 {p256.publicKey().verify(Signature.EcdsaP256Sha256, message, by256) is Ok}")
+        print($"P-384 with SHA-256: {p384.publicKey().verify(Signature.EcdsaP384Sha256, message, by384) is Ok}, by SHA-384 {p384.publicKey().verify(Signature.EcdsaP384Sha384, message, by384) is Ok}")
+    }
+    match p256.sign(Signature.EcdsaP384Sha256, message) {
+        Ok(_) => print("a key of P-256 signed by P-384")
+        Error(e) => print($"a key of P-256 by P-384 with SHA-256: {e}")
+    }
+    match p384.sign(Signature.EcdsaP256Sha384, message) {
+        Ok(_) => print("a key of P-384 signed by P-256")
+        Error(e) => print($"a key of P-384 by P-256 with SHA-384: {e}")
+    }
+    return Ok()
+}
