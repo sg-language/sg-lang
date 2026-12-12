@@ -549,7 +549,11 @@ async Result<string, IoError> play(ref Server server, read Plan plan, read HashM
         for _ in 0..plan.warnings {
             try await server.send(21, byte[2] { 1, 112 })
         }
-        try await server.sendHandshake(flight[helloEnd..], false)
+        // Past four the client refuses the fifth, and the rest of the flight, which it would not
+        // read, could make its end a reset that the alert is lost in, as Windows makes it.
+        if plan.warnings <= 4 {
+            try await server.sendHandshake(flight[helloEnd..], false)
+        }
     } else {
         try await server.sendHandshake(flight, plan.oneByteRecords)
     }
