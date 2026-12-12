@@ -1,0 +1,17 @@
+GET /echo: 200, x-method GET, body true, ""
+POST /echo: 200, x-method POST, body true, "hello"
+PUT /echo: 200, x-method PUT, body true, 20000 bytes
+PATCH /echo in chunks: 200, "in chunks"
+GET /chunks: 200, x-method -, body true, by parts "one,two,three"
+GET /big: 200, x-method -, body true, 100000 bytes
+HEAD /big: 200, x-method -, body false, ""
+GET /none: 204, x-method -, body false, ""
+GET /big: 200, x-method -, body true, by parts 100000 bytes
+GET /last: 200, x-method -, body true, "bye"
+GET /echo: not sent, the connection carries no more
+a remote that never answers, 100 ms:
+  the remote was silent past the time limit
+a token cancelled after 100 ms, no time limit:
+  the call was cancelled
+a remote that closes without answering:
+  the connection broke: connection reset

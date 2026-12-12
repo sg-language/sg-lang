@@ -1,6 +1,6 @@
 ---
 title: HTTP
-description: HttpConnection, the server's side of HTTP/1.1, a request pulled and answered at a time, read where it lies, with the limits a server on the internet needs on from the start; Url, HttpHeaders and HttpMethod, which both sides share.
+description: HttpConnection, the server's side of HTTP/1.1, a request pulled and answered at a time, read where it lies, with the limits a server on the internet needs on from the start; HttpClientConnection, its twin on the client's side; Url, HttpHeaders and HttpMethod, which both sides share.
 sidebar_position: 20
 ---
 
@@ -238,6 +238,128 @@ after an answer calls `closeAfterAnswer`, and the next `receiveHeadAsync` sends 
 `false`, or calls `flushAsync`; a connection let go of without either drops those answers, and the client,
 which has had no answer to them, asks again.
 
+## `HttpClientConnection`
+
+The client's side of one connection, the twin of `HttpConnection`: a program sends a request, reads the head of
+its answer where it lies in the connection's block, and reads the body as a stream or whole. It has no pool and
+connects to nothing: it is given a stream that is open, and a pool of connections is built on it.
+
+```sg
+async Result<void, HttpClientError> fetch(TcpStream stream, CancellationToken token) {
+    var conn = HttpClientConnection(stream)
+    Url url = $"http://shop.example.com/orders/{42}"
+    var headers = HttpHeaders()
+    _ = headers.add("accept", "text/plain")
+    if try await conn.sendAsync(HttpMethod.Get, url, headers, "".asBytes(), token) {
+        try await conn.receiveHeadAsync(token)
+        print(conn.answer().status())
+        try await conn.receiveBodyAsync(token)
+        print(string.fromUtf8(conn.body()) ?? "")
+    }
+    _ = await conn.closeAsync()
+    return Ok()
+}
+
+// A server in the same program, so that the example ends: it answers with the path it was asked for.
+async Result<void, IoError> serve(TcpStream stream) {
+    var conn = HttpConnection(stream)
+    while try await conn.receiveHeadAsync() {
+        var path = conn.request().target().clone()
+        try await conn.respondAsync(200, "text/plain", path.asBytes())
+    }
+    try await conn.closeAsync()
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var client = try await TcpStream.connectAsync($"127.0.0.1:{listener.port()}".toString())
+    var server = serve(try await listener.acceptAsync())
+    if await fetch(client, CancellationToken.None) is Error(e) {
+        print($"the client failed: {e}")
+    }
+    try await server
+    return Ok()
+}
+```
+
+It prints:
+
+```
+200
+/orders/42
+```
+
+| Signature | What it does |
+|---|---|
+| `HttpClientConnection<S>(S stream, HttpClientConnectionOptions options = HttpClientConnectionOptions {})`, `where S : IStream` | A connection over `stream`, which it owns, with the limits of `options` |
+| `async Result<bool, HttpClientError> sendAsync(ref this, read HttpMethod method, read Url url, read HttpHeaders headers, read byte[] body, read CancellationToken token)` | Sends a request with its body, which may be empty: `true` once it is sent, `false` when the connection carries no more requests, and nothing is sent |
+| `async Result<bool, HttpClientError> beginAsync(ref this, read HttpMethod method, read Url url, read HttpHeaders headers, long? length, read CancellationToken token)` | Starts a request whose body is sent in parts: of `length` bytes with `content-length`, or, with `null`, in chunks |
+| `async Result<void, HttpClientError> writeAsync(ref this, read byte[] part, read CancellationToken token)` | A part of it; an empty part sends nothing |
+| `async Result<void, HttpClientError> endAsync(ref this, read CancellationToken token)` | Ends it and sends what waits; `Io(InvalidInput)` for a body begun with a length and not all sent |
+| `async Result<void, HttpClientError> receiveHeadAsync(ref this, read CancellationToken token)` | Reads the head of the answer, past answers of 1xx |
+| `HttpAnswerHead<S> answer(read this)` | The head of the answer, where it lies, until the next request is sent; a panic when there is none |
+| `async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = None)` | Reads bytes of the body, 0 at its end, as an [`IAsyncReader`](./files.md#the-contracts-of-a-stream) does; a failure is an `IoError`, and `error()` tells it whole |
+| `async Result<void, HttpClientError> receiveBodyAsync(ref this, read CancellationToken token)` | Reads the body whole, `maxBodyBytes` at most |
+| `read byte[] body(read this)` | The body `receiveBodyAsync` read |
+| `HttpClientError? error(read this)` | The failure that ended the connection, which every call after it gives again; `null` while there is none |
+| `void closeAfterAnswer(ref this)` | The next request says `connection: close`, and none is sent after its answer |
+| `async Result<void, IoError> closeAsync(this)` | Closes the stream |
+
+Each has a version that waits on the thread, without `Async` and without a token: `send`, `begin`, `write`, `end`,
+`receiveHead`, `readBytes`, `receiveBody`, `close`. They have no time limits.
+
+The connection writes `host` from the address, `content-length` for a body and for an empty one of `POST`, `PUT`
+and `PATCH`, `transfer-encoding: chunked` for a body begun without a length, and `connection: close` after
+`closeAfterAnswer`. A header of the program that names one of those, or `connection`, `upgrade`, `te`, `trailer`,
+`keep-alive` or `proxy-connection`, is `HttpClientError.Header(name)`, and nothing is sent. A body of 16 KB or more
+goes out as it lies, after the head, in one send of pieces. The address is absolute: a relative one is put on a base
+first, with `base.resolve(url)`; sending a relative one is a panic, and so is a method `CONNECT` or `TRACE`, which a
+client sends none of.
+
+A request is sent once the answer before it is read: sending first is a panic. A body nobody read is let go of
+before the next request, up to 64 KB; past that, the connection carries no more and `sendAsync` gives `false`. So it
+does after an answer that says `connection: close`, one of HTTP/1.0 without `keep-alive`, one whose body has no
+length and lasts until the remote closes, and one after which the remote sent more than its answer: those bytes are
+nobody's.
+
+An answer is read strictly. `content-length` with `transfer-encoding`, two lengths that differ, a coding but
+`chunked` alone, a folded line, a bare CR, a line that does not end as the status line does, a status `101`, and a
+version but 1.x are `Protocol`, and the connection carries no more: a proxy before the client that read such an
+answer another way would put the rest of it at the head of the next. The remote closing before the first byte of an
+answer, as it does with a connection it kept idle too long, is `Io(ConnectionReset)`; within an answer, `Protocol`.
+
+## `HttpAnswerHead`
+
+What `conn.answer()` gives: a view of the head in the connection's block, `HttpAnswerHead<from conn, S>`.
+
+| Signature | What it does |
+|---|---|
+| `int status(read this)` | The status: 200, 404 |
+| `read string reason(read this)` | The words after the status, as written; empty when there are none or they are not UTF-8 |
+| `int minorVersion(read this)` | 0 for HTTP/1.0, 1 for HTTP/1.1 |
+| `read byte[]? header(read this, read string name)` | The value of the first header of this name, in any case, without the spaces around it; `null` when there is none |
+| `nint headerCount(read this)` | How many headers there are |
+| `read string headerName(read this, nint i)` | The name of header `i`, as written; a panic outside `0..headerCount()` |
+| `read byte[] headerValue(read this, nint i)` | The value of header `i` |
+| `bool hasBody(read this)` | Whether a body comes: not for an answer to `HEAD`, nor for 204 and 304 |
+
+## `HttpClientConnectionOptions`
+
+| Field | Default | What it is |
+|---|---|---|
+| `int maxHeadBytes` | 65536 | The most bytes of the head of an answer, and of the trailers after a body in chunks |
+| `int maxHeaders` | 100 | The most headers |
+| `long maxBodyBytes` | 4194304 | The most bytes of a body read whole; a body read as a stream has no limit but the program's |
+| `int idleTimeout` | 30000 | Milliseconds an async read may wait for a byte, and a write for its bytes to be taken in; 0 for none |
+
+## `HttpClientError`
+
+An `open union`: `Io(IoError error)`, the stream failing after it was connected; `Timeout`, the remote silent past
+`idleTimeout`; `Cancelled`, the call's token cancelled; `TooLarge`, past a limit of the options; `Protocol`, the
+remote broke HTTP; `Header(string name)`, a header the connection writes itself given with a request. More kinds
+come, so a `match` ends in `_`. `print` writes it in words.
+
 ## `Url`
 
 An address of HTTP (RFC 3986): `http` or `https` with a host, or a relative address, a path, a query and a
@@ -343,5 +465,5 @@ on `TcpStream` ([the tables](../benchmarks/library.md#http)). A server of files 
 
 ## Not here yet
 
-A client (the types it shares with the server are here: `Url`, `HttpHeaders`, `HttpMethod`); HTTP/2 and TLS; a body larger than the block, read as a stream; `sendfile`; compression; cookies,
+The client's pool, its connector and its handlers, and HTTPS; HTTP/2 and TLS for the server; a body larger than the block, read as a stream; `sendfile`; compression; cookies,
 forms and multipart; a router; WebSocket.

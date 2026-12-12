@@ -1,0 +1,175 @@
+// `HttpClientConnection` against the server of `std.http` over TCP (choice 3410): one connection
+// carries bodies of a length, in chunks and large, both ways, an answer to `HEAD`, a 204, and an
+// answer that closes the connection; a remote that never answers is `Timeout` past `idleTimeout`,
+// a token cancelled is `Cancelled`, and a remote that closes without answering is the stream's
+// `ConnectionReset`.
+
+async Result<void, IoError> serve(TcpStream stream) {
+    var conn = HttpConnection(stream)
+    while try await conn.receiveHeadAsync() {
+        var target = conn.request().target().clone()
+        if target == "/echo" {
+            _ = try await conn.receiveBodyAsync()
+            var body = List<byte>()
+            body.addAll(conn.request().body())
+            var method = $"{conn.request().method()}".toString()
+            try conn.addHeader("x-method", method)
+            try await conn.respondAsync(200, "text/plain", body[..])
+        } else if target == "/chunks" {
+            try await conn.beginAsync(200, "text/plain")
+            try await conn.writeAsync("one,".asBytes())
+            try await conn.writeAsync("two,".asBytes())
+            try await conn.writeAsync("three".asBytes())
+            try await conn.endAsync()
+        } else if target == "/big" {
+            var big = List<byte>.repeat('b', 100000)
+            try await conn.respondAsync(200, "application/octet-stream", big)
+        } else if target == "/none" {
+            try await conn.respondAsync(204, "", "".asBytes())
+        } else {
+            conn.closeAfterAnswer()
+            try await conn.respondAsync(200, "text/plain", "bye".asBytes())
+        }
+    }
+    try await conn.closeAsync()
+    return Ok()
+}
+
+// Reads what the client sends until it closes, and answers nothing.
+async Result<void, IoError> silent(TcpStream stream) {
+    var buffer = byte[1024](0)
+    while try await stream.readBytesAsync(ref buffer[..]) > 0 {
+    }
+    return Ok()
+}
+
+// Reads the head of a request, then closes without an answer.
+async Result<void, IoError> leaves(TcpStream stream) {
+    var buffer = byte[1024](0)
+    var got = List<byte>()
+    while !(string.fromUtf8(got) ?? "").contains("\r\n\r\n") {
+        var n = try await stream.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            break
+        }
+        got.addAll(buffer[0..n])
+    }
+    return Ok()
+}
+
+// Sends a request and reads its answer whole, or by parts of 7 bytes.
+async Result<void, HttpClientError> ask(ref HttpClientConnection<TcpStream> conn, read HttpMethod method, read string path, read byte[] body, bool byParts) {
+    Url base = $"http://127.0.0.1/"
+    var relative = Url.parse(path) ?? base.clone()
+    var url = base.resolve(relative)
+    var token = CancellationToken.None
+    if !try await conn.sendAsync(method, url, HttpHeaders(), body, token) {
+        print($"{method} {path}: not sent, the connection carries no more")
+        return Ok()
+    }
+    try await conn.receiveHeadAsync(token)
+    var head = conn.answer()
+    var line = $"{method} {path}: {head.status()}, x-method {string.fromUtf8(head.header("x-method") ?? "-".asBytes()) ?? ""}, body {head.hasBody()}".toString()
+    if byParts {
+        var got = List<byte>()
+        var buffer = byte[7](0)
+        while true {
+            var n = await conn.readBytesAsync(ref buffer[..], token) ?? 0
+            if n == 0 {
+                break
+            }
+            got.addAll(buffer[0..n])
+        }
+        if got.length() > 40 {
+            print($"{line}, by parts {got.length()} bytes")
+        } else {
+            print($"{line}, by parts \"{string.fromUtf8(got) ?? ""}\"")
+        }
+        return Ok()
+    }
+    try await conn.receiveBodyAsync(token)
+    var whole = conn.body()
+    if whole.length() > 40 {
+        print($"{line}, {whole.length()} bytes")
+    } else {
+        print($"{line}, \"{string.fromUtf8(whole) ?? ""}\"")
+    }
+    return Ok()
+}
+
+async Result<void, HttpClientError> talk(TcpStream stream) {
+    var conn = HttpClientConnection(stream)
+    try await ask(ref conn, HttpMethod.Get, "/echo", "".asBytes(), false)
+    try await ask(ref conn, HttpMethod.Post, "/echo", "hello".asBytes(), false)
+    var big = List<byte>.repeat('x', 20000)
+    try await ask(ref conn, HttpMethod.Put, "/echo", big[..], false)
+    Url url = $"http://127.0.0.1/echo"
+    var token = CancellationToken.None
+    if try await conn.beginAsync(HttpMethod.Patch, url, HttpHeaders(), null, token) {
+        try await conn.writeAsync("in ".asBytes(), token)
+        try await conn.writeAsync("chunks".asBytes(), token)
+        try await conn.endAsync(token)
+        try await conn.receiveHeadAsync(token)
+        try await conn.receiveBodyAsync(token)
+        print($"PATCH /echo in chunks: {conn.answer().status()}, \"{string.fromUtf8(conn.body()) ?? ""}\"")
+    }
+    try await ask(ref conn, HttpMethod.Get, "/chunks", "".asBytes(), true)
+    try await ask(ref conn, HttpMethod.Get, "/big", "".asBytes(), false)
+    try await ask(ref conn, HttpMethod.Head, "/big", "".asBytes(), false)
+    try await ask(ref conn, HttpMethod.Get, "/none", "".asBytes(), false)
+    try await ask(ref conn, HttpMethod.Get, "/big", "".asBytes(), true)
+    try await ask(ref conn, HttpMethod.Get, "/last", "".asBytes(), false)
+    try await ask(ref conn, HttpMethod.Get, "/echo", "".asBytes(), false)
+    _ = await conn.closeAsync()
+    return Ok()
+}
+
+// Sends a request to a remote that does not answer as it should, and says how the head failed.
+async Result<void, IoError> unanswered(TcpStream stream, HttpClientConnectionOptions options, read CancellationToken token) {
+    var conn = HttpClientConnection(stream, options)
+    Url url = $"http://127.0.0.1/wait"
+    match await conn.sendAsync(HttpMethod.Get, url, HttpHeaders(), "".asBytes(), token) {
+        Ok(true) => {}
+        _ => print("  not sent")
+    }
+    match await conn.receiveHeadAsync(token) {
+        Ok => print("  an answer")
+        Error(e) => print($"  {e}")
+    }
+    _ = await conn.closeAsync()
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+
+    var client = try await TcpStream.connectAsync(address)
+    var server = serve(try await listener.acceptAsync())
+    match await talk(client) {
+        Ok => {}
+        Error(e) => print($"the client failed: {e}")
+    }
+    try await server
+
+    print("a remote that never answers, 100 ms:")
+    client = try await TcpStream.connectAsync(address)
+    var quiet = silent(try await listener.acceptAsync())
+    try await unanswered(client, HttpClientConnectionOptions { idleTimeout = 100 }, CancellationToken.None)
+    try await quiet
+
+    print("a token cancelled after 100 ms, no time limit:")
+    client = try await TcpStream.connectAsync(address)
+    quiet = silent(try await listener.acceptAsync())
+    var source = CancellationSource()
+    source.cancelAfter(100)
+    try await unanswered(client, HttpClientConnectionOptions { idleTimeout = 0 }, source.token())
+    try await quiet
+
+    print("a remote that closes without answering:")
+    client = try await TcpStream.connectAsync(address)
+    var gone = leaves(try await listener.acceptAsync())
+    try await unanswered(client, HttpClientConnectionOptions {}, CancellationToken.None)
+    try await gone
+    return Ok()
+}

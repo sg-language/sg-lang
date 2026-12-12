@@ -710,6 +710,10 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 | `tower_http::services::ServeDir` | none | not in SG | A file server is written on `HttpConnection`: `trials/server/files/sg/files.sg` serves ranges, `If-Modified-Since` and folders in some 420 lines |
 | `header_read_timeout`, tower-http's `RequestBodyTimeoutLayer`, `keep_alive(false)`, `graceful_shutdown()` | `HttpOptions { headTimeout, bodyTimeout, idleTimeout, maxHeadBytes, maxHeaders, maxBodyBytes }`, `conn.closeAfterAnswer()` | built | A malformed request is answered by the module (400, 413, 414, 431, 501, 505) and `conn.refused()` says with what; where SG and hyper answer differently, and why: [library.md](../benchmarks/library.md#against-hyper) |
 | `pipeline_flush(true)` | Answers held while the next request is whole in the block, `flushAsync()` | built | Up to 64 KB sent together (1777) |
+| `hyper::client::conn::http1::handshake(io)`, `sender.send_request(req).await?` | `var conn = HttpClientConnection(stream)`, `try await conn.sendAsync(HttpMethod.Get, url, headers, body, token)`, `try await conn.receiveHeadAsync(token)` | built | One connection, no pool; `sendAsync` gives `false` when the connection carries no more requests (3410) |
+| `res.status()`, `res.headers().get("x")` | `var head = conn.answer()`, `head.status()`, `head.header("x")` | built | Read where the head lies in the connection's block, values as `byte[]` (3410) |
+| `res.into_body()` read frame by frame; `Limited::new(body, n).collect().await` | `try await conn.readBytesAsync(ref buffer, token)`; `try await conn.receiveBodyAsync(token)`, `conn.body()` | built | The connection is an `IAsyncReader`; the body read whole up to `maxBodyBytes`, 4 MB (3410) |
+| `hyper::Error` (`is_parse`, `is_incomplete_message`, `is_timeout`) | `HttpClientError` (`Protocol`, `Io`, `Timeout`, `TooLarge`, `Cancelled`, `Header(name)`) | built | An `open union`; the first failure stays, `conn.error()` (3411) |
 | hyper's client, HTTP/2 | none yet | designed | <!-- site: leave out -->Later slices (1765)<!-- site: end --> |
 
 ## Time

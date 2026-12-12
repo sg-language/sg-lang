@@ -1,0 +1,676 @@
+a length, chunks with trailers, answers of 1xx, an answer with no reason:
+  written:
+    GET /a?x=1 HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    POST /b HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    content-length: 3
+    
+    xyzGET /c HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    DELETE /d HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /a?x=1
+  200 "OK" HTTP/1.1, 3 headers, body true
+    Content-Length: "5"
+    X-Many: "1"
+    X-Many: "2"
+  body: "hello"
+POST /b body=xyz parts
+  201 "Created" HTTP/1.1, 1 headers, body true
+    Transfer-Encoding: "chunked"
+  by parts: "abc0123456789"
+GET /c
+  204 "" HTTP/1.1, 0 headers, body false
+  body: ""
+DELETE /d
+  200 "Done" HTTP/1.1, 1 headers, body true
+    Content-Length: "2"
+  body: "ok"
+what is sent: an empty POST, a large body, bodies in parts, a cut body:
+  written:
+    POST /e HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    content-length: 0
+    
+    PUT /f HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    content-length: 20000
+    
+    (20015 bytes)
+    host: shop.example.com
+    accept: */*
+    content-length: 5
+    
+    abcdePATCH /h HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    transfer-encoding: chunked
+    
+    3
+    one
+    3
+    two
+    0
+    
+    PUT /i HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    content-length: 5
+    
+    ab
+POST /e
+  200 "OK" HTTP/1.1, 1 headers, body true
+    content-length: "5"
+  body: "hello"
+PUT /f big
+  200 "OK" HTTP/1.1, 1 headers, body true
+    content-length: "5"
+  body: "hello"
+PUT /g begin=5 parts=ab,cde
+  200 "OK" HTTP/1.1, 1 headers, body true
+    content-length: "5"
+  body: "hello"
+PATCH /h begin parts=one,,two
+  200 "OK" HTTP/1.1, 1 headers, body true
+    content-length: "5"
+  body: "hello"
+PUT /i begin=5 parts=ab
+  end: the connection broke: invalid input
+  head: the connection broke: invalid input
+GET /j
+  not sent: the connection carries no more
+HEAD, 304 and a length of 0 have no body; a body left unread is let go of:
+  written:
+    HEAD /k HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    GET /l HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    GET /m HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    GET /n HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    GET /o HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+HEAD /k
+  200 "OK" HTTP/1.1, 1 headers, body false
+    Content-Length: "1000"
+  body: ""
+GET /l
+  304 "Not Modified" HTTP/1.1, 1 headers, body false
+    ETag: ""1""
+  body: ""
+GET /m skip
+  200 "OK" HTTP/1.1, 1 headers, body true
+    Transfer-Encoding: "chunked"
+GET /n
+  200 "OK" HTTP/1.1, 1 headers, body true
+    Content-Length: "0"
+  body: ""
+GET /o
+  200 "OK" HTTP/1.1, 1 headers, body true
+    content-length: "5"
+  body: "hello"
+a body left unread past 64 KB, and one with no length, end the connection:
+  written:
+    GET /p HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /p skip
+  200 "OK" HTTP/1.1, 1 headers, body true
+    Content-Length: "70000"
+GET /q
+  not sent: the connection carries no more
+  written:
+    GET /r HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /r parts
+  200 "OK" HTTP/1.1, 0 headers, body true
+  by parts: "to the end"
+GET /s
+  not sent: the connection carries no more
+the connection closes: asked by the program, by the remote, by HTTP/1.0:
+  written:
+    GET /t HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    connection: close
+    
+    
+GET /t close
+  200 "OK" HTTP/1.1, 1 headers, body true
+    content-length: "5"
+  body: "hello"
+GET /u
+  not sent: the connection carries no more
+  written:
+    GET /v HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /v
+  200 "OK" HTTP/1.1, 2 headers, body true
+    Connection: "close"
+    Content-Length: "2"
+  body: "ok"
+GET /w
+  not sent: the connection carries no more
+  written:
+    GET /x HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    GET /y HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /x
+  200 "OK" HTTP/1.0, 2 headers, body true
+    Connection: "keep-alive"
+    Content-Length: "2"
+  body: "ok"
+GET /y
+  200 "OK" HTTP/1.0, 1 headers, body true
+    Content-Length: "2"
+  body: "ok"
+GET /z
+  not sent: the connection carries no more
+the remote sends past its answer:
+  written:
+    GET /a HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /a
+  200 "OK" HTTP/1.1, 1 headers, body true
+    content-length: "5"
+  body: "hello"
+GET /b
+  not sent: the connection carries no more
+  way 1 reads otherwise:
+GET /a
+  200 "OK" HTTP/1.1, 1 headers, body true
+    content-length: "5"
+  body: "hello"
+GET /b
+  head: the remote broke HTTP
+  way 3 reads otherwise:
+GET /a
+  200 "OK" HTTP/1.1, 1 headers, body true
+    content-length: "5"
+  body: "hello"
+GET /b
+  head: the remote broke HTTP
+headers the connection writes itself are refused, and nothing is sent:
+  written:
+    GET /j HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    x-fine: 1
+    
+    
+GET /a header=Host
+  not sent: the header `host` is written by the connection
+POST /b header=content-length
+  not sent: the header `content-length` is written by the connection
+POST /c header=transfer-encoding
+  not sent: the header `transfer-encoding` is written by the connection
+GET /d header=connection
+  not sent: the header `connection` is written by the connection
+GET /e header=upgrade
+  not sent: the header `upgrade` is written by the connection
+GET /f header=te
+  not sent: the header `te` is written by the connection
+GET /g header=trailer
+  not sent: the header `trailer` is written by the connection
+GET /h header=keep-alive
+  not sent: the header `keep-alive` is written by the connection
+GET /i header=proxy-connection
+  not sent: the header `proxy-connection` is written by the connection
+GET /j header=x-fine
+  200 "OK" HTTP/1.1, 1 headers, body true
+    content-length: "5"
+  body: "hello"
+answers that break HTTP, or pass the limits:
+  HTTP/1.1 200 OK\r\nContent-Length: 2\r\nTransfer-Encod:
+  written:
+    GET /a HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /a
+  head: the remote broke HTTP
+GET /b
+  not sent: the connection carries no more
+  HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length:
+  written:
+    GET /a HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /a
+  head: the remote broke HTTP
+GET /b
+  not sent: the connection carries no more
+  HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length:
+  written:
+    GET /a HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    GET /b HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /a
+  200 "OK" HTTP/1.1, 2 headers, body true
+    Content-Length: "2"
+    Content-Length: "2"
+  body: "ok"
+GET /b
+  200 "OK" HTTP/1.1, 1 headers, body true
+    content-length: "5"
+  body: "hello"
+  HTTP/1.1 200 OK\r\nContent-Length: +2\r\n\r\nok:
+  written:
+    GET /a HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /a
+  head: the remote broke HTTP
+GET /b
+  not sent: the connection carries no more
+  HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r:
+  written:
+    GET /a HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /a
+  head: the remote broke HTTP
+GET /b
+  not sent: the connection carries no more
+  HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTrans:
+  written:
+    GET /a HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /a
+  head: the remote broke HTTP
+GET /b
+  not sent: the connection carries no more
+  HTTP/1.0 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n:
+  written:
+    GET /a HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /a
+  head: the remote broke HTTP
+GET /b
+  not sent: the connection carries no more
+  HTTP/1.1 200 OK\r\nX-A: 1\r\n folded\r\nContent-Length: :
+  written:
+    GET /a HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /a
+  head: the remote broke HTTP
+GET /b
+  not sent: the connection carries no more
+  HTTP/1.1 200 OK\r\nX-A: a\rb\r\nContent-Length: 0\r\n\r\n:
+  written:
+    GET /a HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /a
+  head: the remote broke HTTP
+GET /b
+  not sent: the connection carries no more
+  HTTP/1.1 200 OK\r\nX-A: 1\nContent-Length: 0\r\n\r\n:
+  written:
+    GET /a HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /a
+  head: the remote broke HTTP
+GET /b
+  not sent: the connection carries no more
+  HTTP/1.1 200 OK\r\nX A: 1\r\nContent-Length: 0\r\n\r\n:
+  written:
+    GET /a HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /a
+  head: the remote broke HTTP
+GET /b
+  not sent: the connection carries no more
+  HTTP/1.1 200 OK\r\nX-A : 1\r\nContent-Length: 0\r\n\r\n:
+  written:
+    GET /a HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /a
+  head: the remote broke HTTP
+GET /b
+  not sent: the connection carries no more
+  HTTP/1.1 101 Switching Protocols\r\nUpgrade: websock:
+  written:
+    GET /a HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /a
+  head: the remote broke HTTP
+GET /b
+  not sent: the connection carries no more
+  HTTP/2.0 200 OK\r\n\r\n:
+  written:
+    GET /a HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /a
+  head: the remote broke HTTP
+GET /b
+  not sent: the connection carries no more
+  HTTP/1.1 20 OK\r\n\r\n:
+  written:
+    GET /a HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /a
+  head: the remote broke HTTP
+GET /b
+  not sent: the connection carries no more
+  HTTP/1.1 099 Low\r\n\r\n:
+  written:
+    GET /a HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /a
+  head: the remote broke HTTP
+GET /b
+  not sent: the connection carries no more
+  HTTP/1.1 200OK\r\n\r\n:
+  written:
+    GET /a HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /a
+  head: the remote broke HTTP
+GET /b
+  not sent: the connection carries no more
+  http/1.1 200 OK\r\n\r\n:
+  written:
+    GET /a HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /a
+  head: the remote broke HTTP
+GET /b
+  not sent: the connection carries no more
+  \r\nHTTP/1.1 200 OK\r\n\r\n:
+  written:
+    GET /a HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /a
+  head: the remote broke HTTP
+GET /b
+  not sent: the connection carries no more
+  HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n:
+  written:
+    GET /a HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /a
+  head: the remote broke HTTP
+GET /b
+  not sent: the connection carries no more
+  HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 100 Continue\r\n\r\n:
+  written:
+    GET /a HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /a
+  head: the remote broke HTTP
+GET /b
+  not sent: the connection carries no more
+  HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nz\r\n:
+  written:
+    GET /a HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /a
+  200 "OK" HTTP/1.1, 1 headers, body true
+    Transfer-Encoding: "chunked"
+  body: the remote broke HTTP
+GET /b
+  not sent: the connection carries no more
+  HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\n:
+  written:
+    GET /a HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /a
+  200 "OK" HTTP/1.1, 1 headers, body true
+    Transfer-Encoding: "chunked"
+  body: the remote broke HTTP
+GET /b
+  not sent: the connection carries no more
+  HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\na:
+  written:
+    GET /a HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /a
+  200 "OK" HTTP/1.1, 1 headers, body true
+    Transfer-Encoding: "chunked"
+  body: the remote broke HTTP
+GET /b
+  not sent: the connection carries no more
+  HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n100:
+  written:
+    GET /a HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /a
+  200 "OK" HTTP/1.1, 1 headers, body true
+    Transfer-Encoding: "chunked"
+  body: the remote broke HTTP
+GET /b
+  not sent: the connection carries no more
+  HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3  :
+  written:
+    GET /a HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /a
+  200 "OK" HTTP/1.1, 1 headers, body true
+    Transfer-Encoding: "chunked"
+  body: the remote broke HTTP
+GET /b
+  not sent: the connection carries no more
+  HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nshort:
+  written:
+    GET /a HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /a
+  200 "OK" HTTP/1.1, 1 headers, body true
+    Content-Length: "10"
+  body: the remote broke HTTP
+GET /b
+  not sent: the connection carries no more
+  HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\n:
+  written:
+    GET /a HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /a
+  200 "OK" HTTP/1.1, 1 headers, body true
+    Transfer-Encoding: "chunked"
+  body: the remote broke HTTP
+GET /b
+  not sent: the connection carries no more
+  :
+  written:
+    GET /a HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /a
+  head: the connection broke: connection reset
+GET /b
+  not sent: the connection carries no more
+  HTTP/1.1 200 OK\r\nContent-:
+  written:
+    GET /a HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /a
+  head: the remote broke HTTP
+GET /b
+  not sent: the connection carries no more
+limits: a head of 64 bytes, 2 headers, a body of 4 bytes:
+  written:
+    GET /a HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /a
+  head: the answer is larger than the limit
+  written:
+    GET /b HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /b
+  head: the answer is larger than the limit
+  written:
+    GET /c HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /c
+  200 "OK" HTTP/1.1, 1 headers, body true
+    content-length: "5"
+  body: the answer is larger than the limit
+GET /d
+  not sent: the connection carries no more
+  written:
+    GET /e HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /e
+  200 "OK" HTTP/1.1, 1 headers, body true
+    Transfer-Encoding: "chunked"
+  body: the answer is larger than the limit
+  written:
+    GET /f HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /f parts
+  200 "OK" HTTP/1.1, 1 headers, body true
+    Content-Length: "6"
+  by parts: "hello!"
+  written:
+    GET /g HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /g parts
+  200 "OK" HTTP/1.1, 1 headers, body true
+    Transfer-Encoding: "chunked"
+  read: too long, the connection's error: the answer is larger than the limit
+  by parts: ""

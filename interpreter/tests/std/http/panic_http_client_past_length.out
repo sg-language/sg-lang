@@ -1,0 +1,4 @@
+panic: a part of 3 bytes where the body's length leaves 2
+  --> http/panic_http_client_past_length.sg:9:15
+ 9 |     _ = await conn.writeAsync("abc".asBytes(), token)
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

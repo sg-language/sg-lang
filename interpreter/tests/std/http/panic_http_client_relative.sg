@@ -1,0 +1,11 @@
+// A request goes to an absolute address (choice 3405): a relative one is put on a base first, with
+// `base.resolve(url)`, and sending it as it is is a panic.
+
+async Result<void, IoError> main() {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var conn = HttpClientConnection(try await TcpStream.connectAsync($"127.0.0.1:{listener.port()}".toString()))
+    var url = Url.parse("/orders?page=2") ?? panic("a relative address is read")
+    _ = await conn.sendAsync(HttpMethod.Get, url, HttpHeaders(), "".asBytes(), CancellationToken.None)
+    _ = await conn.closeAsync()
+    return Ok()
+}

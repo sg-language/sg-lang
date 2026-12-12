@@ -1,0 +1,4 @@
+panic: the answer to a request is received before another is sent: `receiveHeadAsync()`
+  --> http/panic_http_client_unanswered.sg:10:15
+ 10 |     _ = await conn.sendAsync(HttpMethod.Get, url, HttpHeaders(), "".asBytes(), token)
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

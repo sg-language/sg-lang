@@ -1,0 +1,4 @@
+panic: a request is sent to an absolute address, not `/orders?page=2`: `base.resolve(url)` makes one
+  --> http/panic_http_client_relative.sg:8:15
+ 8 |     _ = await conn.sendAsync(HttpMethod.Get, url, HttpHeaders(), "".asBytes(), CancellationToken.None)
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

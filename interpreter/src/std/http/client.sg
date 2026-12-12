@@ -1,0 +1,1493 @@
+// HTTP/1.1 on the client's side of a connection (RFC 9112), the twin of `HttpConnection<S>`
+// (choices 3393 and 3410): one connection over any `IStream`, with no pool, which the program
+// pulls. It sends a request, reads the head of its answer where it lies in the connection's block,
+// with nothing copied, and gives the body as a stream, or whole within a limit:
+//
+//     var conn = HttpClientConnection(stream)
+//     if try await conn.sendAsync(HttpMethod.Get, url, HttpHeaders(), "".asBytes(), token) {
+//         try await conn.receiveHeadAsync(token)
+//         var status = conn.answer().status()
+//         try await conn.receiveBodyAsync(token)
+//         ...
+//     }
+//     try await conn.closeAsync()
+//
+// The connection writes `host`, `content-length` and `transfer-encoding` itself, and a header of
+// the program that names one of them is refused before anything is sent (choice 3407). The answer
+// is read strictly (choice 3413): a status line and headers as the server reads a request's,
+// `content-length` and `transfer-encoding` together, two lengths that differ, a coding other than
+// `chunked`, a folded line or a bare CR are `Protocol`, and the connection carries nothing more.
+// An answer of 1xx before the final one is passed over; `101` is `Protocol`, since the client asks
+// for no upgrade. A body with neither a length nor chunks lasts until the connection closes. A
+// body nobody read is let go of before the next request is sent, up to 64 KB; past that the
+// connection is not used again. Every async call takes a token and waits `idleTimeout` at most for
+// each read and write; the calls that wait on the thread have no time limits (choice 3412).
+
+// ---- the error
+
+// Why a call of a client of HTTP failed (choice 3411). More kinds come with the client of a pool
+// and with HTTPS, so a `match` outside `std` ends in `_`.
+public open union HttpClientError : IFormattable {
+    // The stream failed after it was connected: the remote broke the connection off, or closed it
+    // before the first byte of an answer (`ConnectionReset`), or a body begun with a length was
+    // ended before it (`InvalidInput`).
+    Io(IoError error)
+    // The remote sent nothing, or took nothing in, for `idleTimeout`.
+    Timeout
+    // The token of the call was cancelled.
+    Cancelled
+    // A head, a header count or a body past the limit of the options.
+    TooLarge
+    // The remote broke HTTP: an answer that is not one, or one read two ways.
+    Protocol
+    // A header the connection writes itself (`host`, `content-length`, `transfer-encoding`,
+    // `connection`, `upgrade`, `te`, `trailer`, `keep-alive`, `proxy-connection`) was given with
+    // a request, which was not sent.
+    Header(string name)
+
+    // What went wrong, in words: `the remote broke HTTP`.
+    public void format(read this, ref Formatter f) {
+        match this {
+            Io(e) => f.write($"the connection broke: {e}")
+            Timeout => f.write("the remote was silent past the time limit")
+            Cancelled => f.write("the call was cancelled")
+            TooLarge => f.write("the answer is larger than the limit")
+            Protocol => f.write("the remote broke HTTP")
+            Header(name) => f.write($"the header `{name}` is written by the connection")
+        }
+    }
+}
+
+// ---- options
+
+public struct HttpClientConnectionOptions : ICopyable {
+    // The most bytes of the head of an answer, its status line and its headers, and of the
+    // trailers after a body in chunks (proposal 12).
+    public int maxHeadBytes = 65536
+    // The most headers of an answer.
+    public int maxHeaders = 100
+    // The most bytes of a body read whole (`receiveBodyAsync`); a body read as a stream has no
+    // limit but the program's.
+    public long maxBodyBytes = 4194304
+    // Milliseconds a read may wait for a byte, and a write for its bytes to be taken in; 0 for no
+    // limit. Past it the call is `Timeout`.
+    public int idleTimeout = 30000
+
+    void check(read this) {
+        if this.maxHeadBytes < 64 {
+            panic($"HttpClientConnectionOptions.maxHeadBytes is {this.maxHeadBytes}: it is at least 64")
+        }
+        if this.maxHeaders < 1 {
+            panic($"HttpClientConnectionOptions.maxHeaders is {this.maxHeaders}: it is at least 1")
+        }
+        if this.maxBodyBytes < 0 {
+            panic($"HttpClientConnectionOptions.maxBodyBytes is {this.maxBodyBytes}: it is not negative")
+        }
+        if this.idleTimeout < 0 {
+            panic($"HttpClientConnectionOptions.idleTimeout is {this.idleTimeout}: it is not negative")
+        }
+    }
+}
+
+// ---- the head of an answer
+
+// The head of an answer where it lies in the block of its connection: what `conn.answer()` gives,
+// until the next request is sent.
+public struct HttpAnswerHead<from conn, S> where S : IStream {
+    read HttpClientConnection<S> conn
+
+    // The status: 200, 404.
+    public int status(read this) {
+        return this.conn.code
+    }
+
+    // The words after the status, as they were written; empty when there are none or they are
+    // not UTF-8.
+    public read string reason(read this) from conn {
+        return httpText(this.conn.block[this.conn.marks[0]..this.conn.marks[1]])
+    }
+
+    // 0 for HTTP/1.0, 1 for HTTP/1.1.
+    public int minorVersion(read this) {
+        return this.conn.minor
+    }
+
+    // The value of the first header of this name, in any case, with the spaces around it left
+    // out; `null` when there is none.
+    public read byte[]? header(read this, read string name) from conn {
+        var want = name.asBytes()
+        var marks = read this.conn.marks
+        nint i = 2
+        while i < marks.length() {
+            if httpSameName(this.conn.block[marks[i]..marks[i + 1]], want) {
+                return this.conn.block[marks[i + 2]..marks[i + 3]]
+            }
+            i += 4
+        }
+        return null
+    }
+
+    // How many headers the answer has.
+    public nint headerCount(read this) {
+        return (this.conn.marks.length() - 2) / 4
+    }
+
+    // The name of header `i`, as it was written; a panic outside `0..headerCount()`.
+    public read string headerName(read this, nint i) from conn {
+        var at = this.conn.httpAnswerHeaderAt(i)
+        return httpText(this.conn.block[this.conn.marks[at]..this.conn.marks[at + 1]])
+    }
+
+    // The value of header `i`; a panic outside `0..headerCount()`.
+    public read byte[] headerValue(read this, nint i) from conn {
+        var at = this.conn.httpAnswerHeaderAt(i)
+        return this.conn.block[this.conn.marks[at + 2]..this.conn.marks[at + 3]]
+    }
+
+    // Whether a body comes after the head: not for an answer to `HEAD`, nor for 204 and 304.
+    public bool hasBody(read this) {
+        return this.conn.kind != HttpAnswerBody.NoBody
+    }
+}
+
+// ---- the connection
+
+public struct HttpClientConnection<S> : IReader, IAsyncReader, IClosable where S : IStream {
+    S stream
+    HttpClientConnectionOptions options
+    // What has come from the remote: the head of the answer starts at `start` and ends at
+    // `headStop` (0 while there is none), the bytes up to `filled` have come, and the next byte of
+    // the body is read at `at`. The head stays where it lies until the next request is sent.
+    List<byte> block
+    nint start
+    nint filled
+    nint headStop
+    nint at
+    // Where the bytes `bodyStep` gave lie.
+    nint given
+    // Where the reason starts and ends, then four for each header: where its name starts and
+    // ends, where its value starts and ends.
+    List<nint> marks
+    int code
+    int minor
+    // How many answers of 1xx came before this one.
+    int interim
+    // Whether the connection may carry another request after this answer.
+    bool keep
+    // `false` once it carries no more, whatever the reason.
+    bool open
+    // The request asked with `HEAD`, whose answer has no body.
+    bool askedHead
+    // `closeAfterAnswer` was called: the next request says `connection: close`.
+    bool closeAsked
+    HttpClientStep step
+    HttpAnswerBody kind
+    // What is left of the length, or of the chunk being read; between chunks -1 before the line
+    // of a size, 0 before the line end after a chunk's data, -2 in the trailers.
+    long left
+    // The bytes of the trailers read so far.
+    nint trailers
+    // The body read by parts (`readBytesAsync`), or whole (`receiveBodyAsync`) into `whole`.
+    bool parts
+    bool wholeRead
+    List<byte> whole
+    // The first failure, which every call after it gives again: 0 for none, then `Io`, `Timeout`,
+    // `Cancelled`, `TooLarge`, `Protocol`.
+    int failedAs
+    IoError failedIo
+    // What waits to be sent, and the bytes a body begun with a length still owes.
+    List<byte> out
+    HttpClientStep sending
+    long owed
+    bool chunkedOut
+    // The time limits of the calls made without a token.
+    CancellationSource limit
+
+    public HttpClientConnection<S> create(S stream, HttpClientConnectionOptions options = HttpClientConnectionOptions {}) {
+        options.check()
+        return HttpClientConnection {
+            stream = stream, options = options, block = List<byte>.repeat(0, HttpBlockBytes), start = 0, filled = 0, headStop = 0, at = 0,
+            given = 0, marks = List<nint>.withCapacity(32), code = 0, minor = 1, interim = 0, keep = true, open = true, askedHead = false,
+            closeAsked = false, step = HttpClientStep.Ready, kind = HttpAnswerBody.NoBody, left = 0, trailers = 0, parts = false,
+            wholeRead = false, whole = List<byte>(), failedAs = 0, failedIo = IoError.InvalidData, out = List<byte>(),
+            sending = HttpClientStep.Ready, owed = 0, chunkedOut = false, limit = CancellationSource()
+        }
+    }
+
+    // The head of the answer received; a panic when there is none.
+    public HttpAnswerHead<S> answer(read this) from this {
+        if this.headStop == 0 {
+            panic("no answer has been received: `receiveHeadAsync()` reads one")
+        }
+        return HttpAnswerHead { conn = this }
+    }
+
+    // The body `receiveBodyAsync` read; a panic before.
+    public read byte[] body(read this) from this {
+        if !this.wholeRead {
+            panic("the body of an answer is read with `receiveBodyAsync()` before `body()`")
+        }
+        return this.whole[..]
+    }
+
+    // The failure that ended the connection, which every call after it gives; `null` while there
+    // is none. A read through `IAsyncReader` gives it as an `IoError`, and this tells it whole.
+    public HttpClientError? error(read this) {
+        if this.failedAs == 0 {
+            return null
+        }
+        return this.again()
+    }
+
+    // The next request says `connection: close`, and none is sent after its answer.
+    public void closeAfterAnswer(ref this) {
+        this.closeAsked = true
+    }
+
+    // Closes the stream, and says how it went; a request begun and not ended is cut where it
+    // stands.
+    public async Result<void, IoError> closeAsync(this) {
+        return await this.stream.closeAsync()
+    }
+
+    // As `closeAsync`, waiting on the thread.
+    public Result<void, IoError> close(this) {
+        return this.stream.close()
+    }
+
+    // ---- sending
+
+    // Sends a request with its body, which may be empty: `true` once it is sent, `false` when the
+    // connection carries no more requests (it was to close after the answer before, that answer
+    // lasted until the close, the remote sent past it, its body was larger than could be let go
+    // of, or a call failed), and nothing is sent. `url` is absolute; a panic for a relative one,
+    // and for the methods `CONNECT` and `TRACE`, which a client sends none of.
+    public async Result<bool, HttpClientError> sendAsync(ref this, read HttpMethod method, read Url url, read HttpHeaders headers, read byte[] body, read CancellationToken token) {
+        if !try await this.readyAsync(token) {
+            return Ok(false)
+        }
+        try this.writeRequest(method, url, headers)
+        this.writeLength(method, body.length())
+        if body.length() >= HttpDirectBytes {
+            try await this.sendWithAsync(body, token)
+        } else {
+            this.out.addAll(body)
+            try await this.sendOutAsync(token)
+        }
+        return Ok(true)
+    }
+
+    // As `sendAsync`, waiting on the thread; without time limits.
+    public Result<bool, HttpClientError> send(ref this, read HttpMethod method, read Url url, read HttpHeaders headers, read byte[] body) {
+        if !try this.ready() {
+            return Ok(false)
+        }
+        try this.writeRequest(method, url, headers)
+        this.writeLength(method, body.length())
+        if body.length() >= HttpDirectBytes {
+            try this.sendWith(body)
+        } else {
+            this.out.addAll(body)
+            try this.sendOut()
+        }
+        return Ok(true)
+    }
+
+    // Starts a request whose body is sent in parts, `true` and `false` as `sendAsync` gives. With
+    // `length` the request says `content-length` and its parts are sent as they are; without it
+    // they are sent in chunks. Parts past the length are a panic; an end before it gives
+    // `Io(InvalidInput)`, and the connection carries no more.
+    public async Result<bool, HttpClientError> beginAsync(ref this, read HttpMethod method, read Url url, read HttpHeaders headers, long? length, read CancellationToken token) {
+        if !try await this.readyAsync(token) {
+            return Ok(false)
+        }
+        try this.writeRequest(method, url, headers)
+        this.writeBegin(length)
+        return Ok(true)
+    }
+
+    public Result<bool, HttpClientError> begin(ref this, read HttpMethod method, read Url url, read HttpHeaders headers, long? length) {
+        if !try this.ready() {
+            return Ok(false)
+        }
+        try this.writeRequest(method, url, headers)
+        this.writeBegin(length)
+        return Ok(true)
+    }
+
+    // Sends a part of the body `beginAsync` started; an empty part sends nothing. A large part goes
+    // out as it lies, after what waits, in one send of pieces.
+    public async Result<void, HttpClientError> writeAsync(ref this, read byte[] part, read CancellationToken token) {
+        this.countPart(part)
+        if part.length() == 0 {
+            return Ok()
+        }
+        if part.length() >= HttpDirectBytes {
+            this.chunkHead(part.length())
+            try await this.sendWithAsync(part, token)
+            this.chunkEnd()
+            return Ok()
+        }
+        this.chunkHead(part.length())
+        this.out.addAll(part)
+        this.chunkEnd()
+        if this.out.length() >= HttpHeldBytes {
+            try await this.sendOutAsync(token)
+        }
+        return Ok()
+    }
+
+    public Result<void, HttpClientError> write(ref this, read byte[] part) {
+        this.countPart(part)
+        if part.length() == 0 {
+            return Ok()
+        }
+        if part.length() >= HttpDirectBytes {
+            this.chunkHead(part.length())
+            try this.sendWith(part)
+            this.chunkEnd()
+            return Ok()
+        }
+        this.chunkHead(part.length())
+        this.out.addAll(part)
+        this.chunkEnd()
+        if this.out.length() >= HttpHeldBytes {
+            try this.sendOut()
+        }
+        return Ok()
+    }
+
+    // Ends the body `beginAsync` started and sends what waits; the answer is read next.
+    public async Result<void, HttpClientError> endAsync(ref this, read CancellationToken token) {
+        var cut = this.writeEnd()
+        try await this.sendOutAsync(token)
+        if cut {
+            return Error(this.fault(1, IoError.InvalidInput))
+        }
+        return Ok()
+    }
+
+    public Result<void, HttpClientError> end(ref this) {
+        var cut = this.writeEnd()
+        try this.sendOut()
+        if cut {
+            return Error(this.fault(1, IoError.InvalidInput))
+        }
+        return Ok()
+    }
+
+    // Whether another request may be sent: the answer before is read to its end, its body let go
+    // of when nobody read it, up to 64 KB (proposal 2).
+    async Result<bool, HttpClientError> readyAsync(ref this, read CancellationToken token) {
+        this.notMidway()
+        if this.failedAs != 0 {
+            return Ok(false)
+        }
+        if this.step == HttpClientStep.Reading && this.keep {
+            nint dropped = 0
+            while this.step == HttpClientStep.Reading {
+                var n = this.bodyStep(HttpClientLetGo, false)
+                if n > 0 {
+                    dropped += n
+                    if dropped > HttpClientLetGo {
+                        this.open = false
+                        return Ok(false)
+                    }
+                } else if n == -1 {
+                    this.roomForBody()
+                    match await this.fillAsync(true, token) {
+                        Ok(_) => {}
+                        Error(Cancelled) => return Error(HttpClientError.Cancelled)
+                        Error(_) => return Ok(false)
+                    }
+                } else if n < -1 {
+                    this.open = false
+                    return Ok(false)
+                }
+            }
+        }
+        return Ok(this.startNext())
+    }
+
+    Result<bool, HttpClientError> ready(ref this) {
+        this.notMidway()
+        if this.failedAs != 0 {
+            return Ok(false)
+        }
+        if this.step == HttpClientStep.Reading && this.keep {
+            nint dropped = 0
+            while this.step == HttpClientStep.Reading {
+                var n = this.bodyStep(HttpClientLetGo, false)
+                if n > 0 {
+                    dropped += n
+                    if dropped > HttpClientLetGo {
+                        this.open = false
+                        return Ok(false)
+                    }
+                } else if n == -1 {
+                    this.roomForBody()
+                    if this.fill(true) is Error(_) {
+                        return Ok(false)
+                    }
+                } else if n < -1 {
+                    this.open = false
+                    return Ok(false)
+                }
+            }
+        }
+        return Ok(this.startNext())
+    }
+
+    void notMidway(read this) {
+        if this.sending == HttpClientStep.Writing {
+            panic("a request begun with `beginAsync` is ended with `endAsync` before another is sent")
+        }
+        if this.step == HttpClientStep.Waiting {
+            panic("the answer to a request is received before another is sent: `receiveHeadAsync()`")
+        }
+    }
+
+    // Leaves the answer before, and says whether the connection may carry the next request. A
+    // block that grew for a large head goes back to its first size.
+    bool startNext(ref this) {
+        if !this.open || !this.keep {
+            this.open = false
+            return false
+        }
+        this.headStop = 0
+        this.start = 0
+        this.filled = 0
+        this.at = 0
+        this.marks.clear()
+        this.interim = 0
+        this.parts = false
+        this.wholeRead = false
+        if this.whole.length() > HttpDirectBytes {
+            this.whole = List<byte>()
+        } else {
+            this.whole.clear()
+        }
+        if this.block.length() > HttpBlockBytes {
+            this.block = List<byte>.repeat(0, HttpBlockBytes)
+        }
+        return true
+    }
+
+    // The request line, `host`, the headers of the program, and `connection: close` when it was
+    // asked for; the length and the empty line are the caller's. Nothing is written when a header
+    // is refused.
+    Result<void, HttpClientError> writeRequest(ref this, read HttpMethod method, read Url url, read HttpHeaders headers) {
+        if !url.isAbsolute() {
+            panic($"a request is sent to an absolute address, not `{url}`: `base.resolve(url)` makes one")
+        }
+        match method {
+            Other(token) => {
+                if !httpToken(token) {
+                    panic($"the method `{token}` is not a token")
+                }
+                if token.equalsIgnoreAsciiCase("CONNECT") || token.equalsIgnoreAsciiCase("TRACE") {
+                    panic($"a client of HTTP sends no `{token}`")
+                }
+            }
+            _ => {}
+        }
+        for i in 0..headers.count() {
+            var name = headers.name(i)
+            if httpClientWrites(name) {
+                return Error(HttpClientError.Header(name.clone()))
+            }
+        }
+        this.out.clear()
+        httpMethodTo(ref this.out, method)
+        this.out.add(' ')
+        this.out.addAll(url.target().asBytes())
+        this.out.addAll(" HTTP/1.1\r\nhost: ".asBytes())
+        var origin = url.origin()
+        this.out.addAll(origin[url.scheme().length() + 3..].asBytes())
+        this.out.addAll("\r\n".asBytes())
+        for i in 0..headers.count() {
+            this.out.addAll(headers.name(i).asBytes())
+            this.out.addAll(": ".asBytes())
+            this.out.addAll(headers.value(i).asBytes())
+            this.out.addAll("\r\n".asBytes())
+        }
+        if this.closeAsked {
+            this.out.addAll("connection: close\r\n".asBytes())
+            this.keep = false
+        }
+        this.askedHead = method is Head
+        return Ok()
+    }
+
+    // `content-length` for a body, and for an empty one of the methods that carry one (RFC 9110,
+    // 8.6), then the end of the head; the answer is read next.
+    void writeLength(ref this, read HttpMethod method, nint length) {
+        if length > 0 || method is Post || method is Put || method is Patch {
+            this.out.addAll("content-length: ".asBytes())
+            httpDecimal(ref this.out, length)
+            this.out.addAll("\r\n".asBytes())
+        }
+        this.out.addAll("\r\n".asBytes())
+        this.step = HttpClientStep.Waiting
+    }
+
+    void writeBegin(ref this, long? length) {
+        if length is not null {
+            long size = length
+            if size < 0 {
+                panic($"a body has a length of 0 or more, not {size}")
+            }
+            this.out.addAll("content-length: ".asBytes())
+            httpDecimal(ref this.out, size)
+            this.out.addAll("\r\n\r\n".asBytes())
+            this.owed = size
+            this.chunkedOut = false
+        } else {
+            this.out.addAll("transfer-encoding: chunked\r\n\r\n".asBytes())
+            this.chunkedOut = true
+        }
+        this.sending = HttpClientStep.Writing
+    }
+
+    // The checks of a part, and the bytes it takes of a length.
+    void countPart(ref this, read byte[] part) {
+        if this.sending != HttpClientStep.Writing {
+            panic("`writeAsync` sends a part of a body `beginAsync` began")
+        }
+        if !this.chunkedOut {
+            if part.length() > this.owed {
+                panic($"a part of {part.length()} bytes where the body's length leaves {this.owed}")
+            }
+            this.owed -= part.length()
+        }
+    }
+
+    void chunkHead(ref this, nint size) {
+        if this.chunkedOut {
+            httpHex(ref this.out, size)
+            this.out.addAll("\r\n".asBytes())
+        }
+    }
+
+    void chunkEnd(ref this) {
+        if this.chunkedOut {
+            this.out.addAll("\r\n".asBytes())
+        }
+    }
+
+    // Whether the body is cut: begun with a length not all sent.
+    bool writeEnd(ref this) {
+        if this.sending != HttpClientStep.Writing {
+            panic("`endAsync` ends a body `beginAsync` began")
+        }
+        if this.chunkedOut {
+            this.out.addAll("0\r\n\r\n".asBytes())
+        }
+        var cut = !this.chunkedOut && this.owed > 0
+        this.owed = 0
+        this.sending = HttpClientStep.Ready
+        this.step = HttpClientStep.Waiting
+        return cut
+    }
+
+    // ---- receiving a head
+
+    // Reads the head of the answer to the request sent, past any answers of 1xx; `conn.answer()`
+    // gives it. A panic when no request waits for an answer.
+    public async Result<void, HttpClientError> receiveHeadAsync(ref this, read CancellationToken token) {
+        if this.failedAs != 0 {
+            return Error(this.again())
+        }
+        this.waiting()
+        while true {
+            var step = this.headStep()
+            if step == 0 {
+                return Ok()
+            }
+            if step == 2 {
+                return Error(this.fault(5, IoError.InvalidData))
+            }
+            if step == 3 {
+                return Error(this.fault(4, IoError.InvalidData))
+            }
+            if step == 1 {
+                this.roomForHead()
+                if try await this.fillAsync(false, token) == 0 {
+                    return Error(this.cutHead())
+                }
+            }
+        }
+    }
+
+    // As `receiveHeadAsync`, waiting on the thread; without time limits.
+    public Result<void, HttpClientError> receiveHead(ref this) {
+        if this.failedAs != 0 {
+            return Error(this.again())
+        }
+        this.waiting()
+        while true {
+            var step = this.headStep()
+            if step == 0 {
+                return Ok()
+            }
+            if step == 2 {
+                return Error(this.fault(5, IoError.InvalidData))
+            }
+            if step == 3 {
+                return Error(this.fault(4, IoError.InvalidData))
+            }
+            if step == 1 {
+                this.roomForHead()
+                if try this.fill(false) == 0 {
+                    return Error(this.cutHead())
+                }
+            }
+        }
+    }
+
+    void waiting(read this) {
+        if this.sending == HttpClientStep.Writing {
+            panic("a body begun with `beginAsync` is ended with `endAsync` before its answer is received")
+        }
+        if this.step != HttpClientStep.Waiting {
+            panic("no request waits for an answer: `sendAsync()` sends one")
+        }
+    }
+
+    // The remote closed the connection within a head: before its first byte, as a remote does with
+    // a connection it kept idle too long, the stream's `ConnectionReset`; after it, `Protocol`.
+    HttpClientError cutHead(ref this) {
+        if this.filled == 0 && this.interim == 0 {
+            return this.fault(1, IoError.ConnectionReset)
+        }
+        return this.fault(5, IoError.InvalidData)
+    }
+
+    // Room to receive more of a head, `HttpLeastRoom` at least: what is left moves to the start
+    // of the block, and the block grows when that is not enough; the head limit stops it.
+    void roomForHead(ref this) {
+        if this.block.length() - this.filled >= HttpLeastRoom {
+            return
+        }
+        if this.start > 0 {
+            var n = this.filled - this.start
+            this.block[0..n].copyFrom(this.block[this.start..this.filled])
+            this.start = 0
+            this.filled = n
+        }
+        if this.block.length() - this.filled < HttpLeastRoom {
+            this.grow(this.block.length() * 2)
+        }
+    }
+
+    void grow(ref this, nint size) {
+        if size > this.block.length() {
+            var more = List<byte>.repeat(0, size - this.block.length())
+            this.block.addAll(more)
+        }
+    }
+
+    // 0 when the head of the final answer is whole in the block and read, 1 when more is needed,
+    // 2 when the remote broke HTTP, 3 when the head is past the limits.
+    int headStep(ref this) {
+        while true {
+            var most = this.start + this.options.maxHeadBytes
+            var stop = httpHeadStop(this.block, this.start, this.filled, most)
+            if stop < 0 {
+                if this.filled >= most {
+                    return 3
+                }
+                return 1
+            }
+            var step = this.parse(stop)
+            if step != 4 {
+                return step
+            }
+            // An answer of 1xx, passed over.
+            this.interim += 1
+            if this.interim > HttpClientMostInterim {
+                return 2
+            }
+            this.start = stop
+        }
+    }
+
+    // ---- reading a head
+
+    // 0 for the head of a final answer, 4 for one of 1xx, 2 or 3 as `headStep` gives them.
+    int parse(ref this, nint stop) {
+        var b = read this.block
+        this.marks.clear()
+        // The status line: `HTTP/1.1 200 OK`, the reason and the space before it may be left out.
+        var q = this.start
+        var lineEnd = httpLineEnd(b, q, stop)
+        if lineEnd < 0 || lineEnd - q < 12 {
+            return 2
+        }
+        if b[q] != 'H' || b[q + 1] != 'T' || b[q + 2] != 'T' || b[q + 3] != 'P' || b[q + 4] != '/' || b[q + 6] != '.' || b[q + 8] != ' ' {
+            return 2
+        }
+        var major = b[q + 5]
+        var minor = b[q + 7]
+        if major != '1' || minor < '0' || minor > '9' {
+            return 2
+        }
+        int code = 0
+        for i in q + 9..q + 12 {
+            if b[i] < '0' || b[i] > '9' {
+                return 2
+            }
+            code = code * 10 + b[i] - 48
+        }
+        if code < 100 {
+            return 2
+        }
+        q += 12
+        var reasonStart = q
+        if q < lineEnd {
+            if b[q] != ' ' {
+                return 2
+            }
+            reasonStart = q + 1
+        }
+        for i in reasonStart..lineEnd {
+            var c = b[i]
+            if (c < ' ' && c != '\t') || c == 0x7f {
+                return 2
+            }
+        }
+        this.marks.add(reasonStart)
+        this.marks.add(lineEnd)
+        // Every line of a head ends as its status line does (2618).
+        var crlf = b[lineEnd] == '\r'
+        this.code = code
+        this.minor = minor == '0' ? 0 : 1
+        var kept = this.minor == 1
+        q = httpNextLine(b, lineEnd)
+        // The headers.
+        var lengths = 0
+        long length = 0
+        var chunked = false
+        while true {
+            var eol = httpLineEnd(b, q, stop)
+            if eol < 0 || (b[eol] == '\r') != crlf {
+                return 2
+            }
+            if eol == q {
+                break
+            }
+            // A line folded onto the one before (obs-fold) is refused.
+            if b[q] == ' ' || b[q] == '\t' {
+                return 2
+            }
+            var nameStart = q
+            while q < eol && httpIsToken(b[q]) {
+                q += 1
+            }
+            if q == nameStart || q == eol || b[q] != ':' {
+                return 2
+            }
+            var nameEnd = q
+            q += 1
+            while q < eol && (b[q] == ' ' || b[q] == '\t') {
+                q += 1
+            }
+            var valueStart = q
+            var valueEnd = eol
+            while valueEnd > valueStart && (b[valueEnd - 1] == ' ' || b[valueEnd - 1] == '\t') {
+                valueEnd -= 1
+            }
+            for i in valueStart..valueEnd {
+                var c = b[i]
+                if (c < ' ' && c != '\t') || c == 0x7f {
+                    return 2
+                }
+            }
+            if this.marks.length() >= 2 + 4 * (nint)this.options.maxHeaders {
+                return 3
+            }
+            this.marks.add(nameStart)
+            this.marks.add(nameEnd)
+            this.marks.add(valueStart)
+            this.marks.add(valueEnd)
+            var name = b[nameStart..nameEnd]
+            var value = b[valueStart..valueEnd]
+            if httpSameName(name, "content-length".asBytes()) {
+                var n = httpLength(value)
+                if n < 0 || (lengths > 0 && n != length) {
+                    return 2
+                }
+                lengths += 1
+                length = n
+            } else if httpSameName(name, "transfer-encoding".asBytes()) {
+                // `chunked` alone, once (choice 3413).
+                if httpTokens(value) != 1 || chunked {
+                    return 2
+                }
+                chunked = true
+            } else if httpSameName(name, "connection".asBytes()) {
+                if httpHasToken(value, "close") {
+                    kept = false
+                } else if httpHasToken(value, "keep-alive") && this.minor == 0 {
+                    kept = true
+                }
+            }
+            q = httpNextLine(b, eol)
+        }
+        if code < 200 {
+            // No upgrade is asked for.
+            if code == 101 {
+                return 2
+            }
+            return 4
+        }
+        if chunked && (lengths > 0 || this.minor == 0) {
+            return 2
+        }
+        if !kept {
+            this.keep = false
+        }
+        this.headStop = stop
+        this.at = stop
+        this.given = stop
+        this.trailers = 0
+        this.step = HttpClientStep.Reading
+        if this.askedHead || code == 204 || code == 304 {
+            this.kind = HttpAnswerBody.NoBody
+        } else if chunked {
+            this.kind = HttpAnswerBody.InChunks
+            this.left = -1
+        } else if lengths > 0 {
+            this.kind = HttpAnswerBody.OfLength
+            this.left = length
+        } else {
+            this.kind = HttpAnswerBody.UntilClose
+            this.keep = false
+        }
+        if this.kind == HttpAnswerBody.NoBody || (this.kind == HttpAnswerBody.OfLength && this.left == 0) {
+            this.finish()
+        }
+        return 0
+    }
+
+    nint httpAnswerHeaderAt(read this, nint i) {
+        var count = (this.marks.length() - 2) / 4
+        if i < 0 || i >= count {
+            panic($"header {i} of an answer with {count}")
+        }
+        return 2 + 4 * i
+    }
+
+    // ---- reading a body
+
+    // Reads bytes of the body into `buffer`: how many, at least one while there are more, and 0 at
+    // its end, also once the answer is read; a panic before a head is received. A failure is an
+    // `IoError`: `InvalidData` for the remote breaking HTTP, `Cancelled` for a token or the time
+    // limit, and `conn.error()` tells it whole.
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        if !this.reading(buffer.length()) {
+            return this.done()
+        }
+        while true {
+            var n = this.bodyStep(buffer.length(), true)
+            if n > 0 {
+                buffer[0..n].copyFrom(this.block[this.given..this.given + n])
+                return Ok(n)
+            }
+            if n == 0 {
+                return Ok(0)
+            }
+            if n == -1 {
+                this.roomForBody()
+                match await this.fillAsync(true, token) {
+                    Ok(_) => {}
+                    Error(e) => return Error(httpClientIoError(e))
+                }
+            } else if n == -2 {
+                var most = this.directMost(buffer.length())
+                match await this.takeAsync(ref buffer[0..most], token) {
+                    Ok(got) => return this.tookDirect(got)
+                    Error(e) => return Error(httpClientIoError(e))
+                }
+            } else {
+                return Error(httpClientIoError(this.broken(n)))
+            }
+        }
+    }
+
+    // As `readBytesAsync`, waiting on the thread; without time limits.
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        if !this.reading(buffer.length()) {
+            return this.done()
+        }
+        while true {
+            var n = this.bodyStep(buffer.length(), true)
+            if n > 0 {
+                buffer[0..n].copyFrom(this.block[this.given..this.given + n])
+                return Ok(n)
+            }
+            if n == 0 {
+                return Ok(0)
+            }
+            if n == -1 {
+                this.roomForBody()
+                match this.fill(true) {
+                    Ok(_) => {}
+                    Error(e) => return Error(httpClientIoError(e))
+                }
+            } else if n == -2 {
+                var most = this.directMost(buffer.length())
+                match this.stream.readBytes(ref buffer[0..most]) {
+                    Ok(got) => return this.tookDirect(got)
+                    Error(e) => return Error(httpClientIoError(this.fault(1, e)))
+                }
+            } else {
+                return Error(httpClientIoError(this.broken(n)))
+            }
+        }
+    }
+
+    // Whether a read goes on to the body; `done()` gives what it gives otherwise.
+    bool reading(ref this, nint room) {
+        if this.failedAs != 0 {
+            return false
+        }
+        if this.step != HttpClientStep.Reading {
+            if this.headStop == 0 {
+                panic("no answer is being read: `receiveHeadAsync()` reads its head")
+            }
+            return false
+        }
+        if this.wholeRead {
+            panic("a body read whole with `receiveBodyAsync()` is not read again")
+        }
+        this.parts = true
+        return room > 0
+    }
+
+    Result<nint, IoError> done(read this) {
+        if this.failedAs != 0 {
+            return Error(httpClientIoError(this.again()))
+        }
+        return Ok(0)
+    }
+
+    // Reads the whole body, `maxBodyBytes` at most; `conn.body()` gives it. A panic when it was
+    // read by parts.
+    public async Result<void, HttpClientError> receiveBodyAsync(ref this, read CancellationToken token) {
+        if !try this.wholeBegins() {
+            return Ok()
+        }
+        while true {
+            var n = this.bodyStep(HttpClientLetGo, false)
+            if n > 0 {
+                try this.keepPart(n)
+            } else if n == 0 {
+                this.wholeRead = true
+                return Ok()
+            } else if n == -1 {
+                this.roomForBody()
+                _ = try await this.fillAsync(true, token)
+            } else {
+                return Error(this.broken(n))
+            }
+        }
+    }
+
+    // As `receiveBodyAsync`, waiting on the thread; without time limits.
+    public Result<void, HttpClientError> receiveBody(ref this) {
+        if !try this.wholeBegins() {
+            return Ok()
+        }
+        while true {
+            var n = this.bodyStep(HttpClientLetGo, false)
+            if n > 0 {
+                try this.keepPart(n)
+            } else if n == 0 {
+                this.wholeRead = true
+                return Ok()
+            } else if n == -1 {
+                this.roomForBody()
+                _ = try this.fill(true)
+            } else {
+                return Error(this.broken(n))
+            }
+        }
+    }
+
+    // Whether a body is to be read whole: not one with none, which is read already.
+    Result<bool, HttpClientError> wholeBegins(ref this) {
+        if this.failedAs != 0 {
+            return Error(this.again())
+        }
+        if this.headStop == 0 || this.step == HttpClientStep.Waiting {
+            panic("no answer is being read: `receiveHeadAsync()` reads its head")
+        }
+        if this.parts {
+            panic("a body read by parts with `readBytesAsync()` is not read whole")
+        }
+        if this.wholeRead {
+            return Ok(false)
+        }
+        if this.step != HttpClientStep.Reading {
+            this.wholeRead = true
+            return Ok(false)
+        }
+        if this.kind == HttpAnswerBody.OfLength {
+            if this.left > this.options.maxBodyBytes {
+                return Error(this.fault(4, IoError.InvalidData))
+            }
+            this.whole = List<byte>.withCapacity((nint)this.left)
+        }
+        return Ok(true)
+    }
+
+    Result<void, HttpClientError> keepPart(ref this, nint n) {
+        if this.whole.length() + n > this.options.maxBodyBytes {
+            return Error(this.fault(4, IoError.InvalidData))
+        }
+        this.whole.addAll(this.block[this.given..this.given + n])
+        return Ok()
+    }
+
+    // Gives bytes of the body that lie in the block, `most` at most: how many (at `given`), or 0
+    // at the end of the body, -1 when the block needs more, -2 when the block is empty within the
+    // data and `direct` lets the caller read into its own buffer, -3 when the remote broke HTTP,
+    // -4 for trailers past the limit.
+    nint bodyStep(ref this, nint most, bool direct) {
+        while true {
+            if this.step != HttpClientStep.Reading {
+                return 0
+            }
+            if this.kind == HttpAnswerBody.UntilClose || this.left > 0 {
+                if this.at == this.filled {
+                    this.at = this.headStop
+                    this.filled = this.headStop
+                    return direct ? -2 : -1
+                }
+                nint n = this.filled - this.at
+                if n > most {
+                    n = most
+                }
+                if this.kind != HttpAnswerBody.UntilClose && n > this.left {
+                    n = (nint)this.left
+                }
+                this.given = this.at
+                this.at += n
+                this.took(n)
+                return n
+            }
+            if this.kind == HttpAnswerBody.OfLength {
+                this.finish()
+                return 0
+            }
+            // A line of chunks: the end of a chunk's data, the size of the next, or a trailer.
+            var eol = httpLineEnd(this.block, this.at, this.filled)
+            if eol == -2 {
+                if this.filled - this.at > HttpClientChunkLine && this.left != -2 {
+                    return -3
+                }
+                if this.left == -2 && this.trailers + (this.filled - this.at) > this.options.maxHeadBytes {
+                    return -4
+                }
+                return -1
+            }
+            // The lines of chunks end in `\r\n` alone, as RFC 9112 writes them (2618).
+            if eol < 0 || this.block[eol] != '\r' || (eol - this.at > HttpClientChunkLine && this.left != -2) {
+                return -3
+            }
+            var line = this.at
+            this.at = httpNextLine(this.block, eol)
+            if this.left == 0 {
+                if eol != line {
+                    return -3
+                }
+                this.left = -1
+            } else if this.left == -1 {
+                // The size of the next chunk, in hex, then any extensions; one past 2^60 is not
+                // taken, so nothing it is added to overflows.
+                long size = 0
+                var q = line
+                while q < eol && httpHexValue(this.block[q]) >= 0 {
+                    if size > HttpClientMostChunk / 16 {
+                        return -3
+                    }
+                    size = size * 16 + httpHexValue(this.block[q])
+                    q += 1
+                }
+                if q == line || (q < eol && this.block[q] != ';' && this.block[q] != ' ' && this.block[q] != '\t') {
+                    return -3
+                }
+                this.left = size == 0 ? -2 : size
+            } else {
+                // A trailer, or the empty line that ends the body.
+                if eol == line {
+                    this.finish()
+                    return 0
+                }
+                this.trailers += this.at - line
+                if this.trailers > this.options.maxHeadBytes {
+                    return -4
+                }
+            }
+        }
+    }
+
+    // `n` bytes of the data given: a body of a length ends with its last byte.
+    void took(ref this, nint n) {
+        if this.kind == HttpAnswerBody.UntilClose {
+            return
+        }
+        this.left -= n
+        if this.left == 0 && this.kind == HttpAnswerBody.InChunks {
+            return
+        }
+        if this.left == 0 {
+            this.finish()
+        }
+    }
+
+    // The most a read into the caller's buffer may take: the rest of the length or of the chunk.
+    nint directMost(read this, nint room) {
+        if this.kind != HttpAnswerBody.UntilClose && room > this.left {
+            return (nint)this.left
+        }
+        return room
+    }
+
+    // What a read into the caller's buffer took: the end of a body that lasts until the close, a
+    // body cut short, or so many bytes of it.
+    Result<nint, IoError> tookDirect(ref this, nint got) {
+        if got == 0 {
+            if this.kind == HttpAnswerBody.UntilClose {
+                this.finish()
+                return Ok(0)
+            }
+            return Error(httpClientIoError(this.fault(5, IoError.InvalidData)))
+        }
+        this.took(got)
+        return Ok(got)
+    }
+
+    // The answer is read: the connection carries the next request when it may, and not when the
+    // remote sent past the answer, since what it sent is nobody's.
+    void finish(ref this) {
+        this.step = HttpClientStep.Ready
+        if this.at < this.filled {
+            this.keep = false
+        }
+        if !this.keep {
+            this.open = false
+        }
+    }
+
+    // Room to receive more of a body: the block is read from where the head ends again once all
+    // of it is read, what is left moves there when the block is nearly full, and the block grows
+    // when that is not enough. The head before it stays.
+    void roomForBody(ref this) {
+        if this.at == this.filled {
+            this.at = this.headStop
+            this.filled = this.headStop
+        } else if this.block.length() - this.filled < HttpLeastRoom && this.at > this.headStop {
+            var n = this.filled - this.at
+            this.block[this.headStop..this.headStop + n].copyFrom(this.block[this.at..this.filled])
+            this.at = this.headStop
+            this.filled = this.headStop + n
+        }
+        if this.block.length() - this.filled < HttpLeastRoom {
+            this.grow(this.block.length() * 2)
+        }
+    }
+
+    HttpClientError broken(ref this, nint step) {
+        if step == -4 {
+            return this.fault(4, IoError.InvalidData)
+        }
+        return this.fault(5, IoError.InvalidData)
+    }
+
+    // ---- failing
+
+    // Records the first failure, ends the connection, and gives the failure: 1 `Io(io)`, 2
+    // `Timeout`, 3 `Cancelled`, 4 `TooLarge`, 5 `Protocol`.
+    HttpClientError fault(ref this, int kind, IoError io) {
+        if this.failedAs == 0 {
+            this.failedAs = kind
+            this.failedIo = io
+        }
+        this.open = false
+        this.step = HttpClientStep.Ready
+        return this.again()
+    }
+
+    HttpClientError again(read this) {
+        match this.failedAs {
+            1 => return HttpClientError.Io(httpIoCopy(this.failedIo))
+            2 => return HttpClientError.Timeout
+            3 => return HttpClientError.Cancelled
+            4 => return HttpClientError.TooLarge
+            _ => return HttpClientError.Protocol
+        }
+    }
+
+    // ---- the network, with the time limits
+
+    // Reads into the block: how many bytes came, 0 at the end of the stream. `body`: an end within
+    // a line of chunks is `Protocol`.
+    async Result<nint, HttpClientError> fillAsync(ref this, bool body, read CancellationToken token) {
+        var ms = this.options.idleTimeout
+        Result<nint, IoError> got = Ok(0)
+        if !token.canBeCancelled() {
+            var mine = this.armed(ms)
+            got = await this.stream.readBytesAsync(ref this.block[this.filled..], mine)
+        } else {
+            var linked = CancellationSource.linked(token)
+            if ms > 0 {
+                linked.cancelAfter(ms)
+            }
+            got = await this.stream.readBytesAsync(ref this.block[this.filled..], linked.token())
+        }
+        var n = try this.came(got, token)
+        this.filled += n
+        if n == 0 && body {
+            return Error(this.fault(5, IoError.InvalidData))
+        }
+        return Ok(n)
+    }
+
+    Result<nint, HttpClientError> fill(ref this, bool body) {
+        var got = this.stream.readBytes(ref this.block[this.filled..])
+        var n = try this.came(got, CancellationToken.None)
+        this.filled += n
+        if n == 0 && body {
+            return Error(this.fault(5, IoError.InvalidData))
+        }
+        return Ok(n)
+    }
+
+    // Reads into the caller's buffer, within the time limit.
+    async Result<nint, HttpClientError> takeAsync(ref this, ref byte[] into, read CancellationToken token) {
+        var ms = this.options.idleTimeout
+        Result<nint, IoError> got = Ok(0)
+        if !token.canBeCancelled() {
+            var mine = this.armed(ms)
+            got = await this.stream.readBytesAsync(ref into, mine)
+        } else {
+            var linked = CancellationSource.linked(token)
+            if ms > 0 {
+                linked.cancelAfter(ms)
+            }
+            got = await this.stream.readBytesAsync(ref into, linked.token())
+        }
+        return this.came(got, token)
+    }
+
+    // What a read gave: a cancelled wait is the caller's `Cancelled` when its token was
+    // cancelled, the time limit's `Timeout` otherwise.
+    Result<nint, HttpClientError> came(ref this, Result<nint, IoError> got, read CancellationToken token) {
+        match got {
+            Ok(n) => return Ok(n)
+            Error(Cancelled(_)) => {
+                if token.isCancelled() {
+                    return Error(this.fault(3, IoError.InvalidData))
+                }
+                return Error(this.fault(2, IoError.InvalidData))
+            }
+            Error(e) => return Error(this.fault(1, e))
+        }
+    }
+
+    Result<void, HttpClientError> sent(ref this, Result<void, IoError> result, read CancellationToken token) {
+        match result {
+            Ok => return Ok()
+            Error(Cancelled(_)) => {
+                if token.isCancelled() {
+                    return Error(this.fault(3, IoError.InvalidData))
+                }
+                return Error(this.fault(2, IoError.InvalidData))
+            }
+            Error(e) => return Error(this.fault(1, e))
+        }
+    }
+
+    // Sends what waits, within `idleTimeout`.
+    async Result<void, HttpClientError> sendOutAsync(ref this, read CancellationToken token) {
+        if this.out.length() == 0 {
+            return Ok()
+        }
+        Result<void, IoError> result = Ok()
+        if !token.canBeCancelled() {
+            var mine = this.armed(this.options.idleTimeout)
+            result = await this.stream.writeBytesAsync(this.out, mine)
+        } else {
+            var linked = CancellationSource.linked(token)
+            if this.options.idleTimeout > 0 {
+                linked.cancelAfter(this.options.idleTimeout)
+            }
+            result = await this.stream.writeBytesAsync(this.out, linked.token())
+        }
+        this.emptyOut()
+        return this.sent(result, token)
+    }
+
+    Result<void, HttpClientError> sendOut(ref this) {
+        if this.out.length() == 0 {
+            return Ok()
+        }
+        var result = this.stream.writeBytes(this.out)
+        this.emptyOut()
+        return this.sent(result, CancellationToken.None)
+    }
+
+    // What waits and then `part`, sent as pieces: `part` is not copied.
+    async Result<void, HttpClientError> sendWithAsync(ref this, read byte[] part, read CancellationToken token) {
+        Result<void, IoError> result = Ok()
+        if !token.canBeCancelled() {
+            var mine = this.armed(this.options.idleTimeout)
+            var pieces = List<read byte[]>.withCapacity(2)
+            pieces.add(this.out[..])
+            pieces.add(part)
+            result = await this.stream.writePiecesAsync(pieces, mine)
+        } else {
+            var linked = CancellationSource.linked(token)
+            if this.options.idleTimeout > 0 {
+                linked.cancelAfter(this.options.idleTimeout)
+            }
+            var pieces = List<read byte[]>.withCapacity(2)
+            pieces.add(this.out[..])
+            pieces.add(part)
+            result = await this.stream.writePiecesAsync(pieces, linked.token())
+        }
+        this.emptyOut()
+        return this.sent(result, token)
+    }
+
+    Result<void, HttpClientError> sendWith(ref this, read byte[] part) {
+        var pieces = List<read byte[]>.withCapacity(2)
+        pieces.add(this.out[..])
+        pieces.add(part)
+        var result = this.stream.writePieces(pieces)
+        this.emptyOut()
+        return this.sent(result, CancellationToken.None)
+    }
+
+    // What waited is sent: the list is emptied, and let go of when a large body grew it.
+    void emptyOut(ref this) {
+        if this.out.length() > HttpDirectBytes {
+            this.out = List<byte>()
+        } else {
+            this.out.clear()
+        }
+    }
+
+    // A token of the connection's own source, set to cancel `ms` from now (a time far off for 0);
+    // a source that has cancelled is made again.
+    CancellationToken armed(ref this, int ms) {
+        if this.limit.isCancelled() {
+            this.limit = CancellationSource()
+        }
+        if ms > 0 {
+            this.limit.cancelAfter(ms)
+        } else {
+            this.limit.cancelAfter(HttpFarOff)
+        }
+        return this.limit.token()
+    }
+}
+
+// Where a connection of a client stands.
+enum HttpClientStep : ICopyable, IEquatable {
+    // A request may be sent; for `sending`, none is being written.
+    Ready
+    // A body begun with `beginAsync` is being sent.
+    Writing
+    // A request is sent and its answer's head not read.
+    Waiting
+    // The head of the answer is read and its body is not, to its end.
+    Reading
+}
+
+// How the body of an answer comes.
+enum HttpAnswerBody : ICopyable, IEquatable {
+    NoBody
+    // Of `content-length` bytes.
+    OfLength
+    // In chunks.
+    InChunks
+    // Until the connection closes.
+    UntilClose
+}
+
+// What is let go of of a body nobody read before the next request, at most (proposal 2).
+const nint HttpClientLetGo = 65536
+// The most answers of 1xx before a final one.
+const int HttpClientMostInterim = 16
+// The longest line of a chunk's size, with its extensions.
+const nint HttpClientChunkLine = 4096
+// The largest chunk taken: 2^60 bytes.
+const long HttpClientMostChunk = 1152921504606846976
+
+// The headers a client's connection writes itself (choice 3407); `name` is in small letters, as
+// `HttpHeaders` keeps it.
+bool httpClientWrites(read string name) {
+    match name {
+        "host" or "content-length" or "transfer-encoding" or "connection" or "upgrade" or "te" or "trailer" or "keep-alive" or "proxy-connection" => return true
+        _ => return false
+    }
+}
+
+// The token of a method, as it is sent.
+void httpMethodTo(ref List<byte> out, read HttpMethod method) {
+    match method {
+        Get => out.addAll("GET".asBytes())
+        Head => out.addAll("HEAD".asBytes())
+        Post => out.addAll("POST".asBytes())
+        Put => out.addAll("PUT".asBytes())
+        Delete => out.addAll("DELETE".asBytes())
+        Options => out.addAll("OPTIONS".asBytes())
+        Patch => out.addAll("PATCH".asBytes())
+        Other(token) => out.addAll(token.asBytes())
+    }
+}
+
+// A failure of a client as the `IoError` of a reader: the stream's own, `Cancelled` for a token or
+// the time limit, `TooLong` for a limit, `InvalidData` for HTTP broken.
+IoError httpClientIoError(read HttpClientError e) {
+    match e {
+        Io(io) => return httpIoCopy(io)
+        Timeout or Cancelled => return IoError.Cancelled(Cancelled {})
+        TooLarge => return IoError.TooLong
+        Header(_) => return IoError.InvalidInput
+        _ => return IoError.InvalidData
+    }
+}
+
+// A copy of an error of the stream, which the connection gives again after it failed.
+IoError httpIoCopy(read IoError e) {
+    match e {
+        NotFound => return IoError.NotFound
+        PermissionDenied => return IoError.PermissionDenied
+        IsDirectory => return IoError.IsDirectory
+        NoSpace => return IoError.NoSpace
+        InvalidText(position) => return IoError.InvalidText(position)
+        Other(code) => return IoError.Other(code)
+        Cancelled(_) => return IoError.Cancelled(Cancelled {})
+        ConnectionRefused => return IoError.ConnectionRefused
+        ConnectionReset => return IoError.ConnectionReset
+        AddressInUse => return IoError.AddressInUse
+        HostNotFound => return IoError.HostNotFound
+        LineTooLong => return IoError.LineTooLong
+        AlreadyExists => return IoError.AlreadyExists
+        NotDirectory => return IoError.NotDirectory
+        DirectoryNotEmpty => return IoError.DirectoryNotEmpty
+        InvalidInput => return IoError.InvalidInput
+        MessageTooLong => return IoError.MessageTooLong
+        NotSeekable => return IoError.NotSeekable
+        TooLong => return IoError.TooLong
+        AddressNotAvailable => return IoError.AddressNotAvailable
+        NotAFile => return IoError.NotAFile
+        NotATerminal => return IoError.NotATerminal
+        OutsideRoot => return IoError.OutsideRoot
+        _ => return IoError.InvalidData
+    }
+}

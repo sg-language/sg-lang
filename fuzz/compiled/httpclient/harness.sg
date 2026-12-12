@@ -1,0 +1,221 @@
+// The client of `std.http` (`HttpClientConnection`, choices 3410 to 3413) fuzzed compiled, through a
+// stream in memory: the connection sends requests and reads the input after its first byte as the
+// remote's answers, until a request is not sent, a call fails, or eight are sent. Each answer ends
+// read or with an `HttpClientError`, never with a panic. The first byte chooses how:
+//   bit 0      the defaults of `HttpClientConnectionOptions`, or limits small enough to be reached
+//   bits 1-2   the most a read gives: all there is room for, 1, 7 or 64 bytes
+//   bit 3      the calls that wait on the thread, or the async ones
+//   bits 4-5   the form of the first request; each after takes the next of the four: a `GET` whose
+//              body is read whole; a `HEAD`; a `POST` of a body whose answer is read 5 bytes at a
+//              time; a `PUT` of a body in chunks whose answer is left unread, to be let go of
+//   bits 6-7   when a write fails, as it does when the remote has gone: never, or once 0, 50 or 300
+//              bytes are written
+
+extern {
+    void sgFuzzInput(raw byte target)
+}
+
+// The remote's side of the connection: the input, a read giving `step` bytes at most, and an end
+// when it ends; writes are counted, and fail once they would pass `failAfter` bytes (-1: never).
+struct Given : IStream {
+    List<byte> input
+    nint at
+    nint step
+    nint written
+    nint failAfter
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        nint count = buffer.length().min(this.step).min(this.input.length() - this.at)
+        buffer[0..count].copyFrom(this.input[this.at..this.at + count])
+        this.at += count
+        return Ok(count)
+    }
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return this.readBytes(ref buffer)
+    }
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        return this.wrote(bytes.length())
+    }
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        return this.wrote(bytes.length())
+    }
+
+    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        nint count = 0
+        for piece in pieces {
+            count += piece.length()
+        }
+        return this.wrote(count)
+    }
+
+    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        return this.writePieces(pieces)
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public Result<void, IoError> close(this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        return Ok()
+    }
+
+    Result<void, IoError> wrote(ref this, nint count) {
+        if this.failAfter >= 0 && this.written + count > this.failAfter {
+            return Error(IoError.ConnectionReset)
+        }
+        this.written += count
+        return Ok()
+    }
+}
+
+const nint[4] Steps = { 0, 1, 7, 64 }
+const nint[4] FailAfter = { -1, 0, 50, 300 }
+
+void lookAt(read HttpAnswerHead<Given> head) {
+    _ = head.status()
+    _ = head.reason().length()
+    _ = head.minorVersion()
+    _ = head.header("content-type")
+    _ = head.hasBody()
+    for i in 0..head.headerCount() {
+        _ = head.headerName(i).length()
+        _ = head.headerValue(i).length()
+    }
+}
+
+HttpMethod methodOf(int form) {
+    if form == 0 {
+        return HttpMethod.Get
+    }
+    if form == 1 {
+        return HttpMethod.Head
+    }
+    if form == 2 {
+        return HttpMethod.Post
+    }
+    return HttpMethod.Put
+}
+
+Result<void, HttpClientError> ask(Given stream, HttpClientConnectionOptions options, int form) {
+    var conn = HttpClientConnection(stream, options)
+    Url url = $"http://fuzz.example/path?q=1"
+    var headers = HttpHeaders()
+    _ = headers.add("accept", "*/*")
+    var next = form
+    for _ in 0..8 {
+        if next == 3 {
+            if !try conn.begin(HttpMethod.Put, url, headers, null) {
+                break
+            }
+            try conn.write("one".asBytes())
+            try conn.write("two".asBytes())
+            try conn.end()
+        } else if !try conn.send(methodOf(next), url, headers, (next == 2 ? "body" : "").asBytes()) {
+            break
+        }
+        try conn.receiveHead()
+        lookAt(conn.answer())
+        if next == 0 || next == 1 {
+            try conn.receiveBody()
+            _ = conn.body().length()
+        } else if next == 2 {
+            var buffer = byte[5](0)
+            while true {
+                match conn.readBytes(ref buffer[..]) {
+                    Ok(0) => break
+                    Ok(_) => {}
+                    Error(_) => {
+                        _ = conn.error()
+                        break
+                    }
+                }
+            }
+        }
+        next = (next + 1) % 4
+    }
+    _ = conn.close()
+    return Ok()
+}
+
+// The same through the async calls, whose time limits are armed but never run out: the stream
+// gives what it has at once.
+async Result<void, HttpClientError> askAsync(Given stream, HttpClientConnectionOptions options, int form) {
+    var conn = HttpClientConnection(stream, options)
+    Url url = $"http://fuzz.example/path?q=1"
+    var headers = HttpHeaders()
+    _ = headers.add("accept", "*/*")
+    var token = CancellationToken.None
+    var next = form
+    for _ in 0..8 {
+        if next == 3 {
+            if !try await conn.beginAsync(HttpMethod.Put, url, headers, null, token) {
+                break
+            }
+            try await conn.writeAsync("one".asBytes(), token)
+            try await conn.writeAsync("two".asBytes(), token)
+            try await conn.endAsync(token)
+        } else if !try await conn.sendAsync(methodOf(next), url, headers, (next == 2 ? "body" : "").asBytes(), token) {
+            break
+        }
+        try await conn.receiveHeadAsync(token)
+        lookAt(conn.answer())
+        if next == 0 || next == 1 {
+            try await conn.receiveBodyAsync(token)
+            _ = conn.body().length()
+        } else if next == 2 {
+            var buffer = byte[5](0)
+            while true {
+                match await conn.readBytesAsync(ref buffer[..], token) {
+                    Ok(0) => break
+                    Ok(_) => {}
+                    Error(_) => {
+                        _ = conn.error()
+                        break
+                    }
+                }
+            }
+        }
+        next = (next + 1) % 4
+    }
+    _ = await conn.closeAsync()
+    return Ok()
+}
+
+export int sgFuzz(nint length) {
+    if length == 0 {
+        return 0
+    }
+    var bytes = List<byte>.repeat(0, length)
+    unsafe sgFuzzInput(bytes.pointer())
+    var how = bytes[0]
+    var options = HttpClientConnectionOptions {}
+    if (how & 1) == 1 {
+        options = HttpClientConnectionOptions { maxHeadBytes = 128, maxHeaders = 4, maxBodyBytes = 64, idleTimeout = 2000 }
+    }
+    var step = Steps[(nint)((how >> 1) & 3)]
+    if step == 0 {
+        step = length
+    }
+    var form = (int)((how >> 4) & 3)
+    var stream = Given { input = bytes, at = 1, step = step, written = 0, failAfter = FailAfter[(nint)(how >> 6)] }
+    // An `HttpClientError` is an answer the module may give: only a panic, a report of a sanitizer,
+    // a leak or a hang is a finding.
+    if (how & 8) == 0 {
+        _ = ask(stream, options, form)
+    } else {
+        _ = askAsync(stream, options, form).wait()
+    }
+    return 0
+}
