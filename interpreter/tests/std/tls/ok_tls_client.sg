@@ -604,7 +604,12 @@ async Result<string, IoError> play(ref Server server, read Plan plan, read HashM
     server.transcript.addAll(finished)
     flight.addAll(finished)
     if plan.hugeRecord {
-        try await server.send(23, List<byte>.repeat(1, 16640))
+        // The header of a sealed record of 16,640 bytes of text, alone: the client refuses it by
+        // its length, and a body it would not read could make its end a reset that the alert is
+        // lost in, as Windows makes it.
+        var header = List<byte> { 23, 3, 3 }
+        put16(ref header, 16640 + 1 + 16)
+        try await server.conn.writeBytesAsync(header)
     } else if plan.hugeMessage {
         // The first record alone: the client stops at the length of the message, and a record
         // it does not read would make its end a reset that the alert is lost in.
