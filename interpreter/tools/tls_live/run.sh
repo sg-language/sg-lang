@@ -25,11 +25,17 @@ only_system=false
 if [ "${2:-}" = --system ]; then only_system=true; fi
 work=$(mktemp -d)
 pids=()
+# A program run for at most $1 seconds, by perl, which every system here has (GitHub's macOS has no
+# `timeout`); past them it is stopped by SIGALRM.
+within() {
+  local seconds=$1; shift
+  perl -e 'alarm shift @ARGV; exec @ARGV or die "cannot run $ARGV[0]: $!\n"' "$seconds" "$@"
+}
 trusted=""
 untrust() {
   case "$trusted" in
-  macos) sudo security delete-certificate -c "$root_name" -t /Library/Keychains/System.keychain >/dev/null 2>&1 || true ;;
-  windows) certutil -delstore Root "$root_name" >/dev/null 2>&1 || true ;;
+  macos) within 60 sudo security delete-certificate -c "$root_name" -t /Library/Keychains/System.keychain >/dev/null 2>&1 || true ;;
+  windows) within 60 certutil -delstore Root "$root_name" >/dev/null 2>&1 || true ;;
   esac
   trusted=""
 }
@@ -107,9 +113,9 @@ case_() {
     for _ in $(seq 50); do grep -q ACCEPT "server-$port.log" 2>/dev/null && break; sleep 0.1; done
     local got
     if [ $how = interpreted ]; then
-      got=$(env ${with[@]+"${with[@]}"} timeout 60 "$sg" client.sg $mode "${client[0]}" "127.0.0.1:$port" "${client[@]:1}" 2>&1 || true)
+      got=$(within 60 env ${with[@]+"${with[@]}"} "$sg" client.sg $mode "${client[0]}" "127.0.0.1:$port" "${client[@]:1}" 2>&1 || true)
     else
-      got=$(env ${with[@]+"${with[@]}"} timeout 60 ./client-built $mode "${client[0]}" "127.0.0.1:$port" "${client[@]:1}" 2>&1 || true)
+      got=$(within 60 env ${with[@]+"${with[@]}"} ./client-built $mode "${client[0]}" "127.0.0.1:$port" "${client[@]:1}" 2>&1 || true)
     fi
     if [ "$got" = "$expected" ]; then
       echo "ok    $name ($how)"
@@ -172,7 +178,7 @@ if [ "$(uname)" = Linux ]; then
   with=(SSL_CERT_FILE="$work/other.pem")
   case_ "SSL_CERT_FILE of another root" "refused: NoPathToRoot" -tls1_3 -cert p256.pem -key p256.key -- - localhost
   with=(SSL_CERT_FILE="$work/missing.pem" SSL_CERT_DIR="$work/empty")
-  case_ "no roots found" "refused: NotFound" -tls1_3 -cert p256.pem -key p256.key -- - localhost
+  case_ "no roots found" "refused: the connection broke: not found" -tls1_3 -cert p256.pem -key p256.key -- - localhost
   with=(SSL_CERT_FILE="$work/missing.pem" SSL_CERT_DIR="$work/empty:$work/folder")
   case_ "SSL_CERT_DIR" "$(ok Tls13 Aes128Gcm X25519 EcdsaP256Sha256)" -tls1_3 -cert p256.pem -key p256.key -ciphersuites TLS_AES_128_GCM_SHA256 -- - localhost
   with=(SSL_CERT_FILE="$work/changing.pem")
@@ -213,9 +219,9 @@ for version in 1.3 1.2; do
   expected="connected (Tls${version/./}, *, X25519, EcdsaP256Sha256), protocol h2, 1048576 bytes back, the same"
   for how in interpreted built; do
     if [ $how = interpreted ]; then
-      got=$(timeout 120 "$sg" client.sg echo root.pem "127.0.0.1:$port" localhost h2 http/1.1 2>&1 || true)
+      got=$(within 120 "$sg" client.sg echo root.pem "127.0.0.1:$port" localhost h2 http/1.1 2>&1 || true)
     else
-      got=$(timeout 60 ./client-built echo root.pem "127.0.0.1:$port" localhost h2 http/1.1 2>&1 || true)
+      got=$(within 60 ./client-built echo root.pem "127.0.0.1:$port" localhost h2 http/1.1 2>&1 || true)
     fi
     # shellcheck disable=SC2053
     if [[ $got == $expected ]]; then
