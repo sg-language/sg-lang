@@ -10140,6 +10140,10 @@ struct Checker<'a> {
     /// lent, not moved. The declaration says it, so nothing is written in front of the value
     /// (choice 3354).
     lent_arg: Option<Span>,
+    /// Where the value of an arm of `?:`, of a `match` or of a `select`, or of the right side
+    /// of `??`, is written, while it is made to fit the type of its place. One with no name
+    /// ends with that part (see `unnamed_in_arm`), so no hint writes `read` in front of it.
+    arm: Option<Span>,
     /// The `unsafe` being checked, if any: where its word is, and whether anything in it
     /// needed it.
     unsafe_at: Option<(Span, bool)>,
@@ -10533,6 +10537,7 @@ impl<'a> Checker<'a> {
             is_async: false,
             awaiting: false,
             lent_arg: None,
+            arm: None,
             unsafe_at: None,
             log_guarded: HashSet::new(),
             null_under_condition: Vec::new(),
@@ -15885,27 +15890,35 @@ impl<'a> Checker<'a> {
 
     /// `maybe ?? name` written with each of its values lent, `read maybe ?? read name`, and how
     /// many times the word is written: what looks at them, where `read (maybe ?? name)` takes
-    /// what they hold (choice 3356). None for a value that is not written with `??`, for a
-    /// `Result` on its left, which `??` only takes apart, and for a value on its right that
-    /// has no name, which is not lent there.
-    fn lent_sides(&self, expr: &Expr) -> Option<(String, usize)> {
+    /// what they hold (choice 3356). With them, the value that is given a name first and is
+    /// written as `value`, if there is one: a value with no name on the left of a `??` that
+    /// ends before the line does, the `??` being an arm of `?:` or of a `match` (`arm`) or the
+    /// right side of another `??`. None for a value that is not written with `??`, for a
+    /// `Result` on its left, which `??` only takes apart, for a value on its right that has no
+    /// name, which is not lent there, and for two values to name.
+    fn lent_sides(&self, expr: &Expr, arm: bool) -> Option<(String, usize, Option<String>)> {
         let ExprKind::Coalesce { left, right, on_result: false } = &peel_widen(expr).kind else { return None };
-        let (first, words) = self.lent_side(left, true)?;
-        let (second, more) = self.lent_side(right, false)?;
-        Some((format!("{first} ?? {second}"), words + more))
+        let (first, words, named) = self.lent_side(left, true, arm)?;
+        let (second, more, other) = self.lent_side(right, false, true)?;
+        match (named, other) {
+            (Some(_), Some(_)) => None,
+            (named, other) => Some((format!("{first} ?? {second}"), words + more, named.or(other))),
+        }
     }
 
     /// One side of a `??` for `lent_sides`: a place with `read` in front of it; on the left a
-    /// call too, whose value lasts to the end of the line; a text written out and what leaves
-    /// (`?? return`) as they are.
-    fn lent_side(&self, side: &Expr, left: bool) -> Option<(String, usize)> {
+    /// call too, whose value lasts to the end of the line, and where it ends with an arm
+    /// (`arm`) the name it is given first; a text written out and what leaves (`?? return`) as
+    /// they are.
+    fn lent_side(&self, side: &Expr, left: bool, arm: bool) -> Option<(String, usize, Option<String>)> {
         let side = peel_widen(side);
         let text = &self.src[side.span.start..side.span.end];
         match &side.kind {
-            ExprKind::Coalesce { .. } => self.lent_sides(side),
-            ExprKind::Str(_) => Some((text.to_string(), 0)),
-            _ if side.ty == Ty::Never => Some((text.to_string(), 0)),
-            _ if is_simple(side) && (left || side.is_place()) => Some((format!("read {text}"), 1)),
+            ExprKind::Coalesce { .. } => self.lent_sides(side, arm),
+            ExprKind::Str(_) => Some((text.to_string(), 0, None)),
+            _ if side.ty == Ty::Never => Some((text.to_string(), 0, None)),
+            _ if is_simple(side) && left && arm && unnamed_owner(base_of(side)) => Some(("read value".to_string(), 1, Some(text.to_string()))),
+            _ if is_simple(side) && (left || side.is_place()) => Some((format!("read {text}"), 1, None)),
             _ => None,
         }
     }
@@ -15914,7 +15927,7 @@ impl<'a> Checker<'a> {
     /// code after it runs only if the right side did not, so what it moved is still there.
     fn fallback(&mut self, right: &mut Expr, expected: &Ty) -> Res<()> {
         let before = self.moves();
-        self.typed(right, expected)?;
+        self.arm_typed(right, expected)?;
         self.unnamed_in_arm(right, right.span)?;
         if right.ty == Ty::Never {
             self.set_moves(&before);
@@ -16042,13 +16055,25 @@ impl<'a> Checker<'a> {
         // `read` or another word in front of what is written, in parentheses when the word would
         // take it apart (`read (a ?? b)`: `read a ?? b` lends `a` alone). The edit is made only
         // for a name, a call or another simple value.
+        // The value of an arm of `?:` or of a `match`, or of the right side of `??`, that has no
+        // name: it ends with that part, where the place it goes to looks at it longer, so the
+        // word in front of it is refused (`unnamed_in_arm`). It is given a name, and that is lent.
+        let in_arm = self.arm == Some(expr.span);
+        let unnamed_arm = in_arm && unnamed_owner(base_of(peel_widen(expr)));
+        let name_first = |word: &str| mismatch(Some(format!("give the value a name first: `var value = {text}`, then lend it: `{word} value`")));
         let lend = |word: &str| match is_simple(expr) {
+            true if unnamed_arm => name_first(word),
             true => fixed(format!("lend it with `{word}`: `{word} {text}`"), format!("{word} {text}")),
-            false => match self.lent_sides(expr).filter(|_| word == "read" && !found.is_copyable(self.copyable)) {
+            false => match self.lent_sides(expr, in_arm).filter(|_| word == "read" && !found.is_copyable(self.copyable)) {
+                // `maybe ?? make() ?? name`: what `make()` gives ends with the right side it
+                // is in, so it is not lent there.
+                Some((written, 1, Some(named))) => mismatch(Some(format!("give the value a name first: `var value = {named}`, then lend it: `{written}`"))),
+                Some((written, _, Some(named))) => mismatch(Some(format!("give the value a name first: `var value = {named}`, then lend each value: `{written}`"))),
                 // `maybe ?? name`: `read (maybe ?? name)` would take what the two hold, where
                 // the place only looks. The word in front of each looks at them (choice 3356).
-                Some((written, 1)) => fixed(format!("lend it with `read`: `{written}`"), written),
-                Some((written, _)) => fixed(format!("lend each value with `read`: `{written}`"), written),
+                Some((written, 1, None)) => fixed(format!("lend it with `read`: `{written}`"), written),
+                Some((written, _, None)) => fixed(format!("lend each value with `read`: `{written}`"), written),
+                None if unnamed_arm => name_first(word),
                 None => mismatch(Some(format!("lend it with `{word}`: `{word} {}`", lent_operand(expr, text, false)))),
             },
         };
@@ -16225,6 +16250,23 @@ impl<'a> Checker<'a> {
                 true => fixed(format!("a `{expected}` is made with `new`: `new {text}`"), format!("new {text}")),
                 false => fixed(format!("a `{expected}` is made with `new`: `new ({text})`"), format!("new ({text})")),
             },
+            // A `shared` value where a borrow of an interface its type has goes: what it holds is
+            // lent as the interface in a block that opens it, and not yet where it is given.
+            (_, Ty::Read(to) | Ty::Ref(to)) if matches!(found.strip_borrow(), Ty::Shared(inner, _) if self.goes_as(inner, to)) => {
+                let (Ty::Shared(inner, checked), Ty::Interface(interface)) = (found.strip_borrow(), &**to) else { unreachable!("tested above") };
+                let word = if matches!(expected, Ty::Ref(_)) { "ref" } else { "read" };
+                // As where a `ref` of its own type goes.
+                if word == "ref" && !checked {
+                    return Err(Diag::error(expr.span, format!("a `shared {inner}` is only read, so it cannot be lent as `ref {}`", short_name(interface))).note(SHARED_READ_ONLY));
+                }
+                let shared = match &expr.kind {
+                    ExprKind::Borrow { expr: inner, .. } => &self.src[inner.span.start..inner.span.end],
+                    _ => text,
+                };
+                Err(Diag::error(expr.span, format!("expected `{expected}`, found `{found}`"))
+                    .note("a `shared` value lent as an interface is not in the language yet")
+                    .hint(format!("open it for a block and lend the value there: `{word} {shared} as value {{ ... }}`")))
+            }
             // A type that does not name the interface.
             (Ty::Read(from) | Ty::Ref(from) | Ty::Ptr(from), Ty::Read(to) | Ty::Ref(to) | Ty::Ptr(to)) if matches!((peel(from), &**to), (Ty::Struct(_) | Ty::Enum(_), Ty::Interface(_))) => {
                 let (Ty::Struct(name) | Ty::Enum(name), Ty::Interface(interface)) = (peel(from), &**to) else { unreachable!("tested above") };
@@ -16269,8 +16311,11 @@ impl<'a> Checker<'a> {
             // Given where a `read string` is declared, the `string` made is lent as it is.
             (Ty::Fmt, Ty::Read(inner)) if **inner == Ty::Str && self.lent_arg == Some(expr.span) => Err(Diag::error(expr.span, "expected `read string`; `$\"...\"` does not become a `string` on its own")
                 .hint(format!("make the `string`: `{text}.toString()`; that is where the allocation shows"))),
+            // Anywhere else the `string` made would be lent where a value with no name is not:
+            // in an arm of `?:` or of a `match`, on the right of `??`, to a variable that
+            // borrows. It is made under a name, and the name is lent.
             (Ty::Fmt, Ty::Read(inner)) if **inner == Ty::Str => Err(Diag::error(expr.span, "expected `read string`; `$\"...\"` does not become a `string` on its own")
-                .hint(format!("make the `string` and lend it: `read {text}.toString()`; that is where the allocation shows"))),
+                .hint(format!("make the `string` first and give it a name: `var value = {text}.toString()`, then lend it: `read value`"))),
             // A borrow of a `T?` where a `T?` goes (`int? first = xs.get(0)`): a copyable value is
             // copied out, or `null` (choice 1446); any other is only lent.
             (Ty::Read(inner) | Ty::Ref(inner), Ty::Nullable(_)) if **inner == *expected => {
@@ -16330,7 +16375,7 @@ impl<'a> Checker<'a> {
                 mismatch(Some(format!("`{found}` only borrows the value; `{expected}` needs to own it")))
             }
             // What a `shared locked` value holds is lent only by `lock`.
-            (Ty::Read(from) | Ty::Ref(from), Ty::Read(to) | Ty::Ref(to)) if matches!(&**from, Ty::Shared(inner, _) if matches!(&**inner, Ty::Locked(held) if held == to)) => {
+            (Ty::Read(from) | Ty::Ref(from), Ty::Read(to) | Ty::Ref(to)) if matches!(&**from, Ty::Shared(inner, _) if matches!(&**inner, Ty::Locked(held) if held == to || self.goes_as(held, to))) => {
                 let shared = match &expr.kind {
                     ExprKind::Borrow { expr: inner, .. } => &self.src[inner.span.start..inner.span.end],
                     _ => text,
@@ -20636,7 +20681,7 @@ impl<'a> Checker<'a> {
                     }
                     Some(ty) => {
                         let ty = ty.clone();
-                        self.typed(value, &ty)?;
+                        self.arm_typed(value, &ty)?;
                     }
                     None => match self.expr(value, None)? {
                         Ty::Never => {}
@@ -20877,7 +20922,7 @@ impl<'a> Checker<'a> {
                 Some(value) => match &result {
                     Some(ty) => {
                         let ty = ty.clone();
-                        self.typed(value, &ty)?;
+                        self.arm_typed(value, &ty)?;
                     }
                     None => match self.expr(value, None)? {
                         Ty::Never => {}
@@ -21113,11 +21158,23 @@ impl<'a> Checker<'a> {
         }
         match want {
             Some(ty) => {
-                self.coerce(arm, found, ty).map_err(|diag| one_type(diag, expected, ty))?;
+                let outer = self.arm.replace(arm.span);
+                let fits = self.coerce(arm, found, ty);
+                self.arm = outer;
+                fits.map_err(|diag| one_type(diag, expected, ty))?;
                 Ok(ty.clone())
             }
             None => Ok(found),
         }
+    }
+
+    /// `typed` for the value of an arm of a `match` or of a `select`, or of the right side of
+    /// `??`: a hint for it knows that a value with no name ends there (`arm`).
+    fn arm_typed(&mut self, value: &mut Expr, ty: &Ty) -> Res<()> {
+        let outer = self.arm.replace(value.span);
+        let fits = self.typed(value, ty);
+        self.arm = outer;
+        fits
     }
 
     /// The value of an arm of `?:` or of a `match`, or of the right side of `??`, cannot be lent

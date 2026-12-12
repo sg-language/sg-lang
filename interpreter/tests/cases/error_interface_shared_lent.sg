@@ -1,0 +1,71 @@
+// A `shared` value where a borrow of an interface its type has goes: lending it as the
+// interface where it is given is not in the language yet, and the mistake says so. Its hint
+// opens the value for a block, where what it holds is lent as the interface
+// (`ok_interface_shared_opened`). A `shared` value that is only read is not lent as a `ref` of
+// the interface, as it is not lent as a `ref` of its own type, and what a `shared locked`
+// value holds is reached in a `lock` block, as where its own type goes.
+interface INamed {
+    string name(read this)
+    void rename(ref this)
+}
+
+struct Tag : INamed {
+    string text
+
+    string name(read this) {
+        return this.text.clone()
+    }
+
+    void rename(ref this) {
+        this.text = "renamed"
+    }
+}
+
+void show(read INamed named) {
+    print(named.name())
+}
+
+void change(ref INamed named) {
+    named.rename()
+}
+
+shared Tag make() {
+    return new shared Tag { text = "made" }
+}
+
+void looked() {
+    var tag = new shared Tag { text = "a" }
+    show(tag)
+}
+
+void lookedThroughChecked() {
+    var tag = new shared checked Tag { text = "a" }
+    show(tag)
+}
+
+void changedThroughChecked() {
+    var tag = new shared checked Tag { text = "a" }
+    change(ref tag)
+}
+
+void changedWithNoWord() {
+    var tag = new shared checked Tag { text = "a" }
+    change(tag)
+}
+
+void withNoName() {
+    show(make())
+}
+
+void onlyRead() {
+    var tag = new shared Tag { text = "a" }
+    change(ref tag)
+}
+
+void heldLocked() {
+    var tag = new shared locked Tag { text = "a" }
+    show(tag)
+}
+
+void main() {
+}

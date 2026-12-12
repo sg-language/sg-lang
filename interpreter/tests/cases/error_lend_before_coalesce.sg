@@ -35,7 +35,7 @@ void keptNullable() {
     print(bytes.length())
 }
 
-// A name on either side is lent as it is told: `read m ?? read empty`.
+// A name on either side is lent as it is told, `read m ?? read empty`; a value with no name is given one.
 void namedNullable() {
     var m = maybe()
     show(read m ?? List<byte>())

@@ -1,0 +1,70 @@
+// A value with no name in an arm of `?:` or of a `match`, or on the right of `??`, ends with
+// that part, so `read` or `ref` in front of it there is refused
+// (`error_borrow_unnamed_in_cond_arm`). The hint of a value that is to be lent does not write
+// the word in front of such a value: it gives the value a name first and lends the name, also
+// for a value in the middle of a chain of `??`. A value that has a name is lent where it is
+// written.
+void show(read string text) {
+    print(text)
+}
+
+void change(ref string text) {
+    text.write("!")
+}
+
+string make(int n) {
+    return $"made {n}".toString()
+}
+
+string? perhaps(int n) {
+    return n > 5 ? make(n) : null
+}
+
+void armOfCond(int n, read string name) {
+    show(n > 2 ? make(n) : name)
+}
+
+void armOfMatch(int n, read string name) {
+    show(match n {
+        1 => make(n)
+        _ => name
+    })
+}
+
+void rightOfCoalesce(int n) {
+    string? maybe = null
+    show(read maybe ?? make(n))
+}
+
+void armThatIsChanged(int n) {
+    string name = "name"
+    change(n > 2 ? make(n) : ref name)
+}
+
+// The value on the left of a `??` lasts to the end of the line, and in an arm to its end.
+void leftOfCoalesceInArm(int n, read string name) {
+    string other = "other"
+    show(n > 2 ? perhaps(n) ?? other : name)
+}
+
+// `a ?? b ?? c` is `a ?? (b ?? c)`: `b` is on the left of a `??` that is a right side.
+void insideAChain(int n) {
+    string other = "other"
+    string? maybe = null
+    show(maybe ?? perhaps(n) ?? other)
+}
+
+// What has a name is lent where it is written.
+void namesInArm(int n, read string name) {
+    string other = "other"
+    string? maybe = null
+    show(n > 2 ? maybe ?? other : name)
+}
+
+void nameInArm(int n, read string name) {
+    var value = make(n)
+    show(n > 2 ? value : name)
+}
+
+void main() {
+}

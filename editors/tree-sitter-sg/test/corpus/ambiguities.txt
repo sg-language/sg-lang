@@ -902,7 +902,7 @@ void main() {
     var a = double(5)
     var b = apply(double, 5)
     var c = int.MaxValue
-    var d = string.join(", ", read parts)
+    var d = string.join(", ", parts)
     long = 2
     var string = "x"
     var e = string.length()
@@ -974,8 +974,7 @@ void main() {
           arguments: (argument_list
             (string_literal
               (string_content))
-            (borrow_expression
-              value: (identifier)))))
+            (identifier))))
       (assignment_statement
         left: (primitive_type)
         right: (integer_literal))
@@ -1146,7 +1145,7 @@ async void main() {
     }
     lock (a.b) as q, c as d {
     }
-    lock (read token) queue as q when q.done {
+    lock (token) queue as q when q.done {
     } cancelled {
     }
     lock (token) -queue as q {
@@ -1179,8 +1178,7 @@ async void main() {
           name: (identifier))
         body: (block))
       (lock_statement
-        token: (borrow_expression
-          value: (identifier))
+        token: (identifier)
         (lock_item
           value: (identifier)
           name: (identifier))

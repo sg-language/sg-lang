@@ -146,7 +146,7 @@ void main() {
     match x.kind() {
         A => f()
     }
-    while (read queue).length() > 0 {
+    while (queue).length() > 0 {
     }
     if a < b && c > d {
     }
@@ -227,8 +227,7 @@ void main() {
           left: (call_expression
             function: (member_expression
               object: (parenthesized_expression
-                (borrow_expression
-                  value: (identifier)))
+                (identifier))
               property: (field_identifier))
             arguments: (argument_list))
           right: (integer_literal))

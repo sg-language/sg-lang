@@ -1,0 +1,34 @@
+// A formatted text where a `read string` goes is made a `string` with `.toString()`
+// (`error_formatted_read_string`). In an arm of `?:` or of a `match`, on the right of `??` and
+// where a variable that borrows is pointed at it, the `string` made would have no name and
+// would not be lent (`error_lend_unnamed_in_arm`): the hint makes it under a name and lends
+// the name.
+void show(read string text) {
+    print(text)
+}
+
+void armOfCond(int n, read string name) {
+    show(n > 2 ? $"big {n}" : name)
+}
+
+void armOfMatch(int n, read string name) {
+    show(match n {
+        1 => $"one {n}"
+        _ => name
+    })
+}
+
+void rightOfCoalesce(int n) {
+    string? maybe = null
+    show(read maybe ?? $"none {n}")
+}
+
+void borrowPointedAtIt(int n) {
+    string name = "name"
+    var text = read name
+    text = $"x {n}"
+    print(text)
+}
+
+void main() {
+}

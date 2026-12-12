@@ -1,0 +1,51 @@
+// What the hints of `error_lend_unnamed_in_arm` and of `error_formatted_in_arm` write: a value
+// given a name first is lent in an arm of `?:` or of a `match`, on the right of `??`, in the
+// middle of a chain of `??`, and to a variable that borrows.
+void show(read string text) {
+    print(text)
+}
+
+void change(ref string text) {
+    text.write("!")
+}
+
+string make(int n) {
+    return $"made {n}".toString()
+}
+
+string? perhaps(int n) {
+    return n > 5 ? make(n) : null
+}
+
+void main() {
+    int n = 3
+    string name = "name"
+    string other = "other"
+    string? maybe = null
+
+    var value = make(n)
+    show(n > 2 ? read value : read name)
+    show(n > 5 ? read value : read name)
+    show(match n {
+        3 => read value
+        _ => read name
+    })
+    show(read maybe ?? read value)
+
+    var changed = make(n)
+    change(n > 2 ? ref changed : ref name)
+    print(changed)
+
+    var found = perhaps(n)
+    show(n > 2 ? read found ?? read other : read name)
+    show(read maybe ?? read found ?? read other)
+    var later = perhaps(n + 9)
+    show(read perhaps(n) ?? read later ?? read other)
+
+    var text = $"big {n}".toString()
+    show(n > 2 ? read text : read name)
+    var borrowed = read name
+    print(borrowed)
+    borrowed = read text
+    print(borrowed)
+}

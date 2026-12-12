@@ -1,0 +1,23 @@
+error: expected `read string`; `$"..."` does not become a `string` on its own
+  --> error_formatted_in_arm.sg:11:18
+ 11 |     show(n > 2 ? $"big {n}" : name)
+    |                  ^^^^^^^^^^
+  hint: make the `string` first and give it a name: `var value = $"big {n}".toString()`, then lend it: `read value`
+
+error: expected `read string`; `$"..."` does not become a `string` on its own
+  --> error_formatted_in_arm.sg:16:14
+ 16 |         1 => $"one {n}"
+    |              ^^^^^^^^^^
+  hint: make the `string` first and give it a name: `var value = $"one {n}".toString()`, then lend it: `read value`
+
+error: expected `read string`; `$"..."` does not become a `string` on its own
+  --> error_formatted_in_arm.sg:23:24
+ 23 |     show(read maybe ?? $"none {n}")
+    |                        ^^^^^^^^^^^
+  hint: make the `string` first and give it a name: `var value = $"none {n}".toString()`, then lend it: `read value`
+
+error: expected `read string`; `$"..."` does not become a `string` on its own
+  --> error_formatted_in_arm.sg:29:12
+ 29 |     text = $"x {n}"
+    |            ^^^^^^^^
+  hint: make the `string` first and give it a name: `var value = $"x {n}".toString()`, then lend it: `read value`

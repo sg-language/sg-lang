@@ -165,7 +165,9 @@ A value goes into these forms where it is given, with nothing written. A `read C
 `read IShape` is asked for, a `ref Circle` where a `ref IShape` is, and a `Circle*` where an `IShape*` is,
 which moves the owner: `shapes.add(new circle)`. A value of an interface goes the same way where one of an
 interface under it is asked for, a `ref IStream` where a `ref IReader` goes. A value of a type that carries
-a borrow is lent as the interface and is not owned as one.
+a borrow is lent as the interface and is not owned as one. A `shared Circle` is not lent as an `IShape` where
+it is given for now: a block opens it, `read circle as value { ... }`, and `value` goes where a `read IShape`
+is asked for.
 
 A method is called as on any value, `shape.area()`, and what runs is the method of the type behind the
 value. Through an interface a value has the methods the interface declares, and those of the interfaces it
