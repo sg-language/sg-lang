@@ -1,0 +1,4 @@
+panic: the value {host} of a `Url` is in the host of an address, which the template writes
+  --> http/panic_url_value_in_host.sg:6:26
+ 6 |     Url url = $"https://{host}/orders"
+   |                          ^^^^

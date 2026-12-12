@@ -1,0 +1,12 @@
+// Values one after another with no text between them make one segment together (choice 3409):
+// `..` and an empty value are the segment `..`, a panic as `..` alone is. A value that is part of
+// a segment with text (`{a}x`) is free.
+
+void main() {
+    var a = ".."
+    var b = ""
+    Url free = $"https://shop.example.com/{a}x{b}/orders"
+    print(free)
+    Url url = $"https://shop.example.com/{a}{b}/orders"
+    print(url)
+}

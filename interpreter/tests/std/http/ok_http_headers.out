@@ -1,0 +1,50 @@
+accept: text/html
+x-trace: a	b
+accept: application/json
+set-cookie: a=1
+count 4
+text/html
+a	b
+none
+accept: text/html
+accept: application/json
+has true false
+-- set
+accept: */*
+x-trace: a	b
+set-cookie: a=1
+new: 1
+-- remove
+true
+false
+accept: */*
+set-cookie: a=1
+new: 1
+-- refused
+[]: the name of a header is not a token
+[a b]: the name of a header is not a token
+[a:b]: the name of a header is not a token
+[naïve]: the name of a header is not a token
+[x-a]: the value of a header holds a control character
+[x-a]: the value of a header holds a control character
+[x-a]: the value of a header holds a control character
+[x-a]: the value of a header holds a control character
+added [x-a]
+added [x-b]
+added [!#$%&'*+-.^_`|~09az]
+6
+6
+-- methods
+GET -> GET true
+HEAD -> HEAD false
+POST -> POST false
+PUT -> PUT false
+DELETE -> DELETE false
+OPTIONS -> OPTIONS false
+PATCH -> PATCH false
+PROPFIND -> PROPFIND false
+get -> get false
+BAD METHOD -> not a token
+ -> not a token
+true
+PROPFIND

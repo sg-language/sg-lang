@@ -1,0 +1,121 @@
+// `Url`, `HttpHeaders` and `HttpMethod` of `std.http` fuzzed compiled (choices 3405 to 3409): the
+// input, as a text, is read by `Url.parse`, which ends with an address or a `UrlError`, never a
+// panic. An address read is written one way: reading its text again gives the same address, and so
+// does resolving it from an absolute one when it is absolute itself; a relative one resolved from a
+// base is an address. The text as a value never adds a segment, a parameter or a fragment: in a
+// template, after `segment` and after `query`, the address reads back with the parts it had. As
+// the name and the value of a header it is taken or refused, never a panic, and a value taken holds
+// no line break; as a method it is a token or `null`.
+
+extern {
+    void sgFuzzInput(raw byte target)
+}
+
+Url parsed(read string text, read string how) {
+    match Url.parse(text) {
+        Ok(url) => return url
+        Error(e) => panic($"{how} is not read back: {e}")
+    }
+}
+
+void readsBack(read Url url, read string how) {
+    var again = parsed($"{url}".toString(), how)
+    if again != url {
+        panic($"{how} reads back as another address")
+    }
+}
+
+nint count(read string text, byte c) {
+    nint n = 0
+    for at in 0..text.length() {
+        if text[at] == c {
+            n += 1
+        }
+    }
+    return n
+}
+
+void asAddress(read string text) {
+    match Url.parse(text) {
+        Ok(url) => {
+            readsBack(url, "an address read")
+            _ = url.scheme().length() + url.host().length() + url.path().length() + url.queryText().length() + url.fragment().length() + url.origin().length() + url.target().length()
+            _ = url.port()
+            var base = parsed("https://a.example/b/c?d#e", "the base")
+            var resolved = base.resolve(url)
+            readsBack(resolved, "an address resolved")
+            if url.isAbsolute() && resolved != url {
+                panic("an absolute address resolved is another")
+            }
+            if url.isAbsolute() && url.host().length() == 0 {
+                panic("an absolute address has no host")
+            }
+        }
+        Error(e) => _ = $"{e}".toString()
+    }
+}
+
+void asValue(read string text) {
+    var base = parsed("https://a.example/x?k=v#f", "the base")
+    match base.segment(text) {
+        Ok(more) => {
+            readsBack(more, "a segment added")
+            if count(more.path(), '/') != 2 || more.queryText() != "k=v" || more.fragment() != "f" {
+                panic("a segment added changed the address's parts")
+            }
+        }
+        Error(_) => assert(text == "" || text == "." || text == "..")
+    }
+    var asked = base.query("n", text)
+    readsBack(asked, "a parameter added")
+    if count(asked.queryText(), '&') != 1 || count(asked.queryText(), '=') != 2 || asked.fragment() != "f" {
+        panic("a parameter added changed the address's parts")
+    }
+    if text == "" || text == "." || text == ".." {
+        return
+    }
+    Url made = $"https://a.example/x/{text}?q={text}#{text}"
+    readsBack(made, "an address made")
+    if made.host() != "a.example" || count(made.path(), '/') != 2 || count(made.queryText(), '&') != 0 || count(made.queryText(), '=') != 1 {
+        panic("a value in a template changed the address's parts")
+    }
+}
+
+void asHeader(read string text) {
+    var headers = HttpHeaders.create()
+    match headers.add(text, text) {
+        Ok() => {
+            var value = headers.value(0)
+            if value.contains('\r') || value.contains('\n') || value.contains('\0') {
+                panic("a value taken holds a line break")
+            }
+            if headers.get(text) is null {
+                panic("a header added is not found")
+            }
+        }
+        Error(e) => _ = $"{e}".toString()
+    }
+    match headers.set("x-value", text) {
+        Ok() => {}
+        Error(e) => _ = $"{e}".toString()
+    }
+    _ = headers.remove(text)
+    var method = HttpMethod.parse(text)
+    if method is not null {
+        _ = $"{method}".toString()
+    }
+}
+
+export int sgFuzz(nint length) {
+    var bytes = List<byte>.repeat(0, length)
+    unsafe sgFuzzInput(bytes.pointer())
+    match string.fromUtf8(bytes) {
+        Ok(text) => {
+            asAddress(text)
+            asValue(text)
+            asHeader(text)
+        }
+        Error(_) => {}
+    }
+    return 0
+}

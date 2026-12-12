@@ -177,7 +177,16 @@ pub static STD_MODULES: &[StdModule] = &[
         ],
         types: &["Deflate", "Zlib", "Gzip", "Compressor", "Decompressor", "CompressError", "ZipReader", "ZipWriter", "ZipEntry", "ZipMethod", "ZipError"],
     },
-    StdModule { name: "http", module: "std.http", files: &[("http/http.sg", include_str!("std/http/http.sg"), HTTP)], types: HTTP },
+    StdModule {
+        name: "http",
+        module: "std.http",
+        files: &[
+            ("http/http.sg", include_str!("std/http/http.sg"), HTTP),
+            ("http/headers.sg", include_str!("std/http/headers.sg"), &["HttpHeaders", "HttpHeaderError", "HttpMethod", "HttpConnection", "HttpRequest"]),
+            ("http/url.sg", include_str!("std/http/url.sg"), &["Url", "UrlError"]),
+        ],
+        types: &["HttpConnection", "HttpRequest", "HttpOptions", "HttpHeaders", "HttpHeaderError", "HttpMethod", "Url", "UrlError"],
+    },
     StdModule {
         name: "encoding",
         module: "std.encoding",

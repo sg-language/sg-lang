@@ -11,7 +11,9 @@ on 8 December 2026, each marked where it stands: `Url` (proposal 4, choice 3126)
 over when the part started, on 12 December 2026 ([choices 3392 to
 3395](../../decisions/2026-12-12.md#a-template-made-at-once)): the template that `Url` takes comes first, the client
 is built in four layers and four pull requests ([the slices](#the-slices)), and every call takes a token (proposal
-3). The other proposals stand as written.*
+3). The types both sides share were gone over and built in the first pull request ([choices 3405 to
+3409](../../decisions/2026-12-12.md#the-address-the-headers-and-the-method)): a `Url` relative or absolute, read
+strictly and with no user's part, `HttpHeaders`, `HttpMethod`. The other proposals stand as written.*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The client](#the-client) · [Addresses](#addresses) ·
@@ -82,8 +84,10 @@ open: a bound on connections and on their life, a time on every call, and trying
 
 4. **`Url`, a type of `std`.** *Decided before the part started ([choice
    3126](../../decisions/2026-12-08.md#addresses-trying-again-and-what-a-client-may-reach)).* It is read by RFC 3986
-   with `http` and `https` only, a host checked (no space, no `@` in it but the user's place, a port of 1 to
-   65,535). A `Url` made from `$"..."` encodes each value for the place it stands in:
+   with `http` and `https` only, a host checked (a name, four numbers of v4 or v6 in brackets, a port of 1 to
+   65,535), and no user's part: a password in an address reaches logs and histories (choice 3406). A `Url` may be
+   relative, and `base.resolve(relative)` puts it on an absolute one (choice 3405). A `Url` made from `$"..."`
+   encodes each value for the place it stands in:
 
    ```sg
    Url url = $"https://shop.example.com/users/{name}/orders?status={status}"
@@ -93,7 +97,9 @@ open: a bound on connections and on their life, a time on every call, and trying
    It is the template ([choice 3137](../../decisions/2026-12-08.md#a-template-one-feature-for-texts-kept-apart)) of
    [`Message`](localization.md#a-message) and [`SqlText`](sql.md#commands) a third time: a value given to the
    address cannot add a segment, a parameter or a fragment, and cannot change the host, which the template must
-   write or take from a `Url`. A text made while the program runs goes through `Url.parse`, which checks it.
+   write or take from a `Url`. A text made while the program runs goes through `Url.parse`, which checks it. A value
+   that is a whole segment of the path and is `""`, `.` or `..`, which a server reads as another path, is a panic in
+   a template and an error of `url.segment(value)`, the way for a value from a user (choice 3409).
 
 ## Connections
 
@@ -239,7 +245,8 @@ of the breaker come with slice 3; `IConnector`, a program's own transport, `std`
 address it connects to; and the types both sides of HTTP share, `HttpHeaders`, `HttpMethod` and `Url`, the body of
 an answer an `IAsyncReader`. A header is checked on every path.
 
-1. **The client over HTTP/1.1,** in three pull requests (choice 3394): (a) `Url` and the shared types; (b)
+1. **The client over HTTP/1.1,** in three pull requests (choice 3394): (a) `Url` and the shared types, built
+   ([choices 3405 to 3409](../../decisions/2026-12-12.md#the-address-the-headers-and-the-method)); (b)
    `HttpClientConnection<S>`, its limits, its readers fuzzed; (c) `HttpClient`: the pool, `IConnector`, Happy
    Eyeballs, the policy of addresses, which every client names from the first slice on, the handlers, `getJsonAsync`
    and `postJsonAsync`.

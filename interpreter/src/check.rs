@@ -1167,6 +1167,8 @@ fn std_makers(short: &str) -> &'static str {
         "Certificate" => "`Certificate.fromPem(pem)`, which gives every certificate of the text, or `Certificate.fromDer(der)`",
         "Roots" => "`Roots.fromPem(pem)`",
         "TlsStream" => "`TlsStream.connectAsync(tcp, host, options)`, over a stream that is open",
+        "Url" => "`Url url = $\"https://example.com/users/{id}\"`, each value encoded for its place; or `Url.parse(text)` for a text made while the program runs",
+        "HttpHeaders" => "`HttpHeaders.create()`, then `headers.add(name, value)`",
         "Adler32" => "`Adler32()`, then `a.update(bytes)` and `a.value()`; or `Adler32.of(bytes)` at once",
         "DateTime" => "`DateTime.utc(year, month, day, hour, minute, second)`, `DateTime.fromUnixSeconds(n)`",
         _ => STD_MADE_ON_THE_TYPE,

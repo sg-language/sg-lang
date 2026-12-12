@@ -1,0 +1,8 @@
+// A value in the host of a `Url` is refused at every run (choices 3402, 3403): the template
+// writes the host, and no value can change where an address goes.
+
+void main() {
+    var host = "evil.example"
+    Url url = $"https://{host}/orders"
+    print(url)
+}

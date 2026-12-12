@@ -1,0 +1,252 @@
+// The headers and the method of a request, which both sides of HTTP share (choices 3393, 3407 and
+// 3408).
+
+// Why a header was not taken.
+public open enum HttpHeaderError : ICopyable, IEquatable, IFormattable {
+    // The name is empty or holds a character a token does not (RFC 9110, 5.1): a space, `:`, a
+    // control, a byte beyond ASCII.
+    InvalidName
+    // The value holds a control other than a tab: CR, LF and NUL among them, which would end the
+    // header and start another.
+    InvalidValue
+
+    // What is wrong, in words: `the name of a header is not a token`.
+    public void format(read this, ref Formatter f) {
+        match this {
+            InvalidName => f.write("the name of a header is not a token")
+            InvalidValue => f.write("the value of a header holds a control character")
+        }
+    }
+}
+
+// The method of a request (RFC 9110, 9). A method that is not one of these is `Other` with its
+// token, as it is written: methods are told apart by case. More may come, so a `match` outside
+// `std` ends in `_`.
+public open union HttpMethod : IEquatable, IClonable, IFormattable {
+    Get
+    Head
+    Post
+    Put
+    Delete
+    Options
+    Patch
+    // Another method, `PROPFIND`, written as it is sent. A token that is not one is refused when
+    // the request is sent, and a client sends no `CONNECT` and no `TRACE`.
+    Other(string token)
+
+    // The method a token names: `GET` is `Get`, `PROPFIND` is `Other("PROPFIND")`; `null` when the
+    // text is not a token.
+    public HttpMethod? parse(read string token) {
+        if !httpToken(token) {
+            return null
+        }
+        return HttpMethod.of(token)
+    }
+
+    // The method of a token checked already.
+    HttpMethod of(read string token) {
+        match token {
+            "GET" => return HttpMethod.Get
+            "HEAD" => return HttpMethod.Head
+            "POST" => return HttpMethod.Post
+            "PUT" => return HttpMethod.Put
+            "DELETE" => return HttpMethod.Delete
+            "OPTIONS" => return HttpMethod.Options
+            "PATCH" => return HttpMethod.Patch
+            _ => return HttpMethod.Other(token.clone())
+        }
+    }
+
+    // The token, as it is sent: `GET`, `PROPFIND`.
+    public void format(read this, ref Formatter f) {
+        match this {
+            Get => f.write("GET")
+            Head => f.write("HEAD")
+            Post => f.write("POST")
+            Put => f.write("PUT")
+            Delete => f.write("DELETE")
+            Options => f.write("OPTIONS")
+            Patch => f.write("PATCH")
+            Other(token) => f.write(token)
+        }
+    }
+}
+
+// The headers of a request or of an answer, in the order they were added; a name may come more
+// than once. A name is a token and is kept in lower case, as HTTP/2 sends it, and is found in any
+// case; a value is the text between the colon and the end of the line, without the spaces and tabs
+// around it, and holds no control but a tab. What is not a header is refused where it is added, so
+// that a value from a user cannot end a header and start another.
+//
+// A header the connection writes itself (`host`, `content-length`, `transfer-encoding`,
+// `connection`, `upgrade`, `te`, `trailer`, `keep-alive`, `proxy-connection`) is refused when a
+// request is sent.
+public struct HttpHeaders : IClonable, IFormattable {
+    List<string> names
+    List<string> values
+
+    // No headers.
+    public HttpHeaders create() {
+        return HttpHeaders { names = List<string>(), values = List<string>() }
+    }
+
+    // The header added after the others: `headers.add("accept", "text/html")`.
+    public Result<void, HttpHeaderError> add(ref this, read string name, read string value) {
+        var lower = try headerName(name)
+        var kept = try headerValue(value)
+        this.names.add(lower)
+        this.values.add(kept.clone())
+        return Ok()
+    }
+
+    // The header with this value alone: those of the name before are taken away, and the new one
+    // is where the first was, or at the end.
+    public Result<void, HttpHeaderError> set(ref this, read string name, read string value) {
+        var lower = try headerName(name)
+        var kept = try headerValue(value)
+        nint at = -1
+        for i in 0..this.names.length() {
+            if this.names[i] == lower {
+                at = i
+                break
+            }
+        }
+        if at >= 0 {
+            this.values[at] = kept.clone()
+            this.drop(lower, at + 1)
+        }
+        if at < 0 {
+            this.names.add(lower)
+            this.values.add(kept.clone())
+        }
+        return Ok()
+    }
+
+    // The value of the first header of the name, in any case; `null` when there is none.
+    public read string? get(read this, read string name) from this {
+        for i in 0..this.names.length() {
+            if this.names[i].equalsIgnoreAsciiCase(name) {
+                return this.values[i]
+            }
+        }
+        return null
+    }
+
+    // The values of every header of the name, in order.
+    public List<string> getAll(read this, read string name) {
+        var found = List<string>()
+        for i in 0..this.names.length() {
+            if this.names[i].equalsIgnoreAsciiCase(name) {
+                found.add(this.values[i].clone())
+            }
+        }
+        return found
+    }
+
+    // Whether a header has the name.
+    public bool has(read this, read string name) {
+        return this.get(name) is not null
+    }
+
+    // Takes away every header of the name: `true` when there was one.
+    public bool remove(ref this, read string name) {
+        var before = this.names.length()
+        this.drop(name, 0)
+        return this.names.length() < before
+    }
+
+    // Takes away the headers of the name from `from` on, the others kept in their order.
+    void drop(ref this, read string name, nint from) {
+        var kept = from
+        for i in from..this.names.length() {
+            if this.names[i].equalsIgnoreAsciiCase(name) {
+                continue
+            }
+            if kept != i {
+                this.names[kept] = this.names[i].clone()
+                this.values[kept] = this.values[i].clone()
+            }
+            kept += 1
+        }
+        while this.names.length() > kept {
+            _ = this.names.removeLast()
+            _ = this.values.removeLast()
+        }
+    }
+
+    // How many headers there are.
+    public nint count(read this) {
+        return this.names.length()
+    }
+
+    // The name of header `i`, in lower case; a panic outside `0..count()`.
+    public read string name(read this, nint i) from this {
+        return this.names[i]
+    }
+
+    // The value of header `i`; a panic outside `0..count()`.
+    public read string value(read this, nint i) from this {
+        return this.values[i]
+    }
+
+    // Each header on a line of its own, `name: value`.
+    public void format(read this, ref Formatter f) {
+        for i in 0..this.names.length() {
+            if i > 0 {
+                f.write('\n')
+            }
+            f.write($"{this.names[i]}: {this.values[i]}")
+        }
+    }
+}
+
+// Whether a text is a token of RFC 9110 (5.6.2): one character at least, each a letter, a digit or
+// one of ``!#$%&'*+-.^_`|~``.
+bool httpToken(read string text) {
+    if text.length() == 0 {
+        return false
+    }
+    for at in 0..text.length() {
+        var c = text[at]
+        if c.isAsciiAlphanumeric() {
+            continue
+        }
+        match c {
+            '!' or '#' or '$' or '%' or '&' or '\'' or '*' or '+' or '-' or '.' or '^' or '_' or '`' or '|' or '~' => continue
+            _ => return false
+        }
+    }
+    return true
+}
+
+// The name in lower case, or `InvalidName`.
+Result<string, HttpHeaderError> headerName(read string name) {
+    if !httpToken(name) {
+        return Error(HttpHeaderError.InvalidName)
+    }
+    var lower = string.withCapacity(name.length())
+    for at in 0..name.length() {
+        lower.write((char)name[at].toAsciiLower())
+    }
+    return Ok(lower)
+}
+
+// The value without the spaces and tabs around it, or `InvalidValue` for a control other than a
+// tab (RFC 9110, 5.5).
+Result<read string, HttpHeaderError> headerValue(read string value) from value {
+    for at in 0..value.length() {
+        var c = value[at]
+        if (c < 0x20 && c != '\t') || c == 0x7f {
+            return Error(HttpHeaderError.InvalidValue)
+        }
+    }
+    nint start = 0
+    var end = value.length()
+    while start < end && (value[start] == ' ' || value[start] == '\t') {
+        start += 1
+    }
+    while end > start && (value[end - 1] == ' ' || value[end - 1] == '\t') {
+        end -= 1
+    }
+    return Ok(value[start..end])
+}

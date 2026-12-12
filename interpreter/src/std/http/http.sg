@@ -71,9 +71,10 @@ public struct HttpOptions : ICopyable {
 public struct HttpRequest<from conn, S> where S : IStream {
     read HttpConnection<S> conn
 
-    // `GET`, `POST`: a token, as the request wrote it.
-    public read string method(read this) from conn {
-        return httpText(this.conn.block[this.conn.start..this.conn.marks[0]])
+    // The method: `Get`, `Post`, or `Other` with the token as the request wrote it (`PROPFIND`),
+    // which is the one method that is copied (choice 3408).
+    public HttpMethod method(read this) {
+        return HttpMethod.of(httpText(this.conn.block[this.conn.start..this.conn.marks[0]]))
     }
 
     // What the request asks for: `/path?query` for most, as it was written, not decoded.

@@ -1293,3 +1293,10 @@ template](../../design/directions/foundation/template.md) ([choices 3392 and 339
 template, `text` for each piece and `value<T>` for each value with the record of its place, `join` for a value of
 the struct itself, then `end`, interpreted and compiled. Outside the struct's module only the compiler calls them.
 
+
+Its first pull request brings the types both sides of HTTP share ([choices 3405 to
+3409](../../design/decisions/2026-12-12.md#the-address-the-headers-and-the-method)): `Url`, absolute or relative,
+read strictly with no user's part and a v4 host written one way, made from a template with each value encoded for
+its place, a value in the host or a whole segment `..` a panic, `segment` and `query` for an address put together
+while the program runs, `resolve` by RFC 3986; `HttpHeaders`, whose `add` and `set` refuse a CR or an LF in a
+value; and `HttpMethod`, which the server's `request.method()` gives.

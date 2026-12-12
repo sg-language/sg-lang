@@ -1,0 +1,142 @@
+// `Url`: an address read by `parse` (choices 3126, 3406), made from a template with each value
+// encoded for its place (3403, 3409), relative and resolved (3405), and put together by `segment`
+// and `query`.
+
+void show(read string text) {
+    match Url.parse(text) {
+        Ok(url) => print($"{text} -> {url} [{url.scheme()}|{url.host()}|{url.port()}|{url.path()}|{url.queryText()}|{url.fragment()}] absolute {url.isAbsolute()}")
+        Error(error) => print($"{text} -> {error}")
+    }
+}
+
+Url parsed(read string text) {
+    match Url.parse(text) {
+        Ok(url) => return url
+        Error(error) => panic($"{text}: {error}")
+    }
+}
+
+void main() {
+    print("-- read")
+    show("https://shop.example.com/users/7/orders?status=open#top")
+    show("HTTP://Shop.Example.COM")
+    show("https://shop.example.com:443/")
+    show("http://shop.example.com:80/a")
+    show("http://shop.example.com:8080/a")
+    show("https://10.0.0.1/")
+    show("https://[::1]:8443/x")
+    show("https://[2001:DB8::A]/")
+    show("https://my_host.example/")
+    show("orders/7?x=1")
+    show("/orders/7")
+    show("?page=2")
+    show("#part")
+    show("")
+    show("https://a.example/p%2Fq?x=%26#f?g")
+    show("https://a.example/@me")
+
+    print("-- refused")
+    show("ftp://example.com/")
+    show("javascript:alert(1)")
+    show("https:example.com")
+    show("https://user:secret@example.com/")
+    show("https://user@example.com/")
+    show("https:///path")
+    show("https://example.com:0/")
+    show("https://example.com:65536/")
+    show("https://example.com:/")
+    show("https://example.com:8x/")
+    show("https://127.1/")
+    show("https://0x7f.0.0.1/")
+    show("https://0177.0.0.1/")
+    show("https://2130706433/")
+    show("https://1.2.3.4.5/")
+    show("https://a.0x10/")
+    show("https://a..example/")
+    show("https://a.example./")
+    show("https://[fe80::1%25en0]/")
+    show("https://[::1/")
+    show("https://[1.2.3.4]/")
+    show("https://ex ample.com/")
+    show("https://example.com/a b")
+    show("https://example.com/a\\b")
+    show("https://example.com/<a>")
+    show("https://example.com/%zz")
+    show("https://example.com/%4")
+    show("https://example.com/ç")
+    show("https://example.com/a[1]")
+    show("https://example.com/#a#b")
+    show("https://exa%6Dple.com/")
+    show("//evil.example/x")
+    show(":x")
+
+    print("-- a template")
+    var name = "a/../b"
+    var status = "x&admin=1 #"
+    Url url = $"https://shop.example.com/users/{name}/orders?status={status}&n={7}#{"a b"}"
+    print(url)
+    print(url.path())
+    print(url.queryText())
+    print(url.fragment())
+    double price = 3.14159
+    Url priced = $"https://shop.example.com/items?max={price:F2}"
+    print(priced)
+    Url file = $"https://shop.example.com/files/{".."}.json"
+    print(file)
+    Url dotted = $"https://shop.example.com/v/{"1.2"}/x"
+    print(dotted)
+    Url relative = $"orders/{name}"
+    print($"{relative} absolute {relative.isAbsolute()}")
+    var api = parsed("https://pay.example.com/v2/?ignored=1#gone")
+    Url charge = $"{api}charges/{7}"
+    print(charge)
+    Url next = $"https://shop.example.com/login?next={charge}"
+    print(next)
+    Url port = $"http://localhost:8080/{1}"
+    print($"{port} {port.port()}")
+
+    print("-- resolve")
+    var base = parsed("https://a.example/b/c/d;p?q")
+    var relatives = List<string> { "g", "./g", "g/", "/g", "?y", "g?y", "#s", "g#s", "g?y#s", ";x", "g;x", "", ".", "./", "..", "../", "../g", "../..", "../../", "../../g", "../../../g", "/./g", "/../g", "g.", ".g", "g..", "..g", "./../g", "./g/.", "g/./h", "g/../h", "g;x=1/./y", "g;x=1/../y", "https://other.example/x" }
+    for text in read relatives {
+        print($"{text} -> {base.resolve(parsed(text))}")
+    }
+    var root = parsed("https://a.example")
+    print(root.resolve(parsed("x/y")))
+
+    print("-- segment and query")
+    var users = parsed("https://a.example/users?sort=name#top")
+    match users.segment("a/b c") {
+        Ok(one) => print(one)
+        Error(error) => print(error)
+    }
+    match users.segment(42) {
+        Ok(one) => print(one)
+        Error(error) => print(error)
+    }
+    var bads = List<string> { "", ".", ".." }
+    for bad in read bads {
+        match users.segment(bad) {
+            Ok(one) => print(one)
+            Error(error) => print($"'{bad}': {error}")
+        }
+    }
+    match parsed("https://a.example/").segment("x") {
+        Ok(one) => print(one)
+        Error(error) => print(error)
+    }
+    match parsed("").segment("x") {
+        Ok(one) => print(one)
+        Error(error) => print(error)
+    }
+    print(users.query("q", "a&b=c d"))
+    print(parsed("https://a.example/").query("page", 2).query("size", 10))
+    print(parsed("https://a.example/?").query("x", "y"))
+
+    print("-- equal")
+    Url made = $"HTTPS://A.example:443/{"x"}"
+    print(made == parsed("https://a.example/x"))
+    print(made == parsed("https://a.example/y"))
+    var copy = made.clone()
+    print(copy == made)
+}

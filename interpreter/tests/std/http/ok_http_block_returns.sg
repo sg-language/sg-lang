@@ -154,7 +154,7 @@ async Result<void, IoError> serve(Script stream) {
     while try await conn.receiveHeadAsync() {
         var req = conn.request()
         var path = req.target().clone()
-        var method = req.method().clone()
+        var method = req.method()
         var size = (nint)0
         if req.hasBody() {
             if !try await conn.receiveBodyAsync() {
@@ -184,7 +184,7 @@ Result<void, IoError> serveWaiting(Script stream) {
     var conn = HttpConnection(stream)
     while try conn.receiveHead() {
         var path = conn.request().target().clone()
-        var method = conn.request().method().clone()
+        var method = conn.request().method()
         print($"{method} {path}, waiting")
         if path == "/large" {
             try conn.respond(200, "text/plain", "y".repeat(20000).asBytes())

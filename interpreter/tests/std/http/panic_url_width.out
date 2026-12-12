@@ -1,0 +1,4 @@
+panic: the value {7} of a `Url` takes no width
+  --> http/panic_url_width.sg:4:49
+ 4 |     Url url = $"https://shop.example.com/items/{7,4}"
+   |                                                 ^

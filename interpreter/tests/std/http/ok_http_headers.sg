@@ -1,0 +1,85 @@
+// `HttpHeaders` (choice 3407): names kept in lower case and found in any case, values without the
+// spaces around them, and a name or a value that is not a header refused where it is added, so that
+// a value from a user cannot end a header and start another. `HttpMethod` (3408).
+
+Result<void, HttpHeaderError> fill(ref HttpHeaders headers) {
+    try headers.add("Accept", "text/html")
+    try headers.add("X-Trace", "  a\tb  ")
+    try headers.add("accept", "application/json")
+    try headers.add("Set-Cookie", "a=1")
+    return Ok()
+}
+
+void tryAdd(ref HttpHeaders headers, read string name, read string value) {
+    match headers.add(name, value) {
+        Ok() => print($"added [{name}]")
+        Error(error) => print($"[{name}]: {error}")
+    }
+}
+
+void main() {
+    var headers = HttpHeaders.create()
+    match fill(ref headers) {
+        Ok() => {}
+        Error(error) => print(error)
+    }
+    print(headers)
+    print($"count {headers.count()}")
+    print(headers.get("ACCEPT") ?? "none")
+    print(headers.get("x-trace") ?? "none")
+    print(headers.get("missing") ?? "none")
+    for value in read headers.getAll("Accept") {
+        print($"accept: {value}")
+    }
+    print($"has {headers.has("set-cookie")} {headers.has("cookie")}")
+
+    print("-- set")
+    match headers.set("ACCEPT", "*/*") {
+        Ok() => {}
+        Error(error) => print(error)
+    }
+    print(headers)
+    match headers.set("New", "1") {
+        Ok() => {}
+        Error(error) => print(error)
+    }
+    print($"{headers.name(3)}: {headers.value(3)}")
+
+    print("-- remove")
+    print(headers.remove("x-TRACE"))
+    print(headers.remove("x-trace"))
+    print(headers)
+
+    print("-- refused")
+    tryAdd(ref headers, "", "x")
+    tryAdd(ref headers, "a b", "x")
+    tryAdd(ref headers, "a:b", "x")
+    tryAdd(ref headers, "naïve", "x")
+    tryAdd(ref headers, "x-a", "one\r\nx-admin: true")
+    tryAdd(ref headers, "x-a", "one\nx")
+    tryAdd(ref headers, "x-a", "nul\0")
+    tryAdd(ref headers, "x-a", "del\u{7f}")
+    tryAdd(ref headers, "x-a", "café")
+    tryAdd(ref headers, "x-b", "")
+    tryAdd(ref headers, "!#$%&'*+-.^_`|~09az", "token")
+    print(headers.count())
+    var copy = headers.clone()
+    print(copy.count())
+
+    print("-- methods")
+    var names = List<string> { "GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS", "PATCH", "PROPFIND", "get", "BAD METHOD", "" }
+    for name in read names {
+        var method = HttpMethod.parse(name)
+        if method is not null {
+            print($"{name} -> {method} {method == HttpMethod.Get}")
+        } else {
+            print($"{name} -> not a token")
+        }
+    }
+    var other = HttpMethod.Other("PROPFIND".clone())
+    print(other == HttpMethod.parse("PROPFIND"))
+    match other {
+        Other(token) => print(token)
+        _ => print("known")
+    }
+}

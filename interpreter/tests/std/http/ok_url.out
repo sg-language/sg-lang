@@ -1,0 +1,114 @@
+-- read
+https://shop.example.com/users/7/orders?status=open#top -> https://shop.example.com/users/7/orders?status=open#top [https|shop.example.com|443|/users/7/orders|status=open|top] absolute true
+HTTP://Shop.Example.COM -> http://shop.example.com/ [http|shop.example.com|80|/||] absolute true
+https://shop.example.com:443/ -> https://shop.example.com/ [https|shop.example.com|443|/||] absolute true
+http://shop.example.com:80/a -> http://shop.example.com/a [http|shop.example.com|80|/a||] absolute true
+http://shop.example.com:8080/a -> http://shop.example.com:8080/a [http|shop.example.com|8080|/a||] absolute true
+https://10.0.0.1/ -> https://10.0.0.1/ [https|10.0.0.1|443|/||] absolute true
+https://[::1]:8443/x -> https://[::1]:8443/x [https|::1|8443|/x||] absolute true
+https://[2001:DB8::A]/ -> https://[2001:db8::a]/ [https|2001:db8::a|443|/||] absolute true
+https://my_host.example/ -> https://my_host.example/ [https|my_host.example|443|/||] absolute true
+orders/7?x=1 -> orders/7?x=1 [||0|orders/7|x=1|] absolute false
+/orders/7 -> /orders/7 [||0|/orders/7||] absolute false
+?page=2 -> ?page=2 [||0||page=2|] absolute false
+#part -> #part [||0|||part] absolute false
+ ->  [||0|||] absolute false
+https://a.example/p%2Fq?x=%26#f?g -> https://a.example/p%2Fq?x=%26#f?g [https|a.example|443|/p%2Fq|x=%26|f?g] absolute true
+https://a.example/@me -> https://a.example/@me [https|a.example|443|/@me||] absolute true
+-- refused
+ftp://example.com/ -> the scheme is not http or https
+javascript:alert(1) -> the scheme is not http or https
+https:example.com -> the scheme is not http or https
+https://user:secret@example.com/ -> an address has no user's part
+https://user@example.com/ -> an address has no user's part
+https:///path -> the host is not one
+https://example.com:0/ -> the port is not a number from 1 to 65535
+https://example.com:65536/ -> the port is not a number from 1 to 65535
+https://example.com:/ -> the port is not a number from 1 to 65535
+https://example.com:8x/ -> the port is not a number from 1 to 65535
+https://127.1/ -> the host is not one
+https://0x7f.0.0.1/ -> the host is not one
+https://0177.0.0.1/ -> the host is not one
+https://2130706433/ -> the host is not one
+https://1.2.3.4.5/ -> the host is not one
+https://a.0x10/ -> the host is not one
+https://a..example/ -> the host is not one
+https://a.example./ -> the host is not one
+https://[fe80::1%25en0]/ -> the host is not one
+https://[::1/ -> the host is not one
+https://[1.2.3.4]/ -> the host is not one
+https://ex ample.com/ -> a character an address does not hold
+https://example.com/a b -> a character an address does not hold
+https://example.com/a\b -> a character an address does not hold
+https://example.com/<a> -> a character an address does not hold
+https://example.com/%zz -> a % without two hex digits
+https://example.com/%4 -> a % without two hex digits
+https://example.com/ç -> a character an address does not hold
+https://example.com/a[1] -> a character an address does not hold
+https://example.com/#a#b -> a character an address does not hold
+https://exa%6Dple.com/ -> the host is not one
+//evil.example/x -> the host is not one
+:x -> the scheme is not http or https
+-- a template
+https://shop.example.com/users/a%2F..%2Fb/orders?status=x%26admin%3D1%20%23&n=7#a%20b
+/users/a%2F..%2Fb/orders
+status=x%26admin%3D1%20%23&n=7
+a%20b
+https://shop.example.com/items?max=3.14
+https://shop.example.com/files/...json
+https://shop.example.com/v/1.2/x
+orders/a%2F..%2Fb absolute false
+https://pay.example.com/v2/charges/7
+https://shop.example.com/login?next=https%3A%2F%2Fpay.example.com%2Fv2%2Fcharges%2F7
+http://localhost:8080/1 8080
+-- resolve
+g -> https://a.example/b/c/g
+./g -> https://a.example/b/c/g
+g/ -> https://a.example/b/c/g/
+/g -> https://a.example/g
+?y -> https://a.example/b/c/d;p?y
+g?y -> https://a.example/b/c/g?y
+#s -> https://a.example/b/c/d;p?q#s
+g#s -> https://a.example/b/c/g#s
+g?y#s -> https://a.example/b/c/g?y#s
+;x -> https://a.example/b/c/;x
+g;x -> https://a.example/b/c/g;x
+ -> https://a.example/b/c/d;p?q
+. -> https://a.example/b/c/
+./ -> https://a.example/b/c/
+.. -> https://a.example/b/
+../ -> https://a.example/b/
+../g -> https://a.example/b/g
+../.. -> https://a.example/
+../../ -> https://a.example/
+../../g -> https://a.example/g
+../../../g -> https://a.example/g
+/./g -> https://a.example/g
+/../g -> https://a.example/g
+g. -> https://a.example/b/c/g.
+.g -> https://a.example/b/c/.g
+g.. -> https://a.example/b/c/g..
+..g -> https://a.example/b/c/..g
+./../g -> https://a.example/b/g
+./g/. -> https://a.example/b/c/g/
+g/./h -> https://a.example/b/c/g/h
+g/../h -> https://a.example/b/c/h
+g;x=1/./y -> https://a.example/b/c/g;x=1/y
+g;x=1/../y -> https://a.example/b/c/y
+https://other.example/x -> https://other.example/x
+https://a.example/x/y
+-- segment and query
+https://a.example/users/a%2Fb%20c?sort=name#top
+https://a.example/users/42?sort=name#top
+'': a segment of the path is empty, . or ..
+'.': a segment of the path is empty, . or ..
+'..': a segment of the path is empty, . or ..
+https://a.example/x
+x
+https://a.example/users?sort=name&q=a%26b%3Dc%20d#top
+https://a.example/?page=2&size=10
+https://a.example/?x=y
+-- equal
+true
+false
+true

@@ -30,7 +30,7 @@ a stream (`IReader`, `IWriter`). The rest is kept by subject in modules inside i
 | `std.json` | JSON: `Json`, `JsonValue`, `JsonObject`, `JsonReader` |
 | `std.regex` | Regular expressions: `Regex`, `RegexMatch`, `RegexCaptures` |
 | `std.compression` | DEFLATE, zlib, gzip and zip archives: `Gzip`, `Zlib`, `ZipReader`, `ZipWriter` |
-| `std.http` | The server's side of HTTP/1.1: `HttpConnection`, `HttpRequest` |
+| `std.http` | The server's side of HTTP/1.1: `HttpConnection`, `HttpRequest`; and what both sides share: `Url`, `HttpHeaders`, `HttpMethod` |
 | `std.encoding` | Hex, Base64 and percent: `Hex`, `Base64`, `Percent`; the model every format implements: `IEncoder`, `IDecoder`, `ILendingDecoder` |
 | `std.commandline` | The command line: `CommandLine`, `CommandLineArguments` |
 | `std.sql` | The contracts of a database: `Sql`, `IDriver`, `IConnection`, `IRows` |

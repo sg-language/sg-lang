@@ -1,0 +1,5 @@
+https://shop.example.com/..x/orders
+panic: the value {a} of a `Url` is a whole segment of the path, and is `..`, which a server reads as another path
+  --> http/panic_url_dot_segment_of_two.sg:10:15
+ 10 |     Url url = $"https://shop.example.com/{a}{b}/orders"
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
