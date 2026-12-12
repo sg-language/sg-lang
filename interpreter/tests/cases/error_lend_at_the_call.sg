@@ -104,6 +104,55 @@ void chosenByTest() {
     show(s.length() > 2 ? s : t)
 }
 
+// The hint for a value chosen with `??` writes the word in front of each value that can be
+// lent, which looks at them: `read (maybe ?? s)` would take what the two hold. A text written
+// out needs none; a value with no name on the right, a `Result` on the left and a number keep
+// the parentheses.
+string? find() {
+    return null
+}
+
+Result<string, string> load() {
+    return Error("nothing".clone())
+}
+
+void chosenWithAText() {
+    string? maybe = null
+    show(maybe ?? "none")
+}
+
+void chosenFromACall() {
+    string s = "one"
+    show(find() ?? s)
+}
+
+void chosenTwice() {
+    string s = "one"
+    string? maybe = null
+    string? other = null
+    show(maybe ?? other ?? s)
+}
+
+void chosenOrLeft() {
+    string? maybe = null
+    show(maybe ?? return)
+}
+
+void chosenWithAValueMade() {
+    string? maybe = null
+    show(maybe ?? make())
+}
+
+void chosenFromAResult() {
+    string s = "one"
+    show(load() ?? s)
+}
+
+void chosenNumber() {
+    int? few = null
+    weigh(few ?? 0)
+}
+
 void main() {
     besideRef()
 }

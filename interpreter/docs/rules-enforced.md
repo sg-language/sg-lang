@@ -174,6 +174,10 @@ behind them is in [`design/decisions/`](../../design/decisions/README.md).
   (`a ?? b`, `c ? a : b`, `match`) the word says which of them are looked at, and after the `...` of a function
   of C it says how the value goes. A value given to a `ref` parameter needs `ref` written: `grow(xs)` is an
   error whose hint is `grow(ref xs)` (3354 to 3360).
+- A `read` in front of a value that is only looked at where it is written is the same error, with the same fix:
+  a side of an operator (`a == b`, not `read a == read b`), the right of `+=`, the value `is` tests, a value
+  shown in `$"..."`, an index, an end of a range, a condition, the value a method is called on. The key of an
+  index of a `HashMap` is lent as an argument is: `ages[name]`, not `ages[read name]` (3361, 3362).
 - While a variable holds a borrow and is still used later, what it borrowed from cannot be changed, moved or
   lent as `ref`; with a `ref` borrow it cannot be touched at all. The error shows where the borrow was taken.
   After the last use of the variable the place is free again. The same place cannot be lent twice in one call

@@ -3,5 +3,5 @@ void main() {
     var prices = HashMap<string, int>()
     prices.add("çay", 5)
     var wanted = "a `apple` from std.IoError"
-    print(prices[read wanted])
+    print(prices[wanted])
 }

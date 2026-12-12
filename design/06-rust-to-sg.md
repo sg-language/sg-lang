@@ -328,7 +328,7 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 |---|---|---|---|
 | move on assignment and call | the same | built | A use after a move is an error that shows both places |
 | `x.clone()` | `x.clone()` | built | |
-| `f(&x)`, `f(&mut x)` | `f(x)`, `f(ref x)` | built | What a `read T` parameter takes is lent with no word, since the parameter says it, and `read` written there is an error with its fix; `ref` is written at the call. The same where a `read T` is returned, given to a field or an item, or carried by a variant (`return this.name`, `View { text = name }`). Where a value is chosen the word says which are looked at: `f(read a ?? read b)` (3354 to 3360) |
+| `f(&x)`, `f(&mut x)` | `f(x)`, `f(ref x)` | built | What a `read T` parameter takes is lent with no word, since the parameter says it, and `read` written there is an error with its fix; `ref` is written at the call. The same where a `read T` is returned, given to a field or an item, or carried by a variant (`return this.name`, `View { text = name }`). Where a value is chosen the word says which are looked at: `f(read a ?? read b)` (3354 to 3360). A map is indexed the same way, `map[&key]` is `map[key]` (3362), and what an operator, `is`, `$"..."`, an index or a condition only looks at has no word in front of it, as `a == b` has no `&` in Rust (3361) |
 | `let b = &x;`, `let b = &mut x;` | `var b = read x`, `var b = ref x` | built | A variable that keeps a borrow says so where it is made and where it is changed (`b = read y`) |
 | `&T`, `&mut T` | `read T`, `ref T` | built | |
 | `'a`, `fn f<'a>(a: &'a str) -> &'a str` | `read string f(read string a) from a` | built | Only a returned borrow names where it comes from |

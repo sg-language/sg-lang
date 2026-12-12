@@ -48,4 +48,8 @@ given where a `read T` is declared (a parameter, what a function returns, a fiel
 written, and the word in front of it is an error that carries its fix. It stays in a declaration, in a variable
 that keeps a borrow, where a value chooses between values and after the `...` of a function of C ([Lent where it
 is declared](rules/ownership.md#lent-where-it-is-declared)). The cost: a call no longer shows that a variable is
-only looked at; the parameter says it, and `ref` still shows what a call may change.
+only looked at; the parameter says it, and `ref` still shows what a call may change. The same day (choices 3361
+and 3362) the word left the key of an index of a `HashMap`, `ages[read name]`, and became the same error in
+front of a value that is only looked at where it is written, where it had been taken and said nothing:
+`read a == read b`, `read kept is Error(_)`, `if read ready` ([Looked at where it is
+written](decisions/2026-12-12.md#looked-at-where-it-is-written)).

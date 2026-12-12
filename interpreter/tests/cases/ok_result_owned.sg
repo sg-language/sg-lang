@@ -149,7 +149,7 @@ Result<void, string> main() {
     if kept is Ok(config) {
         print(config.name)
     }
-    if read kept is Error(_) {
+    if kept is Error(_) {
         print("not reached")
     }
     Result<Config, LoadError> large = load("x", 500)

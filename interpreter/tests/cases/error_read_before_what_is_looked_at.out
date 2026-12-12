@@ -1,0 +1,197 @@
+error: `==` only looks at its sides, so `read` is not written in front of it
+  --> error_read_before_what_is_looked_at.sg:33:11
+ 33 |     print(read a == read b)
+    |           ^^^^^^
+  hint: `a`
+
+error: `<` only looks at its sides, so `read` is not written in front of it
+  --> error_read_before_what_is_looked_at.sg:39:15
+ 39 |     print(a < read b)
+    |               ^^^^^^
+  hint: `b`
+
+error: `==` only looks at its sides, so `read` is not written in front of it
+  --> error_read_before_what_is_looked_at.sg:45:11
+ 45 |     print(read ada == twin)
+    |           ^^^^^^^^
+  hint: `ada`
+
+error: `+` only looks at its sides, so `read` is not written in front of it
+  --> error_read_before_what_is_looked_at.sg:50:11
+ 50 |     print(read n + 1)
+    |           ^^^^^^
+  hint: `n`
+
+error: `<<` only looks at its sides, so `read` is not written in front of it
+  --> error_read_before_what_is_looked_at.sg:55:16
+ 55 |     print(1 << read n)
+    |                ^^^^^^
+  hint: `n`
+
+error: `&&` only looks at its sides, so `read` is not written in front of it
+  --> error_read_before_what_is_looked_at.sg:61:11
+ 61 |     print(read ready && done)
+    |           ^^^^^^^^^^
+  hint: `ready`
+
+error: `||` only looks at its sides, so `read` is not written in front of it
+  --> error_read_before_what_is_looked_at.sg:67:20
+ 67 |     print(ready || read done)
+    |                    ^^^^^^^^^
+  hint: `done`
+
+error: `-` only looks at its value, so `read` is not written in front of it
+  --> error_read_before_what_is_looked_at.sg:72:12
+ 72 |     print(-read n)
+    |            ^^^^^^
+  hint: `n`
+
+error: `!` only looks at its value, so `read` is not written in front of it
+  --> error_read_before_what_is_looked_at.sg:77:12
+ 77 |     print(!read ready)
+    |            ^^^^^^^^^^
+  hint: `ready`
+
+error: `~` only looks at its value, so `read` is not written in front of it
+  --> error_read_before_what_is_looked_at.sg:82:12
+ 82 |     print(~read bits)
+    |            ^^^^^^^^^
+  hint: `bits`
+
+error: `+=` only looks at the value on its right, so `read` is not written in front of it
+  --> error_read_before_what_is_looked_at.sg:88:14
+ 88 |     total += read n
+    |              ^^^^^^
+  hint: `n`
+
+error: `<<=` only looks at the value on its right, so `read` is not written in front of it
+  --> error_read_before_what_is_looked_at.sg:95:14
+ 95 |     bits <<= read n
+    |              ^^^^^^
+  hint: `n`
+
+error: `is` only looks at the value it tests, so `read` is not written in front of it
+  --> error_read_before_what_is_looked_at.sg:101:8
+ 101 |     if read kept is Error(_) {
+     |        ^^^^^^^^^
+  hint: `kept`
+
+error: `is` only looks at the value it tests, so `read` is not written in front of it
+  --> error_read_before_what_is_looked_at.sg:108:11
+ 108 |     print(read maybe is null)
+     |           ^^^^^^^^^^
+  hint: `maybe`
+
+error: `is` only looks at the value it tests, so `read` is not written in front of it
+  --> error_read_before_what_is_looked_at.sg:113:11
+ 113 |     print(read maybe is not null)
+     |           ^^^^^^^^^^
+  hint: `maybe`
+
+error: `is` only looks at the value it tests, so `read` is not written in front of it
+  --> error_read_before_what_is_looked_at.sg:118:8
+ 118 |     if read both is (n, "two") {
+     |        ^^^^^^^^^
+  hint: `both`
+
+error: `$"..."` only looks at what it shows, so `read` is not written in front of it
+  --> error_read_before_what_is_looked_at.sg:125:20
+ 125 |     print($"hello {read name}")
+     |                    ^^^^^^^^^
+  hint: `name`
+
+error: an index is only looked at, so `read` is not written in front of it
+  --> error_read_before_what_is_looked_at.sg:131:17
+ 131 |     print(names[read at])
+     |                 ^^^^^^^
+  hint: `at`
+
+error: the start of the range is only looked at, so `read` is not written in front of it
+  --> error_read_before_what_is_looked_at.sg:137:16
+ 137 |     print(text[read from..3])
+     |                ^^^^^^^^^
+  hint: `from`
+
+error: the end of the range is only looked at, so `read` is not written in front of it
+  --> error_read_before_what_is_looked_at.sg:143:19
+ 143 |     print(text[1..read to])
+     |                   ^^^^^^^
+  hint: `to`
+
+error: the count from the end is only looked at, so `read` is not written in front of it
+  --> error_read_before_what_is_looked_at.sg:149:19
+ 149 |     print(text[..^read back])
+     |                   ^^^^^^^^^
+  hint: `back`
+
+error: a `for` only looks at the ends of its range, so `read` is not written in front of it
+  --> error_read_before_what_is_looked_at.sg:154:14
+ 154 |     for i in read from..3 {
+     |              ^^^^^^^^^
+  hint: `from`
+
+error: a `for` only looks at the ends of its range, so `read` is not written in front of it
+  --> error_read_before_what_is_looked_at.sg:161:17
+ 161 |     for i in 0..read count {
+     |                 ^^^^^^^^^^
+  hint: `count`
+
+error: a method is lent the value it is called on, so `read` is not written in front of it
+  --> error_read_before_what_is_looked_at.sg:168:11
+ 168 |     print((read name).length())
+     |           ^^^^^^^^^^^
+  hint: `(name)`
+
+error: an argument given to a `read string` parameter is lent, so `read` is not written in front of it
+  --> error_read_before_what_is_looked_at.sg:173:10
+ 173 |     show((read name))
+     |          ^^^^^^^^^^^
+  hint: `(name)`
+
+error: a condition is only looked at, so `read` is not written in front of it
+  --> error_read_before_what_is_looked_at.sg:178:8
+ 178 |     if read ready {
+     |        ^^^^^^^^^^
+  hint: `ready`
+
+error: a condition is only looked at, so `read` is not written in front of it
+  --> error_read_before_what_is_looked_at.sg:185:11
+ 185 |     while read ready {
+     |           ^^^^^^^^^^
+  hint: `ready`
+
+error: a condition is only looked at, so `read` is not written in front of it
+  --> error_read_before_what_is_looked_at.sg:192:11
+ 192 |     print(read ready ? 1 : 2)
+     |           ^^^^^^^^^^
+  hint: `ready`
+
+error: a condition is only looked at, so `read` is not written in front of it
+  --> error_read_before_what_is_looked_at.sg:199:16
+ 199 |         3 when read ready => print("three")
+     |                ^^^^^^^^^^
+  hint: `ready`
+
+error: a key that an index looks up is lent, so `read` is not written in front of it
+  --> error_read_before_what_is_looked_at.sg:207:16
+ 207 |     print(ages[read name])
+     |                ^^^^^^^^^
+  hint: `name`
+
+error: a key that an index looks up is lent, so `read` is not written in front of it
+  --> error_read_before_what_is_looked_at.sg:213:10
+ 213 |     ages[read name] = 37
+     |          ^^^^^^^^^
+  hint: `name`
+
+error: a key that an index looks up is lent, so `read` is not written in front of it
+  --> error_read_before_what_is_looked_at.sg:219:10
+ 219 |     ages[read name] += 1
+     |          ^^^^^^^^^
+  hint: `name`
+
+error: an index is only looked at, so `read` is not written in front of it
+  --> error_read_before_what_is_looked_at.sg:225:19
+ 225 |     print(squares[read three])
+     |                   ^^^^^^^^^^
+  hint: `three`

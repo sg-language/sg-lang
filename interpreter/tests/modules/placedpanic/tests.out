@@ -87,8 +87,8 @@ panic: -21 is below zero
 FAIL  format: a key that is not in the map
 panic: -22 is below zero
   --> placedpanic/main.sg:133:11
- 133 |     print(counts[read Label { id = -22 }])
-     |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 133 |     print(counts[Label { id = -22 }])
+     |           ^^^^^^^^^^^^^^^^^^^^^^^^^^
 FAIL  format: in an async function
 panic: -23 is below zero
   --> placedpanic/main.sg:30:21

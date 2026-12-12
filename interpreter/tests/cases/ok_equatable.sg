@@ -58,7 +58,6 @@ void main() {
     var nomad = User { name = "ada", home = null }
     print(ada == twin)
     print(ada == nomad)
-    print(read ada == read twin)
 
     var error = StockError.NotFound("K-1")
     print(error == StockError.NotFound("K-1"))

@@ -70,7 +70,7 @@ void main() {
                 if m.there[k] {
                     small[((uint)k).wrappingMultiply(2654435761)] = v
                     wide[(long)k * -7919] = v
-                    texts[read named(k)] = v
+                    texts[named(k)] = v
                 } else {
                     small.add(((uint)k).wrappingMultiply(2654435761), v)
                     wide.add((long)k * -7919, v)

@@ -1,0 +1,230 @@
+// What is only looked at where it is written is not lent with a word: the sides of an operator,
+// the value `is` tests, a value shown in `$"..."`, an index, an end of a range, a condition and
+// the value a method is called on. A `read` in front of one is the mistake of a `read` at a
+// call (`error_read_at_the_call`), with the same fix. The key of an index of a `HashMap` is
+// lent as a method that looks it up is lent it, so the word is not written there either.
+struct Tag : IEquatable, IComparable {
+    string text
+    int weight
+
+    bool equals(read this, read Tag other) {
+        return this.text == other.text
+    }
+
+    int compare(read this, read Tag other) {
+        return this.weight.compare(other.weight)
+    }
+}
+
+void show(read string text) {
+    print(text)
+}
+
+Result<string, string> load(int at) {
+    if at > 2 {
+        return Ok("loaded".clone())
+    }
+    return Error("nothing".clone())
+}
+
+void bothSides() {
+    string a = "one"
+    string b = "two"
+    print(read a == read b)
+}
+
+void theRightSide() {
+    string a = "one"
+    string b = "two"
+    print(a < read b)
+}
+
+void ofAStruct() {
+    var ada = Tag { text = "ada".clone(), weight = 1 }
+    var twin = Tag { text = "ada".clone(), weight = 2 }
+    print(read ada == twin)
+}
+
+void aNumber() {
+    int n = 3
+    print(read n + 1)
+}
+
+void aShift() {
+    int n = 3
+    print(1 << read n)
+}
+
+void aChain() {
+    bool ready = true
+    bool done = false
+    print(read ready && done)
+}
+
+void theOtherChain() {
+    bool ready = true
+    bool done = false
+    print(ready || read done)
+}
+
+void negated() {
+    int n = 3
+    print(-read n)
+}
+
+void turnedOver() {
+    bool ready = true
+    print(!read ready)
+}
+
+void everyBit() {
+    int bits = 3
+    print(~read bits)
+}
+
+void addedTo() {
+    int total = 0
+    int n = 3
+    total += read n
+    print(total)
+}
+
+void shiftedBy() {
+    int bits = 1
+    int n = 3
+    bits <<= read n
+    print(bits)
+}
+
+void testedByIs() {
+    var kept = load(1)
+    if read kept is Error(_) {
+        print("an error")
+    }
+}
+
+void testedForNull() {
+    string? maybe = null
+    print(read maybe is null)
+}
+
+void testedForAValue() {
+    string? maybe = null
+    print(read maybe is not null)
+}
+
+void aTuple() {
+    var both = (2, "two".clone())
+    if read both is (n, "two") {
+        print(n)
+    }
+}
+
+void shown() {
+    string name = "ada"
+    print($"hello {read name}")
+}
+
+void anIndex() {
+    var names = List<string> { "ada".clone() }
+    nint at = 0
+    print(names[read at])
+}
+
+void theStartOfARange() {
+    string text = "window"
+    nint from = 1
+    print(text[read from..3])
+}
+
+void theEndOfARange() {
+    string text = "window"
+    nint to = 3
+    print(text[1..read to])
+}
+
+void fromTheEnd() {
+    string text = "window"
+    nint back = 2
+    print(text[..^read back])
+}
+
+void theStartOfAFor() {
+    int from = 0
+    for i in read from..3 {
+        print(i)
+    }
+}
+
+void theEndOfAFor() {
+    int count = 3
+    for i in 0..read count {
+        print(i)
+    }
+}
+
+void calledOn() {
+    string name = "ada"
+    print((read name).length())
+}
+
+void inParentheses() {
+    string name = "ada"
+    show((read name))
+}
+
+void aCondition() {
+    bool ready = true
+    if read ready {
+        print("ready")
+    }
+}
+
+void aLoop() {
+    bool ready = true
+    while read ready {
+        break
+    }
+}
+
+void chosenBy() {
+    bool ready = true
+    print(read ready ? 1 : 2)
+}
+
+void anArm() {
+    bool ready = true
+    int n = 3
+    match n {
+        3 when read ready => print("three")
+        _ => print("another")
+    }
+}
+
+void aKey() {
+    var ages = HashMap<string, int> { {"ada", 36} }
+    string name = "ada"
+    print(ages[read name])
+}
+
+void aKeyWrittenUnder() {
+    var ages = HashMap<string, int> { {"ada", 36} }
+    string name = "ada"
+    ages[read name] = 37
+}
+
+void aKeyAddedTo() {
+    var ages = HashMap<string, int> { {"ada", 36} }
+    string name = "ada"
+    ages[read name] += 1
+}
+
+void aKeyThatIsCopied() {
+    var squares = HashMap<int, int> { {3, 9} }
+    int three = 3
+    print(squares[read three])
+}
+
+void main() {
+    bothSides()
+}

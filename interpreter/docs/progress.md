@@ -1266,4 +1266,8 @@ A value given where a `read T` is declared is lent with no word ([choices 3354 t
 gives with `yield`, a field, an item of a list of borrows, what a variant carries. `read` written there is an
 error that carries its fix; the word stays in a variable that keeps a borrow, where a value chooses between
 values (`read a ?? read b`), and after the `...` of a function of C. It left about 7,600 places of the programs,
-the library and the tests: in the programs, from one line in 9.7 to one in 29.
+the library and the tests: in the programs, from one line in 9.7 to one in 29. The word is the same error in
+front of a value that is only looked at where it is written (a side of an operator, what `is` tests, a value
+shown in `$"..."`, an index, an end of a range, a condition, the value a method is called on), and the key of an
+index of a `HashMap` is lent with no word, `ages[name]` ([choices 3361 and
+3362](../../design/decisions/2026-12-12.md#looked-at-where-it-is-written)).

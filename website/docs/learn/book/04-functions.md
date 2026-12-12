@@ -237,8 +237,9 @@ error: expected `ref int`, found `int`
 ```
 
 `read` is not written at a call: `longest(read names)` is an error whose fix takes the word out, so a call is
-written one way. A literal or another value made for the call is lent the same way: `greet("Pasha")` above lends
-the text for the call. A function can also return a `read string` that looks into
+written one way. Nor is it written where a value is only looked at, as the two sides of `==`, a value shown in
+`$"..."` and the key of `ages[name]` are. A literal or another value made for the call is lent the same way:
+`greet("Pasha")` above lends the text for the call. A function can also return a `read string` that looks into
 a text it was lent, as `trim()` does. [Ownership](./07-ownership.md) has the rules of moving and borrowing in
 full.
 
