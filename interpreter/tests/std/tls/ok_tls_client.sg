@@ -12,7 +12,8 @@
 // of PKCS #1 v1.5, a message longer than 64 KB, a record longer than TLS allows, text before the
 // handshake ends, a change of cipher spec after it, seventeen empty records, an alert, the stream
 // ended without `CloseNotify`. And the client's own checks: the roots, a pinned key alone, a wrong
-// one, the name, options that check nothing, a name that is not one, a token cancelled.
+// one, the name, the system's check (whose roots do not hold the test's), a key whose usage does
+// not allow signing, with roots and pinned, a name that is not one, a token cancelled.
 
 const byte[32] RetryRandom = { 0xcf, 0x21, 0xad, 0x74, 0xe5, 0x9a, 0x61, 0x11, 0xbe, 0x1d, 0x8c, 0x02, 0x1e, 0x65, 0xb8, 0x91, 0xc2, 0xa2, 0x11, 0x16, 0x7a, 0xbb, 0x8c, 0x5e, 0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c }
 
@@ -61,6 +62,8 @@ struct Plan : IClonable {
     // The client's side: the name it reaches, and how it checks.
     string host = "server.example.com"
     bool roots = true
+    // Checked by the system, whose words differ: what it said is written the same on every system.
+    bool bySystem = false
     bool only13 = false
     string pin = ""
     List<string> protocols = List<string>()
@@ -802,7 +805,12 @@ async Result<string, IoError> connect(string address, Plan plan, HashMap<string,
     }
     var tls = match await TlsStream.connectAsync(tcp, plan.host, options, token.token()) {
         Ok(opened) => opened
-        Error(e) => return Ok($"refused: {e}".toString())
+        Error(e) => {
+            if plan.bySystem {
+                return Ok(systemSaid(e))
+            }
+            return Ok($"refused: {e}".toString())
+        }
     }
     nint certificates = tls.peerCertificates().length()
     var said = $"connected ({tls.version()}, {tls.cipher()}, {tls.group()}, {tls.signature()}, a chain of {certificates}), protocol {tls.protocol() ?? "none"}".toString()
@@ -842,15 +850,30 @@ async Result<string, IoError> connect(string address, Plan plan, HashMap<string,
     return Ok(said)
 }
 
+// What the system's check said of the test's chain, the same on every system: Linux and Windows
+// know no path to its root, and macOS refuses a certificate of ten years before it looks for one.
+string systemSaid(read TlsError e) {
+    match e {
+        Certificate(NoPathToRoot) or Certificate(RefusedBySystem(_)) => return "refused: the system does not take the test's chain"
+        _ => return $"refused: {e}".toString()
+    }
+}
+
 async Result<void, IoError> run(Plan plan, read HashMap<string, string> pems) {
     var listener = try TcpListener.bind("127.0.0.1:0")
     var address = $"127.0.0.1:{listener.port()}".toString()
     var name = plan.name.clone()
+    bool bySystem = plan.bySystem
     var server = serve(listener, plan.clone(), pems.clone())
     var client = connect(address, plan, pems.clone())
     print($"{name}")
     print($"  client: {try await client}")
-    print($"  server: {try await server}")
+    var said = try await server
+    if bySystem && (said == "the client sent the alert UnknownCa" || said == "the client sent the alert BadCertificate") {
+        // The alert says which: `UnknownCa` for no path, `BadCertificate` for macOS's refusal.
+        said = "the client sent the alert UnknownCa or BadCertificate"
+    }
+    print($"  server: {said}")
     return Ok()
 }
 
@@ -923,9 +946,11 @@ async Result<void, IoError> main() {
     // The client's own checks.
     try await run(Plan { name = "another name", host = "other.example.com" }, pems)
     try await run(Plan { name = "a wrong key pinned", roots = false, pin = "rsa" }, pems)
+    try await run(Plan { name = "a key that may not sign", server = "noSigning" }, pems)
+    try await run(Plan { name = "a key that may not sign, pinned", server = "noSigning", roots = false, pin = "noSigning" }, pems)
     try await run(Plan { name = "a token cancelled", silent = true }, pems)
     try await run(Plan { name = "a server of HTTP", plainHttp = true }, pems)
-    try await run(Plan { name = "nothing to check by", roots = false }, pems)
+    try await run(Plan { name = "by the system, which does not know the root", roots = false, bySystem = true }, pems)
     try await run(Plan { name = "a name that is not one", host = "bad name" }, pems)
     try await run(Plan { name = "an empty protocol", protocols = List<string> { "" } }, pems)
     return Ok()

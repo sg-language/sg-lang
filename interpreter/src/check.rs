@@ -25040,6 +25040,16 @@ impl<'a> Checker<'a> {
             "rootClose" => (SystemCall::RootClose, vec![Ty::Int(IntTy::Long)], Ty::Void),
             "reader" => (SystemCall::PipeReader, vec![Ty::Int(IntTy::Long)], Ty::Reader(false)),
             "writer" => (SystemCall::PipeWriter, vec![Ty::Int(IntTy::Long)], Ty::Writer),
+            "trustAsync" => (
+                SystemCall::TrustAsync,
+                vec![
+                    Ty::Read(Box::new(Ty::Slice(Box::new(Ty::Int(IntTy::Byte))))),
+                    Ty::Read(Box::new(Ty::Slice(Box::new(Ty::Int(IntTy::Long))))),
+                    Ty::Ref(Box::new(Ty::List(Box::new(Ty::Int(IntTy::Byte))))),
+                    Ty::Read(Box::new(Ty::Token)),
+                ],
+                Ty::Task(Box::new(io(Ty::Int(IntTy::Int)))),
+            ),
             "udpBind" | "udpConnect" | "udpSend" | "udpSendAsync" | "udpReceive" | "udpReceiveAsync" | "socketAddress" | "streamAddress" | "streamOption" | "unixStreamOption" | "closeSocket" | "udpAdopt" | "interfaceIndex" | "lookup" | "lookupAsync" => {
                 let fd = || Ty::Int(IntTy::Long);
                 let address = || [Ty::Bool, Ty::Int(IntTy::Ulong), Ty::Int(IntTy::Ulong), Ty::Int(IntTy::Int), Ty::Int(IntTy::Uint)];
@@ -25074,7 +25084,7 @@ impl<'a> Checker<'a> {
             },
         };
         self.args(name, args, &params, span)?;
-        if matches!(call, SystemCall::WaitAsync | SystemCall::UdpSendAsync | SystemCall::UdpReceiveAsync | SystemCall::LookupAsync | SystemCall::SignalNextAsync | SystemCall::WatchWaitAsync) {
+        if matches!(call, SystemCall::WaitAsync | SystemCall::UdpSendAsync | SystemCall::UdpReceiveAsync | SystemCall::LookupAsync | SystemCall::TrustAsync | SystemCall::SignalNextAsync | SystemCall::WatchWaitAsync) {
             if !self.is_async {
                 return Err(Diag::error(span, format!("`System.{name}` is awaited in an async function")));
             }

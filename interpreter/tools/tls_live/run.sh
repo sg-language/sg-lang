@@ -5,16 +5,38 @@
 # its intermediate, ALPN, a certificate asked of the client; in 1.3 a request to try again, an
 # address, ALPN refused, a wrong name, a wrong root, and a server of 1.2 to a client of 1.3 alone;
 # in 1.2 PKCS #1 v1.5, and the refusals of a server without the extended master secret and of one
-# that signs with SHA-1 alone; 1 MiB each way through Go in each version. Each line is compared
+# that signs with SHA-1 alone; in 1.3 a certificate whose key may not sign; the system's roots,
+# and on Linux those of `SSL_CERT_FILE` and `SSL_CERT_DIR`, read again when the file changes, and
+# none found; 1 MiB each way through Go in each version. Each line is compared
 # with what it should be; any other ends the run with 1.
-#   bash tools/tls_live/run.sh [sg]       from interpreter/, with `sg` built (target/release/sg by default)
+#   bash tools/tls_live/run.sh [sg] [--system]
+# from interpreter/, with `sg` built (target/release/sg by default). With `--system`, only the
+# system's cases, and on macOS and Windows the root of these servers is put in the system's trust
+# for connections the system takes and refuses, then taken out: that asks for an administrator
+# (sudo on macOS, an elevated shell on Windows), as the `tls` workflow is on GitHub's machines. Go
+# is not needed then.
 set -euo pipefail
+# Git's bash on Windows takes an argument that starts with `/` for a path and rewrites it; a subject
+# is not one.
+export MSYS2_ARG_CONV_EXCL="/CN="
 here=$(cd "$(dirname "$0")" && pwd)
 sg=$(cd "$(dirname "${1:-target/release/sg}")" && pwd)/$(basename "${1:-target/release/sg}")
+only_system=false
+if [ "${2:-}" = --system ]; then only_system=true; fi
 work=$(mktemp -d)
 pids=()
-trap 'kill "${pids[@]}" 2>/dev/null || true; rm -rf "$work"' EXIT
+trusted=""
+untrust() {
+  case "$trusted" in
+  macos) sudo security delete-certificate -c "$root_name" -t /Library/Keychains/System.keychain >/dev/null 2>&1 || true ;;
+  windows) certutil -delstore Root "$root_name" >/dev/null 2>&1 || true ;;
+  esac
+  trusted=""
+}
+trap 'kill "${pids[@]}" 2>/dev/null || true; untrust; rm -rf "$work"' EXIT
 cd "$work"
+# A name of the root no other root has, for the system's trust it may be put in and taken out of.
+root_name="sg-lang test root $(date +%s)-$RANDOM"
 
 # A root of P-256, an intermediate of P-384 under it, signing with SHA-384, and servers for localhost
 # and 127.0.0.1.
@@ -27,6 +49,11 @@ basicConstraints=critical,CA:FALSE
 keyUsage=critical,digitalSignature
 extendedKeyUsage=serverAuth
 subjectAltName=DNS:localhost,IP:127.0.0.1
+[no_signing]
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,keyEncipherment
+extendedKeyUsage=serverAuth
+subjectAltName=DNS:localhost,IP:127.0.0.1
 CNF
 key() {
   case "$2" in
@@ -37,7 +64,7 @@ key() {
   esac 2>/dev/null
 }
 key root p256
-openssl req -x509 -new -key root.key -subj "/CN=root" -days 2 -config ext.cnf -extensions ca -out root.pem 2>/dev/null
+openssl req -x509 -new -key root.key -subj "/CN=$root_name" -days 2 -config ext.cnf -extensions ca -out root.pem 2>/dev/null
 key other p256
 openssl req -x509 -new -key other.key -subj "/CN=other" -days 2 -config ext.cnf -extensions ca -out other.pem 2>/dev/null
 key mid p384
@@ -49,34 +76,40 @@ for kind in p256 p384 rsa ed25519; do
   openssl req -new -key "$kind.key" -subj "/CN=$kind" -config ext.cnf -out "$kind.csr" 2>/dev/null
   openssl x509 -req -in "$kind.csr" -CA root.pem -CAkey root.key -set_serial $((serial += 1)) -days 2 -extfile ext.cnf -extensions server -out "$kind.pem" 2>/dev/null
 done
+key noSigning p256
+openssl req -new -key noSigning.key -subj "/CN=noSigning" -config ext.cnf -out noSigning.csr 2>/dev/null
+openssl x509 -req -in noSigning.csr -CA root.pem -CAkey root.key -set_serial 30 -days 2 -extfile ext.cnf -extensions no_signing -out noSigning.pem 2>/dev/null
 key leaf p256
 openssl req -new -key leaf.key -subj "/CN=leaf" -config ext.cnf -out leaf.csr 2>/dev/null
 openssl x509 -req -in leaf.csr -CA mid.pem -CAkey mid.key -sha384 -set_serial 20 -days 2 -extfile ext.cnf -extensions server -out leaf.pem 2>/dev/null
 
 cp "$here/client.sg" "$here/echo.go" "$here/go.mod" .
 "$sg" build --release client.sg -o client-built >/dev/null
-go build -o echo-server . 2>&1
+if ! $only_system; then go build -o echo-server . 2>&1; fi
 
 failed=0
 port=$((20000 + RANDOM % 20000))
+# The variables of the environment the client of the next cases runs with.
+with=()
 # case <name> <expected> <server's arguments> -- <client's arguments>
 case_() {
   local name=$1 expected=$2; shift 2
   local server=() client=()
   while [ "$1" != -- ]; do server+=("$1"); shift; done
   shift; client=("$@")
-  local mode=get
+  local mode=get accepts=1
   if [ "${client[0]}" = get13 ]; then mode=get13; client=("${client[@]:1}"); fi
+  if [ "${client[0]}" = reread ]; then mode=reread accepts=2; client=("${client[@]:1}"); fi
   for how in interpreted built; do
     port=$((port + 1))
-    openssl s_server -accept "127.0.0.1:$port" -www -naccept 1 "${server[@]}" > "server-$port.log" 2>&1 &
+    openssl s_server -accept "127.0.0.1:$port" -www -naccept $accepts "${server[@]}" > "server-$port.log" 2>&1 &
     pids+=($!)
     for _ in $(seq 50); do grep -q ACCEPT "server-$port.log" 2>/dev/null && break; sleep 0.1; done
     local got
     if [ $how = interpreted ]; then
-      got=$(timeout 60 "$sg" client.sg $mode "${client[0]}" "127.0.0.1:$port" "${client[@]:1}" 2>&1 || true)
+      got=$(env ${with[@]+"${with[@]}"} timeout 60 "$sg" client.sg $mode "${client[0]}" "127.0.0.1:$port" "${client[@]:1}" 2>&1 || true)
     else
-      got=$(timeout 60 ./client-built $mode "${client[0]}" "127.0.0.1:$port" "${client[@]:1}" 2>&1 || true)
+      got=$(env ${with[@]+"${with[@]}"} timeout 60 ./client-built $mode "${client[0]}" "127.0.0.1:$port" "${client[@]:1}" 2>&1 || true)
     fi
     if [ "$got" = "$expected" ]; then
       echo "ok    $name ($how)"
@@ -88,6 +121,7 @@ case_() {
 }
 # What the client says of a connection that answered: version, cipher, group, signature, protocol.
 ok() { echo "connected ($1, $2, $3, $4), protocol ${5:-none}, 200, then the end"; }
+if ! $only_system; then
 case_ "AES-128-GCM" "$(ok Tls13 Aes128Gcm X25519 EcdsaP256Sha256)" -tls1_3 -cert p256.pem -key p256.key -ciphersuites TLS_AES_128_GCM_SHA256 -- root.pem localhost
 case_ "AES-256-GCM" "$(ok Tls13 Aes256Gcm X25519 EcdsaP256Sha256)" -tls1_3 -cert p256.pem -key p256.key -ciphersuites TLS_AES_256_GCM_SHA384 -- root.pem localhost
 case_ "ChaCha20-Poly1305" "$(ok Tls13 ChaCha20Poly1305 X25519 EcdsaP256Sha256)" -tls1_3 -cert p256.pem -key p256.key -ciphersuites TLS_CHACHA20_POLY1305_SHA256 -- root.pem localhost
@@ -103,6 +137,7 @@ case_ "a protocol refused" "refused: the other side sent the alert NoApplication
 case_ "a certificate asked of the client" "$(ok Tls13 Aes128Gcm X25519 EcdsaP256Sha256)" -tls1_3 -cert p256.pem -key p256.key -verify 1 -ciphersuites TLS_AES_128_GCM_SHA256 -- root.pem localhost
 case_ "another name" "refused: NotForName" -tls1_3 -cert p256.pem -key p256.key -- root.pem example.com
 case_ "another root" "refused: NoPathToRoot" -tls1_3 -cert p256.pem -key p256.key -- other.pem localhost
+case_ "a key that may not sign" "refused: NotForServers" -tls1_3 -cert noSigning.pem -key noSigning.key -- root.pem localhost
 case_ "TLS 1.2 to a client of 1.3 alone" "refused: the other side sent the alert ProtocolVersion" -tls1_2 -cert p256.pem -key p256.key -- get13 root.pem localhost
 
 # TLS 1.2.
@@ -122,6 +157,50 @@ case_ "1.2, a protocol chosen" "$(ok Tls12 Aes128Gcm X25519 EcdsaP256Sha256 http
 case_ "1.2, a certificate asked of the client" "$(ok Tls12 Aes128Gcm X25519 EcdsaP256Sha256)" -tls1_2 -cert p256.pem -key p256.key -verify 1 -cipher ECDHE-ECDSA-AES128-GCM-SHA256 -- root.pem localhost
 case_ "1.2 without the extended master secret" "refused: this side sent the alert HandshakeFailure" -tls1_2 -cert p256.pem -key p256.key -no_ems -- root.pem localhost
 case_ "1.2, a server that signs with SHA-1 alone" "refused: the other side sent the alert HandshakeFailure" -tls1_2 -cert rsa.pem -key rsa.key -sigalgs RSA+SHA1 -- root.pem localhost
+# A key that may not sign is not asked of 1.2 here: OpenSSL will not sign ECDHE with it and ends the
+# handshake itself (`tests/std/tls/ok_tls12_client.sg` serves one).
+
+fi
+# The system's roots (choice 3388): on Linux the file `SSL_CERT_FILE` names, else the folders
+# `SSL_CERT_DIR` names, else the system's own file, where the root of these servers is not.
+case_ "the system's roots, which do not hold this root" "refused: NoPathToRoot" -tls1_3 -cert p256.pem -key p256.key -- - localhost
+if [ "$(uname)" = Linux ]; then
+  mkdir empty folder
+  cp root.pem folder/root.pem
+  with=(SSL_CERT_FILE="$work/root.pem")
+  case_ "SSL_CERT_FILE" "$(ok Tls13 Aes128Gcm X25519 EcdsaP256Sha256)" -tls1_3 -cert p256.pem -key p256.key -ciphersuites TLS_AES_128_GCM_SHA256 -- - localhost
+  with=(SSL_CERT_FILE="$work/other.pem")
+  case_ "SSL_CERT_FILE of another root" "refused: NoPathToRoot" -tls1_3 -cert p256.pem -key p256.key -- - localhost
+  with=(SSL_CERT_FILE="$work/missing.pem" SSL_CERT_DIR="$work/empty")
+  case_ "no roots found" "refused: NotFound" -tls1_3 -cert p256.pem -key p256.key -- - localhost
+  with=(SSL_CERT_FILE="$work/missing.pem" SSL_CERT_DIR="$work/empty:$work/folder")
+  case_ "SSL_CERT_DIR" "$(ok Tls13 Aes128Gcm X25519 EcdsaP256Sha256)" -tls1_3 -cert p256.pem -key p256.key -ciphersuites TLS_AES_128_GCM_SHA256 -- - localhost
+  with=(SSL_CERT_FILE="$work/changing.pem")
+  case_ "SSL_CERT_FILE changed between two connections" "refused: NoPathToRoot
+connected (Tls13)" -tls1_3 -cert p256.pem -key p256.key -- reread "$work/changing.pem" localhost other.pem root.pem
+  with=()
+fi
+# The system's own check, on macOS and Windows, with the root in its trust (choice 3389).
+if $only_system; then
+  case "$(uname)" in
+  Darwin)
+    sudo security add-trusted-cert -d -r trustRoot -p ssl -k /Library/Keychains/System.keychain root.pem
+    trusted=macos ;;
+  MINGW* | MSYS* | CYGWIN*)
+    certutil -addstore -f Root root.pem >/dev/null
+    trusted=windows ;;
+  esac
+  if [ -n "$trusted" ]; then
+    case_ "the system's trust, which holds this root" "$(ok Tls13 Aes128Gcm X25519 EcdsaP256Sha256)" -tls1_3 -cert p256.pem -key p256.key -ciphersuites TLS_AES_128_GCM_SHA256 -- - localhost
+    case_ "the system's trust, 1.2" "$(ok Tls12 Aes128Gcm X25519 EcdsaP256Sha256)" -tls1_2 -cert p256.pem -key p256.key -cipher ECDHE-ECDSA-AES128-GCM-SHA256 -- - localhost
+    case_ "the system's trust, through an intermediate" "$(ok Tls13 Aes128Gcm X25519 EcdsaP256Sha256)" -tls1_3 -cert leaf.pem -key leaf.key -cert_chain mid.pem -ciphersuites TLS_AES_128_GCM_SHA256 -- - localhost
+    case_ "the system's trust, another name" "refused: NotForName" -tls1_3 -cert p256.pem -key p256.key -- - example.com
+    case_ "the system's trust, the intermediate not sent" "refused: NoPathToRoot" -tls1_3 -cert leaf.pem -key leaf.key -- - localhost
+    case_ "the system's trust, a key that may not sign" "refused: NotForServers" -tls1_3 -cert noSigning.pem -key noSigning.key -- - localhost
+    untrust
+  fi
+  exit $failed
+fi
 
 # Go's server, 1 MiB each way, in each version.
 for version in 1.3 1.2; do

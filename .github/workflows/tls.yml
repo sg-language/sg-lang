@@ -1,9 +1,11 @@
 # TLS past what every run of the tests holds it to, on GitHub's Ubuntu: every case of x509-limbo
 # (9,807, from the commit `tools/limbo.py` pins; choice 3378), the client of TLS 1.3 and 1.2 against
-# the servers of OpenSSL and Go of `tools/tls_live/run.sh` (choice 3382), and BoGo, BoringSSL's tests
-# of TLS, at the commit `tools/bogo/run.sh` pins (choice 3375). Each week, when a push to `main`
-# changes `std.tls` or what it is built on, and by hand. The only action is GitHub's own checkout,
-# pinned to its commit; the token only reads.
+# the servers of OpenSSL and Go of `tools/tls_live/run.sh` (choice 3382), BoGo, BoringSSL's tests
+# of TLS, at the commit `tools/bogo/run.sh` pins (choice 3375), and whether Mozilla's roots in CCADB
+# are still those of `std/tls/mozilla.sg` (choice 3390). On GitHub's macOS and Windows, the system's
+# own check of the client, with a root of the test put in the system's trust (choice 3389). Each
+# week, when a push to `main` changes `std.tls` or what it is built on, and by hand. The only action
+# is GitHub's own checkout, pinned to its commit; the token only reads.
 name: tls
 
 on:
@@ -17,6 +19,9 @@ on:
       - "interpreter/src/std/hash/**"
       - "interpreter/src/std/internal/**"
       - "interpreter/tools/limbo.py"
+      - "interpreter/tools/mozilla_roots.py"
+      - "interpreter/src/runtime/trust.c"
+      - "interpreter/src/trust.rs"
       - "interpreter/tools/tls_live/**"
       - "interpreter/tools/bogo/**"
       - ".github/workflows/tls.yml"
@@ -66,3 +71,36 @@ jobs:
         working-directory: interpreter
         timeout-minutes: 25
         run: bash tools/bogo/run.sh
+      # Mozilla's roots, as CCADB gives them today: a root added, taken out or distrusted since
+      # `std/tls/mozilla.sg` was written ends the step; `python3 tools/mozilla_roots.py` writes it again.
+      - name: Mozilla's roots
+        working-directory: interpreter
+        timeout-minutes: 5
+        run: python3 tools/mozilla_roots.py --check
+  system:
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: interpreter
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build sg
+        timeout-minutes: 25
+        run: cargo build --release --locked
+      # The root goes in the system's trust and out again: sudo on macOS, where GitHub's user may
+      # use it without a password; on Windows the shell is an administrator's. OpenSSL 3 is
+      # Homebrew's on macOS and Git's on Windows.
+      - name: The system's check
+        timeout-minutes: 10
+        run: |
+          if [ "$(uname)" = Darwin ]; then export PATH="$(brew --prefix openssl@3)/bin:$PATH"; fi
+          openssl version
+          bash tools/tls_live/run.sh target/release/sg --system

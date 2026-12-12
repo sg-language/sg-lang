@@ -3,16 +3,36 @@
 //   sg client.sg get <roots.pem> <address> <name> [protocol...]    a request of HTTP/1.0, its answer read to the end
 //   sg client.sg get13 <roots.pem> <address> <name> [protocol...]  the same, offering TLS 1.3 alone
 //   sg client.sg echo <roots.pem> <address> <name> [protocol...]   1 MiB written and read back
+//   sg client.sg reread <file> <address> <name> <first.pem> <second.pem>
+//                                     the system's roots: <file>, which `SSL_CERT_FILE` names, holds
+//                                     <first.pem> for a first connection and <second.pem> for a second
+// A file of roots written `-` checks the server by the system's roots.
 async Result<void, IoError> main(List<string> args) {
-    var pem = try await File.readTextAsync(args[1])
-    var roots = match Roots.fromPem(pem) {
-        Ok(given) => given
-        Error(e) => {
-            print($"roots: {e}")
-            return Ok()
+    if args[0] == "reread" {
+        for pem in args[4..6] {
+            try await File.writeTextAsync(args[1], try await File.readTextAsync(pem))
+            var tcp = try await TcpStream.connectAsync(args[2])
+            match await TlsStream.connectAsync(tcp, args[3], TlsClientOptions {}) {
+                Ok(tls) => {
+                    print($"connected ({tls.version()})")
+                    _ = await tls.closeAsync()
+                }
+                Error(e) => print($"refused: {e}")
+            }
+        }
+        return Ok()
+    }
+    var options = TlsClientOptions {}
+    if args[1] != "-" {
+        var pem = try await File.readTextAsync(args[1])
+        match Roots.fromPem(pem) {
+            Ok(given) => options.roots = given
+            Error(e) => {
+                print($"roots: {e}")
+                return Ok()
+            }
         }
     }
-    var options = TlsClientOptions { roots = roots }
     if args[0] == "get13" {
         options.lowest = TlsVersion.Tls13
     }

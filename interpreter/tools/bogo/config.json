@@ -38,8 +38,6 @@
     "CheckRecordVersion-TLS13": "the version of a record of TLS 1.3 is passed over, as RFC 8446 section 5.1 says",
     "Client-RejectJDK11DowngradeRandom": "the random of JDK 11's downgrade is BoringSSL's own check",
     "SupportedCurves-ServerHello-TLS12": "an extension the client did not offer is refused, as RFC 5246 says",
-    "ECDSAKeyUsage-Client-*": "the key usage of the server's certificate is not checked, as Go and rustls do not",
-    "RSAKeyUsage-Client-WantSignature-GotEncipherment-*": "the key usage of the server's certificate is not checked, as Go and rustls do not",
     "UnencryptedEncryptedExtensions": "refused with unexpected_message, not bad_record_mac",
     "SendWarningAlerts-TLS13": "a warning of TLS 1.3 ends the connection as the alert it names, with no alert sent back",
     "TLS13-HRR-InvalidCompressionMethod": "refused with illegal_parameter, not decode_error",

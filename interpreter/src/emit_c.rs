@@ -238,7 +238,7 @@ const RUNTIME_PARTS: &[&str] = &[
     FREESTANDING_PRELUDE, FREESTANDING_RUNTIME, FREESTANDING_DIVISION, RUNTIME, RAW_RUNTIME, CLOCK_RUNTIME, FFI_RUNTIME, TABLE,
     STATIC_RUNTIME, TEST_SUPPORT, SHARED_RUNTIME, TASK_RUNTIME, WHEN_TOLD_RUNTIME, CHAN_RUNTIME, SELECT_RUNTIME, NET_RUNTIME, UDP_RUNTIME, SIGNALS_RUNTIME,
     UDP_ASYNC_RUNTIME, NET_ASYNC_RUNTIME, PROCESS_PIPES_RUNTIME, PROCESS_ASYNC_RUNTIME, PROCESS_RUNTIME, FILES_RUNTIME, ROOT_RUNTIME, IO_RUNTIME,
-    ASYNC_IO_RUNTIME, TEST_RUNNER, LEAKS,
+    ASYNC_IO_RUNTIME, TRUST_RUNTIME, TEST_RUNNER, LEAKS,
 ];
 
 /// Whether an `export` function, or a type the header of a library names (choice 2801), may not
@@ -564,6 +564,11 @@ const SIGNALS_RUNTIME: &str = concat!("\n", include_str!("runtime/signals.c"));
 /// What every system is made to agree on is said in `watch.rs`, which does the same for the
 /// interpreter. After the signals.
 const WATCH_RUNTIME: &str = concat!("\n", include_str!("runtime/watch.c"));
+
+/// `System.trustAsync`: the system's check of a server's chain of certificates on macOS and
+/// Windows, Security.framework and crypt32 taken by name, on a thread of input and output. After
+/// `ASYNC_IO_RUNTIME`.
+const TRUST_RUNTIME: &str = concat!("\n", include_str!("runtime/trust.c"));
 
 /// `System.lookupAsync`: the name is looked up on a thread of input and output, as for
 /// `connectAsync`, and a cancel leaves it to the thread. After `NET_ASYNC_RUNTIME`.
@@ -1282,6 +1287,9 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     }
     if emitter.made.contains("udp async") {
         out.push_str(UDP_ASYNC_RUNTIME);
+    }
+    if emitter.made.contains("trust") {
+        out.push_str(TRUST_RUNTIME);
     }
     if emitter.made.contains("signals") {
         let _ = writeln!(out, "\n#define SG_SIGNALS_ASYNC {}", u8::from(emitter.made.contains("signals async")));
@@ -12728,7 +12736,7 @@ impl<'a> Emitter<'a> {
                 self.made.insert("process".to_string());
                 ("sg_system_writer", vec![Ty::Int(IntTy::Long)], "return sg_proc_writer(a0);".to_string())
             }
-            SystemCall::WaitAsync | SystemCall::UdpSendAsync | SystemCall::UdpReceiveAsync | SystemCall::LookupAsync | SystemCall::SignalNextAsync | SystemCall::WatchWaitAsync => {
+            SystemCall::WaitAsync | SystemCall::UdpSendAsync | SystemCall::UdpReceiveAsync | SystemCall::LookupAsync | SystemCall::TrustAsync | SystemCall::SignalNextAsync | SystemCall::WatchWaitAsync => {
                 unreachable!("the checker has the async calls of `System` awaited where they are written")
             }
             SystemCall::UdpBind
@@ -13569,6 +13577,31 @@ impl<'a> Emitter<'a> {
                 result(self, format!(
                     "({wait}.state == SG_CANCELLED ? ({gives}){{ .tag = 1, .u.v1 = {{ sg_io_cancelled() }} }} : {wait}.code ? ({gives}){{ .tag = 1, .u.v1 = {{ sg_io_error({wait}.code) }} }} : ({gives}){{ .tag = 0 }})"
                 ))
+            }
+            // `await System.trustAsync(chain, lengths, ref message, token)`: the system checks the
+            // chain on a thread of input and output while the task waits; its words are added to
+            // `message`.
+            ExprKind::Method { args, callee: Callee::System(SystemCall::TrustAsync), .. } => {
+                self.made.extend(["trust", "async io", "tasks"].map(str::to_string));
+                self.io_error(inner.span)?;
+                let gives = self.ctype(&expr.ty, expr.span)?;
+                let (wait, loc) = (self.temp(), self.loc(inner.span));
+                let chain = self.value(&args[0])?;
+                let lengths = self.value(&args[1])?;
+                let message = self.value(&args[2])?;
+                let message_c = self.ctype(&args[2].ty, args[2].span)?;
+                let token = format!("(*{})", self.value(&args[3])?);
+                self.pre.push(format!(
+                    "{message_c} {wait}o = {message}; sg_io_trust {wait}; sg_trust_start(&{wait}, ({chain}).ptr, ({chain}).len, ({lengths}).ptr, ({lengths}).len, {token}, {loc});"
+                ));
+                self.resume_point(expr.span);
+                self.pre.push(format!("if (!sg_trust_ready(&{wait})) return false;"));
+                self.pre.push(format!(
+                    "if ({wait}.state != SG_CANCELLED) {{ int64_t {wait}n = (int64_t)strlen({wait}.message); \
+                     if ({wait}n > 0) {{ if ({wait}o->len + {wait}n > {wait}o->cap) {wait}o->ptr = sg_reserve({wait}o->ptr, &{wait}o->cap, {wait}o->len + {wait}n, sizeof *{wait}o->ptr, _Alignof(__typeof__(*{wait}o->ptr))); \
+                     memcpy({wait}o->ptr + {wait}o->len, {wait}.message, (size_t){wait}n); {wait}o->len += {wait}n; }} }}"
+                ));
+                result(self, format!("({wait}.state == SG_CANCELLED ? ({gives}){{ .tag = 1, .u.v1 = {{ sg_io_cancelled() }} }} : ({gives}){{ .tag = 0, .u.v0 = {{ {wait}.kind }} }})"))
             }
             // `await System.watchWaitAsync(watcher, token)`: the task waits until the watcher
             // keeps a change or its folder is gone, or the token is cancelled.

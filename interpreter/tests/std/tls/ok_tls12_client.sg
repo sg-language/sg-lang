@@ -15,7 +15,8 @@
 // request to renegotiate during the handshake, a record of another version, text or an empty record
 // of text before the Finished, a change of cipher spec too early, a ticket and a key update after the handshake, the
 // stream ended without `CloseNotify`. And what the client reports of the connection: the version,
-// the cipher, the group, the signature and the chain.
+// the cipher, the group, the signature and the chain; and a key whose usage does not allow
+// signing, with roots and pinned.
 
 // What the server does, and breaks.
 struct Plan : IClonable {
@@ -840,5 +841,7 @@ async Result<void, IoError> main() {
     // The client's own checks.
     try await run(Plan { name = "another name", host = "other.example.com" }, pems)
     try await run(Plan { name = "a wrong key pinned", roots = false, pin = "rsa" }, pems)
+    try await run(Plan { name = "a key that may not sign", server = "noSigning" }, pems)
+    try await run(Plan { name = "a key that may not sign, pinned", server = "noSigning", roots = false, pin = "noSigning" }, pems)
     return Ok()
 }

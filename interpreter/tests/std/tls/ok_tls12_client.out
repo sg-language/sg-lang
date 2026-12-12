@@ -127,3 +127,9 @@ another name
 a wrong key pinned
   client: refused: NoPathToRoot
   server: the client sent the alert BadCertificate
+a key that may not sign
+  client: refused: NotForServers
+  server: the client sent the alert BadCertificate
+a key that may not sign, pinned
+  client: refused: NotForServers
+  server: the client sent the alert BadCertificate

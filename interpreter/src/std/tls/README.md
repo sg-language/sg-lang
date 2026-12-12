@@ -1,15 +1,14 @@
 # tls
 
 The module `std.tls`, inside the language's own module (see [`std`](../README.md)): TLS, built in four pieces on
-the client's side ([choice 3372](../../../../design/decisions/2026-12-12.md#tls-the-client-and-certificates)). Three
-are here. The first: certificates of X.509 (RFC 5280) read from PEM and DER, and SG's own check of a chain of them
+the client's side ([choice 3372](../../../../design/decisions/2026-12-12.md#tls-the-client-and-certificates)). The first: certificates of X.509 (RFC 5280) read from PEM and DER, and SG's own check of a chain of them
 against the roots a program names ([choices 3376 to 3378](../../../../design/decisions/2026-12-12.md#tls-the-client-and-certificates)).
 The second: the client of TLS 1.3 (RFC 8446) and `TlsStream`, which wraps any stream and is one
 ([choices 3379 to 3382](../../../../design/decisions/2026-12-12.md#tls-the-client-of-tls-13)). The third: TLS 1.2
 (RFC 5246) with ECDHE, an AEAD and the extended master secret alone, and what a program reads of a connection
 ([choices 3383 to 3387](../../../../design/decisions/2026-12-12.md#tls-the-client-of-tls-12-and-bogo)). The
-check of the system on macOS and Windows comes next, as the
-[page of TLS](../../../../design/directions/foundation/tls.md#the-slices) says.
+fourth: the system's check, when a program names no roots and no key, and Mozilla's roots held in SG
+([choices 3388 to 3391](../../../../design/decisions/2026-12-12.md#tls-the-systems-check-and-mozillas-roots)).
 
 Types: `Certificate`, `CertificateError`, `Roots`, `TlsStream`, `TlsClientOptions`, `TlsVersion`, `TlsCipher`,
 `TlsGroup`, `TlsError`, `TlsAlert`. Every
@@ -34,7 +33,17 @@ The types are seen from every file of a program, with no `require` line and no `
   certificate is held to its time, its uses and what it does not know, each CA to being one whose key signs
   certificates, to the length of path it allows and to the constraints of names it puts below it (250,000
   comparisons at most), and each signature to its issuer's key, ECDSA's hash with either curve. The name is checked
-  against the alternative names alone, a wildcard standing for one label.
+  against the alternative names alone, a wildcard standing for one label. `Roots.mozilla()` keeps its roots
+  unread, as their bytes and subjects, and reads one only when a path reaches its subject.
+- `mozilla.sg`: Mozilla's roots for the web as one text of PEM, written by `tools/mozilla_roots.py` from CCADB,
+  never by hand; the roots Mozilla trusts only until a date or only for some names are left out, and named at its
+  head.
+- `system.sg`: the system's check, when a program names no roots and no key. On macOS and Windows,
+  `System.trustAsync` (`src/trust.rs` in the interpreter, `src/runtime/trust.c` when built) hands the chain to
+  `SecTrustEvaluateWithError` or `CertGetCertificateChain` on a thread of input and output, Security.framework and
+  crypt32 taken by name the first time; the answer becomes a `CertificateError`, and the name is checked by SG.
+  On Linux, the roots of `SSL_CERT_FILE` or the distribution's file and of `SSL_CERT_DIR` or `/etc/ssl/certs`,
+  kept in a `static locked` value with each file's time and size, read again when one changes.
 
 - `alert.sg`: `TlsAlert`, the alerts of RFC 8446 and TLS 1.2's `NoRenegotiation` by their codes, and `TlsError`.
 - `records.sg`: the records and their keys. The hash of the handshake (SHA-256 and SHA-384 both, until the
@@ -45,7 +54,8 @@ The types are seen from every file of a program, with no `require` line and no `
 - `client.sg`: the client without its stream. It writes its hello (X25519's share, P-256 or P-384 when the server
   asks again; TLS 1.2's suites and extensions unless `lowest` is `Tls13`), takes the bytes the stream read, and
   reads each record and each message of the handshake as it comes: the server's hello, which chooses the
-  version, its extensions, its certificates, checked by `Roots.check` or the key pinned, its signature (in
+  version, its extensions, its certificates, checked by `Roots.check`, the key pinned or the system (the client
+  stops there, and the stream has the system check them), a key its key usage does not let sign refused, its signature (in
   TLS 1.2 over its share of ECDHE), its Finished, then its own Finished. After the handshake: application data,
   alerts (four warnings of TLS 1.2 in a row at most), tickets passed over, key updates in TLS 1.3, a request to
   renegotiate answered with the warning `NoRenegotiation` in TLS 1.2. Every vector is read by `Wire`, which gives 0 past its end and remembers it; the
@@ -72,8 +82,12 @@ The types are seen from every file of a program, with no `require` line and no `
 - `tests/std/tls/ok_tls12_client`: the same for TLS 1.2, with a PRF of its own: each of the six suites, X25519,
   P-256 and P-384, servers of P-256, RSA (PKCS #1 v1.5 and PSS) and Ed25519, warnings, a request to renegotiate,
   and the server breaking the protocol in each place.
+- `tests/std/tls/ok_mozilla_roots`: `Roots.mozilla()` checking the chain of www.mozilla.org at a fixed time.
 - `tools/tls_live/run.sh`: the client against servers of OpenSSL and Go on the machine, in TLS 1.3 and 1.2,
-  interpreted and built; run on Linux each week by the workflow `tls`, with all of x509-limbo and BoGo.
+  interpreted and built, the system's roots too (on Linux `SSL_CERT_FILE` and `SSL_CERT_DIR`, read again when
+  they change); run on Linux each week by the workflow `tls`, with all of x509-limbo, BoGo and
+  `tools/mozilla_roots.py --check`. With `--system`, on macOS and Windows, the system's own check with the
+  root of the test put in its trust, which the workflow runs on GitHub's macOS and Windows.
 - `tools/bogo/run.sh`: BoGo, BoringSSL's tests of TLS, at a pinned commit, with `tools/bogo/shim.sg` as its
   shim; `tools/bogo/config.json` names each test SG answers otherwise on purpose, with its reason.
 - The fuzz targets `tls` and `tlsclient` ([`fuzz/README.md`](../../../../fuzz/README.md)).
