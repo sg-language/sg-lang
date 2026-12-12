@@ -21,7 +21,7 @@ void main() {
     print(ages.contains("nobody"))
 
     string key = "grace"
-    print(ages[read key])
+    print(ages[key])
     print(ages.remove(key) ?? 0)
     print(ages.remove(key) is null)
     print(ages.length())

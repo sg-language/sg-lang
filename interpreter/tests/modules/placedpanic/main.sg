@@ -130,7 +130,7 @@ test "format: the error of a try in a test" {
 
 test "format: a key that is not in the map" {
     var counts = HashMap<Label, int> {}
-    print(counts[read Label { id = -22 }])
+    print(counts[Label { id = -22 }])
 }
 
 test "format: in an async function" {

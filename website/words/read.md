@@ -29,6 +29,10 @@ value given there is lent as it is written, `greet(name)`, and `read` in front o
 written one way. What a call may do to your variable is in the parameter: `read` only looks, `ref` may change it
 and is written at the call too, and a parameter with neither takes the value.
 
+What only looks at a value where it is written needs no word either, and takes none: the two sides of an
+operator (`name == other`), the value `is` tests, a value shown in `$"..."`, an index, a condition, the value a
+method is called on, and the key of a `HashMap` (`ages[name]`).
+
 The word stays in front of a value where nothing declares the borrow. A variable that holds a borrow is made
 with it, `var b = read value`, and a loop or a `match` that only looks says so, `for x in read xs`, `match read
 x`. Where a value is chosen from several (`a ?? b`, `c ? a : b`, `match`), the word says which of them are only
@@ -208,6 +212,30 @@ error: an argument given to a `read string` parameter is lent, so `read` is not 
 
 The parameter says that it only looks, so the call does not say it again. An editor takes the word out with
 one click.
+
+### `read` in front of a value that is only looked at
+
+```sg error
+void main() {
+    var name = "Pasha".clone()
+    var other = "Pasha".clone()
+    if read name == read other {
+        print("the same")
+    }
+}
+```
+
+```text
+error: `==` only looks at its sides, so `read` is not written in front of it
+  --> example.sg:4:8
+ 4 |     if read name == read other {
+   |        ^^^^^^^^^
+  hint: `name`
+```
+
+An operator never takes its sides, so the word has nothing to say there: `name == other`. It is the same error
+in front of the value `is` tests, a value shown in `$"..."`, an index, a condition, the value a method is called
+on and the key of a `HashMap`.
 
 ### Changing a value through the borrow
 

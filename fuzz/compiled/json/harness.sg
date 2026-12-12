@@ -311,14 +311,14 @@ void sameFields(read JsonValue value, read string written, JsonOptions options) 
                     panic($"the member {name} is not written: {written}")
                 }
             }
-            var items = back.get(read upper ? "ITEMS" : "items") ?? panic($"no items: {written}")
+            var items = back.get(upper ? "ITEMS" : "items") ?? panic($"no items: {written}")
             var first = items.at(0) ?? panic($"no first item: {written}")
             var second = items.at(1) ?? panic($"no second item: {written}")
             var third = items.at(2) ?? panic($"no third item: {written}")
             if first != value || !second.isNull() || third != value {
                 panic($"the items are other values than those written: {written}")
             }
-            var byName = back.get(read upper ? "BY_NAME" : "byName") ?? panic($"no map: {written}")
+            var byName = back.get(upper ? "BY_NAME" : "byName") ?? panic($"no map: {written}")
             var under = byName.get("b <&>") ?? panic($"no key with what HTML escapes: {written}")
             var empty = byName.get("") ?? panic($"no empty key: {written}")
             var none = byName.get("a") ?? panic($"no key of null: {written}")

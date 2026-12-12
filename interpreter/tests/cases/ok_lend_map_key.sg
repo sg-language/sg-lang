@@ -1,8 +1,43 @@
-// A key is lent to a method that looks it up, and is the caller's after the call.
+// A key is lent to what looks it up, a method or an index, and is the caller's after it.
+struct Person {
+    string name
+}
+
+string made() {
+    return "ada".clone()
+}
+
 void main() {
     var ages = HashMap<string, int> { {"ada", 36} }
     string name = "ada"
     print(ages.get(name) ?? 0)
     print(ages.contains(name))
     print(name)
+
+    // An index looks the key up as `get` does: a name, a field, an item, what a call gives and
+    // a text written out.
+    var person = Person { name = "ada".clone() }
+    var names = List<string> { "ada".clone() }
+    print(ages[name])
+    print(ages[person.name])
+    print(ages[names[0]])
+    print(ages[made()])
+    print(ages["ada"])
+    ages[name] = 37
+    ages[name] += 1
+    ages[person.name] += 1
+    print(ages[name])
+    print($"{name} {person.name} {names[0]}")
+
+    // A key that chooses between values says which of them are looked at.
+    string? nick = null
+    print(ages[read nick ?? read name])
+    print(nick is null)
+    print(name)
+
+    // A key that is copied is given as it is.
+    var squares = HashMap<int, int> { {3, 9} }
+    int three = 3
+    print(squares[three])
+    print(three)
 }

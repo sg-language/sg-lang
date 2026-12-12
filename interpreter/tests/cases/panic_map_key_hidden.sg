@@ -3,5 +3,5 @@ void main() {
     var ages = HashMap<string, int>()
     ages.add("ada", 36)
     var name = "\u{1b}[2J\u{9b}\u{202e}"
-    print(ages[read name])
+    print(ages[name])
 }

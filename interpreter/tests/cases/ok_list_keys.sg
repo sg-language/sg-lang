@@ -16,7 +16,7 @@ void main() {
     var ab = List<byte>()
     ab.add('a')
     ab.add('b')
-    print(counts[read ab])
+    print(counts[ab])
     print(counts.get(buffer[1..3]) ?? -1)
     print(counts.contains(buffer[4..6]))
     print(counts.contains(buffer[0..1]))

@@ -108,11 +108,11 @@ void main() {
     show(held, 6)
 
     // As the receiver of a call.
-    print((read outer.carried(0)).typeName())
+    print(outer.carried(0).typeName())
 
     // The collections, a union, a tuple and an array.
     print(sum(outer.carried(0).all()))
-    print((read outer.carried(0).known()).length())
+    print(outer.carried(0).known().length())
     print(area(outer.carried(0).form()))
     var both = read outer.carried(0).both()
     print($"{both.0} {both.1}")

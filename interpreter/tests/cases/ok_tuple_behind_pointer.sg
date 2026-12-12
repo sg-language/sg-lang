@@ -23,7 +23,7 @@ void main() {
     if boxed is (2, word) {
         print($"is {word}")
     }
-    if read boxed is (n, "two") {
+    if boxed is (n, "two") {
         print($"two at {n}")
     }
     // Taken apart: the items are moved out and the box is freed.

@@ -38,8 +38,8 @@ void main() {
         name.text = "changed"
     }
     print(counts.length())
-    print(counts[read Name { text = "user0", nick = "even" }])
-    print(counts[read Name { text = "user1", nick = null }])
+    print(counts[Name { text = "user0", nick = "even" }])
+    print(counts[Name { text = "user1", nick = null }])
     print(counts.contains(Name { text = "changed", nick = null }))
 
     // A struct with a list and a struct inside.
@@ -49,7 +49,7 @@ void main() {
     slot += 5
     path.parts.add("sg")
     path.owner.text = "nobody"
-    print(seen[read Path { parts = List<string> { "usr", "lib" }, owner = Name { text = "root", nick = null } }])
+    print(seen[Path { parts = List<string> { "usr", "lib" }, owner = Name { text = "root", nick = null } }])
     print(seen.contains(path))
     for item in read seen {
         print($"{item.key} {item.value}")
@@ -67,9 +67,9 @@ void main() {
     var end = tokens.getOrAdd(Token.End, 10)
     end += 1
     print(tokens.length())
-    print(tokens[read Token.Word("let")])
-    print(tokens[read Token.Number(7)])
-    print(tokens[read Token.End])
+    print(tokens[Token.Word("let")])
+    print(tokens[Token.Number(7)])
+    print(tokens[Token.End])
 
     // A tuple of text and a number.
     var pairs = HashMap<(string, int), long>()
@@ -79,7 +79,7 @@ void main() {
         p += (long)i
     }
     print(pairs.length())
-    print(pairs[read ("k0", 0)])
+    print(pairs[("k0", 0)])
 
     // A part of a key may be missing (choice 2992): `null` is one value of the part.
     var rooms = HashMap<(int?, string), int>()
@@ -91,9 +91,9 @@ void main() {
     }
     print(rooms.length())
     (int?, string) nowhere = (null, "hall")
-    print(rooms[read nowhere])
+    print(rooms[nowhere])
     (int?, string) first = (1, "hall")
-    print(rooms[read first])
+    print(rooms[first])
 
     var tags = HashMap<Tag, int>()
     var letters = List<string> { "a", "b", "a", "a" }
@@ -102,6 +102,6 @@ void main() {
         var c = tags.getOrAdd(tag, 0)
         c += 1
     }
-    print(tags[read Tag { text = "a" }])
-    print(tags[read Tag { text = "b" }])
+    print(tags[Tag { text = "a" }])
+    print(tags[Tag { text = "b" }])
 }

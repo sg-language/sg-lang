@@ -71,10 +71,52 @@ error: expected `read string`, found `string`
   --> error_lend_at_the_call.sg:98:10
  98 |     show(maybe ?? s)
     |          ^^^^^^^^^^
-  hint: lend it with `read`: `read (maybe ?? s)`
+  hint: lend each value with `read`: `read maybe ?? read s`
 
 error: expected `read string`, found `string`
   --> error_lend_at_the_call.sg:104:27
  104 |     show(s.length() > 2 ? s : t)
      |                           ^
   hint: lend it with `read`: `read s`
+
+error: expected `read string`, found `string`
+  --> error_lend_at_the_call.sg:121:10
+ 121 |     show(maybe ?? "none")
+     |          ^^^^^^^^^^^^^^^
+  hint: lend it with `read`: `read maybe ?? "none"`
+
+error: expected `read string`, found `string`
+  --> error_lend_at_the_call.sg:126:10
+ 126 |     show(find() ?? s)
+     |          ^^^^^^^^^^^
+  hint: lend each value with `read`: `read find() ?? read s`
+
+error: expected `read string`, found `string`
+  --> error_lend_at_the_call.sg:133:10
+ 133 |     show(maybe ?? other ?? s)
+     |          ^^^^^^^^^^^^^^^^^^^
+  hint: lend each value with `read`: `read maybe ?? read other ?? read s`
+
+error: expected `read string`, found `string`
+  --> error_lend_at_the_call.sg:138:10
+ 138 |     show(maybe ?? return)
+     |          ^^^^^^^^^^^^^^^
+  hint: lend it with `read`: `read maybe ?? return`
+
+error: expected `read string`, found `string`
+  --> error_lend_at_the_call.sg:143:10
+ 143 |     show(maybe ?? make())
+     |          ^^^^^^^^^^^^^^^
+  hint: lend it with `read`: `read (maybe ?? make())`
+
+error: expected `read string`, found `string`
+  --> error_lend_at_the_call.sg:148:10
+ 148 |     show(load() ?? s)
+     |          ^^^^^^^^^^^
+  hint: lend it with `read`: `read (load() ?? s)`
+
+error: expected `read int`, found `int`
+  --> error_lend_at_the_call.sg:153:11
+ 153 |     weigh(few ?? 0)
+     |           ^^^^^^^^
+  hint: lend it with `read`: `read (few ?? 0)`

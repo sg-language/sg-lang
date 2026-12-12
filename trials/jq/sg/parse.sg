@@ -405,7 +405,7 @@ Result<nint, string> parseDef(ref Parser r, ref Program p, bool top) {
     if top {
         var key = $"{name}/{arity}".toString()
         if p.globals.contains(key) {
-            p.globals[read key] = def
+            p.globals[key] = def
         } else {
             p.globals.add(key, def)
         }

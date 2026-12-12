@@ -5,7 +5,6 @@ Point { x = 1, y = 2 }
 Point { x = 1, y = 2 } and Point { x = 1, y = 3 }
 true
 false
-true
 false
 User { name = "ada", home = Point { x = 1, y = 2 }, tags = ["new", "tab\t\"quoted\""], manager = null }
 User { name = "ada", home = null, tags = ["new"], manager = User { name = "grace", home = null, tags = ["new"], manager = null } }

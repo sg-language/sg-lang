@@ -65,7 +65,6 @@ void main() {
     var nomad = user("ada", null)
     print(ada == twin)
     print(ada == nomad)
-    print(read ada == read twin)
     twin.tags.add("tab\t\"quoted\"".clone())
     print(ada == twin)
     print(twin)

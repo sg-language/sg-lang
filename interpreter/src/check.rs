@@ -1011,6 +1011,12 @@ fn lent_whole(expr: &Expr) -> bool {
     !matches!(peel_widen(expr).kind, ExprKind::Coalesce { .. } | ExprKind::Cond { .. } | ExprKind::Match { .. } | ExprKind::Select { .. } | ExprKind::Lambda(_) | ExprKind::Return(_))
 }
 
+/// Why `read` is not written in front of the value `is` tests, of an end of the range of a
+/// `for` and of a condition (choice 3361).
+const IS_LOOKS: &str = "`is` only looks at the value it tests";
+const FOR_LOOKS: &str = "a `for` only looks at the ends of its range";
+const CONDITION_LOOKS: &str = "a condition is only looked at";
+
 /// How a value is given where a type is declared for it: what the mistake of a `read` written
 /// in front of it says is lent (choice 3355).
 #[derive(Clone, Copy)]
@@ -1021,6 +1027,7 @@ enum Given {
     Field,
     Carried,
     Item,
+    Key,
 }
 
 impl Given {
@@ -1033,6 +1040,7 @@ impl Given {
             Given::Field => format!("a value given to a `{ty}` field is lent"),
             Given::Carried => format!("a value that a variant carries as a `{ty}` is lent"),
             Given::Item => format!("a value given as a `{ty}` item is lent"),
+            Given::Key => "a key that an index looks up is lent".to_string(),
         }
     }
 }
@@ -13665,6 +13673,8 @@ impl<'a> Checker<'a> {
                         _ => diag,
                     });
                 }
+                // `total += read n`: the value is only looked at, as a side of `+` is (choice 3361).
+                let written = op.and_then(|_| read_written(value));
                 match (*op, &target_ty) {
                     // `x <<= n`: the count is any integer, as in `x << n`.
                     (Some(op), Ty::Int(ty) | Ty::Distinct(_, Num::Int(ty))) if op.is_shift() => {
@@ -13711,6 +13721,9 @@ impl<'a> Checker<'a> {
                     _ => {
                         self.typed(value, &target_ty)?;
                     }
+                }
+                if let (Some(op), Some(written)) = (*op, written) {
+                    return Err(self.read_not_written(written, &format!("`{}=` only looks at the value on its right", op.symbol())));
                 }
                 // The place was checked before the right side, which is computed first: a place
                 // reached through what the right side moved has nothing left to write into
@@ -13914,7 +13927,7 @@ impl<'a> Checker<'a> {
                 self.forget_narrowing_of_assigned(body, None);
                 let src = self.src;
                 // `for c in 'a'..'e'`: a `for` counts integers, the codes of the characters.
-                let from_found = self.operand(from, None)?;
+                let from_found = self.seen(from, None, FOR_LOOKS)?;
                 let from_own = from_found.strip_borrow().clone();
                 let from_ty = self.int_found(from, from_found, "the start of the range", true).map_err(|diag| match diag.msg.ends_with("found `char`") {
                     true => {
@@ -13927,7 +13940,7 @@ impl<'a> Checker<'a> {
                     false => diag,
                 })?;
                 let like = if matches!(from_own, Ty::Distinct(..)) { from_own.clone() } else { Ty::Int(from_ty) };
-                let to_found = self.operand(to, Some(&like))?;
+                let to_found = self.seen(to, Some(&like), FOR_LOOKS)?;
                 let to_own = to_found.strip_borrow().clone();
                 let to_ty = self.int_found(to, to_found, "the end of the range", true)?;
                 // A range of a distinct type counts values of it: both ends are of the one type,
@@ -14397,7 +14410,8 @@ impl<'a> Checker<'a> {
                     self.scopes.push(Scope::default());
                     self.borrows.binds = loans.clone();
                     let reads = binds.iter().map(|(name, ty, span): &(String, Ty, Span)| (name.clone(), Ty::Read(Box::new(ty.strip_borrow().clone())), *span)).collect();
-                    let checked = self.declare_binds(reads).and_then(|()| self.typed(when, &Ty::Bool));
+                    let written = read_written(when);
+                    let checked = self.declare_binds(reads).and_then(|()| self.typed(when, &Ty::Bool)).and_then(|()| self.no_read_in_front(written, CONDITION_LOOKS));
                     // The names are lent to read here, whatever the parameters are.
                     self.lock_blocks.pop();
                     checked.map_err(|mut diag| {
@@ -15388,7 +15402,7 @@ impl<'a> Checker<'a> {
     fn condition(&mut self, cond: &mut Expr, fails: NamesSeen) -> Res<(Named, Named)> {
         if matches!(cond.kind, ExprKind::Binary(BinOp::Or, ..)) {
             self.scopes.push(Scope::default());
-            let named = self.link(cond, BinOp::Or)?;
+            let named = self.link(cond, BinOp::Or, false)?;
             self.pop_scope(true)?;
             return Ok((Vec::new(), named));
         }
@@ -15396,19 +15410,20 @@ impl<'a> Checker<'a> {
             let named = self.named_test(cond, flip, fails, false)?;
             return Ok((Vec::new(), named));
         }
-        Ok((self.link(cond, BinOp::And)?, Vec::new()))
+        Ok((self.link(cond, BinOp::And, false)?, Vec::new()))
     }
 
-    /// One part of a chain of `&&` (or of `||`), checked in the scope of the chain. On the
+    /// One part of a chain of `&&` (or of `||`), checked in the scope of the chain; `side`: it
+    /// is a side of one that is written, not a condition that stands alone. On the
     /// left of `&&`, an `is` names values and what holds when the part holds narrows for what
     /// comes after it (`x is not null`, `!(x is null)`); on the left of `||`, what holds when the
     /// part fails does (`x is null`, `x is not Circle(r)`), since the right side runs only when
     /// it did not hold. Gives the names it declared.
-    fn link(&mut self, part: &mut Expr, op: BinOp) -> Res<Named> {
+    fn link(&mut self, part: &mut Expr, op: BinOp, side: bool) -> Res<Named> {
         if let ExprKind::Binary(inner, left, right) = &mut part.kind {
             if *inner == op {
-                let mut named = self.link(left, op)?;
-                named.extend(self.link(right, op)?);
+                let mut named = self.link(left, op, true)?;
+                named.extend(self.link(right, op, true)?);
                 part.ty = Ty::Bool;
                 return Ok(named);
             }
@@ -15417,7 +15432,15 @@ impl<'a> Checker<'a> {
             let seen = if op == BinOp::And { NamesSeen::Holds } else { NamesSeen::Fails };
             return self.named_test(part, flip, seen, true);
         }
+        // `read ready && done`, `if read ready`: a test is only looked at (choice 3361).
+        let written = read_written(part);
         self.typed(part, &Ty::Bool)?;
+        if let Some(written) = written {
+            return Err(match side {
+                true => self.read_not_written(written, &format!("`{}` only looks at its sides", op.symbol())),
+                false => self.read_not_written(written, CONDITION_LOOKS),
+            });
+        }
         let (holds, fails) = null_facts(part);
         for name in if op == BinOp::And { holds } else { fails } {
             self.narrow(&name);
@@ -15759,7 +15782,10 @@ impl<'a> Checker<'a> {
     /// The mistake of a `read` that `read_written` found: what follows the word is lent as it
     /// is written, for the reason `why` gives, and the fix takes the word out.
     fn read_not_written(&self, (span, value): (Span, usize), why: &str) -> Diag {
-        Diag::error(span, format!("{why}, so `read` is not written in front of it")).hint_fix(span, &self.src[value..span.end])
+        // `(read name)`: the parentheses the word is in stay around the value.
+        let front = &self.src[span.start..value];
+        let kept = &front[..front.len() - front.trim_start_matches(|c: char| c == '(' || c.is_whitespace()).len()];
+        Diag::error(span, format!("{why}, so `read` is not written in front of it")).hint_fix(span, format!("{kept}{}", &self.src[value..span.end]))
     }
 
     /// `coerce` for an argument read by `arg_found`, or by `expr`: one given to a `read T`
@@ -15775,11 +15801,26 @@ impl<'a> Checker<'a> {
     /// (`print`, `write`, `same`, `panic`): a `read` in front of it is a mistake, as at any
     /// call (choice 3355).
     fn looked(&mut self, arg: &mut Expr, expected: Option<&Ty>, name: &str) -> Res<Ty> {
-        let written = read_written(arg);
-        let ty = self.operand(arg, expected)?;
+        self.seen(arg, expected, &format!("`{name}` only looks at what it is given"))
+    }
+
+    /// `operand` for a value that what is written around it only looks at: a side of an
+    /// operator, what `is` tests, a value shown in `$"..."`, an end of the range of a `for`. A
+    /// `read` in front of it is a mistake, as at a call (choice 3361): there is one way to
+    /// write it. `why` says what looks at the value.
+    fn seen(&mut self, value: &mut Expr, expected: Option<&Ty>, why: &str) -> Res<Ty> {
+        let written = read_written(value);
+        let ty = self.operand(value, expected)?;
+        self.no_read_in_front(written, why)?;
+        Ok(ty)
+    }
+
+    /// The mistake `seen` tells of, for a value read in another way: `written` is the `read`
+    /// that `read_written` found in front of it before it was read.
+    fn no_read_in_front(&self, written: Option<(Span, usize)>, why: &str) -> Res<()> {
         match written {
-            Some(written) => Err(self.read_not_written(written, &format!("`{name}` only looks at what it is given"))),
-            None => Ok(ty),
+            Some(written) => Err(self.read_not_written(written, why)),
+            None => Ok(()),
         }
     }
 
@@ -15840,6 +15881,33 @@ impl<'a> Checker<'a> {
             false => (format!("{a} ?? {b}"), "`??` takes the value out of it as it is"),
         };
         Some((format!("`read` lends `{a}` alone; {what}: `{written}`"), written))
+    }
+
+    /// `maybe ?? name` written with each of its values lent, `read maybe ?? read name`, and how
+    /// many times the word is written: what looks at them, where `read (maybe ?? name)` takes
+    /// what they hold (choice 3356). None for a value that is not written with `??`, for a
+    /// `Result` on its left, which `??` only takes apart, and for a value on its right that
+    /// has no name, which is not lent there.
+    fn lent_sides(&self, expr: &Expr) -> Option<(String, usize)> {
+        let ExprKind::Coalesce { left, right, on_result: false } = &peel_widen(expr).kind else { return None };
+        let (first, words) = self.lent_side(left, true)?;
+        let (second, more) = self.lent_side(right, false)?;
+        Some((format!("{first} ?? {second}"), words + more))
+    }
+
+    /// One side of a `??` for `lent_sides`: a place with `read` in front of it; on the left a
+    /// call too, whose value lasts to the end of the line; a text written out and what leaves
+    /// (`?? return`) as they are.
+    fn lent_side(&self, side: &Expr, left: bool) -> Option<(String, usize)> {
+        let side = peel_widen(side);
+        let text = &self.src[side.span.start..side.span.end];
+        match &side.kind {
+            ExprKind::Coalesce { .. } => self.lent_sides(side),
+            ExprKind::Str(_) => Some((text.to_string(), 0)),
+            _ if side.ty == Ty::Never => Some((text.to_string(), 0)),
+            _ if is_simple(side) && (left || side.is_place()) => Some((format!("read {text}"), 1)),
+            _ => None,
+        }
     }
 
     /// The right side of `??`. When it always leaves (`?? return list`, `?? panic(...)`), the
@@ -15976,7 +16044,13 @@ impl<'a> Checker<'a> {
         // for a name, a call or another simple value.
         let lend = |word: &str| match is_simple(expr) {
             true => fixed(format!("lend it with `{word}`: `{word} {text}`"), format!("{word} {text}")),
-            false => mismatch(Some(format!("lend it with `{word}`: `{word} {}`", lent_operand(expr, text, false)))),
+            false => match self.lent_sides(expr).filter(|_| word == "read" && !found.is_copyable(self.copyable)) {
+                // `maybe ?? name`: `read (maybe ?? name)` would take what the two hold, where
+                // the place only looks. The word in front of each looks at them (choice 3356).
+                Some((written, 1)) => fixed(format!("lend it with `read`: `{written}`"), written),
+                Some((written, _)) => fixed(format!("lend each value with `read`: `{written}`"), written),
+                None => mismatch(Some(format!("lend it with `{word}`: `{word} {}`", lent_operand(expr, text, false)))),
+            },
         };
         // What is written without the `read` or `ref` in front of it, for a hint that copies the
         // value or makes one more owner of it in place of the borrow: `s.clone()` for `read s`.
@@ -16713,7 +16787,12 @@ impl<'a> Checker<'a> {
                             return Err(Diag::error(index.span, "a map has no end to count from: its keys are not places in a row")
                                 .hint(format!("`^` counts from the end of a list, an array, a slice or a text; a key is written as it is: `map[{text}]`")));
                         }
-                        self.typed(index, &self.table_key_param(key))?;
+                        // The key is looked up, as `get` looks it up: one that is not copied is
+                        // lent, with no word (choice 3362), and one that is copied is given as
+                        // it is.
+                        let written = read_written(index);
+                        self.given(index, &self.table_key_param(key), Given::Key)?;
+                        self.no_read_in_front(written, "an index is only looked at")?;
                         *kind = IndexKind::Map;
                         Ok(Some(((**value).clone(), writable)))
                     }
@@ -18365,7 +18444,7 @@ impl<'a> Checker<'a> {
             ExprKind::Interp(parts) => {
                 for part in parts {
                     if let InterpPart::Expr(inner, spec) = part {
-                        let ty = self.operand(inner, None)?;
+                        let ty = self.seen(inner, None, "`$\"...\"` only looks at what it shows")?;
                         self.printable(&ty, inner.span)?;
                         if let Some(Spec { letter: Some((letter, _)), span, .. }) = spec {
                             self.format_letter(&ty, *letter, *span, inner)?;
@@ -18376,7 +18455,7 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Unary(UnOp::Neg, operand) => {
                 let like = expected.filter(|ty| ty.is_number() || matches!(ty, Ty::Distinct(..)));
-                let found = self.operand(operand, like)?;
+                let found = self.seen(operand, like, "`-` only looks at its value")?;
                 // A distinct type is negated as its base is and stays itself (choice 2709).
                 let own = found.strip_borrow().clone();
                 match own.based() {
@@ -18399,7 +18478,9 @@ impl<'a> Checker<'a> {
                 }
             }
             ExprKind::Unary(UnOp::Not, operand) => {
+                let written = read_written(operand);
                 let found = self.expr(operand, Some(&Ty::Bool))?;
+                self.no_read_in_front(written, "`!` only looks at its value")?;
                 // C's `!n` is `n == 0`, the opposite of the test a number gets elsewhere.
                 if matches!(found.strip_borrow(), Ty::Int(_) | Ty::Float(_)) {
                     let text = &self.src[operand.span.start..operand.span.end];
@@ -18418,7 +18499,7 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Unary(UnOp::BitNot, operand) => {
                 let like = expected.filter(|ty| matches!(ty, Ty::Int(_) | Ty::Distinct(_, Num::Int(_))));
-                let mut found = self.operand(operand, like)?;
+                let mut found = self.seen(operand, like, "`~` only looks at its value")?;
                 // `~boxed`: the set a `T*` owns (choice 2783).
                 let mut inner = found.strip_borrow();
                 while let Ty::Ptr(behind) = inner {
@@ -18449,8 +18530,8 @@ impl<'a> Checker<'a> {
                 // What the left side names or narrows lasts until the chain ends.
                 let op = *op;
                 self.scopes.push(Scope::default());
-                self.link(left, op)?;
-                self.link(right, op)?;
+                self.link(left, op, true)?;
+                self.link(right, op, true)?;
                 self.pop_scope(true)?;
                 Ok(Ty::Bool)
             }
@@ -18635,6 +18716,9 @@ impl<'a> Checker<'a> {
                 }
                 let mark = self.names.mark();
                 let written: Vec<(Span, usize)> = args.iter().filter_map(read_written).collect();
+                // The call a `for` makes of what it goes over (`for x in read made()`) keeps
+                // the word, which says how the items are taken.
+                let on = read_written(recv).filter(|_| self.recv_known.is_none());
                 let found = self.method(recv, name, *name_span, args, callee, span);
                 // A member of the language's own in a call being written, refused for the
                 // arguments it does not have yet: what the language server shows the parameters
@@ -18648,6 +18732,8 @@ impl<'a> Checker<'a> {
                 }
                 let ty = found?;
                 self.no_read_at_the_call(&written)?;
+                // `(read name).length()`: the method says how it takes what it is called on.
+                self.no_read_in_front(on, "a method is lent the value it is called on")?;
                 // Types written after the name of a method the language has: none takes them.
                 if let Callee::Typed(types) = &*callee {
                     return Err(self.no_types_taken(name, types, *name_span));
@@ -19156,7 +19242,7 @@ impl<'a> Checker<'a> {
                 Ok(Ty::Ref(base))
             }
             ExprKind::IsNull { expr: inner, negated, .. } => {
-                let ty = self.operand(inner, None)?;
+                let ty = self.seen(inner, None, IS_LOOKS)?;
                 // A `CFunc` too: a pointer of C, which may be `null` as it is.
                 if let Some(what) = compared_with_null(ty.strip_borrow()) {
                     let text = &self.src[inner.span.start..inner.span.end];
@@ -19371,7 +19457,11 @@ impl<'a> Checker<'a> {
                 return Ok(());
             }
         }
+        let written = read_written(expr);
         let ty = self.any_int_operand(expr, Some(IntTy::Nint), what)?;
+        if let Some(written) = written {
+            return Err(self.read_not_written(written, &format!("{what} is only looked at")));
+        }
         // `items[(nint)count]` with an `int count`: an index takes it as it is (choice 3287).
         let _ = self.names.cast_alone(expr, &Ty::Int(IntTy::Nint));
         self.coerce(expr, Ty::Int(ty), &Ty::Int(IntTy::Nint))
@@ -20219,7 +20309,7 @@ impl<'a> Checker<'a> {
         let ExprKind::IsVariant { expr: subject, negated, pattern, by_ref, .. } = &mut expr.kind else {
             unreachable!("only called for an `is` test");
         };
-        let ty = self.operand(subject, None)?;
+        let ty = self.seen(subject, None, IS_LOOKS)?;
         // `pair is (0, y)`: the items of a tuple, as inside a variant (choice 2769).
         let (binds, mode) = if let Some((_, mode)) = tuple_behind(&ty) {
             *by_ref = mode == Some(Mode::Ref);
@@ -20482,7 +20572,9 @@ impl<'a> Checker<'a> {
             match &mut arm.guard {
                 Some(guard) => {
                     let unmoved = self.moves();
+                    let written = read_written(guard);
                     self.typed(guard, &Ty::Bool)?;
+                    self.no_read_in_front(written, CONDITION_LOOKS)?;
                     self.only_looked(&unmoved)?;
                 }
                 // Only an arm without a condition settles its variant, and only when it takes
@@ -21099,6 +21191,7 @@ impl<'a> Checker<'a> {
                 _ => None,
             }
         };
+        let written = read_written(left).or_else(|| read_written(right));
         // A number on the left past every `long` takes its type from the right:
         // `0xffff_ffff_ffff_ffff == top` with a `ulong top`. Only the types are looked at in
         // this order; the left side still runs first.
@@ -21129,6 +21222,10 @@ impl<'a> Checker<'a> {
                 (left_ty, right_ty)
             }
         };
+        // An operator only looks at its sides, so neither is lent to it with a word (choice 3361).
+        if let Some(written) = written {
+            return Err(self.read_not_written(written, &format!("`{}` only looks at its sides", op.symbol())));
+        }
 
         for (side, ty) in [(&*left, &left_ty), (&*right, &right_ty)] {
             if matches!(peel(ty), Ty::Locked(_)) {
@@ -21697,8 +21794,12 @@ impl<'a> Checker<'a> {
 
     fn shift(&mut self, op: BinOp, left: &mut Expr, right: &mut Expr, expected: Option<&Ty>, span: Span) -> Res<Ty> {
         let wanted = expected.filter(|ty| matches!(ty, Ty::Int(_) | Ty::Distinct(_, Num::Int(_))));
+        let written = read_written(left).or_else(|| read_written(right));
         let left_ty = self.operand(left, wanted)?;
         let right_ty = self.operand(right, None)?;
+        if let Some(written) = written {
+            return Err(self.read_not_written(written, &format!("`{}` only looks at its sides", op.symbol())));
+        }
         // A distinct type shifts as its base does and stays itself (choice 2709); the count is an
         // integer of any type.
         let (own, counted) = (left_ty.strip_borrow().clone(), right_ty.strip_borrow().clone());
