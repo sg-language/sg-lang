@@ -186,6 +186,9 @@ public struct HttpConnection<S> : IClosable where S : IStream {
     // cut where it stands, as when the client goes.
     public async Result<void, IoError> closeAsync(this) {
         var sent = await this.writing.sendOutAsync(ref this.stream, CancellationToken.None)
+        if sent is Ok {
+            await this.reading.lingerUnreadAsync(ref this.stream, ref this.writing)
+        }
         var closed = await this.stream.closeAsync()
         if sent is Error(_) {
             return sent
@@ -1415,10 +1418,10 @@ struct HttpReading {
         return Ok()
     }
 
-    // A client refused while it still sends (a head or a body too large) would have its answer
-    // lost to the reset that closing on bytes not read sends: what it sends is read and let go
-    // of until it stops for `HttpLingerQuiet` milliseconds, for `HttpLingerMost` at most, as
-    // nginx's lingering close does.
+    // A client refused while it still sends (a head or a body too large), or answered before its
+    // body was read to its end, would have its answer lost to the reset that closing on bytes not
+    // read sends: what it sends is read and let go of until it stops for `HttpLingerQuiet`
+    // milliseconds, for `HttpLingerMost` at most, as nginx's lingering close does.
     async void lingerAsync<T>(ref this, ref T stream, ref HttpWriting writing, read CancellationToken token) where T : IStream {
         var started = Instant.now()
         var most = Duration.fromMilliseconds(HttpLingerMost)
@@ -1437,6 +1440,17 @@ struct HttpReading {
                 Ok(true) => drained += this.filled - base
                 _ => return
             }
+        }
+    }
+
+    // Before a connection closes after an answer: a body not read to its end, a multipart's
+    // epilogue or the last chunk among it, would be left in the socket, whose reset on closing can
+    // take the answer from the client before it reads it (Windows drops what it has not read). It
+    // is read and let go of for a moment first, as Go's server waits after a body it did not read
+    // (choice 3454); a refusal lingers on its own.
+    async void lingerUnreadAsync<T>(ref this, ref T stream, ref HttpWriting writing) where T : IStream {
+        if this.headStop > 0 && this.bodyKind != HttpBodyKind.NoBody && !this.bodyRead && writing.answer == HttpAnswerState.Answered && writing.refusedWith is null {
+            await this.lingerAsync(ref stream, ref writing, CancellationToken.None)
         }
     }
 

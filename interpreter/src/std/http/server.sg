@@ -416,8 +416,12 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
         }
     }
     ref ctx.request.cell as c {
+        var sent = true
         if c.writing.open {
-            _ = await c.writing.sendOutAsync(ref c.stream, CancellationToken.None)
+            sent = await c.writing.sendOutAsync(ref c.stream, CancellationToken.None) is Ok
+        }
+        if sent && !gone.isCancelled() && !core.cut.token().isCancelled() {
+            await ctx.request.reading.lingerUnreadAsync(ref c.stream, ref c.writing)
         }
     }
 }
