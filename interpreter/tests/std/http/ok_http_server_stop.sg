@@ -1,0 +1,129 @@
+// `HttpServer` stops in Go's order with Kestrel's time (choice 3427). When its token is cancelled,
+// `ctx.stopping` is; after `drainDelay` the listeners close, a connection that waits for a request
+// closes at once, and a request being served ends as it would, its answer saying
+// `connection: close`; after `shutdownTimeout`, `ctx.aborted` of a request still served is
+// cancelled. While the server drains it still takes connections and serves them.
+
+struct Waiter : IHttpApplication {
+    Sender<string> told
+    Channel<int> go
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var path = ctx.request.path().clone()
+        if path == "/slow" {
+            _ = await this.told.sendAsync("slow is served")
+            _ = await this.go.receiveAsync()
+            return await ctx.response.respondAsync(200, "text/plain", "slow answered".asBytes())
+        }
+        if path == "/stubborn" {
+            _ = await this.told.sendAsync("stubborn is served")
+            if await Task.delay(60000, ctx.aborted) is Error(_) {
+                return await ctx.response.respondAsync(200, "text/plain", $"aborted, stopping {ctx.stopping.isCancelled()}".toString().asBytes())
+            }
+            return await ctx.response.respondAsync(200, "text/plain", "never".asBytes())
+        }
+        if path == "/during" {
+            return await ctx.response.respondAsync(200, "text/plain", $"served while draining, stopping {ctx.stopping.isCancelled()}".toString().asBytes())
+        }
+        return await ctx.response.respondAsync(200, "text/plain", "hi".asBytes())
+    }
+}
+
+// What the server sends until it closes, the `date` line left out.
+async Result<string, IoError> readAll(ref TcpStream conn) {
+    var all = List<byte>()
+    var buffer = byte[4096](0)
+    while true {
+        var n = try await conn.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            break
+        }
+        all.addAll(buffer[0..n])
+    }
+    return Ok(shown(all))
+}
+
+// One answer, read until its body `ending` has come.
+async Result<string, IoError> readUntil(ref TcpStream conn, read string ending) {
+    var all = List<byte>()
+    var buffer = byte[4096](0)
+    while !(string.fromUtf8(all[..]) ?? "").endsWith(ending) {
+        var n = try await conn.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            break
+        }
+        all.addAll(buffer[0..n])
+    }
+    return Ok(shown(all))
+}
+
+string shown(read List<byte> all) {
+    var text = string.fromUtf8(all[..]) ?? "?"
+    var lines = List<string>()
+    for line in text.split("\r\n") {
+        if !line.startsWith("date:") {
+            lines.add(line.clone())
+        }
+    }
+    return string.join(", ", lines)
+}
+
+async Result<TcpStream, IoError> send(int port, read string request) {
+    var conn = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    try await conn.writeBytesAsync(request.asBytes())
+    return Ok(conn)
+}
+
+const string Get = " HTTP/1.1\r\nhost: x\r\n\r\n"
+
+async Result<void, IoError> stopping(int port, CancellationSource stop, Channel<string> told, Sender<int> go) {
+    var idle = try await send(port, $"GET /hi{Get}".toString())
+    print(try await readUntil(ref idle, "hi"))
+    var slow = try await send(port, $"GET /slow{Get}".toString())
+    print(await told.receiveAsync() ?? "")
+    var stubborn = try await send(port, $"GET /stubborn{Get}".toString())
+    print(await told.receiveAsync() ?? "")
+    stop.cancel()
+    print($"the idle connection: `{try await readAll(ref idle)}`".toString())
+    _ = await go.sendAsync(1)
+    print(try await readAll(ref slow))
+    print(try await readAll(ref stubborn))
+    return Ok()
+}
+
+async Result<void, IoError> draining(int port, CancellationSource stop) {
+    stop.cancel()
+    var during = try await send(port, $"GET /during{Get}".toString())
+    var answer = try await readUntil(ref during, "true")
+    // Whether it says `connection: close` depends on how long the request took to come.
+    if answer.endsWith(", , served while draining, stopping true") {
+        print("served while draining, stopping true")
+    } else {
+        print(answer)
+    }
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var told = Channel<string>(4)
+    var go = Channel<int>(1)
+    var goes = go.sender()
+    var server = HttpServer(Waiter { told = told.sender(), go = go }, HttpServerOptions { shutdownTimeout = 300, stopOnSignals = false })
+    try server.listen("127.0.0.1:0")
+    var stop = CancellationSource()
+    var token = stop.token()
+    var asking = stopping(server.ports()[0], stop, told, goes)
+    try await server.runAsync(token)
+    try await asking
+    print("stopped")
+
+    var drains = HttpServer(Waiter { told = Channel<string>(1).sender(), go = Channel<int>(1) }, HttpServerOptions { drainDelay = 2000, stopOnSignals = false })
+    try drains.listen("127.0.0.1:0")
+    var halt = CancellationSource()
+    var ended = halt.token()
+    var during = draining(drains.ports()[0], halt)
+    try await drains.runAsync(ended)
+    try await during
+    print("drained")
+    return Ok()
+}

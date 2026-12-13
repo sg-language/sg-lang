@@ -1,11 +1,14 @@
 ---
 title: HTTP
-description: HttpConnection, the server's side of HTTP/1.1, a request pulled and answered at a time, read where it lies, with the limits a server on the internet needs on from the start; HttpClient, the client shared by a program, over a pool of connections and a policy of the addresses it may reach, HTTPS through the TLS of std; HttpClientConnection, the client's side of one connection; Url, HttpHeaders and HttpMethod, which both sides share.
+description: HttpServer, which serves an application of the program over HTTP/1.1, stops in order and answers an error or a panic itself; HttpConnection, the server's side of HTTP/1.1 beneath it, a request pulled and answered at a time, read where it lies, with the limits a server on the internet needs on from the start; HttpClient, the client shared by a program, over a pool of connections and a policy of the addresses it may reach, HTTPS through the TLS of std; HttpClientConnection, the client's side of one connection; Url, HttpHeaders and HttpMethod, which both sides share.
 sidebar_position: 20
 ---
 
 # HTTP
 
+`HttpServer` serves an application of the program, an [`IHttpApplication`](#ihttpapplication): it takes the
+connections of its listeners, reads each request, gives it to the application with its answer in an
+[`HttpContext`](#httpcontext), and stops in order ([below](#httpserver)). Beneath it,
 `HttpConnection` is the server's side of HTTP/1.1 (RFC 9112) on any [`IStream`](./files.md#the-contracts-of-a-stream), a `TcpStream`, a `UnixStream` or a stream of a program's own, written in SG in
 `std.http`, inside the module `std`, and a program names its types with no `use` line. There are no callbacks: the program pulls a request, looks at it, and answers it, so the
 connection is an ordinary loop in an ordinary task,
@@ -103,6 +106,162 @@ HttpConnection<TcpStream> conn`, `read HttpRequest<TcpStream> req`. A read and a
 that type, with no table between: through a table they cost 1.5% of the processor's time for each answer
 ([measured](../benchmarks/library.md#http)). A stream chosen when the program runs, behind an `IStream*`,
 is served through a struct of the program's own that names `IStream` and passes each call to it.
+
+## `HttpServer`
+
+A server is made of an application and its options, listens at one address or more, and runs until its token is
+cancelled or the program is told to stop by `SIGTERM` or Ctrl-C. Each connection is a task of its own, which keeps
+one context for all of its requests; the application is shared by them all and lent `read`, so what it changes as
+it serves is `atomic` or `locked`.
+
+```sg
+struct Hello : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        if ctx.request.path() != "/hello" {
+            return await ctx.response.respondAsync(404, "text/plain", "not found".asBytes())
+        }
+        var name = ctx.request.query("name") ?? "someone"
+        _ = ctx.response.headers.set("cache-control", "no-store")
+        return await ctx.response.respondAsync(200, "text/plain", $"hello, {name}\n".toString().asBytes())
+    }
+}
+
+// A client in the same program, so that the example ends: it asks twice on one connection, then
+// stops the server.
+async Result<void, IoError> ask(int port, CancellationSource stop) {
+    var client = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    try await client.writeBytesAsync("GET /hello?name=Ada HTTP/1.1\r\nHost: here\r\n\r\nGET /bye HTTP/1.1\r\nHost: here\r\nConnection: close\r\n\r\n".asBytes())
+    var got = List<byte>()
+    var buffer = byte[4096](0)
+    while true {
+        var n = try await client.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            break
+        }
+        got.addAll(buffer[0..n])
+    }
+    var text = string.fromUtf8(got) ?? ""
+    for line in text.split("\r\n") {
+        if !line.startsWith("date: ") {
+            print(line)
+        }
+    }
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var server = HttpServer(Hello {})
+    try server.listen("127.0.0.1:0")
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = ask(server.ports()[0], stop)
+    try await server.runAsync(token)
+    return await client
+}
+```
+
+```text
+HTTP/1.1 200 OK
+content-type: text/plain
+cache-control: no-store
+content-length: 11
+
+hello, Ada
+HTTP/1.1 404 Not Found
+content-type: text/plain
+connection: close
+content-length: 9
+
+not found
+```
+
+| Signature | What it does |
+|---|---|
+| `HttpServer<A>(A app, HttpServerOptions options = HttpServerOptions {})`, `where A : IHttpApplication` | A server of `app`; a panic for a time that is negative |
+| `Result<void, IoError> listen(read this, read string address, ListenOptions options = ListenOptions {})` | Listens for TCP at `host:port`, as [`TcpListener.bind`](./network.md#tcplistener) reads it (`":8080"` for every address); the connections are taken once `runAsync` runs |
+| `Result<void, IoError> listenUnix(read this, read string path, ListenOptions options = ListenOptions {})` | Listens at a path of the machine |
+| `List<int> ports(read this)` | The ports it listens at for TCP, in the order of `listen`: the one the system chose for port 0 |
+| `async Result<void, IoError> runAsync(read this, read CancellationToken token)` | Serves until the token is cancelled, or a signal comes, then stops; a second call is a panic |
+| `async void serveConnectionAsync<S>(read this, S stream)`, `where S : IStream` | Serves a connection the program took itself, a stream in memory or a socket of a kind SG does not have, with the limits and the stop of the server's own; ends when the connection ends |
+
+When it is told to stop, the server cancels `ctx.stopping` and goes on taking and serving for `drainDelay`, for a
+balancer to send it no more; then its listeners close, a connection that waits for a request is closed at once,
+and a request being served ends as it would, its answer saying `connection: close`. After `shutdownTimeout` the
+token `ctx.aborted` of each request left is cancelled, and a second later what is still open is let go: each of
+its waits ends with `Cancelled`. A second signal ends the program.
+
+An application that returns `Ok` with no answer is answered 200 with no body, and one that began an answer and did
+not end it has it ended. An error it gives back before an answer is begun is answered 500, with nothing of the error
+in the answer, and written in the [log](./log.md) at `Error`, with nothing of the request; once an answer is begun,
+the connection is cut where it stands, so that the client does not take half an answer for a whole one. A panic
+ends the task of its connection alone: the request is answered 500 with `connection: close` when no answer was
+begun, as the task unwinds, and the other connections are served on; the program then ends with 1, as it does
+after any task of a group panicked.
+
+## `HttpServerOptions`
+
+| Field | Default | What it is |
+|---|---|---|
+| `HttpOptions connection` | the defaults | The limits of each connection, those of [`HttpOptions`](#httpoptions) |
+| `int drainDelay` | 0 | Milliseconds the server goes on taking and serving once told to stop |
+| `int shutdownTimeout` | 25000 | Milliseconds the requests being served are given to end once the listeners close |
+| `bool stopOnSignals` | `true` | Whether `SIGTERM` and Ctrl-C stop it, as well as its token |
+
+## `ListenOptions`
+
+| Field | Default | What it is |
+|---|---|---|
+| `string name` | the address or the path | The listener's name, as `ctx.connection.listener()` gives it |
+
+## `IHttpApplication`
+
+`public interface IHttpApplication : ISendable { async Result<void, IoError> handleAsync(read this, ref HttpContext
+ctx) }`: what a server serves. It is given each request with its answer, and answers it through `ctx.response`.
+
+## `HttpContext`
+
+A request and its answer, with the connection and two tokens. Its parts are fields, so a program reads the request
+and writes the answer at once; a program does not make one, the server gives it.
+
+| Field | What it is |
+|---|---|
+| `HttpServerRequest request` | The request, where it lies in the block of the connection |
+| `HttpServerResponse response` | The answer |
+| `HttpConnectionInfo connection` | The connection the request came on |
+| `CancellationToken aborted` | Cancelled when the request is not to be served any longer: the server stopped and its time ran out |
+| `CancellationToken stopping` | Cancelled when the server begins to stop: an answer that goes on for as long as its client stays ends then |
+
+## `HttpServerRequest`
+
+As [`HttpRequest`](#httprequest): `method()`, `target()`, `host()`, `minorVersion()`, `header(name)`,
+`headerCount()`, `headerName(i)`, `headerValue(i)`, `hasBody()`, `body()`, read where they lie; and:
+
+| Signature | What it does |
+|---|---|
+| `read string path(read this)` | The path, its escapes decoded but `%2F`, which stays, so that a decoded `/` never makes two segments of one; as written when it decodes to what is not UTF-8; `/` for a whole URL with no path, empty for `*` |
+| `string? query(read this, read string name)` | The value of the first `name=value` of the query with that name, both decoded, `+` a space; `null` when there is none |
+| `async Result<bool, IoError> receiveBodyAsync(ref this)` | Reads the body into the block: `true` when it is whole; `false` when the client has gone, a time limit ran out, or it is over `maxBodyBytes`, answered 413. `body()` gives it then |
+
+## `HttpServerResponse`
+
+| Signature | What it does |
+|---|---|
+| `HttpHeaders headers` | The headers of the answer, a public field, sent as it begins and empty again for the next request; one the connection writes itself (`content-length`, `transfer-encoding`, `connection`, `date`) is `InvalidInput` then |
+| `async Result<void, IoError> respondAsync(ref this, int status, read string contentType, read byte[] body)` | Answers with a body of known length |
+| `beginAsync(ref this, int status, read string contentType, long? length = null)`, `writeAsync(ref this, read byte[] part)`, `endAsync(ref this)`, `flushAsync(ref this)` | An answer in parts, as `HttpConnection` writes one |
+| `bool hasStarted(read this)` | Whether the answer has begun, so that its status and headers are set |
+| `void closeAfterAnswer(ref this)` | Closes the connection once the request is answered |
+
+The calls take no token: the limits of the connection and the stop of the server hold them.
+
+## `HttpConnectionInfo`
+
+| Signature | What it does |
+|---|---|
+| `long id(read this)` | The number of the connection, from 1, in the order the server took them |
+| `read string listener(read this)` | The listener's name; empty for `serveConnectionAsync` |
+| `SocketAddress? remote(read this)`, `SocketAddress? local(read this)` | The addresses of the client and of the server, for TCP; `null` otherwise |
 
 ## `HttpConnection`
 
@@ -662,12 +821,13 @@ writes the token.
 
 ## How fast
 
-An HTTP server written on `HttpConnection`, with its limits on, answers within 2.2% of one written by hand
-on `TcpStream` ([the tables](../benchmarks/library.md#http)). A server of files written on it answers files of
+`HttpServer` is not measured yet. An HTTP server written on `HttpConnection`, with its limits on, answers within
+2.2% of one written by hand on `TcpStream` ([the tables](../benchmarks/library.md#http)). A server of files written on it answers files of
 1 MB and more at the rate of the same server in C, and files of 1 KB at 0.71 times it
 ([Servers](../benchmarks/server.md#files)).
 
 ## Not here yet
 
-Tickets of TLS and a certificate of the client, a body sent as a stream, trying again, redirects and decompression; HTTP/2 and TLS for the server; a body larger than the block, read as a stream; `sendfile`; compression; cookies,
+For the server: its limits of rate, the limit on connections, a client that goes while its request is served, and
+a body read as a stream. Tickets of TLS and a certificate of the client, a body sent as a stream, trying again, redirects and decompression; HTTP/2 and TLS for the server; a body larger than the block, read as a stream; `sendfile`; compression; cookies,
 forms and multipart; a router; WebSocket.

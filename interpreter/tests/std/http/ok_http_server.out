@@ -1,0 +1,13 @@
+HTTP/1.1 200 OK, content-type: text/plain, content-length: 45, , connection 1 on ``, remote false, local falseHTTP/1.1 200 OK, content-type: text/plain, x-shop: corner, connection: close, content-length: 74, , GET path `/mem` name `m` tag `none` target `/mem?name=m`, 0 headers before
+HTTP/1.1 200 OK, content-type: text/plain, x-shop: corner, connection: close, content-length: 111, , GET path `/a b/c%2FdA` name `Jörg M` tag `` target `/a%20b/c%2Fd%41?name=J%C3%B6rg+M&tag=&x`, 0 headers before
+HTTP/1.1 200 OK, content-type: text/plain, x-shop: corner, connection: close, content-length: 73, , GET path `/` name `nobody` tag `none` target `http://x`, 0 headers before
+HTTP/1.1 200 OK, content-type: text/plain, x-shop: corner, connection: close, content-length: 93, , GET path `/in/%FF` name `nobody` tag `%zz` target `http://x/in/%FF?tag=%zz`, 0 headers before
+HTTP/1.1 200 OK, content-type: text/plain, x-shop: corner, connection: close, content-length: 69, , OPTIONS path `` name `nobody` tag `none` target `*`, 0 headers before
+HTTP/1.1 200 OK, content-type: text/plain, x-shop: corner, connection: close, content-length: 77, , 
+HTTP/1.1 200 OK, content-length: 0, , HTTP/1.1 200 OK, content-type: text/plain, x-shop: corner, content-length: 72, , GET path `/one` name `nobody` tag `none` target `/one`, 0 headers beforeHTTP/1.1 500 Internal Server Error, content-length: 0, , HTTP/1.1 200 OK, content-type: text/plain, x-parts: two, transfer-encoding: chunked, , e, started true; , 7, one two, 0, , HTTP/1.1 200 OK, content-type: text/plain, x-shop: corner, content-length: 72, , GET path `/two` name `nobody` tag `none` target `/two`, 0 headers beforeHTTP/1.1 200 OK, content-type: text/plain, content-length: 22, , refused: invalid inputHTTP/1.1 200 OK, content-type: text/plain, content-length: 9, , got helloHTTP/1.1 200 OK, content-type: text/plain, connection: close, content-length: 3, , bye
+HTTP/1.1 200 OK, content-type: text/plain, transfer-encoding: chunked, , 4, half, 
+HTTP/1.1 413 Content Too Large, connection: close, content-type: text/plain, content-length: 17, , Content Too Large
+HTTP/1.1 200 OK, content-type: text/plain, connection: close, content-length: 49, , connection 10 on `front`, remote true, local true
+HTTP/1.1 200 OK, content-type: text/plain, connection: close, content-length: 51, , connection 11 on `admin`, remote false, local false
+stopped
+<time> ERROR HttpServer: the application gave an error before it answered: invalid input

@@ -156,8 +156,9 @@ def build(languages, check_only=False):
                 continue
             out = BIN / f"{program}-{lang}"
             src = HERE / program / lang
-            if lang in ("sg", "sg-by-hand"):
-                # `sg-by-hand`: the HTTP server written before `std` had HTTP (choice 1771)
+            if lang in ("sg", "sg-by-hand", "sg-connection"):
+                # `sg-by-hand`: the HTTP server written before `std` had HTTP (choice 1771);
+                # `sg-connection`: the one on `HttpConnection`, before `HttpServer` (choice 3429)
                 if not (src / f"{program}.sg").exists():
                     continue
                 run([str(SG), "build", str(src / f"{program}.sg"), "-o", str(out), "--release"])
@@ -524,7 +525,7 @@ def ramp(bins, languages, protocols, info, runs=1):
     results = {}
     for protocol in protocols:
         for lang in languages:
-            if lang == "sg-limit" or (lang == "sg-by-hand" and protocol != "http"):
+            if lang == "sg-limit" or (lang in ("sg-by-hand", "sg-connection") and protocol != "http"):
                 continue
             tries = []
             for n in range(runs):
@@ -732,7 +733,7 @@ def main():
         else:
             rate = case.get("rate")
         for lang in languages:
-            if (lang == "sg-limit" and case["protocol"] != "resp") or (lang == "sg-by-hand" and case["protocol"] != "http"):
+            if (lang == "sg-limit" and case["protocol"] != "resp") or (lang in ("sg-by-hand", "sg-connection") and case["protocol"] != "http"):
                 continue
             rs = [one(bins, case, lang, rate) for _ in range(args.runs)]
             r = median_of(rs)

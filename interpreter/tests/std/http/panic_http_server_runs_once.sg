@@ -1,0 +1,17 @@
+// A server runs once: a second `runAsync` is a panic, the first having taken its listeners.
+
+struct Hello : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        return await ctx.response.respondAsync(200, "text/plain", "hello".asBytes())
+    }
+}
+
+async Result<void, IoError> main() {
+    var server = HttpServer(Hello {}, HttpServerOptions { stopOnSignals = false })
+    var stop = CancellationSource()
+    stop.cancel()
+    try await server.runAsync(stop.token())
+    print("stopped once")
+    try await server.runAsync(stop.token())
+    return Ok()
+}

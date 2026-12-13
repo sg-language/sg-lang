@@ -4,7 +4,7 @@
 //
 //     files PORT ROOT [--idle-limit MS] [--grace MS] [--inside 1]
 //
-// Every connection is a task of a `TaskGroup`, as in `../../http/sg/http.sg`. What a request asks of
+// Every connection is a task of a `TaskGroup`, as in `../../http/sg-connection/http.sg`. What a request asks of
 // the disk is asked as a task (`File.openRegularAsync`, `readSomeAsync`), so a disk that is slow
 // holds up only the connection that waits for it (choice 1871). Only a regular file is opened, so a
 // pipe under ROOT is never opened, and its size and time are asked of the open file

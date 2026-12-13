@@ -7,7 +7,7 @@ its arithmetic checked, Zig with `ReleaseFast` and `ReleaseSafe`. The machine, t
 are in [How it is measured](method.md), and so are the rules of fairness (1554). `python3 trials/measure.py std/json`
 measures one module again.
 
-Not measured yet: `address`, `aes`, `alert`, `atomic`, `certificate`, `client`, `crypto`, `decode`, `der`, `files`, `headers`, `hmac`, `inplace`, `keys`, `model`, `mozilla`, `options`, `p256`, `p384`, `pem`, `pool`, `process`, `records`, `regex`, `roots`, `rsa`, `signals`, `signature`, `stream`, `system`, `terminal`, `url`, `x25519`.
+Not measured yet: `address`, `aes`, `alert`, `atomic`, `certificate`, `client`, `crypto`, `decode`, `der`, `files`, `headers`, `hmac`, `inplace`, `keys`, `model`, `mozilla`, `options`, `p256`, `p384`, `pem`, `pool`, `process`, `records`, `regex`, `roots`, `rsa`, `server`, `signals`, `signature`, `stream`, `system`, `terminal`, `url`, `x25519`.
 
 <!-- site: leave out -->
 
@@ -574,7 +574,7 @@ sends this way: the store reads a value under the lock of its map, and the body 
 ## http
 
 `std/http` is measured as the HTTP server of the server lane ([server.md](server.md)), which is written on
-`HttpConnection`<!-- site: leave out --> since the 162nd slice<!-- site: end --> (`trials/server/http/sg`), against the server SG had before it, written
+`HttpConnection`<!-- site: leave out --> since the 162nd slice<!-- site: end --> (`trials/server/http/sg-connection`; `trials/server/http/sg` is on `HttpServer` since choice 3429, not measured yet), against the server SG had before it, written
 by hand on `TcpStream` (`trials/server/http/sg-by-hand`, choice 1771: no more than 3% behind it). Both answer
 GET /ping with connections kept open; the module also reads every header to the rules of RFC 9112, writes a
 `date`, and has its time limits on (10 s for a head, 60 s idle), which the hand-written server has only with

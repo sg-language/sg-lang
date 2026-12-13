@@ -186,8 +186,9 @@ pub static STD_MODULES: &[StdModule] = &[
             ("http/url.sg", include_str!("std/http/url.sg"), &["Url", "UrlError", "HttpClientConnection"]),
             ("http/client.sg", include_str!("std/http/client.sg"), HTTP_CLIENT),
             ("http/pool.sg", include_str!("std/http/pool.sg"), HTTP_POOL),
+            ("http/server.sg", include_str!("std/http/server.sg"), HTTP_SERVER),
         ],
-        types: &["HttpConnection", "HttpRequest", "HttpOptions", "HttpHeaders", "HttpHeaderError", "HttpMethod", "Url", "UrlError", "HttpClientConnection", "HttpClientConnectionOptions", "HttpAnswerHead", "HttpClientError", "HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer"],
+        types: &["HttpConnection", "HttpRequest", "HttpOptions", "HttpHeaders", "HttpHeaderError", "HttpMethod", "Url", "UrlError", "HttpClientConnection", "HttpClientConnectionOptions", "HttpAnswerHead", "HttpClientError", "HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer", "HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpServerResponse", "HttpConnectionInfo"],
     },
     StdModule {
         name: "encoding",
@@ -291,11 +292,13 @@ pub static STD_MODULES: &[StdModule] = &[
 
 const JSON: &[&str] = &["Json", "JsonValue", "JsonObject", "JsonOptions", "JsonError", "JsonErrorKind", "JsonReader", "JsonToken", "JsonText", "JsonWriter", "JsonValueError", "JsonValues", "JsonInPlace"];
 const REGEX: &[&str] = &["Regex", "RegexError", "RegexErrorKind", "RegexMatch", "RegexCaptures"];
-const HTTP: &[&str] = &["HttpConnection", "HttpRequest", "HttpOptions", "HttpClientConnection"];
+const HTTP: &[&str] = &["HttpConnection", "HttpRequest", "HttpOptions", "HttpClientConnection", "HttpClient", "HttpServer"];
 /// The client's side of a connection (choice 3410), which reads with the helpers of `http.sg`.
 const HTTP_CLIENT: &[&str] = &["HttpClientConnection", "HttpClientConnectionOptions", "HttpAnswerHead", "HttpClientError"];
 /// The client over a pool of connections (choices 3414 to 3418), over the connection of `client.sg`.
 const HTTP_POOL: &[&str] = &["HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer"];
+/// The server (choices 3423 to 3429), over the reading and the writing of `http.sg`.
+const HTTP_SERVER: &[&str] = &["HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpServerResponse", "HttpConnectionInfo"];
 const ENCODING: &[&str] = &["Hex", "Base64", "Percent", "EncodingError"];
 const MODEL: &[&str] = &["IEncoder", "NameCase", "TypeNames", "SpecialValue", "IDecoder", "ILendingDecoder", "DecodeError", "ValueKind", "SpecialKind"];
 /// What brings the file of the model that writes and reads a `SocketAddress`: a name no program

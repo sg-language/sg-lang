@@ -1,0 +1,9 @@
+HTTP/1.1 200 OK, content-type: text/plain, content-length: 2, , hi
+slow is served
+stubborn is served
+the idle connection: ``
+HTTP/1.1 200 OK, content-type: text/plain, connection: close, content-length: 13, , slow answered
+HTTP/1.1 200 OK, content-type: text/plain, connection: close, content-length: 22, , aborted, stopping true
+stopped
+served while draining, stopping true
+drained

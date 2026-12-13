@@ -2023,9 +2023,6 @@ fn rename_at(state: &Arc<Mutex<State>>, params: &Json) -> Result<Json, String> {
 /// (choice 2482): the program is read again with them made, and checked.
 fn verified(held: &Held, analysis: &Analysis, edits: &Edits) -> Result<(), String> {
     let (sources, index) = (analysis.sources.as_ref().ok_or("no sources")?, analysis.index.as_ref().ok_or("no index")?);
-    if crate::source::is_std_source_folder(&analysis.root) {
-        return Err("the language's own module is not renamed here".to_string());
-    }
     let mut texts = held.texts.clone();
     for (file, list) in edits {
         let read = &sources.files[*file];
@@ -2033,7 +2030,13 @@ fn verified(held: &Held, analysis: &Analysis, edits: &Edits) -> Result<(), Strin
     }
     let cache = cache_folders();
     let stopped = || "the check of the renamed program stopped: this is a mistake in sg".to_string();
-    let read = std::panic::catch_unwind(|| crate::load_over(&analysis.root, reads_every_module(&analysis.root), &texts)).map_err(|_| stopped())??;
+    // The sources of the language's own module, opened from the repository of SG, are read again
+    // as the module, as they were read (choice 2512).
+    let read = std::panic::catch_unwind(|| match crate::source::is_std_source_folder(&analysis.root) {
+        true => crate::source::load_std_over(&analysis.root, &texts),
+        false => crate::load_over(&analysis.root, reads_every_module(&analysis.root), &texts),
+    })
+    .map_err(|_| stopped())??;
     let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::examine(&read, |prog, decls| Index::build(prog, decls, &read, &cache)))).map_err(|_| stopped())?;
     if let Some(first) = found.wrong.first() {
         let file = read.file_at(first.span.start);

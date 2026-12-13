@@ -1,0 +1,700 @@
+// The server of HTTP (choices 3423 to 3429): it takes connections from its listeners, reads each
+// request with the protocol of `HttpConnection`, calls the application, and stops in order, as
+// Kestrel runs an application of ASP.NET Core:
+//
+//     struct Hello : IHttpApplication {
+//         public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+//             return await ctx.response.respondAsync(200, "text/plain", "hello\n".asBytes())
+//         }
+//     }
+//
+//     var server = HttpServer(Hello {})
+//     try server.listen(":8080")
+//     return await server.runAsync(stop.token())
+//
+// The server is generic in the type of the application, so a call into it is a call of that type.
+// The application is shared by every connection and lent `read`; what it changes as it serves is
+// `atomic` or `locked`. Each connection is a task, which keeps one `HttpContext` for all of its
+// requests. An error the application gives back before it began an answer is answered 500, with
+// nothing of the error in the answer, and written in the log; once an answer is begun, the
+// connection is cut where it stands. A panic ends the task of its connection alone, which sends
+// 500 and `connection: close` as it unwinds when no answer was begun.
+//
+// `runAsync` serves until its token is cancelled, or until `SIGTERM` or Ctrl-C, and stops in Go's
+// order with Kestrel's time (choice 3427): after `drainDelay` the listeners close, the connections
+// that wait for a request close, and a request being served ends as it would, its answer saying
+// `connection: close`; after `shutdownTimeout` the token `ctx.aborted` of each request left is
+// cancelled, and a second later what is still open is let go. A second signal ends the program.
+
+// ---- the application
+
+// What a server serves: one value for every connection, lent `read` to each request.
+public interface IHttpApplication : ISendable {
+    async Result<void, IoError> handleAsync(read this, ref HttpContext ctx)
+}
+
+// ---- options
+
+public struct HttpServerOptions : ICopyable {
+    // The limits of each connection.
+    public HttpOptions connection = HttpOptions {}
+    // Milliseconds the server goes on taking and serving after it is told to stop, for a balancer
+    // that sees it is not ready to send no more.
+    public int drainDelay = 0
+    // Milliseconds the requests being served are given to end once the server stops taking
+    // connections; then their `ctx.aborted` is cancelled, and a second later they are let go.
+    public int shutdownTimeout = 25000
+    // Whether `runAsync` stops on `SIGTERM` and Ctrl-C as well as on its token.
+    public bool stopOnSignals = true
+}
+
+public struct ListenOptions {
+    // The name of the listener, as `ctx.connection.listener()` gives it; the address or the path
+    // it listens at when empty.
+    public string name = ""
+}
+
+// ---- the server
+
+public struct HttpServer<A> where A : IHttpApplication {
+    shared HttpServerCore<A> core
+
+    // A server of `app`; a panic for a limit that is out of range.
+    public HttpServer<A> create(A app, HttpServerOptions options = HttpServerOptions {}) {
+        options.connection.check()
+        if options.drainDelay < 0 || options.shutdownTimeout < 0 {
+            panic("HttpServerOptions: a time is not negative")
+        }
+        var listeners = new shared locked HttpListeners { tcp = List<HttpTcpListening>(), unix = List<HttpUnixListening>(), ports = List<int>(), running = false }
+        var core = new shared HttpServerCore {
+            app = app, options = options, stopping = CancellationSource(), closing = CancellationSource(), cut = CancellationSource(), ended = CancellationSource(),
+            ids = atomic 0, listeners = listeners
+        }
+        return HttpServer { core = core }
+    }
+
+    // Listens for TCP at `host:port`, as `TcpListener.bind` reads it (":8080" for every address);
+    // the connections are taken once `runAsync` runs.
+    public Result<void, IoError> listen(read this, read string address, ListenOptions options = ListenOptions {}) {
+        var listener = try TcpListener.bind(address)
+        var name = options.name
+        if name.length() == 0 {
+            name = address.clone()
+        }
+        var port = listener.port()
+        lock this.core.listeners as l {
+            l.tcp.add(HttpTcpListening { listener = listener, name = name })
+            l.ports.add(port)
+        }
+        return Ok()
+    }
+
+    // Listens at a path of the machine, where it makes the file of the socket.
+    public Result<void, IoError> listenUnix(read this, read string path, ListenOptions options = ListenOptions {}) {
+        var listener = try UnixListener.bind(path)
+        var name = options.name
+        if name.length() == 0 {
+            name = path.clone()
+        }
+        lock this.core.listeners as l {
+            l.unix.add(HttpUnixListening { listener = listener, name = name })
+        }
+        return Ok()
+    }
+
+    // The ports the server listens at for TCP, in the order of `listen`: the one the system chose
+    // for port 0.
+    public List<int> ports(read this) {
+        var ports = List<int>()
+        lock this.core.listeners as l {
+            ports.addAll(l.ports)
+        }
+        return ports
+    }
+
+    // Serves until `token` is cancelled, or a signal comes, then stops (choice 3427); a second call
+    // is a panic.
+    public async Result<void, IoError> runAsync(read this, read CancellationToken token) {
+        var tcp = List<HttpTcpListening>()
+        var unix = List<HttpUnixListening>()
+        var again = false
+        lock this.core.listeners as l {
+            again = l.running
+            l.running = true
+            while true {
+                var one = l.tcp.removeLast()
+                if one is null {
+                    break
+                }
+                tcp.add(one)
+            }
+            while true {
+                var one = l.unix.removeLast()
+                if one is null {
+                    break
+                }
+                unix.add(one)
+            }
+        }
+        if again {
+            panic("an HttpServer runs once")
+        }
+        // Listened for before a connection is taken, so that no signal comes in between.
+        SignalListener? signals = null
+        if this.core.options.stopOnSignals {
+            signals = Signals.listen(List<Signal> { Signal.Interrupt, Signal.Terminate })
+        }
+        var listening = TaskGroup()
+        while true {
+            var one = tcp.removeLast()
+            if one is null {
+                break
+            }
+            listening.add(httpTakeTcp(share this.core, one))
+        }
+        while true {
+            var one = unix.removeLast()
+            if one is null {
+                break
+            }
+            listening.add(httpTakeUnix(share this.core, one))
+        }
+        await httpStopSignal(signals, token)
+        this.core.stopping.cancel()
+        if this.core.options.drainDelay > 0 {
+            await Task.delay(this.core.options.drainDelay)
+        }
+        this.core.cut.cancelAfter(this.core.options.shutdownTimeout)
+        this.core.ended.cancelAfter(this.core.options.shutdownTimeout + 1000)
+        this.core.closing.cancel()
+        await listening.whenAll()
+        return Ok()
+    }
+
+    // Serves a connection the program took itself, with the limits and the stop of the server's
+    // own (proposal 5): a stream in memory, a socket of a kind SG does not have. Ends when the
+    // connection ends.
+    public async void serveConnectionAsync<S>(read this, S stream) where S : IStream {
+        var info = HttpConnectionInfo { number = this.core.ids.fetchAdd(1) + 1, name = "", remoteAt = null, localAt = null }
+        await httpServe(share this.core, HttpStream { inner = new stream }, info)
+    }
+}
+
+// What the tasks of a server share.
+struct HttpServerCore<A> where A : IHttpApplication {
+    A app
+    HttpServerOptions options
+    // Cancelled when the server is told to stop: `ctx.stopping`.
+    CancellationSource stopping
+    // Cancelled after `drainDelay`: the listeners close, a connection that waits for a request
+    // closes, and an answer says `connection: close`.
+    CancellationSource closing
+    // Cancelled `shutdownTimeout` after: `ctx.aborted` of the requests left.
+    CancellationSource cut
+    // Cancelled a second after: what is left is let go.
+    CancellationSource ended
+    // The number of the last connection.
+    atomic long ids
+    shared locked HttpListeners listeners
+}
+
+struct HttpListeners {
+    List<HttpTcpListening> tcp
+    List<HttpUnixListening> unix
+    List<int> ports
+    bool running
+}
+
+struct HttpTcpListening {
+    TcpListener listener
+    string name
+}
+
+struct HttpUnixListening {
+    UnixListener listener
+    string name
+}
+
+// Waits for `SIGTERM` or Ctrl-C, when the server listens for them, or for the token; the listener
+// goes when it returns, so that a second signal ends the program.
+async void httpStopSignal(SignalListener? signals, read CancellationToken token) {
+    if signals is not null {
+        _ = await signals.nextAsync(token)
+        return
+    }
+    while !token.isCancelled() {
+        _ = await Task.delay(HttpFarOff, token)
+    }
+}
+
+// Takes the connections of a listener until the server stops, each a task of its own group, then
+// waits for them in the order of the stop.
+async void httpTakeTcp<A>(shared HttpServerCore<A> core, HttpTcpListening at) where A : IHttpApplication {
+    var connections = TaskGroup()
+    await httpTakeTcpUntil(share core, at, connections)
+    _ = await connections.whenAll(core.ended.token())
+}
+
+// The listener closes as this returns.
+async void httpTakeTcpUntil<A>(shared HttpServerCore<A> core, HttpTcpListening at, read TaskGroup connections) where A : IHttpApplication {
+    var closing = core.closing.token()
+    while true {
+        match await at.listener.acceptAsync(closing) {
+            Ok(stream) => {
+                var remote = stream.remoteAddress()
+                if remote is Ok(address) {
+                    var info = HttpConnectionInfo { number = core.ids.fetchAdd(1) + 1, name = at.name.clone(), remoteAt = address, localAt = stream.localAddress() }
+                    connections.add(httpServe(share core, HttpStream { inner = new stream }, info))
+                }
+            }
+            Error(Cancelled(_)) => return
+            // A connection the system could not give (too many open files) is tried again.
+            Error(_) => await Task.delay(10)
+        }
+    }
+}
+
+async void httpTakeUnix<A>(shared HttpServerCore<A> core, HttpUnixListening at) where A : IHttpApplication {
+    var connections = TaskGroup()
+    await httpTakeUnixUntil(share core, at, connections)
+    _ = await connections.whenAll(core.ended.token())
+}
+
+async void httpTakeUnixUntil<A>(shared HttpServerCore<A> core, HttpUnixListening at, read TaskGroup connections) where A : IHttpApplication {
+    var closing = core.closing.token()
+    while true {
+        match await at.listener.acceptAsync(closing) {
+            Ok(stream) => {
+                var info = HttpConnectionInfo { number = core.ids.fetchAdd(1) + 1, name = at.name.clone(), remoteAt = null, localAt = null }
+                connections.add(httpServe(share core, HttpStream { inner = new stream }, info))
+            }
+            Error(Cancelled(_)) => return
+            Error(_) => await Task.delay(10)
+        }
+    }
+}
+
+// Serves the requests of one connection, one context for them all.
+async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpConnectionInfo info) where A : IHttpApplication {
+    var options = core.options.connection
+    var writing = HttpWriting.create(options)
+    writing.closing = core.closing.token()
+    var reading = HttpReading.create(options)
+    reading.idle = CancellationSource.linked(core.closing.token())
+    var cell = new shared checked HttpCell { stream = stream, writing = writing, inApp = false }
+    var aborted = CancellationSource.linked(core.cut.token())
+    var ctx = HttpContext {
+        request = HttpServerRequest { reading = reading, cell = share cell, pathStart = 0, pathEnd = 0, queryStart = 0, queryEnd = 0, decoded = null },
+        response = HttpServerResponse { cell = share cell, headers = HttpHeaders() },
+        connection = info, aborted = aborted.token(), stopping = core.stopping.token()
+    }
+    while true {
+        Result<bool, IoError> head = Ok(false)
+        ref ctx.request.cell as c {
+            head = await ctx.request.reading.receiveHeadAsync(ref c.stream, ref c.writing, CancellationToken.None)
+        }
+        if head is not Ok(true) {
+            break
+        }
+        ctx.request.found()
+        if ctx.response.headers.count() > 0 {
+            ctx.response.headers = HttpHeaders()
+        }
+        ref ctx.request.cell as c {
+            c.inApp = true
+        }
+        var done = await core.app.handleAsync(ref ctx)
+        var go = true
+        ref ctx.response.cell as c {
+            go = await c.ended(done)
+        }
+        if !go {
+            break
+        }
+    }
+    ref ctx.request.cell as c {
+        if c.writing.open {
+            _ = await c.writing.sendOutAsync(ref c.stream, CancellationToken.None)
+        }
+    }
+}
+
+// The stream and what goes to it, shared by the request (which reads from the stream and tells
+// the answer of the body) and the answer.
+struct HttpCell : IDisposable {
+    HttpStream stream
+    HttpWriting writing
+    // The application is serving a request.
+    bool inApp
+
+    // What follows the application's return: an answer not begun is 200 with no body, one begun is
+    // ended; an error is 500 before an answer is begun, and cuts the connection after. `false`
+    // when the connection is to close.
+    async bool ended(ref this, Result<void, IoError> done) {
+        this.inApp = false
+        var empty = List<byte>()
+        if done is Error(e) {
+            if this.writing.answer == HttpAnswerState.NotBegun {
+                Log.error($"HttpServer: the application gave an error before it answered: {e}".toString())
+                this.writing.extra.clear()
+                return await this.writing.respondAsync(ref this.stream, 500, "", empty, CancellationToken.None) is Ok && this.writing.open
+            }
+            if this.writing.answer.begun() {
+                this.writing.open = false
+                return false
+            }
+            return this.writing.open
+        }
+        if this.writing.answer == HttpAnswerState.NotBegun {
+            return await this.writing.respondAsync(ref this.stream, 200, "", empty, CancellationToken.None) is Ok && this.writing.open
+        }
+        if this.writing.answer.begun() {
+            return await this.writing.endAsync(ref this.stream, CancellationToken.None) is Ok && this.writing.open
+        }
+        return this.writing.open
+    }
+
+    // A panic of the application unwinds through here: a request with no answer begun is answered
+    // 500 with `connection: close`, written as the system takes it (choice 3425).
+    void dispose(ref this) {
+        if !this.inApp || this.writing.answer != HttpAnswerState.NotBegun {
+            return
+        }
+        this.writing.keep = false
+        this.writing.extra.clear()
+        if this.writing.writeAnswer(500, "", List<byte>()) is Ok {
+            _ = this.writing.flush(ref this.stream)
+        }
+    }
+}
+
+// ---- what the application is given
+
+// A request and its answer, with the connection and two tokens (choice 3423): the parts are
+// fields, so that a program reads the request and writes the answer at once.
+public struct HttpContext {
+    public HttpServerRequest request
+    public HttpServerResponse response
+    public HttpConnectionInfo connection
+    // Cancelled when the request is not to be served any longer: the server stopped and its time
+    // ran out.
+    public CancellationToken aborted
+    // Cancelled when the server begins to stop: an answer that goes on as long as its client stays
+    // ends then.
+    public CancellationToken stopping
+}
+
+// The request where it lies in the block of its connection, with nothing copied.
+public struct HttpServerRequest {
+    HttpReading reading
+    shared checked HttpCell cell
+    // Where the path and the query lie in the block; the path decoded, when it had escapes.
+    nint pathStart
+    nint pathEnd
+    nint queryStart
+    nint queryEnd
+    string? decoded
+
+    // The method: `Get`, `Post`, or `Other` with the token as written (choice 3408).
+    public HttpMethod method(read this) {
+        return this.reading.method()
+    }
+
+    // What the request asks for, as it was written: `/path?query` for most.
+    public read string target(read this) from this {
+        return this.reading.target()
+    }
+
+    // The path, its escapes decoded but `%2F`, which stays, so that a decoded `/` never makes two
+    // segments of one; as written when what it decodes to is not UTF-8. `/` for a whole URL with no
+    // path, empty for `*`.
+    public read string path(read this) from this {
+        var decoded = read this.decoded
+        if decoded is not null {
+            return decoded
+        }
+        if this.pathStart == this.pathEnd && this.reading.target() != "*" {
+            return "/"
+        }
+        return httpText(this.reading.block[this.pathStart..this.pathEnd])
+    }
+
+    // The value of the first `name=value` of the query whose name is `name`, both decoded (`+` a
+    // space); `null` when there is none.
+    public string? query(read this, read string name) {
+        var at = this.queryStart
+        while at < this.queryEnd {
+            var end = at
+            while end < this.queryEnd && this.reading.block[end] != '&' {
+                end += 1
+            }
+            var equals = at
+            while equals < end && this.reading.block[equals] != '=' {
+                equals += 1
+            }
+            var key = httpDecodeQuery(this.reading.block[at..equals])
+            if key == name {
+                if equals == end {
+                    return ""
+                }
+                return httpDecodeQuery(this.reading.block[equals + 1..end])
+            }
+            at = end + 1
+        }
+        return null
+    }
+
+    // The host the request is for, with its port when it has one, as written.
+    public read byte[] host(read this) from this {
+        return this.reading.host()
+    }
+
+    // 0 for HTTP/1.0, 1 for HTTP/1.1.
+    public int minorVersion(read this) {
+        return this.reading.minor
+    }
+
+    // The value of the first header of this name, in any case; `null` when there is none.
+    public read byte[]? header(read this, read string name) from this {
+        return this.reading.header(name)
+    }
+
+    public nint headerCount(read this) {
+        return this.reading.headerCount()
+    }
+
+    public read string headerName(read this, nint i) from this {
+        return this.reading.headerName(i)
+    }
+
+    public read byte[] headerValue(read this, nint i) from this {
+        return this.reading.headerValue(i)
+    }
+
+    // Whether the request comes with a body, of a length or in chunks.
+    public bool hasBody(read this) {
+        return this.reading.hasBody()
+    }
+
+    // Reads the body into the block of the connection: `true` when it is whole, `false` when the
+    // client has gone, a time limit ran out, or it is larger than `maxBodyBytes`, which is answered
+    // 413 (choice 3428). `body()` gives it then.
+    public async Result<bool, IoError> receiveBodyAsync(ref this) {
+        ref this.cell as c {
+            this.reading.bodyAsked(c.writing)
+            return await this.reading.readBodyAsync(ref c.stream, ref c.writing, false, CancellationToken.None)
+        }
+    }
+
+    // The body, once `receiveBodyAsync` has read it; empty for a request without one.
+    public read byte[] body(read this) from this {
+        return this.reading.body()
+    }
+
+    // Where the path and the query lie, found as the head is read.
+    void found(ref this) {
+        this.decoded = null
+        var start = this.reading.marks[1]
+        var end = this.reading.marks[2]
+        var block = read this.reading.block
+        if end - start == 1 && block[start] == '*' {
+            this.pathStart = start
+            this.pathEnd = start
+            this.queryStart = end
+            this.queryEnd = end
+            return
+        }
+        if block[start] != '/' {
+            // A whole URL: the path starts after `scheme://` and the authority.
+            var at = start
+            while at < end && block[at] != ':' {
+                at += 1
+            }
+            at += 3
+            while at < end && block[at] != '/' && block[at] != '?' {
+                at += 1
+            }
+            start = at
+        }
+        var mark = start
+        while mark < end && block[mark] != '?' {
+            mark += 1
+        }
+        this.pathStart = start
+        this.pathEnd = mark
+        this.queryStart = end
+        if mark < end {
+            this.queryStart = mark + 1
+        }
+        this.queryEnd = end
+        var escaped = false
+        for at in start..mark {
+            if block[at] == '%' {
+                escaped = true
+                break
+            }
+        }
+        if escaped {
+            this.decoded = httpDecodePath(block[start..mark])
+        }
+    }
+}
+
+// The answer: its headers, set before it begins, and its body whole or in parts. Its calls take no
+// token: the server's limits and its stop hold them (choice 3423).
+public struct HttpServerResponse {
+    shared checked HttpCell cell
+    // The headers of the answer, sent as it begins; those the connection writes itself
+    // (`content-length`, `transfer-encoding`, `connection`, `date`) are `InvalidInput` then.
+    public HttpHeaders headers
+
+    // Answers with a body of known length; `contentType` empty writes no `content-type`.
+    public async Result<void, IoError> respondAsync(ref this, int status, read string contentType, read byte[] body) {
+        ref this.cell as c {
+            try httpHeadersInto(this.headers, ref c.writing)
+            return await c.writing.respondAsync(ref c.stream, status, contentType, body, CancellationToken.None)
+        }
+    }
+
+    // Starts an answer whose body is sent in parts: in chunks without `length`, as they are with it.
+    public async Result<void, IoError> beginAsync(ref this, int status, read string contentType, long? length = null) {
+        ref this.cell as c {
+            try httpHeadersInto(this.headers, ref c.writing)
+            return await c.writing.beginAsync(ref c.stream, status, contentType, length, CancellationToken.None)
+        }
+    }
+
+    // Sends a part of the answer `beginAsync` started.
+    public async Result<void, IoError> writeAsync(ref this, read byte[] part) {
+        ref this.cell as c {
+            return await c.writing.writeAsync(ref c.stream, part, CancellationToken.None)
+        }
+    }
+
+    // Ends the answer `beginAsync` started; `InvalidInput` for one begun with a length that was not
+    // all sent, and the connection closes.
+    public async Result<void, IoError> endAsync(ref this) {
+        ref this.cell as c {
+            return await c.writing.endAsync(ref c.stream, CancellationToken.None)
+        }
+    }
+
+    // Sends what is written of the answer now.
+    public async Result<void, IoError> flushAsync(ref this) {
+        ref this.cell as c {
+            return await c.writing.sendOutAsync(ref c.stream, CancellationToken.None)
+        }
+    }
+
+    // Whether the answer has begun, so that its status and headers are set.
+    public bool hasStarted(read this) {
+        var started = false
+        ref this.cell as c {
+            started = c.writing.answer != HttpAnswerState.NotBegun
+        }
+        return started
+    }
+
+    // Closes the connection once this request is answered: an answer not begun says
+    // `connection: close`.
+    public void closeAfterAnswer(ref this) {
+        ref this.cell as c {
+            c.writing.keep = false
+        }
+    }
+}
+
+// The connection a request came on.
+public struct HttpConnectionInfo {
+    long number
+    string name
+    SocketAddress? remoteAt
+    SocketAddress? localAt
+
+    // The number of the connection, from 1, in the order the server took them.
+    public long id(read this) {
+        return this.number
+    }
+
+    // The name of the listener, as `ListenOptions.name` gave it; empty for `serveConnectionAsync`.
+    public read string listener(read this) from this {
+        return this.name
+    }
+
+    // The address of the client, for TCP; `null` otherwise.
+    public SocketAddress? remote(read this) {
+        return this.remoteAt
+    }
+
+    // The address the client reached, for TCP; `null` otherwise.
+    public SocketAddress? local(read this) {
+        return this.localAt
+    }
+}
+
+// ---- helpers
+
+Result<void, IoError> httpHeadersInto(read HttpHeaders headers, ref HttpWriting writing) {
+    for i in 0..headers.count() {
+        try writing.addHeader(headers.name(i), headers.value(i))
+    }
+    return Ok()
+}
+
+// A path with its escapes decoded but `%2F`, or `null` when what it decodes to is not UTF-8 or an
+// escape is not two hex digits.
+string? httpDecodePath(read byte[] path) {
+    var out = List<byte>.withCapacity(path.length())
+    var at = 0
+    while at < path.length() {
+        var c = path[at]
+        if c == '%' {
+            if at + 2 >= path.length() {
+                return null
+            }
+            var hi = httpHexValue(path[at + 1])
+            var lo = httpHexValue(path[at + 2])
+            if hi < 0 || lo < 0 {
+                return null
+            }
+            var b = (byte)(hi * 16 + lo)
+            if b == '/' {
+                out.addAll(path[at..at + 3])
+            } else {
+                out.add(b)
+            }
+            at += 3
+        } else {
+            out.add(c)
+            at += 1
+        }
+    }
+    if string.fromUtf8(out[..]) is Ok(text) {
+        return text.clone()
+    }
+    return null
+}
+
+// A name or a value of a query decoded, `+` a space; as written when an escape is not two hex
+// digits or what it decodes to is not UTF-8.
+string httpDecodeQuery(read byte[] part) {
+    var out = List<byte>.withCapacity(part.length())
+    var at = 0
+    while at < part.length() {
+        var c = part[at]
+        if c == '%' && at + 2 < part.length() && httpHexValue(part[at + 1]) >= 0 && httpHexValue(part[at + 2]) >= 0 {
+            out.add((byte)(httpHexValue(part[at + 1]) * 16 + httpHexValue(part[at + 2])))
+            at += 3
+        } else if c == '+' {
+            out.add(' ')
+            at += 1
+        } else {
+            out.add(c)
+            at += 1
+        }
+    }
+    if string.fromUtf8(out[..]) is Ok(text) {
+        return text.clone()
+    }
+    return httpText(part).clone()
+}

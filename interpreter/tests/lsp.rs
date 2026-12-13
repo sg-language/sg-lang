@@ -2564,6 +2564,18 @@ fn checks_the_sources_of_the_language_own_module_as_the_module() {
     let found = client.diagnostics_after(&uri_of("os/signals.sg"), &broken);
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].get("range").get("start").get("line").as_u64(), Some(signals.matches('\n').count() as u64 + 2));
+    // A name of the module is renamed in its files, checked again as the module: a field of the
+    // server's request, used in that file alone.
+    assert!(client.diagnostics_after(&uri_of("os/signals.sg"), &signals).is_empty());
+    let server = text_of("http/server.sg");
+    client.open(&uri_of("http/server.sg"), &server);
+    assert!(client.diagnostics(&uri_of("http/server.sg")).is_empty());
+    let edit = client.rename(&uri_of("http/server.sg"), &server, "pathStart", 0, "pathFrom").unwrap_or_else(|why| panic!("{why}"));
+    // Made in memory: the sources of the repository are not written.
+    let Json::Obj(changes) = edit.get("changes").clone() else { panic!("no changes: {edit:?}") };
+    assert_eq!(changes.iter().map(|(uri, _)| uri.clone()).collect::<Vec<_>>(), vec![uri_of("http/server.sg")]);
+    let renamed = apply_all(&server, changes[0].1.as_array());
+    assert!(renamed.contains("nint pathFrom") && !renamed.contains("pathStart"), "{renamed}");
     assert_eq!(client.finish(), 0);
 
     let other = folder("std_elsewhere").join("std");

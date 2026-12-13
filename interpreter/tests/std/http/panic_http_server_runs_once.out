@@ -1,0 +1,5 @@
+stopped once
+panic: an HttpServer runs once
+  --> http/panic_http_server_runs_once.sg:15:15
+ 15 |     try await server.runAsync(stop.token())
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
