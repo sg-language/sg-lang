@@ -1,0 +1,105 @@
+# depot
+
+A small store of a web service, its server and a client that drives it, each written in SG, in Go (`net/http`)
+and in Rust (axum and reqwest), the client of each language held to the server of each, nine pairs on the same
+requests made from a seed, and every answer held to a model in Python (choices 3444-3450). It is the trial of
+`std.http`: `HttpServer` with its bodies read as streams, its forms and its parts, and `HttpClient` with its pool
+and its bodies sent from a stream, against the servers and clients the two other languages are written with.
+
+```
+server PORT DIR             # serves at 127.0.0.1:PORT, its blobs kept in DIR
+client PORT SCENARIO OUT    # sends what SCENARIO asks of the server at PORT, writes what came into OUT
+python3 trials/depot/check.py [--short | --tiny] [--servers sg,sg-i,go,rust] [--clients sg,sg-i,go,rust] [--seed N]
+```
+
+The server ends at `SIGTERM` or Ctrl-C with 0, once what it serves has ended. Nothing is measured here yet
+(choice 3448): the client's runs and the servers are ready for it, as they were written.
+
+## What the server answers
+
+An id is 1 to 64 of `A-Z a-z 0-9 _ -`, after its escapes are decoded; another is 400. A number in a query is 1
+to 18 of the digits `0-9`, with no sign; another is 400. A body past its limit is 413. A path the server does not
+have is 404, and one it has asked with another method 405. Errors carry `{"error": "..."}`, whose words are each
+server's own; only the status is held.
+
+| Request | Answer |
+|---|---|
+| `PUT /items/{id}`, an item as JSON, 64 KB at most | 201 when it is new, 200 when it takes the place of one; the item stored |
+| `GET /items/{id}` | 200 and the item; 404 |
+| `DELETE /items/{id}` | 204; 404 |
+| `GET /items?prefix=&page=&size=` | 200, `{"total": n, "items": [...]}`: the items whose id starts with `prefix` (empty by default), in the order of their ids' bytes, page `page` (from 0, 0 by default) of `size` (1 to 100, 20 by default) |
+| `PUT /blobs/{id}`, any bytes, 1 GB at most, read as a stream | 201 or 200, `{"id": id, "size": n, "sha256": hex}`; the bytes go to a file of `DIR` named by the hex of the id's bytes (macOS and Windows take `a` and `A` for one name), which takes the place of the one before only once they are whole |
+| `GET /blobs/{id}` | 200, `application/octet-stream` with its length, the bytes read from the file as a stream; 404 |
+| `DELETE /blobs/{id}` | 204; 404 |
+| `POST /upload`, `multipart/form-data`, 1 GB at most | 200, `{"fields": [[name, value], ...], "files": [{"field": name, "fileName": safe, "size": n, "sha256": hex}, ...]}`, in the order of the parts; a file's bytes are read as a stream and kept nowhere |
+| `POST /form`, `application/x-www-form-urlencoded`, 1 MB at most | 200, `{"values": {name: [value, ...]}}`; another type is 415, with no body too (choice 3455) |
+| `GET /gen?bytes=&seed=` | 200, `application/octet-stream` in chunks, with no length: `bytes` (1 GB at most) of the generator from `seed` |
+| `GET /slow?ms=` | 200, `{"slept": ms}`, after `ms` (60,000 at most) |
+| `GET /wait?id=&ms=` | 200 and the item as soon as there is one of that id; 204 when there is none after `ms` (60,000 at most) |
+| `GET /stats` | 200, `{"requests": n, "items": n, "blobs": n}`: the requests served, this one with them, and what is stored |
+
+An item is an object with `name`, a string of 1 to 200 bytes; `count`, a whole number that fits 64 bits; and `tags`,
+an array of 16 strings at most. A member it does not have is passed over; a body that is not JSON, or not such an
+object, is 400. The item the server gives has `id` and `version` too: 1 when it is made, one more each time a
+`PUT` takes its place.
+
+A part of `/upload` is a file when its `content-disposition` has a `filename`, and a field otherwise; a field's
+value is UTF-8. Its `fileName` is the name its client sent made a safe name of one file, `std.http`'s
+`safeFileName()`, which Go and Rust write by hand: what follows the last `/` or `\`; each control character
+(below 32, 127 to 159), each of `<>:"|?*` and each character that turns text around (U+061C, U+200E, U+200F, U+2028
+to U+202E, U+2066 to U+2069, U+FEFF) made `_`; cut to 255 bytes, not within a character, then the dots and spaces
+at its end taken away; a `.` at its start made `_`; and a `_` put before a name that Windows takes for a device
+(`CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `COM` or `LPT` with a digit or `¹²³`, in any case, before the first
+`.` and the spaces before it). `null` when nothing is left.
+
+The generator is SplitMix64: the state starts at the seed and grows by `0x9E3779B97F4A7C15` before each number,
+which is the state mixed (`z ^= z >> 30; z *= 0xBF58476D1CE4E5B9; z ^= z >> 27; z *= 0x94D049BB133111EB;
+z ^= z >> 31`), and each number gives eight bytes, the low one first.
+
+## The scenario
+
+`check.py` makes the requests from its seed into a file, a request a line, the fields split by tabs:
+
+```
+session  method  target  headers  body
+```
+
+Sessions are sent at once, each by a task (a goroutine in Go) of the client, and the requests of a session one
+after another; each session's ids start with `s<session>-`, so that what one asks does not depend on the
+others. `headers` is `-` or `name: value` pairs split by `|`. `body` is `-` for none, or `L:` (sent with its
+length) or `C:` (sent in chunks) and its pieces split by `,`: `t` and Base64 for bytes as they are, `g<seed>.<n>`
+for `n` bytes of the generator. A body is sent from a stream, read as it goes, and never held whole.
+
+The client writes a line for each request, in the order of the sessions and of their requests:
+
+```
+session  index  status  type  body  sent
+```
+
+`type` is the answer's `content-type`, `-` without one; `body` is `b` and the Base64 of a body of 64 KB at most,
+or `h<sha256>.<length>` of a larger one, read as a stream; `sent` is the SHA-256 and the length of the body it
+sent, `-` without one, which the model holds to its own. A request that fails has status `E` and its error.
+
+## What is held
+
+For each pair: each status is the model's; a JSON answer read is the model's value, the order of an object's
+members aside; the bytes of a blob, of the generator and of a file's hash are the model's; `content-type` is the
+model's, its parameters aside. After the run, `/stats` is the model's, and the server's folder holds the model's
+blobs, byte for byte, and nothing else. The server then ends at `SIGTERM` with 0.
+
+Rust's server answers a request whose body it did not read (a 400 or a 413 before the body) and closes the
+connection without saying `connection: close`, as hyper does; the next request a client sends on it is then reset
+and not served. The sessions share the client's connections, so the request reset may be any session's; each
+such close resets one at most, or the request refused itself, whose answer is lost while its client still sends.
+For the Rust server `check.py` takes a request that failed as one of those, as many as the scenario has bodies
+answered with an error: one reset as if it had not been sent, a refusal as having changed nothing, counted by the
+server or not in `/stats`. It holds the rest to the model and says how many there were; SG's server reads what is left of the body first (choice
+3454), and Go's up to 256 KB.
+
+`sg` is SG compiled with `--release`, `sg-i` interpreted. `--short` is four sessions of 60 requests and bodies of
+up to 3 MB; `--tiny` two sessions of 40 and bodies of up to 256 KB. `cargo test` (`the_trial_of_depot`) runs
+`--short` with SG's server and client compiled, and `--tiny` with each of them interpreted. Without either: 32
+sessions of 300 and bodies of up to 64 MB, and one of 1 GB sent and read back. Go and Rust are built by `check.py`
+with `go` and `cargo`, the Rust crates pinned in `rust/Cargo.lock`. The model takes the generator's bytes of a
+long run from a program of twenty lines in C that `check.py` writes and builds with the machine's C compiler,
+none of the three measured: Python would take an hour over the 7 GB of the whole run.

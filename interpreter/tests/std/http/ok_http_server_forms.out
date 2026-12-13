@@ -3,7 +3,9 @@ decoded: read; HTTP/1.1 200 OK | 7 values: [a=1] [b=héllo w+] [a=2] [c=] [=e] [
 charset: read; HTTP/1.1 200 OK | 1 values: [z=9]; a is missing, z is 9
 chunks: read; HTTP/1.1 200 OK | 2 values: [a=x y] [z=€]; a is x y, z is €
 no body: read; HTTP/1.1 200 OK | 0 values:; a is missing, z is missing
+no body, a form's type: read; HTTP/1.1 200 OK | 0 values:; a is missing, z is missing
 another type: refused, aborted true; HTTP/1.1 415 Unsupported Media Type | Unsupported Media Type
+another type, no body: refused, aborted true; HTTP/1.1 415 Unsupported Media Type | Unsupported Media Type
 no type: refused, aborted true; HTTP/1.1 415 Unsupported Media Type | Unsupported Media Type
 another charset: refused, aborted true; HTTP/1.1 415 Unsupported Media Type | Unsupported Media Type
 two charsets: refused, aborted true; HTTP/1.1 415 Unsupported Media Type | Unsupported Media Type

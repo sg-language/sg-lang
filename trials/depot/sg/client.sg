@@ -1,0 +1,279 @@
+// The client of `depot` in SG, on `HttpClient` of the language's own module (choices 3444-3450):
+// it sends the requests of a scenario to a server, a task for each session and the requests of a
+// session one after another, every body from a stream read as it goes, and writes what came back,
+// as `../README.md` describes it. Go's and Rust's clients do the same, and `../check.py` holds what
+// each writes to its model.
+//
+//     client PORT SCENARIO OUT
+
+// A piece of a body: bytes as they are, or `length` bytes of the generator from `seed`.
+struct Piece : IClonable {
+    List<byte> text
+    bool generated
+    ulong seed
+    long length
+}
+
+struct Request {
+    HttpMethod method
+    string target
+    List<string> headers
+    bool hasBody
+    bool chunked
+    List<Piece> pieces
+}
+
+// A body read from its pieces as it is sent: never held whole.
+struct Pieces : IHttpBodyStream {
+    List<Piece> pieces
+    nint at
+    long done
+    Generator generator
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return Ok(this.take(ref buffer))
+    }
+
+    // The next bytes into `buffer`, at least one while there are more, 0 at the end.
+    nint take(ref this, ref byte[] buffer) {
+        while this.at < this.pieces.length() {
+            var length = this.pieces[this.at].length
+            if this.done == length {
+                this.at += 1
+                this.done = 0
+                continue
+            }
+            nint n = buffer.length()
+            if length - this.done < (long)n {
+                n = (nint)(length - this.done)
+            }
+            if this.pieces[this.at].generated {
+                if this.done == 0 {
+                    this.generator = Generator { state = this.pieces[this.at].seed, word = 0, left = 0 }
+                }
+                this.generator.fill(ref buffer[0..n])
+            } else {
+                var from = (nint)this.done
+                buffer[0..n].copyFrom(this.pieces[this.at].text[from..from + n])
+            }
+            this.done += n
+            return n
+        }
+        return 0
+    }
+}
+
+// SplitMix64; each number gives eight bytes, the low one first, and a fill takes up where the one
+// before stopped.
+struct Generator {
+    ulong state
+    ulong word
+    int left
+
+    void fill(ref this, ref byte[] buffer) {
+        for at in 0..buffer.length() {
+            if this.left == 0 {
+                this.state = this.state.wrappingAdd(0x9E3779B97F4A7C15)
+                var z = this.state
+                z = (z ^ (z >> 30)).wrappingMultiply(0xBF58476D1CE4E5B9)
+                z = (z ^ (z >> 27)).wrappingMultiply(0x94D049BB133111EB)
+                this.word = z ^ (z >> 31)
+                this.left = 8
+            }
+            buffer[at] = (byte)(this.word & 0xFF)
+            this.word = this.word >> 8
+            this.left -= 1
+        }
+    }
+}
+
+const nint SmallBody = 65536
+
+// The SHA-256 and the length of a body's bytes, made again from its pieces.
+string sent(read List<Piece> pieces) {
+    var reader = Pieces { pieces = pieces.clone(), at = 0, done = 0, generator = Generator { state = 0, word = 0, left = 0 } }
+    var hash = Sha256()
+    var buffer = byte[65536](0)
+    long length = 0
+    while true {
+        var n = reader.take(ref buffer[..])
+        if n == 0 {
+            break
+        }
+        hash.update(buffer[0..n])
+        length += n
+    }
+    return $"{Hex.encode(hash.finish())}.{length}".toString()
+}
+
+// What came of one request: its line of the output.
+async string ask(read shared HttpClient api, read string base, int session, nint index, Request request) {
+    var line = string.withCapacity(256)
+    line.write($"{session}\t{index}\t")
+    var url = Url.parse($"{base}{request.target}".toString()) ?? panic($"not an address: {request.target}")
+    var message = HttpRequestMessage(request.method.clone(), url)
+    for header in read request.headers {
+        var colon = header.indexOf(": ") ?? panic($"not a header: {header}")
+        if message.headers.add(header[..colon], header[colon + 2..]) is Error(e) {
+            panic($"{e}: {header}")
+        }
+    }
+    var wasSent = "-"
+    if request.hasBody {
+        wasSent = sent(request.pieces)
+        long? length = null
+        if !request.chunked {
+            long total = 0
+            for piece in read request.pieces {
+                total += piece.length
+            }
+            length = total
+        }
+        var body = new Pieces { pieces = request.pieces, at = 0, done = 0, generator = Generator { state = 0, word = 0, left = 0 } }
+        message.body = HttpBody.Stream(body, length)
+    }
+    var answer = match await api.sendAsync(message, CancellationToken.None) {
+        Ok(answer) => answer
+        Error(e) => {
+            line.write($"E\t{words(e)}\t-\t{wasSent}\n")
+            return line
+        }
+    }
+    line.write($"{answer.status()}\t{answer.headers().get("content-type") ?? "-"}\t")
+    var hash = Sha256()
+    var start = List<byte>()
+    long length = 0
+    var buffer = byte[65536](0)
+    while true {
+        var n = match await answer.readBytesAsync(ref buffer[..], CancellationToken.None) {
+            Ok(n) => n
+            Error(e) => {
+                line.write($"(the body failed: {words(e)})\t{wasSent}\n")
+                _ = await answer.closeAsync()
+                return line
+            }
+        }
+        if n == 0 {
+            break
+        }
+        hash.update(buffer[0..n])
+        if length <= (long)SmallBody {
+            start.addAll(buffer[0..n])
+        }
+        length += n
+    }
+    if length <= (long)SmallBody {
+        line.write('b')
+        Base64.encodeInto(ref line, start[..])
+    } else {
+        line.write($"h{Hex.encode(hash.finish())}.{length}")
+    }
+    line.write($"\t{wasSent}\n")
+    _ = await answer.closeAsync()
+    return line
+}
+
+// An error in words, with no tab or line's end that would break the output.
+string words<E>(read E e) where E : IFormattable {
+    return $"{e}".toString().replaceAll("\t", " ").replaceAll("\n", " ")
+}
+
+async string runSession(shared HttpClient api, string base, int session, List<Request> requests) {
+    var lines = string.withCapacity(4096)
+    nint index = 0
+    requests.reverse()
+    while requests.length() > 0 {
+        var request = requests.removeLast() ?? panic("a request")
+        lines.write(await ask(api, base, session, index, request))
+        index += 1
+    }
+    return lines
+}
+
+// The requests of the scenario, a list for each session, in the order of the sessions.
+List<List<Request>> readScenario(read string text) {
+    var sessions = List<List<Request>>()
+    for line in text.split("\n") {
+        if line.length() == 0 {
+            continue
+        }
+        var fields = List<string>()
+        for field in line.split("\t") {
+            fields.add(field.clone())
+        }
+        if fields.length() != 5 {
+            panic($"not a line of a scenario: {line}")
+        }
+        var session = int.parse(fields[0]) ?? panic($"not a session: {fields[0]}")
+        while sessions.length() <= (nint)session {
+            sessions.add(List<Request>())
+        }
+        var request = Request {
+            method = HttpMethod.parse(fields[1]) ?? panic($"not a method: {fields[1]}"),
+            target = fields[2].clone(),
+            headers = List<string>(),
+            hasBody = fields[4] != "-",
+            chunked = fields[4].startsWith("C:"),
+            pieces = List<Piece>(),
+        }
+        if fields[3] != "-" {
+            for header in fields[3].split("|") {
+                request.headers.add(header.clone())
+            }
+        }
+        if request.hasBody && fields[4].length() > 2 {
+            for word in fields[4][2..].split(",") {
+                if word.startsWith("t") {
+                    var bytes = Base64.decode(word[1..]) ?? panic($"not Base64: {word}")
+                    long length = bytes.length()
+                    request.pieces.add(Piece { text = bytes, generated = false, seed = 0, length = length })
+                } else {
+                    var dot = word.indexOf('.') ?? panic($"not a piece: {word}")
+                    var seed = ulong.parse(word[1..dot]) ?? panic($"not a seed: {word}")
+                    var length = long.parse(word[dot + 1..]) ?? panic($"not a length: {word}")
+                    request.pieces.add(Piece { text = List<byte>(), generated = true, seed = seed, length = length })
+                }
+            }
+        }
+        sessions[(nint)session].add(request)
+    }
+    return sessions
+}
+
+async Result<void, IoError> drive(int port, List<List<Request>> sessions, string out) {
+    var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, timeout = 0 })
+    var base = $"http://127.0.0.1:{port}".toString()
+    var running = List<Task<string>>()
+    var session = 0
+    sessions.reverse()
+    while sessions.length() > 0 {
+        var requests = sessions.removeLast() ?? panic("a session")
+        running.add(runSession(share api, base.clone(), session, requests))
+        session += 1
+    }
+    var text = string.withCapacity(65536)
+    for lines in await Task.whenAll(running) {
+        text.write(lines)
+    }
+    return await File.writeTextAsync(out, text)
+}
+
+const string Usage = "usage: client PORT SCENARIO OUT"
+
+void main(List<string> args) {
+    if args.length() != 3 || int.parse(args[0]) is not Ok(port) {
+        printError(Usage)
+        exit(2)
+    }
+    var text = match File.readText(args[1]) {
+        Ok(text) => text
+        Error(e) => {
+            printError($"client: {args[1]}: {e}".toString())
+            exit(1)
+        }
+    }
+    if drive(port, readScenario(text), args[2].clone()).wait() is Error(e) {
+        printError($"client: {e}".toString())
+        exit(1)
+    }
+}
