@@ -43,12 +43,12 @@ public struct HttpOptions : ICopyable {
     public long maxBodyBytes = 1048576
     // Milliseconds a head may take from its first byte, counted once however slowly the rest
     // comes; 0 for no limit. Past it the connection is closed with no answer.
-    public int headTimeout = 10000
+    public int headTimeout = 30000
     // Milliseconds a body read whole may take from when it is first read, counted once however
-    // slowly it comes; 0 for no limit. Past it the connection is closed with no answer, also when
-    // the body is read only to reach the next request. A body read as a stream is held to
-    // `minBodyRate` alone (choice 3435).
-    public int bodyTimeout = 60000
+    // slowly it comes; 0, the default, for no limit but `minBodyRate` (3459). Past it the connection
+    // is closed with no answer, also when the body is read only to reach the next request. A body
+    // read as a stream is held to `minBodyRate` alone (choice 3435).
+    public int bodyTimeout = 0
     // The fewest bytes a second a body comes in once `bodyRateGrace` has passed, counted over the
     // time its reads wait; 0 for no limit. Below it the connection is closed with no answer.
     public int minBodyRate = 240

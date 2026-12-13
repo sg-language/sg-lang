@@ -271,7 +271,7 @@ As [`HttpRequest`](#httprequest): `method()`, `target()`, `host()`, `minorVersio
 
 A body read as a stream comes as the client sends it, through a buffer of the program's, so a body of any size
 takes no more memory than the buffer; the block of the connection is not grown for it. Its reads are held to
-`minBodyRate` and not to `bodyTimeout`, so an upload of a gigabyte at 10 MB a second is not cut after 60 seconds.
+`minBodyRate` and not to `bodyTimeout`, so an upload of a gigabyte at 10 MB a second is not cut however long it takes.
 The answer may be begun before it and written between two reads, and `ctx.aborted` given to each read, beside the
 reader:
 
@@ -610,8 +610,8 @@ whose body was not read to its end, a multipart's epilogue or the last chunk amo
 | `int maxRequestLineBytes` | 8192 | The most bytes of the request line, its line feed counted: 414 past it |
 | `int maxHeaders` | 100 | The most headers |
 | `long maxBodyBytes` | 1048576 | The most bytes of a body; `HttpServer`'s `ctx.request.setMaxBodyBytes` sets it for one request |
-| `int headTimeout` | 10000 | Milliseconds a head may take from its first byte, counted once however slowly the rest comes; 0 for none |
-| `int bodyTimeout` | 60000 | Milliseconds a body read whole may take from when it is first read, counted once however slowly it comes, also when nobody reads it and the module lets it go before the next request; 0 for none. A body read as a stream is held to the rate alone |
+| `int headTimeout` | 30000 | Milliseconds a head may take from its first byte, counted once however slowly the rest comes; 0 for none |
+| `int bodyTimeout` | 0 | Milliseconds a body read whole may take from when it is first read, counted once however slowly it comes, also when nobody reads it and the module lets it go before the next request; 0 for none but the rate. A body read as a stream is held to the rate alone |
 | `int minBodyRate` | 240 | The fewest bytes a second a body comes in once `bodyRateGrace` has passed; 0 for none |
 | `int bodyRateGrace` | 5000 | Milliseconds of waiting for a body before `minBodyRate` is held to |
 | `int minAnswerRate` | 240 | The fewest bytes a second the client takes an answer in once `answerRateGrace` has passed; 0 for none |
@@ -622,8 +622,11 @@ A rate is counted over the time the reads of a body, or the writes of an answer,
 the time the program takes between two of them, as Kestrel counts it: each wait may last until the bytes so far
 would come at the rate, the grace at least. With a rate to keep, an answer's large part is sent 64 KB at a time,
 so that a client that takes it in slowly is let go of by what it took, at most 64 KB behind the rate. 240 bytes a
-second, after 5 s, is what Kestrel asks; 130 s of waiting is longer than the 60 s after which the common balancers
+second, after 5 s, is what Kestrel asks, and so are 30 s for a head and no time for a whole body but the rate; 130 s of waiting is longer than the 60 s after which the common balancers
 close a connection they keep to a server, so that the server does not close one the balancer is about to use.
+A body is 1 MB at most, where Kestrel takes 30,000,000 bytes: Kestrel's limit is on a stream, while a body read
+whole here is held in the connection's block, so that a larger limit would let each client hold that much memory.
+A body read as a stream takes no more than its buffer, and an endpoint that takes uploads sets its own limit.
 
 When a time limit of the module runs out, or a client falls under a rate, the connection is closed with no answer: the next call gives
 `false`, or an answer that could not be sent is let go of. When the token a call is given is cancelled, the
