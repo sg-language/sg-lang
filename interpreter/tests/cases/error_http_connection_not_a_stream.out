@@ -4,6 +4,6 @@ error: `HttpConnection` asks for an `IStream` type as `S`, and `TcpListener` is 
  4 |     var conn = HttpConnection(listener)
    |                               ^^^^^^^^
   asked for here:
-  --> <built-in>/std/http/http.sg:131:45
- 131 | public struct HttpConnection<S> : IClosable where S : IStream {
+  --> <built-in>/std/http/http.sg:149:45
+ 149 | public struct HttpConnection<S> : IClosable where S : IStream {
      |                                             ^^^^^^^^^^^^^^^^^

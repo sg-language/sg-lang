@@ -89,10 +89,20 @@ async Result<void, IoError> main() {
     long.addAll(" HTTP/1.1\r\nhost: a\r\n\r\n".asBytes())
     var wide = List<byte>()
     wide.addAll("GET / HTTP/1.1\r\nhost: a\r\nx-wide: ".asBytes())
-    for _ in 0..8200 {
+    for _ in 0..32800 {
         wide.add('a')
     }
     wide.addAll("\r\n\r\n".asBytes())
+    var roomy = List<byte>()
+    roomy.addAll("GET / HTTP/1.1\r\nhost: a\r\nconnection: close\r\n".asBytes())
+    for i in 0..12 {
+        roomy.addAll($"x-{i}: ".toString().asBytes())
+        for _ in 0..1000 {
+            roomy.add('b')
+        }
+        roomy.addAll("\r\n".asBytes())
+    }
+    roomy.addAll("\r\n".asBytes())
 
     try await run(listener, "a request", "GET /ping HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n".asBytes())
     try await run(listener, "HEAD", "HEAD /ping HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n".asBytes())
@@ -144,6 +154,7 @@ async Result<void, IoError> main() {
     try await run(listener, "CONNECT", "CONNECT a:443 HTTP/1.1\r\nHost: a:443\r\n\r\n".asBytes())
     try await run(listener, "a target too long", long)
     try await run(listener, "a header too long", wide)
+    try await run(listener, "a head of 20 KB", roomy)
     try await run(listener, "too many headers", many)
     try await run(listener, "a body too large", "POST /body HTTP/1.1\r\nHost: a\r\nContent-Length: 2000000\r\n\r\n".asBytes())
     try await run(listener, "chunks too large", "POST /body HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n100001\r\n".asBytes())

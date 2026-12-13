@@ -1,0 +1,4 @@
+panic: HttpServerOptions.maxConnections is 0: it is at least 1
+  --> http/panic_http_server_no_connections.sg:11:18
+ 11 |     var server = HttpServer(Hello {}, HttpServerOptions { maxConnections = 0 })
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

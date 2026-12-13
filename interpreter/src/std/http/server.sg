@@ -46,6 +46,13 @@ public struct HttpServerOptions : ICopyable {
     public int shutdownTimeout = 25000
     // Whether `runAsync` stops on `SIGTERM` and Ctrl-C as well as on its token.
     public bool stopOnSignals = true
+    // The most connections the listeners keep open at once; past it a connection is taken and
+    // closed at once, so that its client hears no instead of waiting, and counted
+    // (`refusedConnections`). `null` for the files the process may open less 64 for its own, the
+    // soft limit raised to the hard one, 16384 on Windows (choices 3431, 3432); a number past
+    // what the system allows is held to it. Windows has no such limit on sockets, and keeps the
+    // number given.
+    public long? maxConnections = null
 }
 
 public struct ListenOptions {
@@ -65,10 +72,26 @@ public struct HttpServer<A> where A : IHttpApplication {
         if options.drainDelay < 0 || options.shutdownTimeout < 0 {
             panic("HttpServerOptions: a time is not negative")
         }
+        // The soft limit of open files is raised whether a number is given or not, and a number
+        // past what the system allows is held to it.
+        var most = httpConnectionsOfSystem()
+        long limit = HttpWindowsConnections
+        if most is not null {
+            limit = most
+        }
+        if options.maxConnections is not null {
+            long given = options.maxConnections ?? 0
+            if given < 1 {
+                panic($"HttpServerOptions.maxConnections is {given}: it is at least 1")
+            }
+            if most is null || given < limit {
+                limit = given
+            }
+        }
         var listeners = new shared locked HttpListeners { tcp = List<HttpTcpListening>(), unix = List<HttpUnixListening>(), ports = List<int>(), running = false }
         var core = new shared HttpServerCore {
             app = app, options = options, stopping = CancellationSource(), closing = CancellationSource(), cut = CancellationSource(), ended = CancellationSource(),
-            ids = atomic 0, listeners = listeners
+            ids = atomic 0, limit = limit, open = atomic 0, refused = atomic 0, listeners = listeners
         }
         return HttpServer { core = core }
     }
@@ -100,6 +123,17 @@ public struct HttpServer<A> where A : IHttpApplication {
             l.unix.add(HttpUnixListening { listener = listener, name = name })
         }
         return Ok()
+    }
+
+    // How many connections the listeners keep open at once: `maxConnections` within what the
+    // system allows, or what it allows.
+    public long connectionLimit(read this) {
+        return this.core.limit
+    }
+
+    // How many connections were closed as they came, the limit reached.
+    public long refusedConnections(read this) {
+        return this.core.refused.load()
     }
 
     // The ports the server listens at for TCP, in the order of `listen`: the one the system chose
@@ -195,6 +229,10 @@ struct HttpServerCore<A> where A : IHttpApplication {
     CancellationSource ended
     // The number of the last connection.
     atomic long ids
+    // The connections of the listeners: the most kept open at once, those open, those refused.
+    long limit
+    atomic long open
+    atomic long refused
     shared locked HttpListeners listeners
 }
 
@@ -241,10 +279,15 @@ async void httpTakeTcpUntil<A>(shared HttpServerCore<A> core, HttpTcpListening a
     while true {
         match await at.listener.acceptAsync(closing) {
             Ok(stream) => {
+                // One past the limit closes as it goes.
+                if !httpRoom(share core) {
+                    continue
+                }
+                var slot = HttpSlot { core = share core }
                 var remote = stream.remoteAddress()
                 if remote is Ok(address) {
                     var info = HttpConnectionInfo { number = core.ids.fetchAdd(1) + 1, name = at.name.clone(), remoteAt = address, localAt = stream.localAddress() }
-                    connections.add(httpServe(share core, HttpStream { inner = new stream }, info))
+                    connections.add(httpServeTaken(share core, HttpStream { inner = new stream }, info, slot))
                 }
             }
             Error(Cancelled(_)) => return
@@ -265,13 +308,44 @@ async void httpTakeUnixUntil<A>(shared HttpServerCore<A> core, HttpUnixListening
     while true {
         match await at.listener.acceptAsync(closing) {
             Ok(stream) => {
+                // One past the limit closes as it goes.
+                if !httpRoom(share core) {
+                    continue
+                }
+                var slot = HttpSlot { core = share core }
                 var info = HttpConnectionInfo { number = core.ids.fetchAdd(1) + 1, name = at.name.clone(), remoteAt = null, localAt = null }
-                connections.add(httpServe(share core, HttpStream { inner = new stream }, info))
+                connections.add(httpServeTaken(share core, HttpStream { inner = new stream }, info, slot))
             }
             Error(Cancelled(_)) => return
             Error(_) => await Task.delay(10)
         }
     }
+}
+
+// Whether a connection a listener took is kept: one more open, or one more refused past the
+// limit.
+bool httpRoom<A>(shared HttpServerCore<A> core) where A : IHttpApplication {
+    if core.open.fetchAdd(1) < core.limit {
+        return true
+    }
+    _ = core.open.fetchSub(1)
+    _ = core.refused.fetchAdd(1)
+    return false
+}
+
+// A connection of a listener counted open: given back as it goes, also when a panic unwinds it.
+struct HttpSlot<A> : IDisposable where A : IHttpApplication {
+    shared HttpServerCore<A> core
+
+    void dispose(ref this) {
+        _ = this.core.open.fetchSub(1)
+    }
+}
+
+// Serves a connection of a listener, which is counted open until it ends.
+async void httpServeTaken<A>(shared HttpServerCore<A> core, HttpStream stream, HttpConnectionInfo info, HttpSlot<A> slot) where A : IHttpApplication {
+    await httpServe(share core, stream, info)
+    _ = slot
 }
 
 // Serves the requests of one connection, one context for them all.
@@ -328,14 +402,17 @@ struct HttpCell : IDisposable {
     bool inApp
 
     // What follows the application's return: an answer not begun is 200 with no body, one begun is
-    // ended; an error is 500 before an answer is begun, and cuts the connection after. `false`
-    // when the connection is to close.
+    // ended; an error is 500 before an answer is begun, and cuts the connection after; a
+    // connection a limit closed is not answered. `false` when the connection is to close.
     async bool ended(ref this, Result<void, IoError> done) {
         this.inApp = false
         var empty = List<byte>()
         if done is Error(e) {
             if this.writing.answer == HttpAnswerState.NotBegun {
                 Log.error($"HttpServer: the application gave an error before it answered: {e}".toString())
+                if !this.writing.open {
+                    return false
+                }
                 this.writing.extra.clear()
                 return await this.writing.respondAsync(ref this.stream, 500, "", empty, CancellationToken.None) is Ok && this.writing.open
             }
@@ -344,6 +421,10 @@ struct HttpCell : IDisposable {
                 return false
             }
             return this.writing.open
+        }
+        // A connection a limit closed, as a body too slow, is not answered.
+        if !this.writing.open {
+            return false
         }
         if this.writing.answer == HttpAnswerState.NotBegun {
             return await this.writing.respondAsync(ref this.stream, 200, "", empty, CancellationToken.None) is Ok && this.writing.open
@@ -697,4 +778,74 @@ string httpDecodeQuery(read byte[] part) {
         return text.clone()
     }
     return httpText(part).clone()
+}
+
+// ---- the limit of connections
+
+// The connections of a server on Windows, which has no limit of open files for sockets (choice
+// 3432).
+const long HttpWindowsConnections = 16384
+
+// The files a server leaves to the rest of its process: its own files, its log, its connections
+// to databases (choice 3426).
+const long HttpFilesKept = 64
+
+// `getrlimit` and `setrlimit` of Linux and macOS, `RLIMIT_NOFILE` a different number on each;
+// `sysctlbyname` of macOS only. Each is called only on the systems that have it.
+extern {
+    int getrlimit(int resource, raw void limits)
+    int setrlimit(int resource, raw void limits)
+    int sysctlbyname(raw void name, raw void value, ref nint length, raw void newValue, nint newLength)
+}
+
+// The most connections a server can keep (choice 3431): the files the process may open less
+// `HttpFilesKept`, the soft limit raised to the hard one first, as Go raises it for every program;
+// on macOS no higher than `kern.maxfilesperproc`, past which it refuses. `null` on Windows, which
+// has no such limit on sockets.
+long? httpConnectionsOfSystem() {
+    if OperatingSystem.isWindows() {
+        return null
+    }
+    var resource = 7
+    if OperatingSystem.isMacOS() {
+        resource = 8
+    }
+    // A `struct rlimit`: the soft limit, then the hard one.
+    var limits = ulong[2]
+    if unsafe getrlimit(resource, (raw void)limits.pointer()) != 0 {
+        return HttpWindowsConnections
+    }
+    var hard = limits[1]
+    if OperatingSystem.isMacOS() {
+        // The name, ended by a zero.
+        var name = byte[21](0)
+        name[0..20].copyFrom("kern.maxfilesperproc".asBytes())
+        var most = int[1]
+        nint length = 4
+        if unsafe sysctlbyname((raw void)name.pointer(), (raw void)most.pointer(), ref length, null, 0) == 0 && most[0] > 0 && (ulong)most[0] < hard {
+            hard = (ulong)most[0]
+        }
+    }
+    if limits[0] < hard {
+        var raised = ulong[2]
+        raised[0] = hard
+        raised[1] = limits[1]
+        if unsafe setrlimit(resource, (raw void)raised.pointer()) == 0 {
+            limits[0] = hard
+        }
+    }
+    // A soft limit past the most macOS gives a process counts as that most; an endless one is
+    // held to what a long counts well.
+    var soft = limits[0]
+    if soft > hard {
+        soft = hard
+    }
+    long files = 1073741824
+    if soft < 1073741824 {
+        files = (long)soft
+    }
+    if files - HttpFilesKept < 1 {
+        return 1
+    }
+    return files - HttpFilesKept
 }

@@ -1,0 +1,14 @@
+the limit given: 2
+HTTP/1.1 200 OK, content-type: text/plain, content-length: 2, , hi
+HTTP/1.1 200 OK, content-type: text/plain, content-length: 2, , hi
+the third, past the limit, was answered: false
+once the first went: HTTP/1.1 200 OK, content-type: text/plain, content-length: 2, , hi
+refused: the third and each try before the first's place came back, true
+the system's limit: true, a number past it: true
+the body came whole: true
+HTTP/1.1 200 OK, content-type: text/plain, content-length: 10, , 2000 bytes
+the body came whole: false
+the slow body was answered: false
+the large answer ended
+the large answer came whole: false
+stopped

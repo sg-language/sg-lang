@@ -449,6 +449,14 @@ a header too long:
   content-length: 31
   
   Request Header Fields Too Large
+a head of 20 KB:
+  HTTP/1.1 200 OK
+  date: <date>
+  content-type: text/plain
+  connection: close
+  content-length: 25
+  
+  GET / 1.1 host 'a' body 0
 too many headers:
   (refused 431)
   HTTP/1.1 431 Request Header Fields Too Large
