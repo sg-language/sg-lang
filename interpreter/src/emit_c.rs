@@ -8172,7 +8172,20 @@ impl<'a> Emitter<'a> {
         }
         // A frame that unwinds starts empty: a variable not given its value yet is dropped as one
         // moved out.
-        let empty = if self.unwinds { " memset(f, 0, sizeof *f);" } else { "" };
+        // Zero bytes are not empty for every type: an `IDisposable` value with its byte at 0 is
+        // live, and would be disposed of as the frame unwinds before it was given a value. So each
+        // place the frame drops that is not a parameter is moved out of once, which leaves it as
+        // a move does.
+        let mut empty = String::new();
+        if self.unwinds {
+            empty.push_str(" memset(f, 0, sizeof *f);");
+            for (cname, ty) in self.frame_drops.borrow().iter() {
+                let unset = hoisted.fields.iter().any(|field| field.name == *cname) && !params.iter().any(|(_, param)| param == cname);
+                if unset && *ty != Ty::Void && !matches!(ty, Ty::Task(_) | Ty::Group) && !is_task_list(ty) {
+                    let _ = write!(empty, " (void){};", self.move_of(ty, &format!("f->{cname}")));
+                }
+            }
+        }
         let no_room = if roomy { format!(" f->{ISLOT} = (sg_islot){{ 0 }};") } else { String::new() };
         let _ = writeln!(bodies, "{init} {{{empty} f->sg_state = 0;{no_room}{sets} }}");
         let result = if ret == Ty::Void { "" } else { " j->base.result = j->frame.sg_ret;" };
