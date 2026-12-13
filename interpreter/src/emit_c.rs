@@ -12100,7 +12100,7 @@ impl<'a> Emitter<'a> {
                                 self.pre.push(format!("sg_string {temp} = {{ 0 }};"));
                                 late.push(format!("sg_room(&{temp}, sg_measuref({inner_format}{given})); sg_putf(&{temp}, {inner_format}{given});"));
                                 self.post.push(format!("sg_drop_string(&{temp});"));
-                                values.extend([format!("(int)({temp}.len)"), format!("(const char*){temp}.ptr")]);
+                                values.extend([format!("(int64_t){temp}.len"), format!("(const char*){temp}.ptr")]);
                             } else {
                                 late.push(format!(
                                     "int64_t {temp} = sg_scratch.len; sg_room(&sg_scratch, sg_measuref({inner_format}{given})); sg_putf(&sg_scratch, {inner_format}{given}); int64_t {temp}n = sg_scratch.len - {temp};"
@@ -12141,7 +12141,7 @@ impl<'a> Emitter<'a> {
                             if self.stmt_waits {
                                 self.pre.push(format!("sg_string {temp} = sg_concat(1, (sg_str[]){{ {view} }});"));
                                 self.post.push(format!("sg_drop_string(&{temp});"));
-                                values.extend([format!("(int)({temp}.len)"), format!("(const char*){temp}.ptr")]);
+                                values.extend([format!("(int64_t){temp}.len"), format!("(const char*){temp}.ptr")]);
                             } else {
                                 self.pre.push(format!("int64_t {temp} = sg_scratch.len; {{ sg_str {temp}v = {view}; sg_put(&sg_scratch, {temp}v.ptr, {temp}v.len); }} int64_t {temp}n = sg_scratch.len - {temp};"));
                                 self.post.push(format!("sg_scratch_back({temp});"));
@@ -12282,7 +12282,7 @@ impl<'a> Emitter<'a> {
             // is dropped.
             self.pre.push(format!("sg_string {temp} = {{ 0 }};"));
             self.post.push(format!("sg_drop_string(&{temp});"));
-            values.extend([format!("(int)({temp}.len)"), format!("(const char*){temp}.ptr")]);
+            values.extend([format!("(int64_t){temp}.len"), format!("(const char*){temp}.ptr")]);
             return format!("{shower}(&{temp}, {at});");
         }
         self.post.push(format!("sg_scratch_back({temp});"));
