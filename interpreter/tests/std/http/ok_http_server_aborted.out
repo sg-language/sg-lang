@@ -1,0 +1,7 @@
+/gone: waited false, soon true, answered false
+the client that closed its sending half read ``
+/first: waited false, soon true, answered false
+/unix: waited false, soon true, answered false
+/body: whole false, aborted true
+answered: true
+aborted requests: 4

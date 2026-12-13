@@ -15,8 +15,13 @@ the first slice is three pull requests, the first built: the server, its context
 `serveConnectionAsync`, errors and panics, and the stop. The second built the limits of proposals 9 and 10
 ([choices 3430 to 3432](../../decisions/2026-12-13.md#the-limits-of-the-server)): the rates named as Kestrel names
 them, each with its own grace; a number of connections past the system's held to it; 16384 on Windows; and each
-wait given its time by the rate, without the heartbeat of proposal 9, which waits for the measurements. Proposals 6
-and 11 wait for the measurements before the preview. The other proposals stand as written.*
+wait given its time by the rate, without the heartbeat of proposal 9, which waits for the measurements. The third is
+two: the first built the token of proposal 16 ([choices 3433 to
+3437](../../decisions/2026-12-13.md#the-client-that-goes)), told by the loop of the network for a listener's
+connection, Windows asking its driver for the close rather than posting a read of no bytes; a client that closes its
+sending half is gone, and one gone is not answered. The second reads a body as a stream (proposal 17), its limit set
+for each request, held to the rate alone. Proposals 6 and 11 wait for the measurements before the preview. The other
+proposals stand as written.*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The server](#the-server) ·

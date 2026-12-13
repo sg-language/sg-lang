@@ -1,0 +1,109 @@
+// A client that goes while its request is served (proposal 16, choices 3433 to 3437): the
+// request's `ctx.aborted` is cancelled within milliseconds, a wait of 10 seconds given it ends with
+// `Cancelled`, the answer is not written, and the request is counted as nginx counts its 499. A
+// client gone with the sending half closed after its request is gone too, and the bytes of a
+// second request sent with the first do not hide the close; on a socket of the machine as on TCP.
+// A connection a limit closes, as a body too slow, cancels it too, and is not counted; a client
+// that goes once answered is not counted either.
+
+struct Waiter : IHttpApplication {
+    Sender<string> told
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var path = ctx.request.path().clone()
+        if path == "/hi" {
+            return await ctx.response.respondAsync(200, "text/plain", "hi".asBytes())
+        }
+        if path == "/body" {
+            var whole = await ctx.request.receiveBodyAsync()
+            _ = await this.told.sendAsync($"/body: whole {whole is Ok(true)}, aborted {ctx.aborted.isCancelled()}".toString())
+            return Ok()
+        }
+        var began = Instant.now()
+        var waited = await Task.delay(10000, ctx.aborted)
+        var soon = began.elapsed().milliseconds() < 5000
+        var answered = await ctx.response.respondAsync(200, "text/plain", "late".asBytes())
+        // A client that closed its sending half with its request may be gone before the request
+        // is served, and the application is then not asked.
+        if path == "/half" {
+            return answered
+        }
+        _ = await this.told.sendAsync($"{path}: waited {waited is Ok}, soon {soon}, answered {answered is Ok}".toString())
+        return answered
+    }
+}
+
+const string Get = " HTTP/1.1\r\nhost: x\r\n\r\n"
+
+async Result<TcpStream, IoError> send(int port, read string request) {
+    var conn = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    try await conn.writeBytesAsync(request.asBytes())
+    return Ok(conn)
+}
+
+async Result<string, IoError> readAll<S>(ref S conn) where S : IAsyncReader {
+    var all = List<byte>()
+    var buffer = byte[4096]
+    while true {
+        var n = try await conn.readBytesAsync(ref buffer)
+        if n == 0 {
+            break
+        }
+        all.addAll(buffer[..n])
+    }
+    return Ok((string.fromUtf8(all[..]) ?? "?").clone())
+}
+
+// Asks, and goes 100 ms later.
+async Result<void, IoError> goes(int port, read string request) {
+    var conn = try await send(port, request)
+    await Task.delay(100)
+    _ = conn
+    return Ok()
+}
+
+async Result<void, IoError> goesUnix(read string socket) {
+    var conn = try await UnixStream.connectAsync(socket)
+    try await conn.writeBytesAsync($"GET /unix{Get}".toString().asBytes())
+    await Task.delay(100)
+    _ = conn
+    return Ok()
+}
+
+async Result<void, IoError> asking(int port, string socket, CancellationSource stop, Channel<string> told) {
+    try await goes(port, $"GET /gone{Get}".toString())
+    print(await told.receiveAsync() ?? "")
+    var half = try await send(port, $"GET /half{Get}".toString())
+    try half.closeSending()
+    print($"the client that closed its sending half read `{try await readAll(ref half)}`".toString())
+    try await goes(port, $"GET /first{Get}GET /second{Get}".toString())
+    print(await told.receiveAsync() ?? "")
+    try await goesUnix(socket)
+    print(await told.receiveAsync() ?? "")
+    // A body that comes slower than `minBodyRate`: the limit closes the connection.
+    var slow = try await send(port, "POST /body HTTP/1.1\r\nhost: x\r\ncontent-length: 10\r\n\r\nab")
+    print(await told.receiveAsync() ?? "")
+    _ = slow
+    var hi = try await send(port, "GET /hi HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n")
+    print($"answered: {(try await readAll(ref hi)).endsWith("hi")}".toString())
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var dir = try await Directory.createTempAsync()
+    var socket = $"{dir}/waiter.sock".toString()
+    var told = Channel<string>(4)
+    var options = HttpOptions { minBodyRate = 1000, bodyRateGrace = 300 }
+    var server = HttpServer(Waiter { told = told.sender() }, HttpServerOptions { connection = options, stopOnSignals = false })
+    try server.listen("127.0.0.1:0")
+    try server.listenUnix(socket)
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = asking(server.ports()[0], socket, stop, told)
+    try await server.runAsync(token)
+    try await client
+    print($"aborted requests: {server.abortedRequests()}")
+    try await Directory.deleteAllAsync(dir)
+    return Ok()
+}

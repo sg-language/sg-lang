@@ -1656,6 +1656,10 @@ pub enum SystemCall {
     /// `System.streamOption(stream, kind, value)`: what `closeSending` (kind 0), `setNoDelay`
     /// (1, the value 1 or 0) and `setKeepAlive` (2, the idle time in milliseconds, 0 for off) set.
     StreamOption,
+    /// `System.hangUpCancels(stream, source)` (choice 3433): `source` is cancelled when the other
+    /// side of the connection closes it or breaks it off, as long as the connection is open; the
+    /// bytes that wait to be read do not hide the close. In place of the source given before.
+    HangUp,
     /// `System.closeSocket(fd)`: `close`.
     CloseSocket,
     /// `System.udpAdopt(handle)`: a datagram socket of the system that a program made itself, taken

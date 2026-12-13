@@ -1331,4 +1331,8 @@ Its second brings its limits ([choices 3430 to 3432](../../design/decisions/2026
 `HttpConnection`'s too: a head of 32 KB and a request line of 8 KB, 130 s to wait for a request, and a body and an
 answer at 240 bytes a second after 5 s, counted over the time the client is waited for; and connections up to the
 files the process may open less 64, the soft limit raised to the hard one, one past it closed at once and counted.
-A client that goes while its request is served, and a body read as a stream, come in the third.
+Its third, in two, brings first the client that goes ([choices 3433 to
+3437](../../design/decisions/2026-12-13.md#the-client-that-goes)): the loop of the network cancels `ctx.aborted` as
+it sees a listener's connection close, also its sending half alone and behind the bytes of a next request; a read or
+a write that fails and a limit that closes the connection cancel it too; a request whose client went is not answered,
+and is counted. A body read as a stream comes next.

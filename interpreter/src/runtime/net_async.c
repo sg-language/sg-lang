@@ -76,7 +76,8 @@ static sg_wait* sg_loop_cut = NULL;
    the driver that 32 numbers share on the loop of each thread (`afds`, kept in the first slot of
    the 32), as mio shares one. A handle of Windows is a multiple of 4: its slot is its number over 4.
    `owner` is the thread of the pool whose loop the socket is on, one up (0: none yet, see
-   `sg_pool_place`). */
+   `sg_pool_place`). `hang` is the source the loop cancels when it sees the other side close
+   (`System.hangUpCancels`, choice 3433), held by the slot, NULL when none is given. */
 #define SG_SLOT_BLOCK 1024
 #define SG_SLOT_BLOCKS 16384
 #define SG_SLOT_LOCKS 256
@@ -91,6 +92,7 @@ typedef struct {
     uint8_t nb;
     int32_t owner;
     sg_wait* waits[2];
+    sg_cancel* hang;
 #if defined(_WIN32)
     sg_afd_poll* poll;
     HANDLE base;
@@ -166,7 +168,11 @@ static void sg_slot_forget(int fd) {
         sg_pool_unplace(s->owner - 1);
         s->owner = 0;
     }
+    sg_cancel* hang = s->hang;
+    s->hang = NULL;
     sg_mtx_unlock(m);
+    /* After the slot's lock: letting a source go may take the clock's. */
+    sg_cancel_less(hang);
 }
 /* A datagram socket stops blocking the first time an async call uses it, as a connection does,
    and the async calls try it without `MSG_DONTWAIT`: macOS gives `EAGAIN` to that flag while
@@ -230,6 +236,23 @@ static void sg_slot_wake(sg_wait* woken) {
         woken = next;
     }
 }
+/* Under the lock of its slot, when the loop has seen the other side close (`ready` 4): the source
+   to cancel, taken out of the slot, which is cancelled once. */
+static inline sg_cancel* sg_slot_hung(sg_slot* s) {
+    sg_cancel* hang = NULL;
+    if ((s->ready & 4) && s->hang) {
+        hang = s->hang;
+        s->hang = NULL;
+    }
+    return hang;
+}
+/* The source `sg_slot_hung` took, cancelled and let go of after the slot's lock: a cancel takes
+   the clock's lock and the token's, which come before a slot's. */
+static void sg_slot_hang_up(sg_cancel* hang) {
+    if (!hang) return;
+    sg_cancel_now(hang);
+    sg_cancel_less(hang);
+}
 #if !defined(_WIN32)
 /* An event of the loop for socket `fd` (`bits`: 1 it can be read, 2 written): what is ready goes
    into its slot, and the tasks that wait for it there are woken. */
@@ -240,8 +263,13 @@ static void sg_slot_event(uint64_t tag, int bits) {
     sg_mtx* m = sg_slot_lock(fd);
     sg_mtx_lock(m);
     sg_wait* woken = NULL;
-    if (s->gen == (uint32_t)(tag >> 32)) woken = sg_slot_ready(s, bits, NULL);
+    sg_cancel* hang = NULL;
+    if (s->gen == (uint32_t)(tag >> 32)) {
+        woken = sg_slot_ready(s, bits, NULL);
+        hang = sg_slot_hung(s);
+    }
     sg_mtx_unlock(m);
+    sg_slot_hang_up(hang);
     sg_slot_wake(woken);
 }
 /* The end of a program is ready: the task goes on, unless a cancel ended the wait first. */
@@ -282,6 +310,7 @@ static void sg_afd_done(sg_afd_poll* p) {
     int fd = p->fd;
     sg_slot* s = sg_slot_at(fd);
     sg_wait* woken = NULL;
+    sg_cancel* hang = NULL;
     sg_mtx* m = sg_slot_lock(fd);
     sg_mtx_lock(m);
     if (s && s->poll == p) {
@@ -293,12 +322,22 @@ static void sg_afd_done(sg_afd_poll* p) {
         if (status < 0 && status != SG_STATUS_CANCELLED) bits = 3;
         if (events & (SG_AFD_RECEIVE | SG_AFD_ACCEPT | SG_AFD_DISCONNECT | SG_AFD_ABORT | SG_AFD_CONNECT_FAIL)) bits |= 1;
         if (events & (SG_AFD_SEND | SG_AFD_ABORT | SG_AFD_CONNECT_FAIL)) bits |= 2;
+        /* The other side closed or broke the connection off: 4, which stays, as on the other
+           systems. The driver answers a closed socket at once, so it is asked no more. */
+        if (events & (SG_AFD_DISCONNECT | SG_AFD_ABORT)) bits |= 4;
         if (bits) woken = sg_slot_ready(s, bits, NULL);
-        int still = (s->waits[0] ? 1 : 0) | (s->waits[1] ? 2 : 0);
-        if (still && sg_slot_arm(fd, s, still)) woken = sg_slot_ready(s, still, woken);
+        hang = sg_slot_hung(s);
+        int still = (s->waits[0] ? 1 : 0) | (s->waits[1] ? 2 : 0) | (s->hang ? 4 : 0);
+        /* A socket that cannot be asked again has failed: its waits meet the error as they try
+           their calls, and its source is cancelled. */
+        if (still && sg_slot_arm(fd, s, still)) {
+            woken = sg_slot_ready(s, still | 4, woken);
+            if (!hang) hang = sg_slot_hung(s);
+        }
     }
     sg_mtx_unlock(m);
     (free)(p);
+    sg_slot_hang_up(hang);
     sg_slot_wake(woken);
 }
 /* One round of loop `i`, on a thread of the pool or the clock's thread (see `TASK_RUNTIME`): it
@@ -419,7 +458,7 @@ static int sg_slot_arm(int fd, sg_slot* s, int bit) {
     p->info.exclusive = FALSE;
     p->info.handles[0].handle = s->base;
     p->info.handles[0].events = SG_AFD_ABORT | SG_AFD_LOCAL_CLOSE | SG_AFD_CONNECT_FAIL
-        | ((want & 1) ? SG_AFD_RECEIVE | SG_AFD_ACCEPT | SG_AFD_DISCONNECT : 0) | ((want & 2) ? SG_AFD_SEND : 0);
+        | ((want & 5) ? SG_AFD_DISCONNECT : 0) | ((want & 1) ? SG_AFD_RECEIVE | SG_AFD_ACCEPT : 0) | ((want & 2) ? SG_AFD_SEND : 0);
     p->io.u.status = SG_STATUS_PENDING;
     if (s->poll) {
         sg_iosb io;
@@ -634,6 +673,37 @@ static int sg_wait_start(sg_wait* w, int fd, bool write, uint32_t seen, sg_cance
     sg_mtx_unlock(m);
     if (token) sg_mtx_unlock(&token->lock);
     return code ? code : SG_WAITING;
+}
+/* `System.hangUpCancels(stream, source)` (choice 3433): the loop cancels source `c` when it sees
+   the other side of socket `fd` close or break the connection off, in place of the source given
+   before; NULL cancels none. The loop sees it on the registration the socket already has for its
+   reads (`EPOLLRDHUP`, kqueue's `EV_EOF`, the driver's `DISCONNECT` and `ABORT` on Windows), so a
+   request costs nothing; a socket the loop has seen close already cancels it at once. Bytes that
+   wait to be read do not hide the close. The slot holds the source until it is cancelled, another
+   is given, or the socket is closed. */
+static const char sg_hang_loc[] = "\n  while watching for the end of a connection\n";
+static void sg_net_hang_up(int fd, sg_cancel* c) {
+    sg_loop_open(sg_hang_loc);
+    sg_slot* s = sg_slot_make(fd);
+    if (!s) return;
+    sg_cancel* now = NULL;
+    sg_mtx* m = sg_slot_lock(fd);
+    sg_mtx_lock(m);
+    sg_cancel* old = s->hang;
+    s->hang = NULL;
+    if (c && !sg_cancelled(c)) {
+        s->hang = sg_cancel_more(c);
+#if defined(_WIN32)
+        int code = (s->ready & 4) || (s->on & 4) ? 0 : sg_slot_arm(fd, s, 4);
+#else
+        int code = s->on & 1 ? 0 : sg_slot_arm(fd, s, 1);
+#endif
+        if (code) s->ready |= 4;
+        now = sg_slot_hung(s);
+    }
+    sg_mtx_unlock(m);
+    sg_slot_hang_up(now);
+    sg_cancel_less(old);
 }
 
 /* A name looked up on a thread of input and output. */

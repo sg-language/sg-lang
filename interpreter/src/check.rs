@@ -25301,7 +25301,7 @@ impl<'a> Checker<'a> {
                 ],
                 Ty::Task(Box::new(io(Ty::Int(IntTy::Int)))),
             ),
-            "udpBind" | "udpConnect" | "udpSend" | "udpSendAsync" | "udpReceive" | "udpReceiveAsync" | "socketAddress" | "streamAddress" | "streamOption" | "unixStreamOption" | "closeSocket" | "udpAdopt" | "interfaceIndex" | "lookup" | "lookupAsync" => {
+            "udpBind" | "udpConnect" | "udpSend" | "udpSendAsync" | "udpReceive" | "udpReceiveAsync" | "socketAddress" | "streamAddress" | "streamOption" | "unixStreamOption" | "hangUpCancels" | "unixHangUpCancels" | "closeSocket" | "udpAdopt" | "interfaceIndex" | "lookup" | "lookupAsync" => {
                 let fd = || Ty::Int(IntTy::Long);
                 let address = || [Ty::Bool, Ty::Int(IntTy::Ulong), Ty::Int(IntTy::Ulong), Ty::Int(IntTy::Int), Ty::Int(IntTy::Uint)];
                 let bits = || Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int(IntTy::Ulong)))));
@@ -25322,6 +25322,8 @@ impl<'a> Checker<'a> {
                     "streamOption" => (SystemCall::StreamOption, vec![Ty::Read(Box::new(Ty::Socket(Net::Tcp))), Ty::Int(IntTy::Int), Ty::Int(IntTy::Long)], io(Ty::Void)),
                     // `closeSending` of a `UnixStream` (1965); its other options are TCP's.
                     "unixStreamOption" => (SystemCall::StreamOption, vec![Ty::Read(Box::new(Ty::Socket(Net::Unix))), Ty::Int(IntTy::Int), Ty::Int(IntTy::Long)], io(Ty::Void)),
+                    "hangUpCancels" => (SystemCall::HangUp, vec![Ty::Read(Box::new(Ty::Socket(Net::Tcp))), Ty::Read(Box::new(Ty::Source))], Ty::Void),
+                    "unixHangUpCancels" => (SystemCall::HangUp, vec![Ty::Read(Box::new(Ty::Socket(Net::Unix))), Ty::Read(Box::new(Ty::Source))], Ty::Void),
                     "closeSocket" => (SystemCall::CloseSocket, vec![fd()], Ty::Void),
                     "udpAdopt" => (SystemCall::UdpAdopt, vec![fd()], io(Ty::Bool)),
                     "interfaceIndex" => (SystemCall::InterfaceIndex, vec![text()], Ty::Int(IntTy::Uint)),

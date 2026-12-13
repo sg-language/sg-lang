@@ -773,6 +773,15 @@ enum Outside {
     Work(u64),
 }
 
+/// A connection whose close cancels a source, while both are there. Where the system tells of a
+/// close only as bytes to read (all but Linux), bytes that wait are no close: the connection is
+/// `hidden`, and looked at again once a fiber reads it.
+struct HangUp {
+    stream: std::rc::Weak<std::net::TcpStream>,
+    source: std::rc::Weak<RefCell<Cancel>>,
+    hidden: bool,
+}
+
 /// What the clock of a run ends when its time comes.
 enum Timer {
     /// `Task.delay(ms)`, and with a token, `Task.delay(ms, token)`: the task then gives
@@ -871,6 +880,9 @@ struct State {
     outside: BTreeMap<usize, Outside>,
     /// The fibers whose wait outside a cancel ended.
     cut: BTreeSet<usize>,
+    /// The connections whose close cancels a source (`System.hangUpCancels`, choice 3433),
+    /// looked at with the sockets the fibers wait for.
+    hang_ups: Vec<HangUp>,
     /// What the threads of work tell the scheduler through, made when the first is started.
     wake: Option<crate::net::Wake>,
     works: u64,
@@ -954,6 +966,7 @@ impl Sched {
             ending: false,
             outside: BTreeMap::new(),
             cut: BTreeSet::new(),
+            hang_ups: Vec::new(),
             wake: None,
             works: 0,
             lazy: Vec::new(),
@@ -1052,7 +1065,7 @@ impl Sched {
                 return fiber;
             }
             // Sockets and threads are waited for until the first timer is due.
-            if !state.outside.is_empty() {
+            if !state.outside.is_empty() || state.hang_ups.iter().any(|watch| !watch.hidden) {
                 let limit = state.timers.iter().next().map(|(key, (earliest, _))| Self::due(state, key.0, *earliest).saturating_duration_since(Instant::now()));
                 if limit != Some(Duration::ZERO) {
                     Self::wait_outside(state, limit);
@@ -1109,16 +1122,51 @@ impl Sched {
         let mut owners = Vec::new();
         for (&fiber, what) in &state.outside {
             if let Outside::Socket(fd, write) = *what {
-                sockets.push((fd, write));
+                sockets.push((fd, if write { crate::net::Want::Write } else { crate::net::Want::Read }));
                 owners.push(fiber);
+            }
+        }
+        // A connection a fiber reads is looked at through that wait, since a socket twice in one
+        // `poll` is not told of rightly on macOS, and is looked at again once read; those gone are
+        // let go of. Each is (its place, the place of its socket, whether that wait is its own).
+        state.hang_ups.retain(|watch| watch.stream.strong_count() > 0 && watch.source.strong_count() > 0);
+        let mut watched = Vec::new();
+        for (at, watch) in state.hang_ups.iter_mut().enumerate() {
+            let stream = watch.stream.upgrade().expect("kept above");
+            let fd = crate::net::fd_of(&*stream);
+            if let Some(read) = sockets.iter().position(|&wait| wait == (fd, crate::net::Want::Read)) {
+                watch.hidden = false;
+                watched.push((at, read, false));
+            } else if !watch.hidden {
+                watched.push((at, sockets.len(), true));
+                sockets.push((fd, crate::net::Want::Close));
             }
         }
         let hear = state.wake.as_ref().map(|wake| crate::net::fd_of(&wake.hear));
         if let Some(fd) = hear {
-            sockets.push((fd, false));
+            sockets.push((fd, crate::net::Want::Read));
         }
         let ready = crate::net::wait(&sockets, limit);
-        let mut woken = false;
+        let mut hung = Vec::new();
+        for &(at, place, own) in &watched {
+            if !ready[place] {
+                continue;
+            }
+            let watch = &mut state.hang_ups[at];
+            let stream = watch.stream.upgrade().expect("kept above");
+            if crate::net::closed(&stream, own) {
+                hung.push(at);
+            } else if own {
+                watch.hidden = true;
+            }
+        }
+        for &at in hung.iter().rev() {
+            let watch = state.hang_ups.remove(at);
+            if let Some(source) = watch.source.upgrade() {
+                Self::cancel(state, &source);
+            }
+        }
+        let mut woken = !hung.is_empty();
         for (fiber, ready) in owners.iter().zip(&ready) {
             if *ready {
                 state.outside.remove(fiber);
@@ -10347,6 +10395,17 @@ impl<'a, 'e> Interp<'a, 'e> {
         ) {
             return self.datagrams(call, args, frame);
         }
+        if call == SystemCall::HangUp {
+            let (Value::Socket(stream), Value::Source(source)) = (owned(self.expr(&args[0], frame)?), owned(self.expr(&args[1], frame)?)) else {
+                unreachable!("the checker makes them a stream and a source")
+            };
+            let mut state = self.io.sched.lock();
+            state.hang_ups.retain(|watch| watch.stream.upgrade().is_some_and(|other| !Rc::ptr_eq(&other, &stream)));
+            if !source.borrow().cancelled {
+                state.hang_ups.push(HangUp { stream: Rc::downgrade(&stream), source: Rc::downgrade(&source), hidden: false });
+            }
+            return Ok(Value::Void);
+        }
         if call == SystemCall::TrustAsync {
             return self.trust(args, frame);
         }
@@ -10780,6 +10839,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             | SystemCall::SocketName
             | SystemCall::StreamName
             | SystemCall::StreamOption
+            | SystemCall::HangUp
             | SystemCall::CloseSocket
             | SystemCall::UdpAdopt
             | SystemCall::InterfaceIndex
