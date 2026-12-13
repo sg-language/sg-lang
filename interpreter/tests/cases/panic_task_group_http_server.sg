@@ -1,0 +1,56 @@
+// A panic of the application ends the task of its connection alone (choice 3425): as the task
+// unwinds, a request with no answer begun is answered 500 with `connection: close`, after the
+// answers that waited to go with it, and the server goes on serving the others. The program then
+// ends with 1, as a program whose task panicked under a group does.
+
+struct Fragile : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        if ctx.request.path() == "/boom" {
+            panic("the application broke")
+        }
+        return await ctx.response.respondAsync(200, "text/plain", "fine".asBytes())
+    }
+}
+
+async Result<string, IoError> ask(int port, read string request) {
+    var conn = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    try await conn.writeBytesAsync(request.asBytes())
+    var all = List<byte>()
+    var buffer = byte[4096](0)
+    while true {
+        var n = try await conn.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            break
+        }
+        all.addAll(buffer[0..n])
+    }
+    var text = string.fromUtf8(all[..]) ?? "?"
+    var lines = List<string>()
+    for line in text.split("\r\n") {
+        if !line.startsWith("date:") {
+            lines.add(line.clone())
+        }
+    }
+    return Ok(string.join(", ", lines))
+}
+
+async Result<void, IoError> clients(int port, CancellationSource stop) {
+    var broken = try await ask(port, "GET /first HTTP/1.1\r\nhost: x\r\n\r\nGET /boom HTTP/1.1\r\nhost: x\r\n\r\nGET /never HTTP/1.1\r\nhost: x\r\n\r\n")
+    var next = try await ask(port, "GET /after HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n")
+    print(broken)
+    print(next)
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var server = HttpServer(Fragile {}, HttpServerOptions { stopOnSignals = false })
+    try server.listen("127.0.0.1:0")
+    var stop = CancellationSource()
+    var token = stop.token()
+    var asking = clients(server.ports()[0], stop)
+    try await server.runAsync(token)
+    try await asking
+    print("stopped")
+    return Ok()
+}

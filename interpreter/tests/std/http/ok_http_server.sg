@@ -1,0 +1,203 @@
+// `HttpServer` serves an `IHttpApplication` (choices 3423 to 3425): one context for the requests
+// of a connection, the request read where it lies, its path decoded but `%2F` and its query by
+// name, the answer whole or in parts with the headers the application set, cleared for the next.
+// An application that returns without answering is answered 200 with no body; one that gives an
+// error before it answers is answered 500, and the error goes to the log; one that gives an error
+// after it began an answer has its connection cut, the client seeing the chunks end with no last.
+// A header the connection writes itself is `InvalidInput`. The connection tells its number, its
+// listener and its addresses; a stream of the program's own is served by `serveConnectionAsync`,
+// and a socket of the machine by `listenUnix`.
+
+struct Shop : IHttpApplication {
+    string name
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var path = ctx.request.path().clone()
+        if path == "/empty" {
+            return Ok()
+        }
+        if path == "/fail" {
+            return Error(IoError.InvalidInput)
+        }
+        if path == "/fail-late" {
+            try await ctx.response.beginAsync(200, "text/plain")
+            try await ctx.response.writeAsync("half".asBytes())
+            try await ctx.response.flushAsync()
+            return Error(IoError.InvalidInput)
+        }
+        if path == "/parts" {
+            _ = ctx.response.headers.set("x-parts", "two")
+            try await ctx.response.beginAsync(200, "text/plain")
+            var started = ctx.response.hasStarted()
+            try await ctx.response.writeAsync($"started {started}; ".toString().asBytes())
+            try await ctx.response.writeAsync("one two".asBytes())
+            return Ok()
+        }
+        if path == "/forbidden" {
+            _ = ctx.response.headers.set("content-length", "3")
+            if await ctx.response.respondAsync(200, "text/plain", "abc".asBytes()) is Error(e) {
+                ctx.response.headers = HttpHeaders()
+                return await ctx.response.respondAsync(200, "text/plain", $"refused: {e}".toString().asBytes())
+            }
+            return Ok()
+        }
+        if path == "/body" {
+            if !try await ctx.request.receiveBodyAsync() {
+                return Ok()
+            }
+            var text = string.fromUtf8(ctx.request.body()) ?? "?"
+            return await ctx.response.respondAsync(200, "text/plain", $"got {text}".toString().asBytes())
+        }
+        if path == "/close" {
+            ctx.response.closeAfterAnswer()
+            return await ctx.response.respondAsync(200, "text/plain", "bye".asBytes())
+        }
+        if path == "/who" {
+            var c = read ctx.connection
+            var remote = c.remote() is not null
+            var local = c.local() is not null
+            var text = $"connection {c.id()} on `{c.listener()}`, remote {remote}, local {local}".toString()
+            return await ctx.response.respondAsync(200, "text/plain", text.asBytes())
+        }
+        var seen = ctx.response.headers.count()
+        _ = ctx.response.headers.set("x-shop", this.name)
+        var who = ctx.request.query("name") ?? "nobody"
+        var tag = ctx.request.query("tag") ?? "none"
+        var text = $"{ctx.request.method()} path `{path}` name `{who}` tag `{tag}` target `{ctx.request.target()}`, {seen} headers before".toString()
+        return await ctx.response.respondAsync(200, "text/plain", text.asBytes())
+    }
+}
+
+// Sends `request` and reads until the server closes; the `date` line left out.
+async Result<string, IoError> ask(int port, read string request) {
+    var conn = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    try await conn.writeBytesAsync(request.asBytes())
+    return await readAll(ref conn)
+}
+
+async Result<string, IoError> readAll<S>(ref S conn) where S : IStream {
+    var all = List<byte>()
+    var buffer = byte[4096](0)
+    while true {
+        var n = try await conn.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            break
+        }
+        all.addAll(buffer[0..n])
+    }
+    var text = string.fromUtf8(all[..]) ?? "?"
+    var shown = List<string>()
+    for line in text.split("\r\n") {
+        if !line.startsWith("date:") {
+            shown.add(line.clone())
+        }
+    }
+    return Ok(string.join(", ", shown))
+}
+
+const string Close = "connection: close\r\n\r\n"
+
+async Result<void, IoError> clients(int port, string socket, CancellationSource stop) {
+    print(try await ask(port, $"GET /a%20b/c%2Fd%41?name=J%C3%B6rg+M&tag=&x HTTP/1.1\r\nhost: x\r\n{Close}".toString()))
+    print(try await ask(port, $"GET http://x HTTP/1.1\r\nhost: x\r\n{Close}".toString()))
+    print(try await ask(port, $"GET http://x/in/%FF?tag=%zz HTTP/1.1\r\nhost: x\r\n{Close}".toString()))
+    print(try await ask(port, $"OPTIONS * HTTP/1.1\r\nhost: x\r\n{Close}".toString()))
+    print(try await ask(port, $"HEAD /shown HTTP/1.1\r\nhost: x\r\n{Close}".toString()))
+    // One connection, its requests in turn: the headers of one answer are not the next one's.
+    print(try await ask(port, $"GET /empty HTTP/1.1\r\nhost: x\r\n\r\nGET /one HTTP/1.1\r\nhost: x\r\n\r\nGET /fail HTTP/1.1\r\nhost: x\r\n\r\nGET /parts HTTP/1.1\r\nhost: x\r\n\r\nGET /two HTTP/1.1\r\nhost: x\r\n\r\nGET /forbidden HTTP/1.1\r\nhost: x\r\n\r\nPOST /body HTTP/1.1\r\nhost: x\r\ncontent-length: 5\r\n\r\nhelloGET /close HTTP/1.1\r\nhost: x\r\n\r\nGET /never HTTP/1.1\r\nhost: x\r\n\r\n".toString()))
+    print(try await ask(port, "GET /fail-late HTTP/1.1\r\nhost: x\r\n\r\nGET /never HTTP/1.1\r\nhost: x\r\n\r\n"))
+    print(try await ask(port, $"POST /body HTTP/1.1\r\nhost: x\r\ncontent-length: 2000\r\n{Close}".toString()))
+    print(try await ask(port, $"GET /who HTTP/1.1\r\nhost: x\r\n{Close}".toString()))
+    var unix = try await UnixStream.connectAsync(socket)
+    try await unix.writeBytesAsync($"GET /who HTTP/1.1\r\nhost: x\r\n{Close}".toString().asBytes())
+    print(try await readAll(ref unix))
+    stop.cancel()
+    return Ok()
+}
+
+// Requests in memory; what the server writes back is shown when the server lets go of the stream.
+struct Memory : IStream, IDisposable {
+    List<byte> input
+    nint at
+    List<byte> output
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        nint count = buffer.length().min(this.input.length() - this.at)
+        buffer[0..count].copyFrom(this.input[this.at..this.at + count])
+        this.at += count
+        return Ok(count)
+    }
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        this.output.addAll(bytes)
+        return Ok()
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    public Result<void, IoError> close(this) {
+        return Ok()
+    }
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return this.readBytes(ref buffer)
+    }
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        return this.writeBytes(bytes)
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        return Ok()
+    }
+
+    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        for piece in pieces {
+            this.output.addAll(piece)
+        }
+        return Ok()
+    }
+
+    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        return this.writePieces(pieces)
+    }
+
+    void dispose(ref this) {
+        var text = string.fromUtf8(this.output[..]) ?? "?"
+        var shown = List<string>()
+        for line in text.split("\r\n") {
+            if !line.startsWith("date:") {
+                shown.add(line.clone())
+            }
+        }
+        print(string.join(", ", shown))
+    }
+}
+
+async Result<void, IoError> main() {
+    var dir = try await Directory.createTempAsync()
+    var socket = $"{dir}/shop.sock".toString()
+    var server = HttpServer(Shop { name = "corner" }, HttpServerOptions { connection = HttpOptions { maxBodyBytes = 1000 }, stopOnSignals = false })
+    try server.listen("127.0.0.1:0", ListenOptions { name = "front" })
+    try server.listenUnix(socket, ListenOptions { name = "admin" })
+    var port = server.ports()[0]
+
+    var requests = List<byte>()
+    requests.addAll($"GET /who HTTP/1.1\r\nhost: x\r\n\r\nGET /mem?name=m HTTP/1.1\r\nhost: x\r\n{Close}".toString().asBytes())
+    await server.serveConnectionAsync(Memory { input = requests, at = 0, output = List<byte>() })
+
+    var stop = CancellationSource()
+    var token = stop.token()
+    var asking = clients(port, socket.clone(), stop)
+    try await server.runAsync(token)
+    try await asking
+    print("stopped")
+    try await Directory.deleteAllAsync(dir)
+    return Ok()
+}

@@ -1,0 +1,36 @@
+// `runAsync` stops on `SIGTERM` as on its token (choice 3424): a request is answered, the signal
+// comes, and the server stops in its order and returns.
+
+struct Hello : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        return await ctx.response.respondAsync(200, "text/plain", "hello".asBytes())
+    }
+}
+
+async Result<void, IoError> client(int port) {
+    var conn = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    try await conn.writeBytesAsync("GET / HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n".asBytes())
+    var all = List<byte>()
+    var buffer = byte[4096](0)
+    while true {
+        var n = try await conn.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            break
+        }
+        all.addAll(buffer[0..n])
+    }
+    var text = string.fromUtf8(all[..]) ?? "?"
+    print(text.endsWith("\r\n\r\nhello"))
+    Signals.raise(Signal.Terminate)
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var server = HttpServer(Hello {})
+    try server.listen("127.0.0.1:0")
+    var asking = client(server.ports()[0])
+    try await server.runAsync(CancellationToken.None)
+    try await asking
+    print("stopped by the signal")
+    return Ok()
+}

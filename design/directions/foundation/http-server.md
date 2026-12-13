@@ -6,7 +6,14 @@ decided until the part starts and this page is gone over together (choice
 and get the numbers of choices then. It is the layer of Kestrel: what takes connections, keeps the limits and
 stops. The layer of ASP.NET Core above it, the context of a request as a program sees it, the pipeline, the state
 and the services of a program, is [`http-framework.md`](http-framework.md), part 6; TLS is part 12,
-HTTP/2 and WebSocket part 15.*
+HTTP/2 and WebSocket part 15. Gone over when the part started, on 13 December 2026 ([choices 3423 to
+3429](../../decisions/2026-12-13.md#the-server)): the application's call is `handleAsync`, given a context of parts
+whose answer takes no token (proposals 1 and 15); `runAsync` takes a token always, and the signals stop it unless a
+program says not (proposal 4); the limits of proposal 9 are set again; a request's token is cancelled when its client
+goes (proposal 16); the stop is proposal 20's; the body is read as a stream or in two steps whole (proposal 17); and
+the first slice is three pull requests, the first built: the server, its context, TCP and the machine's sockets,
+`serveConnectionAsync`, errors and panics, and the stop. Proposals 6 and 11 wait for the measurements before the
+preview. The other proposals stand as written.*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The server](#the-server) ·
@@ -40,7 +47,7 @@ at least as fast as the fastest rival, written on the same protocol layer that S
   within 2.2% of a loop written by hand on `TcpStream` ([library](../../../benchmarks/library.md#http)).
 - There is no server. Each program writes the loop that takes connections, the group that holds them, the limit
   on them, the stop on a signal and the time given to those open: 102 lines in
-  [the server of the trials](../../../trials/server/http/sg/http.sg), and four rules on
+  [the server of the trials](../../../trials/server/http/sg-connection/http.sg), and four rules on
   [the page of tasks](../../../website/docs/library/tasks.md#writing-a-server). A program that writes no limit on
   connections has none; one that writes `TaskGroup(n)` leaves those past it in the queue of the listener, where a
   client waits until its own time runs out.
@@ -83,20 +90,20 @@ program.
    table between:
 
    ```sg
-   public interface IHttpApplication {
-       async Result<void, IoError> handle(read this, ref HttpContext ctx)
+   public interface IHttpApplication : ISendable {
+       async Result<void, IoError> handleAsync(read this, ref HttpContext ctx)
    }
 
    struct Hello : IHttpApplication {
-       async Result<void, IoError> handle(read this, ref HttpContext ctx) {
-           return await ctx.respondAsync(200, "text/plain", "hello\n".asBytes())
+       public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+           return await ctx.response.respondAsync(200, "text/plain", "hello\n".asBytes())
        }
    }
 
    async Result<void, IoError> main() {
        var server = HttpServer(Hello {})
        try server.listen(":8080")
-       return await server.runAsync()
+       return await server.runAsync(CancellationToken.None)
    }
    ```
 

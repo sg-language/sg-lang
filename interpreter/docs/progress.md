@@ -1319,3 +1319,11 @@ Its fourth brings HTTPS ([choices 3419 to 3422](../../design/decisions/2026-12-1
 client opens the TLS of `std` over the connection Happy Eyeballs took, a connector's too, checks the server as
 `HttpClientOptions.tls` says, offers `http/1.1` by ALPN, and takes a close without `close_notify` for an error only
 where the close ends the body. `tools/https_live/run.sh` runs it against Go's net/http each week.
+
+The server of HTTP starts ([choices 3423 to 3429](../../design/decisions/2026-12-13.md#the-server)), in Kestrel's
+shape under ASP.NET Core's context. Its first pull request brings `HttpServer`, which serves an `IHttpApplication`
+over the listeners of TCP and of the machine, or a stream given to `serveConnectionAsync`; a connection keeps one
+`HttpContext` for its requests, the request read where it lies and the answer with its headers; an error before an
+answer is 500 and a line of the log, a panic ends its connection's task alone with a 500; and the server stops in
+Go's order with Kestrel's time. The server of the trials is on it. Its limits and rates, and a client that goes while
+its request is served, come in the next two.

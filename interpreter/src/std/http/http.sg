@@ -74,55 +74,55 @@ public struct HttpRequest<from conn, S> where S : IStream {
     // The method: `Get`, `Post`, or `Other` with the token as the request wrote it (`PROPFIND`),
     // which is the one method that is copied (choice 3408).
     public HttpMethod method(read this) {
-        return this.conn.r.method()
+        return this.conn.reading.method()
     }
 
     // What the request asks for: `/path?query` for most, as it was written, not decoded.
     public read string target(read this) from conn {
-        return this.conn.r.target()
+        return this.conn.reading.target()
     }
 
     // The host the request is for, with its port when it has one, as written: from the target
     // when the target is a whole URL (absolute-form, whose host RFC 9112 puts before `Host`'s),
     // from `Host` otherwise; empty when there is none, as HTTP/1.0 may send (1791).
     public read byte[] host(read this) from conn {
-        return this.conn.r.host()
+        return this.conn.reading.host()
     }
 
     // 0 for HTTP/1.0, 1 for HTTP/1.1.
     public int minorVersion(read this) {
-        return this.conn.r.minor
+        return this.conn.reading.minor
     }
 
     // The value of the first header of this name, in any case, with the spaces around it left
     // out; `null` when there is none.
     public read byte[]? header(read this, read string name) from conn {
-        return this.conn.r.header(name)
+        return this.conn.reading.header(name)
     }
 
     // How many headers the request has.
     public nint headerCount(read this) {
-        return this.conn.r.headerCount()
+        return this.conn.reading.headerCount()
     }
 
     // The name of header `i`, as it was written; a panic outside `0..headerCount()`.
     public read string headerName(read this, nint i) from conn {
-        return this.conn.r.headerName(i)
+        return this.conn.reading.headerName(i)
     }
 
     // The value of header `i`; a panic outside `0..headerCount()`.
     public read byte[] headerValue(read this, nint i) from conn {
-        return this.conn.r.headerValue(i)
+        return this.conn.reading.headerValue(i)
     }
 
     // Whether the request comes with a body, of a length or in chunks.
     public bool hasBody(read this) {
-        return this.conn.r.hasBody()
+        return this.conn.reading.hasBody()
     }
 
     // The body, once `receiveBody` has read it; empty for a request without one. A panic before.
     public read byte[] body(read this) from conn {
-        return this.conn.r.body()
+        return this.conn.reading.body()
     }
 }
 
@@ -132,17 +132,17 @@ public struct HttpConnection<S> : IClosable where S : IStream {
     S stream
     // What has come from the client, and what goes to it: the two halves of the protocol, which
     // `HttpServer` holds apart, the request's and the answer's (choice 3423).
-    HttpReading r
-    HttpWriting w
+    HttpReading reading
+    HttpWriting writing
 
     public HttpConnection<S> create(S stream, HttpOptions options = HttpOptions {}) {
         options.check()
-        return HttpConnection { stream = stream, r = HttpReading.create(options), w = HttpWriting.create(options) }
+        return HttpConnection { stream = stream, reading = HttpReading.create(options), writing = HttpWriting.create(options) }
     }
 
     // The request being served, where it lies; a panic when none is.
     public HttpRequest<S> request(read this) from this {
-        if this.r.headStop == 0 {
+        if this.reading.headStop == 0 {
             panic("no request is being served: `receiveHeadAsync()` gives one")
         }
         return HttpRequest { conn = this }
@@ -151,21 +151,21 @@ public struct HttpConnection<S> : IClosable where S : IStream {
     // The status the module answered a malformed or too large request with before closing the
     // connection (400, 413, 414, 431, 501, 505), or `null` (1783).
     public int? refused(read this) {
-        return this.w.refusedWith
+        return this.writing.refusedWith
     }
 
     // Closes the connection once the request being served is answered (1793): an answer not begun
     // yet says `connection: close`, and the next `receiveHeadAsync()` is `false`. Called after the
     // answer, the connection ends without waiting for another request.
     public void closeAfterAnswer(ref this) {
-        this.w.keep = false
+        this.writing.keep = false
     }
 
     // Sends the answers that wait, within `idleTimeout` as `flushAsync` does, then closes the
     // stream, and gives the first error of the two (choice 2997). An answer begun and not ended is
     // cut where it stands, as when the client goes.
     public async Result<void, IoError> closeAsync(this) {
-        var sent = await this.w.sendOutAsync(ref this.stream, CancellationToken.None)
+        var sent = await this.writing.sendOutAsync(ref this.stream, CancellationToken.None)
         var closed = await this.stream.closeAsync()
         if sent is Error(_) {
             return sent
@@ -175,7 +175,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
 
     // As `closeAsync`, waiting on the thread; without the time limit.
     public Result<void, IoError> close(this) {
-        var sent = this.w.flush(ref this.stream)
+        var sent = this.writing.flush(ref this.stream)
         var closed = this.stream.close()
         if sent is Error(_) {
             return sent
@@ -186,12 +186,12 @@ public struct HttpConnection<S> : IClosable where S : IStream {
     // Reads the head of the next request: `true` when there is one, `false` when the client has
     // gone, a time limit ran out, or the request was malformed and answered (`refused()`).
     public async Result<bool, IoError> receiveHeadAsync(ref this, read CancellationToken token = CancellationToken.None) {
-        return await this.r.receiveHeadAsync(ref this.stream, ref this.w, token)
+        return await this.reading.receiveHeadAsync(ref this.stream, ref this.writing, token)
     }
 
     // As `receiveHeadAsync`, waiting on the thread; without time limits.
     public Result<bool, IoError> receiveHead(ref this) {
-        return this.r.receiveHead(ref this.stream, ref this.w)
+        return this.reading.receiveHead(ref this.stream, ref this.writing)
     }
 
     // Reads the body of the request being served into the block: `true` when it is whole,
@@ -199,21 +199,21 @@ public struct HttpConnection<S> : IClosable where S : IStream {
     // `maxBodyBytes`, which is answered 413 (1780). `100 Continue` is sent first when the client
     // waits for it.
     public async Result<bool, IoError> receiveBodyAsync(ref this, read CancellationToken token = CancellationToken.None) {
-        this.r.bodyAsked(this.w)
-        return await this.r.readBodyAsync(ref this.stream, ref this.w, false, token)
+        this.reading.bodyAsked(this.writing)
+        return await this.reading.readBodyAsync(ref this.stream, ref this.writing, false, token)
     }
 
     // As `receiveBodyAsync`, waiting on the thread; without time limits.
     public Result<bool, IoError> receiveBody(ref this) {
-        this.r.bodyAsked(this.w)
-        return this.r.readBody(ref this.stream, ref this.w, false)
+        this.reading.bodyAsked(this.writing)
+        return this.reading.readBody(ref this.stream, ref this.writing, false)
     }
 
     // Adds a header to the next answer (1781): `IoError.InvalidInput` for a name that is not a
     // token, a value with a line break or another control byte in it, or one of the headers the
     // module writes itself (`content-length`, `transfer-encoding`, `connection`, `date`).
     public Result<void, IoError> addHeader(ref this, read string name, read string value) {
-        return this.w.addHeader(name, value)
+        return this.writing.addHeader(name, value)
     }
 
     // Answers the request being served with a body of known length (1766). `contentType` empty
@@ -222,12 +222,12 @@ public struct HttpConnection<S> : IClosable where S : IStream {
     // A body of 16 KB or more goes out as it lies, after the head, in one send of pieces, as a large
     // part does (`writeAsync`).
     public async Result<void, IoError> respondAsync(ref this, int status, read string contentType, read byte[] body, read CancellationToken token = CancellationToken.None) {
-        return await this.w.respondAsync(ref this.stream, status, contentType, body, token)
+        return await this.writing.respondAsync(ref this.stream, status, contentType, body, token)
     }
 
     // As `respondAsync`, waiting on the thread; without time limits.
     public Result<void, IoError> respond(ref this, int status, read string contentType, read byte[] body) {
-        return this.w.respond(ref this.stream, status, contentType, body)
+        return this.writing.respond(ref this.stream, status, contentType, body)
     }
 
     // Starts an answer whose body is sent in parts (1782). Without `length` its parts are sent in
@@ -236,11 +236,11 @@ public struct HttpConnection<S> : IClosable where S : IStream {
     // the length are a panic; an end before it closes the connection, the client seeing the
     // answer cut, and gives `InvalidInput`.
     public async Result<void, IoError> beginAsync(ref this, int status, read string contentType, long? length = null, read CancellationToken token = CancellationToken.None) {
-        return await this.w.beginAsync(ref this.stream, status, contentType, length, token)
+        return await this.writing.beginAsync(ref this.stream, status, contentType, length, token)
     }
 
     public Result<void, IoError> begin(ref this, int status, read string contentType, long? length = null) {
-        return this.w.begin(ref this.stream, status, contentType, length)
+        return this.writing.begin(ref this.stream, status, contentType, length)
     }
 
     // Sends a part of the answer `beginAsync` started; an empty part sends nothing. A large part
@@ -248,30 +248,30 @@ public struct HttpConnection<S> : IClosable where S : IStream {
     // of pieces (`writev`): it is not copied into the connection's block first. The line that ends
     // its chunk waits for the next send.
     public async Result<void, IoError> writeAsync(ref this, read byte[] part, read CancellationToken token = CancellationToken.None) {
-        return await this.w.writeAsync(ref this.stream, part, token)
+        return await this.writing.writeAsync(ref this.stream, part, token)
     }
 
     public Result<void, IoError> write(ref this, read byte[] part) {
-        return this.w.write(ref this.stream, part)
+        return this.writing.write(ref this.stream, part)
     }
 
     // Ends the answer `beginAsync` started; `InvalidInput` for one begun with a length that was
     // not all sent, after what was sent goes out and the connection closes.
     public async Result<void, IoError> endAsync(ref this, read CancellationToken token = CancellationToken.None) {
-        return await this.w.endAsync(ref this.stream, token)
+        return await this.writing.endAsync(ref this.stream, token)
     }
 
     public Result<void, IoError> end(ref this) {
-        return this.w.end(ref this.stream)
+        return this.writing.end(ref this.stream)
     }
 
     // Sends the answers that wait.
     public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
-        return await this.w.sendOutAsync(ref this.stream, token)
+        return await this.writing.sendOutAsync(ref this.stream, token)
     }
 
     public Result<void, IoError> flush(ref this) {
-        return this.w.flush(ref this.stream)
+        return this.writing.flush(ref this.stream)
     }
 }
 
@@ -307,12 +307,16 @@ struct HttpReading {
     nint bodyEnd
     // Where the next request starts once the body of this one is known: -1 before.
     nint next
+    // `HttpServer`'s: a source linked to the server's stop, which a wait for the first byte of a
+    // request is given, so that a connection with no request begun closes when the server stops
+    // (choice 3427); set again for each such wait. `null` for `HttpConnection`.
+    CancellationSource? idle
 
     HttpReading create(HttpOptions options) {
         return HttpReading {
             options = options, block = List<byte>.repeat(0, HttpBlockBytes), start = 0, filled = 0, headStop = 0, marks = List<nint>.withCapacity(32),
             hostStart = 0, hostEnd = 0, minor = 1, bodyKind = HttpBodyKind.NoBody, bodyLength = 0, expectContinue = false, bodyRead = false,
-            bodyStart = 0, bodyEnd = 0, next = 0
+            bodyStart = 0, bodyEnd = 0, next = 0, idle = null
         }
     }
 
@@ -378,21 +382,21 @@ struct HttpReading {
 
     // What the answer is told of the request, each time it changes: whether a body nobody read
     // can be let go of, and whether the next request is whole in the block already (1777).
-    void tell(read this, ref HttpWriting w) {
+    void tell(read this, ref HttpWriting writing) {
         // A body nobody read keeps the connection only when it can be let go of: not one the
         // client waits to send, nor one over the limit.
-        w.bodyUnreadable = this.bodyKind != HttpBodyKind.NoBody && !this.bodyRead && (this.expectContinue || (this.bodyKind == HttpBodyKind.OfLength && this.bodyLength > this.options.maxBodyBytes))
-        w.nextWhole = false
+        writing.bodyUnreadable = this.bodyKind != HttpBodyKind.NoBody && !this.bodyRead && (this.expectContinue || (this.bodyKind == HttpBodyKind.OfLength && this.bodyLength > this.options.maxBodyBytes))
+        writing.nextWhole = false
         if this.next >= 0 && this.bodyRead {
             var most = this.next + this.options.maxHeadBytes
-            w.nextWhole = httpHeadStop(this.block, this.next, this.filled, most) >= 0
+            writing.nextWhole = httpHeadStop(this.block, this.next, this.filled, most) >= 0
         }
     }
 
     // ---- receiving a head
 
-    async Result<bool, IoError> receiveHeadAsync<T>(ref this, ref T stream, ref HttpWriting w, read CancellationToken token) where T : IStream {
-        if !try await this.leaveRequestAsync(ref stream, ref w, token) {
+    async Result<bool, IoError> receiveHeadAsync<T>(ref this, ref T stream, ref HttpWriting writing, read CancellationToken token) where T : IStream {
+        if !try await this.leaveRequestAsync(ref stream, ref writing, token) {
             return Ok(false)
         }
         // `headTimeout` counts from the first byte of the head, once: a client that sends it a
@@ -400,15 +404,15 @@ struct HttpReading {
         var started = false
         var firstByte = Instant.now()
         while true {
-            var step = this.headStep(ref w)
+            var step = this.headStep(ref writing)
             if step == 0 {
                 return Ok(true)
             }
             if step > 1 {
-                try await this.refuseAsync(ref stream, ref w, step, token)
+                try await this.refuseAsync(ref stream, ref writing, step, token)
                 return Ok(false)
             }
-            try await w.sendOutAsync(ref stream, token)
+            try await writing.sendOutAsync(ref stream, token)
             if !started && this.filled > this.start {
                 started = true
                 firstByte = Instant.now()
@@ -419,37 +423,42 @@ struct HttpReading {
                 if ms > 0 {
                     var left = ms - firstByte.elapsed().milliseconds()
                     if left <= 0 {
-                        w.open = false
+                        writing.open = false
                         return Ok(false)
                     }
                     ms = (int)left
                 }
             }
             this.roomForHead()
-            if !try await this.fillAsync(ref stream, ref w, ms, !started, token) {
-                w.open = false
+            if !started && !token.canBeCancelled() && this.idle is not null {
+                if !try await this.fillIdleAsync(ref stream, ms) {
+                    writing.open = false
+                    return Ok(false)
+                }
+            } else if !try await this.fillAsync(ref stream, ref writing, ms, !started, token) {
+                writing.open = false
                 return Ok(false)
             }
         }
     }
 
-    Result<bool, IoError> receiveHead<T>(ref this, ref T stream, ref HttpWriting w) where T : IStream {
-        if !try this.leaveRequest(ref stream, ref w) {
+    Result<bool, IoError> receiveHead<T>(ref this, ref T stream, ref HttpWriting writing) where T : IStream {
+        if !try this.leaveRequest(ref stream, ref writing) {
             return Ok(false)
         }
         while true {
-            var step = this.headStep(ref w)
+            var step = this.headStep(ref writing)
             if step == 0 {
                 return Ok(true)
             }
             if step > 1 {
-                try this.refuse(ref stream, ref w, step)
+                try this.refuse(ref stream, ref writing, step)
                 return Ok(false)
             }
-            try w.flush(ref stream)
+            try writing.flush(ref stream)
             this.roomForHead()
             if !try this.fill(ref stream) {
-                w.open = false
+                writing.open = false
                 return Ok(false)
             }
         }
@@ -457,37 +466,37 @@ struct HttpReading {
 
     // Ends the request being served before the next is read: one not answered is a panic; a body
     // nobody read is read and let go. `false` when the connection is to close.
-    async Result<bool, IoError> leaveRequestAsync<T>(ref this, ref T stream, ref HttpWriting w, read CancellationToken token) where T : IStream {
-        if !w.leaving() {
-            if w.open {
-                try await w.sendOutAsync(ref stream, token)
-                w.open = false
+    async Result<bool, IoError> leaveRequestAsync<T>(ref this, ref T stream, ref HttpWriting writing, read CancellationToken token) where T : IStream {
+        if !writing.leaving() {
+            if writing.open {
+                try await writing.sendOutAsync(ref stream, token)
+                writing.open = false
             }
             return Ok(false)
         }
         if this.headStop > 0 && this.bodyKind != HttpBodyKind.NoBody && !this.bodyRead {
-            if !try await this.readBodyAsync(ref stream, ref w, true, token) {
+            if !try await this.readBodyAsync(ref stream, ref writing, true, token) {
                 return Ok(false)
             }
         }
-        this.startNext(ref w)
+        this.startNext(ref writing)
         return Ok(true)
     }
 
-    Result<bool, IoError> leaveRequest<T>(ref this, ref T stream, ref HttpWriting w) where T : IStream {
-        if !w.leaving() {
-            if w.open {
-                try w.flush(ref stream)
-                w.open = false
+    Result<bool, IoError> leaveRequest<T>(ref this, ref T stream, ref HttpWriting writing) where T : IStream {
+        if !writing.leaving() {
+            if writing.open {
+                try writing.flush(ref stream)
+                writing.open = false
             }
             return Ok(false)
         }
         if this.headStop > 0 && this.bodyKind != HttpBodyKind.NoBody && !this.bodyRead {
-            if !try this.readBody(ref stream, ref w, true) {
+            if !try this.readBody(ref stream, ref writing, true) {
                 return Ok(false)
             }
         }
-        this.startNext(ref w)
+        this.startNext(ref writing)
         return Ok(true)
     }
 
@@ -495,13 +504,13 @@ struct HttpReading {
     // when the block is full. A block that grew for a large head or a body goes back to its first
     // size once what is left of it fits, so that a connection does not keep what one request
     // needed for as long as it stays open.
-    void startNext(ref this, ref HttpWriting w) {
+    void startNext(ref this, ref HttpWriting writing) {
         if this.headStop > 0 {
             this.start = this.next
         }
         this.headStop = 0
         this.marks.clear()
-        w.extra.clear()
+        writing.extra.clear()
         if this.start == this.filled {
             this.start = 0
             this.filled = 0
@@ -542,7 +551,7 @@ struct HttpReading {
 
     // 0 when the head of a request is whole in the block and read, 1 when more is needed, or the
     // status to refuse it with.
-    int headStep(ref this, ref HttpWriting w) {
+    int headStep(ref this, ref HttpWriting writing) {
         // Empty lines before a request are let go (RFC 9112, 2.2).
         while this.start < this.filled && (this.block[this.start] == '\n' || (this.block[this.start] == '\r' && this.start + 1 < this.filled && this.block[this.start + 1] == '\n')) {
             this.start += 1
@@ -559,21 +568,21 @@ struct HttpReading {
             }
             return 1
         }
-        return this.parse(stop, ref w)
+        return this.parse(stop, ref writing)
     }
 
     // ---- reading a head
 
-    int parse(ref this, nint stop, ref HttpWriting w) {
+    int parse(ref this, nint stop, ref HttpWriting writing) {
         var b = read this.block
         this.marks.clear()
-        w.keep = true
-        w.isHead = false
+        writing.keep = true
+        writing.isHead = false
         this.bodyKind = HttpBodyKind.NoBody
         this.bodyLength = 0
         this.expectContinue = false
         this.bodyRead = false
-        w.refusedWith = null
+        writing.refusedWith = null
         this.hostStart = 0
         this.hostEnd = 0
         // The request line.
@@ -619,14 +628,14 @@ struct HttpReading {
         this.minor = 1
         if minor == '0' {
             this.minor = 0
-            w.keep = false
+            writing.keep = false
         }
-        w.minor = this.minor
+        writing.minor = this.minor
         var method = b[this.start..this.marks[0]]
         if httpSame(method, "CONNECT") {
             return 501
         }
-        w.isHead = httpSame(method, "HEAD")
+        writing.isHead = httpSame(method, "HEAD")
         // The form of the target (1791): a path, a whole `http` or `https` URL, whose host stands
         // for `Host`'s, or `*` for `OPTIONS`.
         nint authorityStart = -1
@@ -736,9 +745,9 @@ struct HttpReading {
                 coded = true
             } else if httpSameName(name, "connection".asBytes()) {
                 if httpHasToken(value, "close") {
-                    w.keep = false
+                    writing.keep = false
                 } else if this.minor == 1 || httpHasToken(value, "keep-alive") {
-                    w.keep = w.keep || httpHasToken(value, "keep-alive")
+                    writing.keep = writing.keep || httpHasToken(value, "keep-alive")
                 }
             } else if httpSameName(name, "expect".asBytes()) {
                 if this.minor == 1 && httpSameName(value, "100-continue".asBytes()) {
@@ -770,29 +779,29 @@ struct HttpReading {
         }
         this.bodyStart = stop
         this.bodyEnd = stop
-        w.answer = HttpAnswerState.NotBegun
-        this.tell(ref w)
+        writing.answer = HttpAnswerState.NotBegun
+        this.tell(ref writing)
         return 0
     }
 
     // ---- reading a body
 
-    void bodyAsked(read this, read HttpWriting w) {
+    void bodyAsked(read this, read HttpWriting writing) {
         if this.headStop == 0 {
             panic("no request is being served: `receiveHeadAsync()` gives one")
         }
-        if w.answer != HttpAnswerState.NotBegun {
+        if writing.answer != HttpAnswerState.NotBegun {
             panic("the body of a request is received before it is answered")
         }
     }
 
     // `letGo`: the body is read only to reach the next request; over the limit the connection
     // closes without an answer.
-    async Result<bool, IoError> readBodyAsync<T>(ref this, ref T stream, ref HttpWriting w, bool letGo, read CancellationToken token) where T : IStream {
+    async Result<bool, IoError> readBodyAsync<T>(ref this, ref T stream, ref HttpWriting writing, bool letGo, read CancellationToken token) where T : IStream {
         if this.bodyRead {
             return Ok(true)
         }
-        this.continueAsked(ref w, letGo)
+        this.continueAsked(ref writing, letGo)
         // `bodyTimeout` counts from here, once: a client that sends the body a byte at a time
         // does not make it start again.
         var began = Instant.now()
@@ -802,61 +811,61 @@ struct HttpReading {
         while true {
             var step = this.bodyStep(ref put, ref got, ref left)
             if step == 0 {
-                this.tell(ref w)
+                this.tell(ref writing)
                 return Ok(true)
             }
             if step > 1 {
                 if letGo {
-                    w.open = false
+                    writing.open = false
                     return Ok(false)
                 }
-                try await this.refuseAsync(ref stream, ref w, step, token)
+                try await this.refuseAsync(ref stream, ref writing, step, token)
                 return Ok(false)
             }
-            try await w.sendOutAsync(ref stream, token)
+            try await writing.sendOutAsync(ref stream, token)
             var ms = this.options.idleTimeout
             if this.options.bodyTimeout > 0 {
                 var rest = this.options.bodyTimeout - began.elapsed().milliseconds()
                 if rest <= 0 {
-                    w.open = false
+                    writing.open = false
                     return Ok(false)
                 }
                 if ms == 0 || rest < ms {
                     ms = (int)rest
                 }
             }
-            if !try await this.fillAsync(ref stream, ref w, ms, false, token) {
-                w.open = false
+            if !try await this.fillAsync(ref stream, ref writing, ms, false, token) {
+                writing.open = false
                 return Ok(false)
             }
         }
     }
 
-    Result<bool, IoError> readBody<T>(ref this, ref T stream, ref HttpWriting w, bool letGo) where T : IStream {
+    Result<bool, IoError> readBody<T>(ref this, ref T stream, ref HttpWriting writing, bool letGo) where T : IStream {
         if this.bodyRead {
             return Ok(true)
         }
-        this.continueAsked(ref w, letGo)
+        this.continueAsked(ref writing, letGo)
         var put = this.headStop
         var got = this.headStop
         long left = -1
         while true {
             var step = this.bodyStep(ref put, ref got, ref left)
             if step == 0 {
-                this.tell(ref w)
+                this.tell(ref writing)
                 return Ok(true)
             }
             if step > 1 {
                 if letGo {
-                    w.open = false
+                    writing.open = false
                     return Ok(false)
                 }
-                try this.refuse(ref stream, ref w, step)
+                try this.refuse(ref stream, ref writing, step)
                 return Ok(false)
             }
-            try w.flush(ref stream)
+            try writing.flush(ref stream)
             if !try this.fill(ref stream) {
-                w.open = false
+                writing.open = false
                 return Ok(false)
             }
         }
@@ -864,19 +873,19 @@ struct HttpReading {
 
     // `100 Continue` goes out before the first read of a body the client waits to send, unless
     // the body is read only to be let go of.
-    void continueAsked(ref this, ref HttpWriting w, bool letGo) {
+    void continueAsked(ref this, ref HttpWriting writing, bool letGo) {
         if !letGo && this.expectContinue && this.filled == this.headStop {
-            w.out.addAll("HTTP/1.1 100 Continue\r\n\r\n".asBytes())
+            writing.out.addAll("HTTP/1.1 100 Continue\r\n\r\n".asBytes())
             this.expectContinue = false
-            this.tell(ref w)
+            this.tell(ref writing)
         }
     }
 
     // 0 when the body is whole, 1 when more is needed (with room in the block for it), or 413.
-    // A body in chunks is put together where it lies: `w` is where the next byte of it goes, `r`
+    // A body in chunks is put together where it lies: `put` is where the next byte of it goes, `got`
     // where the next byte of the chunks is read, `left` what is left of the chunk being read (-1
     // between chunks, -2 in the trailers).
-    int bodyStep(ref this, ref nint w, ref nint r, ref long left) {
+    int bodyStep(ref this, ref nint put, ref nint got, ref long left) {
         if this.bodyKind == HttpBodyKind.OfLength {
             if this.bodyLength > this.options.maxBodyBytes {
                 return 413
@@ -893,16 +902,16 @@ struct HttpReading {
         }
         while true {
             if left > 0 {
-                var have = this.filled - r
+                var have = this.filled - got
                 var take = (nint)left
                 if have < take {
                     take = have
                 }
-                if w != r {
-                    this.block[w..w + take].copyFrom(this.block[r..r + take])
+                if put != got {
+                    this.block[put..put + take].copyFrom(this.block[got..got + take])
                 }
-                w += take
-                r += take
+                put += take
+                got += take
                 left -= take
                 if left > 0 {
                     break
@@ -911,20 +920,20 @@ struct HttpReading {
             }
             if left == 0 {
                 // The line end after the data of a chunk.
-                var dataEnd = httpLineEnd(this.block, r, this.filled)
+                var dataEnd = httpLineEnd(this.block, got, this.filled)
                 if dataEnd == -2 {
                     break
                 }
                 // The lines of chunks end in `\r\n` alone, as RFC 9112 writes them (2618).
-                if dataEnd != r || this.block[dataEnd] != '\r' {
+                if dataEnd != got || this.block[dataEnd] != '\r' {
                     return 400
                 }
-                r = httpNextLine(this.block, dataEnd)
+                got = httpNextLine(this.block, dataEnd)
                 left = -1
             }
-            var eol = httpLineEnd(this.block, r, this.filled)
+            var eol = httpLineEnd(this.block, got, this.filled)
             if eol == -2 {
-                if this.filled - r > 4096 {
+                if this.filled - got > 4096 {
                     return 400
                 }
                 break
@@ -934,35 +943,35 @@ struct HttpReading {
             }
             if left == -2 {
                 // A trailer, or the empty line that ends the body.
-                if eol == r {
-                    r = httpNextLine(this.block, eol)
-                    this.bodyEnd = w
-                    this.next = r
+                if eol == got {
+                    got = httpNextLine(this.block, eol)
+                    this.bodyEnd = put
+                    this.next = got
                     this.bodyRead = true
                     // What came after the body moves next to it.
-                    if this.next != this.filled && w != r {
-                        var n = this.filled - r
-                        this.block[w..w + n].copyFrom(this.block[r..this.filled])
-                        this.filled = w + n
-                        this.next = w
+                    if this.next != this.filled && put != got {
+                        var n = this.filled - got
+                        this.block[put..put + n].copyFrom(this.block[got..this.filled])
+                        this.filled = put + n
+                        this.next = put
                     } else if this.next == this.filled {
-                        this.filled = w
-                        this.next = w
+                        this.filled = put
+                        this.next = put
                     }
                     return 0
                 }
-                if (long)(r - this.headStop) > this.options.maxHeadBytes {
+                if (long)(got - this.headStop) > this.options.maxHeadBytes {
                     return 431
                 }
-                r = httpNextLine(this.block, eol)
+                got = httpNextLine(this.block, eol)
                 continue
             }
             // The size of the next chunk, in hex, then any extensions. It is never let past what
             // the body may still take, so nothing it is added to overflows; zeros in front are let
             // be.
-            var room = this.options.maxBodyBytes - (w - this.headStop)
+            var room = this.options.maxBodyBytes - (put - this.headStop)
             long size = 0
-            var q = r
+            var q = got
             while q < eol && httpHexValue(this.block[q]) >= 0 {
                 if size > room / 16 {
                     return 413
@@ -973,10 +982,10 @@ struct HttpReading {
                 }
                 q += 1
             }
-            if q == r || (q < eol && this.block[q] != ';' && this.block[q] != ' ' && this.block[q] != '\t') {
+            if q == got || (q < eol && this.block[q] != ';' && this.block[q] != ' ' && this.block[q] != '\t') {
                 return 400
             }
-            r = httpNextLine(this.block, eol)
+            got = httpNextLine(this.block, eol)
             if size == 0 {
                 left = -2
             } else {
@@ -985,11 +994,11 @@ struct HttpReading {
         }
         // More is needed: what is not read yet moves next to what is put together, and the block
         // grows if that leaves less than `HttpLeastRoom`.
-        if w != r {
-            var n = this.filled - r
-            this.block[w..w + n].copyFrom(this.block[r..this.filled])
-            this.filled = w + n
-            r = w
+        if put != got {
+            var n = this.filled - got
+            this.block[put..put + n].copyFrom(this.block[got..this.filled])
+            this.filled = put + n
+            got = put
         }
         if this.block.length() - this.filled < HttpLeastRoom {
             this.grow(this.block.length() * 2)
@@ -1001,9 +1010,9 @@ struct HttpReading {
 
     // Answers a request the module does not take and closes the connection (1776); a client that
     // does not take the answer in is let go of.
-    async Result<void, IoError> refuseAsync<T>(ref this, ref T stream, ref HttpWriting w, int status, read CancellationToken token) where T : IStream {
-        w.writeRefusal(status, this.headStop == 0)
-        match await w.sendOutAsync(ref stream, token) {
+    async Result<void, IoError> refuseAsync<T>(ref this, ref T stream, ref HttpWriting writing, int status, read CancellationToken token) where T : IStream {
+        writing.writeRefusal(status, this.headStop == 0)
+        match await writing.sendOutAsync(ref stream, token) {
             Ok => {}
             Error(e) => {
                 if e is Cancelled(_) && token.isCancelled() {
@@ -1013,7 +1022,7 @@ struct HttpReading {
             }
         }
         if status == 413 || status == 414 || status == 431 {
-            await this.lingerAsync(ref stream, ref w, token)
+            await this.lingerAsync(ref stream, ref writing, token)
         }
         return Ok()
     }
@@ -1022,23 +1031,23 @@ struct HttpReading {
     // lost to the reset that closing on bytes not read sends: what it sends is read and let go
     // of until it stops for `HttpLingerQuiet` milliseconds, for `HttpLingerMost` at most, as
     // nginx's lingering close does.
-    async void lingerAsync<T>(ref this, ref T stream, ref HttpWriting w, read CancellationToken token) where T : IStream {
+    async void lingerAsync<T>(ref this, ref T stream, ref HttpWriting writing, read CancellationToken token) where T : IStream {
         var started = Instant.now()
         var most = Duration.fromMilliseconds(HttpLingerMost)
         long drained = 0
         while drained < HttpLingerBytes && started.elapsed() < most {
             this.start = 0
             this.filled = 0
-            match await this.fillAsync(ref stream, ref w, HttpLingerQuiet, false, token) {
+            match await this.fillAsync(ref stream, ref writing, HttpLingerQuiet, false, token) {
                 Ok(true) => drained += this.filled
                 _ => return
             }
         }
     }
 
-    Result<void, IoError> refuse<T>(ref this, ref T stream, ref HttpWriting w, int status) where T : IStream {
-        w.writeRefusal(status, this.headStop == 0)
-        _ = w.flush(ref stream)
+    Result<void, IoError> refuse<T>(ref this, ref T stream, ref HttpWriting writing, int status) where T : IStream {
+        writing.writeRefusal(status, this.headStop == 0)
+        _ = writing.flush(ref stream)
         return Ok()
     }
 
@@ -1046,13 +1055,13 @@ struct HttpReading {
 
     // The token the next wait looks at: the connection's own source, set to cancel `ms` from now,
     // when no token is given; one linked to the token given otherwise (1785).
-    async Result<bool, IoError> fillAsync<T>(ref this, ref T stream, ref HttpWriting w, int ms, bool idle, read CancellationToken token) where T : IStream {
+    async Result<bool, IoError> fillAsync<T>(ref this, ref T stream, ref HttpWriting writing, int ms, bool idle, read CancellationToken token) where T : IStream {
         var room = this.block.length() - this.filled
         if room == 0 {
             panic("no room in the block of an HTTP connection")
         }
         if !token.canBeCancelled() {
-            var mine = w.armed(ms)
+            var mine = writing.armed(ms)
             match await stream.readBytesAsync(ref this.block[this.filled..], mine) {
                 Ok(n) => return this.took(n)
                 Error(Cancelled(_)) => return Ok(false)
@@ -1071,6 +1080,29 @@ struct HttpReading {
                 }
                 return Ok(false)
             }
+            Error(e) => return Error(e)
+        }
+    }
+
+    // A wait for the first byte of a request on a connection of `HttpServer`: closed with no answer
+    // after `ms`, or at once when the server has begun to stop.
+    async Result<bool, IoError> fillIdleAsync<T>(ref this, ref T stream, int ms) where T : IStream {
+        var token = CancellationToken.None
+        var idle = read this.idle
+        if idle is not null {
+            if idle.isCancelled() {
+                return Ok(false)
+            }
+            if ms > 0 {
+                idle.cancelAfter(ms)
+            } else {
+                idle.cancelAfter(HttpFarOff)
+            }
+            token = idle.token()
+        }
+        match await stream.readBytesAsync(ref this.block[this.filled..], token) {
+            Ok(n) => return this.took(n)
+            Error(Cancelled(_)) => return Ok(false)
             Error(e) => return Error(e)
         }
     }
@@ -1121,12 +1153,15 @@ struct HttpWriting {
     List<byte> date
     // The time limits of the calls made without a token (1785).
     CancellationSource limit
+    // `HttpServer`'s stop, once it has begun: each answer then says `connection: close` (choice
+    // 3427). `None` for `HttpConnection`.
+    CancellationToken closing
 
     HttpWriting create(HttpOptions options) {
         return HttpWriting {
             options = options, keep = true, minor = 1, isHead = false, answer = HttpAnswerState.Answered, owed = 0, open = true, refusedWith = null,
             bodyUnreadable = false, nextWhole = false, out = List<byte>(), extra = List<byte>(), dateSecond = -1, date = List<byte>.repeat(0, 29),
-            limit = CancellationSource()
+            limit = CancellationSource(), closing = CancellationToken.None
         }
     }
 
@@ -1412,7 +1447,7 @@ struct HttpWriting {
                 return Error(IoError.InvalidInput)
             }
         }
-        if this.bodyUnreadable {
+        if this.bodyUnreadable || this.closing.isCancelled() {
             this.keep = false
         }
         this.out.addAll("HTTP/1.1 ".asBytes())
@@ -1810,7 +1845,7 @@ bool httpSame(read byte[] a, read string word) {
 
 // Whether a list of tokens separated by commas has `word` among them, in any case.
 bool httpHasToken(read byte[] v, read string word) {
-    var w = word.asBytes()
+    var writing = word.asBytes()
     nint i = 0
     while i < v.length() {
         while i < v.length() && (v[i] == ' ' || v[i] == '\t' || v[i] == ',') {
@@ -1824,7 +1859,7 @@ bool httpHasToken(read byte[] v, read string word) {
         while end > start && (v[end - 1] == ' ' || v[end - 1] == '\t') {
             end -= 1
         }
-        if httpSameName(v[start..end], w) {
+        if httpSameName(v[start..end], writing) {
             return true
         }
     }
@@ -1834,7 +1869,7 @@ bool httpHasToken(read byte[] v, read string word) {
 // What a `transfer-encoding` holds: 1 for `chunked` alone, 0 for nothing or an empty item, 2 for
 // `chunked` that is not last, 3 for a coding the module does not take (501).
 int httpTokens(read byte[] v) {
-    var w = "chunked".asBytes()
+    var writing = "chunked".asBytes()
     nint i = 0
     var count = 0
     var last = false
@@ -1855,7 +1890,7 @@ int httpTokens(read byte[] v) {
             return 0
         }
         count += 1
-        last = httpSameName(v[start..end], w)
+        last = httpSameName(v[start..end], writing)
         if !last {
             other = true
         }
@@ -2025,11 +2060,11 @@ void httpDate(ref List<byte> out, long seconds) {
     }
     var names = "SunMonTueWedThuFriSat".asBytes()
     var months = "JanFebMarAprMayJunJulAugSepOctNovDec".asBytes()
-    var w = (nint)weekday * 3
+    var writing = (nint)weekday * 3
     var m = (nint)(month - 1) * 3
-    out[0] = names[w]
-    out[1] = names[w + 1]
-    out[2] = names[w + 2]
+    out[0] = names[writing]
+    out[1] = names[writing + 1]
+    out[2] = names[writing + 2]
     out[3] = ','
     out[4] = ' '
     out[5] = (byte)('0' + day / 10)

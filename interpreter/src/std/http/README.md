@@ -1,8 +1,8 @@
 # http
 
-The module `std.http`, inside the language's own module (see [`std`](../README.md)). The server's side of HTTP/1.1 (RFC 9112) on any `IStream` (a `TcpStream`, a `UnixStream`, a stream of a program's own, choice 2997), generic in its type (choice 3006), which the connection owns and closes with `closeAsync`: the program pulls a request, looks at it and answers it, in an ordinary task; what is malformed or too large is refused by the module. Its twin on the client's side (choices 3410 to 3413): one connection over an `IStream`, with no pool, that sends a request and reads its answer strictly. The client over a pool of connections (choices 3414 to 3418): `HttpClient`, made once and shared, which keeps the connections of each origin, connects by Happy Eyeballs to the addresses its policy lets it reach, and sends through the handlers a program gives it; an address of `https` is reached over the TLS of `std` (choices 3419 to 3422), opened over the stream connected and checking the server on every path.
+The module `std.http`, inside the language's own module (see [`std`](../README.md)). The server (choices 3423 to 3429): `HttpServer` serves an `IHttpApplication` of the program, takes the connections of its listeners, gives each request with its answer in an `HttpContext`, and stops in order. Beneath it, the server's side of HTTP/1.1 (RFC 9112) on any `IStream` (a `TcpStream`, a `UnixStream`, a stream of a program's own, choice 2997), generic in its type (choice 3006), which the connection owns and closes with `closeAsync`: the program pulls a request, looks at it and answers it, in an ordinary task; what is malformed or too large is refused by the module. Its twin on the client's side (choices 3410 to 3413): one connection over an `IStream`, with no pool, that sends a request and reads its answer strictly. The client over a pool of connections (choices 3414 to 3418): `HttpClient`, made once and shared, which keeps the connections of each origin, connects by Happy Eyeballs to the addresses its policy lets it reach, and sends through the handlers a program gives it; an address of `https` is reached over the TLS of `std` (choices 3419 to 3422), opened over the stream connected and checking the server on every path.
 
-Types: `HttpConnection`, `HttpRequest`, `HttpOptions`; `HttpClient`, `HttpClientOptions`, `AddressPolicy`, `HttpRequestMessage`, `HttpBody`, `HttpAnswer`, `IHttpClientHandler`, `NextHandler`, `IConnector`; `HttpClientConnection`, `HttpAnswerHead`, `HttpClientConnectionOptions`, `HttpClientError`; and the types both sides of HTTP share (choices 3405 to 3409): `Url` and `UrlError`, an address read strictly or made from a template with each value encoded for its place; `HttpHeaders` and `HttpHeaderError`; `HttpMethod`. Every method, with programs that run: [HTTP](https://sg-lang.org/library/http) on the site.
+Types: `HttpServer`, `HttpServerOptions`, `ListenOptions`, `IHttpApplication`, `HttpContext`, `HttpServerRequest`, `HttpServerResponse`, `HttpConnectionInfo`; `HttpConnection`, `HttpRequest`, `HttpOptions`; `HttpClient`, `HttpClientOptions`, `AddressPolicy`, `HttpRequestMessage`, `HttpBody`, `HttpAnswer`, `IHttpClientHandler`, `NextHandler`, `IConnector`; `HttpClientConnection`, `HttpAnswerHead`, `HttpClientConnectionOptions`, `HttpClientError`; and the types both sides of HTTP share (choices 3405 to 3409): `Url` and `UrlError`, an address read strictly or made from a template with each value encoded for its place; `HttpHeaders` and `HttpHeaderError`; `HttpMethod`. Every method, with programs that run: [HTTP](https://sg-lang.org/library/http) on the site.
 
 ## Naming its types
 
@@ -11,7 +11,10 @@ The types are seen from every file of a program, with no `require` line and no `
 
 ## What is here
 
-- `http.sg`: the server, and the readers of lines, tokens and lengths the client reads with too.
+- `http.sg`: the server's side of a connection, `HttpConnection`, in two halves, what is read of a request and what
+  goes to the client, and the readers of lines, tokens and lengths the client reads with too.
+- `server.sg`: `HttpServer`, its listeners, the context of a request, the errors and panics of an application, and
+  the stop.
 - `client.sg`: the client's side of a connection.
 - `pool.sg`: `HttpClient`, its pool, Happy Eyeballs, the policy of addresses, the handlers and HTTPS.
 - `url.sg`: `Url`.
