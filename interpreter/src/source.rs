@@ -291,7 +291,7 @@ pub static STD_MODULES: &[StdModule] = &[
 
 const JSON: &[&str] = &["Json", "JsonValue", "JsonObject", "JsonOptions", "JsonError", "JsonErrorKind", "JsonReader", "JsonToken", "JsonText", "JsonWriter", "JsonValueError", "JsonValues", "JsonInPlace"];
 const REGEX: &[&str] = &["Regex", "RegexError", "RegexErrorKind", "RegexMatch", "RegexCaptures"];
-const HTTP: &[&str] = &["HttpConnection", "HttpRequest", "HttpOptions", "HttpClientConnection"];
+const HTTP: &[&str] = &["HttpConnection", "HttpRequest", "HttpOptions", "HttpClientConnection", "HttpStream"];
 /// The client's side of a connection (choice 3410), which reads with the helpers of `http.sg`.
 const HTTP_CLIENT: &[&str] = &["HttpClientConnection", "HttpClientConnectionOptions", "HttpAnswerHead", "HttpClientError"];
 /// The client over a pool of connections (choices 3414 to 3418), over the connection of `client.sg`.

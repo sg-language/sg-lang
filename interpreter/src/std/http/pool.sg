@@ -643,51 +643,6 @@ struct HttpIdle {
     Instant born
 }
 
-// A stream of the client: what `IConnector` or TCP gave, as one type for the connection.
-struct HttpStream : IStream {
-    IStream* inner
-
-    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
-        return this.inner.readBytes(ref buffer)
-    }
-
-    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
-        return this.inner.writeBytes(bytes)
-    }
-
-    public Result<void, IoError> flush(ref this) {
-        return this.inner.flush()
-    }
-
-    public Result<void, IoError> close(this) {
-        return this.inner.close()
-    }
-
-    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
-        return await this.inner.readBytesAsync(ref buffer, token)
-    }
-
-    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
-        return await this.inner.writeBytesAsync(bytes, token)
-    }
-
-    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
-        return await this.inner.flushAsync(token)
-    }
-
-    public async Result<void, IoError> closeAsync(this) {
-        return await this.inner.closeAsync()
-    }
-
-    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
-        return this.inner.writePieces(pieces)
-    }
-
-    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
-        return await this.inner.writePiecesAsync(pieces, token)
-    }
-}
-
 // ---- the answer
 
 // The answer to a request: its status and headers, and its body as a stream, read within the
