@@ -769,7 +769,84 @@ async Result<string, HttpClientError> status(Roots ours, CancellationToken token
 
 A request: `HttpRequestMessage(HttpMethod.Post, url)` makes one with no headers and no body, and its public fields
 `method`, `url`, `headers` (an `HttpHeaders`) and `body` are set after. `body` is an `HttpBody`, an `open union` of
-`None` and `Bytes(List<byte> bytes)`. A request that carries `idempotency-key` says it may be sent again.
+`None`, `Bytes(List<byte> bytes)` and `Stream(IHttpBodyStream* reader, long? length)`. A request that carries
+`idempotency-key` says it may be sent again.
+
+A body that is a stream is read as it is sent, in pieces of 64 KB, and never held whole, so a file of any size goes
+out in the memory of one piece. With `length` the request says `content-length`, and the stream gives exactly that
+many bytes: fewer or more is `Io(InvalidInput)`, and the end of the body is not sent. Without it the body goes in
+chunks. A stream that fails is `Io` of its error, a read whose token is cancelled `Cancelled`, and the connection is
+closed after each. A stream is read once, so a request whose stream was read is not sent again, whatever its method;
+the pool does not take a connection its server let go of while it was idle, so such a request does not fail on one.
+The stream is an `IHttpBodyStream`, an `IAsyncReader` that may go to another task, since the call runs as one:
+
+```sg
+// Lines of a log, made as they are read.
+struct Lines : IHttpBodyStream {
+    int count
+    int made
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        if this.made == this.count {
+            return Ok(0)
+        }
+        var line = $"line {this.made}\n".toString()
+        var bytes = line.asBytes()
+        for i in 0..bytes.length() {
+            buffer[i] = bytes[i]
+        }
+        this.made += 1
+        return Ok(bytes.length())
+    }
+}
+
+async Result<void, HttpClientError> upload(int port) {
+    var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any })
+    var url = Url.parse($"http://127.0.0.1:{port}/log".toString()) ?? panic("not an address")
+    var request = HttpRequestMessage(HttpMethod.Post, url)
+    request.body = HttpBody.Stream(new Lines { count = 3, made = 0 }, null)
+    var answer = try await api.sendAsync(request, CancellationToken.None)
+    print(answer.status())
+    print(try await answer.readAllTextAsync(CancellationToken.None))
+    return Ok()
+}
+
+// A server in the same program, so that the example ends: it says how the body came, and gives it back.
+async Result<void, IoError> serve(TcpStream stream) {
+    var conn = HttpConnection(stream)
+    while try await conn.receiveHeadAsync() {
+        var chunked = conn.request().header("transfer-encoding") is not null
+        _ = try await conn.receiveBodyAsync()
+        var body = List<byte>()
+        body.addAll($"in chunks {chunked}\n".toString().asBytes())
+        body.addAll(conn.request().body())
+        try await conn.respondAsync(200, "text/plain", body[..])
+    }
+    try await conn.closeAsync()
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var client = upload(listener.port())
+    try await serve(try await listener.acceptAsync())
+    if await client is Error(e) {
+        print(e)
+    }
+    return Ok()
+}
+```
+
+It prints:
+
+```text
+200
+in chunks true
+line 0
+line 1
+line 2
+
+```
 
 ## `HttpAnswer`
 
@@ -1071,6 +1148,6 @@ writes the token.
 
 ## Not here yet
 
-For the client: tickets of TLS and a certificate of the client, a body sent as a stream, trying again, redirects,
+For the client: tickets of TLS and a certificate of the client, trying again, redirects,
 decompression, and a form or parts sent. For the server: HTTP/2 and TLS, `sendfile`, compression, cookies, a form
 read into a struct, a router, and WebSocket.

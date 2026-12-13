@@ -17,7 +17,13 @@ struct Counts {
 async Result<void, IoError> serve(TcpStream stream, int number) {
     var conn = HttpConnection(stream)
     var asked = 0
+    var leaving = false
     while try await conn.receiveHeadAsync() {
+        // After `/drop` the server reads the next request and closes without an answer, so the
+        // client finds the connection left only once it has sent on it.
+        if leaving {
+            break
+        }
         asked += 1
         var target = conn.request().target().clone()
         var step = (string.fromUtf8(conn.request().header("x-step") ?? "".asBytes()) ?? "").clone()
@@ -31,7 +37,7 @@ async Result<void, IoError> serve(TcpStream stream, int number) {
             try await conn.respondAsync(200, "text/plain", $"slow on connection {number}".toString().asBytes())
         } else if target == "/drop" {
             try await conn.respondAsync(200, "text/plain", "dropped".asBytes())
-            break
+            leaving = true
         } else if target == "/order" {
             try await conn.respondAsync(200, "application/json", "{\"id\": 7, \"name\": \"tea\"}".asBytes())
         } else if target == "/echo" {

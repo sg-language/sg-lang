@@ -1,0 +1,177 @@
+// A body of `HttpClient` read from a stream as it is sent (choice 3451): with a length it goes out
+// with `content-length`, without one in chunks, in either case read in uneven pieces and never
+// held whole; a stream shorter or longer than its length is `Io(InvalidInput)`, a stream that fails
+// is `Io` of its error, a read cancelled is `Cancelled`, and the client carries on after each. A
+// connection a server let go of while idle is not taken from the pool (choice 3453), so a stream
+// and a `POST`, which are not sent twice, go on a new one. The twin `send` waits on the thread.
+
+struct Echo : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var chunked = ctx.request.header("transfer-encoding") is not null
+        var length = (string.fromUtf8(ctx.request.header("content-length") ?? "-".asBytes()) ?? "?").clone()
+        ctx.request.setMaxBodyBytes(null)
+        match await count(ref ctx) {
+            Ok(n) => {
+                var text = $"{n} bytes in order, content-length {length}, chunked {chunked}".toString()
+                return await ctx.response.respondAsync(200, "text/plain", text.asBytes())
+            }
+            Error(e) => {
+                if ctx.response.hasStarted() {
+                    return Error(e)
+                }
+                return await ctx.response.respondAsync(400, "text/plain", $"{e}".toString().asBytes())
+            }
+        }
+    }
+}
+
+// The bytes of the body, and that each is the one sent: byte `i` is `i % 251`.
+async Result<long, IoError> count(ref HttpContext ctx) {
+    var body = ctx.request.bodyReader()
+    var buffer = byte[5000](0)
+    long n = 0
+    while true {
+        var got = try await body.readBytesAsync(ref buffer[..])
+        if got == 0 {
+            return Ok(n)
+        }
+        for i in 0..got {
+            if buffer[i] != (byte)((n + i) % 251) {
+                return Error(IoError.InvalidData)
+            }
+        }
+        n += got
+    }
+}
+
+// Gives `total` bytes, byte `i` being `i % 251`, in reads of 1 to 9,000 bytes in turn, then fails
+// with `fault` when one is given; each read waits `pause` milliseconds on the token.
+struct Pattern : IHttpBodyStream {
+    long total
+    long at
+    nint step
+    IoError? fault
+    int pause
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        if this.pause > 0 {
+            if await Task.delay(this.pause, token) is Error(e) {
+                return Error(IoError.Cancelled(e))
+            }
+        }
+        if this.at == this.total {
+            if this.fault is not null {
+                return Error(this.fault.take() ?? IoError.InvalidData)
+            }
+            return Ok(0)
+        }
+        this.step = this.step % 9000 + 1 + this.step / 3
+        var n = buffer.length().min(this.step)
+        if this.total - this.at < n {
+            n = (nint)(this.total - this.at)
+        }
+        for i in 0..n {
+            buffer[i] = (byte)((this.at + i) % 251)
+        }
+        this.at += n
+        return Ok(n)
+    }
+}
+
+IHttpBodyStream* pattern(long total) {
+    return new Pattern { total = total, at = 0, step = 1, fault = null, pause = 0 }
+}
+
+Url at(int port, read string path) {
+    return Url.parse($"http://127.0.0.1:{port}{path}".toString()) ?? panic("not an address")
+}
+
+HttpRequestMessage streamed(int port, IHttpBodyStream* reader, long? length) {
+    var request = HttpRequestMessage(HttpMethod.Post, at(port, "/count"))
+    request.body = HttpBody.Stream(reader, length)
+    return request
+}
+
+async void show(read string name, Result<HttpAnswer, HttpClientError> sent, read CancellationToken token) {
+    match sent {
+        Ok(answer) => {
+            var status = answer.status()
+            match await answer.readAllTextAsync(token) {
+                Ok(text) => print($"{name}: {status} {text}")
+                Error(e) => print($"{name}: {status}, the body failed: {e}")
+            }
+        }
+        Error(e) => print($"{name}: {e}")
+    }
+}
+
+async Result<void, IoError> asking(int port, int brief, CancellationSource stop) {
+    var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, timeout = 0 })
+    var token = CancellationToken.None
+    var big = (long)3 * 1024 * 1024 + 17
+    await show("3 MB with its length", await api.sendAsync(streamed(port, pattern(big), big), token), token)
+    await show("3 MB in chunks", await api.sendAsync(streamed(port, pattern(big), null), token), token)
+    await show("nothing, length 0", await api.sendAsync(streamed(port, pattern(0), 0), token), token)
+    await show("nothing, in chunks", await api.sendAsync(streamed(port, pattern(0), null), token), token)
+    await show("one byte", await api.sendAsync(streamed(port, pattern(1), 1), token), token)
+    await show("50 bytes said to be 100", await api.sendAsync(streamed(port, pattern(50), 100), token), token)
+    await show("150 bytes said to be 100", await api.sendAsync(streamed(port, pattern(150), 100), token), token)
+    await show("65,536 bytes said to be 65,535", await api.sendAsync(streamed(port, pattern(65536), 65535), token), token)
+    var failing = new Pattern { total = 70000, at = 0, step = 1, fault = IoError.PermissionDenied, pause = 0 }
+    await show("a stream that fails, in chunks", await api.sendAsync(streamed(port, failing, null), token), token)
+    failing = new Pattern { total = 70000, at = 0, step = 1, fault = IoError.PermissionDenied, pause = 0 }
+    await show("a stream that fails, with a length", await api.sendAsync(streamed(port, failing, 80000), token), token)
+    var source = CancellationSource()
+    source.cancelAfter(150)
+    var slow = new Pattern { total = 1000000, at = 0, step = 1, fault = null, pause = 20 }
+    await show("a stream whose read is cancelled", await api.sendAsync(streamed(port, slow, null), source.token()), token)
+    var bytes = HttpRequestMessage(HttpMethod.Post, at(port, "/count"))
+    bytes.body = HttpBody.Bytes(List<byte>.repeat(0, 1))
+    await show("bytes after them", await api.sendAsync(bytes, token), token)
+
+    // The brief server lets an idle connection go after 500 ms, saying nothing; the pool still
+    // holds it. A `GET`, which may be sent again, leaves a connection idle there each time.
+    await show("a GET kept open", await api.sendAsync(HttpRequestMessage(HttpMethod.Get, at(brief, "/count")), token), token)
+    await Task.delay(1500)
+    await show("a stream after the server let the connection go", await api.sendAsync(streamed(brief, pattern(10), 10), token), token)
+    await show("a GET kept open", await api.sendAsync(HttpRequestMessage(HttpMethod.Get, at(brief, "/count")), token), token)
+    await Task.delay(1500)
+    var post = HttpRequestMessage(HttpMethod.Post, at(brief, "/count"))
+    post.body = HttpBody.Bytes(List<byte>.repeat(0, 1))
+    await show("a POST of bytes after the server let the connection go", await api.sendAsync(post, token), token)
+    await show("then", await api.sendAsync(streamed(port, pattern(1000), 1000), token), token)
+
+    print(await Task.run(onThread, share api, port))
+    stop.cancel()
+    return Ok()
+}
+
+// The twin that waits, on a thread of its own.
+string onThread(shared HttpClient api, int port) {
+    match api.send(streamed(port, pattern(100000), null), CancellationToken.None) {
+        Ok(answer) => {
+            var status = answer.status()
+            return $"on the thread: {status} {answer.readAllText() ?? "?"}".toString()
+        }
+        Error(e) => return $"on the thread: {e}".toString()
+    }
+}
+
+async Result<void, IoError> serve(HttpServer<Echo> server, CancellationToken token) {
+    return await server.runAsync(token)
+}
+
+async Result<void, IoError> main() {
+    var server = HttpServer(Echo {}, HttpServerOptions { stopOnSignals = false })
+    try server.listen("127.0.0.1:0")
+    var brief = HttpServer(Echo {}, HttpServerOptions { connection = HttpOptions { idleTimeout = 500 }, stopOnSignals = false })
+    try brief.listen("127.0.0.1:0")
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = asking(server.ports()[0], brief.ports()[0], stop)
+    var other = serve(brief, token.clone())
+    try await server.runAsync(token)
+    try await other
+    try await client
+    return Ok()
+}

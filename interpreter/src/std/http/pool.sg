@@ -38,6 +38,11 @@ public interface IConnector : ISendable {
 
 // A step of the sending that wraps the rest (proposal 8): it may change the request, answer it
 // itself, or give it on with `next.sendAsync(ref request, token)`.
+// A stream a request's body is read from as it is sent (choice 3452): an `IAsyncReader` that may
+// go to another task, since the client's call runs as one.
+public interface IHttpBodyStream : IAsyncReader, ISendable {
+}
+
 public interface IHttpClientHandler : ISendable {
     async Result<HttpAnswer, HttpClientError> sendAsync(read this, ref HttpRequestMessage request, read NextHandler next, read CancellationToken token)
 }
@@ -70,11 +75,17 @@ public struct HttpClientOptions {
 
 // ---- a request
 
-// The body of a request: none, or bytes held whole. More kinds come, so a `match` outside `std`
-// ends in `_`.
+// The body of a request: none, bytes held whole, or a stream read as it is sent (choice 3451).
+// More kinds come, so a `match` outside `std` ends in `_`.
 public open union HttpBody {
     None
     Bytes(List<byte> bytes)
+    // Read to its end and sent as it comes, in pieces of 64 KB, never held whole: with `length`
+    // the request says `content-length` and the stream gives exactly that many bytes, fewer or
+    // more being `Io(InvalidInput)`; without it the body goes in chunks. A stream is read once:
+    // the request is sent again on a new connection only when nothing was read from it yet. A
+    // failure of the stream is `Io` of its error, a cancellation of its read `Cancelled`.
+    Stream(IHttpBodyStream* reader, long? length)
 }
 
 // A request, as .NET's: `HttpRequestMessage(HttpMethod.Get, url)`, its headers and body set after.
@@ -237,12 +248,13 @@ public struct NextHandler {
         var idle = try await this.core.takeAsync(origin, token)
         if idle is not null {
             var held = idle
-            match await httpExchangeAsync(ref held.conn, request, token) {
+            var taken = false
+            match await httpExchangeAsync(ref held.conn, ref request, ref taken, token) {
                 Ok(true) => return Ok(this.answer(held, origin))
                 Ok(false) => {}
                 Error(e) => {
                     var before = e is Io(_) && held.conn.filled == 0 && held.conn.interim == 0
-                    if !before || !repeatable {
+                    if !before || !repeatable || taken {
                         _ = await held.conn.closeAsync()
                         this.core.release(origin)
                         return Error(e)
@@ -251,11 +263,13 @@ public struct NextHandler {
             }
             _ = await held.conn.closeAsync()
         }
-        match await this.dialAsync(url, token) {
+        CancellationSource? gone = null
+        match await this.dialAsync(request.url, ref gone, token) {
             Ok(stream) => {
                 var now = Instant.now()
-                var fresh = HttpIdle { conn = HttpClientConnection(stream, options.connection), since = now, born = now }
-                match await httpExchangeAsync(ref fresh.conn, request, token) {
+                var fresh = HttpIdle { conn = HttpClientConnection(stream, options.connection), since = now, born = now, gone = gone }
+                var taken = false
+                match await httpExchangeAsync(ref fresh.conn, ref request, ref taken, token) {
                     Ok(true) => return Ok(this.answer(fresh, origin))
                     Ok(false) => {
                         _ = await fresh.conn.closeAsync()
@@ -293,7 +307,7 @@ public struct NextHandler {
     // Looks the host up and connects to its addresses that the policy lets it reach, by Happy
     // Eyeballs (RFC 8305): v6 and v4 in turn, v6 first, each tried 250 ms after the one before
     // or as soon as it fails, the first to connect taken; TLS over it for `https`.
-    async Result<HttpStream, HttpClientError> dialAsync(read this, read Url url, read CancellationToken token) {
+    async Result<HttpStream, HttpClientError> dialAsync(read this, read Url url, ref CancellationSource? gone, read CancellationToken token) {
         var options = read this.core.options
         var started = Instant.now()
         var limit = CancellationSource.linked(token)
@@ -344,10 +358,11 @@ public struct NextHandler {
             // The next address is tried when the one before fails, or 250 ms after it began.
             var start = false
             match await Task.whenAny(ref tasks) {
-                Connected(stream) => {
+                Connected(stream, closed) => {
                     running -= 1
                     if won is null {
                         won = stream
+                        gone = closed
                         limit.cancel()
                     } else {
                         _ = await stream.closeAsync()
@@ -406,7 +421,9 @@ public struct NextHandler {
 const int HttpEyeballs = 250
 
 union HttpTry {
-    Connected(IStream* stream)
+    // A stream connected, with the source the loop of the network cancels when the server closes
+    // it, for a socket of TCP (choice 3453).
+    Connected(IStream* stream, CancellationSource? gone)
     Failed(IoError error)
     Waited(nint index)
 }
@@ -415,12 +432,16 @@ async HttpTry httpAttempt(shared HttpCore core, SocketAddress to, Url origin, Ca
     var connector = read core.options.connector
     if connector is not null {
         match await connector.connectAsync(to, origin, token) {
-            Ok(stream) => return HttpTry.Connected(stream)
+            Ok(stream) => return HttpTry.Connected(stream, null)
             Error(e) => return HttpTry.Failed(e)
         }
     }
     match await TcpStream.connectAsync($"{to}".toString(), token) {
-        Ok(tcp) => return HttpTry.Connected(new tcp)
+        Ok(tcp) => {
+            var gone = CancellationSource()
+            System.hangUpCancels(tcp, gone)
+            return HttpTry.Connected(new tcp, gone)
+        }
         Error(e) => return HttpTry.Failed(e)
     }
 }
@@ -431,11 +452,30 @@ async HttpTry httpPause(int ms, CancellationToken token, nint index) {
 }
 
 // Sends the request and reads the head of its answer: `false` when the connection carries no
-// more requests, and nothing was sent.
-async Result<bool, HttpClientError> httpExchangeAsync(ref HttpClientConnection<HttpStream> conn, read HttpRequestMessage request, read CancellationToken token) {
+// more requests, and nothing was sent. `taken` is set once a byte may have been read from a body
+// that is a stream, after which the request is not sent again.
+async Result<bool, HttpClientError> httpExchangeAsync(ref HttpClientConnection<HttpStream> conn, ref HttpRequestMessage request, ref bool taken, read CancellationToken token) {
     var sent = false
+    var streamed = false
+    long? length = null
+    if request.body is Stream(_, size) {
+        streamed = true
+        length = size
+    }
     if request.body is Bytes(bytes) {
         sent = try await conn.sendAsync(request.method, request.url, request.headers, bytes[..], token)
+    } else if streamed {
+        sent = try await conn.beginAsync(request.method, request.url, request.headers, length, token)
+        if sent {
+            if ref request.body is Stream(reader, _) {
+                // The head goes before the stream is read, as Go's does for a body not held in
+                // memory, so that the server has the request while a slow stream makes its first
+                // piece; a connection that fails here is found before the stream was read.
+                try await conn.sendOutAsync(token)
+                taken = true
+                try await httpStreamBodyAsync(ref conn, ref reader, length, token)
+            }
+        }
     } else {
         sent = try await conn.sendAsync(request.method, request.url, request.headers, "".asBytes(), token)
     }
@@ -445,6 +485,49 @@ async Result<bool, HttpClientError> httpExchangeAsync(ref HttpClientConnection<H
     try await conn.receiveHeadAsync(token)
     return Ok(true)
 }
+
+// Sends a body read from `reader` as it comes, in pieces of 64 KB, and ends it; with `length`, a
+// stream that gives fewer or more bytes is `Io(InvalidInput)`, and its end is not sent.
+async Result<void, HttpClientError> httpStreamBodyAsync(ref HttpClientConnection<HttpStream> conn, ref IHttpBodyStream* reader, long? length, read CancellationToken token) {
+    var buffer = byte[HttpStreamPiece](0)
+    var left = length ?? -1
+    while left != 0 {
+        var room = buffer.length()
+        if left > 0 && left < room {
+            room = (nint)left
+        }
+        var n = try httpStreamRead(await reader.readBytesAsync(ref buffer[0..room], token))
+        if n == 0 {
+            if left > 0 {
+                return Error(HttpClientError.Io(IoError.InvalidInput))
+            }
+            break
+        }
+        try await conn.writeAsync(buffer[0..n], token)
+        if left > 0 {
+            left -= n
+        }
+    }
+    if length is not null {
+        // The stream is at the length: it must end there.
+        if try httpStreamRead(await reader.readBytesAsync(ref buffer[0..1], token)) > 0 {
+            return Error(HttpClientError.Io(IoError.InvalidInput))
+        }
+    }
+    return await conn.endAsync(token)
+}
+
+// A read of a body's stream as the client tells it: its cancellation is the call's.
+Result<nint, HttpClientError> httpStreamRead(Result<nint, IoError> got) {
+    match got {
+        Ok(n) => return Ok(n)
+        Error(Cancelled(_)) => return Error(HttpClientError.Cancelled)
+        Error(e) => return Error(HttpClientError.Io(e))
+    }
+}
+
+// The piece a body's stream is read and sent in.
+const nint HttpStreamPiece = 65536
 
 // Whether a request may be sent again (choice 3417).
 bool httpRepeatable(read HttpRequestMessage request) {
@@ -571,7 +654,7 @@ struct HttpCore {
                 if one is null {
                     break
                 }
-                if one.born.elapsed().milliseconds() >= lifetime {
+                if one.born.elapsed().milliseconds() >= lifetime || httpGone(one) {
                     stale.add(one)
                 } else {
                     taken = one
@@ -641,6 +724,15 @@ struct HttpIdle {
     // When it was last given back, and when it was made.
     Instant since
     Instant born
+    // Cancelled by the loop of the network when the server closes the connection, so that one
+    // it let go of while idle is not taken (choice 3453); `null` for a connector's stream.
+    CancellationSource? gone
+}
+
+// Whether the server closed an idle connection: the loop of the network saw it.
+bool httpGone(read HttpIdle held) {
+    var gone = read held.gone
+    return gone is not null && gone.isCancelled()
 }
 
 // ---- the answer
