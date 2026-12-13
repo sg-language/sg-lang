@@ -204,6 +204,9 @@ program.
    | Waiting for the next request | 60 s | 130 s | 130 s | 75 s | None |
    | Connections | None | From the open files ([10](#limits)) | None | 512 a worker | None |
 
+   Built with a head's time of 30 s and no time for a whole body but the rate, as Kestrel's
+   ([3459](../../decisions/2026-12-13.md#the-times-of-kestrel)).
+
    A head of 8 KB refuses a request with large cookies that Kestrel, nginx and Go take; the block still starts at
    4 KB and grows only for a head that needs it. The rates are what a time in all cannot say: an answer of
    100 MB taken in a byte a minute holds the connection for ever under a limit on each wait, and an endpoint that

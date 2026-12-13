@@ -1348,3 +1348,6 @@ The forms and the parts of a request come after it ([choices 3438 to
 `application/x-www-form-urlencoded` and `form()` gives it, decoded where it lies; `multipartReader()` reads
 `multipart/form-data` as a stream of parts, a file of any size passing through, its name made safe to join to a
 folder on every system; every count has a limit, and what two readers could read two ways is refused.
+`HttpOptions` gives a head 30 s and a whole body no time but its rate, as Kestrel does; a body stays 1 MB, since one
+read whole is held in memory ([choice 3459](../../design/decisions/2026-12-13.md#the-times-of-kestrel)).
+
