@@ -1,0 +1,955 @@
+// The forms and the files of a request to `HttpServer` (choices 3438 to 3443): a form of
+// `application/x-www-form-urlencoded` read whole and decoded where it lies, and `multipart/form-data`
+// read as a stream of parts, so that a file of any size passes through and is never held.
+//
+// What a client sends is not trusted. The reader takes no pattern and goes over each byte a fixed
+// number of times, wherever the boundary falls; it keeps no more than the headers of one part, and
+// it holds every count to a limit: the values, the bytes of a name, of a value and of all the text
+// read, the headers of a part, and what comes before the first part. What two readers could read
+// two ways is refused, not chosen: two boundaries, two `content-disposition` or `content-type`
+// headers in a part, a parameter given twice, a `filename*` beside the `filename` (RFC 7578 4.2), a
+// header folded over two lines, a line that does not end in CR LF, and a body that ends before the
+// boundary that closes it. Nothing a part says is decoded: its `content-transfer-encoding` and its
+// `content-length` are not looked at, and nothing is decompressed. A part's type is what its client
+// wrote, not what it holds. The name of a file is given as it came, and as `safeFileName()`, a name
+// that `Path.joinInside` takes on every system.
+
+// The limits of a form, ASP.NET Core's `FormOptions` (choice 3440), given to the call that reads
+// it. The body's own limit, `maxBodyBytes` or `setMaxBodyBytes`, holds as well; it alone holds the
+// file of a part read as a stream.
+public struct HttpFormOptions : ICopyable {
+    // The most values of a form, or parts of a body of parts.
+    public int maxValues = 1024
+    // The most bytes of a name, decoded.
+    public int maxNameBytes = 2048
+    // The most bytes of a value: one of a form, decoded, or a part read with `readTextAsync()`.
+    public int maxValueBytes = 4194304
+    // The most bytes of all the values of a form, or of all the parts read with `readTextAsync()`.
+    public long maxTextBytes = 16777216
+    // The most headers of a part.
+    public int maxPartHeaders = 16
+    // The most bytes of the headers of a part, and of what a body of parts holds before its first.
+    public int maxPartHeaderBytes = 16384
+
+    void check(read this) {
+        if this.maxValues < 1 {
+            panic($"HttpFormOptions.maxValues is {this.maxValues}: it is at least 1")
+        }
+        if this.maxNameBytes < 1 {
+            panic($"HttpFormOptions.maxNameBytes is {this.maxNameBytes}: it is at least 1")
+        }
+        if this.maxValueBytes < 0 || this.maxTextBytes < 0 {
+            panic("HttpFormOptions: a limit of values is not negative")
+        }
+        if this.maxPartHeaders < 1 {
+            panic($"HttpFormOptions.maxPartHeaders is {this.maxPartHeaders}: it is at least 1")
+        }
+        if this.maxPartHeaderBytes < 256 {
+            panic($"HttpFormOptions.maxPartHeaderBytes is {this.maxPartHeaderBytes}: it is at least 256")
+        }
+    }
+}
+
+// ---- a form
+
+// The form of a request, decoded where it lies: what `ctx.request.form()` gives once
+// `receiveFormAsync()` has read it. A name may come more than once; `value` gives the first.
+public struct HttpForm<from request> {
+    read HttpServerRequest request
+
+    // How many values the form has.
+    public nint count(read this) {
+        return this.request.formMarks.length() / 4
+    }
+
+    // The name of value `i`, counted from 0 in the order they came.
+    public read string name(read this, nint i) from this {
+        var at = this.mark(i)
+        return httpText(this.request.reading.block[this.request.formMarks[at]..this.request.formMarks[at + 1]])
+    }
+
+    // Value `i`, counted from 0 in the order they came.
+    public read string valueAt(read this, nint i) from this {
+        var at = this.mark(i)
+        return httpText(this.request.reading.block[this.request.formMarks[at + 2]..this.request.formMarks[at + 3]])
+    }
+
+    // The first value whose name is `name`; `null` when there is none.
+    public read string? value(read this, read string name) from this {
+        var marks = read this.request.formMarks
+        var block = read this.request.reading.block
+        var at = 0
+        while at < marks.length() {
+            if httpText(block[marks[at]..marks[at + 1]]) == name {
+                return httpText(block[marks[at + 2]..marks[at + 3]])
+            }
+            at += 4
+        }
+        return null
+    }
+
+    nint mark(read this, nint i) {
+        var count = this.count()
+        if i < 0 || i >= count {
+            panic($"value {i} of a form with {count}")
+        }
+        return 4 * i
+    }
+}
+
+// Whether the body may be read as a form of `application/x-www-form-urlencoded`: 0, or 415 for
+// another type, or a charset other than UTF-8.
+int httpFormType(read byte[]? value) {
+    if value is null {
+        return 415
+    }
+    var params = List<nint>()
+    var n = httpMediaParams(value, "application/x-www-form-urlencoded", ref params)
+    if n < 0 {
+        return 415
+    }
+    var charset = false
+    var at = 0
+    while at < params.length() {
+        if httpSameName(value[params[at]..params[at + 1]], "charset".asBytes()) {
+            if charset || params[at + 4] == 2 || !httpSameName(value[params[at + 2]..params[at + 3]], "utf-8".asBytes()) {
+                return 415
+            }
+            charset = true
+        }
+        at += 5
+    }
+    return 0
+}
+
+// Decodes the form that lies in `block[start..end]` where it lies, each name and value over the
+// bytes it came as, and marks where each lies: 0, or 413 past a limit, or 400 for a name or a value
+// that is not UTF-8. `%XX` is a byte, `+` a space, a `%` that does not start an escape itself; an
+// empty pair (`a=1&&b=2`) is no value.
+int httpFormParse(ref List<byte> block, nint start, nint end, ref List<nint> marks, read HttpFormOptions options) {
+    marks.clear()
+    long text = 0
+    var put = start
+    var at = start
+    while at < end {
+        var stop = at
+        while stop < end && block[stop] != '&' {
+            stop += 1
+        }
+        if stop > at {
+            if marks.length() / 4 >= options.maxValues {
+                return 413
+            }
+            var equals = at
+            while equals < stop && block[equals] != '=' {
+                equals += 1
+            }
+            var nameStart = put
+            put = httpUnescapeForm(ref block, at, equals, put)
+            var nameEnd = put
+            var valueStart = put
+            if equals < stop {
+                put = httpUnescapeForm(ref block, equals + 1, stop, put)
+            }
+            var valueEnd = put
+            if nameEnd - nameStart > options.maxNameBytes || valueEnd - valueStart > options.maxValueBytes {
+                return 413
+            }
+            text += valueEnd - valueStart
+            if text > options.maxTextBytes {
+                return 413
+            }
+            if string.fromUtf8(block[nameStart..nameEnd]) is Error(_) || string.fromUtf8(block[valueStart..valueEnd]) is Error(_) {
+                return 400
+            }
+            marks.add(nameStart)
+            marks.add(nameEnd)
+            marks.add(valueStart)
+            marks.add(valueEnd)
+        }
+        at = stop + 1
+    }
+    return 0
+}
+
+// Decodes `block[from..to]` to `put`, which is never past `from`, so the bytes are read before they
+// are written over; where the decoded bytes end.
+nint httpUnescapeForm(ref List<byte> block, nint from, nint to, nint put) {
+    var at = from
+    while at < to {
+        var c = block[at]
+        if c == '%' && at + 2 < to && httpHexValue(block[at + 1]) >= 0 && httpHexValue(block[at + 2]) >= 0 {
+            block[put] = (byte)(httpHexValue(block[at + 1]) * 16 + httpHexValue(block[at + 2]))
+            at += 3
+        } else if c == '+' {
+            block[put] = ' '
+            at += 1
+        } else {
+            block[put] = c
+            at += 1
+        }
+        put += 1
+    }
+    return put
+}
+
+// ---- a body of parts
+
+// `multipart/form-data` read as a stream (choice 3439): what `ctx.request.multipartReader()` gives,
+// lent from the request. `nextAsync` moves to the next part; the headers of the part are read then,
+// and its body is read as a stream with `readBytesAsync`, 0 at its end, or whole as text with
+// `readTextAsync`. What is not read of a part is let go of by the next `nextAsync`.
+//
+// A body that breaks the format, a value that is not UTF-8, and a body of another type give
+// `IoError.InvalidData`; a limit of the form `TooLong`. Each is answered 400, 413 or 415 when no
+// answer has begun, closes the connection and cancels `ctx.aborted`, and every call after gives it
+// again. The errors of the body as a stream (`bodyReader()`) come through as they are.
+public struct HttpMultipartReader<from request> : IAsyncReader {
+    ref HttpServerRequest request
+    HttpFormOptions options
+    // CR LF `--` and the boundary: what ends the body of a part.
+    List<byte> delimiter
+    // The bytes read and not given yet lie in `block[at..filled]`; no delimiter starts before
+    // `scanned`.
+    List<byte> block
+    nint at
+    nint filled
+    nint scanned
+    // 0 before the first part, 1 within the body of a part, 2 once the body of the part has ended
+    // (its delimiter at `at`), 3 after the last part, 4 broken.
+    int state
+    // What broke it: the status it was refused with, or 0 for an error of the stream, kept in
+    // `failure`.
+    int broken
+    IoError? failure
+    nint parts
+    long text
+    // The headers of the part, copied out of the block: four marks for each (where its name starts
+    // and ends, where its value starts and ends), then where its name and the name of its file lie
+    // (`fileStart` -1 without one), and which header is its type (-1 without one).
+    List<byte> head
+    List<nint> marks
+    nint nameStart
+    nint nameEnd
+    nint fileStart
+    nint fileEnd
+    nint typeAt
+
+    // Moves to the next part: `true` when there is one, `false` after the last. What is left of
+    // the part before is let go of.
+    public async Result<bool, IoError> nextAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        if this.state == 4 {
+            return Error(this.again())
+        }
+        if this.state == 3 {
+            return Ok(false)
+        }
+        if this.broken != 0 {
+            return Error(await this.fail(this.broken))
+        }
+        // What comes before the first delimiter, and what is left of the part before.
+        var first = this.state == 0
+        long passed = 0
+        while this.state != 2 {
+            var found = this.find()
+            var end = this.scanned
+            if found >= 0 {
+                end = found
+            }
+            passed += end - this.at
+            // The two bytes of the CR LF the block starts with are not the client's.
+            if first && passed - 2 > this.options.maxPartHeaderBytes {
+                return Error(await this.fail(400))
+            }
+            this.at = end
+            if found >= 0 {
+                this.state = 2
+            } else if !try await this.more(token) {
+                return Error(await this.fail(400))
+            }
+        }
+        // The line of the delimiter: `--` after the last part, or spaces and tabs then CR LF.
+        var dl = this.delimiter.length()
+        while true {
+            var line = httpLineAfter(this.block, this.at + dl, this.filled)
+            if line == -3 {
+                this.state = 3
+                return Ok(false)
+            }
+            if line == -1 {
+                return Error(await this.fail(400))
+            }
+            if line >= 0 {
+                this.at = line
+                break
+            }
+            if this.filled - this.at > dl + 1024 {
+                return Error(await this.fail(400))
+            }
+            if !try await this.more(token) {
+                return Error(await this.fail(400))
+            }
+        }
+        // The headers, up to the empty line.
+        while true {
+            var stop = httpPartHeadStop(this.block, this.at, this.filled)
+            if stop == -1 {
+                return Error(await this.fail(400))
+            }
+            if stop >= 0 {
+                if stop - this.at > this.options.maxPartHeaderBytes {
+                    return Error(await this.fail(413))
+                }
+                var status = this.readHead(stop)
+                if status != 0 {
+                    return Error(await this.fail(status))
+                }
+                break
+            }
+            if this.filled - this.at > this.options.maxPartHeaderBytes {
+                return Error(await this.fail(413))
+            }
+            if !try await this.more(token) {
+                return Error(await this.fail(400))
+            }
+        }
+        this.parts += 1
+        if this.parts > this.options.maxValues {
+            return Error(await this.fail(413))
+        }
+        this.state = 1
+        return Ok(true)
+    }
+
+    // The name the part's `content-disposition` gives it.
+    public read string name(read this) from this {
+        this.inPart()
+        return httpText(this.head[this.nameStart..this.nameEnd])
+    }
+
+    // The name of the file the part holds as its client sent it, its path and all; `null` when it
+    // is not a file. Not for a path: `safeFileName()` is.
+    public read string? fileName(read this) from this {
+        this.inPart()
+        if this.fileStart < 0 {
+            return null
+        }
+        return httpText(this.head[this.fileStart..this.fileEnd])
+    }
+
+    // The name of the file as a name of one file that stays inside the folder it is joined to on
+    // every system, as `Path.joinInside` takes it (choice 3441): what follows its last `/` or `\`,
+    // with a control character, a character that turns text around and `<>:"|?*` each made `_`,
+    // the dots and the spaces at its end taken away, a `.` at its start made `_`, a `_` before the
+    // name of a device of Windows (`CON`, `nul.txt`), and at most 255 bytes. `null` when it is not
+    // a file, or when no name is left.
+    public string? safeFileName(read this) {
+        var name = this.fileName()
+        if name is null {
+            return null
+        }
+        return httpSafeFileName(name)
+    }
+
+    // The type the part's client gave it; `null` without one. What the part holds is not checked.
+    public read string? contentType(read this) from this {
+        this.inPart()
+        if this.typeAt < 0 {
+            return null
+        }
+        return httpText(this.head[this.marks[this.typeAt + 2]..this.marks[this.typeAt + 3]])
+    }
+
+    // The value of the part's first header of this name, in any case; `null` when there is none.
+    public read byte[]? header(read this, read string name) from this {
+        this.inPart()
+        var at = 0
+        while at < this.marks.length() {
+            if httpSameName(this.head[this.marks[at]..this.marks[at + 1]], name.asBytes()) {
+                return this.head[this.marks[at + 2]..this.marks[at + 3]]
+            }
+            at += 4
+        }
+        return null
+    }
+
+    // Reads bytes of the part's body into `buffer`: how many, at least one while there are more,
+    // and 0 at its end, and before the first part and after the last.
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        if this.state == 4 {
+            return Error(this.again())
+        }
+        if this.state != 1 || buffer.length() == 0 {
+            return Ok(0)
+        }
+        while true {
+            var n = this.take(buffer.length())
+            if n > 0 {
+                buffer[0..n].copyFrom(this.block[this.at - n..this.at])
+                return Ok(n)
+            }
+            if this.state == 2 {
+                return Ok(0)
+            }
+            if !try await this.more(token) {
+                return Error(await this.fail(400))
+            }
+        }
+    }
+
+    // What is left of the part's body, as text: `TooLong` past `maxValueBytes` or `maxTextBytes`,
+    // `InvalidData` when it is not UTF-8. A panic before the first part and after the last.
+    public async Result<string, IoError> readTextAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        if this.state == 4 {
+            return Error(this.again())
+        }
+        this.inPart()
+        var out = List<byte>()
+        while this.state == 1 {
+            var n = this.take(HttpMostPart)
+            if n > 0 {
+                if out.length() + n > this.options.maxValueBytes || this.text + n > this.options.maxTextBytes {
+                    return Error(await this.fail(413))
+                }
+                out.addAll(this.block[this.at - n..this.at])
+                this.text += n
+            } else if this.state == 1 {
+                if !try await this.more(token) {
+                    return Error(await this.fail(400))
+                }
+            }
+        }
+        match string.fromUtf8(out[..]) {
+            Ok(text) => return Ok(text.clone())
+            Error(_) => return Error(await this.fail(400))
+        }
+    }
+
+    // Gives the bytes of the part's body that lie in the block, `most` at most: how many, which end
+    // at `at`; 0 when the block holds none, and the body has ended when `state` is 2.
+    nint take(ref this, nint most) {
+        var found = this.find()
+        var end = this.scanned
+        if found >= 0 {
+            end = found
+        }
+        nint n = end - this.at
+        if n > most {
+            n = most
+        }
+        if n == 0 && found >= 0 {
+            this.state = 2
+        }
+        this.at += n
+        return n
+    }
+
+    // Where the next delimiter starts in the block; -1 when it holds none whole, and then `scanned`
+    // is where one may start that the bytes to come end. Each byte is looked at once, but for
+    // those of a delimiter cut at the end of the block: a delimiter holds a single CR, so the bytes
+    // that match its start up to one CR are passed whole.
+    nint find(ref this) {
+        var dl = this.delimiter.length()
+        var p = this.scanned
+        if p < this.at {
+            p = this.at
+        }
+        while p < this.filled {
+            if this.block[p] == '\r' {
+                var q = 1
+                while q < dl && p + q < this.filled && this.block[p + q] == this.delimiter[q] {
+                    q += 1
+                }
+                if q == dl {
+                    this.scanned = p
+                    return p
+                }
+                if p + q == this.filled {
+                    this.scanned = p
+                    return -1
+                }
+                p += q
+            } else {
+                p += 1
+            }
+        }
+        this.scanned = this.filled
+        return -1
+    }
+
+    // Reads more of the body into the block, what is not given yet moved to its start first:
+    // `false` when the body has ended.
+    async Result<bool, IoError> more(ref this, read CancellationToken token) {
+        if this.at > 0 {
+            var n = this.filled - this.at
+            this.block[0..n].copyFrom(this.block[this.at..this.filled])
+            this.scanned -= this.at
+            if this.scanned < 0 {
+                this.scanned = 0
+            }
+            this.at = 0
+            this.filled = n
+        }
+        if this.filled == this.block.length() {
+            panic("no room in the block of a body of parts")
+        }
+        match await this.request.readPartAsync(ref this.block[this.filled..], token) {
+            Ok(n) => {
+                this.filled += n
+                return Ok(n > 0)
+            }
+            Error(e) => {
+                if !(e is Cancelled(_) && token.isCancelled()) {
+                    this.state = 4
+                    this.broken = 0
+                    this.failure = httpIoCopy(e)
+                }
+                return Error(e)
+            }
+        }
+    }
+
+    // Reads the headers of a part, which end at `stop` with the empty line, into `head`: 0, or the
+    // status to refuse the part with.
+    int readHead(ref this, nint stop) {
+        this.head.clear()
+        this.head.addAll(this.block[this.at..stop])
+        this.at = stop
+        this.scanned = stop
+        this.marks.clear()
+        this.typeAt = -1
+        this.fileStart = -1
+        this.fileEnd = -1
+        nint disposition = -1
+        var at = 0
+        // The headers end with the empty line: its CR LF is the last two bytes.
+        var end = this.head.length() - 2
+        while at < end {
+            var eol = at
+            while this.head[eol] != '\r' {
+                eol += 1
+            }
+            // A line folded onto the one before (obs-fold) is refused, as RFC 9112 lets a server.
+            var colon = at
+            while colon < eol && httpIsToken(this.head[colon]) {
+                colon += 1
+            }
+            if colon == at || colon == eol || this.head[colon] != ':' {
+                return 400
+            }
+            var valueStart = colon + 1
+            while valueStart < eol && (this.head[valueStart] == ' ' || this.head[valueStart] == '\t') {
+                valueStart += 1
+            }
+            var valueEnd = eol
+            while valueEnd > valueStart && (this.head[valueEnd - 1] == ' ' || this.head[valueEnd - 1] == '\t') {
+                valueEnd -= 1
+            }
+            for i in valueStart..valueEnd {
+                var c = this.head[i]
+                if (c < 32 && c != '\t') || c == 127 {
+                    return 400
+                }
+            }
+            if this.marks.length() / 4 >= this.options.maxPartHeaders {
+                return 413
+            }
+            var isDisposition = httpSameName(this.head[at..colon], "content-disposition".asBytes())
+            var isType = httpSameName(this.head[at..colon], "content-type".asBytes())
+            if isDisposition {
+                if disposition >= 0 {
+                    return 400
+                }
+                disposition = this.marks.length()
+            } else if isType {
+                if this.typeAt >= 0 {
+                    return 400
+                }
+                this.typeAt = this.marks.length()
+            }
+            this.marks.add(at)
+            this.marks.add(colon)
+            this.marks.add(valueStart)
+            this.marks.add(valueEnd)
+            at = eol + 2
+        }
+        if disposition < 0 {
+            return 400
+        }
+        return this.readDisposition(disposition)
+    }
+
+    // `form-data` with a `name` and maybe a `filename`, each once; a parameter with `*` (RFC 8187)
+    // is refused, so that no two readers take two names from it. The name and the name of the file
+    // are unescaped where they lie.
+    int readDisposition(ref this, nint i) {
+        var start = this.marks[i + 2]
+        var end = this.marks[i + 3]
+        var params = List<nint>()
+        if httpMediaParams(this.head[start..end], "form-data", ref params) < 0 {
+            return 400
+        }
+        this.nameStart = -1
+        var at = 0
+        while at < params.length() {
+            var keyStart = start + params[at]
+            var keyEnd = start + params[at + 1]
+            if this.head[keyEnd - 1] == '*' {
+                return 400
+            }
+            var isName = httpSameName(this.head[keyStart..keyEnd], "name".asBytes())
+            var isFile = httpSameName(this.head[keyStart..keyEnd], "filename".asBytes())
+            if (isName && this.nameStart >= 0) || (isFile && this.fileStart >= 0) {
+                return 400
+            }
+            if isName || isFile {
+                var from = start + params[at + 2]
+                var to = start + params[at + 3]
+                if params[at + 4] == 2 {
+                    to = httpUnquote(ref this.head, from, to)
+                }
+                if string.fromUtf8(this.head[from..to]) is Error(_) {
+                    return 400
+                }
+                if isName {
+                    if to - from > this.options.maxNameBytes {
+                        return 413
+                    }
+                    this.nameStart = from
+                    this.nameEnd = to
+                } else {
+                    this.fileStart = from
+                    this.fileEnd = to
+                }
+            }
+            at += 5
+        }
+        if this.nameStart < 0 {
+            return 400
+        }
+        return 0
+    }
+
+    void inPart(read this) {
+        if this.state != 1 && this.state != 2 {
+            panic("no part is being read: `nextAsync()` gives one")
+        }
+    }
+
+    // Breaks the reader: the answer of `status` when none has begun, the connection closed.
+    async IoError fail(ref this, int status) {
+        this.state = 4
+        this.broken = status
+        await this.request.refuseForm(status)
+        return this.again()
+    }
+
+    // The error that broke the reader, again.
+    IoError again(read this) {
+        if this.broken == 413 {
+            return IoError.TooLong
+        }
+        if this.broken == 0 {
+            var failure = read this.failure
+            if failure is not null {
+                return httpIoCopy(failure)
+            }
+        }
+        return IoError.InvalidData
+    }
+}
+
+// What a body of parts may hold: 0 and its delimiter (CR LF `--` and the boundary), or 415 for
+// another type, or 400 for a boundary that is missing, given twice, or not as RFC 2046 has it
+// (1 to 70 of its characters, no space at its end).
+int httpMultipartType(read byte[]? value, ref List<byte> delimiter) {
+    if value is null {
+        return 415
+    }
+    var params = List<nint>()
+    var n = httpMediaParams(value, "multipart/form-data", ref params)
+    if n == -1 {
+        return 415
+    }
+    if n < 0 {
+        return 400
+    }
+    nint found = -1
+    var at = 0
+    while at < params.length() {
+        if httpSameName(value[params[at]..params[at + 1]], "boundary".asBytes()) {
+            if found >= 0 {
+                return 400
+            }
+            found = at
+        }
+        at += 5
+    }
+    if found < 0 || params[found + 4] == 2 {
+        return 400
+    }
+    var boundary = value[params[found + 2]..params[found + 3]]
+    if boundary.length() < 1 || boundary.length() > 70 || boundary[boundary.length() - 1] == ' ' {
+        return 400
+    }
+    for c in boundary {
+        if !httpIsBoundaryByte(c) {
+            return 400
+        }
+    }
+    delimiter.clear()
+    delimiter.addAll("\r\n--".asBytes())
+    delimiter.addAll(boundary)
+    return 0
+}
+
+// A character of a boundary (RFC 2046, `bchars`): a letter, a digit, `'()+_,-./:=?` or a space.
+bool httpIsBoundaryByte(byte c) {
+    if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+        return true
+    }
+    return c == '\'' || c == '(' || c == ')' || c == '+' || c == '_' || c == ',' || c == '-' || c == '.' || c == '/' || c == ':' || c == '=' || c == '?' || c == ' '
+}
+
+// Reads a value of a media type or of `content-disposition` (RFC 9110, 5.6.6): its type, which
+// must be `type` in any case, then its parameters, five numbers for each into `params`: where its
+// name starts and ends, where its value starts and ends (inside the quotes of a quoted one), and 0
+// for a token, 1 for a quoted value, 2 for a quoted value with a `\`. How many, or -1 for another
+// type, -2 for a value that breaks the grammar. Each byte is looked at once.
+nint httpMediaParams(read byte[] v, read string type, ref List<nint> params) {
+    params.clear()
+    var n = v.length()
+    var at = 0
+    while at < n && (v[at] == ' ' || v[at] == '\t') {
+        at += 1
+    }
+    var typeStart = at
+    while at < n && (httpIsToken(v[at]) || v[at] == '/') {
+        at += 1
+    }
+    if !httpSameName(v[typeStart..at], type.asBytes()) {
+        return -1
+    }
+    while true {
+        while at < n && (v[at] == ' ' || v[at] == '\t') {
+            at += 1
+        }
+        if at == n {
+            return params.length() / 5
+        }
+        if v[at] != ';' {
+            return -2
+        }
+        at += 1
+        while at < n && (v[at] == ' ' || v[at] == '\t') {
+            at += 1
+        }
+        if at == n || v[at] == ';' {
+            continue
+        }
+        var nameStart = at
+        while at < n && httpIsToken(v[at]) {
+            at += 1
+        }
+        if at == nameStart || at == n || v[at] != '=' {
+            return -2
+        }
+        var nameEnd = at
+        at += 1
+        if at < n && v[at] == '"' {
+            at += 1
+            var valueStart = at
+            nint kind = 1
+            while true {
+                if at == n {
+                    return -2
+                }
+                var c = v[at]
+                if c == '"' {
+                    break
+                }
+                if c == '\\' {
+                    kind = 2
+                    at += 1
+                    if at == n {
+                        return -2
+                    }
+                    c = v[at]
+                }
+                if (c < 32 && c != '\t') || c == 127 {
+                    return -2
+                }
+                at += 1
+            }
+            params.add(nameStart)
+            params.add(nameEnd)
+            params.add(valueStart)
+            params.add(at)
+            params.add(kind)
+            at += 1
+        } else {
+            var valueStart = at
+            while at < n && httpIsToken(v[at]) {
+                at += 1
+            }
+            if at == valueStart {
+                return -2
+            }
+            params.add(nameStart)
+            params.add(nameEnd)
+            params.add(valueStart)
+            params.add(at)
+            params.add(0)
+        }
+    }
+}
+
+// Unescapes the quoted value in `b[from..to]` where it lies: `\"` and `\\` are the character after
+// the `\`, and another `\` stays, as Go reads the name of a file from a browser that writes a path
+// of Windows (`C:\files\a.txt`). Where the value ends.
+nint httpUnquote(ref List<byte> b, nint from, nint to) {
+    var put = from
+    var at = from
+    while at < to {
+        if b[at] == '\\' && at + 1 < to && (b[at + 1] == '"' || b[at + 1] == '\\') {
+            at += 1
+        }
+        b[put] = b[at]
+        put += 1
+        at += 1
+    }
+    return put
+}
+
+// After a delimiter at `from`: -3 for `--`, the end of the parts; the start of the next line for
+// spaces and tabs then CR LF; -2 when the block does not hold the line whole; -1 for anything else.
+nint httpLineAfter(read List<byte> b, nint from, nint end) {
+    if from + 2 > end {
+        return -2
+    }
+    if b[from] == '-' && b[from + 1] == '-' {
+        return -3
+    }
+    var at = from
+    while at < end && (b[at] == ' ' || b[at] == '\t') {
+        at += 1
+    }
+    if at + 2 > end {
+        return -2
+    }
+    if b[at] == '\r' && b[at + 1] == '\n' {
+        return at + 2
+    }
+    return -1
+}
+
+// Where the headers of a part that start at `from` end, the byte after their empty line; -2 when
+// the block does not hold them whole; -1 when a line ends in something other than CR LF, or holds
+// a CR or an LF alone, or starts with a space or a tab (a folded line).
+nint httpPartHeadStop(read List<byte> b, nint from, nint end) {
+    var at = from
+    var lineStart = from
+    while at < end {
+        var c = b[at]
+        if c == '\r' {
+            if at + 1 == end {
+                return -2
+            }
+            if b[at + 1] != '\n' {
+                return -1
+            }
+            if at == lineStart {
+                return at + 2
+            }
+            at += 2
+            lineStart = at
+        } else if c == '\n' {
+            return -1
+        } else {
+            if at == lineStart && (c == ' ' || c == '\t') {
+                return -1
+            }
+            at += 1
+        }
+    }
+    return -2
+}
+
+// The name of a file a client sent, made safe to join to a folder (choice 3441); `null` when none
+// is left. What it gives `Path.staysInside` takes, and it holds no `/`, `\` or `:`, so that
+// `Path.joinInside` takes it on Linux, macOS and Windows.
+string? httpSafeFileName(read string name) {
+    nint start = 0
+    for at in 0..name.length() {
+        if name[at] == '/' || name[at] == '\\' {
+            start = at + 1
+        }
+    }
+    var out = string.withCapacity(name.length() - start)
+    for c in name[start..].chars() {
+        if httpUnsafeInName((int)c) {
+            out.write('_')
+        } else {
+            out.write(c)
+        }
+    }
+    var cut = httpNameCut(out, HttpMostFileName)
+    if cut == 0 {
+        return null
+    }
+    var safe = string.withCapacity(cut + 1)
+    if out[0] == '.' {
+        safe.write('_')
+        safe.write(out[1..cut])
+    } else {
+        safe.write(out[..cut])
+    }
+    if !Path.staysInside(safe) {
+        // The name of a device of Windows: a `_` before it makes it a file.
+        var device = string.withCapacity(safe.length() + 1)
+        device.write('_')
+        device.write(safe)
+        var end = httpNameCut(device, HttpMostFileName)
+        var kept = device[..end].clone()
+        if !Path.staysInside(kept) {
+            return null
+        }
+        return kept
+    }
+    return safe
+}
+
+// Where a name is cut: at `most` bytes at most, not within a character, and without the dots and
+// the spaces at its end.
+nint httpNameCut(read string name, nint most) {
+    var end = name.length()
+    if end > most {
+        end = most
+        while end > 0 && (name[end] & 0xC0) == 0x80 {
+            end -= 1
+        }
+    }
+    while end > 0 && (name[end - 1] == '.' || name[end - 1] == ' ') {
+        end -= 1
+    }
+    return end
+}
+
+// Whether a character is made `_` in the name of a file: a control character (C0, DEL, C1), one
+// Windows does not take in a name (`<>:"|?*`), one that turns text around or separates lines
+// (U+061C, U+200E, U+200F, U+2028 to U+202E, U+2066 to U+2069), and the mark of a byte order.
+bool httpUnsafeInName(int c) {
+    if c < 32 || (c >= 127 && c < 160) {
+        return true
+    }
+    if c == '<' || c == '>' || c == ':' || c == '"' || c == '|' || c == '?' || c == '*' {
+        return true
+    }
+    return c == 0x061C || c == 0x200E || c == 0x200F || (c >= 0x2028 && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069) || c == 0xFEFF
+}
+
+// The most bytes of a name `safeFileName()` gives, as Linux, macOS and Windows take for one name.
+const nint HttpMostFileName = 255
+
+// The most bytes `readTextAsync` takes from the block at a time.
+const nint HttpMostPart = 65536

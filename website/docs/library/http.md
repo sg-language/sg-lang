@@ -1,6 +1,6 @@
 ---
 title: HTTP
-description: HttpServer, which serves an application of the program over HTTP/1.1, stops in order and answers an error or a panic itself; HttpConnection, the server's side of HTTP/1.1 beneath it, a request pulled and answered at a time, read where it lies, with the limits a server on the internet needs on from the start; HttpClient, the client shared by a program, over a pool of connections and a policy of the addresses it may reach, HTTPS through the TLS of std; HttpClientConnection, the client's side of one connection; Url, HttpHeaders and HttpMethod, which both sides share.
+description: HttpServer, which serves an application of the program over HTTP/1.1, stops in order and answers an error or a panic itself, and reads forms and files sent as parts; HttpConnection, the server's side of HTTP/1.1 beneath it, a request pulled and answered at a time, read where it lies, with the limits a server on the internet needs on from the start; HttpClient, the client shared by a program, over a pool of connections and a policy of the addresses it may reach, HTTPS through the TLS of std; HttpClientConnection, the client's side of one connection; Url, HttpHeaders and HttpMethod, which both sides share.
 sidebar_position: 20
 ---
 
@@ -265,6 +265,9 @@ As [`HttpRequest`](#httprequest): `method()`, `target()`, `host()`, `minorVersio
 | `async Result<bool, IoError> receiveBodyAsync(ref this)` | Reads the body into the block: `true` when it is whole; `false` when the client has gone, `bodyTimeout` or the rate ran out, or it is over its limit, answered 413, each of which cancels `ctx.aborted`; `Cancelled` once the client has gone. `body()` gives it then; a panic after `bodyReader()` has read |
 | `HttpBodyReader bodyReader(ref this)` | The body as a stream, lent from the request, of any length up to its limit; a panic once the body was read whole |
 | `void setMaxBodyBytes(ref this, long? bytes)` | Sets the most bytes of this request's body in place of `maxBodyBytes`, as an endpoint that takes uploads does; `null` for no limit, the rate still held. A panic once the body is read |
+| `async Result<bool, IoError> receiveFormAsync(ref this, HttpFormOptions options = HttpFormOptions {})` | Reads the body as a form of `application/x-www-form-urlencoded`, decoded where it lies: `true` when it is read; `false` when it was answered 415 (another type, or a charset other than UTF-8), 413 (past the body's limit or one of `options`) or 400 (a name or a value that is not UTF-8), or the client went or a time ran out, each of which closes the connection and cancels `ctx.aborted`. A request without a body has an empty form |
+| `HttpForm form(read this)` | The form `receiveFormAsync` read, lent from the request; a panic before. `body()` is a panic after it, since the form is decoded over the body |
+| `HttpMultipartReader multipartReader(ref this, HttpFormOptions options = HttpFormOptions {})` | The body as `multipart/form-data`, a stream of parts lent from the request; a panic once the body was read whole |
 
 A body read as a stream comes as the client sends it, through a buffer of the program's, so a body of any size
 takes no more memory than the buffer; the block of the connection is not grown for it. Its reads are held to
@@ -335,6 +338,139 @@ JSON from it.
 `IAsyncReader`: `async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken
 token = None)` reads bytes of the body into `buffer`, at least one while there are more, and 0 at its end.
 `ctx.request.bodyReader()` gives one, lent from the request.
+
+## Forms and files
+
+A form of `application/x-www-form-urlencoded` is read whole, up to the body's limit, and decoded where it lies in
+the block: its names and values are lent from the request, with no copy. A body of `multipart/form-data` is read as a
+stream of parts: `nextAsync()` moves to the next and reads its headers, and its body is read as a stream, so a file
+of any size up to the body's limit passes through the program's buffer and is never held; `readTextAsync()` reads a
+part that is a field as text, up to its limit.
+
+```sg
+struct Upload : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        ctx.request.setMaxBodyBytes(1073741824)
+        var parts = ctx.request.multipartReader()
+        var said = string.withCapacity(200)
+        while try await parts.nextAsync() {
+            var safe = parts.safeFileName()
+            if safe is null {
+                var value = try await parts.readTextAsync()
+                said.write($"{parts.name()} = {value}\n")
+                continue
+            }
+            // Where the file would be written: a name a client sent never leads out of the folder.
+            var path = try Path.joinInside("uploads", safe)
+            var buffer = byte[16384](0)
+            long size = 0
+            while true {
+                var n = try await parts.readBytesAsync(ref buffer[..], ctx.aborted)
+                if n == 0 {
+                    break
+                }
+                size += n
+            }
+            said.write($"{parts.name()}: {parts.fileName() ?? ""} as {path}, {size} bytes\n")
+        }
+        return await ctx.response.respondAsync(200, "text/plain", said.asBytes())
+    }
+}
+
+// A client that sends a field and a file whose name climbs out of the folder, so that the example ends.
+async Result<void, IoError> ask(int port, CancellationSource stop) {
+    var body = "--b\r\ncontent-disposition: form-data; name=\"title\"\r\n\r\nholiday\r\n--b\r\ncontent-disposition: form-data; name=\"photo\"; filename=\"../../.profile\"\r\ncontent-type: image/jpeg\r\n\r\n0123456789\r\n--b--\r\n"
+    var client = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    try await client.writeBytesAsync($"POST /upload HTTP/1.1\r\nHost: here\r\nConnection: close\r\nContent-Type: multipart/form-data; boundary=b\r\nContent-Length: {body.length()}\r\n\r\n{body}".toString().asBytes())
+    var got = List<byte>()
+    var buffer = byte[4096](0)
+    while true {
+        var n = try await client.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            break
+        }
+        got.addAll(buffer[0..n])
+    }
+    var text = string.fromUtf8(got[..]) ?? ""
+    print(text[(text.indexOf("\r\n\r\n") ?? 0) + 4..])
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var server = HttpServer(Upload {}, HttpServerOptions { stopOnSignals = false })
+    try server.listen("127.0.0.1:0")
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = ask(server.ports()[0], stop)
+    try await server.runAsync(token)
+    try await client
+    return Ok()
+}
+```
+
+```text
+title = holiday
+photo: ../../.profile as uploads/_profile, 10 bytes
+
+```
+
+(On Windows the path is `uploads\_profile`.) What a client sends is not trusted. The readers take no pattern and
+look at each byte a fixed number of times wherever the boundary falls, keep no more than the headers of one part,
+and hold every count to a limit of [`HttpFormOptions`](#httpformoptions), what comes before the first part among
+them. What two readers could read two ways is refused rather than chosen: two boundaries, two `content-disposition`
+or `content-type` headers in a part, a parameter given twice, a `filename*` (RFC 7578 4.2) or a `name*`, a header
+folded over two lines, a line that does not end in CR LF, bytes after a boundary on its line, and a body that ends
+before the boundary that closes it. Nothing a part says is decoded or opened: its `content-transfer-encoding` and its
+`content-length` are not looked at, and nothing is decompressed, so a small body never becomes a large one. A
+part's `contentType()` is what its client wrote, not what it holds.
+
+A body that breaks the format, a name or a text that is not UTF-8, or a body of another type gives
+`IoError.InvalidData`, and a limit `TooLong`: each is answered 400, 415 or 413 when no answer has begun, closes the
+connection and cancels `ctx.aborted`, and every call of the reader after gives it again. Nothing is logged: what a
+client sends wrong is its own.
+
+## `HttpForm`
+
+| Signature | What it does |
+|---|---|
+| `nint count(read this)` | How many values the form has; a name may come more than once |
+| `read string name(read this, nint i)`, `read string valueAt(read this, nint i)` | Value `i`, counted from 0 in the order they came: its name and its value |
+| `read string? value(read this, read string name)` | The first value whose name is `name`; `null` when there is none |
+
+`%XX` is a byte and `+` a space; a `%` that does not start an escape is itself, and an empty pair (`a=1&&b=2`) is
+no value.
+
+## `HttpMultipartReader`
+
+`IAsyncReader`, lent from the request:
+
+| Signature | What it does |
+|---|---|
+| `async Result<bool, IoError> nextAsync(ref this, read CancellationToken token = None)` | Moves to the next part and reads its headers: `true` when there is one, `false` after the last; what is left of the part before is let go of |
+| `read string name(read this)` | The name its `content-disposition` gives the part |
+| `read string? fileName(read this)` | The name of the file as its client sent it, its path and all; `null` when the part is not a file. Not for a path |
+| `string? safeFileName(read this)` | The name of the file made a name of one file that [`Path.joinInside`](./files.md) takes on Linux, macOS and Windows: what follows its last `/` or `\`; a control character, a character that turns text around (U+202E, U+2066) and `<>:"\|?*` each made `_`; the dots and spaces at its end taken away; a `.` at its start made `_`; a `_` before the name of a device of Windows (`CON`, `nul.txt`, `COM¹`); at most 255 bytes. `null` when it is not a file, or no name is left (`..`) |
+| `read string? contentType(read this)` | The type the client gave the part; `null` without one |
+| `read byte[]? header(read this, read string name)` | The value of the part's first header of this name, in any case |
+| `async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = None)` | Bytes of the part's body: at least one while there are more, 0 at its end, and before the first part and after the last |
+| `async Result<string, IoError> readTextAsync(ref this, read CancellationToken token = None)` | What is left of the part's body as text, up to `maxValueBytes` and `maxTextBytes`; a panic before the first part and after the last |
+
+## `HttpFormOptions`
+
+The limits of a form, given to the call that reads it, ASP.NET Core's `FormOptions`. The body's own limit holds as
+well, and it alone holds a file read as a stream.
+
+| Field | Default | What it limits |
+|---|---|---|
+| `int maxValues` | 1024 | The values of a form, or the parts of a body of parts |
+| `int maxNameBytes` | 2048 | The bytes of a name, decoded |
+| `int maxValueBytes` | 4194304 | The bytes of a value of a form, or of a part read with `readTextAsync` |
+| `long maxTextBytes` | 16777216 | The bytes of all the values of a form, or of all the parts read with `readTextAsync` |
+| `int maxPartHeaders` | 16 | The headers of a part |
+| `int maxPartHeaderBytes` | 16384 | The bytes of the headers of a part, and of what a body of parts holds before its first part |
+
+A boundary has 1 to 70 of the characters RFC 2046 gives it, with no space at its end.
 
 ## `HttpServerResponse`
 
@@ -935,5 +1071,6 @@ writes the token.
 
 ## Not here yet
 
-For the server: a body read as a stream. Tickets of TLS and a certificate of the client, a body sent as a stream, trying again, redirects and decompression; HTTP/2 and TLS for the server; a body larger than the block, read as a stream; `sendfile`; compression; cookies,
-forms and multipart; a router; WebSocket.
+For the client: tickets of TLS and a certificate of the client, a body sent as a stream, trying again, redirects,
+decompression, and a form or parts sent. For the server: HTTP/2 and TLS, `sendfile`, compression, cookies, a form
+read into a struct, a router, and WebSocket.

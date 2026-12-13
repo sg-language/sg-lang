@@ -378,7 +378,7 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
     var kept = aborted.token()
     var cell = new shared checked HttpCell { stream = stream, writing = writing, inApp = false, abortion = aborted, aborted = kept, cut = core.cut.token(), byServer = false }
     var ctx = HttpContext {
-        request = HttpServerRequest { reading = reading, cell = share cell, pathStart = 0, pathEnd = 0, queryStart = 0, queryEnd = 0, decoded = null },
+        request = HttpServerRequest { reading = reading, cell = share cell, pathStart = 0, pathEnd = 0, queryStart = 0, queryEnd = 0, decoded = null, formMarks = List<nint>(), formRead = false },
         response = HttpServerResponse { cell = share cell, headers = HttpHeaders() },
         connection = info, aborted = given, stopping = core.stopping.token()
     }
@@ -558,6 +558,10 @@ public struct HttpServerRequest {
     nint queryStart
     nint queryEnd
     string? decoded
+    // The form `receiveFormAsync` read: four marks for each value (where its name starts and ends,
+    // where its value starts and ends), decoded where they lie in the block.
+    List<nint> formMarks
+    bool formRead
 
     // The method: `Get`, `Post`, or `Other` with the token as written (choice 3408).
     public HttpMethod method(read this) {
@@ -664,6 +668,9 @@ public struct HttpServerRequest {
 
     // The body, once `receiveBodyAsync` has read it; empty for a request without one.
     public read byte[] body(read this) from this {
+        if this.formRead {
+            panic("a body read as a form with `receiveFormAsync()` is given by `form()`")
+        }
         return this.reading.body()
     }
 
@@ -690,6 +697,96 @@ public struct HttpServerRequest {
         return HttpBodyReader { request = ref this }
     }
 
+    // Reads the body as a form of `application/x-www-form-urlencoded` (choice 3438), decoded where
+    // it lies, for `form()` to give: `true` when it is read, `false` when it was answered 415 (another
+    // type, or a charset other than UTF-8), 413 (past the body's limit or one of `options`) or 400 (a
+    // name or a value that is not UTF-8), or when the client has gone or a time limit ran out; each
+    // closes the connection and cancels `ctx.aborted`. A request without a body has an empty form.
+    // A panic once the body was read otherwise, or the answer has begun.
+    public async Result<bool, IoError> receiveFormAsync(ref this, HttpFormOptions options = HttpFormOptions {}) {
+        options.check()
+        if this.formRead {
+            return Ok(true)
+        }
+        var status = 0
+        ref this.cell as c {
+            if c.gone() {
+                return Error(IoError.Cancelled(Cancelled {}))
+            }
+            this.reading.bodyAsked(c.writing)
+            if this.reading.bodyRead && this.reading.hasBody() {
+                panic("a body read with `receiveBodyAsync()` is not read again as a form")
+            }
+            if this.reading.hasBody() {
+                status = httpFormType(this.reading.header("content-type"))
+            }
+            if status == 0 {
+                var whole = await this.reading.readBodyAsync(ref c.stream, ref c.writing, false, CancellationToken.None)
+                if whole is Ok(false) {
+                    c.cancel(true)
+                    return whole
+                } else if whole is Error(e) {
+                    c.failed(e)
+                    return whole
+                }
+                status = httpFormParse(ref this.reading.block, this.reading.bodyStart, this.reading.bodyEnd, ref this.formMarks, options)
+            }
+        }
+        if status != 0 {
+            this.formMarks.clear()
+            await this.refuseForm(status)
+            return Ok(false)
+        }
+        this.formRead = true
+        return Ok(true)
+    }
+
+    // The form `receiveFormAsync()` read, lent from the request. A panic before it is read.
+    public HttpForm form(read this) from this {
+        if !this.formRead {
+            panic("the form of a request is read with `receiveFormAsync()` before `form()`")
+        }
+        return HttpForm { request = this }
+    }
+
+    // The body as `multipart/form-data`, a stream of parts (choice 3439), lent from the request; a
+    // part's body is read as a stream, so a file of any size up to the body's limit passes through
+    // (`setMaxBodyBytes` raises it). A body of another type is answered 415 at the first
+    // `nextAsync()`. A panic once the body was read otherwise.
+    public HttpMultipartReader multipartReader(ref this, HttpFormOptions options = HttpFormOptions {}) from this {
+        options.check()
+        if this.formRead || (this.reading.bodyKind != HttpBodyKind.NoBody && this.reading.bodyRead && !this.reading.streamed) {
+            panic("a body read whole is not read as parts")
+        }
+        var delimiter = List<byte>()
+        var status = httpMultipartType(this.reading.header("content-type"), ref delimiter)
+        // The block starts with a CR LF, so that a body that starts with its first delimiter finds
+        // it as one that comes after a preamble.
+        var block = List<byte>.repeat(0, (nint)options.maxPartHeaderBytes + 2048)
+        block[0] = '\r'
+        block[1] = '\n'
+        return HttpMultipartReader {
+            request = ref this, options = options, delimiter = delimiter, block = block, at = 0, filled = 2, scanned = 0, state = 0,
+            broken = status, failure = null, parts = 0, text = 0, head = List<byte>(), marks = List<nint>(), nameStart = 0, nameEnd = 0,
+            fileStart = -1, fileEnd = -1, typeAt = -1
+        }
+    }
+
+    // Refuses a form or a body of parts the client sent: `status` answered when no answer has begun,
+    // after the rest of the body is read and let go of for a moment, so that the client that still
+    // sends reads it; the connection closed and `ctx.aborted` cancelled. Nothing is logged: what a
+    // client sends wrong is the client's.
+    async void refuseForm(ref this, int status) {
+        ref this.cell as c {
+            if c.writing.answer == HttpAnswerState.NotBegun && c.writing.open {
+                if await this.reading.refuseAsync(ref c.stream, ref c.writing, status, CancellationToken.None) is Ok && status != 413 && !this.reading.bodyRead {
+                    await this.reading.lingerAsync(ref c.stream, ref c.writing, CancellationToken.None)
+                }
+            }
+            c.cancel(true)
+        }
+    }
+
     async Result<nint, IoError> readPartAsync(ref this, ref byte[] buffer, read CancellationToken token) {
         ref this.cell as c {
             if c.gone() {
@@ -714,6 +811,8 @@ public struct HttpServerRequest {
     // Where the path and the query lie, found as the head is read.
     void found(ref this) {
         this.decoded = null
+        this.formRead = false
+        this.formMarks.clear()
         var start = this.reading.marks[1]
         var end = this.reading.marks[2]
         var block = read this.reading.block

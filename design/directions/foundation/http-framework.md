@@ -7,7 +7,7 @@ and get the numbers of choices then. Some were decided before, on 8 December 202
 state of a program and its items (proposals 3, 4 and 11, choice 3094), the problems that answer errors and the check
 of what was read (proposals 20 and 21, choices 3092 and 3093), the names of settings in the environment (proposal
 23, choice 3101), a `test` block that awaits (proposal 32, choice 3097), `HttpError` open (proposal 19, choice 3148)
-and a setting left unset (proposal 23, choice 3155). It is the layer of ASP.NET Core: what a program writes, above
+and a setting left unset (proposal 23, choice 3155). Forms and files (proposal 8) were built on 13 December 2026, before the rest ([choices 3438 to 3443](../../decisions/2026-12-13.md#the-forms-and-the-parts)). It is the layer of ASP.NET Core: what a program writes, above
 [the server](http-server.md) of part 5. Routing, what an endpoint asks for and the links made from a route are
 [`http-routing.md`](http-routing.md), part 7; middleware ready to use is part 8.*
 
@@ -266,6 +266,13 @@ server, which `TestServer` does not.
    The name of a file a client sent is given as it came and as `safeFileName`: no path, no `..`, no control
    character, no character that turns text around, at most 255 bytes, so that a program that writes it to a
    disk writes where it means to. A part is not trusted to be of the type it says.
+
+   *Decided and built on 13 December 2026, ahead of the rest of this part ([choices 3438 to
+   3443](../../decisions/2026-12-13.md#the-forms-and-the-parts)).* The form is read in two steps, as the body is:
+   `receiveFormAsync()`, then `form()`; `multipartReader()` as written. The limits are given to each call as
+   `HttpFormOptions`, with `maxTextBytes`, 16 MB of all the text read, beside the table above; a limit is answered
+   413, a form that breaks the format 400, and either closes the connection. A form read into a struct waits for
+   part 7.
 
 9. **The answer:**
 

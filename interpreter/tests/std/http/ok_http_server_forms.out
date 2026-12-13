@@ -1,0 +1,74 @@
+-- forms
+decoded: read; HTTP/1.1 200 OK | 7 values: [a=1] [b=héllo w+] [a=2] [c=] [=e] [d=%zz%4] [e=A%]; a is 1, z is missing
+charset: read; HTTP/1.1 200 OK | 1 values: [z=9]; a is missing, z is 9
+chunks: read; HTTP/1.1 200 OK | 2 values: [a=x y] [z=€]; a is x y, z is €
+no body: read; HTTP/1.1 200 OK | 0 values:; a is missing, z is missing
+another type: refused, aborted true; HTTP/1.1 415 Unsupported Media Type | Unsupported Media Type
+no type: refused, aborted true; HTTP/1.1 415 Unsupported Media Type | Unsupported Media Type
+another charset: refused, aborted true; HTTP/1.1 415 Unsupported Media Type | Unsupported Media Type
+two charsets: refused, aborted true; HTTP/1.1 415 Unsupported Media Type | Unsupported Media Type
+not UTF-8: refused, aborted true; HTTP/1.1 400 Bad Request | Bad Request
+a name not UTF-8: refused, aborted true; HTTP/1.1 400 Bad Request | Bad Request
+within the limits: read; HTTP/1.1 200 OK | 3 values: [a=12345] [bcde=1] [c=]; a is 12345, z is missing
+too many values: refused, aborted true; HTTP/1.1 413 Content Too Large | Content Too Large
+a name too long: refused, aborted true; HTTP/1.1 413 Content Too Large | Content Too Large
+a value too long: refused, aborted true; HTTP/1.1 413 Content Too Large | Content Too Large
+too much text: refused, aborted true; HTTP/1.1 413 Content Too Large | Content Too Large
+decoded within the limits: read; HTTP/1.1 200 OK | 1 values: [a=ABCDE]; a is ABCDE, z is missing
+past the body's limit: refused, aborted true; HTTP/1.1 413 Content Too Large | Content Too Large
+-- parts
+a field and a file: read; HTTP/1.1 200 OK | [t text "hello"][f file "a.png" safe "a.png" inside true type image/png x-own mine 10 bytes, sum 948079720]
+a preamble and spaces: read; HTTP/1.1 200 OK | [t text "x"]
+empty values: read; HTTP/1.1 200 OK | [e text ""][ text "nameless"]
+not read: read; HTTP/1.1 200 OK | [t][f]
+the end at once: read; HTTP/1.1 200 OK | 
+an escaped name: read; HTTP/1.1 200 OK | [a"b file "C:\files\x.txt" safe "x.txt" inside true 1 bytes, sum 120]
+a file of 3000005 bytes in chunks, sum 447411990: read; HTTP/1.1 200 OK | [big file "big.bin" safe "big.bin" inside true 3000005 bytes, sum 447411990]
+-- names of files
+read
+HTTP/1.1 200 OK | [f file "a/b/c.txt" safe "c.txt" inside true 1 bytes, sum 49][f file "C:\files\report.doc" safe "report.doc" inside true 1 bytes, sum 49][f file ".." safe "(none)" 1 bytes, sum 49][f file "." safe "(none)" 1 bytes, sum 49][f file "../../etc/passwd" safe "passwd" inside true 1 bytes, sum 49][f file ".htaccess" safe "_htaccess" inside true 1 bytes, sum 49][f file "nul.txt" safe "_nul.txt" inside true 1 bytes, sum 49][f file "CON" safe "_CON" inside true 1 bytes, sum 49][f file "con .txt" safe "_con .txt" inside true 1 bytes, sum 49][f file "Com1.log" safe "_Com1.log" inside true 1 bytes, sum 49][f file "COM¹.png" safe "_COM¹.png" inside true 1 bytes, sum 49][f file "lpt0" safe "_lpt0" inside true 1 bytes, sum 49][f file "CONIN$" safe "_CONIN$" inside true 1 bytes, sum 49][f file "a<8238>gnp.exe" safe "a_gnp.exe" inside true 1 bytes, sum 49][f file "<8294>x<8297>.txt" safe "_x_.txt" inside true 1 bytes, sum 49][f file "file. . ." safe "file" inside true 1 bytes, sum 49][f file "x<y>:z|?*.txt" safe "x_y__z___.txt" inside true 1 bytes, sum 49][f file "tab<9>here" safe "tab_here" inside true 1 bytes, sum 49][f file "   " safe "(none)" 1 bytes, sum 49][f file "%2e%2e" safe "%2e%2e" inside true 1 bytes, sum 49][f file "<65279>bom.txt" safe "_bom.txt" inside true 1 bytes, sum 49][f file "ok-name_1.tar.gz" safe "ok-name_1.tar.gz" inside true 1 bytes, sum 49][f file "é" safe "é" inside true 1 bytes, sum 49][f file "dir\" safe "(none)" 1 bytes, sum 49][f file "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé.txt" safe "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé" inside true 1 bytes, sum 49]
+-- refused
+another type: invalid data; then true and true, aborted true; HTTP/1.1 415 Unsupported Media Type | Unsupported Media Type
+mixed: invalid data; then true and true, aborted true; HTTP/1.1 415 Unsupported Media Type | Unsupported Media Type
+no boundary: invalid data; then true and true, aborted true; HTTP/1.1 400 Bad Request | Bad Request
+two boundaries: invalid data; then true and true, aborted true; HTTP/1.1 400 Bad Request | Bad Request
+a boundary with a quote escaped: invalid data; then true and true, aborted true; HTTP/1.1 400 Bad Request | Bad Request
+a boundary of 71: invalid data; then true and true, aborted true; HTTP/1.1 400 Bad Request | Bad Request
+a boundary of 70: read; HTTP/1.1 200 OK | 
+a space at the end of a boundary: invalid data; then true and true, aborted true; HTTP/1.1 400 Bad Request | Bad Request
+a boundary byte not of RFC 2046: invalid data; then true and true, aborted true; HTTP/1.1 400 Bad Request | Bad Request
+cut before the last boundary: invalid data; then true and true, aborted true; HTTP/1.1 400 Bad Request | Bad Request
+no boundary at all: invalid data; then true and true, aborted true; HTTP/1.1 400 Bad Request | Bad Request
+an empty body: invalid data; then true and true, aborted true; HTTP/1.1 400 Bad Request | Bad Request
+bytes after a boundary: invalid data; then true and true, aborted true; HTTP/1.1 400 Bad Request | Bad Request
+lines that end in LF: invalid data; then true and true, aborted true; HTTP/1.1 400 Bad Request | Bad Request
+headers that end in LF: invalid data; then true and true, aborted true; HTTP/1.1 400 Bad Request | Bad Request
+a folded header: invalid data; then true and true, aborted true; HTTP/1.1 400 Bad Request | Bad Request
+a header without a colon: invalid data; then true and true, aborted true; HTTP/1.1 400 Bad Request | Bad Request
+a control byte in a header: invalid data; then true and true, aborted true; HTTP/1.1 400 Bad Request | Bad Request
+two dispositions: invalid data; then true and true, aborted true; HTTP/1.1 400 Bad Request | Bad Request
+two types: invalid data; then true and true, aborted true; HTTP/1.1 400 Bad Request | Bad Request
+no disposition: invalid data; then true and true, aborted true; HTTP/1.1 400 Bad Request | Bad Request
+an attachment: invalid data; then true and true, aborted true; HTTP/1.1 400 Bad Request | Bad Request
+no name: invalid data; then true and true, aborted true; HTTP/1.1 400 Bad Request | Bad Request
+two names: invalid data; then true and true, aborted true; HTTP/1.1 400 Bad Request | Bad Request
+two names of a file: invalid data; then true and true, aborted true; HTTP/1.1 400 Bad Request | Bad Request
+filename*: invalid data; then true and true, aborted true; HTTP/1.1 400 Bad Request | Bad Request
+name*: invalid data; then true and true, aborted true; HTTP/1.1 400 Bad Request | Bad Request
+an unended quote: invalid data; then true and true, aborted true; HTTP/1.1 400 Bad Request | Bad Request
+a name not UTF-8: invalid data; then true and true, aborted true; HTTP/1.1 400 Bad Request | Bad Request
+the name of a file not UTF-8: invalid data; then true and true, aborted true; HTTP/1.1 400 Bad Request | Bad Request
+a text not UTF-8: invalid data; then true and true, aborted true; HTTP/1.1 400 Bad Request | Bad Request
+a preamble of 16 KB, the last CR LF the delimiter's: read; HTTP/1.1 200 OK | 
+a preamble past 16 KB: invalid data; then true and true, aborted true; HTTP/1.1 400 Bad Request | Bad Request
+a preamble of 100 KB with no line: invalid data; then true and true, aborted true; HTTP/1.1 400 Bad Request | Bad Request
+spaces past 1 KB after a boundary: invalid data; then true and true, aborted true; HTTP/1.1 400 Bad Request | Bad Request
+-- limits
+within the limits: read; HTTP/1.1 200 OK | [abcd text "12345"][b text "123"]
+too many parts: too long; then true and true, aborted true; HTTP/1.1 413 Content Too Large | Content Too Large
+a name too long: too long; then true and true, aborted true; HTTP/1.1 413 Content Too Large | Content Too Large
+a text too long: too long; then true and true, aborted true; HTTP/1.1 413 Content Too Large | Content Too Large
+too much text: too long; then true and true, aborted true; HTTP/1.1 413 Content Too Large | Content Too Large
+too many headers: too long; then true and true, aborted true; HTTP/1.1 413 Content Too Large | Content Too Large
+headers too long: too long; then true and true, aborted true; HTTP/1.1 413 Content Too Large | Content Too Large
+past the body's limit: too long; then true and true, aborted true; HTTP/1.1 413 Content Too Large | Content Too Large
