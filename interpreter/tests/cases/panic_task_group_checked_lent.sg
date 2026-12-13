@@ -1,0 +1,82 @@
+// A panic in a task of a `TaskGroup` while a `shared checked` value is lent (a block `as`, the head
+// of a `for`, the receiver of a method that changes it, across a wait too) lets the value go as
+// the task unwinds, as every other way out of the borrow does: what ends after it, here an
+// `IDisposable` value of the task, lends it again, to read or to change. Each case runs in a group
+// of its own, so that compiled code prints the same lines; they are written to the standard error,
+// with the messages, to keep their order.
+
+struct Counter {
+    int count
+    List<int> items
+
+    void bump(ref this, int to) {
+        this.count = to
+        panic($"the receiver is lent, at {to}")
+    }
+}
+
+struct Holder : IDisposable {
+    string name
+    shared checked Counter counter
+
+    void dispose(ref this) {
+        ref this.counter as c {
+            c.count += 1
+            printError($"dispose {this.name} sees {c.count}")
+        }
+    }
+
+    void changing(ref this) {
+        ref this.counter as c {
+            c.count = 10
+            panic("a block lends it to change")
+        }
+    }
+
+    void reading(ref this) {
+        read this.counter as c {
+            panic($"a block lends it to read, at {c.count}")
+        }
+    }
+
+    void looping(ref this) {
+        for item in read this.counter.items {
+            if item == 2 {
+                panic("the head of a `for` lends it")
+            }
+        }
+    }
+
+    async void waiting(ref this) {
+        ref this.counter as c {
+            c.count = 30
+            await Task.delay(1)
+            panic("a block lends it across a wait")
+        }
+    }
+}
+
+async void serve(int n) {
+    var holder = Holder { name = $"case {n}".toString(), counter = new shared checked Counter { count = 0, items = List<int> { 1, 2, 3 } } }
+    await Task.delay(1)
+    if n == 1 {
+        holder.changing()
+    } else if n == 2 {
+        holder.reading()
+    } else if n == 3 {
+        holder.looping()
+    } else if n == 4 {
+        holder.counter.bump(20)
+    } else {
+        await holder.waiting()
+    }
+}
+
+async void main() {
+    for n in 1..6 {
+        var group = TaskGroup()
+        group.add(serve(n))
+        await group.whenAll()
+    }
+    printError("the groups went on")
+}

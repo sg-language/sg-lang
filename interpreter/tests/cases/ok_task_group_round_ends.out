@@ -1,0 +1,27 @@
+round list 0, a name long enough to live on the heap
+seen list 0, a name long enough to live on the heap ends
+list 0, a name long enough to live on the heap ends
+round list 1, a name long enough to live on the heap
+seen list 1, a name long enough to live on the heap ends
+list 1, a name long enough to live on the heap ends
+round list 2, a name long enough to live on the heap
+seen list 2, a name long enough to live on the heap ends
+list 2, a name long enough to live on the heap ends
+round array 0, a name long enough to live on the heap
+seen array 0, a name long enough to live on the heap ends
+array 0, a name long enough to live on the heap ends
+round array 1, a name long enough to live on the heap
+seen array 1, a name long enough to live on the heap ends
+array 1, a name long enough to live on the heap ends
+round map 1, a name long enough to live on the heap
+seen map 1, a name long enough to live on the heap ends
+map 1, a name long enough to live on the heap ends
+round channel 0, a name long enough to live on the heap
+seen channel 0, a name long enough to live on the heap ends
+channel 0, a name long enough to live on the heap ends
+taken is, a name long enough to live on the heap
+seen is, a name long enough to live on the heap ends
+taken match, a name long enough to live on the heap
+seen match, a name long enough to live on the heap ends
+match, a name long enough to live on the heap ends
+is, a name long enough to live on the heap ends
