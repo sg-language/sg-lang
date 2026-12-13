@@ -269,6 +269,13 @@ static inline void sg_unlend(sg_guard* g) {
     else sg_drop_read(lock, g);
     g->held = NULL;
 }
+#if SG_UNWIND
+/* While a panic unwinds this thread, a borrow ends as the frame that lent it does (`new_guard`):
+   where it was lent, among what the frame drops, and at the end of the frame for one lent in a
+   block the C has left already. On every other way out the borrow has ended before. */
+static inline void sg_unlend_at(sg_guard** g) { if (__builtin_expect(sg_panic_now == 2, 0)) sg_unlend(*g); }
+static inline void sg_unlend_unwound(sg_guard* g) { if (__builtin_expect(sg_panic_now == 2, 0)) sg_unlend(g); }
+#endif
 /* The arguments are computed: the receiver is lent to change now, if nothing else looks at it. */
 static void sg_change_reserved(sg_guard* g) {
     if (!g->held || !g->reserved) return;

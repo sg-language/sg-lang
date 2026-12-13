@@ -4411,6 +4411,17 @@ impl<'a> Emitter<'a> {
                 if value.is_some() && (!drop_key.is_empty() || !drop_value.is_empty()) {
                     let _ = writeln!(self.glue_protos, "static inline void sg_drop_E_{name}(sg_E_{name}* v);");
                     let _ = writeln!(code, "static inline void sg_drop_E_{name}(sg_E_{name}* v) {{ {} {} }}", drop_key.replace('$', "v->m_key"), drop_value.replace('$', "(*v)"));
+                    // And what moves one out, emptying what it leaves (a drop on a way out where a
+                    // panic unwinds, see `drops`).
+                    let mut emptied = String::new();
+                    if self.droppable(key) {
+                        let _ = write!(emptied, " (void){};", self.move_of(key, "v->m_key"));
+                    }
+                    if let Some(value) = value.as_ref().filter(|value| self.droppable(value)) {
+                        let _ = write!(emptied, " (void){};", self.move_of(value, "v->m_value"));
+                    }
+                    let _ = writeln!(self.glue_protos, "static inline sg_E_{name} sg_move_E_{name}(sg_E_{name}* v);");
+                    let _ = writeln!(code, "static inline sg_E_{name} sg_move_E_{name}(sg_E_{name}* v) {{ sg_E_{name} out = *v;{emptied} return out; }}");
                 }
                 let _ = writeln!(
                     self.glue_protos,
@@ -8227,6 +8238,11 @@ impl<'a> Emitter<'a> {
             if !fields.iter().any(|field| field.name == *cname) && !params.iter().any(|(_, param)| param == cname) {
                 continue;
             }
+            // A borrow of a `shared checked` value (see `new_guard`).
+            if *ty == Ty::Void {
+                let _ = writeln!(text, "    sg_unlend(&{cname});");
+                continue;
+            }
             let held = mangle(ty).expect("what is dropped has a C type");
             if matches!(ty, Ty::Task(_) | Ty::Group) || is_task_list(ty) {
                 self.left_glue(ty, &held);
@@ -8430,11 +8446,20 @@ impl<'a> Emitter<'a> {
     /// The borrows of `shared checked` values the function makes, declared at its start with
     /// nothing lent (see `guard_decls`).
     fn declare_guards(&mut self, out: &mut String) {
-        if !self.guard_decls.is_empty() {
-            let _ = writeln!(out, "    sg_guard {};", self.guard_decls.iter().map(|name| format!("{name} = {{ 0 }}")).collect::<Vec<_>>().join(", "));
-        }
+        out.push_str(&self.guard_line(&self.guard_decls));
         self.guard_decls.clear();
         self.guards.clear();
+    }
+
+    /// The line that declares the borrows of a function that does not wait, with nothing lent;
+    /// where a panic unwinds, each is let go of at the end of the frame at the latest (see
+    /// `new_guard`).
+    fn guard_line(&self, names: &[String]) -> String {
+        if names.is_empty() {
+            return String::new();
+        }
+        let attr = if self.unwinds { " __attribute__((cleanup(sg_unlend_unwound)))" } else { "" };
+        format!("    sg_guard {};\n", names.iter().map(|name| format!("{name}{attr} = {{ 0 }}")).collect::<Vec<_>>().join(", "))
     }
 
     /// A new borrow of a `shared checked` value: let go with the statement (its line goes last
@@ -8444,6 +8469,19 @@ impl<'a> Emitter<'a> {
         let name = format!("sg_g{}", self.guard_decls.len());
         self.guard_decls.push(name.clone());
         self.guards.push(name.clone());
+        // Where a panic unwinds, the borrow is let go of as the frame unwinds, in its place among
+        // what the frame drops (after what was made since it was lent, before what was there
+        // already), as on every other way out: left lent, the value would keep pointing at a
+        // frame that is gone. A function that waits lets it go in `a_unwind_...`; one that does
+        // not, by the cleanup of a pointer to it declared where it is lent, and by the cleanup of
+        // the borrow itself at the end of the frame when the C block it was lent in has ended
+        // (an arm of `?:`). The cleanups do nothing but while a panic unwinds (`sg_unlend_at`).
+        if self.unwinds {
+            match self.awaits.is_some() {
+                true => self.frame_dropped(&name, &Ty::Void),
+                false => self.pre.push(format!("sg_guard* {name}_u __attribute__((cleanup(sg_unlend_at), unused)) = &{name};")),
+            }
+        }
         let line = format!("sg_unlend(&{name});");
         self.post.push(line.clone());
         let at = self.stmt_scope.filter(|at| *at < self.scopes.len()).unwrap_or(self.scopes.len().wrapping_sub(1));
@@ -8650,7 +8688,18 @@ impl<'a> Emitter<'a> {
                             self.drop_of(&local.ty, list)
                         ));
                     }
-                    None if self.cleaned.contains(&local.cname) => {}
+                    // A variable a panic drops by its cleanup is dropped here as well, emptied as a
+                    // move empties it, so that what ends on a way out ends in the order of its
+                    // variables, newest first, with the values the cleanup alone would drop after
+                    // the lines (the item of a round before what the round made from it); its
+                    // cleanup then finds nothing.
+                    None if self.cleaned.contains(&local.cname) => {
+                        if !local.gone && self.droppable(&local.ty) {
+                            let held = mangle(&local.ty).expect("what is dropped has a C type");
+                            lines.push(format!("SG_DROP_OUT({held}, {});", local.cname));
+                            closes |= self.owns_writer(&local.ty, &mut Vec::new());
+                        }
+                    }
                     None if !local.gone && self.droppable(&local.ty) => {
                         lines.push(self.drop_of(&local.ty, &local.cname));
                         closes |= self.owns_writer(&local.ty, &mut Vec::new());
@@ -8736,6 +8785,7 @@ impl<'a> Emitter<'a> {
         let before = self.gone();
         self.scopes.push(Vec::new());
         for (local, line) in names {
+            let line = self.owned_name(&local, line);
             let _ = writeln!(out, "{}{line}", "    ".repeat(depth));
             self.scopes.last_mut().expect("an open scope").push(local);
         }
@@ -8749,6 +8799,22 @@ impl<'a> Emitter<'a> {
         self.scopes.pop();
         self.gone_only_if(&before);
         Ok(())
+    }
+
+    /// The line that declares a name a block owns (the item of a round, a value an arm takes
+    /// apart), with the cleanup that drops it where a panic unwinds, as the variables of the
+    /// block are: dropped by a line at the end of the block alone, it would end before them, and
+    /// one that borrows from it would look at it gone. Only a line that declares the name with
+    /// its value gets it: one declared first and set later may be left unset.
+    fn owned_name(&mut self, local: &Local, mut line: String) -> String {
+        if local.drop.is_none() && !local.gone {
+            let declared = format!(" {} = ", local.cname);
+            if let Some(at) = line.find(&declared) {
+                let attr = self.cleanup(&local.cname, &local.ty);
+                line.insert_str(at + 1 + local.cname.len(), &attr);
+            }
+        }
+        line
     }
 
     fn stmts(&mut self, block: &'a Block, depth: usize, out: &mut String) -> Res<()> {
@@ -9727,9 +9793,7 @@ impl<'a> Emitter<'a> {
         written?;
         if machine.is_none() {
             let guards: Vec<String> = self.guard_decls.drain(guards_before..).collect();
-            if !guards.is_empty() {
-                text.insert_str(0, &format!("    sg_guard {};\n", guards.iter().map(|name| format!("{name} = {{ 0 }}")).collect::<Vec<_>>().join(", ")));
-            }
+            text.insert_str(0, &self.guard_line(&guards));
         }
         // What the body reaches of the function around it: the variables it names, where the
         // function around it returns to and where a loop around that one is left, the place a
@@ -9949,9 +10013,7 @@ impl<'a> Emitter<'a> {
         let unused: String = plain.iter().filter(|cname| !mentions(&text, cname)).map(|cname| format!("    (void){cname};\n")).collect();
         text.insert_str(0, &unused);
         let guards: Vec<String> = self.guard_decls.drain(guards_before..).collect();
-        if !guards.is_empty() {
-            text.insert_str(0, &format!("    sg_guard {};\n", guards.iter().map(|name| format!("{name} = {{ 0 }}")).collect::<Vec<_>>().join(", ")));
-        }
+        text.insert_str(0, &self.guard_line(&guards));
         // What the body reaches of the functions around it, and the place a function of the
         // language's module was called from.
         let mut reached = self.reached_by(&text, &lambda.copied, span)?;
@@ -10925,6 +10987,12 @@ impl<'a> Emitter<'a> {
                     let mut names = Vec::new();
                     self.take_apart(&arm.pattern, &held, &subject.ty, mode, &mut names, &mut chosen)?;
                     for (local, line) in names {
+                        // Behind a `when` the value is the arm's only once the test holds: one
+                        // that does not leaves it to the next arm, so no cleanup holds it yet.
+                        let line = match arm.guard {
+                            None => self.owned_name(&local, line),
+                            Some(_) => line,
+                        };
                         let _ = writeln!(out, "{body_pad}{line}");
                         self.scopes.last_mut().expect("an open scope").push(local);
                     }

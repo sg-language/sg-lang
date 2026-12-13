@@ -1,0 +1,102 @@
+// In a program with a `TaskGroup`, whose compiled code unwinds a panic, the name of a round of a
+// loop, and a value a pattern takes apart, end after what the block made from them, as in any
+// other program: a value that borrows from the item of a round looks at it whole when it ends.
+// Loops over a list, an array, a map and a channel, and a value taken apart by `is` and `match`.
+struct Res : IDisposable {
+    string name
+
+    void dispose(ref this) {
+        print($"{this.name} ends")
+    }
+}
+
+struct Seen<from item> : IDisposable {
+    read string name
+
+    void dispose(ref this) {
+        print($"seen {this.name} ends")
+    }
+}
+
+union Held {
+    One(Res res)
+    None
+}
+
+List<Res> three(read string name) {
+    var items = List<Res>()
+    for i in 0..3 {
+        items.add(Res { name = $"{name}{i}, a name long enough to live on the heap".toString() })
+    }
+    return items
+}
+
+void lists() {
+    for item in three("list ") {
+        var seen = Seen { name = item.name }
+        print($"round {seen.name}")
+    }
+}
+
+void arrays() {
+    var items = Res[2] { Res { name = "array 0, a name long enough to live on the heap".clone() }, Res { name = "array 1, a name long enough to live on the heap".clone() } }
+    for item in items {
+        var seen = Seen { name = item.name }
+        print($"round {seen.name}")
+    }
+}
+
+void maps() {
+    var table = HashMap<int, Res>()
+    table.add(1, Res { name = "map 1, a name long enough to live on the heap".clone() })
+    for entry in table {
+        var seen = Seen { name = entry.value.name }
+        print($"round {seen.name}")
+    }
+}
+
+// A channel whose sender ends here, so that a loop over it ends after the item.
+Channel<Res> filled() {
+    var jobs = Channel<Res>(2)
+    var tx = jobs.sender()
+    _ = tx.send(Res { name = "channel 0, a name long enough to live on the heap".clone() })
+    return jobs
+}
+
+void channels() {
+    var jobs = filled()
+    for item in jobs {
+        var seen = Seen { name = item.name }
+        print($"round {seen.name}")
+    }
+}
+
+void patterns() {
+    var held = Held.One(Res { name = "is, a name long enough to live on the heap".clone() })
+    if held is One(res) {
+        var seen = Seen { name = res.name }
+        print($"taken {seen.name}")
+    }
+    var other = Held.One(Res { name = "match, a name long enough to live on the heap".clone() })
+    match other {
+        One(res) => {
+            var seen = Seen { name = res.name }
+            print($"taken {seen.name}")
+        }
+        None => print("none")
+    }
+}
+
+async void nothing() {
+}
+
+async void main() {
+    var group = TaskGroup()
+    group.add(nothing())
+    await group.whenAll()
+    lists()
+    arrays()
+    maps()
+    await Task.run(channels)
+    patterns()
+}

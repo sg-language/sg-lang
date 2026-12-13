@@ -1,0 +1,46 @@
+panic: a block lends it to change
+  --> panic_task_group_checked_lent.sg:32:13
+ 32 |             panic("a block lends it to change")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_checked_lent.sg:78:19
+ 78 |         group.add(serve(n))
+    |                   ^^^^^^^^
+dispose case 1 sees 11
+panic: a block lends it to read, at 0
+  --> panic_task_group_checked_lent.sg:38:13
+ 38 |             panic($"a block lends it to read, at {c.count}")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_checked_lent.sg:78:19
+ 78 |         group.add(serve(n))
+    |                   ^^^^^^^^
+dispose case 2 sees 1
+panic: the head of a `for` lends it
+  --> panic_task_group_checked_lent.sg:45:17
+ 45 |                 panic("the head of a `for` lends it")
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_checked_lent.sg:78:19
+ 78 |         group.add(serve(n))
+    |                   ^^^^^^^^
+dispose case 3 sees 1
+panic: the receiver is lent, at 20
+  --> panic_task_group_checked_lent.sg:14:9
+ 14 |         panic($"the receiver is lent, at {to}")
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_checked_lent.sg:78:19
+ 78 |         group.add(serve(n))
+    |                   ^^^^^^^^
+dispose case 4 sees 21
+panic: a block lends it across a wait
+  --> panic_task_group_checked_lent.sg:54:13
+ 54 |             panic("a block lends it across a wait")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_checked_lent.sg:78:19
+ 78 |         group.add(serve(n))
+    |                   ^^^^^^^^
+dispose case 5 sees 31
+the groups went on

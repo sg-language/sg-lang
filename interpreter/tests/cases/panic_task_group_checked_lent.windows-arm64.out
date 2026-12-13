@@ -1,0 +1,8 @@
+panic: a block lends it to change
+  --> panic_task_group_checked_lent.sg:32:13
+ 32 |             panic("a block lends it to change")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_checked_lent.sg:78:19
+ 78 |         group.add(serve(n))
+    |                   ^^^^^^^^
