@@ -32,7 +32,9 @@
      reset      connections reset at random points: before a request, in the middle of one, while
                 the answer is awaited, in the middle of an answer of 1 MB (RESP) or of 2,000
                 (HTTP) (b)
-     half       requests, then the sending half closed: every answer must come, then the close (c)
+     half       requests, then the sending half closed: every answer must come, then the close (c);
+                an HTTP server may take the client for gone and close sooner, as nginx and Kestrel do
+                (choice 3437), the answers that came held to what they must be
      split      requests sent a byte at a time and answers read a byte at a time through a small
                 receive buffer; in RESP, the first connection of the first round sets a value of
                 1 MB sent in pieces of random size and reads it back a byte at a time (in the
@@ -395,6 +397,9 @@ typedef struct conn {
     int fd, group, index;
     uint32_t gen, rng;
     bool used, connecting, sent_all, shut, eof, hold, no_read, any, want_eof, retry_refused, want_out;
+    /* A close of the server, or a reset, after the sending half was closed ends the connection
+       well, with answers still to come (half, HTTP). */
+    bool close_ok;
     bool shut_after, send_random;
     uint8_t* out;
     size_t out_len, out_pos, send_most;
@@ -704,6 +709,10 @@ static void do_recv(conn* c) {
             /* What was not the protocol was closed or reset, or a held connection was let go. */
             cuts++;
             finish(c, true, n < 0);
+            return;
+        }
+        if (c->close_ok && c->shut && (n == 0 || errno == ECONNRESET)) {
+            finish(c, true, false);
             return;
         }
         if ((n == 0 || errno == ECONNRESET) && c->got == 0 && tries_again(c)) {
@@ -1066,6 +1075,7 @@ static void make_half(conn* c) {
     requests(c, 8, 1500);
     c->shut_after = true;
     c->want_eof = true;
+    c->close_ok = kind == HTTP;
 }
 
 static void make_split(conn* c) {

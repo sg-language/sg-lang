@@ -12963,6 +12963,11 @@ impl<'a> Emitter<'a> {
             SystemCall::WaitAsync | SystemCall::UdpSendAsync | SystemCall::UdpReceiveAsync | SystemCall::LookupAsync | SystemCall::TrustAsync | SystemCall::SignalNextAsync | SystemCall::WatchWaitAsync => {
                 unreachable!("the checker has the async calls of `System` awaited where they are written")
             }
+            // The loop of the network watches the connection (see `NET_ASYNC_RUNTIME`).
+            SystemCall::HangUp => {
+                self.made.extend(["net", "net async", "async io", "tasks"].map(str::to_string));
+                ("sg_system_hang_up", vec![Ty::Read(Box::new(Ty::Socket(Net::Tcp))), Ty::Read(Box::new(Ty::Source))], "sg_net_hang_up(a0->fd, *a1);".to_string())
+            }
             SystemCall::UdpBind
             | SystemCall::UdpConnect
             | SystemCall::UdpSend

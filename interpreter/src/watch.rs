@@ -618,7 +618,7 @@ mod system {
     fn run(mut watches: Watches, heard: c_int, shared: &Shared) {
         let mut buffer = vec![0u8; 64 * 1024];
         loop {
-            let ready = crate::net::wait(&[(watches.fd, false), (heard, false)], None);
+            let ready = crate::net::wait(&[(watches.fd, crate::net::Want::Read), (heard, crate::net::Want::Read)], None);
             if ready[1] {
                 break;
             }

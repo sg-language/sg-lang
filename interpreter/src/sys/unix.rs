@@ -1402,7 +1402,7 @@ pub(crate) fn unix_connect(path: &std::ffi::OsStr) -> std::io::Result<RawFd> {
         }
     }
     // A connect that goes on: done when the socket can be written to, with its error.
-    while !crate::net::wait(&[(fd, true)], None).first().copied().unwrap_or(false) {}
+    while !crate::net::wait(&[(fd, crate::net::Want::Write)], None).first().copied().unwrap_or(false) {}
     let (mut code, mut size): (c_int, u32) = (0, 4);
     // SAFETY: `code` is a whole `int` and `size` says so.
     if unsafe { getsockopt(fd, level, so_error, (&mut code as *mut c_int).cast(), &mut size) } != 0 {

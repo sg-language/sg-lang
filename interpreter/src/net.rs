@@ -377,6 +377,21 @@ struct PollFd {
 const POLLIN: i16 = 0x1;
 #[cfg(unix)]
 const POLLOUT: i16 = 0x4;
+#[cfg(target_os = "linux")]
+const POLLRDHUP: i16 = 0x2000;
+
+/// Whether a connection that a wait found ready was closed by the other side or broken off. On
+/// Linux a wait for `Want::Close` (`told`) said so; otherwise a byte is looked at without being
+/// taken, and bytes that wait are no close.
+pub fn closed(stream: &TcpStream, told: bool) -> bool {
+    if told && cfg!(target_os = "linux") {
+        return true;
+    }
+    match stream.peek(&mut [0u8]) {
+        Ok(count) => count == 0,
+        Err(error) => error.kind() != io::ErrorKind::WouldBlock && error.kind() != io::ErrorKind::Interrupted,
+    }
+}
 
 #[cfg(target_os = "linux")]
 type Nfds = std::ffi::c_ulong;
@@ -388,17 +403,35 @@ extern "C" {
     fn poll(fds: *mut PollFd, nfds: Nfds, timeout: std::ffi::c_int) -> std::ffi::c_int;
 }
 
-/// Waits until one of the sockets is ready (`true` to write), or `limit` has gone by; `None`
-/// waits as long as it takes. Gives which are ready. A wait that a signal cut short gives
+/// What a wait looks for on a socket: bytes to read, room to write, or the other side's close
+/// (choice 3433), which Linux tells of apart from the bytes (`POLLRDHUP`) and the other systems
+/// as bytes to read, told apart by `closed`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Want {
+    Read,
+    Write,
+    Close,
+}
+
+/// Waits until one of the sockets is ready for what is wanted of it, or `limit` has gone by;
+/// `None` waits as long as it takes. Gives which are ready. A wait that a signal cut short gives
 /// none, and is waited again by the caller.
 #[cfg(windows)]
-pub fn wait(sockets: &[(RawFd, bool)], limit: Option<Duration>) -> Vec<bool> {
+pub fn wait(sockets: &[(RawFd, Want)], limit: Option<Duration>) -> Vec<bool> {
     crate::sys::net::wait(sockets, limit)
 }
 
 #[cfg(unix)]
-pub fn wait(sockets: &[(RawFd, bool)], limit: Option<Duration>) -> Vec<bool> {
-    let mut fds: Vec<PollFd> = sockets.iter().map(|&(fd, write)| PollFd { fd, events: if write { POLLOUT } else { POLLIN }, revents: 0 }).collect();
+pub fn wait(sockets: &[(RawFd, Want)], limit: Option<Duration>) -> Vec<bool> {
+    let events = |want: Want| match want {
+        Want::Read => POLLIN,
+        Want::Write => POLLOUT,
+        #[cfg(target_os = "linux")]
+        Want::Close => POLLRDHUP,
+        #[cfg(not(target_os = "linux"))]
+        Want::Close => POLLIN,
+    };
+    let mut fds: Vec<PollFd> = sockets.iter().map(|&(fd, want)| PollFd { fd, events: events(want), revents: 0 }).collect();
     let timeout = match limit {
         // Rounded up: a wait that ends a little early would wake to find the timer not due.
         Some(limit) => limit.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as std::ffi::c_int,

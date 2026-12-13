@@ -392,8 +392,10 @@ pub(crate) fn keep_alive(stream: &std::net::TcpStream, ms: u32) -> io::Result<()
 }
 
 /// As `crate::net::wait`.
-pub(crate) fn wait(sockets: &[(i32, bool)], limit: Option<Duration>) -> Vec<bool> {
-    let mut fds: Vec<PollFd> = sockets.iter().map(|&(fd, write)| PollFd { fd: socket_of(fd), events: if write { POLLWRNORM } else { POLLRDNORM }, revents: 0 }).collect();
+pub(crate) fn wait(sockets: &[(i32, crate::net::Want)], limit: Option<Duration>) -> Vec<bool> {
+    // A close is told as bytes to read, told apart by `crate::net::closed`.
+    let events = |want: crate::net::Want| if want == crate::net::Want::Write { POLLWRNORM } else { POLLRDNORM };
+    let mut fds: Vec<PollFd> = sockets.iter().map(|&(fd, want)| PollFd { fd: socket_of(fd), events: events(want), revents: 0 }).collect();
     let timeout = match limit {
         Some(limit) => limit.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as c_int,
         None => -1,

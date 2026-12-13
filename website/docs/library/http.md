@@ -186,6 +186,7 @@ not found
 | `async void serveConnectionAsync<S>(read this, S stream)`, `where S : IStream` | Serves a connection the program took itself, a stream in memory or a socket of a kind SG does not have, with the limits and the stop of the server's own; ends when the connection ends. It is not counted against `maxConnections` |
 | `long connectionLimit(read this)` | How many connections the listeners keep open at once |
 | `long refusedConnections(read this)` | How many connections were closed as they came, the limit reached |
+| `long abortedRequests(read this)` | How many requests were left unanswered because their client went |
 
 The listeners keep as many connections open at once as the process may open files, less 64 for its own files,
 its log and its connections to databases: the server raises the soft limit of open files to the hard one when it is
@@ -199,6 +200,16 @@ balancer to send it no more; then its listeners close, a connection that waits f
 and a request being served ends as it would, its answer saying `connection: close`. After `shutdownTimeout` the
 token `ctx.aborted` of each request left is cancelled, and a second later what is still open is let go: each of
 its waits ends with `Cancelled`. A second signal ends the program.
+
+When a client goes while its request is served, closing the connection, or only its sending half, or breaking it
+off, `ctx.aborted` is cancelled within milliseconds: a program gives it to every call it makes for the request (a
+query, a call of another service, `Task.delay(ms, ctx.aborted)`), and each ends at its next wait with `Cancelled`,
+letting go of what it held. The server sees the close of a listener's connection as it happens, also behind the
+bytes of a next request; for a stream given to `serveConnectionAsync`, a read or a write that fails tells it. A
+request whose client went is not answered: the answer's calls write nothing and give `Cancelled`, an application
+that returns `Ok` is answered nothing, the connection closes, and the request is counted in `abortedRequests()`. A
+limit that closes the connection (a body too slow or too large, an answer not taken in) cancels `ctx.aborted` too,
+and is not counted.
 
 An application that returns `Ok` with no answer is answered 200 with no body, unless a limit closed the connection (a body too slow), and one that began an answer and did
 not end it has it ended. An error it gives back before an answer is begun is answered 500, with nothing of the error
@@ -239,7 +250,7 @@ and writes the answer at once; a program does not make one, the server gives it.
 | `HttpServerRequest request` | The request, where it lies in the block of the connection |
 | `HttpServerResponse response` | The answer |
 | `HttpConnectionInfo connection` | The connection the request came on |
-| `CancellationToken aborted` | Cancelled when the request is not to be served any longer: the server stopped and its time ran out |
+| `CancellationToken aborted` | Cancelled when the request is not to be served any longer: its client went, a limit closed the connection, or the server stopped and its time ran out |
 | `CancellationToken stopping` | Cancelled when the server begins to stop: an answer that goes on for as long as its client stays ends then |
 
 ## `HttpServerRequest`
@@ -251,7 +262,7 @@ As [`HttpRequest`](#httprequest): `method()`, `target()`, `host()`, `minorVersio
 |---|---|
 | `read string path(read this)` | The path, its escapes decoded but `%2F`, which stays, so that a decoded `/` never makes two segments of one; as written when it decodes to what is not UTF-8; `/` for a whole URL with no path, empty for `*` |
 | `string? query(read this, read string name)` | The value of the first `name=value` of the query with that name, both decoded, `+` a space; `null` when there is none |
-| `async Result<bool, IoError> receiveBodyAsync(ref this)` | Reads the body into the block: `true` when it is whole; `false` when the client has gone, a time limit ran out, or it is over `maxBodyBytes`, answered 413. `body()` gives it then |
+| `async Result<bool, IoError> receiveBodyAsync(ref this)` | Reads the body into the block: `true` when it is whole; `false` when the client has gone, a time limit ran out, or it is over `maxBodyBytes`, answered 413, each of which cancels `ctx.aborted`; `Cancelled` once the client has gone. `body()` gives it then |
 
 ## `HttpServerResponse`
 
@@ -263,7 +274,9 @@ As [`HttpRequest`](#httprequest): `method()`, `target()`, `host()`, `minorVersio
 | `bool hasStarted(read this)` | Whether the answer has begun, so that its status and headers are set |
 | `void closeAfterAnswer(ref this)` | Closes the connection once the request is answered |
 
-The calls take no token: the limits of the connection and the stop of the server hold them.
+The calls take no token: the limits of the connection and the stop of the server hold them. Once the client has
+gone or a limit has closed the connection they write nothing and give `Cancelled`; a request the stop's time ran out
+for may still be answered in the second it is given.
 
 ## `HttpConnectionInfo`
 
@@ -850,5 +863,5 @@ writes the token.
 
 ## Not here yet
 
-For the server: a client that goes while its request is served, and a body read as a stream. Tickets of TLS and a certificate of the client, a body sent as a stream, trying again, redirects and decompression; HTTP/2 and TLS for the server; a body larger than the block, read as a stream; `sendfile`; compression; cookies,
+For the server: a body read as a stream. Tickets of TLS and a certificate of the client, a body sent as a stream, trying again, redirects and decompression; HTTP/2 and TLS for the server; a body larger than the block, read as a stream; `sendfile`; compression; cookies,
 forms and multipart; a router; WebSocket.

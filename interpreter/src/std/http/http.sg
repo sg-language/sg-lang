@@ -1178,6 +1178,8 @@ struct HttpWriting {
     long owed
     // `false` once the connection is closed for good.
     bool open
+    // Closed by a limit of the answer: a client that did not take it in time.
+    bool cut
     int? refusedWith
     // A body nobody read that cannot be let go of: one the client waits to send, or one over the
     // limit; the connection then closes after the answer.
@@ -1203,7 +1205,7 @@ struct HttpWriting {
 
     HttpWriting create(HttpOptions options) {
         return HttpWriting {
-            options = options, keep = true, minor = 1, isHead = false, answer = HttpAnswerState.Answered, owed = 0, open = true, refusedWith = null,
+            options = options, keep = true, minor = 1, isHead = false, answer = HttpAnswerState.Answered, owed = 0, open = true, cut = false, refusedWith = null,
             bodyUnreadable = false, nextWhole = false, out = List<byte>(), extra = List<byte>(), dateSecond = -1, date = List<byte>.repeat(0, 29),
             sentBytes = 0, sentWaited = 0, limit = CancellationSource(), closing = CancellationToken.None
         }
@@ -1630,6 +1632,7 @@ struct HttpWriting {
         if due < 0 {
             this.emptyOut()
             this.open = false
+            this.cut = true
             return Ok(false)
         }
         var began = Instant.now()
@@ -1654,6 +1657,7 @@ struct HttpWriting {
                     return Error(IoError.Cancelled(c))
                 }
                 this.open = false
+                this.cut = true
                 return Ok(false)
             }
             Error(e) => return Error(e)

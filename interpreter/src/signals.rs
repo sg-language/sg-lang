@@ -218,7 +218,7 @@ fn hand_on(table: &mut Table) {
 /// first.
 fn relay(fd: std::os::unix::io::RawFd) {
     loop {
-        crate::net::wait(&[(fd, false)], None);
+        crate::net::wait(&[(fd, crate::net::Want::Read)], None);
         hand_on(&mut table());
     }
 }

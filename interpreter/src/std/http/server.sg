@@ -91,7 +91,7 @@ public struct HttpServer<A> where A : IHttpApplication {
         var listeners = new shared locked HttpListeners { tcp = List<HttpTcpListening>(), unix = List<HttpUnixListening>(), ports = List<int>(), running = false }
         var core = new shared HttpServerCore {
             app = app, options = options, stopping = CancellationSource(), closing = CancellationSource(), cut = CancellationSource(), ended = CancellationSource(),
-            ids = atomic 0, limit = limit, open = atomic 0, refused = atomic 0, listeners = listeners
+            ids = atomic 0, limit = limit, open = atomic 0, refused = atomic 0, aborted = atomic 0, listeners = listeners
         }
         return HttpServer { core = core }
     }
@@ -134,6 +134,12 @@ public struct HttpServer<A> where A : IHttpApplication {
     // How many connections were closed as they came, the limit reached.
     public long refusedConnections(read this) {
         return this.core.refused.load()
+    }
+
+    // How many requests were left unanswered because their client went, as nginx counts its 499
+    // (choice 3436).
+    public long abortedRequests(read this) {
+        return this.core.aborted.load()
     }
 
     // The ports the server listens at for TCP, in the order of `listen`: the one the system chose
@@ -210,7 +216,10 @@ public struct HttpServer<A> where A : IHttpApplication {
     // connection ends.
     public async void serveConnectionAsync<S>(read this, S stream) where S : IStream {
         var info = HttpConnectionInfo { number = this.core.ids.fetchAdd(1) + 1, name = "", remoteAt = null, localAt = null }
-        await httpServe(share this.core, HttpStream { inner = new stream }, info)
+        // A stream SG does not know tells that its client went only by a read or a write that
+        // fails (choice 3433).
+        var aborted = CancellationSource.linked(this.core.cut.token())
+        await httpServe(share this.core, HttpStream { inner = new stream }, info, aborted)
     }
 }
 
@@ -233,6 +242,8 @@ struct HttpServerCore<A> where A : IHttpApplication {
     long limit
     atomic long open
     atomic long refused
+    // The requests whose client went before they were answered.
+    atomic long aborted
     shared locked HttpListeners listeners
 }
 
@@ -287,7 +298,9 @@ async void httpTakeTcpUntil<A>(shared HttpServerCore<A> core, HttpTcpListening a
                 var remote = stream.remoteAddress()
                 if remote is Ok(address) {
                     var info = HttpConnectionInfo { number = core.ids.fetchAdd(1) + 1, name = at.name.clone(), remoteAt = address, localAt = stream.localAddress() }
-                    connections.add(httpServeTaken(share core, HttpStream { inner = new stream }, info, slot))
+                    var aborted = CancellationSource.linked(core.cut.token())
+                    System.hangUpCancels(stream, aborted)
+                    connections.add(httpServeTaken(share core, HttpStream { inner = new stream }, info, slot, aborted))
                 }
             }
             Error(Cancelled(_)) => return
@@ -314,7 +327,9 @@ async void httpTakeUnixUntil<A>(shared HttpServerCore<A> core, HttpUnixListening
                 }
                 var slot = HttpSlot { core = share core }
                 var info = HttpConnectionInfo { number = core.ids.fetchAdd(1) + 1, name = at.name.clone(), remoteAt = null, localAt = null }
-                connections.add(httpServeTaken(share core, HttpStream { inner = new stream }, info, slot))
+                var aborted = CancellationSource.linked(core.cut.token())
+                System.unixHangUpCancels(stream, aborted)
+                connections.add(httpServeTaken(share core, HttpStream { inner = new stream }, info, slot, aborted))
             }
             Error(Cancelled(_)) => return
             Error(_) => await Task.delay(10)
@@ -343,24 +358,29 @@ struct HttpSlot<A> : IDisposable where A : IHttpApplication {
 }
 
 // Serves a connection of a listener, which is counted open until it ends.
-async void httpServeTaken<A>(shared HttpServerCore<A> core, HttpStream stream, HttpConnectionInfo info, HttpSlot<A> slot) where A : IHttpApplication {
-    await httpServe(share core, stream, info)
+async void httpServeTaken<A>(shared HttpServerCore<A> core, HttpStream stream, HttpConnectionInfo info, HttpSlot<A> slot, CancellationSource aborted) where A : IHttpApplication {
+    await httpServe(share core, stream, info, aborted)
     _ = slot
 }
 
-// Serves the requests of one connection, one context for them all.
-async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpConnectionInfo info) where A : IHttpApplication {
+// Serves the requests of one connection, one context for them all. `aborted` is cancelled when
+// the client goes (the loop of the network tells of a listener's connection, choice 3433), when a
+// limit or a read or write that fails closes the connection, and when the stop's time runs out
+// (proposal 16): the connection then closes, and the request is not answered (choice 3437).
+async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpConnectionInfo info, CancellationSource aborted) where A : IHttpApplication {
     var options = core.options.connection
     var writing = HttpWriting.create(options)
     writing.closing = core.closing.token()
     var reading = HttpReading.create(options)
     reading.idle = CancellationSource.linked(core.closing.token())
-    var cell = new shared checked HttpCell { stream = stream, writing = writing, inApp = false }
-    var aborted = CancellationSource.linked(core.cut.token())
+    var gone = aborted.token()
+    var given = aborted.token()
+    var kept = aborted.token()
+    var cell = new shared checked HttpCell { stream = stream, writing = writing, inApp = false, abortion = aborted, aborted = kept, cut = core.cut.token(), byServer = false }
     var ctx = HttpContext {
         request = HttpServerRequest { reading = reading, cell = share cell, pathStart = 0, pathEnd = 0, queryStart = 0, queryEnd = 0, decoded = null },
         response = HttpServerResponse { cell = share cell, headers = HttpHeaders() },
-        connection = info, aborted = aborted.token(), stopping = core.stopping.token()
+        connection = info, aborted = given, stopping = core.stopping.token()
     }
     while true {
         Result<bool, IoError> head = Ok(false)
@@ -368,6 +388,12 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
             head = await ctx.request.reading.receiveHeadAsync(ref c.stream, ref c.writing, CancellationToken.None)
         }
         if head is not Ok(true) {
+            break
+        }
+        // A client gone before its request is served, with the request: the application is not
+        // asked.
+        if gone.isCancelled() && !core.cut.token().isCancelled() {
+            httpCountAborted(share core, ref ctx)
             break
         }
         ctx.request.found()
@@ -382,6 +408,9 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
         ref ctx.response.cell as c {
             go = await c.ended(done)
         }
+        if gone.isCancelled() {
+            httpCountAborted(share core, ref ctx)
+        }
         if !go {
             break
         }
@@ -393,6 +422,16 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
     }
 }
 
+// A request whose `aborted` was cancelled, counted when its client went before its answer was
+// whole: not when a limit of the server or its stop closed the connection.
+void httpCountAborted<A>(shared HttpServerCore<A> core, ref HttpContext ctx) where A : IHttpApplication {
+    ref ctx.response.cell as c {
+        if !c.byServer && !core.cut.token().isCancelled() && c.writing.answer != HttpAnswerState.Answered {
+            _ = core.aborted.fetchAdd(1)
+        }
+    }
+}
+
 // The stream and what goes to it, shared by the request (which reads from the stream and tells
 // the answer of the body) and the answer.
 struct HttpCell : IDisposable {
@@ -400,12 +439,56 @@ struct HttpCell : IDisposable {
     HttpWriting writing
     // The application is serving a request.
     bool inApp
+    // The source of `ctx.aborted` and its token; the server's `cut`, which cancels it when the
+    // stop's time has run out; `byServer` when a limit cancelled it.
+    CancellationSource abortion
+    CancellationToken aborted
+    CancellationToken cut
+    bool byServer
+
+    // Whether the request is not to be answered: its client went, or the connection was closed.
+    // A request the stop's time ran out for may still be answered in the second it is given
+    // (proposal 20).
+    bool gone(read this) {
+        return this.aborted.isCancelled() && (!this.cut.isCancelled() || !this.writing.open)
+    }
+
+    // After a read or a write: one that found the connection broken cancels `ctx.aborted`, as
+    // does a limit that closed it (proposal 16). `InvalidInput` is the program's, not the
+    // connection's.
+    void after(ref this, read Result<void, IoError> done) {
+        if done is Error(e) {
+            this.failed(e)
+        } else if this.writing.cut {
+            this.cancel(true)
+        }
+    }
+
+    void failed(ref this, read IoError e) {
+        if this.writing.cut {
+            this.cancel(true)
+        } else if e != IoError.InvalidInput {
+            this.cancel(false)
+        }
+    }
+
+    void cancel(ref this, bool byServer) {
+        if !this.aborted.isCancelled() {
+            this.byServer = byServer
+            this.abortion.cancel()
+        }
+        this.writing.open = false
+    }
 
     // What follows the application's return: an answer not begun is 200 with no body, one begun is
     // ended; an error is 500 before an answer is begun, and cuts the connection after; a
     // connection a limit closed is not answered. `false` when the connection is to close.
     async bool ended(ref this, Result<void, IoError> done) {
         this.inApp = false
+        if this.gone() {
+            this.writing.open = false
+            return false
+        }
         var empty = List<byte>()
         if done is Error(e) {
             if this.writing.answer == HttpAnswerState.NotBegun {
@@ -438,7 +521,7 @@ struct HttpCell : IDisposable {
     // A panic of the application unwinds through here: a request with no answer begun is answered
     // 500 with `connection: close`, written as the system takes it (choice 3425).
     void dispose(ref this) {
-        if !this.inApp || this.writing.answer != HttpAnswerState.NotBegun {
+        if !this.inApp || this.writing.answer != HttpAnswerState.NotBegun || this.gone() {
             return
         }
         this.writing.keep = false
@@ -559,11 +642,23 @@ public struct HttpServerRequest {
 
     // Reads the body into the block of the connection: `true` when it is whole, `false` when the
     // client has gone, a time limit ran out, or it is larger than `maxBodyBytes`, which is answered
-    // 413 (choice 3428). `body()` gives it then.
+    // 413 (choice 3428), each of which cancels `ctx.aborted`; `Cancelled` once the client has gone.
+    // `body()` gives it then.
     public async Result<bool, IoError> receiveBodyAsync(ref this) {
         ref this.cell as c {
+            if c.gone() {
+                return Error(IoError.Cancelled(Cancelled {}))
+            }
             this.reading.bodyAsked(c.writing)
-            return await this.reading.readBodyAsync(ref c.stream, ref c.writing, false, CancellationToken.None)
+            var whole = await this.reading.readBodyAsync(ref c.stream, ref c.writing, false, CancellationToken.None)
+            // A limit closed the connection: the time or the rate of the body, or its size,
+            // answered 413; or the client went, which the loop has told of already.
+            if whole is Ok(false) {
+                c.cancel(true)
+            } else if whole is Error(e) {
+                c.failed(e)
+            }
+            return whole
         }
     }
 
@@ -632,23 +727,38 @@ public struct HttpServerResponse {
     // Answers with a body of known length; `contentType` empty writes no `content-type`.
     public async Result<void, IoError> respondAsync(ref this, int status, read string contentType, read byte[] body) {
         ref this.cell as c {
+            if c.gone() {
+                return Error(IoError.Cancelled(Cancelled {}))
+            }
             try httpHeadersInto(this.headers, ref c.writing)
-            return await c.writing.respondAsync(ref c.stream, status, contentType, body, CancellationToken.None)
+            var done = await c.writing.respondAsync(ref c.stream, status, contentType, body, CancellationToken.None)
+            c.after(done)
+            return done
         }
     }
 
     // Starts an answer whose body is sent in parts: in chunks without `length`, as they are with it.
     public async Result<void, IoError> beginAsync(ref this, int status, read string contentType, long? length = null) {
         ref this.cell as c {
+            if c.gone() {
+                return Error(IoError.Cancelled(Cancelled {}))
+            }
             try httpHeadersInto(this.headers, ref c.writing)
-            return await c.writing.beginAsync(ref c.stream, status, contentType, length, CancellationToken.None)
+            var done = await c.writing.beginAsync(ref c.stream, status, contentType, length, CancellationToken.None)
+            c.after(done)
+            return done
         }
     }
 
     // Sends a part of the answer `beginAsync` started.
     public async Result<void, IoError> writeAsync(ref this, read byte[] part) {
         ref this.cell as c {
-            return await c.writing.writeAsync(ref c.stream, part, CancellationToken.None)
+            if c.gone() {
+                return Error(IoError.Cancelled(Cancelled {}))
+            }
+            var done = await c.writing.writeAsync(ref c.stream, part, CancellationToken.None)
+            c.after(done)
+            return done
         }
     }
 
@@ -656,14 +766,24 @@ public struct HttpServerResponse {
     // all sent, and the connection closes.
     public async Result<void, IoError> endAsync(ref this) {
         ref this.cell as c {
-            return await c.writing.endAsync(ref c.stream, CancellationToken.None)
+            if c.gone() {
+                return Error(IoError.Cancelled(Cancelled {}))
+            }
+            var done = await c.writing.endAsync(ref c.stream, CancellationToken.None)
+            c.after(done)
+            return done
         }
     }
 
     // Sends what is written of the answer now.
     public async Result<void, IoError> flushAsync(ref this) {
         ref this.cell as c {
-            return await c.writing.sendOutAsync(ref c.stream, CancellationToken.None)
+            if c.gone() {
+                return Error(IoError.Cancelled(Cancelled {}))
+            }
+            var done = await c.writing.sendOutAsync(ref c.stream, CancellationToken.None)
+            c.after(done)
+            return done
         }
     }
 
@@ -803,49 +923,52 @@ extern {
 // on macOS no higher than `kern.maxfilesperproc`, past which it refuses. `null` on Windows, which
 // has no such limit on sockets.
 long? httpConnectionsOfSystem() {
+    // The calls of the system are in the branch of the systems that have them: the functions of C
+    // a program calls are those of the branch of its own system.
     if OperatingSystem.isWindows() {
         return null
-    }
-    var resource = 7
-    if OperatingSystem.isMacOS() {
-        resource = 8
-    }
-    // A `struct rlimit`: the soft limit, then the hard one.
-    var limits = ulong[2]
-    if unsafe getrlimit(resource, (raw void)limits.pointer()) != 0 {
-        return HttpWindowsConnections
-    }
-    var hard = limits[1]
-    if OperatingSystem.isMacOS() {
-        // The name, ended by a zero.
-        var name = byte[21](0)
-        name[0..20].copyFrom("kern.maxfilesperproc".asBytes())
-        var most = int[1]
-        nint length = 4
-        if unsafe sysctlbyname((raw void)name.pointer(), (raw void)most.pointer(), ref length, null, 0) == 0 && most[0] > 0 && (ulong)most[0] < hard {
-            hard = (ulong)most[0]
+    } else {
+        var resource = 7
+        if OperatingSystem.isMacOS() {
+            resource = 8
         }
-    }
-    if limits[0] < hard {
-        var raised = ulong[2]
-        raised[0] = hard
-        raised[1] = limits[1]
-        if unsafe setrlimit(resource, (raw void)raised.pointer()) == 0 {
-            limits[0] = hard
+        // A `struct rlimit`: the soft limit, then the hard one.
+        var limits = ulong[2]
+        if unsafe getrlimit(resource, (raw void)limits.pointer()) != 0 {
+            return HttpWindowsConnections
         }
+        var hard = limits[1]
+        if OperatingSystem.isMacOS() {
+            // The name, ended by a zero.
+            var name = byte[21](0)
+            name[0..20].copyFrom("kern.maxfilesperproc".asBytes())
+            var most = int[1]
+            nint length = 4
+            if unsafe sysctlbyname((raw void)name.pointer(), (raw void)most.pointer(), ref length, null, 0) == 0 && most[0] > 0 && (ulong)most[0] < hard {
+                hard = (ulong)most[0]
+            }
+        }
+        if limits[0] < hard {
+            var raised = ulong[2]
+            raised[0] = hard
+            raised[1] = limits[1]
+            if unsafe setrlimit(resource, (raw void)raised.pointer()) == 0 {
+                limits[0] = hard
+            }
+        }
+        // A soft limit past the most macOS gives a process counts as that most; an endless one is
+        // held to what a long counts well.
+        var soft = limits[0]
+        if soft > hard {
+            soft = hard
+        }
+        long files = 1073741824
+        if soft < 1073741824 {
+            files = (long)soft
+        }
+        if files - HttpFilesKept < 1 {
+            return 1
+        }
+        return files - HttpFilesKept
     }
-    // A soft limit past the most macOS gives a process counts as that most; an endless one is
-    // held to what a long counts well.
-    var soft = limits[0]
-    if soft > hard {
-        soft = hard
-    }
-    long files = 1073741824
-    if soft < 1073741824 {
-        files = (long)soft
-    }
-    if files - HttpFilesKept < 1 {
-        return 1
-    }
-    return files - HttpFilesKept
 }

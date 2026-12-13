@@ -33,7 +33,7 @@ A server stands a scenario when, after each round of it:
 | answers | Requests in flight, every answer checked | |
 | fds | The server is started with 1,024 descriptors (`RLIMIT_NOFILE`), and 100 times as many clients hold connections open for two seconds; then each asks once, trying again when refused | Less than half a second of the processor in a second while its descriptors are taken: it must not spin |
 | reset | Connections reset (`SO_LINGER` 0) before a request, in the middle of one, while the answer is awaited, or in the middle of an answer of 1 MB (RESP) or of 2,000 answers (HTTP) | |
-| half | Requests, then the sending half closed | Every answer, then the close |
+| half | Requests, then the sending half closed | Every answer, then the close; an HTTP server may take the client for gone and close sooner, the answers that came checked (choice 3437) |
 | split | A byte at a time, answers read a byte at a time through the smallest receive buffer; in RESP a value of 1 MB sent in pieces of random size and read back a byte at a time | |
 | trickle | A byte at a time with up to 20 ms between bytes | |
 | noread | Clients ask for far more than they read and never read (RESP: GET of a value of 4 KB, as often as a gigabyte of answers takes; HTTP: 100,000 requests) | The memory it grows by stays bounded, and a plain client is answered beside them |
