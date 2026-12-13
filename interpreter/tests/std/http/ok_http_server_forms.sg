@@ -399,7 +399,8 @@ async Result<void, IoError> requests(int port, read Channel<string> told) {
 
 async Result<void, IoError> main() {
     var told = Channel<string>(4)
-    var server = HttpServer(Forms { told = told.sender() }, HttpServerOptions { stopOnSignals = false })
+    // A body of 1 MB at most, so that a body past it is quick to send.
+    var server = HttpServer(Forms { told = told.sender() }, HttpServerOptions { connection = HttpOptions { maxBodyBytes = 1048576 }, stopOnSignals = false })
     try server.listen("127.0.0.1:0")
     var stop = CancellationSource()
     var token = stop.token()

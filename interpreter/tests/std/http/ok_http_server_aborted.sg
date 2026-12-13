@@ -15,8 +15,8 @@ struct Waiter : IHttpApplication {
             return await ctx.response.respondAsync(200, "text/plain", "hi".asBytes())
         }
         if path == "/body" {
-            var whole = await ctx.request.receiveBodyAsync()
-            _ = await this.told.sendAsync($"/body: whole {whole is Ok(true)}, aborted {ctx.aborted.isCancelled()}".toString())
+            var whole = await wholeBody(ref ctx)
+            _ = await this.told.sendAsync($"/body: whole {whole is Ok(_)}, aborted {ctx.aborted.isCancelled()}".toString())
             return Ok()
         }
         var began = Instant.now()
@@ -30,6 +30,20 @@ struct Waiter : IHttpApplication {
         }
         _ = await this.told.sendAsync($"{path}: waited {waited is Ok}, soon {soon}, answered {answered is Ok}".toString())
         return answered
+    }
+}
+
+// The whole body, read from the stream into a list of the program's own.
+async Result<List<byte>, IoError> wholeBody(ref HttpContext ctx) {
+    var body = List<byte>()
+    var reader = ctx.request.bodyReader()
+    var buffer = byte[4096](0)
+    while true {
+        var n = try await reader.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            return Ok(body)
+        }
+        body.addAll(buffer[0..n])
     }
 }
 

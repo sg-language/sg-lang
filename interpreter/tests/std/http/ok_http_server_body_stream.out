@@ -24,4 +24,6 @@ before the body: HTTP/1.1 100 Continue
 /raised: 26 bytes, aborted false, the path read after: /raised
 continued: HTTP/1.1 200 OK, content-type: text/plain, connection: close, content-length: 8, , 26 bytes
 json: HTTP/1.1 200 OK, content-type: text/plain, connection: close, content-length: 9, , x + y = 5
+readJsonAsync in chunks: HTTP/1.1 200 OK, content-type: text/plain, connection: close, content-length: 10, , x * y = 20
+readJsonAsync, not a point: HTTP/1.1 400 Bad Request, content-type: text/plain, connection: close, content-length: 58, , $.x: must be a whole number (line 1, column 7), and 1 more
 aborted requests: 1

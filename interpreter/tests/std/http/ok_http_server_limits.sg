@@ -10,12 +10,12 @@ struct Limited : IHttpApplication {
     public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
         var path = ctx.request.path().clone()
         if path == "/body" {
-            var whole = try await ctx.request.receiveBodyAsync()
-            _ = await this.told.sendAsync($"the body came whole: {whole}".toString())
-            if !whole {
-                return Ok()
+            var whole = await wholeBody(ref ctx)
+            _ = await this.told.sendAsync($"the body came whole: {whole is Ok(_)}".toString())
+            if whole is Ok(body) {
+                return await ctx.response.respondAsync(200, "text/plain", $"{body.length()} bytes".toString().asBytes())
             }
-            return await ctx.response.respondAsync(200, "text/plain", $"{ctx.request.body().length()} bytes".toString().asBytes())
+            return Ok()
         }
         if path == "/large" {
             var body = List<byte>.repeat('x', LargeBytes)
@@ -24,6 +24,20 @@ struct Limited : IHttpApplication {
             return sent
         }
         return await ctx.response.respondAsync(200, "text/plain", "hi".asBytes())
+    }
+}
+
+// The whole body, read from the stream into a list of the program's own.
+async Result<List<byte>, IoError> wholeBody(ref HttpContext ctx) {
+    var body = List<byte>()
+    var reader = ctx.request.bodyReader()
+    var buffer = byte[4096](0)
+    while true {
+        var n = try await reader.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            return Ok(body)
+        }
+        body.addAll(buffer[0..n])
     }
 }
 

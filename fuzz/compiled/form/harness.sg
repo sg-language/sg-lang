@@ -190,7 +190,7 @@ export int sgFuzz(nint length) {
         body = 1048576
     }
     var stream = Given { input = bytes, at = 1, step = step, written = 0, failAfter = -1 }
-    var connection = HttpOptions { headTimeout = 2000, bodyTimeout = 2000, idleTimeout = 2000 }
+    var connection = HttpOptions { headTimeout = 2000, idleTimeout = 2000 }
     var app = Forms { options = options, reading = (int)((how >> 3) & 3), body = body }
     serve(app, stream, connection).wait()
     return 0

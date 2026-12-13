@@ -16,15 +16,15 @@ and its errors, its time limits and its cancellation are those of every other ta
 
 A request is read where it lies. The method, the target and each header are places in the connection's block,
 found once and never copied, so a request costs nothing to read beyond the bytes that came. The block starts at
-4 KB and grows only as far as a head, or a body read whole, needs; once the request is answered it goes back to
-4 KB, so a connection that stays open keeps nothing of a large request. A read of a head, or of a body in chunks, is
+4 KB and grows only as far as a head needs, never for a body, which is read as a stream; once the request is
+answered it goes back to 4 KB, so a connection that stays open keeps nothing of a large request. A read of a head, or of a body in chunks, is
 given 1 KB of room at least, so a body in small chunks does not come in reads of a few bytes. `conn.request()`
 lends that view, an `HttpRequest`, until the connection reads again; the compiler holds a program to it.
 
 The module does the parts of HTTP/1.1 that a server gets wrong when each writes them again: it keeps
 connections open (1.0 and 1.1, `Connection: close`), answers pipelined requests in order and sends their
-answers together, reads a body of `Content-Length` bytes or in chunks, sends `100 Continue` once the body is
-asked for, lets go of a body nobody read before the next request, and writes `date` and `content-length`
+answers together, gives a body of `Content-Length` bytes or in chunks as a stream, sends `100 Continue` once the
+body is read, lets go of a body nobody read before the next request, and writes `date` and `content-length`
 itself. What is malformed, ambiguous or too large it answers itself, and closes the connection.
 
 ```sg
@@ -256,22 +256,22 @@ and writes the answer at once; a program does not make one, the server gives it.
 ## `HttpServerRequest`
 
 As [`HttpRequest`](#httprequest): `method()`, `target()`, `host()`, `minorVersion()`, `header(name)`,
-`headerCount()`, `headerName(i)`, `headerValue(i)`, `hasBody()`, `body()`, read where they lie; and:
+`headerCount()`, `headerName(i)`, `headerValue(i)`, `hasBody()`, read where they lie; and:
 
 | Signature | What it does |
 |---|---|
 | `read string path(read this)` | The path, its escapes decoded but `%2F`, which stays, so that a decoded `/` never makes two segments of one; as written when it decodes to what is not UTF-8; `/` for a whole URL with no path, empty for `*` |
 | `string? query(read this, read string name)` | The value of the first `name=value` of the query with that name, both decoded, `+` a space; `null` when there is none |
-| `async Result<bool, IoError> receiveBodyAsync(ref this)` | Reads the body into the block: `true` when it is whole; `false` when the client has gone, `bodyTimeout` or the rate ran out, or it is over its limit, answered 413, each of which cancels `ctx.aborted`; `Cancelled` once the client has gone. `body()` gives it then; a panic after `bodyReader()` has read |
-| `HttpBodyReader bodyReader(ref this)` | The body as a stream, lent from the request, of any length up to its limit; a panic once the body was read whole |
+| `HttpBodyReader bodyReader(ref this)` | The body as a stream, lent from the request, of any length up to its limit: the one way a body is read, as in Kestrel. A program that wants the whole body reads it into a list of its own |
+| `async Result<T, JsonError> readJsonAsync<T>(ref this, JsonOptions options = JsonOptions {}) where T : IDecodable, ISendable` | Reads the body as the JSON of one `T`, through `Json.decodeFromAsync` over `bodyReader()`, so that only the value is held, `options.maxBytes` (1 MiB unless said) bounding it. An error of the stream is `JsonErrorKind.Read`, and closes the connection as a read of `bodyReader()` does; a text that is not JSON, or not a `T`, is the error `Json.decodeBytes` gives, for the program to answer. The type the request says is not looked at |
 | `void setMaxBodyBytes(ref this, long? bytes)` | Sets the most bytes of this request's body in place of `maxBodyBytes`, as an endpoint that takes uploads does; `null` for no limit, the rate still held. A panic once the body is read |
-| `async Result<bool, IoError> receiveFormAsync(ref this, HttpFormOptions options = HttpFormOptions {})` | Reads the body as a form of `application/x-www-form-urlencoded`, decoded where it lies: `true` when it is read; `false` when it was answered 415 (another type, or a charset other than UTF-8), 413 (past the body's limit or one of `options`) or 400 (a name or a value that is not UTF-8), or the client went or a time ran out, each of which closes the connection and cancels `ctx.aborted`. A request without a body or a type has an empty form; a type it gives must be a form's without a body too |
-| `HttpForm form(read this)` | The form `receiveFormAsync` read, lent from the request; a panic before. `body()` is a panic after it, since the form is decoded over the body |
-| `HttpMultipartReader multipartReader(ref this, HttpFormOptions options = HttpFormOptions {})` | The body as `multipart/form-data`, a stream of parts lent from the request; a panic once the body was read whole |
+| `async Result<bool, IoError> receiveFormAsync(ref this, HttpFormOptions options = HttpFormOptions {})` | Reads the body as a form of `application/x-www-form-urlencoded`, as a stream into a block of the form's own, `maxTextBytes` at most, and decodes it there: `true` when it is read; `false` when it was answered 415 (another type, or a charset other than UTF-8), 413 (past the body's limit or one of `options`) or 400 (a name or a value that is not UTF-8, or chunks that break HTTP), or the client went or a rate ran out, each of which closes the connection and cancels `ctx.aborted`. A request without a body or a type has an empty form; a type it gives must be a form's without a body too. A panic once a part of the body was read as a stream |
+| `HttpForm form(read this)` | The form `receiveFormAsync` read, lent from the request; a panic before |
+| `HttpMultipartReader multipartReader(ref this, HttpFormOptions options = HttpFormOptions {})` | The body as `multipart/form-data`, a stream of parts lent from the request; a panic once the body was read as a form |
 
-A body read as a stream comes as the client sends it, through a buffer of the program's, so a body of any size
-takes no more memory than the buffer; the block of the connection is not grown for it. Its reads are held to
-`minBodyRate` and not to `bodyTimeout`, so an upload of a gigabyte at 10 MB a second is not cut however long it takes.
+A body comes as the client sends it, through a buffer of the program's, so a body of any size takes no more memory
+than the buffer; the block of the connection is not grown for it. Its reads are held to `minBodyRate` and to no time
+of their own, so an upload of a gigabyte at 10 MB a second is not cut however long it takes.
 The answer may be begun before it and written between two reads, and `ctx.aborted` given to each read, beside the
 reader:
 
@@ -332,8 +332,63 @@ of its body is read and let go of before the next request on the connection, hel
 is let go of part by part, as it comes, not gathered in memory. When the connection closes after the answer instead,
 what comes of the body is read and let go of until the client stops for 100 ms (2 s and 1 MB at most), so that the
 reset of a socket closed on bytes not read does not take the answer from the client. The head stays
-where it lies, so `path()` and the headers are read after the body too. `Json.decodeFromAsync<T>(ref body)` reads
-JSON from it.
+where it lies, so `path()` and the headers are read after the body too. `readJsonAsync<T>()` reads JSON from it:
+
+```sg
+struct Point : IDecodable {
+    int x
+    int y
+}
+
+struct Sum : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        match await ctx.request.readJsonAsync<Point>() {
+            Ok(p) => return await ctx.response.respondAsync(200, "text/plain", $"{p.x + p.y}".toString().asBytes())
+            Error(e) => {
+                if e.kind is Read(_) {
+                    // The connection is closed: too large, too slow, or its client went.
+                    return Ok()
+                }
+                return await ctx.response.respondAsync(400, "text/plain", $"{e}".toString().asBytes())
+            }
+        }
+    }
+}
+
+// A client that sends a point and reads the sum, so that the example ends.
+async Result<void, IoError> ask(int port, CancellationSource stop) {
+    var client = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    try await client.writeBytesAsync("POST /sum HTTP/1.1\r\nHost: here\r\nConnection: close\r\nContent-Length: 16\r\n\r\n{\"x\": 2, \"y\": 3}".asBytes())
+    var got = List<byte>()
+    var buffer = byte[4096](0)
+    while true {
+        var n = try await client.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            break
+        }
+        got.addAll(buffer[0..n])
+    }
+    var text = string.fromUtf8(got[..]) ?? ""
+    print(text.endsWith("\r\n\r\n5"))
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var server = HttpServer(Sum {}, HttpServerOptions { stopOnSignals = false })
+    try server.listen("127.0.0.1:0")
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = ask(server.ports()[0], stop)
+    try await server.runAsync(token)
+    try await client
+    return Ok()
+}
+```
+
+```text
+true
+```
 
 ## `HttpBodyReader`
 
@@ -343,8 +398,8 @@ token = None)` reads bytes of the body into `buffer`, at least one while there a
 
 ## Forms and files
 
-A form of `application/x-www-form-urlencoded` is read whole, up to the body's limit, and decoded where it lies in
-the block: its names and values are lent from the request, with no copy. A body of `multipart/form-data` is read as a
+A form of `application/x-www-form-urlencoded` is read from the body as a stream into a block of its own, up to
+`maxTextBytes` and the body's limit, and decoded there: its names and values are lent from the request. A body of `multipart/form-data` is read as a
 stream of parts: `nextAsync()` moves to the next and reads its headers, and its body is read as a stream, so a file
 of any size up to the body's limit passes through the program's buffer and is never held; `readTextAsync()` reads a
 part that is a field as text, up to its limit.
@@ -503,7 +558,7 @@ for may still be answered in the second it is given.
 | `HttpConnection<S>(S stream, HttpOptions options = HttpOptions {})`, `where S : IStream` | A connection over `stream`, which it owns, with the limits of `options` |
 | `async Result<bool, IoError> receiveHeadAsync(ref this, read CancellationToken token = None)` | Reads the head of the next request: `true` when there is one; `false` when the client has gone, a time limit ran out, or the request was refused |
 | `HttpRequest<S> request(read this)` | The request being served, where it lies; a panic when none is |
-| `async Result<bool, IoError> receiveBodyAsync(ref this, read CancellationToken token = None)` | Reads its body whole into the block, sending `100 Continue` first if the client waits for it; `false` as above, or when the body is over `maxBodyBytes` (answered 413) |
+| `HttpConnectionBodyReader<S> bodyReader(ref this)` | The body of the request being served as a stream, lent from the connection, as `HttpServer`'s; a panic when no request is being served |
 | `Result<void, IoError> addHeader(ref this, read string name, read string value)` | A header of the next answer; `InvalidInput` for a name that is not a token, a value with a line break or another control byte, or `content-length`, `transfer-encoding`, `connection` and `date`, which the module writes |
 | `async Result<void, IoError> respondAsync(ref this, int status, read string contentType, read byte[] body, read CancellationToken token = None)` | Answers with a body of known length; `contentType` empty writes none; `InvalidInput` for a type with a line break |
 | `async Result<void, IoError> beginAsync(ref this, int status, read string contentType, long? length = null, read CancellationToken token = None)` | Starts an answer sent in parts: of `length` bytes with `content-length`, or, without it, in chunks, or for HTTP/1.0 until the connection closes |
@@ -515,7 +570,7 @@ for may still be answered in the second it is given.
 | `async Result<void, IoError> closeAsync(this)` | Sends the answers that wait, within `minAnswerRate`, then closes the stream; the first error of the two. An answer begun and not ended is cut where it stands |
 
 Each has a version that waits on the thread, without `Async` and without a token: `receiveHead`,
-`receiveBody`, `respond`, `begin`, `write`, `end`, `flush`, `close`. They have no time limits, since a blocking call of
+`respond`, `begin`, `write`, `end`, `flush`, `close`, and the body reader's `readBytes`. They have no time limits, since a blocking call of
 the network has none to give them.
 
 An answer begun with a length says `content-length`, has no chunks, and keeps the connection,
@@ -529,7 +584,7 @@ they lie, after what waits before them (in chunks, the size of the chunk), in on
 without being copied into the connection's block; the waiting versions do the same.
 
 A request that is not answered before the next is received is a panic, as is an answer to no request, a
-second answer, or a body asked for after the answer: each is a mistake in the program, and the client would
+second answer, or a form asked for after the answer: each is a mistake in the program, and the client would
 wait for an answer that never comes. A status is 200 to 999 (an answer of 1xx is the module's), and a 204 or
 304 has no body.
 
@@ -551,8 +606,7 @@ What `conn.request()` gives: a view of the request in the connection's block, `H
 | `read byte[]? header(read this, read string name)` | The value of the first header of this name, in any case, without the spaces around it; `null` when there is none |
 | `nint headerCount(read this)` | How many headers there are |
 | `read string headerName(read this, nint i)`, `read byte[] headerValue(read this, nint i)` | Header `i`, in the order they came |
-| `bool hasBody(read this)` | Whether a body comes, of a length or in chunks |
-| `read byte[] body(read this)` | The body, once `receiveBodyAsync` has read it; empty for a request without one; a panic before |
+| `bool hasBody(read this)` | Whether a body comes, of a length or in chunks; `conn.bodyReader()` reads it |
 
 A header's value is bytes, not text: HTTP lets it hold bytes that are not UTF-8, and `string.fromUtf8(value)`
 makes text of it where the program wants text. The method and the target are text, since the module has
@@ -562,19 +616,32 @@ A view lasts until the connection reads again: to read the body, the view is let
 after.
 
 ```sg nocheck
-if conn.request().hasBody() {
-    if !try await conn.receiveBodyAsync() {
-        return Ok()
+var body = List<byte>()
+var reader = conn.bodyReader()
+var buffer = byte[16384](0)
+while true {
+    var n = try await reader.readBytesAsync(ref buffer[..])
+    if n == 0 {
+        break
     }
+    body.addAll(buffer[0..n])
 }
 var req = conn.request()
-var size = req.body().length()
 ```
+
+## `HttpConnectionBodyReader`
+
+`IAsyncReader` and `IReader`: `readBytesAsync(ref buffer, token = None)` and `readBytes(ref buffer)` read bytes of
+the body into `buffer`, at least one while there are more, and 0 at its end; `readBytes` waits on the thread,
+without the rate. `conn.bodyReader()` gives one, lent from the connection. A body past `maxBodyBytes` gives
+`IoError.TooLong` and is answered 413 when no answer has begun, chunks that break HTTP `InvalidData` and 400, a
+body slower than its rate `Cancelled`, a client that closed before its end `ConnectionReset`; each closes the
+connection. A read of a body in chunks, or at its end, is given 1 KB of room at least.
 
 ## What the module refuses
 
-Each is answered, with `connection: close`, and the connection closed; `receiveHeadAsync` (or
-`receiveBodyAsync`) gives `false` and `refused()` the status. They are the ways a request is smuggled past a
+Each is answered, with `connection: close`, and the connection closed; `receiveHeadAsync` gives `false`, a
+read of the body an error, and `refused()` the status. They are the ways a request is smuggled past a
 proxy in front of a server, and the ways a client makes a server hold more than it should:
 
 | Request | Answer |
@@ -588,7 +655,7 @@ proxy in front of a server, and the ways a client makes a server hold more than 
 | A line that ends in a line feed alone among lines that end in `\r\n`, or the other way round, in a head; a line of chunks (a size, the end of a chunk's data, a trailer, the last line) that does not end in `\r\n` | 400 |
 | A request line that has not ended within `maxRequestLineBytes` (8 KB) or `maxHeadBytes` | 414 |
 | A head over `maxHeadBytes` (32 KB), or more than `maxHeaders` headers (100) | 431 |
-| A body over `maxBodyBytes` (1 MB), when it is asked for | 413 |
+| A body over `maxBodyBytes` (30,000,000 bytes), when it is read | 413 |
 | `CONNECT` | 501 |
 | A version that is not 1.x | 505 |
 
@@ -609,9 +676,8 @@ whose body was not read to its end, a multipart's epilogue or the last chunk amo
 | `int maxHeadBytes` | 32768 | The most bytes of the request line and the headers: 414 past it while the request line goes on, 431 after |
 | `int maxRequestLineBytes` | 8192 | The most bytes of the request line, its line feed counted: 414 past it |
 | `int maxHeaders` | 100 | The most headers |
-| `long maxBodyBytes` | 1048576 | The most bytes of a body; `HttpServer`'s `ctx.request.setMaxBodyBytes` sets it for one request |
+| `long maxBodyBytes` | 30000000 | The most bytes of a body, read as a stream; `HttpServer`'s `ctx.request.setMaxBodyBytes` sets it for one request |
 | `int headTimeout` | 30000 | Milliseconds a head may take from its first byte, counted once however slowly the rest comes; 0 for none |
-| `int bodyTimeout` | 0 | Milliseconds a body read whole may take from when it is first read, counted once however slowly it comes, also when nobody reads it and the module lets it go before the next request; 0 for none but the rate. A body read as a stream is held to the rate alone |
 | `int minBodyRate` | 240 | The fewest bytes a second a body comes in once `bodyRateGrace` has passed; 0 for none |
 | `int bodyRateGrace` | 5000 | Milliseconds of waiting for a body before `minBodyRate` is held to |
 | `int minAnswerRate` | 240 | The fewest bytes a second the client takes an answer in once `answerRateGrace` has passed; 0 for none |
@@ -622,11 +688,11 @@ A rate is counted over the time the reads of a body, or the writes of an answer,
 the time the program takes between two of them, as Kestrel counts it: each wait may last until the bytes so far
 would come at the rate, the grace at least. With a rate to keep, an answer's large part is sent 64 KB at a time,
 so that a client that takes it in slowly is let go of by what it took, at most 64 KB behind the rate. 240 bytes a
-second, after 5 s, is what Kestrel asks, and so are 30 s for a head and no time for a whole body but the rate; 130 s of waiting is longer than the 60 s after which the common balancers
-close a connection they keep to a server, so that the server does not close one the balancer is about to use.
-A body is 1 MB at most, where Kestrel takes 30,000,000 bytes: Kestrel's limit is on a stream, while a body read
-whole here is held in the connection's block, so that a larger limit would let each client hold that much memory.
-A body read as a stream takes no more than its buffer, and an endpoint that takes uploads sets its own limit.
+second, after 5 s, is what Kestrel asks, and so are 30 s for a head, no time for a body but the rate, and a body of
+30,000,000 bytes at most; 130 s of waiting is longer than the 60 s after which the common balancers close a
+connection they keep to a server, so that the server does not close one the balancer is about to use. A body is
+read as a stream alone, as in Kestrel, so it takes no more memory than the program's buffer whatever its limit; a
+program that wants it whole gathers it in a list of its own, and an endpoint that takes uploads sets its own limit.
 
 When a time limit of the module runs out, or a client falls under a rate, the connection is closed with no answer: the next call gives
 `false`, or an answer that could not be sent is let go of. When the token a call is given is cancelled, the
@@ -681,10 +747,8 @@ async Result<void, HttpClientError> orders(Url shop, CancellationToken token) {
 async Result<void, IoError> serve(TcpStream stream) {
     var conn = HttpConnection(stream)
     while try await conn.receiveHeadAsync() {
-        _ = try await conn.receiveBodyAsync()
+        var body = try await wholeBody(ref conn)
         if conn.request().method() is Post {
-            var body = List<byte>()
-            body.addAll(conn.request().body())
             try await conn.respondAsync(200, "application/json", body[..])
         } else if conn.request().target() == "/orders/42" {
             try await conn.respondAsync(200, "application/json", "{\"id\": 42, \"name\": \"tea\"}".asBytes())
@@ -694,6 +758,20 @@ async Result<void, IoError> serve(TcpStream stream) {
     }
     try await conn.closeAsync()
     return Ok()
+}
+
+// The whole body of the request being served, read from the stream.
+async Result<List<byte>, IoError> wholeBody(ref HttpConnection<TcpStream> conn) {
+    var body = List<byte>()
+    var reader = conn.bodyReader()
+    var buffer = byte[16384](0)
+    while true {
+        var n = try await reader.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            return Ok(body)
+        }
+        body.addAll(buffer[0..n])
+    }
 }
 
 async Result<void, IoError> main() {
@@ -822,14 +900,28 @@ async Result<void, IoError> serve(TcpStream stream) {
     var conn = HttpConnection(stream)
     while try await conn.receiveHeadAsync() {
         var chunked = conn.request().header("transfer-encoding") is not null
-        _ = try await conn.receiveBodyAsync()
         var body = List<byte>()
         body.addAll($"in chunks {chunked}\n".toString().asBytes())
-        body.addAll(conn.request().body())
+        var sent = try await wholeBody(ref conn)
+        body.addAll(sent[..])
         try await conn.respondAsync(200, "text/plain", body[..])
     }
     try await conn.closeAsync()
     return Ok()
+}
+
+// The whole body of the request being served, read from the stream.
+async Result<List<byte>, IoError> wholeBody(ref HttpConnection<TcpStream> conn) {
+    var body = List<byte>()
+    var reader = conn.bodyReader()
+    var buffer = byte[16384](0)
+    while true {
+        var n = try await reader.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            return Ok(body)
+        }
+        body.addAll(buffer[0..n])
+    }
 }
 
 async Result<void, IoError> main() {

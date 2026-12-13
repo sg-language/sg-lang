@@ -1,7 +1,7 @@
 //! The reference server of the conformance comparison (choices 1772, 1794): hyper 1's server of
 //! HTTP/1.1 answering every request 200 with `METHOD TARGET 1.MINOR host 'HOST' body LENGTH`, the
 //! body read only for a target that starts with `/body`, as `../echo.sg` answers it, with the
-//! limits of SG's module where hyper has them: a head of 8 KB, 100 headers, a body of 1 MB.
+//! limits of SG's module where hyper has them: a head of 8 KB, 100 headers, a body of 30,000,000 bytes.
 //!
 //!     echo PORT
 
@@ -17,7 +17,8 @@ use hyper_util::rt::TokioIo;
 use std::convert::Infallible;
 use tokio::net::TcpListener;
 
-const LIMIT: usize = 1 << 20;
+// The most bytes of a body, as `HttpOptions.maxBodyBytes` has it: Kestrel's 30,000,000.
+const LIMIT: usize = 30_000_000;
 
 fn refusal(status: StatusCode) -> Response<Full<Bytes>> {
     let text = status.canonical_reason().unwrap_or("");

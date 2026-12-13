@@ -11,14 +11,12 @@ async Result<void, IoError> serve(TcpStream stream) {
         if conn.request().target().startsWith("/body") {
             reads = true
         }
-        if reads && !try await conn.receiveBodyAsync() {
+        var body = List<byte>()
+        if reads && !try await receiveWhole(ref conn, ref body) {
             break
         }
         var req = conn.request()
-        var length = 0
-        if reads {
-            length = (int)req.body().length()
-        }
+        var length = (int)body.length()
         var host = string.fromUtf8(req.host()) ?? "(not UTF-8)"
         var text = $"{req.method()} {req.target()} 1.{req.minorVersion()} host '{host}' body {length}".toString()
         try await conn.respondAsync(200, "text/plain", text.asBytes())
@@ -156,8 +154,8 @@ async Result<void, IoError> main() {
     try await run(listener, "a header too long", wide)
     try await run(listener, "a head of 20 KB", roomy)
     try await run(listener, "too many headers", many)
-    try await run(listener, "a body too large", "POST /body HTTP/1.1\r\nHost: a\r\nContent-Length: 2000000\r\n\r\n".asBytes())
-    try await run(listener, "chunks too large", "POST /body HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n100001\r\n".asBytes())
+    try await run(listener, "a body too large", "POST /body HTTP/1.1\r\nHost: a\r\nContent-Length: 30000001\r\n\r\n".asBytes())
+    try await run(listener, "chunks too large", "POST /body HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n1c9c381\r\n".asBytes())
     try await run(listener, "a chunk size that is not hex", "POST /body HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n".asBytes())
     try await run(listener, "a chunk size too large to hold", "POST /body HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffffff1\r\nhi\r\n".asBytes())
     try await run(listener, "a chunk longer than it said", "POST /body HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nabc\r\n0\r\n\r\n".asBytes())
@@ -166,7 +164,7 @@ async Result<void, IoError> main() {
     try await run(listener, "the largest chunk size after a chunk", "POST /body HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nA\r\n7fffffffffffffff\r\nBBBB".asBytes())
     try await run(listener, "the largest chunk size after a chunk, let go of", "POST /skip HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nA\r\n7fffffffffffffff\r\nBBBB".asBytes())
     try await run(listener, "sixteen f after a chunk", "POST /body HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nA\r\nffffffffffffffff\r\nBBBB".asBytes())
-    try await run(listener, "zeros in front of a chunk size past the limit", "POST /body HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nA\r\n000000000000000000000000100000\r\nBBBB".asBytes())
+    try await run(listener, "zeros in front of a chunk size past the limit", "POST /body HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nA\r\n0000000000000000000000001c9c380\r\nBBBB".asBytes())
     // A line feed alone among lines of `\r\n`, in a head or in the lines of chunks, where a server
     // or a proxy before this one may end a line and this one would not: refused (2618). A head
     // whose lines all end in a line feed alone is taken, as above.
@@ -178,4 +176,27 @@ async Result<void, IoError> main() {
     try await run(listener, "the last chunk ended by line feeds alone", "POST /body HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nA\r\n0\n\n".asBytes())
     try await run(listener, "chunks of line feeds, let go of", "POST /skip HTTP/1.1\nHost: a\nTransfer-Encoding: chunked\n\n1\nA\n0\n\nGET /second HTTP/1.1\nHost: a\nConnection: close\n\n".asBytes())
     return Ok()
+}
+
+// The whole body into `body`, read from the stream: `false` when a limit or the client closed the
+// connection.
+async Result<bool, IoError> receiveWhole<S>(ref HttpConnection<S> conn, ref List<byte> body) where S : IStream {
+    var reader = conn.bodyReader()
+    var buffer = byte[4096](0)
+    while true {
+        match await reader.readBytesAsync(ref buffer[..]) {
+            Ok(n) => {
+                if n == 0 {
+                    return Ok(true)
+                }
+                body.addAll(buffer[0..n])
+            }
+            Error(e) => {
+                if e == IoError.TooLong || e == IoError.InvalidData || e == IoError.ConnectionReset || e is Cancelled(_) {
+                    return Ok(false)
+                }
+                return Error(e)
+            }
+        }
+    }
 }

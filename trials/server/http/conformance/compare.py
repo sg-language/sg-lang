@@ -84,8 +84,8 @@ def cases():
         ("a target too long", long_target),
         ("a header too long", wide),
         ("too many headers", many),
-        ("a body too large", b"POST /body HTTP/1.1\r\nHost: a\r\nContent-Length: 2000000\r\n\r\n"),
-        ("chunks too large", b"POST /body HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n100001\r\n"),
+        ("a body too large", b"POST /body HTTP/1.1\r\nHost: a\r\nContent-Length: 30000001\r\n\r\n"),
+        ("chunks too large", b"POST /body HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n1c9c381\r\n"),
         ("a chunk size that is not hex", b"POST /body HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n"),
         ("a chunk longer than it said", b"POST /body HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nabc\r\n0\r\n\r\n"),
         # More than the golden test has: ways requests are smuggled.
