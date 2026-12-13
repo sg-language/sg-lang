@@ -1,0 +1,13 @@
+// A server keeps at least one connection: `maxConnections` below 1 is a panic where the server is
+// made, as a rate below 0 is.
+
+struct Hello : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        return await ctx.response.respondAsync(200, "text/plain", "hello".asBytes())
+    }
+}
+
+void main() {
+    var server = HttpServer(Hello {}, HttpServerOptions { maxConnections = 0 })
+    print(server.connectionLimit())
+}

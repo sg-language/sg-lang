@@ -12,8 +12,11 @@ whose answer takes no token (proposals 1 and 15); `runAsync` takes a token alway
 program says not (proposal 4); the limits of proposal 9 are set again; a request's token is cancelled when its client
 goes (proposal 16); the stop is proposal 20's; the body is read as a stream or in two steps whole (proposal 17); and
 the first slice is three pull requests, the first built: the server, its context, TCP and the machine's sockets,
-`serveConnectionAsync`, errors and panics, and the stop. Proposals 6 and 11 wait for the measurements before the
-preview. The other proposals stand as written.*
+`serveConnectionAsync`, errors and panics, and the stop. The second built the limits of proposals 9 and 10
+([choices 3430 to 3432](../../decisions/2026-12-13.md#the-limits-of-the-server)): the rates named as Kestrel names
+them, each with its own grace; a number of connections past the system's held to it; 16384 on Windows; and each
+wait given its time by the rate, without the heartbeat of proposal 9, which waits for the measurements. Proposals 6
+and 11 wait for the measurements before the preview. The other proposals stand as written.*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The server](#the-server) ·

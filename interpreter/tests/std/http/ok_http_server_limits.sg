@@ -1,0 +1,202 @@
+// The limits of `HttpServer` (choices 3426, 3430 to 3432). Past `maxConnections` a connection is
+// taken and closed at once, and counted; one that ends gives its place back. A number past what
+// the system allows is held to it. A body that comes slower than `minBodyRate` once its grace has
+// passed closes the connection with no answer, and an answer the client takes in slower than
+// `minAnswerRate` is cut.
+
+struct Limited : IHttpApplication {
+    Sender<string> told
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var path = ctx.request.path().clone()
+        if path == "/body" {
+            var whole = try await ctx.request.receiveBodyAsync()
+            _ = await this.told.sendAsync($"the body came whole: {whole}".toString())
+            if !whole {
+                return Ok()
+            }
+            return await ctx.response.respondAsync(200, "text/plain", $"{ctx.request.body().length()} bytes".toString().asBytes())
+        }
+        if path == "/large" {
+            var body = List<byte>.repeat('x', LargeBytes)
+            var sent = await ctx.response.respondAsync(200, "text/plain", body[..])
+            _ = await this.told.sendAsync("the large answer ended")
+            return sent
+        }
+        return await ctx.response.respondAsync(200, "text/plain", "hi".asBytes())
+    }
+}
+
+const nint LargeBytes = 16777216
+
+// What the server sends until it closes, the `date` line left out.
+async Result<string, IoError> readAll(ref TcpStream conn) {
+    var all = List<byte>()
+    var buffer = byte[4096](0)
+    while true {
+        var n = try await conn.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            break
+        }
+        all.addAll(buffer[0..n])
+    }
+    return Ok(shown(all))
+}
+
+// One answer, read until its body `ending` has come.
+async Result<string, IoError> readUntil(ref TcpStream conn, read string ending) {
+    var all = List<byte>()
+    var buffer = byte[4096](0)
+    while !(string.fromUtf8(all[..]) ?? "").endsWith(ending) {
+        var n = try await conn.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            break
+        }
+        all.addAll(buffer[0..n])
+    }
+    return Ok(shown(all))
+}
+
+string shown(read List<byte> all) {
+    var text = string.fromUtf8(all[..]) ?? "?"
+    var lines = List<string>()
+    for line in text.split("\r\n") {
+        if !line.startsWith("date:") {
+            lines.add(line.clone())
+        }
+    }
+    return string.join(", ", lines)
+}
+
+async Result<TcpStream, IoError> send(int port, read string request) {
+    var conn = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    try await conn.writeBytesAsync(request.asBytes())
+    return Ok(conn)
+}
+
+const string Get = " HTTP/1.1\r\nhost: x\r\n\r\n"
+
+// Gives how many tries after the first went were refused too, the server not having seen it go
+// yet.
+async Result<long, IoError> crowding(int port, CancellationSource stop) {
+    var first = try await send(port, $"GET /hi{Get}".toString())
+    print(try await readUntil(ref first, "hi"))
+    var second = try await send(port, $"GET /hi{Get}".toString())
+    print(try await readUntil(ref second, "hi"))
+    var third = try await send(port, $"GET /hi{Get}".toString())
+    // Closed with its request unread, which the client may hear as a reset.
+    var answered = false
+    if await readAll(ref third) is Ok(text) {
+        answered = text.length() > 0
+    }
+    print($"the third, past the limit, was answered: {answered}".toString())
+    // The first ends, and its place is given back once the server sees it go.
+    _ = first
+    var tries = 0
+    long turnedAway = 0
+    while true {
+        tries += 1
+        // A try refused may be closed with its request unread, which the client may hear as a reset.
+        var answer = ""
+        match await send(port, $"GET /hi{Get}".toString()) {
+            Ok(again) => {
+                var conn = again
+                answer = await readUntil(ref conn, "hi") ?? ""
+            }
+            Error(_) => {}
+        }
+        if answer.endsWith("hi") {
+            print($"once the first went: {answer}".toString())
+            break
+        }
+        turnedAway += 1
+        if tries == 100 {
+            print("the place of the first was never given back")
+            break
+        }
+        await Task.delay(20)
+    }
+    _ = second
+    stop.cancel()
+    return Ok(turnedAway)
+}
+
+async Result<void, IoError> slowly(int port, CancellationSource stop, Channel<string> told) {
+    // A body all at once is read.
+    var quick = try await send(port, "POST /body HTTP/1.1\r\nhost: x\r\ncontent-length: 2000\r\n\r\n")
+    try await quick.writeBytesAsync(List<byte>.repeat('b', 2000)[..])
+    print(await told.receiveAsync() ?? "")
+    print(try await readUntil(ref quick, "bytes"))
+    // A body of 20 bytes every 50 milliseconds, 400 bytes a second, where 1000 are asked for once
+    // 300 milliseconds have passed.
+    var slow = try await send(port, "POST /body HTTP/1.1\r\nhost: x\r\ncontent-length: 100000\r\n\r\n")
+    var piece = List<byte>.repeat('b', 20)
+    for _ in 0..200 {
+        if await slow.writeBytesAsync(piece[..]) is Error(_) {
+            break
+        }
+        await Task.delay(50)
+    }
+    print(await told.receiveAsync() ?? "")
+    // The server closes with the body unread, which the client may hear as a reset.
+    var answered = false
+    if await readAll(ref slow) is Ok(text) {
+        answered = text.length() > 0
+    }
+    print($"the slow body was answered: {answered}".toString())
+    // An answer of 16 MB the client does not take in for two seconds, where 8 MB a second are
+    // asked for: more than the system's buffers hold is cut.
+    var large = try await send(port, $"GET /large{Get}".toString())
+    await Task.delay(2000)
+    long came = 0
+    var buffer = byte[65536](0)
+    while true {
+        match await large.readBytesAsync(ref buffer[..]) {
+            Ok(n) => {
+                if n == 0 {
+                    break
+                }
+                came += n
+            }
+            Error(_) => break
+        }
+    }
+    print(await told.receiveAsync() ?? "")
+    print($"the large answer came whole: {came == LargeBytes}".toString())
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var told = Channel<string>(4)
+    var crowded = HttpServer(Limited { told = told.sender() }, HttpServerOptions { maxConnections = 2, stopOnSignals = false })
+    print($"the limit given: {crowded.connectionLimit()}".toString())
+    try crowded.listen("127.0.0.1:0")
+    var stop = CancellationSource()
+    var token = stop.token()
+    var asking = crowding(crowded.ports()[0], stop)
+    try await crowded.runAsync(token)
+    var turnedAway = try await asking
+    print($"refused: the third and each try before the first's place came back, {crowded.refusedConnections() == 1 + turnedAway}".toString())
+
+    // The limit of the system: the files less 64 on Linux and macOS, where a number past it is held
+    // to it; 16384 on Windows, which keeps a number given.
+    var system = HttpServer(Limited { told = told.sender() }, HttpServerOptions { stopOnSignals = false })
+    var absurd = HttpServer(Limited { told = told.sender() }, HttpServerOptions { maxConnections = 1000000000000, stopOnSignals = false })
+    if OperatingSystem.isWindows() {
+        print($"the system's limit: {system.connectionLimit() == 16384}, a number past it: {absurd.connectionLimit() == 1000000000000}".toString())
+    } else {
+        print($"the system's limit: {system.connectionLimit() > 64}, a number past it: {absurd.connectionLimit() == system.connectionLimit()}".toString())
+    }
+
+    var options = HttpOptions { minBodyRate = 1000, bodyRateGrace = 300, minAnswerRate = 8388608, answerRateGrace = 300 }
+    var rated = HttpServer(Limited { told = told.sender() }, HttpServerOptions { connection = options, stopOnSignals = false })
+    try rated.listen("127.0.0.1:0")
+    var halt = CancellationSource()
+    var ended = halt.token()
+    var sending = slowly(rated.ports()[0], halt, told)
+    try await rated.runAsync(ended)
+    try await sending
+    print("stopped")
+    return Ok()
+}

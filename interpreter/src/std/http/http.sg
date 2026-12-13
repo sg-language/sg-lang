@@ -24,15 +24,18 @@
 // lets go of a body nobody read before the next request, and answers what is malformed or too
 // large itself, closing the connection (1776): a `Host` that is not `host[:port]` (1790), a target
 // that is not a path, a whole `http` URL or `*` for `OPTIONS` (1791), a request line longer than
-// the head may be (414, 1792), a head that mixes `\r\n` with a line feed alone and a line of
-// chunks that does not end in `\r\n` (2618).
+// it or the head may be (414, 1792, 3430), a head that mixes `\r\n` with a line feed alone and a
+// line of chunks that does not end in `\r\n` (2618). A client that sends a body, or takes an
+// answer in, slower than its rate is let go of (3426, 3430).
 
 // ---- options
 
 public struct HttpOptions : ICopyable {
     // The most bytes of a head, the request line and the headers; more is answered 414 when the
     // request line has not ended by then, 431 when it has.
-    public int maxHeadBytes = 8192
+    public int maxHeadBytes = 32768
+    // The most bytes of the request line, its line feed counted; more is answered 414.
+    public int maxRequestLineBytes = 8192
     // The most headers of a request; more is answered 431.
     public int maxHeaders = 100
     // The most bytes of a body; more is answered 413 when it is asked for.
@@ -44,13 +47,25 @@ public struct HttpOptions : ICopyable {
     // comes; 0 for no limit. Past it the connection is closed with no answer, also when the body
     // is read only to reach the next request.
     public int bodyTimeout = 60000
-    // Milliseconds a connection may wait for the next request, for more of a body, or for its
-    // answers to be taken in; 0 for no limit.
-    public int idleTimeout = 60000
+    // The fewest bytes a second a body comes in once `bodyRateGrace` has passed, counted over the
+    // time its reads wait; 0 for no limit. Below it the connection is closed with no answer.
+    public int minBodyRate = 240
+    // Milliseconds of waiting for a body before `minBodyRate` is held to.
+    public int bodyRateGrace = 5000
+    // The fewest bytes a second the client takes an answer in once `answerRateGrace` has passed,
+    // counted over the time its writes wait; 0 for no limit. Below it the connection is cut.
+    public int minAnswerRate = 240
+    // Milliseconds of waiting for an answer to be taken in before `minAnswerRate` is held to.
+    public int answerRateGrace = 5000
+    // Milliseconds a connection may wait for the next request; 0 for no limit.
+    public int idleTimeout = 130000
 
     void check(read this) {
         if this.maxHeadBytes < 64 {
             panic($"HttpOptions.maxHeadBytes is {this.maxHeadBytes}: it is at least 64")
+        }
+        if this.maxRequestLineBytes < 16 {
+            panic($"HttpOptions.maxRequestLineBytes is {this.maxRequestLineBytes}: it is at least 16")
         }
         if this.maxHeaders < 1 {
             panic($"HttpOptions.maxHeaders is {this.maxHeaders}: it is at least 1")
@@ -58,8 +73,11 @@ public struct HttpOptions : ICopyable {
         if this.maxBodyBytes < 0 {
             panic($"HttpOptions.maxBodyBytes is {this.maxBodyBytes}: it is not negative")
         }
-        if this.headTimeout < 0 || this.bodyTimeout < 0 || this.idleTimeout < 0 {
+        if this.headTimeout < 0 || this.bodyTimeout < 0 || this.idleTimeout < 0 || this.bodyRateGrace < 0 || this.answerRateGrace < 0 {
             panic("HttpOptions: a time is not negative")
+        }
+        if this.minBodyRate < 0 || this.minAnswerRate < 0 {
+            panic("HttpOptions: a rate is not negative")
         }
     }
 }
@@ -161,7 +179,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
         this.writing.keep = false
     }
 
-    // Sends the answers that wait, within `idleTimeout` as `flushAsync` does, then closes the
+    // Sends the answers that wait, within `minAnswerRate` as `flushAsync` does, then closes the
     // stream, and gives the first error of the two (choice 2997). An answer begun and not ended is
     // cut where it stands, as when the client goes.
     public async Result<void, IoError> closeAsync(this) {
@@ -558,9 +576,18 @@ struct HttpReading {
         }
         var most = this.start + this.options.maxHeadBytes
         var stop = httpHeadStop(this.block, this.start, this.filled, most)
+        // A request line that has not ended within its limit, or within the head's, is a target
+        // too long; it is looked for only in a head longer than the line may be.
+        var lineMost = this.start + this.options.maxRequestLineBytes
+        var seen = this.filled
+        if stop >= 0 {
+            seen = stop
+        }
+        if seen > lineMost && (this.block[this.start..lineMost].indexOf('\n') ?? -1) < 0 {
+            return 414
+        }
         if stop < 0 {
             if this.filled >= most {
-                // A request line that has not ended within the limit is a target too long.
                 if (this.block[this.start..most].indexOf('\n') ?? -1) < 0 {
                     return 414
                 }
@@ -803,8 +830,11 @@ struct HttpReading {
         }
         this.continueAsked(ref writing, letGo)
         // `bodyTimeout` counts from here, once: a client that sends the body a byte at a time
-        // does not make it start again.
+        // does not make it start again. `minBodyRate` counts the bytes that came and the time the
+        // reads waited, so that the time the program took between two reads is not the client's.
         var began = Instant.now()
+        long came = this.filled - this.headStop
+        long waited = 0
         var put = this.headStop
         var got = this.headStop
         long left = -1
@@ -823,18 +853,28 @@ struct HttpReading {
                 return Ok(false)
             }
             try await writing.sendOutAsync(ref stream, token)
-            var ms = this.options.idleTimeout
+            long ms = 0
             if this.options.bodyTimeout > 0 {
-                var rest = this.options.bodyTimeout - began.elapsed().milliseconds()
-                if rest <= 0 {
+                ms = this.options.bodyTimeout - began.elapsed().milliseconds()
+                if ms <= 0 {
                     writing.open = false
                     return Ok(false)
                 }
-                if ms == 0 || rest < ms {
-                    ms = (int)rest
-                }
             }
-            if !try await this.fillAsync(ref stream, ref writing, ms, false, token) {
+            var due = httpRateWait(came, waited, this.options.minBodyRate, this.options.bodyRateGrace)
+            if due < 0 {
+                writing.open = false
+                return Ok(false)
+            }
+            if due > 0 && (ms == 0 || due < ms) {
+                ms = due
+            }
+            var before = this.filled
+            var waiting = Instant.now()
+            var filled = try await this.fillAsync(ref stream, ref writing, (int)ms, false, token)
+            waited += waiting.elapsed().milliseconds()
+            came += this.filled - before
+            if !filled {
                 writing.open = false
                 return Ok(false)
             }
@@ -1151,6 +1191,10 @@ struct HttpWriting {
     // The `Date` of the second `dateSecond`, written out (1784).
     long dateSecond
     List<byte> date
+    // The bytes of this answer sent so far, and the milliseconds their writes waited, which
+    // `minAnswerRate` is held to (choice 3426).
+    long sentBytes
+    long sentWaited
     // The time limits of the calls made without a token (1785).
     CancellationSource limit
     // `HttpServer`'s stop, once it has begun: each answer then says `connection: close` (choice
@@ -1161,7 +1205,7 @@ struct HttpWriting {
         return HttpWriting {
             options = options, keep = true, minor = 1, isHead = false, answer = HttpAnswerState.Answered, owed = 0, open = true, refusedWith = null,
             bodyUnreadable = false, nextWhole = false, out = List<byte>(), extra = List<byte>(), dateSecond = -1, date = List<byte>.repeat(0, 29),
-            limit = CancellationSource(), closing = CancellationToken.None
+            sentBytes = 0, sentWaited = 0, limit = CancellationSource(), closing = CancellationToken.None
         }
     }
 
@@ -1441,6 +1485,8 @@ struct HttpWriting {
         if status < 200 || status > 999 {
             panic($"an answer has a status of 200 to 999, not {status}")
         }
+        this.sentBytes = 0
+        this.sentWaited = 0
         var type = contentType.asBytes()
         for c in type {
             if (c < ' ' && c != '\t') || c == 0x7f {
@@ -1531,33 +1577,13 @@ struct HttpWriting {
 
     // ---- the network, with the time limits
 
-    // Sends the answers that wait, within `idleTimeout`: a client that does not take them in by
-    // then is let go of, as one that sends nothing is (1783); the caller's token cancelled is
+    // Sends the answers that wait, within `minAnswerRate`: a client that does not take them in at
+    // that rate is let go of, as one that sends nothing is (1783); the caller's token cancelled is
     // `Cancelled`. The connection closes once an answer that ends it is sent.
     async Result<void, IoError> sendOutAsync<T>(ref this, ref T stream, read CancellationToken token) where T : IStream {
         if this.out.length() > 0 {
-            Result<void, IoError> sent = Ok()
-            if !token.canBeCancelled() {
-                var mine = this.armed(this.options.idleTimeout)
-                sent = await stream.writeBytesAsync(this.out, mine)
-            } else {
-                var linked = CancellationSource.linked(token)
-                if this.options.idleTimeout > 0 {
-                    linked.cancelAfter(this.options.idleTimeout)
-                }
-                sent = await stream.writeBytesAsync(this.out, linked.token())
-            }
-            this.emptyOut()
-            match sent {
-                Ok => {}
-                Error(Cancelled(c)) => {
-                    if token.isCancelled() {
-                        return Error(IoError.Cancelled(c))
-                    }
-                    this.open = false
-                    return Ok()
-                }
-                Error(e) => return Error(e)
+            if !try await this.sendTimedAsync(ref stream, "".asBytes(), token) {
+                return Ok()
             }
         }
         if this.answer == HttpAnswerState.Answered && !this.keep {
@@ -1566,7 +1592,7 @@ struct HttpWriting {
         return Ok()
     }
 
-    // What waits and then `part`, sent as pieces, with the time limit `sendOutAsync` gives.
+    // What waits and then `part`, sent as pieces, without a time limit.
     Result<void, IoError> sendWith<T>(ref this, ref T stream, read byte[] part) where T : IStream {
         var pieces = List<read byte[]>.withCapacity(2)
         pieces.add(this.out[..])
@@ -1576,36 +1602,72 @@ struct HttpWriting {
         return sent
     }
 
+    // What waits and then `part`, with the time limit `sendOutAsync` gives. With a rate to keep, a
+    // large part is sent `HttpRatePiece` bytes at a time, so that a client that takes it in
+    // slowly is let go of by what it took, not given the time of the whole part at once.
     async Result<void, IoError> sendWithAsync<T>(ref this, ref T stream, read byte[] part, read CancellationToken token) where T : IStream {
+        nint at = 0
+        while true {
+            var end = part.length()
+            if this.options.minAnswerRate > 0 && end - at > HttpRatePiece {
+                end = at + HttpRatePiece
+            }
+            if !try await this.sendTimedAsync(ref stream, part[at..end], token) {
+                return Ok()
+            }
+            at = end
+            if at == part.length() {
+                return Ok()
+            }
+        }
+    }
+
+    // One write of what waits and `part`, its time from `minAnswerRate`; `false` when the client
+    // did not take it in time and the connection is closed.
+    async Result<bool, IoError> sendTimedAsync<T>(ref this, ref T stream, read byte[] part, read CancellationToken token) where T : IStream {
+        long bytes = this.out.length() + part.length()
+        var due = httpRateWait(this.sentBytes + bytes, this.sentWaited, this.options.minAnswerRate, this.options.answerRateGrace)
+        if due < 0 {
+            this.emptyOut()
+            this.open = false
+            return Ok(false)
+        }
+        var began = Instant.now()
         Result<void, IoError> sent = Ok()
         if !token.canBeCancelled() {
-            var mine = this.armed(this.options.idleTimeout)
-            var pieces = List<read byte[]>.withCapacity(2)
-            pieces.add(this.out[..])
-            pieces.add(part)
-            sent = await stream.writePiecesAsync(pieces, mine)
+            var mine = this.armed((int)due)
+            sent = await this.writeOut(ref stream, part, mine)
         } else {
             var linked = CancellationSource.linked(token)
-            if this.options.idleTimeout > 0 {
-                linked.cancelAfter(this.options.idleTimeout)
+            if due > 0 {
+                linked.cancelAfter((int)due)
             }
-            var pieces = List<read byte[]>.withCapacity(2)
-            pieces.add(this.out[..])
-            pieces.add(part)
-            sent = await stream.writePiecesAsync(pieces, linked.token())
+            sent = await this.writeOut(ref stream, part, linked.token())
         }
         this.emptyOut()
+        this.sentBytes += bytes
+        this.sentWaited += began.elapsed().milliseconds()
         match sent {
-            Ok => return Ok()
+            Ok => return Ok(true)
             Error(Cancelled(c)) => {
                 if token.isCancelled() {
                     return Error(IoError.Cancelled(c))
                 }
                 this.open = false
-                return Ok()
+                return Ok(false)
             }
             Error(e) => return Error(e)
         }
+    }
+
+    async Result<void, IoError> writeOut<T>(read this, ref T stream, read byte[] part, read CancellationToken token) where T : IStream {
+        if part.length() == 0 {
+            return await stream.writeBytesAsync(this.out, token)
+        }
+        var pieces = List<read byte[]>.withCapacity(2)
+        pieces.add(this.out[..])
+        pieces.add(part)
+        return await stream.writePiecesAsync(pieces, token)
     }
 
     // A token of the connection's own source, set to cancel `ms` from now (a time far off for 0);
@@ -1714,6 +1776,31 @@ const int HttpLingerMost = 2000
 const long HttpLingerBytes = 1048576
 // The time limit of 0 in milliseconds: some 24 days.
 const int HttpFarOff = 2000000000
+
+// The most bytes of an answer one write sends when the answer has a rate to keep: a client that
+// takes it in slowly is at most this far behind the rate when it is let go of.
+const nint HttpRatePiece = 65536
+
+// The milliseconds the next wait of a body or an answer may take by a rate: `bytes` at `rate` a
+// second, `grace` at least, less what the waits took so far; 0 for no rate, -1 when the time has
+// run out already.
+long httpRateWait(long bytes, long waited, int rate, int grace) {
+    if rate == 0 {
+        return 0
+    }
+    var due = bytes * 1000 / rate
+    if due < grace {
+        due = grace
+    }
+    var left = due - waited
+    if left <= 0 {
+        return -1
+    }
+    if left > HttpFarOff {
+        return HttpFarOff
+    }
+    return left
+}
 
 // ---- bytes
 

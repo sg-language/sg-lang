@@ -178,12 +178,21 @@ not found
 
 | Signature | What it does |
 |---|---|
-| `HttpServer<A>(A app, HttpServerOptions options = HttpServerOptions {})`, `where A : IHttpApplication` | A server of `app`; a panic for a time that is negative |
+| `HttpServer<A>(A app, HttpServerOptions options = HttpServerOptions {})`, `where A : IHttpApplication` | A server of `app`; it raises the process's limit of open files to the most the system allows (see below); a panic for a time or a rate that is negative, or `maxConnections` below 1 |
 | `Result<void, IoError> listen(read this, read string address, ListenOptions options = ListenOptions {})` | Listens for TCP at `host:port`, as [`TcpListener.bind`](./network.md#tcplistener) reads it (`":8080"` for every address); the connections are taken once `runAsync` runs |
 | `Result<void, IoError> listenUnix(read this, read string path, ListenOptions options = ListenOptions {})` | Listens at a path of the machine |
 | `List<int> ports(read this)` | The ports it listens at for TCP, in the order of `listen`: the one the system chose for port 0 |
 | `async Result<void, IoError> runAsync(read this, read CancellationToken token)` | Serves until the token is cancelled, or a signal comes, then stops; a second call is a panic |
-| `async void serveConnectionAsync<S>(read this, S stream)`, `where S : IStream` | Serves a connection the program took itself, a stream in memory or a socket of a kind SG does not have, with the limits and the stop of the server's own; ends when the connection ends |
+| `async void serveConnectionAsync<S>(read this, S stream)`, `where S : IStream` | Serves a connection the program took itself, a stream in memory or a socket of a kind SG does not have, with the limits and the stop of the server's own; ends when the connection ends. It is not counted against `maxConnections` |
+| `long connectionLimit(read this)` | How many connections the listeners keep open at once |
+| `long refusedConnections(read this)` | How many connections were closed as they came, the limit reached |
+
+The listeners keep as many connections open at once as the process may open files, less 64 for its own files,
+its log and its connections to databases: the server raises the soft limit of open files to the hard one when it is
+made, as Go does for every program (on macOS to `kern.maxfilesperproc` at most, past which the system refuses).
+Windows has no such limit on sockets, and keeps 16384. `maxConnections` sets a number, held to what the system
+allows when it is more. Past the limit a connection is taken and closed at once, so that its client hears no and
+can try elsewhere instead of waiting in the listener's queue, and it is counted.
 
 When it is told to stop, the server cancels `ctx.stopping` and goes on taking and serving for `drainDelay`, for a
 balancer to send it no more; then its listeners close, a connection that waits for a request is closed at once,
@@ -191,7 +200,7 @@ and a request being served ends as it would, its answer saying `connection: clos
 token `ctx.aborted` of each request left is cancelled, and a second later what is still open is let go: each of
 its waits ends with `Cancelled`. A second signal ends the program.
 
-An application that returns `Ok` with no answer is answered 200 with no body, and one that began an answer and did
+An application that returns `Ok` with no answer is answered 200 with no body, unless a limit closed the connection (a body too slow), and one that began an answer and did
 not end it has it ended. An error it gives back before an answer is begun is answered 500, with nothing of the error
 in the answer, and written in the [log](./log.md) at `Error`, with nothing of the request; once an answer is begun,
 the connection is cut where it stands, so that the client does not take half an answer for a whole one. A panic
@@ -207,6 +216,7 @@ after any task of a group panicked.
 | `int drainDelay` | 0 | Milliseconds the server goes on taking and serving once told to stop |
 | `int shutdownTimeout` | 25000 | Milliseconds the requests being served are given to end once the listeners close |
 | `bool stopOnSignals` | `true` | Whether `SIGTERM` and Ctrl-C stop it, as well as its token |
+| `long? maxConnections` | `null` | The most connections the listeners keep open at once; `null` for what the system allows |
 
 ## `ListenOptions`
 
@@ -279,7 +289,7 @@ The calls take no token: the limits of the connection and the stop of the server
 | `async Result<void, IoError> flushAsync(ref this, read CancellationToken token = None)` | Sends the answers that wait for the next request (see below) |
 | `void closeAfterAnswer(ref this)` | Closes the connection once the request being served is answered: an answer not begun yet says `connection: close`, and the next `receiveHeadAsync` gives `false`; called after the answer, the connection ends without waiting for another request |
 | `int? refused(read this)` | The status the module refused a request with (400, 413, 414, 431, 501, 505), or `null` |
-| `async Result<void, IoError> closeAsync(this)` | Sends the answers that wait, within `idleTimeout`, then closes the stream; the first error of the two. An answer begun and not ended is cut where it stands |
+| `async Result<void, IoError> closeAsync(this)` | Sends the answers that wait, within `minAnswerRate`, then closes the stream; the first error of the two. An answer begun and not ended is cut where it stands |
 
 Each has a version that waits on the thread, without `Async` and without a token: `receiveHead`,
 `receiveBody`, `respond`, `begin`, `write`, `end`, `flush`, `close`. They have no time limits, since a blocking call of
@@ -353,8 +363,8 @@ proxy in front of a server, and the ways a client makes a server hold more than 
 | `Transfer-Encoding` that is not `chunked` alone, or in HTTP/1.0 | 400, or 501 for a coding it does not know |
 | A chunk size that is not hex, a chunk longer than it said | 400 |
 | A line that ends in a line feed alone among lines that end in `\r\n`, or the other way round, in a head; a line of chunks (a size, the end of a chunk's data, a trailer, the last line) that does not end in `\r\n` | 400 |
-| A request line that has not ended within `maxHeadBytes` (8 KB) | 414 |
-| A head over `maxHeadBytes`, or more than `maxHeaders` headers (100) | 431 |
+| A request line that has not ended within `maxRequestLineBytes` (8 KB) or `maxHeadBytes` | 414 |
+| A head over `maxHeadBytes` (32 KB), or more than `maxHeaders` headers (100) | 431 |
 | A body over `maxBodyBytes` (1 MB), when it is asked for | 413 |
 | `CONNECT` | 501 |
 | A version that is not 1.x | 505 |
@@ -372,14 +382,26 @@ for 100 ms (2 s and 1 MB at most), and then closes, as nginx does.
 
 | Field | Default | What it is |
 |---|---|---|
-| `int maxHeadBytes` | 8192 | The most bytes of the request line and the headers: 414 past it while the request line goes on, 431 after |
+| `int maxHeadBytes` | 32768 | The most bytes of the request line and the headers: 414 past it while the request line goes on, 431 after |
+| `int maxRequestLineBytes` | 8192 | The most bytes of the request line, its line feed counted: 414 past it |
 | `int maxHeaders` | 100 | The most headers |
 | `long maxBodyBytes` | 1048576 | The most bytes of a body |
 | `int headTimeout` | 10000 | Milliseconds a head may take from its first byte, counted once however slowly the rest comes; 0 for none |
 | `int bodyTimeout` | 60000 | Milliseconds a body may take from when it is first read, counted once however slowly it comes, also when nobody reads it and the module lets it go before the next request; 0 for none |
-| `int idleTimeout` | 60000 | Milliseconds a connection may wait for the next request, for more of a body, or for its answers to be taken in; 0 for none |
+| `int minBodyRate` | 240 | The fewest bytes a second a body comes in once `bodyRateGrace` has passed; 0 for none |
+| `int bodyRateGrace` | 5000 | Milliseconds of waiting for a body before `minBodyRate` is held to |
+| `int minAnswerRate` | 240 | The fewest bytes a second the client takes an answer in once `answerRateGrace` has passed; 0 for none |
+| `int answerRateGrace` | 5000 | Milliseconds of waiting for an answer to be taken in before `minAnswerRate` is held to |
+| `int idleTimeout` | 130000 | Milliseconds a connection may wait for the next request; 0 for none |
 
-When a time limit of the module runs out, the connection is closed with no answer: the next call gives
+A rate is counted over the time the reads of a body, or the writes of an answer, wait for the client, not over
+the time the program takes between two of them, as Kestrel counts it: each wait may last until the bytes so far
+would come at the rate, the grace at least. With a rate to keep, an answer's large part is sent 64 KB at a time,
+so that a client that takes it in slowly is let go of by what it took, at most 64 KB behind the rate. 240 bytes a
+second, after 5 s, is what Kestrel asks; 130 s of waiting is longer than the 60 s after which the common balancers
+close a connection they keep to a server, so that the server does not close one the balancer is about to use.
+
+When a time limit of the module runs out, or a client falls under a rate, the connection is closed with no answer: the next call gives
 `false`, or an answer that could not be sent is let go of. When the token a call is given is cancelled, the
 call gives `IoError.Cancelled`, so the program can tell the server being stopped from a slow client.
 
@@ -828,6 +850,5 @@ writes the token.
 
 ## Not here yet
 
-For the server: its limits of rate, the limit on connections, a client that goes while its request is served, and
-a body read as a stream. Tickets of TLS and a certificate of the client, a body sent as a stream, trying again, redirects and decompression; HTTP/2 and TLS for the server; a body larger than the block, read as a stream; `sendfile`; compression; cookies,
+For the server: a client that goes while its request is served, and a body read as a stream. Tickets of TLS and a certificate of the client, a body sent as a stream, trying again, redirects and decompression; HTTP/2 and TLS for the server; a body larger than the block, read as a stream; `sendfile`; compression; cookies,
 forms and multipart; a router; WebSocket.

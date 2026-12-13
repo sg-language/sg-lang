@@ -52,6 +52,10 @@ void main(List<string> args) {
             options.connection.idleTimeout = ms
             options.connection.headTimeout = ms
             options.connection.bodyTimeout = ms
+            // A write the client does not take in within `ms`: at a rate no client of the stand falls
+            // under on one machine, which leaves only the grace.
+            options.connection.minAnswerRate = HttpAnyRate
+            options.connection.answerRateGrace = ms
         } else if name == "--grace" {
             options.stopOnSignals = true
             options.shutdownTimeout = (ms - 1000).max(0)
@@ -65,3 +69,7 @@ void main(List<string> args) {
         exit(1)
     }
 }
+
+// The rate `--idle-limit` asks an answer to be taken in at, a gigabyte a second: on one machine
+// any client that reads at all keeps it, so a write waits for `--idle-limit` at most.
+const int HttpAnyRate = 1073741824

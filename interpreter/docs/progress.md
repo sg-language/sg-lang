@@ -1325,5 +1325,10 @@ shape under ASP.NET Core's context. Its first pull request brings `HttpServer`, 
 over the listeners of TCP and of the machine, or a stream given to `serveConnectionAsync`; a connection keeps one
 `HttpContext` for its requests, the request read where it lies and the answer with its headers; an error before an
 answer is 500 and a line of the log, a panic ends its connection's task alone with a 500; and the server stops in
-Go's order with Kestrel's time. The server of the trials is on it. Its limits and rates, and a client that goes while
-its request is served, come in the next two.
+Go's order with Kestrel's time. The server of the trials is on it.
+
+Its second brings its limits ([choices 3430 to 3432](../../design/decisions/2026-12-13.md#the-limits-of-the-server)),
+`HttpConnection`'s too: a head of 32 KB and a request line of 8 KB, 130 s to wait for a request, and a body and an
+answer at 240 bytes a second after 5 s, counted over the time the client is waited for; and connections up to the
+files the process may open less 64, the soft limit raised to the hard one, one past it closed at once and counted.
+A client that goes while its request is served, and a body read as a stream, come in the third.
