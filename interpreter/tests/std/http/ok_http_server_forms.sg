@@ -1,0 +1,379 @@
+// Forms and parts of a request (choices 3438 to 3443), with what a client sends to break them.
+// `receiveFormAsync()` reads `application/x-www-form-urlencoded` and decodes it where it lies:
+// names that come twice, empty pairs, `+`, escapes that are not one, in a length or in chunks, and
+// none without a body; another type or charset is 415, a value that is not UTF-8 400, and each
+// limit 413. `multipartReader()` reads `multipart/form-data` as a stream: a preamble, spaces after
+// a boundary, a part not read, a quoted boundary, and a file of 3 MB in chunks whose bytes hold the
+// start of the delimiter again and again, read through a buffer of 7 bytes. What two readers could
+// read two ways is refused (two boundaries, two `content-disposition` or `content-type`, a
+// parameter twice, `filename*`, `name*`, a folded line, a line that ends in LF alone, bytes after a
+// boundary, a body cut before its last boundary), and so is each limit: the preamble, the headers
+// of a part and their count, the parts, the bytes of a name, of a value and of all the text, and
+// the body's own; every call after an error gives it again. The names of files a client sent are
+// made safe: each `safeFileName()` is taken by `Path.joinInside`.
+
+struct Forms : IHttpApplication {
+    Sender<string> told
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var path = ctx.request.path().clone()
+        var said = ""
+        var answer = ""
+        if path.startsWith("/form") {
+            var options = HttpFormOptions {}
+            if path == "/form/limits" {
+                options = HttpFormOptions { maxValues = 3, maxNameBytes = 4, maxValueBytes = 5, maxTextBytes = 8 }
+            }
+            match await ctx.request.receiveFormAsync(options) {
+                Ok(true) => {
+                    var form = ctx.request.form()
+                    var text = string.withCapacity(100)
+                    text.write($"{form.count()} values:")
+                    for i in 0..form.count() {
+                        text.write($" [{form.name(i)}={form.valueAt(i)}]")
+                    }
+                    text.write($"; a is {form.value("a") ?? "missing"}, z is {form.value("z") ?? "missing"}")
+                    answer = text
+                    said = "read"
+                }
+                Ok(false) => said = $"refused, aborted {ctx.aborted.isCancelled()}".toString()
+                Error(e) => said = $"{e}".toString()
+            }
+        } else {
+            var options = HttpFormOptions {}
+            if path == "/parts/limits" {
+                options = HttpFormOptions { maxValues = 2, maxNameBytes = 4, maxValueBytes = 5, maxTextBytes = 8, maxPartHeaders = 2, maxPartHeaderBytes = 256 }
+            }
+            if path == "/parts/big" {
+                ctx.request.setMaxBodyBytes(5000000)
+            }
+            var parts = ctx.request.multipartReader(options)
+            match await walk(ref parts, path == "/parts/skip") {
+                Ok(text) => {
+                    answer = text
+                    said = "read"
+                }
+                Error(e) => {
+                    var again = await parts.nextAsync()
+                    var spare = byte[4](0)
+                    var after = await parts.readBytesAsync(ref spare[..])
+                    said = $"{e}; then {again is Error(_)} and {after is Error(_)}, aborted {ctx.aborted.isCancelled()}".toString()
+                }
+            }
+        }
+        _ = await this.told.sendAsync(said)
+        if answer.length() == 0 {
+            return Ok()
+        }
+        return await ctx.response.respondAsync(200, "text/plain", answer.asBytes())
+    }
+}
+
+// Each part: its name, the name of its file as sent and made safe, whether `Path.joinInside`
+// takes that, its type, a header of its own, and its body as text or, for a file, its length and
+// sum, read 7 bytes at a time. `skip`: the parts are not read.
+async Result<string, IoError> walk(ref HttpMultipartReader parts, bool skip) {
+    var text = string.withCapacity(200)
+    while try await parts.nextAsync() {
+        text.write($"[{parts.name()}")
+        if skip {
+            text.write("]")
+            continue
+        }
+        var file = parts.fileName()
+        if file is not null {
+            var safe = parts.safeFileName()
+            var shown = read safe ?? "(none)"
+            text.write($" file {quoted(file)} safe {quoted(shown)}")
+            if safe is not null {
+                text.write($" inside {Path.joinInside("up", safe) is Ok(_)}")
+            }
+        }
+        var kind = parts.contentType()
+        if kind is not null {
+            text.write($" type {kind}")
+        }
+        var own = parts.header("X-Own")
+        if own is not null {
+            text.write($" x-own {string.fromUtf8(own) ?? "?"}")
+        }
+        if file is null {
+            text.write($" text {quoted(try await parts.readTextAsync())}]")
+        } else {
+            var buffer = byte[7](0)
+            long n = 0
+            long sum = 0
+            while true {
+                var got = try await parts.readBytesAsync(ref buffer[..])
+                if got == 0 {
+                    break
+                }
+                for i in 0..got {
+                    sum = (sum * 31 + buffer[i]) % 1000000007
+                }
+                n += got
+            }
+            text.write($" {n} bytes, sum {sum}]")
+        }
+    }
+    return Ok(text)
+}
+
+// A text with what is not seen written by its code.
+string quoted(read string text) {
+    var out = string.withCapacity(text.length() + 2)
+    out.write('"')
+    for c in text.chars() {
+        if (int)c < 32 || (int)c == 127 || ((int)c >= 0x2000 && (int)c < 0x2070) || (int)c == 0xFEFF {
+            out.write($"<{(int)c}>")
+        } else {
+            out.write(c)
+        }
+    }
+    out.write('"')
+    return out
+}
+
+// The sum `walk` writes, of the bytes sent.
+long sumOf(read byte[] bytes) {
+    long sum = 0
+    for b in bytes {
+        sum = (sum * 31 + b) % 1000000007
+    }
+    return sum
+}
+
+// What the server answers, until it closes: the status line and the body.
+async Result<string, IoError> ask(int port, read byte[] request) {
+    var conn = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    try await conn.writeBytesAsync(request)
+    var all = List<byte>()
+    var buffer = byte[4096](0)
+    while true {
+        match await conn.readBytesAsync(ref buffer[..]) {
+            Ok(n) => {
+                if n == 0 {
+                    break
+                }
+                all.addAll(buffer[0..n])
+            }
+            // Closed with bytes unread, which the client may hear as a reset.
+            Error(_) => break
+        }
+    }
+    var text = string.fromUtf8(all[..]) ?? "?"
+    var status = text[..text.indexOf("\r\n") ?? text.length()].clone()
+    var body = ""
+    var seen = text.indexOf("\r\n\r\n")
+    if seen is not null {
+        body = text[seen + 4..].clone()
+    }
+    return Ok($"{status} | {body}".toString())
+}
+
+List<byte> post(read string path, read string type, read byte[] body) {
+    var bytes = List<byte>()
+    bytes.addAll($"POST {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\ncontent-type: {type}\r\ncontent-length: {body.length()}\r\n\r\n".toString().asBytes())
+    bytes.addAll(body)
+    return bytes
+}
+
+// The body in chunks of `size`.
+List<byte> chunked(read string path, read string type, read byte[] body, nint size) {
+    var bytes = List<byte>()
+    bytes.addAll($"POST {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\ncontent-type: {type}\r\ntransfer-encoding: chunked\r\n\r\n".toString().asBytes())
+    nint at = 0
+    while at < body.length() {
+        var n = size.min(body.length() - at)
+        bytes.addAll($"{n:x}\r\n".toString().asBytes())
+        bytes.addAll(body[at..at + n])
+        bytes.addAll("\r\n".asBytes())
+        at += n
+    }
+    bytes.addAll("0\r\n\r\n".asBytes())
+    return bytes
+}
+
+const string Form = "application/x-www-form-urlencoded"
+const string Parts = "multipart/form-data; boundary=XyZ"
+
+async Result<void, IoError> show(int port, read string what, read byte[] request, read Channel<string> told) {
+    var answer = try await ask(port, request)
+    print($"{what}: {await told.receiveAsync() ?? "?"}; {answer}".toString())
+    return Ok()
+}
+
+async Result<void, IoError> form(int port, read string what, read string path, read string type, read string body, read Channel<string> told) {
+    return await show(port, what, post(path, type, body.asBytes())[..], told)
+}
+
+async Result<void, IoError> parts(int port, read string what, read string path, read string type, read string body, read Channel<string> told) {
+    return await show(port, what, post(path, type, body.asBytes())[..], told)
+}
+
+// A part of a field: its name and value.
+string field(read string name, read string value) {
+    return $"--XyZ\r\ncontent-disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n".toString()
+}
+
+// A part of a file whose name is written as it is given.
+string file(read string name, read string body) {
+    return $"--XyZ\r\ncontent-disposition: form-data; name=\"f\"; filename=\"{name}\"\r\n\r\n{body}\r\n".toString()
+}
+
+// The requests, and the server stopped after them, also when one fails.
+async Result<void, IoError> asking(int port, CancellationSource stop, Channel<string> told) {
+    var done = await requests(port, told)
+    stop.cancel()
+    return done
+}
+
+async Result<void, IoError> requests(int port, read Channel<string> told) {
+    print("-- forms")
+    try await form(port, "decoded", "/form", Form, "a=1&b=h%C3%A9llo+w%2B&&a=2&c&=e&d=%zz%4&e=%41%", told)
+    try await form(port, "charset", "/form", "Application/X-WWW-Form-Urlencoded ; charset=\"UTF-8\"", "z=9", told)
+    try await show(port, "chunks", chunked("/form", Form, "a=x%20y&z=%E2%82%AC".asBytes(), 3)[..], told)
+    try await show(port, "no body", "GET /form HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n".asBytes(), told)
+    try await form(port, "another type", "/form", "text/plain", "a=1", told)
+    try await form(port, "no type", "/form", "", "a=1", told)
+    try await form(port, "another charset", "/form", "application/x-www-form-urlencoded; charset=iso-8859-1", "a=1", told)
+    try await form(port, "two charsets", "/form", "application/x-www-form-urlencoded; charset=utf-8; charset=utf-8", "a=1", told)
+    try await form(port, "not UTF-8", "/form", Form, "a=%FF", told)
+    try await form(port, "a name not UTF-8", "/form", Form, "%C3=1", told)
+    try await form(port, "within the limits", "/form/limits", Form, "a=12345&bcde=1&c=", told)
+    try await form(port, "too many values", "/form/limits", Form, "a=1&b=2&c=3&d=4", told)
+    try await form(port, "a name too long", "/form/limits", Form, "abcde=1", told)
+    try await form(port, "a value too long", "/form/limits", Form, "a=123456", told)
+    try await form(port, "too much text", "/form/limits", Form, "a=12345&b=6789", told)
+    try await form(port, "decoded within the limits", "/form/limits", Form, "a=%41%42%43%44%45", told)
+    var large = List<byte>()
+    large.addAll("a=".asBytes())
+    for _ in 0..1048580 {
+        large.add('x')
+    }
+    try await show(port, "past the body's limit", post("/form", Form, large[..])[..], told)
+
+    print("-- parts")
+    var two = $"{field("t", "hello")}--XyZ\r\ncontent-disposition: form-data; name=\"f\"; filename=\"a.png\"\r\nContent-Type: image/png\r\nx-own: mine\r\n\r\n0123456789\r\n--XyZ--\r\nthe epilogue".toString()
+    try await parts(port, "a field and a file", "/parts", Parts, two, told)
+    try await parts(port, "a preamble and spaces", "/parts", "multipart/form-data; boundary=\"a b\"", "the preamble\r\n--a b \t\r\ncontent-disposition: form-data; name=t\r\n\r\nx\r\n--a b--", told)
+    try await parts(port, "empty values", "/parts", Parts, $"{field("e", "")}{field("", "nameless")}--XyZ--".toString(), told)
+    try await parts(port, "not read", "/parts/skip", Parts, two, told)
+    try await parts(port, "the end at once", "/parts", Parts, "--XyZ--", told)
+    try await parts(port, "an escaped name", "/parts", Parts, "--XyZ\r\ncontent-disposition: form-data; name=\"a\\\"b\"; filename=\"C:\\files\\x.txt\"\r\n\r\nx\r\n--XyZ--", told)
+
+    // A file of 3 MB whose bytes start the delimiter again and again, cut just before its end.
+    var data = List<byte>()
+    var near = "\r\n--Xy\r\n--X\r\r\n-\r\n--XyY".asBytes()
+    while data.length() < 3000000 {
+        data.addAll(near)
+        data.add((byte)('a' + data.length() % 26))
+    }
+    var body = List<byte>()
+    body.addAll("--XyZ\r\ncontent-disposition: form-data; name=\"big\"; filename=\"big.bin\"\r\n\r\n".asBytes())
+    body.addAll(data[..])
+    body.addAll("\r\n--XyZ--\r\n".asBytes())
+    var answer = try await ask(port, chunked("/parts/big", Parts, body[..], 65000)[..])
+    print($"a file of {data.length()} bytes in chunks, sum {sumOf(data[..])}: {await told.receiveAsync() ?? "?"}; {answer}".toString())
+
+    print("-- names of files")
+    var names = List<string> {
+        "a/b/c.txt", "C:\\\\files\\\\report.doc", "..", ".", "../../etc/passwd", ".htaccess", "nul.txt", "CON", "con .txt", "Com1.log",
+        "COM¹.png", "lpt0", "CONIN$", "a\u{202e}gnp.exe", "\u{2066}x\u{2069}.txt", "file. . .", "x<y>:z|?*.txt", "tab\there", "   ", "%2e%2e",
+        "\u{feff}bom.txt", "ok-name_1.tar.gz", "é", "dir\\\\"
+    }
+    var all = string.withCapacity(1000)
+    for name in names {
+        all.write(file(name, "1"))
+    }
+    var long = string.withCapacity(400)
+    for _ in 0..150 {
+        long.write("é")
+    }
+    long.write(".txt")
+    all.write(file(long, "1"))
+    all.write("--XyZ--")
+    var named = try await ask(port, post("/parts", Parts, all.asBytes())[..])
+    print(await told.receiveAsync() ?? "?")
+    for line in named.split("] [") {
+        print(line)
+    }
+
+    print("-- refused")
+    try await parts(port, "another type", "/parts", "text/plain", "x", told)
+    try await parts(port, "mixed", "/parts", "multipart/mixed; boundary=XyZ", "--XyZ--", told)
+    try await parts(port, "no boundary", "/parts", "multipart/form-data", "--XyZ--", told)
+    try await parts(port, "two boundaries", "/parts", "multipart/form-data; boundary=XyZ; boundary=Q", "--XyZ--", told)
+    try await parts(port, "a boundary with a quote escaped", "/parts", "multipart/form-data; boundary=\"X\\yZ\"", "--XyZ--", told)
+    try await parts(port, "a boundary of 71", "/parts", $"multipart/form-data; boundary={"b".repeat(71)}".toString(), "x", told)
+    try await parts(port, "a boundary of 70", "/parts", $"multipart/form-data; boundary={"b".repeat(70)}".toString(), $"--{"b".repeat(70)}--".toString(), told)
+    try await parts(port, "a space at the end of a boundary", "/parts", "multipart/form-data; boundary=\"XyZ \"", "--XyZ --", told)
+    try await parts(port, "a boundary byte not of RFC 2046", "/parts", "multipart/form-data; boundary=\"X;Z\"", "--X;Z--", told)
+    try await parts(port, "cut before the last boundary", "/parts", Parts, "--XyZ\r\ncontent-disposition: form-data; name=\"t\"\r\n\r\ncut", told)
+    try await parts(port, "no boundary at all", "/parts", Parts, "just bytes", told)
+    try await parts(port, "an empty body", "/parts", Parts, "", told)
+    try await parts(port, "bytes after a boundary", "/parts", Parts, "--XyZjunk\r\n", told)
+    try await parts(port, "lines that end in LF", "/parts", Parts, "--XyZ\ncontent-disposition: form-data; name=\"t\"\n\nx\n--XyZ--", told)
+    try await parts(port, "headers that end in LF", "/parts", Parts, "--XyZ\r\ncontent-disposition: form-data; name=\"t\"\n\r\nx\r\n--XyZ--", told)
+    try await parts(port, "a folded header", "/parts", Parts, "--XyZ\r\ncontent-disposition: form-data;\r\n name=\"t\"\r\n\r\nx\r\n--XyZ--", told)
+    try await parts(port, "a header without a colon", "/parts", Parts, "--XyZ\r\ncontent-disposition form-data; name=\"t\"\r\n\r\nx\r\n--XyZ--", told)
+    try await parts(port, "a control byte in a header", "/parts", Parts, "--XyZ\r\ncontent-disposition: form-data; name=\"t\u{1}\"\r\n\r\nx\r\n--XyZ--", told)
+    try await parts(port, "two dispositions", "/parts", Parts, "--XyZ\r\ncontent-disposition: form-data; name=\"a\"\r\nContent-Disposition: form-data; name=\"b\"\r\n\r\nx\r\n--XyZ--", told)
+    try await parts(port, "two types", "/parts", Parts, "--XyZ\r\ncontent-disposition: form-data; name=\"a\"\r\ncontent-type: text/plain\r\ncontent-type: image/png\r\n\r\nx\r\n--XyZ--", told)
+    try await parts(port, "no disposition", "/parts", Parts, "--XyZ\r\ncontent-type: text/plain\r\n\r\nx\r\n--XyZ--", told)
+    try await parts(port, "an attachment", "/parts", Parts, "--XyZ\r\ncontent-disposition: attachment; name=\"a\"\r\n\r\nx\r\n--XyZ--", told)
+    try await parts(port, "no name", "/parts", Parts, "--XyZ\r\ncontent-disposition: form-data; filename=\"a\"\r\n\r\nx\r\n--XyZ--", told)
+    try await parts(port, "two names", "/parts", Parts, "--XyZ\r\ncontent-disposition: form-data; name=\"a\"; NAME=\"b\"\r\n\r\nx\r\n--XyZ--", told)
+    try await parts(port, "two names of a file", "/parts", Parts, "--XyZ\r\ncontent-disposition: form-data; name=\"a\"; filename=\"a.jpg\"; filename=\"a.php\"\r\n\r\nx\r\n--XyZ--", told)
+    try await parts(port, "filename*", "/parts", Parts, "--XyZ\r\ncontent-disposition: form-data; name=\"a\"; filename=\"a.jpg\"; filename*=UTF-8''a.php\r\n\r\nx\r\n--XyZ--", told)
+    try await parts(port, "name*", "/parts", Parts, "--XyZ\r\ncontent-disposition: form-data; name*=UTF-8''a\r\n\r\nx\r\n--XyZ--", told)
+    try await parts(port, "an unended quote", "/parts", Parts, "--XyZ\r\ncontent-disposition: form-data; name=\"a\r\n\r\nx\r\n--XyZ--", told)
+    var badName = List<byte>()
+    badName.addAll("--XyZ\r\ncontent-disposition: form-data; name=\"".asBytes())
+    badName.add(0xC3)
+    badName.addAll("\"\r\n\r\nx\r\n--XyZ--".asBytes())
+    try await show(port, "a name not UTF-8", post("/parts", Parts, badName[..])[..], told)
+    var notUtf8 = List<byte>()
+    notUtf8.addAll("--XyZ\r\ncontent-disposition: form-data; name=\"a\"; filename=\"".asBytes())
+    notUtf8.add(0xFF)
+    notUtf8.addAll("\"\r\n\r\nx\r\n--XyZ--".asBytes())
+    try await show(port, "the name of a file not UTF-8", post("/parts", Parts, notUtf8[..])[..], told)
+    var notText = List<byte>()
+    notText.addAll(field("a", "")[..field("a", "").length() - 2].asBytes())
+    notText.add(0xFF)
+    notText.addAll("\r\n--XyZ--".asBytes())
+    try await show(port, "a text not UTF-8", post("/parts", Parts, notText[..])[..], told)
+    try await parts(port, "a preamble of 16 KB, the last CR LF the delimiter's", "/parts", Parts, $"{"\r\n".repeat(8193)}--XyZ--".toString(), told)
+    try await parts(port, "a preamble past 16 KB", "/parts", Parts, $"{"\r\n".repeat(8194)}--XyZ--".toString(), told)
+    try await parts(port, "a preamble of 100 KB with no line", "/parts", Parts, $"{"x".repeat(100000)}\r\n--XyZ--".toString(), told)
+    try await parts(port, "spaces past 1 KB after a boundary", "/parts", Parts, $"--XyZ{" ".repeat(1100)}\r\n".toString(), told)
+
+    print("-- limits")
+    try await parts(port, "within the limits", "/parts/limits", Parts, $"{field("abcd", "12345")}{field("b", "123")}--XyZ--".toString(), told)
+    try await parts(port, "too many parts", "/parts/limits", Parts, $"{field("a", "1")}{field("b", "2")}{field("c", "3")}--XyZ--".toString(), told)
+    try await parts(port, "a name too long", "/parts/limits", Parts, field("abcde", "1"), told)
+    try await parts(port, "a text too long", "/parts/limits", Parts, field("a", "123456"), told)
+    try await parts(port, "too much text", "/parts/limits", Parts, $"{field("a", "12345")}{field("b", "1234")}--XyZ--".toString(), told)
+    try await parts(port, "too many headers", "/parts/limits", Parts, "--XyZ\r\ncontent-disposition: form-data; name=\"a\"\r\na: 1\r\nb: 2\r\n\r\nx\r\n--XyZ--", told)
+    try await parts(port, "headers too long", "/parts/limits", Parts, $"--XyZ\r\ncontent-disposition: form-data; name=\"a\"\r\nx: {"y".repeat(250)}\r\n\r\nx\r\n--XyZ--".toString(), told)
+    var over = List<byte>()
+    over.addAll("--XyZ\r\ncontent-disposition: form-data; name=\"f\"; filename=\"f\"\r\n\r\n".asBytes())
+    for _ in 0..1048600 {
+        over.add('x')
+    }
+    over.addAll("\r\n--XyZ--".asBytes())
+    try await show(port, "past the body's limit", post("/parts", Parts, over[..])[..], told)
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var told = Channel<string>(4)
+    var server = HttpServer(Forms { told = told.sender() }, HttpServerOptions { stopOnSignals = false })
+    try server.listen("127.0.0.1:0")
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = asking(server.ports()[0], stop, told)
+    try await server.runAsync(token)
+    try await client
+    return Ok()
+}

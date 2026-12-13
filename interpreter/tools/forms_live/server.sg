@@ -1,0 +1,46 @@
+// The server of `tools/forms_live/run.sh`: `HttpServer` reading what Go's `url.Values` and
+// `mime/multipart` write (choice 3443). `/form` answers each value of a form, one a line, as
+// `name=value`; `/parts` each part, one a line, as `name|file|safe|type|bytes|sha-256`, a part
+// read as a stream through a buffer of 1000 bytes. Listens on the address it is given, and stops on
+// SIGTERM.
+
+struct Forms : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var out = string.withCapacity(1000)
+        if ctx.request.path() == "/form" {
+            if !try await ctx.request.receiveFormAsync() {
+                return Ok()
+            }
+            var form = ctx.request.form()
+            for i in 0..form.count() {
+                out.write($"{form.name(i)}={form.valueAt(i)}\n")
+            }
+        } else {
+            ctx.request.setMaxBodyBytes(100000000)
+            var parts = ctx.request.multipartReader()
+            while try await parts.nextAsync() {
+                var hash = Sha256()
+                var buffer = byte[1000](0)
+                long size = 0
+                while true {
+                    var n = try await parts.readBytesAsync(ref buffer[..], ctx.aborted)
+                    if n == 0 {
+                        break
+                    }
+                    hash.update(buffer[0..n])
+                    size += n
+                }
+                var digest = hash.finish()
+                var safe = parts.safeFileName() ?? "-"
+                out.write($"{parts.name()}|{parts.fileName() ?? "-"}|{safe}|{parts.contentType() ?? "-"}|{size}|{Hex.encode(digest)}\n")
+            }
+        }
+        return await ctx.response.respondAsync(200, "text/plain; charset=utf-8", out.asBytes())
+    }
+}
+
+async Result<void, IoError> main(List<string> args) {
+    var server = HttpServer(Forms {})
+    try server.listen(args[0])
+    return await server.runAsync(CancellationToken.None)
+}

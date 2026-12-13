@@ -1340,3 +1340,9 @@ built](../../design/decisions/2026-12-13.md#the-body-as-a-stream)): `ctx.request
 lent from the request, gives a body of any size through the program's buffer, held to `minBodyRate` and not to
 `bodyTimeout`, while the answer is written; `setMaxBodyBytes` sets one request's limit, or takes it away; a body read
 in part is let go of before the next request.
+
+The forms and the parts of a request come after it ([choices 3438 to
+3443](../../design/decisions/2026-12-13.md#the-forms-and-the-parts)): `receiveFormAsync()` reads a form of
+`application/x-www-form-urlencoded` and `form()` gives it, decoded where it lies; `multipartReader()` reads
+`multipart/form-data` as a stream of parts, a file of any size passing through, its name made safe to join to a
+folder on every system; every count has a limit, and what two readers could read two ways is refused.

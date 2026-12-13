@@ -2602,3 +2602,33 @@ string httpReason(int status) {
         _ => return ""
     }
 }
+
+// A copy of an error of the stream, which a connection or a reader gives again after it failed.
+IoError httpIoCopy(read IoError e) {
+    match e {
+        NotFound => return IoError.NotFound
+        PermissionDenied => return IoError.PermissionDenied
+        IsDirectory => return IoError.IsDirectory
+        NoSpace => return IoError.NoSpace
+        InvalidText(position) => return IoError.InvalidText(position)
+        Other(code) => return IoError.Other(code)
+        Cancelled(_) => return IoError.Cancelled(Cancelled {})
+        ConnectionRefused => return IoError.ConnectionRefused
+        ConnectionReset => return IoError.ConnectionReset
+        AddressInUse => return IoError.AddressInUse
+        HostNotFound => return IoError.HostNotFound
+        LineTooLong => return IoError.LineTooLong
+        AlreadyExists => return IoError.AlreadyExists
+        NotDirectory => return IoError.NotDirectory
+        DirectoryNotEmpty => return IoError.DirectoryNotEmpty
+        InvalidInput => return IoError.InvalidInput
+        MessageTooLong => return IoError.MessageTooLong
+        NotSeekable => return IoError.NotSeekable
+        TooLong => return IoError.TooLong
+        AddressNotAvailable => return IoError.AddressNotAvailable
+        NotAFile => return IoError.NotAFile
+        NotATerminal => return IoError.NotATerminal
+        OutsideRoot => return IoError.OutsideRoot
+        _ => return IoError.InvalidData
+    }
+}

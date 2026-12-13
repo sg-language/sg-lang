@@ -1,0 +1,29 @@
+// The form of a request is read with `receiveFormAsync()` before `form()` gives it (choice 3438).
+// The panic ends the task of the connection, and the program ends with 1.
+
+struct Forms : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var form = ctx.request.form()
+        return await ctx.response.respondAsync(200, "text/plain", $"{form.count()}".toString().asBytes())
+    }
+}
+
+async Result<void, IoError> ask(int port, CancellationSource stop) {
+    var conn = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    try await conn.writeBytesAsync("POST / HTTP/1.1\r\nhost: x\r\ncontent-type: application/x-www-form-urlencoded\r\ncontent-length: 3\r\n\r\na=1".asBytes())
+    var buffer = byte[4096](0)
+    while await conn.readBytesAsync(ref buffer[..]) is Ok(n) && n > 0 {}
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var server = HttpServer(Forms {}, HttpServerOptions { stopOnSignals = false })
+    try server.listen("127.0.0.1:0")
+    var stop = CancellationSource()
+    var token = stop.token()
+    var asking = ask(server.ports()[0], stop)
+    try await server.runAsync(token)
+    try await asking
+    return Ok()
+}

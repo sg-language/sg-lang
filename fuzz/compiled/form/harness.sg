@@ -1,0 +1,202 @@
+// The forms and the parts of `std.http`'s `HttpServer` fuzzed compiled (choices 3438 to 3443),
+// through a stream in memory that `serveConnectionAsync` serves: the input after its first byte is
+// the requests of a client, and each is read as a form of `application/x-www-form-urlencoded` when
+// its path is `/form`, or as `multipart/form-data` otherwise, until the input ends. A request ends
+// read or refused, never with a panic, and what is read holds to the limits: no more values or
+// parts, and no longer names and values, than they let through; every name of a file made safe is
+// a name of one file of 255 bytes at most, with no `/`, `\` or `:`, that `Path.joinInside` takes on
+// every system. The first byte chooses how:
+//   bit 0      the defaults of `HttpFormOptions`, or limits small enough to be reached
+//   bits 1-2   the most a read of the stream gives: all there is room for, 1, 7 or 64 bytes
+//   bits 3-4   how a part is read: whole as text, by 1 byte, by 4096 bytes, or not at all
+//   bit 5      a body of 64 bytes at most, or of 1 MB
+
+extern {
+    void sgFuzzInput(raw byte target)
+}
+
+// The client's side of the connection: the input, a read giving `step` bytes at most, and an end
+// when it ends; writes are counted, and fail once they would pass `failAfter` bytes (-1: never).
+struct Given : IStream {
+    List<byte> input
+    nint at
+    nint step
+    nint written
+    nint failAfter
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        nint count = buffer.length().min(this.step).min(this.input.length() - this.at)
+        buffer[0..count].copyFrom(this.input[this.at..this.at + count])
+        this.at += count
+        return Ok(count)
+    }
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return this.readBytes(ref buffer)
+    }
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        return this.wrote(bytes.length())
+    }
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        return this.wrote(bytes.length())
+    }
+
+    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        nint count = 0
+        for piece in pieces {
+            count += piece.length()
+        }
+        return this.wrote(count)
+    }
+
+    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        return this.writePieces(pieces)
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public Result<void, IoError> close(this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        return Ok()
+    }
+
+    Result<void, IoError> wrote(ref this, nint count) {
+        if this.failAfter >= 0 && this.written + count > this.failAfter {
+            return Error(IoError.ConnectionReset)
+        }
+        this.written += count
+        return Ok()
+    }
+}
+
+struct Forms : IHttpApplication {
+    HttpFormOptions options
+    int reading
+    long body
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        ctx.request.setMaxBodyBytes(this.body)
+        if ctx.request.path() == "/form" {
+            if await ctx.request.receiveFormAsync(this.options) is Ok(true) {
+                this.lookAt(ctx.request.form())
+            }
+        } else {
+            var parts = ctx.request.multipartReader(this.options)
+            _ = await this.walk(ref parts)
+        }
+        return Ok()
+    }
+
+    void lookAt(read this, read HttpForm form) {
+        if form.count() > this.options.maxValues {
+            panic($"a form of {form.count()} values")
+        }
+        long text = 0
+        for i in 0..form.count() {
+            var name = form.name(i)
+            var value = form.valueAt(i)
+            if name.length() > this.options.maxNameBytes || value.length() > this.options.maxValueBytes {
+                panic("a name or a value past its limit")
+            }
+            text += value.length()
+            if form.value(name) is null {
+                panic("a name of the form is not found")
+            }
+        }
+        if text > this.options.maxTextBytes {
+            panic("the text of a form past its limit")
+        }
+    }
+
+    async Result<void, IoError> walk(read this, ref HttpMultipartReader parts) {
+        nint count = 0
+        while try await parts.nextAsync() {
+            count += 1
+            if count > this.options.maxValues {
+                panic($"{count} parts")
+            }
+            if parts.name().length() > this.options.maxNameBytes {
+                panic("a name past its limit")
+            }
+            _ = parts.contentType()
+            _ = parts.header("content-type")
+            var safe = parts.safeFileName()
+            if parts.fileName() is null && safe is not null {
+                panic("a safe name of a file for a part without one")
+            }
+            if safe is not null {
+                checkSafe(safe)
+            }
+            if this.reading == 0 {
+                var text = try await parts.readTextAsync()
+                if text.length() > this.options.maxValueBytes {
+                    panic("a text past its limit")
+                }
+            } else if this.reading < 3 {
+                var buffer = byte[4096](0)
+                nint most = 1
+                if this.reading == 2 {
+                    most = 4096
+                }
+                while try await parts.readBytesAsync(ref buffer[0..most]) > 0 {}
+            }
+        }
+        return Ok()
+    }
+}
+
+void checkSafe(read string safe) {
+    if safe.length() == 0 || safe.length() > 255 {
+        panic($"a safe name of {safe.length()} bytes")
+    }
+    if safe.contains('/') || safe.contains('\\') || safe.contains(':') || safe.startsWith('.') {
+        panic("a safe name with a separator, a colon or a dot first")
+    }
+    if !Path.staysInside(safe) || Path.joinInside("folder", safe) is Error(_) {
+        panic("a safe name that does not stay inside")
+    }
+}
+
+const nint[4] Steps = { 0, 1, 7, 64 }
+
+export int sgFuzz(nint length) {
+    if length == 0 {
+        return 0
+    }
+    var bytes = List<byte>.repeat(0, length)
+    unsafe sgFuzzInput(bytes.pointer())
+    var how = bytes[0]
+    var options = HttpFormOptions {}
+    if (how & 1) == 1 {
+        options = HttpFormOptions { maxValues = 3, maxNameBytes = 8, maxValueBytes = 16, maxTextBytes = 24, maxPartHeaders = 3, maxPartHeaderBytes = 256 }
+    }
+    var step = Steps[(nint)((how >> 1) & 3)]
+    if step == 0 {
+        step = length
+    }
+    long body = 64
+    if (how & 32) != 0 {
+        body = 1048576
+    }
+    var stream = Given { input = bytes, at = 1, step = step, written = 0, failAfter = -1 }
+    var connection = HttpOptions { headTimeout = 2000, bodyTimeout = 2000, idleTimeout = 2000 }
+    var app = Forms { options = options, reading = (int)((how >> 3) & 3), body = body }
+    serve(app, stream, connection).wait()
+    return 0
+}
+
+async void serve(Forms app, Given stream, HttpOptions connection) {
+    var server = HttpServer(app, HttpServerOptions { connection = connection, stopOnSignals = false })
+    await server.serveConnectionAsync(stream)
+}
