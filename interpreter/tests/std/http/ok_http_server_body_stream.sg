@@ -1,0 +1,352 @@
+// A body read as a stream (proposal 17, choices 3428 and 3434 to 3436). `bodyReader()` gives a
+// body larger than the block as it comes, of a length or in chunks with extensions and trailers,
+// while the answer is written; it is held to `minBodyRate` and not to `bodyTimeout`; JSON is read
+// from it. `setMaxBodyBytes` raises the limit of one request, takes it away, or lowers it. A body
+// past the limit gives `TooLong` and is answered 413 when no answer has begun, the head still
+// read after; once an answer has begun the connection is cut. Chunks that break HTTP give
+// `InvalidData` and 400; a body slower than its rate gives `Cancelled`, and a client that goes
+// before the end of its body `ConnectionReset`, each cancelling `ctx.aborted`. What a request did
+// not read of its body is let go of before the next, part by part when it has no limit, and
+// `100 Continue` goes before the first read.
+
+struct Point : IDecodable {
+    int x
+    int y
+}
+
+struct Streams : IHttpApplication {
+    Sender<string> told
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var path = ctx.request.path().clone()
+        if path == "/hi" {
+            return await ctx.response.respondAsync(200, "text/plain", "hi".asBytes())
+        }
+        if path == "/echo" {
+            // The answer begins before the body is read, and each part goes back as it comes; the
+            // request's token is given to the reads beside the reader.
+            ctx.request.setMaxBodyBytes(200000)
+            try await ctx.response.beginAsync(200, "application/octet-stream")
+            var body = ctx.request.bodyReader()
+            var buffer = byte[1000](0)
+            while true {
+                var n = try await body.readBytesAsync(ref buffer[..], ctx.aborted)
+                if n == 0 {
+                    break
+                }
+                try await ctx.response.writeAsync(buffer[0..n])
+            }
+            return await ctx.response.endAsync()
+        }
+        if path == "/json" {
+            var body = ctx.request.bodyReader()
+            match await Json.decodeFromAsync<Point>(ref body) {
+                Ok(p) => return await ctx.response.respondAsync(200, "text/plain", $"x + y = {p.x + p.y}".toString().asBytes())
+                Error(e) => return await ctx.response.respondAsync(400, "text/plain", $"{e}".toString().asBytes())
+            }
+        }
+        if path == "/free" {
+            ctx.request.setMaxBodyBytes(null)
+        } else if path == "/raised" {
+            ctx.request.setMaxBodyBytes(10000)
+        } else if path == "/lowered" {
+            ctx.request.setMaxBodyBytes(100)
+        } else if path == "/begun" {
+            try await ctx.response.beginAsync(200, "text/plain")
+            try await ctx.response.writeAsync("begun".asBytes())
+            try await ctx.response.flushAsync()
+        }
+        if path == "/unread" {
+            // No limit, and nothing read: the body is let go of part by part.
+            ctx.request.setMaxBodyBytes(null)
+            return await ctx.response.respondAsync(200, "text/plain", "unread".asBytes())
+        }
+        if path == "/some" {
+            // Ten bytes are read and the rest let go of.
+            ctx.request.setMaxBodyBytes(30000)
+            var body = ctx.request.bodyReader()
+            var buffer = byte[10](0)
+            var n = try await body.readBytesAsync(ref buffer[..])
+            return await ctx.response.respondAsync(200, "text/plain", $"took {n}".toString().asBytes())
+        }
+        var counted = await count(ref ctx)
+        var text = ""
+        var failed = true
+        match counted {
+            Ok(n) => {
+                text = $"{n} bytes".toString()
+                failed = false
+            }
+            Error(e) => text = $"{e}".toString()
+        }
+        _ = await this.told.sendAsync($"{path}: {text}, aborted {ctx.aborted.isCancelled()}, the path read after: {ctx.request.path()}".toString())
+        if failed {
+            // The connection was closed: nothing more is written.
+            var answered = await ctx.response.respondAsync(200, "text/plain", "late".asBytes())
+            _ = await this.told.sendAsync($"answered after: {answered is Ok}".toString())
+            return Ok()
+        }
+        if path == "/begun" {
+            return await ctx.response.endAsync()
+        }
+        return await ctx.response.respondAsync(200, "text/plain", text.asBytes())
+    }
+}
+
+// The bytes of the body, and that each is the one sent: byte `i` is `'a' + i % 26`.
+async Result<long, IoError> count(ref HttpContext ctx) {
+    var body = ctx.request.bodyReader()
+    var buffer = byte[3000](0)
+    long n = 0
+    while true {
+        var got = try await body.readBytesAsync(ref buffer[..])
+        if got == 0 {
+            return Ok(n)
+        }
+        for i in 0..got {
+            if buffer[i] != (byte)('a' + (n + i) % 26) {
+                return Error(IoError.InvalidData)
+            }
+        }
+        n += got
+    }
+}
+
+List<byte> letters(nint from, nint count) {
+    var bytes = List<byte>.withCapacity(count)
+    for i in from..from + count {
+        bytes.add((byte)('a' + i % 26))
+    }
+    return bytes
+}
+
+// What the server sends until it closes, the `date` line left out, and a long body as its length.
+async Result<string, IoError> readAll(ref TcpStream conn) {
+    var all = List<byte>()
+    var buffer = byte[4096](0)
+    while true {
+        match await conn.readBytesAsync(ref buffer[..]) {
+            Ok(n) => {
+                if n == 0 {
+                    break
+                }
+                all.addAll(buffer[0..n])
+            }
+            // Closed with bytes unread, which the client may hear as a reset.
+            Error(_) => break
+        }
+    }
+    return Ok(shown(all[..]))
+}
+
+string shown(read byte[] all) {
+    var text = string.fromUtf8(all) ?? "?"
+    var lines = List<string>()
+    for line in text.split("\r\n") {
+        if line.startsWith("date:") {
+            continue
+        }
+        if line.length() > 60 {
+            lines.add($"<{line.length()} bytes>".toString())
+        } else {
+            lines.add(line.clone())
+        }
+    }
+    return string.join(", ", lines)
+}
+
+async Result<TcpStream, IoError> send(int port, read string request) {
+    var conn = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    try await conn.writeBytesAsync(request.asBytes())
+    return Ok(conn)
+}
+
+const string Close = "host: x\r\nconnection: close\r\n"
+
+string hex(nint n) {
+    var digits = "0123456789abcdef".asBytes()
+    var out = List<byte>()
+    var shift = 60
+    while shift > 0 && (n >> shift) == 0 {
+        shift -= 4
+    }
+    while shift >= 0 {
+        out.add(digits[(n >> shift) & 15])
+        shift -= 4
+    }
+    return (string.fromUtf8(out[..]) ?? "?").clone()
+}
+
+// The answer of `/echo`, its chunks put together and held to the letters sent, then what came
+// after it.
+async Result<string, IoError> echoed(ref TcpStream conn, nint length) {
+    var all = List<byte>()
+    var buffer = byte[4096](0)
+    while true {
+        var n = try await conn.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            break
+        }
+        all.addAll(buffer[0..n])
+    }
+    nint at = 0
+    var head = List<byte>()
+    while at < all.length() && all[at] != '\r' {
+        var end = lineAfter(all, at)
+        if end - at < 5 || all[at..at + 5] != "date:".asBytes() {
+            head.addAll(all[at..end - 2])
+            head.addAll(", ".asBytes())
+        }
+        at = end
+    }
+    at += 2
+    var body = List<byte>()
+    while true {
+        var end = lineAfter(all, at)
+        nint size = 0
+        for c in all[at..end - 2] {
+            var digit = "0123456789abcdef".asBytes().indexOf(c) ?? 0
+            size = size * 16 + digit
+        }
+        at = end
+        if size == 0 {
+            at += 2
+            break
+        }
+        body.addAll(all[at..at + size])
+        at += size + 2
+    }
+    var same = body.length() == length && body[..] == letters(0, length)[..]
+    return Ok($"echo: {string.fromUtf8(head[..]) ?? "?"}{body.length()} bytes back, the same: {same}; then {shown(all[at..])}".toString())
+}
+
+// Where the line that starts at `at` ends, past its `\r\n`.
+nint lineAfter(read List<byte> all, nint at) {
+    var end = at
+    while end + 1 < all.length() && !(all[end] == '\r' && all[end + 1] == '\n') {
+        end += 1
+    }
+    return end + 2
+}
+
+// The body in chunks of `size`, each with an extension, and a trailer after the last.
+List<byte> chunked(nint length, nint size) {
+    var bytes = List<byte>()
+    nint at = 0
+    while at < length {
+        var n = size
+        if length - at < n {
+            n = length - at
+        }
+        bytes.addAll($"{hex(n)};part=1\r\n".toString().asBytes())
+        bytes.addAll(letters(at, n)[..])
+        bytes.addAll("\r\n".asBytes())
+        at += n
+    }
+    bytes.addAll("0\r\ntrailer: yes\r\n\r\n".asBytes())
+    return bytes
+}
+
+async Result<void, IoError> asking(int port, CancellationSource stop, Channel<string> told) {
+    // A body of 100 KB, past the block and the server's limit of 4000 once raised, echoed as it
+    // comes; and a second request on the same connection after it.
+    var echo = try await send(port, "POST /echo HTTP/1.1\r\nhost: x\r\ncontent-length: 100000\r\n\r\n")
+    try await echo.writeBytesAsync(letters(0, 100000)[..])
+    try await echo.writeBytesAsync($"GET /hi HTTP/1.1\r\n{Close}\r\n".toString().asBytes())
+    print(try await echoed(ref echo, 100000))
+
+    // In chunks of 777 bytes, with extensions and a trailer, sent in three pieces 300 ms apart:
+    // longer than `bodyTimeout`, faster than the rate.
+    var whole = chunked(9000, 777)
+    var parts = try await send(port, "POST /raised HTTP/1.1\r\nhost: x\r\ntransfer-encoding: chunked\r\n\r\n")
+    var third = whole.length() / 3
+    try await parts.writeBytesAsync(whole[0..third])
+    await Task.delay(300)
+    try await parts.writeBytesAsync(whole[third..2 * third])
+    await Task.delay(300)
+    try await parts.writeBytesAsync(whole[2 * third..])
+    try await parts.writeBytesAsync($"GET /hi HTTP/1.1\r\n{Close}\r\n".toString().asBytes())
+    print(await told.receiveAsync() ?? "")
+    print($"chunks: {try await readAll(ref parts)}".toString())
+
+    // No limit for one request; the server's limit of 4000 for the next.
+    var free = try await send(port, "POST /free HTTP/1.1\r\nhost: x\r\ncontent-length: 50000\r\n\r\n")
+    try await free.writeBytesAsync(letters(0, 50000)[..])
+    print(await told.receiveAsync() ?? "")
+    var past = try await send(port, $"POST /server HTTP/1.1\r\n{Close}content-length: 5000\r\n\r\n".toString())
+    print(await told.receiveAsync() ?? "")
+    print(await told.receiveAsync() ?? "")
+    print($"past the server's limit: {try await readAll(ref past)}".toString())
+    _ = free
+
+    // A limit lowered to 100, past in chunks; and past once the answer has begun, which is cut.
+    var lowered = try await send(port, $"POST /lowered HTTP/1.1\r\n{Close}transfer-encoding: chunked\r\n\r\n".toString())
+    try await lowered.writeBytesAsync(chunked(300, 50)[..])
+    print(await told.receiveAsync() ?? "")
+    print(await told.receiveAsync() ?? "")
+    print($"past a lowered limit: {try await readAll(ref lowered)}".toString())
+    var begun = try await send(port, $"POST /begun HTTP/1.1\r\n{Close}content-length: 5000\r\n\r\n".toString())
+    print(await told.receiveAsync() ?? "")
+    print(await told.receiveAsync() ?? "")
+    print($"past the limit, the answer begun: {try await readAll(ref begun)}".toString())
+
+    // Chunks that break HTTP: a size that is not hex.
+    var broken = try await send(port, $"POST /broken HTTP/1.1\r\n{Close}transfer-encoding: chunked\r\n\r\nzz\r\n".toString())
+    print(await told.receiveAsync() ?? "")
+    print(await told.receiveAsync() ?? "")
+    print($"broken chunks: {try await readAll(ref broken)}".toString())
+
+    // A body slower than 1000 bytes a second once 300 ms have passed.
+    var slow = try await send(port, "POST /slow HTTP/1.1\r\nhost: x\r\ncontent-length: 3000\r\n\r\nabcdefghij")
+    print(await told.receiveAsync() ?? "")
+    print(await told.receiveAsync() ?? "")
+    _ = slow
+
+    // A client that goes before the end of its body.
+    var gone = try await send(port, "POST /gone HTTP/1.1\r\nhost: x\r\ncontent-length: 3000\r\n\r\nabcdefghij")
+    await Task.delay(50)
+    _ = gone
+    print(await told.receiveAsync() ?? "")
+    print(await told.receiveAsync() ?? "")
+
+    // Ten bytes of a body of 20000 read, the rest let go of before the next request.
+    var some = try await send(port, "POST /some HTTP/1.1\r\nhost: x\r\ncontent-length: 20000\r\n\r\n")
+    try await some.writeBytesAsync(letters(0, 20000)[..])
+    try await some.writeBytesAsync($"GET /hi HTTP/1.1\r\n{Close}\r\n".toString().asBytes())
+    print($"some: {try await readAll(ref some)}".toString())
+
+    // A body with no limit nobody read, let go of before the next request.
+    var unread = try await send(port, "POST /unread HTTP/1.1\r\nhost: x\r\ntransfer-encoding: chunked\r\n\r\n")
+    try await unread.writeBytesAsync(chunked(60000, 5000)[..])
+    try await unread.writeBytesAsync($"GET /hi HTTP/1.1\r\n{Close}\r\n".toString().asBytes())
+    print($"unread: {try await readAll(ref unread)}".toString())
+
+    // A client that waits for `100 Continue` before it sends the body.
+    var waits = try await send(port, $"POST /raised HTTP/1.1\r\n{Close}content-length: 26\r\nexpect: 100-continue\r\n\r\n".toString())
+    var buffer = byte[100](0)
+    var n = try await waits.readBytesAsync(ref buffer[..])
+    print($"before the body: {(string.fromUtf8(buffer[0..n]) ?? "?").trim()}".toString())
+    try await waits.writeBytesAsync(letters(0, 26)[..])
+    print(await told.receiveAsync() ?? "")
+    print($"continued: {try await readAll(ref waits)}".toString())
+
+    // JSON read from the stream.
+    var json = try await send(port, "POST /json HTTP/1.1\r\nhost: x\r\nconnection: close\r\ncontent-length: 16\r\n\r\n{\"x\": 2, \"y\": 3}")
+    print($"json: {try await readAll(ref json)}".toString())
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var told = Channel<string>(4)
+    var options = HttpOptions { maxBodyBytes = 4000, bodyTimeout = 200, minBodyRate = 1000, bodyRateGrace = 300 }
+    var server = HttpServer(Streams { told = told.sender() }, HttpServerOptions { connection = options, stopOnSignals = false })
+    try server.listen("127.0.0.1:0")
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = asking(server.ports()[0], stop, told)
+    try await server.runAsync(token)
+    try await client
+    print($"aborted requests: {server.abortedRequests()}")
+    return Ok()
+}

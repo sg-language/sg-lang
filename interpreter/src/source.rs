@@ -188,7 +188,7 @@ pub static STD_MODULES: &[StdModule] = &[
             ("http/pool.sg", include_str!("std/http/pool.sg"), HTTP_POOL),
             ("http/server.sg", include_str!("std/http/server.sg"), HTTP_SERVER),
         ],
-        types: &["HttpConnection", "HttpRequest", "HttpOptions", "HttpHeaders", "HttpHeaderError", "HttpMethod", "Url", "UrlError", "HttpClientConnection", "HttpClientConnectionOptions", "HttpAnswerHead", "HttpClientError", "HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer", "HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpServerResponse", "HttpConnectionInfo"],
+        types: &["HttpConnection", "HttpRequest", "HttpOptions", "HttpHeaders", "HttpHeaderError", "HttpMethod", "Url", "UrlError", "HttpClientConnection", "HttpClientConnectionOptions", "HttpAnswerHead", "HttpClientError", "HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer", "HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo"],
     },
     StdModule {
         name: "encoding",
@@ -298,7 +298,7 @@ const HTTP_CLIENT: &[&str] = &["HttpClientConnection", "HttpClientConnectionOpti
 /// The client over a pool of connections (choices 3414 to 3418), over the connection of `client.sg`.
 const HTTP_POOL: &[&str] = &["HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer"];
 /// The server (choices 3423 to 3429), over the reading and the writing of `http.sg`.
-const HTTP_SERVER: &[&str] = &["HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpServerResponse", "HttpConnectionInfo"];
+const HTTP_SERVER: &[&str] = &["HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo"];
 const ENCODING: &[&str] = &["Hex", "Base64", "Percent", "EncodingError"];
 const MODEL: &[&str] = &["IEncoder", "NameCase", "TypeNames", "SpecialValue", "IDecoder", "ILendingDecoder", "DecodeError", "ValueKind", "SpecialKind"];
 /// What brings the file of the model that writes and reads a `SocketAddress`: a name no program

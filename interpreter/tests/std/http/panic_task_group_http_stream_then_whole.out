@@ -1,0 +1,8 @@
+panic: a body read as a stream with `bodyReader()` is not read whole
+  --> http/panic_task_group_http_stream_then_whole.sg:10:27
+ 10 |             _ = try await ctx.request.receiveBodyAsync()
+    |                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `httpServeTaken<Reads>` started here:
+  --> <built-in>/std/http/server.sg:303:37
+ 303 |                     connections.add(httpServeTaken(share core, HttpStream { inner = new stream }, info, slot, aborted))
+     |                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

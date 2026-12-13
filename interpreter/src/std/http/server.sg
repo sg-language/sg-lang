@@ -641,9 +641,9 @@ public struct HttpServerRequest {
     }
 
     // Reads the body into the block of the connection: `true` when it is whole, `false` when the
-    // client has gone, a time limit ran out, or it is larger than `maxBodyBytes`, which is answered
-    // 413 (choice 3428), each of which cancels `ctx.aborted`; `Cancelled` once the client has gone.
-    // `body()` gives it then.
+    // client has gone, a time limit ran out, or it is larger than its limit, which is answered 413
+    // (choice 3428), each of which cancels `ctx.aborted`; `Cancelled` once the client has gone.
+    // `body()` gives it then. A panic once `bodyReader()` has read.
     public async Result<bool, IoError> receiveBodyAsync(ref this) {
         ref this.cell as c {
             if c.gone() {
@@ -665,6 +665,50 @@ public struct HttpServerRequest {
     // The body, once `receiveBodyAsync` has read it; empty for a request without one.
     public read byte[] body(read this) from this {
         return this.reading.body()
+    }
+
+    // Sets the most bytes of this request's body in place of the server's `maxBodyBytes`, as an
+    // endpoint that takes uploads does (choice 3434); `null` for no limit, the rate still held. A
+    // panic once the body is read, whole or as a stream.
+    public void setMaxBodyBytes(ref this, long? bytes) {
+        ref this.cell as c {
+            this.reading.setBodyMost(bytes, ref c.writing)
+        }
+    }
+
+    // The body as a stream, of any length up to the limit (choice 3428), lent from the request: a
+    // read gives bytes of it as they come, 0 at its end, held to `minBodyRate` and not to
+    // `bodyTimeout` (3435). The answer may be written between two reads. A body past the limit
+    // gives `IoError.TooLong` and is answered 413 when no answer has begun, chunks that break HTTP
+    // `InvalidData`; a body slower than its rate gives `Cancelled`, a client that closed before
+    // its end `ConnectionReset`; each closes the connection and cancels `ctx.aborted`. What is not
+    // read of it is let go of before the next request. A panic once the body was read whole.
+    public HttpBodyReader bodyReader(ref this) from this {
+        if this.reading.bodyKind != HttpBodyKind.NoBody && this.reading.bodyRead && !this.reading.streamed {
+            panic("a body read whole with `receiveBodyAsync()` is not read as a stream")
+        }
+        return HttpBodyReader { request = ref this }
+    }
+
+    async Result<nint, IoError> readPartAsync(ref this, ref byte[] buffer, read CancellationToken token) {
+        ref this.cell as c {
+            if c.gone() {
+                return Error(IoError.Cancelled(Cancelled {}))
+            }
+            var got = await this.reading.readPartAsync(ref c.stream, ref c.writing, ref buffer, token)
+            if got is Error(e) {
+                if e is Cancelled(_) && token.isCancelled() && c.writing.open {
+                    // The caller's token: the connection stays as it was.
+                } else if e == IoError.TooLong || e == IoError.InvalidData || e is Cancelled(_) {
+                    // A limit closed the connection: the size or the rate of the body, or chunks
+                    // that break HTTP.
+                    c.cancel(true)
+                } else {
+                    c.failed(e)
+                }
+            }
+            return got
+        }
     }
 
     // Where the path and the query lie, found as the head is read.
@@ -713,6 +757,18 @@ public struct HttpServerRequest {
         if escaped {
             this.decoded = httpDecodePath(block[start..mark])
         }
+    }
+}
+
+// The body of a request as a stream: what `ctx.request.bodyReader()` gives, lent from the request,
+// so that the answer is written while it is read and `ctx.aborted` given to its reads.
+public struct HttpBodyReader<from request> : IAsyncReader {
+    ref HttpServerRequest request
+
+    // Reads bytes of the body into `buffer`: how many, at least one while there are more, and 0 at
+    // its end.
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return await this.request.readPartAsync(ref buffer, token)
     }
 }
 

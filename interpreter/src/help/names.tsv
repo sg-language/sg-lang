@@ -162,6 +162,7 @@ Hmac	library type	Types of the library	a type of the library, in SHA-2, HMAC and
 HttpAnswer	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpanswer
 HttpAnswerHead	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpanswerhead
 HttpBody	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httprequestmessage
+HttpBodyReader	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpbodyreader
 HttpClient	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpclient
 HttpClientConnection	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpclientconnection
 HttpClientConnectionOptions	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpclientconnectionoptions

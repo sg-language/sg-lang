@@ -420,10 +420,16 @@ fn run_file(path: &Path) -> String {
         if CELLS_ALONE.load(std::sync::atomic::Ordering::Relaxed) {
             command.env("SG_ITEMS", "cells");
         }
+        // A program that tests a module inside `std` is written from the folder of those tests
+        // (`http/panic_task_group_http_late_limit.sg`), as compiled code writes it.
+        let (folder, written) = match in_library(path) {
+            true => (library_root(), path.strip_prefix(library_root()).unwrap().to_path_buf()),
+            false => (path.parent().unwrap().to_path_buf(), PathBuf::from(&*name)),
+        };
         let mut child = default_signals(&mut command)
-            .arg(&*name)
+            .arg(&written)
             .args(&given.args)
-            .current_dir(path.parent().unwrap())
+            .current_dir(&folder)
             .env("PATH", tool_path())
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())

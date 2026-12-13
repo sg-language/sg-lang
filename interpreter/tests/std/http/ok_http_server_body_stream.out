@@ -1,0 +1,27 @@
+echo: HTTP/1.1 200 OK, content-type: application/octet-stream, transfer-encoding: chunked, 100000 bytes back, the same: true; then HTTP/1.1 200 OK, content-type: text/plain, connection: close, content-length: 2, , hi
+/raised: 9000 bytes, aborted false, the path read after: /raised
+chunks: HTTP/1.1 200 OK, content-type: text/plain, content-length: 10, , 9000 bytesHTTP/1.1 200 OK, content-type: text/plain, connection: close, content-length: 2, , hi
+/free: 50000 bytes, aborted false, the path read after: /free
+/server: too long, aborted true, the path read after: /server
+answered after: false
+past the server's limit: HTTP/1.1 413 Content Too Large, connection: close, content-type: text/plain, content-length: 17, , Content Too Large
+/lowered: too long, aborted true, the path read after: /lowered
+answered after: false
+past a lowered limit: HTTP/1.1 413 Content Too Large, connection: close, content-type: text/plain, content-length: 17, , Content Too Large
+/begun: too long, aborted true, the path read after: /begun
+answered after: false
+past the limit, the answer begun: HTTP/1.1 200 OK, content-type: text/plain, connection: close, transfer-encoding: chunked, , 5, begun, 
+/broken: invalid data, aborted true, the path read after: /broken
+answered after: false
+broken chunks: HTTP/1.1 400 Bad Request, connection: close, content-type: text/plain, content-length: 11, , Bad Request
+/slow: cancelled, aborted true, the path read after: /slow
+answered after: false
+/gone: connection reset, aborted true, the path read after: /gone
+answered after: false
+some: HTTP/1.1 200 OK, content-type: text/plain, content-length: 7, , took 10HTTP/1.1 200 OK, content-type: text/plain, connection: close, content-length: 2, , hi
+unread: HTTP/1.1 200 OK, content-type: text/plain, content-length: 6, , unreadHTTP/1.1 200 OK, content-type: text/plain, connection: close, content-length: 2, , hi
+before the body: HTTP/1.1 100 Continue
+/raised: 26 bytes, aborted false, the path read after: /raised
+continued: HTTP/1.1 200 OK, content-type: text/plain, connection: close, content-length: 8, , 26 bytes
+json: HTTP/1.1 200 OK, content-type: text/plain, connection: close, content-length: 9, , x + y = 5
+aborted requests: 1

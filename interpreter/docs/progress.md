@@ -1335,4 +1335,8 @@ Its third, in two, brings first the client that goes ([choices 3433 to
 3437](../../design/decisions/2026-12-13.md#the-client-that-goes)): the loop of the network cancels `ctx.aborted` as
 it sees a listener's connection close, also its sending half alone and behind the bytes of a next request; a read or
 a write that fails and a limit that closes the connection cancel it too; a request whose client went is not answered,
-and is counted. A body read as a stream comes next.
+and is counted. Then the body as a stream ([as
+built](../../design/decisions/2026-12-13.md#the-body-as-a-stream)): `ctx.request.bodyReader()`, an `IAsyncReader`
+lent from the request, gives a body of any size through the program's buffer, held to `minBodyRate` and not to
+`bodyTimeout`, while the answer is written; `setMaxBodyBytes` sets one request's limit, or takes it away; a body read
+in part is let go of before the next request.
