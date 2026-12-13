@@ -1,0 +1,55 @@
+// A frame of an async function that unwinds before a variable of it is given a value drops nothing
+// for it: an `IDisposable` value that is not there yet is not disposed of, alone or inside a
+// struct, nor a temporary a line had not reached; each value given to the function is disposed of
+// once. A frame starts with each such place empty, as after a move, since zero bytes are a live
+// value of a type with `dispose`.
+
+struct Count {
+    atomic long open
+}
+
+struct Slot : IDisposable {
+    shared Count count
+
+    void dispose(ref this) {
+        _ = this.count.open.fetchSub(1)
+    }
+}
+
+struct Wrap {
+    Slot slot
+    int n
+}
+
+// The times are far apart, so that the panics come in the same order on a busy machine.
+async void breaks(int ms) {
+    await Task.delay(ms)
+    panic("broke")
+}
+
+async void wrapped(Slot slot) {
+    await breaks(10)
+    var w = Wrap { slot = slot, n = 1 }
+    print(w.n)
+}
+
+async void alone(shared Count count) {
+    await breaks(300)
+    var s = Slot { count = share count }
+    _ = s
+}
+
+async void given(Slot slot) {
+    await breaks(600)
+    _ = slot
+}
+
+async void main() {
+    var count = new shared Count { open = atomic 2 }
+    var group = TaskGroup()
+    group.add(wrapped(Slot { count = share count }))
+    group.add(alone(share count))
+    group.add(given(Slot { count = share count }))
+    _ = await group.whenAll(CancellationToken.None)
+    printError($"left open: {count.open.load()}".toString())
+}

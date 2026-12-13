@@ -1,0 +1,25 @@
+panic: broke
+  --> panic_task_group_unset_disposable.sg:27:5
+ 27 |     panic("broke")
+    |     ^^^^^^^^^^^^^^
+  in the task `wrapped` started here:
+  --> panic_task_group_unset_disposable.sg:50:15
+ 50 |     group.add(wrapped(Slot { count = share count }))
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+panic: broke
+  --> panic_task_group_unset_disposable.sg:27:5
+ 27 |     panic("broke")
+    |     ^^^^^^^^^^^^^^
+  in the task `alone` started here:
+  --> panic_task_group_unset_disposable.sg:51:15
+ 51 |     group.add(alone(share count))
+    |               ^^^^^^^^^^^^^^^^^^
+panic: broke
+  --> panic_task_group_unset_disposable.sg:27:5
+ 27 |     panic("broke")
+    |     ^^^^^^^^^^^^^^
+  in the task `given` started here:
+  --> panic_task_group_unset_disposable.sg:52:15
+ 52 |     group.add(given(Slot { count = share count }))
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+left open: 0
