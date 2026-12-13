@@ -8,13 +8,14 @@ Result<void, IoError> serve(TcpListener listener) {
     var conn = HttpConnection(stream)
     while try conn.receiveHead() {
         var target = conn.request().target().clone()
+        var body = List<byte>()
         if target == "/parts" {
             try conn.begin(200, "text/plain")
             try conn.write("a".asBytes())
             try conn.write("bc".asBytes())
             try conn.end()
-        } else if try conn.receiveBody() {
-            var length = conn.request().body().length()
+        } else if try receiveWholeWaiting(ref conn, ref body) {
+            var length = body.length()
             try conn.respond(200, "text/plain", $"{target} {length}".toString().asBytes())
             if target == "/b" {
                 conn.closeAfterAnswer()
@@ -50,4 +51,26 @@ Result<void, IoError> main() {
         }
     }
     return Ok()
+}
+
+// As `receiveWhole`, waiting on the thread.
+Result<bool, IoError> receiveWholeWaiting<S>(ref HttpConnection<S> conn, ref List<byte> body) where S : IStream {
+    var reader = conn.bodyReader()
+    var buffer = byte[4096](0)
+    while true {
+        match reader.readBytes(ref buffer[..]) {
+            Ok(n) => {
+                if n == 0 {
+                    return Ok(true)
+                }
+                body.addAll(buffer[0..n])
+            }
+            Error(e) => {
+                if e == IoError.TooLong || e == IoError.InvalidData || e == IoError.ConnectionReset {
+                    return Ok(false)
+                }
+                return Error(e)
+            }
+        }
+    }
 }

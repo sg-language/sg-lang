@@ -19,10 +19,10 @@
 //
 // A request is read where it lies in the connection's block, with nothing copied: the method,
 // the target and every header are places in it (1767). The module keeps connections open (1.0
-// and 1.1), answers pipelined requests in order and sends their answers together (1777), reads a
-// body of `Content-Length` bytes or in chunks, sends `100 Continue` once the body is asked for,
-// lets go of a body nobody read before the next request, and answers what is malformed or too
-// large itself, closing the connection (1776): a `Host` that is not `host[:port]` (1790), a target
+// and 1.1), answers pipelined requests in order and sends their answers together (1777), gives a
+// body of `Content-Length` bytes or in chunks as a stream (choice 3461), sends `100 Continue` once
+// the body is read, lets go of a body nobody read before the next request, part by part, and
+// answers what is malformed or too large itself, closing the connection (1776): a `Host` that is not `host[:port]` (1790), a target
 // that is not a path, a whole `http` URL or `*` for `OPTIONS` (1791), a request line longer than
 // it or the head may be (414, 1792, 3430), a head that mixes `\r\n` with a line feed alone and a
 // line of chunks that does not end in `\r\n` (2618). A client that sends a body, or takes an
@@ -38,17 +38,13 @@ public struct HttpOptions : ICopyable {
     public int maxRequestLineBytes = 8192
     // The most headers of a request; more is answered 431.
     public int maxHeaders = 100
-    // The most bytes of a body; more is answered 413 when it is asked for. `HttpServer`'s
-    // `setMaxBodyBytes` sets it for one request.
-    public long maxBodyBytes = 1048576
+    // The most bytes of a body, Kestrel's 30,000,000 (choice 3460); more is answered 413 when it
+    // is read, and closes the connection when it is let go of. `HttpServer`'s `setMaxBodyBytes`
+    // sets it for one request.
+    public long maxBodyBytes = 30000000
     // Milliseconds a head may take from its first byte, counted once however slowly the rest
     // comes; 0 for no limit. Past it the connection is closed with no answer.
     public int headTimeout = 30000
-    // Milliseconds a body read whole may take from when it is first read, counted once however
-    // slowly it comes; 0, the default, for no limit but `minBodyRate` (3459). Past it the connection
-    // is closed with no answer, also when the body is read only to reach the next request. A body
-    // read as a stream is held to `minBodyRate` alone (choice 3435).
-    public int bodyTimeout = 0
     // The fewest bytes a second a body comes in once `bodyRateGrace` has passed, counted over the
     // time its reads wait; 0 for no limit. Below it the connection is closed with no answer.
     public int minBodyRate = 240
@@ -75,7 +71,7 @@ public struct HttpOptions : ICopyable {
         if this.maxBodyBytes < 0 {
             panic($"HttpOptions.maxBodyBytes is {this.maxBodyBytes}: it is not negative")
         }
-        if this.headTimeout < 0 || this.bodyTimeout < 0 || this.idleTimeout < 0 || this.bodyRateGrace < 0 || this.answerRateGrace < 0 {
+        if this.headTimeout < 0 || this.idleTimeout < 0 || this.bodyRateGrace < 0 || this.answerRateGrace < 0 {
             panic("HttpOptions: a time is not negative")
         }
         if this.minBodyRate < 0 || this.minAnswerRate < 0 {
@@ -135,14 +131,10 @@ public struct HttpRequest<from conn, S> where S : IStream {
         return this.conn.reading.headerValue(i)
     }
 
-    // Whether the request comes with a body, of a length or in chunks.
+    // Whether the request comes with a body, of a length or in chunks; `conn.bodyReader()` reads
+    // it.
     public bool hasBody(read this) {
         return this.conn.reading.hasBody()
-    }
-
-    // The body, once `receiveBody` has read it; empty for a request without one. A panic before.
-    public read byte[] body(read this) from conn {
-        return this.conn.reading.body()
     }
 }
 
@@ -217,19 +209,19 @@ public struct HttpConnection<S> : IClosable where S : IStream {
         return this.reading.receiveHead(ref this.stream, ref this.writing)
     }
 
-    // Reads the body of the request being served into the block: `true` when it is whole,
-    // `false` when the client has gone, a time limit ran out, or it is larger than
-    // `maxBodyBytes`, which is answered 413 (1780). `100 Continue` is sent first when the client
-    // waits for it.
-    public async Result<bool, IoError> receiveBodyAsync(ref this, read CancellationToken token = CancellationToken.None) {
-        this.reading.bodyAsked(this.writing)
-        return await this.reading.readBodyAsync(ref this.stream, ref this.writing, false, token)
-    }
-
-    // As `receiveBodyAsync`, waiting on the thread; without time limits.
-    public Result<bool, IoError> receiveBody(ref this) {
-        this.reading.bodyAsked(this.writing)
-        return this.reading.readBody(ref this.stream, ref this.writing, false)
+    // The body of the request being served as a stream, lent from the connection, as Kestrel gives
+    // it (choice 3461): a read gives bytes of it as they come, 0 at its end, held to `minBodyRate`;
+    // `100 Continue` goes before the first when the client waits for it. The answer may be written
+    // between two reads. A body past `maxBodyBytes` gives `IoError.TooLong` and is answered 413 when
+    // no answer has begun, chunks that break HTTP `InvalidData` and 400; a body slower than its rate
+    // gives `Cancelled`, a client that closed before its end `ConnectionReset`; each closes the
+    // connection. What is not read of it is let go of before the next request. A program that wants
+    // the whole body reads it into a list of its own. A panic when no request is being served.
+    public HttpConnectionBodyReader<S> bodyReader(ref this) from this {
+        if this.reading.headStop == 0 {
+            panic("no request is being served: `receiveHeadAsync()` gives one")
+        }
+        return HttpConnectionBodyReader { conn = ref this }
     }
 
     // Adds a header to the next answer (1781): `IoError.InvalidInput` for a name that is not a
@@ -298,6 +290,23 @@ public struct HttpConnection<S> : IClosable where S : IStream {
     }
 }
 
+// The body of the request a connection serves, as a stream: what `conn.bodyReader()` gives, lent
+// from the connection. `readBytes` waits on the thread, without the time limits, as the calls of
+// the connection without `Async` do.
+public struct HttpConnectionBodyReader<from conn, S> : IReader, IAsyncReader where S : IStream {
+    ref HttpConnection<S> conn
+
+    // Reads bytes of the body into `buffer`: how many, at least one while there are more, and 0 at
+    // its end. `token` cancelled gives `Cancelled` and leaves the connection as it was.
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return await this.conn.reading.readPartAsync(ref this.conn.stream, ref this.conn.writing, ref buffer, token)
+    }
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        return this.conn.reading.readPart(ref this.conn.stream, ref this.conn.writing, ref buffer)
+    }
+}
+
 // ---- reading
 
 // What a connection has read: the request being served where it lies in the block, and the next
@@ -325,9 +334,9 @@ struct HttpReading {
     HttpBodyKind bodyKind
     long bodyLength
     bool expectContinue
+    // Whether the body has been read to its end, as a stream or let go of; `true` for a request
+    // without one.
     bool bodyRead
-    nint bodyStart
-    nint bodyEnd
     // Where the next request starts once the body of this one is known: -1 before.
     nint next
     // The most bytes of this request's body: `maxBodyBytes`, or what `HttpServer`'s
@@ -355,7 +364,7 @@ struct HttpReading {
         return HttpReading {
             options = options, block = List<byte>.repeat(0, HttpBlockBytes), start = 0, filled = 0, headStop = 0, marks = List<nint>.withCapacity(32),
             hostStart = 0, hostEnd = 0, minor = 1, bodyKind = HttpBodyKind.NoBody, bodyLength = 0, expectContinue = false, bodyRead = false,
-            bodyStart = 0, bodyEnd = 0, next = 0, bodyMost = options.maxBodyBytes, streamed = false, at = 0, partAt = 0, left = 0, given = 0,
+            next = 0, bodyMost = options.maxBodyBytes, streamed = false, at = 0, partAt = 0, left = 0, given = 0,
             trailers = 0, came = 0, waited = 0, idle = null
         }
     }
@@ -403,16 +412,6 @@ struct HttpReading {
 
     bool hasBody(read this) {
         return this.bodyKind != HttpBodyKind.NoBody
-    }
-
-    read byte[] body(read this) {
-        if this.streamed {
-            panic("a body read as a stream with `bodyReader()` is not read whole")
-        }
-        if this.bodyKind != HttpBodyKind.NoBody && !this.bodyRead {
-            panic("the body of a request is read with `receiveBodyAsync()` before `body()`")
-        }
-        return this.block[this.bodyStart..this.bodyEnd]
     }
 
     nint httpHeaderAt(read this, nint i) {
@@ -507,8 +506,9 @@ struct HttpReading {
         }
     }
 
-    // Ends the request being served before the next is read: one not answered is a panic; a body
-    // nobody read is read and let go. `false` when the connection is to close.
+    // Ends the request being served before the next is read: one not answered is a panic; what is
+    // left of its body is let go of part by part, held to the rate and the limit. `false` when the
+    // connection is to close.
     async Result<bool, IoError> leaveRequestAsync<T>(ref this, ref T stream, ref HttpWriting writing, read CancellationToken token) where T : IStream {
         if !writing.leaving() {
             if writing.open {
@@ -518,13 +518,8 @@ struct HttpReading {
             return Ok(false)
         }
         if this.headStop > 0 && this.bodyKind != HttpBodyKind.NoBody && !this.bodyRead {
-            // A body with no limit is let go of part by part, not gathered in the block.
-            if this.streamed || this.bodyMost < 0 {
-                this.beginParts(ref writing, true)
-                if !try await this.letGoPartsAsync(ref stream, ref writing, token) {
-                    return Ok(false)
-                }
-            } else if !try await this.readBodyAsync(ref stream, ref writing, true, token) {
+            this.beginParts(ref writing, true)
+            if !try await this.letGoPartsAsync(ref stream, ref writing, token) {
                 return Ok(false)
             }
         }
@@ -541,9 +536,8 @@ struct HttpReading {
             return Ok(false)
         }
         if this.headStop > 0 && this.bodyKind != HttpBodyKind.NoBody && !this.bodyRead {
-            // A body is read as a stream by `HttpServer` alone, which waits on no thread.
-            if this.streamed || !try this.readBody(ref stream, ref writing, true) {
-                writing.open = false
+            this.beginParts(ref writing, true)
+            if !try this.letGoParts(ref stream, ref writing) {
                 return Ok(false)
             }
         }
@@ -843,8 +837,6 @@ struct HttpReading {
             this.bodyRead = true
             this.next = stop
         }
-        this.bodyStart = stop
-        this.bodyEnd = stop
         writing.answer = HttpAnswerState.NotBegun
         this.tell(ref writing)
         return 0
@@ -852,250 +844,17 @@ struct HttpReading {
 
     // ---- reading a body
 
-    void bodyAsked(read this, read HttpWriting writing) {
+    // A form is read from the body before it is answered, and not after a part of it was read.
+    void formAsked(read this, read HttpWriting writing) {
         if this.headStop == 0 {
             panic("no request is being served: `receiveHeadAsync()` gives one")
         }
         if this.streamed {
-            panic("a body read as a stream with `bodyReader()` is not read whole")
+            panic("a body read as a stream with `bodyReader()` is not read again as a form")
         }
         if writing.answer != HttpAnswerState.NotBegun {
-            panic("the body of a request is received before it is answered")
+            panic("the form of a request is received before it is answered")
         }
-    }
-
-    // `letGo`: the body is read only to reach the next request; over the limit the connection
-    // closes without an answer.
-    async Result<bool, IoError> readBodyAsync<T>(ref this, ref T stream, ref HttpWriting writing, bool letGo, read CancellationToken token) where T : IStream {
-        if this.bodyRead {
-            return Ok(true)
-        }
-        this.continueAsked(ref writing, letGo)
-        // `bodyTimeout` counts from here, once: a client that sends the body a byte at a time
-        // does not make it start again. `minBodyRate` counts the bytes that came and the time the
-        // reads waited, so that the time the program took between two reads is not the client's.
-        var began = Instant.now()
-        long came = this.filled - this.headStop
-        long waited = 0
-        var put = this.headStop
-        var got = this.headStop
-        long left = -1
-        while true {
-            var step = this.bodyStep(ref put, ref got, ref left)
-            if step == 0 {
-                this.tell(ref writing)
-                return Ok(true)
-            }
-            if step > 1 {
-                if letGo {
-                    writing.open = false
-                    return Ok(false)
-                }
-                try await this.refuseAsync(ref stream, ref writing, step, token)
-                return Ok(false)
-            }
-            try await writing.sendOutAsync(ref stream, token)
-            long ms = 0
-            if this.options.bodyTimeout > 0 {
-                ms = this.options.bodyTimeout - began.elapsed().milliseconds()
-                if ms <= 0 {
-                    writing.open = false
-                    return Ok(false)
-                }
-            }
-            var due = httpRateWait(came, waited, this.options.minBodyRate, this.options.bodyRateGrace)
-            if due < 0 {
-                writing.open = false
-                return Ok(false)
-            }
-            if due > 0 && (ms == 0 || due < ms) {
-                ms = due
-            }
-            var before = this.filled
-            var waiting = Instant.now()
-            var filled = try await this.fillAsync(ref stream, ref writing, (int)ms, false, token)
-            waited += waiting.elapsed().milliseconds()
-            came += this.filled - before
-            if !filled {
-                writing.open = false
-                return Ok(false)
-            }
-        }
-    }
-
-    Result<bool, IoError> readBody<T>(ref this, ref T stream, ref HttpWriting writing, bool letGo) where T : IStream {
-        if this.bodyRead {
-            return Ok(true)
-        }
-        this.continueAsked(ref writing, letGo)
-        var put = this.headStop
-        var got = this.headStop
-        long left = -1
-        while true {
-            var step = this.bodyStep(ref put, ref got, ref left)
-            if step == 0 {
-                this.tell(ref writing)
-                return Ok(true)
-            }
-            if step > 1 {
-                if letGo {
-                    writing.open = false
-                    return Ok(false)
-                }
-                try this.refuse(ref stream, ref writing, step)
-                return Ok(false)
-            }
-            try writing.flush(ref stream)
-            if !try this.fill(ref stream) {
-                writing.open = false
-                return Ok(false)
-            }
-        }
-    }
-
-    // `100 Continue` goes out before the first read of a body the client waits to send, unless
-    // the body is read only to be let go of.
-    void continueAsked(ref this, ref HttpWriting writing, bool letGo) {
-        if !letGo && this.expectContinue && this.filled == this.headStop {
-            writing.out.addAll("HTTP/1.1 100 Continue\r\n\r\n".asBytes())
-            this.expectContinue = false
-            this.tell(ref writing)
-        }
-    }
-
-    // 0 when the body is whole, 1 when more is needed (with room in the block for it), or 413.
-    // A body in chunks is put together where it lies: `put` is where the next byte of it goes, `got`
-    // where the next byte of the chunks is read, `left` what is left of the chunk being read (-1
-    // between chunks, -2 in the trailers).
-    int bodyStep(ref this, ref nint put, ref nint got, ref long left) {
-        if this.bodyKind == HttpBodyKind.OfLength {
-            if this.over(this.bodyLength) {
-                return 413
-            }
-            var stop = this.headStop + (nint)this.bodyLength
-            if this.filled >= stop {
-                this.bodyEnd = stop
-                this.next = stop
-                this.bodyRead = true
-                return 0
-            }
-            if this.bodyMost >= 0 {
-                this.grow(stop)
-            } else if this.block.length() - this.filled < HttpLeastRoom {
-                // With no limit the block grows as the body comes, not to the length the head
-                // says, which the client may never send.
-                var size = this.block.length() * 2
-                if size > stop {
-                    size = stop
-                }
-                this.grow(size)
-            }
-            return 1
-        }
-        while true {
-            if left > 0 {
-                var have = this.filled - got
-                var take = (nint)left
-                if have < take {
-                    take = have
-                }
-                if put != got {
-                    this.block[put..put + take].copyFrom(this.block[got..got + take])
-                }
-                put += take
-                got += take
-                left -= take
-                if left > 0 {
-                    break
-                }
-                left = 0
-            }
-            if left == 0 {
-                // The line end after the data of a chunk.
-                var dataEnd = httpLineEnd(this.block, got, this.filled)
-                if dataEnd == -2 {
-                    break
-                }
-                // The lines of chunks end in `\r\n` alone, as RFC 9112 writes them (2618).
-                if dataEnd != got || this.block[dataEnd] != '\r' {
-                    return 400
-                }
-                got = httpNextLine(this.block, dataEnd)
-                left = -1
-            }
-            var eol = httpLineEnd(this.block, got, this.filled)
-            if eol == -2 {
-                if this.filled - got > 4096 {
-                    return 400
-                }
-                break
-            }
-            if eol < 0 || this.block[eol] != '\r' {
-                return 400
-            }
-            if left == -2 {
-                // A trailer, or the empty line that ends the body.
-                if eol == got {
-                    got = httpNextLine(this.block, eol)
-                    this.bodyEnd = put
-                    this.next = got
-                    this.bodyRead = true
-                    // What came after the body moves next to it.
-                    if this.next != this.filled && put != got {
-                        var n = this.filled - got
-                        this.block[put..put + n].copyFrom(this.block[got..this.filled])
-                        this.filled = put + n
-                        this.next = put
-                    } else if this.next == this.filled {
-                        this.filled = put
-                        this.next = put
-                    }
-                    return 0
-                }
-                if (long)(got - this.headStop) > this.options.maxHeadBytes {
-                    return 431
-                }
-                got = httpNextLine(this.block, eol)
-                continue
-            }
-            // The size of the next chunk, in hex, then any extensions. It is never let past what
-            // the body may still take, so nothing it is added to overflows; zeros in front are let
-            // be.
-            var room = this.room(put - this.headStop)
-            long size = 0
-            var q = got
-            while q < eol && httpHexValue(this.block[q]) >= 0 {
-                if size > room / 16 {
-                    return 413
-                }
-                size = size * 16 + httpHexValue(this.block[q])
-                if size > room {
-                    return 413
-                }
-                q += 1
-            }
-            if q == got || (q < eol && this.block[q] != ';' && this.block[q] != ' ' && this.block[q] != '\t') {
-                return 400
-            }
-            got = httpNextLine(this.block, eol)
-            if size == 0 {
-                left = -2
-            } else {
-                left = size
-            }
-        }
-        // More is needed: what is not read yet moves next to what is put together, and the block
-        // grows if that leaves less than `HttpLeastRoom`.
-        if put != got {
-            var n = this.filled - got
-            this.block[put..put + n].copyFrom(this.block[got..this.filled])
-            this.filled = put + n
-            got = put
-        }
-        if this.block.length() - this.filled < HttpLeastRoom {
-            this.grow(this.block.length() * 2)
-        }
-        return 1
     }
 
     // Whether `bytes` of a body are past the limit of this request.
@@ -1118,7 +877,7 @@ struct HttpReading {
         if this.headStop == 0 {
             panic("no request is being served: `receiveHeadAsync()` gives one")
         }
-        if this.streamed || (this.bodyKind != HttpBodyKind.NoBody && this.bodyRead) {
+        if this.streamed {
             panic("the limit of a body is set before the body is read")
         }
         if bytes is not null && bytes < 0 {
@@ -1132,8 +891,7 @@ struct HttpReading {
 
     // Reads bytes of the body into `buffer` (choice 3435): how many, at least one while there are
     // more, and 0 at its end. The first read sends `100 Continue` when the client waits for it and
-    // no answer has begun. The reads are held to `minBodyRate` alone, not to `bodyTimeout`. A body
-    // past the limit gives `TooLong`, and chunks that break HTTP `InvalidData`, each answered 413,
+    // no answer has begun. The reads are held to `minBodyRate`. A body past the limit gives `TooLong`, and chunks that break HTTP `InvalidData`, each answered 413,
     // 400 or 431 when no answer has begun; a body slower than its rate gives `Cancelled`, and a
     // client that closed before its end `ConnectionReset`. Each of those closes the connection;
     // `token` cancelled gives `Cancelled` and leaves it as it was.
@@ -1172,17 +930,13 @@ struct HttpReading {
                 writing.open = false
                 return Error(IoError.Cancelled(Cancelled {}))
             }
+            var direct = this.directPart(n, buffer.length())
             var waiting = Instant.now()
             nint got = 0
-            if n == -1 {
-                got = try await httpTakeAsync(ref stream, ref writing, ref this.block[this.filled..], (int)ms, token)
+            if direct > 0 {
+                got = try await httpTakeAsync(ref stream, ref writing, ref buffer[0..direct], (int)ms, token)
             } else {
-                // The block is empty within the data: the read goes to the caller's buffer.
-                nint most = buffer.length()
-                if most > this.left {
-                    most = (nint)this.left
-                }
-                got = try await httpTakeAsync(ref stream, ref writing, ref buffer[0..most], (int)ms, token)
+                got = try await httpTakeAsync(ref stream, ref writing, ref this.block[this.filled..], (int)ms, token)
             }
             this.waited += waiting.elapsed().milliseconds()
             if got == 0 {
@@ -1194,7 +948,7 @@ struct HttpReading {
                 return Error(IoError.Cancelled(Cancelled {}))
             }
             this.came += got
-            if n == -2 {
+            if direct > 0 {
                 this.gave(got)
                 if this.bodyRead {
                     this.tell(ref writing)
@@ -1254,6 +1008,108 @@ struct HttpReading {
             var got = try await httpTakeAsync(ref stream, ref writing, ref this.block[this.filled..], (int)ms, token)
             this.waited += waiting.elapsed().milliseconds()
             if got <= 0 {
+                writing.open = false
+                return Ok(false)
+            }
+            this.came += got
+            this.filled += got
+        }
+    }
+
+    // Where the next read of a body as a stream goes once `partStep` gave `n`: into the caller's
+    // buffer, as many bytes as this gives, when the block is empty within the data and the read
+    // would be given `HttpLeastRoom` at least; 0 for the block otherwise, with that room in it, so
+    // that the end of a chunk or of a short buffer does not make reads of a few bytes.
+    nint directPart(ref this, nint n, nint buffer) {
+        if n != -2 {
+            return 0
+        }
+        var most = buffer
+        if most > this.left {
+            most = (nint)this.left
+        }
+        if most >= HttpLeastRoom {
+            return most
+        }
+        this.roomForPart()
+        return 0
+    }
+
+    // As `readPartAsync`, waiting on the thread; without the rate.
+    Result<nint, IoError> readPart<T>(ref this, ref T stream, ref HttpWriting writing, ref byte[] buffer) where T : IStream {
+        this.beginParts(ref writing, false)
+        if this.bodyRead || buffer.length() == 0 {
+            return Ok(0)
+        }
+        while true {
+            var n = this.partStep(buffer.length())
+            if n > 0 {
+                buffer[0..n].copyFrom(this.block[this.partAt..this.partAt + n])
+                if this.bodyRead {
+                    this.tell(ref writing)
+                }
+                return Ok(n)
+            }
+            if n == 0 {
+                this.tell(ref writing)
+                return Ok(0)
+            }
+            if n < -2 {
+                var status = (int)-n
+                if writing.answer == HttpAnswerState.NotBegun {
+                    _ = this.refuse(ref stream, ref writing, status)
+                }
+                writing.open = false
+                if status == 413 {
+                    return Error(IoError.TooLong)
+                }
+                return Error(IoError.InvalidData)
+            }
+            try writing.flush(ref stream)
+            var direct = this.directPart(n, buffer.length())
+            nint got = 0
+            if direct > 0 {
+                got = try stream.readBytes(ref buffer[0..direct])
+            } else {
+                got = try stream.readBytes(ref this.block[this.filled..])
+            }
+            if got == 0 {
+                writing.open = false
+                return Error(IoError.ConnectionReset)
+            }
+            this.came += got
+            if direct > 0 {
+                this.gave(got)
+                if this.bodyRead {
+                    this.tell(ref writing)
+                }
+                return Ok(got)
+            }
+            this.filled += got
+        }
+    }
+
+    // As `letGoPartsAsync`, waiting on the thread; without the rate.
+    Result<bool, IoError> letGoParts<T>(ref this, ref T stream, ref HttpWriting writing) where T : IStream {
+        while true {
+            var n = this.partStep(HttpLetGoPart)
+            if n == 0 {
+                this.tell(ref writing)
+                return Ok(true)
+            }
+            if n > 0 {
+                continue
+            }
+            if n < -2 {
+                writing.open = false
+                return Ok(false)
+            }
+            if n == -2 {
+                this.roomForPart()
+            }
+            try writing.flush(ref stream)
+            var got = try stream.readBytes(ref this.block[this.filled..])
+            if got == 0 {
                 writing.open = false
                 return Ok(false)
             }
@@ -1376,8 +1232,6 @@ struct HttpReading {
     void partsEnd(ref this) {
         this.bodyRead = true
         this.next = this.at
-        this.bodyStart = this.headStop
-        this.bodyEnd = this.headStop
     }
 
     // Room to receive more of a line of chunks, `HttpLeastRoom` at least: what is not read yet

@@ -7,9 +7,9 @@
 //
 //     http PORT [--idle-limit MS] [--grace MS]
 //
-// `--idle-limit` is the connection's `idleTimeout`, `headTimeout` and `bodyTimeout`: a connection
-// that goes that many milliseconds without a whole request, or with its answers not taken in, is
-// closed (the module's own limits without it). With `--grace`, the first SIGTERM or Ctrl-C stops
+// `--idle-limit` is the connection's `idleTimeout` and `headTimeout`, and the grace of its rates: a
+// connection that goes that many milliseconds without a whole request, or with its answers not
+// taken in, is closed (the module's own limits without it). With `--grace`, the first SIGTERM or Ctrl-C stops
 // the server in its order, and everything has ended that many milliseconds after: the server cuts
 // what is left a second after `shutdownTimeout`, which is the grace less that second; without it, a
 // signal ends the program.
@@ -51,7 +51,9 @@ void main(List<string> args) {
         if name == "--idle-limit" {
             options.connection.idleTimeout = ms
             options.connection.headTimeout = ms
-            options.connection.bodyTimeout = ms
+            // A body whose reads wait `ms` in all, by the same rate.
+            options.connection.minBodyRate = HttpAnyRate
+            options.connection.bodyRateGrace = ms
             // A write the client does not take in within `ms`: at a rate no client of the stand falls
             // under on one machine, which leaves only the grace.
             options.connection.minAnswerRate = HttpAnyRate

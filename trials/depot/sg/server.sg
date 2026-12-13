@@ -163,13 +163,15 @@ struct Depot : IHttpApplication {
             return await answerOr(ref ctx, status, "")
         }
         ctx.request.setMaxBodyBytes(ItemLimit)
-        if !(try await ctx.request.receiveBodyAsync()) {
-            // Answered 413, or its client went.
-            return Ok()
-        }
-        Item item = match Json.decodeBytes<Item>(ctx.request.body()) {
+        Item item = match await ctx.request.readJsonAsync<Item>() {
             Ok(item) => item
-            Error(_) => return await refuse(ref ctx, 400)
+            Error(e) => {
+                if e.kind is Read(_) {
+                    // Answered 413, or its client went.
+                    return Ok()
+                }
+                return await refuse(ref ctx, 400)
+            }
         }
         if item.name.length() < 1 || item.name.length() > 200 || item.tags.length() > 16 {
             return await refuse(ref ctx, 400)

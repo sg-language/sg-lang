@@ -59,8 +59,9 @@ async Result<void, IoError> headers(TcpStream stream) {
 async Result<void, IoError> continues(TcpStream stream) {
     var conn = HttpConnection(stream)
     while try await conn.receiveHeadAsync() {
-        if try await conn.receiveBodyAsync() {
-            var body = (string.fromUtf8(conn.request().body()) ?? "").clone()
+        var whole = List<byte>()
+        if try await receiveWhole(ref conn, ref whole) {
+            var body = (string.fromUtf8(whole[..]) ?? "").clone()
             try await conn.respondAsync(200, "text/plain", $"got {body}".toString().asBytes())
         }
     }
@@ -195,4 +196,27 @@ async Result<void, IoError> main() {
     try await server
     try await rest(ref client, false)
     return Ok()
+}
+
+// The whole body into `body`, read from the stream: `false` when a limit or the client closed the
+// connection.
+async Result<bool, IoError> receiveWhole<S>(ref HttpConnection<S> conn, ref List<byte> body) where S : IStream {
+    var reader = conn.bodyReader()
+    var buffer = byte[4096](0)
+    while true {
+        match await reader.readBytesAsync(ref buffer[..]) {
+            Ok(n) => {
+                if n == 0 {
+                    return Ok(true)
+                }
+                body.addAll(buffer[0..n])
+            }
+            Error(e) => {
+                if e == IoError.TooLong || e == IoError.InvalidData || e == IoError.ConnectionReset || e is Cancelled(_) {
+                    return Ok(false)
+                }
+                return Error(e)
+            }
+        }
+    }
 }

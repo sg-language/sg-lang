@@ -1,10 +1,12 @@
-// A body read as a form is decoded where it lies, so `body()` does not give it after (choice 3438):
-// `form()` does. The panic ends the task of the connection, and the program ends with 1.
+// A body read as a form is not then read as parts (choice 3438): `form()` gives it. The panic ends
+// the task of the connection, and the program ends with 1.
 
 struct Forms : IHttpApplication {
     public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
         _ = try await ctx.request.receiveFormAsync()
-        return await ctx.response.respondAsync(200, "text/plain", ctx.request.body())
+        var parts = ctx.request.multipartReader()
+        _ = try await parts.nextAsync()
+        return await ctx.response.respondAsync(200, "text/plain", "read".asBytes())
     }
 }
 

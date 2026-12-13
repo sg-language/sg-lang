@@ -1,6 +1,7 @@
 // The forms and the files of a request to `HttpServer` (choices 3438 to 3443): a form of
-// `application/x-www-form-urlencoded` read whole and decoded where it lies, and `multipart/form-data`
-// read as a stream of parts, so that a file of any size passes through and is never held.
+// `application/x-www-form-urlencoded` read from the body as a stream into a block of its own and
+// decoded there (3460), and `multipart/form-data` read as a stream of parts, so that a file of any
+// size passes through and is never held.
 //
 // What a client sends is not trusted. The reader takes no pattern and goes over each byte a fixed
 // number of times, wherever the boundary falls; it keeps no more than the headers of one part, and
@@ -52,7 +53,7 @@ public struct HttpFormOptions : ICopyable {
 
 // ---- a form
 
-// The form of a request, decoded where it lies: what `ctx.request.form()` gives once
+// The form of a request, decoded in its block: what `ctx.request.form()` gives once
 // `receiveFormAsync()` has read it. A name may come more than once; `value` gives the first.
 public struct HttpForm<from request> {
     read HttpServerRequest request
@@ -65,19 +66,19 @@ public struct HttpForm<from request> {
     // The name of value `i`, counted from 0 in the order they came.
     public read string name(read this, nint i) from this {
         var at = this.mark(i)
-        return httpText(this.request.reading.block[this.request.formMarks[at]..this.request.formMarks[at + 1]])
+        return httpText(this.request.formBytes[this.request.formMarks[at]..this.request.formMarks[at + 1]])
     }
 
     // Value `i`, counted from 0 in the order they came.
     public read string valueAt(read this, nint i) from this {
         var at = this.mark(i)
-        return httpText(this.request.reading.block[this.request.formMarks[at + 2]..this.request.formMarks[at + 3]])
+        return httpText(this.request.formBytes[this.request.formMarks[at + 2]..this.request.formMarks[at + 3]])
     }
 
     // The first value whose name is `name`; `null` when there is none.
     public read string? value(read this, read string name) from this {
         var marks = read this.request.formMarks
-        var block = read this.request.reading.block
+        var block = read this.request.formBytes
         var at = 0
         while at < marks.length() {
             if httpText(block[marks[at]..marks[at + 1]]) == name {
@@ -953,3 +954,6 @@ const nint HttpMostFileName = 255
 
 // The most bytes `readTextAsync` takes from the block at a time.
 const nint HttpMostPart = 65536
+
+// The bytes of a form's body read at a time into its block.
+const nint HttpFormPiece = 16384

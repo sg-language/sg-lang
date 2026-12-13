@@ -1351,3 +1351,7 @@ folder on every system; every count has a limit, and what two readers could read
 `HttpOptions` gives a head 30 s and a whole body no time but its rate, as Kestrel does; a body stays 1 MB, since one
 read whole is held in memory ([choice 3459](../../design/decisions/2026-12-13.md#the-times-of-kestrel)).
 
+A body is then read as a stream alone, as Kestrel reads it ([choices 3460 and
+3461](../../design/decisions/2026-12-14.md#the-body-as-a-stream-alone)): `HttpServer` and `HttpConnection` give it
+by `bodyReader()`, JSON is read through it by `readJsonAsync<T>()` and a form into a block of its own; a body may be
+30,000,000 bytes, and `bodyTimeout` is gone, a body held to `minBodyRate`.

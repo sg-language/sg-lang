@@ -1,5 +1,5 @@
-// A body read in part as a stream is not then read whole (choice 3436): the bytes given are gone
-// from the block. The panic ends the task of the connection, and the program ends with 1.
+// A body read in part as a stream is not then read as a form (choices 3436 and 3460): the bytes
+// given are gone. The panic ends the task of the connection, and the program ends with 1.
 
 struct Reads : IHttpApplication {
     public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
@@ -7,7 +7,7 @@ struct Reads : IHttpApplication {
         var body = ctx.request.bodyReader()
         _ = try await body.readBytesAsync(ref buffer[..])
         if ctx.request.path() == "/again" {
-            _ = try await ctx.request.receiveBodyAsync()
+            _ = try await ctx.request.receiveFormAsync()
         }
         return await ctx.response.respondAsync(200, "text/plain", "read".asBytes())
     }

@@ -296,8 +296,10 @@ program.
     the three systems and under the sanitizers.
 
 17. **A body read as a stream,** of any length up to the limit: an `IAsyncReader` over the block of the
-    connection, chunks taken out as it goes, the rate held as it is read. A body read whole stays, for the bodies
-    that fit the limit; `Json.decodeFromAsync` of [`json.md`](json.md#streams) reads from the stream.
+    connection, chunks taken out as it goes, the rate held as it is read. It is the one way a body is read, as in
+    Kestrel ([choices 3460 and 3461](../../decisions/2026-12-14.md#the-body-as-a-stream-alone)): JSON is read from
+    it by `readJsonAsync<T>()`, `Json.decodeFromAsync` of [`json.md`](json.md#streams), and a form into a block of
+    its own.
 
 18. **A file sent by the system** (`sendfile` on Linux and macOS, `TransmitFile` on Windows), a whole file or a
     range, when nothing changes its bytes on the way (no TLS but the kernel's, no compression): Kestrel's

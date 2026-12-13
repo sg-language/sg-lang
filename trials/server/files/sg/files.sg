@@ -454,7 +454,9 @@ void main(List<string> args) {
         if name == "--idle-limit" {
             options.idleTimeout = ms
             options.headTimeout = ms
-            options.bodyTimeout = ms
+            // A body whose reads wait `ms` in all, by the same rate.
+            options.minBodyRate = HttpAnyRate
+            options.bodyRateGrace = ms
             // A write the client does not take in within `ms`: at a rate no client of the stand falls
             // under on one machine, which leaves only the grace.
             options.minAnswerRate = HttpAnyRate

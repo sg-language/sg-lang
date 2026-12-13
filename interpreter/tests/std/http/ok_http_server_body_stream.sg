@@ -1,7 +1,7 @@
 // A body read as a stream (proposal 17, choices 3428 and 3434 to 3436). `bodyReader()` gives a
 // body larger than the block as it comes, of a length or in chunks with extensions and trailers,
-// while the answer is written; it is held to `minBodyRate` and not to `bodyTimeout`; JSON is read
-// from it. `setMaxBodyBytes` raises the limit of one request, takes it away, or lowers it. A body
+// while the answer is written; it is held to `minBodyRate`; JSON is read from it, through
+// `Json.decodeFromAsync` and through `readJsonAsync`. `setMaxBodyBytes` raises the limit of one request, takes it away, or lowers it. A body
 // past the limit gives `TooLong` and is answered 413 when no answer has begun, the head still
 // read after; once an answer has begun the connection is cut. Chunks that break HTTP give
 // `InvalidData` and 400; a body slower than its rate gives `Cancelled`, and a client that goes
@@ -42,6 +42,12 @@ struct Streams : IHttpApplication {
             var body = ctx.request.bodyReader()
             match await Json.decodeFromAsync<Point>(ref body) {
                 Ok(p) => return await ctx.response.respondAsync(200, "text/plain", $"x + y = {p.x + p.y}".toString().asBytes())
+                Error(e) => return await ctx.response.respondAsync(400, "text/plain", $"{e}".toString().asBytes())
+            }
+        }
+        if path == "/readjson" {
+            match await ctx.request.readJsonAsync<Point>() {
+                Ok(p) => return await ctx.response.respondAsync(200, "text/plain", $"x * y = {p.x * p.y}".toString().asBytes())
                 Error(e) => return await ctx.response.respondAsync(400, "text/plain", $"{e}".toString().asBytes())
             }
         }
@@ -256,7 +262,7 @@ async Result<void, IoError> asking(int port, CancellationSource stop, Channel<st
     print(try await echoed(ref echo, 100000))
 
     // In chunks of 777 bytes, with extensions and a trailer, sent in three pieces 300 ms apart:
-    // longer than `bodyTimeout`, faster than the rate.
+    // faster than the rate.
     var whole = chunked(9000, 777)
     var parts = try await send(port, "POST /raised HTTP/1.1\r\nhost: x\r\ntransfer-encoding: chunked\r\n\r\n")
     var third = whole.length() / 3
@@ -333,13 +339,17 @@ async Result<void, IoError> asking(int port, CancellationSource stop, Channel<st
     // JSON read from the stream.
     var json = try await send(port, "POST /json HTTP/1.1\r\nhost: x\r\nconnection: close\r\ncontent-length: 16\r\n\r\n{\"x\": 2, \"y\": 3}")
     print($"json: {try await readAll(ref json)}".toString())
+    var chunkedJson = try await send(port, "POST /readjson HTTP/1.1\r\nhost: x\r\nconnection: close\r\ntransfer-encoding: chunked\r\n\r\n8\r\n{\"x\": 4,\r\n8\r\n \"y\": 5}\r\n0\r\n\r\n")
+    print($"readJsonAsync in chunks: {try await readAll(ref chunkedJson)}".toString())
+    var notPoint = try await send(port, "POST /readjson HTTP/1.1\r\nhost: x\r\nconnection: close\r\ncontent-length: 10\r\n\r\n{\"x\": \"a\"}")
+    print($"readJsonAsync, not a point: {try await readAll(ref notPoint)}".toString())
     stop.cancel()
     return Ok()
 }
 
 async Result<void, IoError> main() {
     var told = Channel<string>(4)
-    var options = HttpOptions { maxBodyBytes = 4000, bodyTimeout = 200, minBodyRate = 1000, bodyRateGrace = 300 }
+    var options = HttpOptions { maxBodyBytes = 4000, minBodyRate = 1000, bodyRateGrace = 300 }
     var server = HttpServer(Streams { told = told.sender() }, HttpServerOptions { connection = options, stopOnSignals = false })
     try server.listen("127.0.0.1:0")
     var stop = CancellationSource()

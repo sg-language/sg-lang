@@ -189,7 +189,7 @@ pub static STD_MODULES: &[StdModule] = &[
             ("http/server.sg", include_str!("std/http/server.sg"), HTTP_SERVER),
             ("http/form.sg", include_str!("std/http/form.sg"), HTTP_SERVER),
         ],
-        types: &["HttpConnection", "HttpRequest", "HttpOptions", "HttpHeaders", "HttpHeaderError", "HttpMethod", "Url", "UrlError", "HttpClientConnection", "HttpClientConnectionOptions", "HttpAnswerHead", "HttpClientError", "HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "IHttpBodyStream", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer", "HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo", "HttpFormOptions", "HttpForm", "HttpMultipartReader"],
+        types: &["HttpConnection", "HttpRequest", "HttpConnectionBodyReader", "HttpOptions", "HttpHeaders", "HttpHeaderError", "HttpMethod", "Url", "UrlError", "HttpClientConnection", "HttpClientConnectionOptions", "HttpAnswerHead", "HttpClientError", "HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "IHttpBodyStream", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer", "HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo", "HttpFormOptions", "HttpForm", "HttpMultipartReader"],
     },
     StdModule {
         name: "encoding",
@@ -293,7 +293,7 @@ pub static STD_MODULES: &[StdModule] = &[
 
 const JSON: &[&str] = &["Json", "JsonValue", "JsonObject", "JsonOptions", "JsonError", "JsonErrorKind", "JsonReader", "JsonToken", "JsonText", "JsonWriter", "JsonValueError", "JsonValues", "JsonInPlace"];
 const REGEX: &[&str] = &["Regex", "RegexError", "RegexErrorKind", "RegexMatch", "RegexCaptures"];
-const HTTP: &[&str] = &["HttpConnection", "HttpRequest", "HttpOptions", "HttpClientConnection", "HttpClient", "HttpServer"];
+const HTTP: &[&str] = &["HttpConnection", "HttpRequest", "HttpConnectionBodyReader", "HttpOptions", "HttpClientConnection", "HttpClient", "HttpServer"];
 /// The client's side of a connection (choice 3410), which reads with the helpers of `http.sg`.
 const HTTP_CLIENT: &[&str] = &["HttpClientConnection", "HttpClientConnectionOptions", "HttpAnswerHead", "HttpClientError"];
 /// The client over a pool of connections (choices 3414 to 3418), over the connection of `client.sg`.

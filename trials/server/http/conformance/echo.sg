@@ -9,20 +9,44 @@ async Result<void, IoError> serve(TcpStream stream) {
     var conn = HttpConnection(stream, HttpOptions { headTimeout = 5000, idleTimeout = 5000 })
     while try await conn.receiveHeadAsync() {
         var reads = conn.request().target().startsWith("/body")
-        if reads && !try await conn.receiveBodyAsync() {
+        long? length = 0
+        if reads {
+            length = try await counted(ref conn)
+        }
+        if length is null {
             break
         }
         var req = conn.request()
-        var length = 0
-        if reads {
-            length = (int)req.body().length()
-        }
         var host = string.fromUtf8(req.host()) ?? "(not UTF-8)"
         var text = $"{req.method()} {req.target()} 1.{req.minorVersion()} host '{host}' body {length}".toString()
         try await conn.respondAsync(200, "text/plain", text.asBytes())
     }
     try await conn.closeAsync()
     return Ok()
+}
+
+// The bytes of the body, read as a stream; `null` when a limit or the client closed the
+// connection (a body too large is answered 413, chunks that break HTTP 400).
+async Result<long?, IoError> counted(ref HttpConnection<TcpStream> conn) {
+    var reader = conn.bodyReader()
+    var buffer = byte[16384](0)
+    long n = 0
+    while true {
+        match await reader.readBytesAsync(ref buffer[..]) {
+            Ok(got) => {
+                if got == 0 {
+                    return Ok(n)
+                }
+                n += got
+            }
+            Error(e) => {
+                if e == IoError.TooLong || e == IoError.InvalidData || e == IoError.ConnectionReset || e is Cancelled(_) {
+                    return Ok(null)
+                }
+                return Error(e)
+            }
+        }
+    }
 }
 
 async void connection(TcpStream stream) {

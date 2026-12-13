@@ -148,7 +148,8 @@ struct AnyStream : IStream {
 async Result<void, IoError> serve<S>(S stream) where S : IStream {
     var conn = HttpConnection(stream)
     while try await conn.receiveHeadAsync() {
-        if !try await conn.receiveBodyAsync() {
+        var body = List<byte>()
+        if !try await receiveWhole(ref conn, ref body) {
             break
         }
         var target = conn.request().target().clone()
@@ -158,7 +159,7 @@ async Result<void, IoError> serve<S>(S stream) where S : IStream {
             try await conn.writeAsync(big.asBytes())
             try await conn.endAsync()
         } else {
-            var text = $"{target} body {conn.request().body().length()}".toString()
+            var text = $"{target} body {body.length()}".toString()
             try await conn.respondAsync(200, "text/plain", text.asBytes())
         }
     }
@@ -170,10 +171,11 @@ async Result<void, IoError> serve<S>(S stream) where S : IStream {
 Result<void, IoError> serveWaiting<S>(S stream) where S : IStream {
     var conn = HttpConnection(stream)
     while try conn.receiveHead() {
-        if !try conn.receiveBody() {
+        var body = List<byte>()
+        if !try receiveWholeWaiting(ref conn, ref body) {
             break
         }
-        var text = $"{conn.request().target()} body {conn.request().body().length()}".toString()
+        var text = $"{conn.request().target()} body {body.length()}".toString()
         try conn.respond(200, "text/plain", text.asBytes())
     }
     try conn.close()
@@ -246,4 +248,49 @@ async Result<void, IoError> main() {
     try await overUnix(folder)
     try await Directory.deleteAllAsync(folder)
     return Ok()
+}
+
+// The whole body into `body`, read from the stream: `false` when a limit or the client closed the
+// connection.
+async Result<bool, IoError> receiveWhole<S>(ref HttpConnection<S> conn, ref List<byte> body) where S : IStream {
+    var reader = conn.bodyReader()
+    var buffer = byte[4096](0)
+    while true {
+        match await reader.readBytesAsync(ref buffer[..]) {
+            Ok(n) => {
+                if n == 0 {
+                    return Ok(true)
+                }
+                body.addAll(buffer[0..n])
+            }
+            Error(e) => {
+                if e == IoError.TooLong || e == IoError.InvalidData || e == IoError.ConnectionReset || e is Cancelled(_) {
+                    return Ok(false)
+                }
+                return Error(e)
+            }
+        }
+    }
+}
+
+// As `receiveWhole`, waiting on the thread.
+Result<bool, IoError> receiveWholeWaiting<S>(ref HttpConnection<S> conn, ref List<byte> body) where S : IStream {
+    var reader = conn.bodyReader()
+    var buffer = byte[4096](0)
+    while true {
+        match reader.readBytes(ref buffer[..]) {
+            Ok(n) => {
+                if n == 0 {
+                    return Ok(true)
+                }
+                body.addAll(buffer[0..n])
+            }
+            Error(e) => {
+                if e == IoError.TooLong || e == IoError.InvalidData || e == IoError.ConnectionReset {
+                    return Ok(false)
+                }
+                return Error(e)
+            }
+        }
+    }
 }

@@ -42,10 +42,8 @@ struct Shop : IHttpApplication {
             return Ok()
         }
         if path == "/body" {
-            if !try await ctx.request.receiveBodyAsync() {
-                return Ok()
-            }
-            var text = string.fromUtf8(ctx.request.body()) ?? "?"
+            var body = try await wholeBody(ref ctx)
+            var text = string.fromUtf8(body[..]) ?? "?"
             return await ctx.response.respondAsync(200, "text/plain", $"got {text}".toString().asBytes())
         }
         if path == "/close" {
@@ -93,6 +91,20 @@ async Result<string, IoError> readAll<S>(ref S conn) where S : IStream {
         }
     }
     return Ok(string.join(", ", shown))
+}
+
+// The whole body, read from the stream into a list of the program's own.
+async Result<List<byte>, IoError> wholeBody(ref HttpContext ctx) {
+    var body = List<byte>()
+    var reader = ctx.request.bodyReader()
+    var buffer = byte[4096](0)
+    while true {
+        var n = try await reader.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            return Ok(body)
+        }
+        body.addAll(buffer[0..n])
+    }
 }
 
 const string Close = "connection: close\r\n\r\n"

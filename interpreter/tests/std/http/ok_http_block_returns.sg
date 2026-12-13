@@ -1,6 +1,7 @@
-// The block a connection reads into starts at 4 KB and grows for a large head or a body read whole;
-// once the request is answered it goes back to 4 KB, with the bytes of a next request that came
-// already moved to its start, or, when those do not fit, after that request. The stream of the test
+// The block a connection reads into starts at 4 KB and grows for a large head, never for a body,
+// which is read as a stream through it or straight into the reader's buffer (choice 3461); once
+// the request is answered it goes back to 4 KB, with the bytes of a next request that came already
+// moved to its start, or, when those do not fit, after that request. The stream of the test
 // says how large a room each read is given, which is what is left of the block. A body of 16 KB or
 // more given to `respondAsync`, and a part of 16 KB or more in chunks, go out as they lie, in one
 // send of pieces, the size of the chunk before it and the end of its line with what comes next;
@@ -157,10 +158,11 @@ async Result<void, IoError> serve(Script stream) {
         var method = req.method()
         var size = (nint)0
         if req.hasBody() {
-            if !try await conn.receiveBodyAsync() {
+            var body = List<byte>()
+            if !try await receiveWhole(ref conn, ref body) {
                 break
             }
-            size = conn.request().body().length()
+            size = body.length()
         }
         print($"{method} {path}: a body of {size} bytes")
         if path == "/large" {
@@ -229,4 +231,27 @@ async Result<void, IoError> main() {
     print("The same, from the calls that wait:")
     try serveWaiting(Script(third, 65536))
     return Ok()
+}
+
+// The whole body into `body`, read from the stream: `false` when a limit or the client closed the
+// connection.
+async Result<bool, IoError> receiveWhole<S>(ref HttpConnection<S> conn, ref List<byte> body) where S : IStream {
+    var reader = conn.bodyReader()
+    var buffer = byte[4096](0)
+    while true {
+        match await reader.readBytesAsync(ref buffer[..]) {
+            Ok(n) => {
+                if n == 0 {
+                    return Ok(true)
+                }
+                body.addAll(buffer[0..n])
+            }
+            Error(e) => {
+                if e == IoError.TooLong || e == IoError.InvalidData || e == IoError.ConnectionReset || e is Cancelled(_) {
+                    return Ok(false)
+                }
+                return Error(e)
+            }
+        }
+    }
 }
