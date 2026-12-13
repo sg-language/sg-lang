@@ -135,6 +135,10 @@ program cannot do without, to reach a service over HTTPS and to be reached over 
 5. The server of TLS: slice 2, and the server's side of slice 3.
 6. An index of every integer type ([choice 3288](../../decisions/2026-12-10.md#a-cast-that-changes-nothing)).
 
+The server and the client of HTTP are held together, and to Go's and Rust's, by the trial of
+[`depot`](../../../trials/depot) ([choices 3444 to 3450](../../decisions/2026-12-13.md#the-trial-of-a-depot)): the
+first of its three pull requests is built, the client and the server that attack come next.
+
 The other parts, and the other slices of these four, come after the preview in the order of the table. Until the
 preview the language gains a feature only when any program can use it; one that would serve `std` alone is done
 without (3306, as [3392](../../decisions/2026-12-12.md#a-template-made-at-once) reads it). Of [what the pages ask of

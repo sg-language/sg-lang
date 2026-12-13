@@ -8,7 +8,8 @@
 # (`trials/`: Rust's `regex`, `serde_json` and `indexmap` for `jq`, `crc32fast` for `kv`, `crossbeam-channel` and `sha2` for
 # `hashsum`, the crates the
 # library is measured against, `tokio` and hyper for the servers, with `tokio-util` for the file server, a server of
-# hyper that the conformance of HTTP is compared with, and `clap` and `lexopt` for the command line; the Zig versions
+# hyper that the conformance of HTTP is compared with, `axum` and `reqwest` for `depot` (whose Go side uses only Go's
+# library), and `clap` and `lexopt` for the command line; the Zig versions
 # use only Zig's library and PCRE2 of the system), the Rust side of the
 # differential test of `Regex` (`interpreter/tests/std/regex/regex-suite/differ/rust`, `regex`), the
 # interpreter, which has no dependencies today and is watched for the day it gets one, and the images the tests on
@@ -70,6 +71,7 @@ updates:
         patterns: ["*"]
   - package-ecosystem: cargo
     directories:
+      - /trials/depot/rust
       - /trials/grep/rust
       - /trials/hashsum/rust
       - /trials/jq/rust

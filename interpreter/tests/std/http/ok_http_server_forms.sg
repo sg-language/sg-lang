@@ -1,16 +1,17 @@
 // Forms and parts of a request (choices 3438 to 3443), with what a client sends to break them.
 // `receiveFormAsync()` reads `application/x-www-form-urlencoded` and decodes it where it lies:
 // names that come twice, empty pairs, `+`, escapes that are not one, in a length or in chunks, and
-// none without a body; another type or charset is 415, a value that is not UTF-8 400, and each
-// limit 413. `multipartReader()` reads `multipart/form-data` as a stream: a preamble, spaces after
-// a boundary, a part not read, a quoted boundary, and a file of 3 MB in chunks whose bytes hold the
-// start of the delimiter again and again, read through a buffer of 7 bytes. What two readers could
-// read two ways is refused (two boundaries, two `content-disposition` or `content-type`, a
-// parameter twice, `filename*`, `name*`, a folded line, a line that ends in LF alone, bytes after a
-// boundary, a body cut before its last boundary), and so is each limit: the preamble, the headers
-// of a part and their count, the parts, the bytes of a name, of a value and of all the text, and
-// the body's own; every call after an error gives it again. The names of files a client sent are
-// made safe: each `safeFileName()` is taken by `Path.joinInside`.
+// none without a body, or with a form's type and no body; another type or charset is 415, with no
+// body too, a value that is not UTF-8 400, and each limit 413. `multipartReader()` reads
+// `multipart/form-data` as a stream: a preamble, spaces after a boundary, a part not read, a quoted
+// boundary, and a file of 3 MB in chunks whose bytes hold the start of the delimiter again and
+// again, read through a buffer of 7 bytes. What two readers could read two ways is refused (two
+// boundaries, two `content-disposition` or `content-type`, a parameter twice, `filename*`, `name*`,
+// a folded line, a line that ends in LF alone, bytes after a boundary, a body cut before its last
+// boundary), and so is each limit: the preamble, the headers of a part and their count, the parts,
+// the bytes of a name, of a value and of all the text, and the body's own; every call after an
+// error gives it again. The names of files a client sent are made safe: each `safeFileName()` is
+// taken by `Path.joinInside`.
 
 struct Forms : IHttpApplication {
     Sender<string> told
@@ -262,7 +263,9 @@ async Result<void, IoError> requests(int port, read Channel<string> told) {
     try await form(port, "charset", "/form", "Application/X-WWW-Form-Urlencoded ; charset=\"UTF-8\"", "z=9", told)
     try await show(port, "chunks", chunked("/form", Form, "a=x%20y&z=%E2%82%AC".asBytes(), 3)[..], told)
     try await show(port, "no body", "GET /form HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n".asBytes(), told)
+    try await form(port, "no body, a form's type", "/form", Form, "", told)
     try await form(port, "another type", "/form", "text/plain", "a=1", told)
+    try await form(port, "another type, no body", "/form", "text/plain", "", told)
     try await form(port, "no type", "/form", "", "a=1", told)
     try await form(port, "another charset", "/form", "application/x-www-form-urlencoded; charset=iso-8859-1", "a=1", told)
     try await form(port, "two charsets", "/form", "application/x-www-form-urlencoded; charset=utf-8; charset=utf-8", "a=1", told)

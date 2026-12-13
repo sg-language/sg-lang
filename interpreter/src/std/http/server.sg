@@ -705,8 +705,9 @@ public struct HttpServerRequest {
     // it lies, for `form()` to give: `true` when it is read, `false` when it was answered 415 (another
     // type, or a charset other than UTF-8), 413 (past the body's limit or one of `options`) or 400 (a
     // name or a value that is not UTF-8), or when the client has gone or a time limit ran out; each
-    // closes the connection and cancels `ctx.aborted`. A request without a body has an empty form.
-    // A panic once the body was read otherwise, or the answer has begun.
+    // closes the connection and cancels `ctx.aborted`. A request without a body or a type has an
+    // empty form; a type it gives is held to a form's without a body too (choice 3455). A panic once
+    // the body was read otherwise, or the answer has begun.
     public async Result<bool, IoError> receiveFormAsync(ref this, HttpFormOptions options = HttpFormOptions {}) {
         options.check()
         if this.formRead {
@@ -721,7 +722,7 @@ public struct HttpServerRequest {
             if this.reading.bodyRead && this.reading.hasBody() {
                 panic("a body read with `receiveBodyAsync()` is not read again as a form")
             }
-            if this.reading.hasBody() {
+            if this.reading.hasBody() || this.reading.header("content-type") is not null {
                 status = httpFormType(this.reading.header("content-type"))
             }
             if status == 0 {

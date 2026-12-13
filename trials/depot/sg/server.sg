@@ -1,0 +1,517 @@
+// The server of `depot` in SG, on `HttpServer` of the language's own module (choices 3444-3450): a
+// store of items as JSON, of blobs read and written as streams into a folder, forms and parts read as
+// they come, and bytes of a generator sent in chunks, as `../README.md` describes it. Go's and Rust's
+// servers answer the same, and `../check.py` holds all three to its model.
+//
+//     server PORT DIR
+//
+// It serves at 127.0.0.1:PORT and keeps each blob in `DIR`, a file named by the hex of its id; a blob being
+// written goes to a file of its own beside it, which takes the blob's place once it is whole. It
+// ends at SIGTERM or Ctrl-C, once what it serves has ended.
+
+// An item as a client sends it: a member it does not have is passed over.
+struct Item : IDecodable {
+    string name
+    long count
+    List<string> tags
+}
+
+// An item as it is stored and given back.
+struct Stored : IEncodable, IClonable {
+    string id
+    string name
+    long count
+    List<string> tags
+    long version
+}
+
+struct Blob {
+    long size
+    string sha256
+}
+
+struct Store {
+    HashMap<string, Stored> items
+    HashMap<string, Blob> blobs
+    long requests
+    // The number of the next file a blob is written into before it is whole.
+    long written
+}
+
+struct Page : IEncodable {
+    long total
+    List<Stored> items
+}
+
+struct Written : IEncodable {
+    string id
+    long size
+    string sha256
+}
+
+struct UploadedFile : IEncodable {
+    string field
+    string? fileName
+    long size
+    string sha256
+}
+
+struct Uploaded : IEncodable {
+    List<List<string>> fields
+    List<UploadedFile> files
+}
+
+struct FormValues : IEncodable {
+    HashMap<string, List<string>> values
+}
+
+struct Slept : IEncodable {
+    long slept
+}
+
+struct Stats : IEncodable {
+    long requests
+    long items
+    long blobs
+}
+
+const long ItemLimit = 65536
+const long FormLimit = 1048576
+const long BlobLimit = 1073741824
+const nint Piece = 65536
+
+struct Depot : IHttpApplication {
+    shared locked Store store
+    string folder
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        lock this.store as s {
+            s.requests += 1
+        }
+        var path = ctx.request.path().clone()
+        var method = ctx.request.method()
+        for kind in (List<string> { "/items/", "/blobs/" }) {
+            if !path.startsWith(kind) || path.length() == kind.length() || path[kind.length()..].contains('/') {
+                continue
+            }
+            if !(method is Put or Get or Delete) {
+                return await refuse(ref ctx, 405)
+            }
+            var id = path[kind.length()..].clone()
+            if !validId(id) {
+                return await refuse(ref ctx, 400)
+            }
+            if kind == "/items/" {
+                return await this.itemAsync(ref ctx, id)
+            }
+            return await this.blobAsync(ref ctx, id)
+        }
+        var want = HttpMethod.Get
+        if path == "/upload" || path == "/form" {
+            want = HttpMethod.Post
+        } else if !(path == "/items" || path == "/gen" || path == "/slow" || path == "/wait" || path == "/stats") {
+            return await refuse(ref ctx, 404)
+        }
+        if method != want {
+            return await refuse(ref ctx, 405)
+        }
+        if path == "/items" {
+            return await this.listAsync(ref ctx)
+        }
+        if path == "/upload" {
+            return await uploadAsync(ref ctx)
+        }
+        if path == "/form" {
+            return await formAsync(ref ctx)
+        }
+        if path == "/gen" {
+            return await generateAsync(ref ctx)
+        }
+        if path == "/slow" {
+            return await slowAsync(ref ctx)
+        }
+        if path == "/wait" {
+            return await this.waitAsync(ref ctx)
+        }
+        var stats = Stats { requests = 0, items = 0, blobs = 0 }
+        lock this.store as s {
+            stats = Stats { requests = s.requests, items = s.items.length(), blobs = s.blobs.length() }
+        }
+        return await answer(ref ctx, 200, Json.encode(stats) ?? "{}")
+    }
+
+    async Result<void, IoError> itemAsync(read this, ref HttpContext ctx, read string id) {
+        var method = ctx.request.method()
+        var status = 404
+        var text = ""
+        if method is Get {
+            lock this.store as s {
+                var item = s.items.get(id)
+                if item is not null {
+                    status = 200
+                    text = Json.encode(item) ?? ""
+                }
+            }
+            return await answerOr(ref ctx, status, text)
+        }
+        if method is Delete {
+            lock this.store as s {
+                if s.items.remove(id) is not null {
+                    status = 204
+                }
+            }
+            return await answerOr(ref ctx, status, "")
+        }
+        ctx.request.setMaxBodyBytes(ItemLimit)
+        if !(try await ctx.request.receiveBodyAsync()) {
+            // Answered 413, or its client went.
+            return Ok()
+        }
+        Item item = match Json.decodeBytes<Item>(ctx.request.body()) {
+            Ok(item) => item
+            Error(_) => return await refuse(ref ctx, 400)
+        }
+        if item.name.length() < 1 || item.name.length() > 200 || item.tags.length() > 16 {
+            return await refuse(ref ctx, 400)
+        }
+        lock this.store as s {
+            var stored = Stored { id = id.clone(), name = item.name.clone(), count = item.count, tags = item.tags.clone(), version = 1 }
+            status = 201
+            var old = s.items.get(id)
+            if old is not null {
+                stored.version = old.version + 1
+                status = 200
+            }
+            text = Json.encode(stored) ?? ""
+            if status == 200 {
+                s.items[id] = stored
+            } else {
+                s.items.add(id.clone(), stored)
+            }
+        }
+        return await answer(ref ctx, status, text)
+    }
+
+    async Result<void, IoError> blobAsync(read this, ref HttpContext ctx, read string id) {
+        var method = ctx.request.method()
+        var path = try Path.joinInside(this.folder, fileOf(id))
+        if method is Get {
+            long size = -1
+            lock this.store as s {
+                var blob = s.blobs.get(id)
+                if blob is not null {
+                    size = blob.size
+                }
+            }
+            if size < 0 {
+                return await refuse(ref ctx, 404)
+            }
+            var file = try await File.openAsync(path)
+            try await ctx.response.beginAsync(200, "application/octet-stream", size)
+            var buffer = byte[Piece](0)
+            while true {
+                var n = try await file.readBytesAsync(ref buffer[..])
+                if n == 0 {
+                    break
+                }
+                try await ctx.response.writeAsync(buffer[0..n])
+            }
+            return await ctx.response.endAsync()
+        }
+        if method is Delete {
+            var had = false
+            lock this.store as s {
+                had = s.blobs.remove(id) is not null
+            }
+            if !had {
+                return await refuse(ref ctx, 404)
+            }
+            try await File.deleteAsync(path)
+            return await answerOr(ref ctx, 204, "")
+        }
+        // The bytes go to a file of their own, which takes the blob's place once they are whole.
+        long number = 0
+        lock this.store as s {
+            s.written += 1
+            number = s.written
+        }
+        var part = try Path.joinInside(this.folder, $"{fileOf(id)}.{number}.part".toString())
+        ctx.request.setMaxBodyBytes(BlobLimit)
+        var body = ctx.request.bodyReader()
+        var writer = try await File.createAsync(part)
+        var hash = Sha256()
+        long size = 0
+        var buffer = byte[Piece](0)
+        while true {
+            match await body.readBytesAsync(ref buffer[..], ctx.aborted) {
+                Ok(0) => break
+                Ok(n) => {
+                    hash.update(buffer[0..n])
+                    size += n
+                    try await writer.writeBytesAsync(buffer[0..n])
+                }
+                Error(_) => {
+                    // Answered 413 or 400, or its client went: the bytes are let go of.
+                    _ = await writer.closeAsync()
+                    _ = await File.deleteAsync(part)
+                    return Ok()
+                }
+            }
+        }
+        try await writer.closeAsync()
+        try await File.replaceAsync(part, path)
+        var written = Written { id = id.clone(), size = size, sha256 = Hex.encode(hash.finish()) }
+        var status = 201
+        lock this.store as s {
+            var blob = Blob { size = size, sha256 = written.sha256.clone() }
+            if s.blobs.contains(id) {
+                status = 200
+                s.blobs[id] = blob
+            } else {
+                s.blobs.add(id.clone(), blob)
+            }
+        }
+        return await answer(ref ctx, status, Json.encode(written) ?? "")
+    }
+
+    async Result<void, IoError> listAsync(read this, ref HttpContext ctx) {
+        var prefix = ctx.request.query("prefix") ?? ""
+        var page = number(ctx.request.query("page"), 0)
+        var size = number(ctx.request.query("size"), 20)
+        if page < 0 || size < 1 || size > 100 {
+            return await refuse(ref ctx, 400)
+        }
+        var text = ""
+        lock this.store as s {
+            var ids = List<string>()
+            for entry in read s.items {
+                if entry.key.startsWith(prefix) {
+                    ids.add(entry.key.clone())
+                }
+            }
+            ids.sort()
+            var chosen = Page { total = ids.length(), items = List<Stored>() }
+            var start = page * size
+            var at = start
+            while at < ids.length() && at < start + size {
+                chosen.items.add(s.items[ids[(nint)at]].clone())
+                at += 1
+            }
+            text = Json.encode(chosen) ?? ""
+        }
+        return await answer(ref ctx, 200, text)
+    }
+
+    async Result<void, IoError> waitAsync(read this, ref HttpContext ctx) {
+        var id = ctx.request.query("id") ?? ""
+        var ms = number(ctx.request.query("ms"), -1)
+        if !validId(id) || ms < 0 || ms > 60000 {
+            return await refuse(ref ctx, 400)
+        }
+        var limit = CancellationSource.linked(ctx.aborted)
+        limit.cancelAfter((int)ms)
+        var text = ""
+        await lock (limit.token()) this.store as s when s.items.contains(id) {
+            text = Json.encode(s.items[id]) ?? ""
+        } cancelled {
+            text = ""
+        }
+        if text == "" {
+            return await answerOr(ref ctx, 204, "")
+        }
+        return await answer(ref ctx, 200, text)
+    }
+}
+
+async Result<void, IoError> uploadAsync(ref HttpContext ctx) {
+    ctx.request.setMaxBodyBytes(BlobLimit)
+    var parts = ctx.request.multipartReader()
+    var uploaded = Uploaded { fields = List<List<string>>(), files = List<UploadedFile>() }
+    var buffer = byte[Piece](0)
+    while true {
+        match await parts.nextAsync(ctx.aborted) {
+            Ok(true) => {}
+            Ok(false) => break
+            // Answered 400, 413 or 415, or its client went.
+            Error(_) => return Ok()
+        }
+        if parts.fileName() is null {
+            var value = match await parts.readTextAsync(ctx.aborted) {
+                Ok(value) => value
+                Error(_) => return Ok()
+            }
+            uploaded.fields.add(List<string> { parts.name().clone(), value })
+            continue
+        }
+        var hash = Sha256()
+        long size = 0
+        while true {
+            var n = match await parts.readBytesAsync(ref buffer[..], ctx.aborted) {
+                Ok(n) => n
+                Error(_) => return Ok()
+            }
+            if n == 0 {
+                break
+            }
+            hash.update(buffer[0..n])
+            size += n
+        }
+        uploaded.files.add(UploadedFile { field = parts.name().clone(), fileName = parts.safeFileName(), size = size, sha256 = Hex.encode(hash.finish()) })
+    }
+    return await answer(ref ctx, 200, Json.encode(uploaded) ?? "")
+}
+
+async Result<void, IoError> formAsync(ref HttpContext ctx) {
+    ctx.request.setMaxBodyBytes(FormLimit)
+    if !(try await ctx.request.receiveFormAsync()) {
+        // Answered 415, 413 or 400, or its client went.
+        return Ok()
+    }
+    var form = ctx.request.form()
+    var values = FormValues { values = HashMap<string, List<string>>() }
+    for i in 0..form.count() {
+        var list = values.values.getOrAdd(form.name(i), List<string>())
+        list.add(form.valueAt(i).clone())
+    }
+    return await answer(ref ctx, 200, Json.encode(values) ?? "")
+}
+
+async Result<void, IoError> generateAsync(ref HttpContext ctx) {
+    var bytes = number(ctx.request.query("bytes"), -1)
+    var seed = number(ctx.request.query("seed"), -1)
+    if bytes < 0 || bytes > BlobLimit || seed < 0 {
+        return await refuse(ref ctx, 400)
+    }
+    try await ctx.response.beginAsync(200, "application/octet-stream")
+    var generator = Generator { state = (ulong)seed }
+    var buffer = byte[Piece](0)
+    long left = bytes
+    while left > 0 {
+        nint take = Piece
+        if left < take {
+            take = (nint)left
+        }
+        generator.fill(ref buffer[0..take])
+        try await ctx.response.writeAsync(buffer[0..take])
+        left -= take
+    }
+    return await ctx.response.endAsync()
+}
+
+async Result<void, IoError> slowAsync(ref HttpContext ctx) {
+    var ms = number(ctx.request.query("ms"), -1)
+    if ms < 0 || ms > 60000 {
+        return await refuse(ref ctx, 400)
+    }
+    if await Task.delay((int)ms, ctx.aborted) is Error(_) {
+        return Ok()
+    }
+    return await answer(ref ctx, 200, Json.encode(Slept { slept = ms }) ?? "")
+}
+
+// SplitMix64; each number gives eight bytes, the low one first.
+struct Generator {
+    ulong state
+
+    void fill(ref this, ref byte[] buffer) {
+        var at = 0
+        while at < buffer.length() {
+            this.state = this.state.wrappingAdd(0x9E3779B97F4A7C15)
+            var z = this.state
+            z = (z ^ (z >> 30)).wrappingMultiply(0xBF58476D1CE4E5B9)
+            z = (z ^ (z >> 27)).wrappingMultiply(0x94D049BB133111EB)
+            z = z ^ (z >> 31)
+            for i in 0..8 {
+                if at == buffer.length() {
+                    return
+                }
+                buffer[at] = (byte)((z >> (8 * i)) & 0xFF)
+                at += 1
+            }
+        }
+    }
+}
+
+// The name of the file of a blob: the hex of its id's bytes, since macOS and Windows take `a` and
+// `A` for one name.
+string fileOf(read string id) {
+    return Hex.encode(id.asBytes())
+}
+
+// Whether the text is an id: 1 to 64 of `A-Z a-z 0-9 _ -`.
+bool validId(read string id) {
+    if id.length() < 1 || id.length() > 64 {
+        return false
+    }
+    for at in 0..id.length() {
+        var b = id[at]
+        if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-') {
+            return false
+        }
+    }
+    return true
+}
+
+// The number a query gives: `missing` without one, -1 for a text that is not 1 to 18 digits.
+long number(read string? text, long missing) {
+    if text is null {
+        return missing
+    }
+    if text.length() < 1 || text.length() > 18 {
+        return -1
+    }
+    long n = 0
+    for at in 0..text.length() {
+        var b = text[at]
+        if b < '0' || b > '9' {
+            return -1
+        }
+        n = n * 10 + (long)(b - '0')
+    }
+    return n
+}
+
+async Result<void, IoError> answer(ref HttpContext ctx, int status, string text) {
+    return await ctx.response.respondAsync(status, "application/json", text.asBytes())
+}
+
+// An answer with a body, or with none for 204, or an error for any other status.
+async Result<void, IoError> answerOr(ref HttpContext ctx, int status, string text) {
+    if status == 204 {
+        return await ctx.response.respondAsync(204, "application/json", "".asBytes())
+    }
+    if status >= 400 {
+        return await refuse(ref ctx, status)
+    }
+    return await answer(ref ctx, status, text)
+}
+
+async Result<void, IoError> refuse(ref HttpContext ctx, int status) {
+    var word = "not found"
+    if status == 400 {
+        word = "bad request"
+    } else if status == 405 {
+        word = "method not allowed"
+    }
+    return await answer(ref ctx, status, $"{{\"error\": \"{word}\"}}".toString())
+}
+
+async Result<void, IoError> serve(int port, string folder) {
+    var depot = Depot { store = new shared locked Store { items = HashMap<string, Stored>(), blobs = HashMap<string, Blob>(), requests = 0, written = 0 }, folder = folder }
+    var server = HttpServer(depot)
+    try server.listen($"127.0.0.1:{port}".toString())
+    return await server.runAsync(CancellationToken.None)
+}
+
+const string Usage = "usage: server PORT DIR"
+
+void main(List<string> args) {
+    if args.length() != 2 || int.parse(args[0]) is not Ok(port) {
+        printError(Usage)
+        exit(2)
+    }
+    if serve(port, args[1].clone()).wait() is Error(e) {
+        printError($"server: {e}".toString())
+        exit(1)
+    }
+}

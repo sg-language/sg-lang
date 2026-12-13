@@ -20,6 +20,7 @@ that keep it fair, in [How it is measured](../benchmarks/method.md). This folder
 | [hashsum](hashsum) | The SHA-256 of each file from a pool of workers, written in the order given, byte for byte as GNU's `sha256sum` writes it; small files, large ones, one of 1 GB, a load that is not even, and the scaling with the workers (choices 1854-1860) | 176 |
 | [giftool](giftool) | A GIF read, changed and written again: LZW by hand, cropped, flipped, turned, drawn whole (`--unoptimize`) and cut to what changed (`-O1`, `-O2`); `--info` byte for byte as `gifsicle -I`; held to a model in Python and to gifsicle (choices 1874-1881) | 179 |
 | [lox](lox) | An interpreter of Lox after clox, the bytecode interpreter of *Crafting Interpreters*: compiler, machine, closures, classes and a collector over a heap of handles, NaN boxing; held byte for byte to clox on the book's 246 tests and 5,000 programs from a seed, and measured against it (choices 1883-1894); SG and clox only | 181 |
+| [depot](depot) | A store of items and files over HTTP: its server and its client in SG, Go and Rust, each client sending the requests of a scenario made from a seed to each server, every answer held to a model in Python (choices 3444-3450) | choice 3444 |
 
 The modules of `std` are measured the same way, each in `trials/std/<module>` (choices 1553, 1629-1637),
 and their tables are in [The library against Rust and Zig](../benchmarks/library.md). `std/json`,
@@ -47,7 +48,9 @@ C, under one load written in C, on Linux, with their tables in
 
 From slice 180 on a new trial is written in SG alone and measured against the C program it mirrors (`lox`
 against clox), not written again in Rust and Zig: three versions of every program took more time than the
-language could spare. The trials before it keep theirs.
+language could spare. The trials before it keep theirs. [`depot`](depot), the trial of HTTP's two sides, is
+written in SG, Go and Rust (choice 3445): what it holds them to is how they behave, nine pairs and one model,
+not how fast they are, and Go and Rust are the languages of the server's lane.
 
 ## How they are written (1525-1532)
 
