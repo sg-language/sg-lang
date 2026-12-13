@@ -697,6 +697,8 @@ methods. A [`Compressor`](./compression.md#streams) is an `IWriter` and a `Decom
 | `ISeekableReader : IReader` | `Result<long, IoError> seek(ref this, SeekFrom to)` | Goes to a place and gives it, as [`seek`](#streamreader) does; a place before the start is `InvalidInput` |
 | `IStream : IReader, IWriter, IAsyncReader, IAsyncWriter, ISendable` | `Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces)` | The bytes of every piece in turn, as one write of them all would be; a connection sends them with one call of the system (`writev`), without copying them into one buffer first |
 | | `async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None)` | What `writePieces` does, without holding the thread |
+| | `Result<void, IoError> closeSending(ref this)` | Ends what this side sends, and it still reads what comes: the other side reads the end, as a [`TcpStream`](./network.md#tcpstream)'s `closeSending()` does; a write after it fails |
+| | `async Result<void, IoError> closeSendingAsync(ref this, read CancellationToken token = CancellationToken.None)` | What `closeSending` does, without holding the thread: a [`TlsStream`](./tls.md) sends its `CloseNotify` first |
 
 A function takes the contract as the type of its parameter, `ref IReader`, and is then written once for a
 file, the standard input, a connection, bytes in memory and a reader that wraps another reader. `readBytes`

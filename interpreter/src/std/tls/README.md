@@ -62,7 +62,8 @@ The types are seen from every file of a program, with no `require` line and no `
   limits (64 KB a message, 10 certificates, 16 empty records, key updates for each gigabyte) are its constants.
   What it is to send waits in its block until the stream sends it.
 - `stream.sg`: `TlsClientOptions` and `TlsStream<S>`, which moves the bytes between the stream and the client:
-  the handshake within 10 seconds when no token is given, then `IStream`'s calls.
+  the handshake within 10 seconds when no token is given, then `IStream`'s calls; `closeSending` sends the
+  `CloseNotify` and reads on until the server's (choice 3463).
 
 ## How it is tested
 

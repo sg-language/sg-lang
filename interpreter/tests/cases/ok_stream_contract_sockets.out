@@ -7,6 +7,12 @@ OWNED AS A WRITER
 through a where
 
 a connection, from a connection to a file
+a question through a where
+27
+its answer, read after
+
+a question through the table
+29
 over a socket of the machine
 29
 and back
@@ -23,4 +29,10 @@ awaited through a where
 24
 awaited over a socket of the machine
 37
+awaited through the table
+26
+answered after
+15
+an awaited question through a where
+36
 cancelled

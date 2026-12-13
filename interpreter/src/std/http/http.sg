@@ -1274,9 +1274,14 @@ struct HttpReading {
 
     // A client refused while it still sends (a head or a body too large), or answered before its
     // body was read to its end, would have its answer lost to the reset that closing on bytes not
-    // read sends: what it sends is read and let go of until it stops for `HttpLingerQuiet`
-    // milliseconds, for `HttpLingerMost` at most, as nginx's lingering close does.
+    // read sends. The sending side is closed first (choice 3463), so that the client reads the end
+    // of the answer and stops, as RFC 9112 section 9.6 asks; then what it sends is read and let go
+    // of until it stops for `HttpLingerQuiet` milliseconds, for `HttpLingerMost` at most, as
+    // nginx's lingering close does.
     async void lingerAsync<T>(ref this, ref T stream, ref HttpWriting writing, read CancellationToken token) where T : IStream {
+        if await stream.closeSendingAsync(token) is Error(_) {
+            return
+        }
         var started = Instant.now()
         var most = Duration.fromMilliseconds(HttpLingerMost)
         long drained = 0
@@ -1939,6 +1944,14 @@ struct HttpStream : IStream {
 
     public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
         return await this.inner.writePiecesAsync(pieces, token)
+    }
+
+    public Result<void, IoError> closeSending(ref this) {
+        return this.inner.closeSending()
+    }
+
+    public async Result<void, IoError> closeSendingAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return await this.inner.closeSendingAsync(token)
     }
 }
 

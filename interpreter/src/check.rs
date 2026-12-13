@@ -25650,9 +25650,10 @@ impl<'a> Checker<'a> {
     }
 
     /// `flush`, `close`, `flushAsync` and `closeAsync` of a connection where a generic function
-    /// asks for `IWriter` or `IAsyncWriter` (choice 2950): a connection keeps nothing back and is
-    /// closed where it ends, so it has them through the contract only, and the function of the
-    /// language's own module that does the method for the table does it here too
+    /// asks for `IWriter` or `IAsyncWriter` (choice 2950), and `closeSendingAsync` where it asks
+    /// for `IStream` (choice 3463): a connection keeps nothing back, is closed where it ends and
+    /// closes its sending side without waiting, so it has them through the contract only, and the
+    /// function of the language's own module that does the method for the table does it here too
     /// (`TcpStreamAs.flush(ref stream)`), given the connection first: lent with `ref`, or handed
     /// over to the one that closes.
     #[allow(clippy::too_many_arguments)]
@@ -26734,9 +26735,9 @@ impl<'a> Checker<'a> {
             return self.char_category(recv, args, callee, span);
         }
         // A connection in a copy of a generic function that asks for a contract of a stream
-        // (choice 2950): the `flush` and the `close` of the contract, which a connection has
-        // through it alone, are done by the language's own module.
-        if matches!(target, Ty::Socket(_)) && matches!(name, "flush" | "close" | "flushAsync" | "closeAsync") && COPY.with(|copy| copy.borrow().is_some()) {
+        // (choices 2950, 3463): the `flush`, the `close` and the `closeSendingAsync` of the
+        // contract, which a connection has through it alone, are done by the language's own module.
+        if matches!(target, Ty::Socket(_)) && matches!(name, "flush" | "close" | "flushAsync" | "closeAsync" | "closeSendingAsync") && COPY.with(|copy| copy.borrow().is_some()) {
             if let Some(sig) = target.contracts().and_then(|(owner, _)| self.methods_of(owner).get(name)) {
                 self.note_routed(name_span, target, name);
                 return self.socket_contract(recv, &recv_ty, target, writable, borrowed, is_place, name, sig, args, callee, span, awaited);

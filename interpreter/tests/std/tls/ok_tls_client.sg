@@ -11,7 +11,8 @@
 // certificate with an extension, eleven certificates, a signature or a Finished changed, a scheme
 // of PKCS #1 v1.5, a message longer than 64 KB, a record longer than TLS allows, text before the
 // handshake ends, a change of cipher spec after it, seventeen empty records, an alert, the stream
-// ended without `CloseNotify`. And the client's own checks: the roots, a pinned key alone, a wrong
+// ended without `CloseNotify`. The client closes its sending side and reads the answer after it
+// (choice 3463). And the client's own checks: the roots, a pinned key alone, a wrong
 // one, the name, the system's check (whose roots do not hold the test's), a key whose usage does
 // not allow signing, with roots and pinned, a name that is not one, a token cancelled.
 
@@ -54,6 +55,8 @@ struct Plan : IClonable {
     bool oddAlert = false
     nint userCanceled = 0
     bool echo = false
+    // The client asks, closes its sending side, and reads the answer after it.
+    bool halfClose = false
     nint bulk = 0
     bool closeNotify = true
     bool alert = false
@@ -738,6 +741,15 @@ async Result<string, IoError> afterHandshake(ref Server server, read Plan plan, 
         server.reading = directionOf(plan.suite, expandLabel(wide, clientApp, "traffic upd", List<byte>(), size))
         said = $"{said}, it updated its key".toString()
     }
+    if plan.halfClose {
+        // The client's text, then its `CloseNotify`, before the server answers.
+        var asked = try await server.next()
+        var closed = try await server.next()
+        if asked.kind != 23 || closed.kind != 21 || closed.text.length() != 2 || closed.text[0] != 1 || closed.text[1] != 0 {
+            return Ok("no text and CloseNotify from the client")
+        }
+        said = $"{said}, it asked \"{string.fromUtf8(asked.text) ?? "?"}\" and closed its side".toString()
+    }
     if plan.echo {
         nint echoed = 0
         while echoed < 40000 {
@@ -821,6 +833,14 @@ async Result<string, IoError> connect(string address, Plan plan, HashMap<string,
             text.add((byte)(i % 199))
         }
         try await tls.writeBytesAsync(text)
+    }
+    if plan.halfClose {
+        try await tls.writeBytesAsync("a question".asBytes())
+        try await tls.closeSendingAsync()
+        match await tls.writeBytesAsync("one more".asBytes()) {
+            Ok => said = $"{said}, a write after the close taken".toString()
+            Error(e) => said = $"{said}, a write after the close: {e}".toString()
+        }
     }
     var all = List<byte>()
     var buffer = byte[1000]
@@ -919,6 +939,7 @@ async Result<void, IoError> main() {
     try await run(Plan { name = "four alerts UserCanceled", userCanceled = 4 }, pems)
     try await run(Plan { name = "five alerts UserCanceled", userCanceled = 5 }, pems)
     try await run(Plan { name = "40,000 bytes each way", echo = true }, pems)
+    try await run(Plan { name = "the client's sending side closed, the answer read after", halfClose = true }, pems)
     try await run(Plan { name = "100,000 bytes in records of 16 KB", bulk = 100000 }, pems)
     try await run(Plan { name = "sixteen empty records", emptyRecords = 16 }, pems)
     try await run(Plan { name = "a key pinned, no roots", roots = false, pin = "p256", host = "anything.example" }, pems)

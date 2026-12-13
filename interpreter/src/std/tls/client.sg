@@ -157,6 +157,9 @@ struct TlsClient {
     long keyUpdates
     // A request for a key update was answered, and nothing written since.
     bool updateAnswered
+    // This side sent its `CloseNotify` (choice 3463): nothing more is sent, and what the other
+    // side sends is still read until its own.
+    bool sendingClosed
     TlsError? failure
 
     // A client that reaches `host` and has its first hello waiting to be sent; `InvalidInput`
@@ -188,7 +191,7 @@ struct TlsClient {
             agreed = Secret.none(), point = List<byte>(), master = Secret.none(), pending = Protection.clear(), serverSignature = Signature.Ed25519, warningAlerts = 0,
             retried = false, cookie = List<byte>(), certificateRequested = false, requestContext = List<byte>(),
             chain = List<Certificate>(), serverKey = null, protocol = null, sentChangeCipherSpec = false, tookChangeCipherSpec = false, checkWanted = false,
-            emptyRecords = 0, bytesRead = 0, keyUpdates = 0, updateAnswered = false, failure = null
+            emptyRecords = 0, bytesRead = 0, keyUpdates = 0, updateAnswered = false, sendingClosed = false, failure = null
         }
         SecureRandom.fill(ref client.random)
         SecureRandom.fill(ref client.sessionId)
@@ -440,6 +443,11 @@ struct TlsClient {
     // `text` as records of the kind `kind`, under the key of the writing direction, added to what
     // waits to be sent.
     void send(ref this, byte kind, read byte[] text) {
+        // After this side's `CloseNotify` nothing is sent: not an answer to a request for a key
+        // update, nor an alert.
+        if this.sendingClosed {
+            return
+        }
         nint at = 0
         while true {
             nint count = (text.length() - at).min(MostPlainBytes)
@@ -500,12 +508,13 @@ struct TlsClient {
         }
     }
 
-    // The alert that ends the connection from this side.
+    // The alert that ends what this side sends (choice 3463): the connection is still read until
+    // the other side's `CloseNotify`, as TLS 1.3 lets a side do (RFC 8446 section 6.1).
     void closeNotify(ref this) {
-        if this.step == Step.Connected {
+        if this.step == Step.Connected && !this.sendingClosed {
             var alert = byte[2] { 1, 0 }
             this.send(RecordAlert, alert)
-            this.step = Step.Closed
+            this.sendingClosed = true
         }
     }
 

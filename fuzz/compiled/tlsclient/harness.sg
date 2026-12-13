@@ -52,6 +52,14 @@ struct Given : IStream {
         return this.writePieces(pieces)
     }
 
+    public Result<void, IoError> closeSending(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeSendingAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
     public Result<void, IoError> flush(ref this) {
         return Ok()
     }

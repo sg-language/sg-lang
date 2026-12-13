@@ -330,8 +330,9 @@ give `InvalidData` and 400; a body slower than its rate gives `Cancelled`, and a
 first read sends `100 Continue` when the client waits for it and no answer has begun. What a request did not read
 of its body is read and let go of before the next request on the connection, held to the rate; a body with no limit
 is let go of part by part, as it comes, not gathered in memory. When the connection closes after the answer instead,
-what comes of the body is read and let go of until the client stops for 100 ms (2 s and 1 MB at most), so that the
-reset of a socket closed on bytes not read does not take the answer from the client. The head stays
+its sending side is closed first, so that the client reads the end of the answer, and what comes of the body is read
+and let go of until the client stops for 100 ms (2 s and 1 MB at most), so that the reset of a socket closed on
+bytes not read does not take the answer from the client. The head stays
 where it lies, so `path()` and the headers are read after the body too. `readJsonAsync<T>()` reads JSON from it:
 
 ```sg
@@ -665,9 +666,12 @@ An IPv6 address in brackets is looked at for the bytes it may hold (hex digits, 
 whole form.
 `Upgrade` is let be: the request is answered in HTTP/1.1. A client refused for a head or a body too large may
 still be sending (414, 431, 413); were the connection closed on bytes it has not read, the system would send a reset, which
-can take the answer away from the client, so the module reads what comes and lets it go until the client stops
-for 100 ms (2 s and 1 MB at most), and then closes, as nginx does. A connection closed after an answer to a request
-whose body was not read to its end, a multipart's epilogue or the last chunk among it, is let go of the same way.
+can take the answer away from the client, so the module closes its sending side after the answer (`closeSending`
+of [`IStream`](./files.md#the-contracts-of-a-stream)), which tells the client the answer has ended, reads what
+comes and lets it go until the client stops for 100 ms (2 s and 1 MB at most), and then closes, as nginx does and
+RFC 9112 asks. A connection closed after an answer to a request whose body was not read to its end, a multipart's
+epilogue or the last chunk among it, is let go of the same way. A client that reads the answer only once it has sent
+its whole body may still lose it to the reset when it sends more than that, as such a client does with any server.
 
 ## `HttpOptions`
 

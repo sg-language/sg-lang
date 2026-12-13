@@ -253,6 +253,37 @@ List<byte> chunked(nint length, nint size) {
     return bytes
 }
 
+// Sends a piece of 1000 bytes, then reads for 10 ms, until the server's end comes: what came,
+// as `readAll` gives it, and whether the end came within 50 rounds (half a second), each write
+// taken. A server that went on reading without closing its side would end it after 2 s.
+async Result<string, IoError> sendWhileReading(ref TcpStream conn) {
+    var all = List<byte>()
+    var buffer = byte[4096](0)
+    var piece = letters(0, 1000)
+    var rounds = 0
+    var refused = 0
+    while rounds < 1000 {
+        rounds += 1
+        if await conn.writeBytesAsync(piece[..]) is Error(_) {
+            refused += 1
+        }
+        var wait = CancellationSource()
+        wait.cancelAfter(10)
+        match await conn.readBytesAsync(ref buffer[..], wait.token()) {
+            Ok(n) => {
+                if n == 0 {
+                    break
+                }
+                all.addAll(buffer[0..n])
+            }
+            Error(Cancelled(_)) => {}
+            // Closed with bytes unread, which the client may hear as a reset.
+            Error(_) => break
+        }
+    }
+    return Ok($"{shown(all[..])}; the end came while it sent: {rounds < 50 && refused == 0}".toString())
+}
+
 async Result<void, IoError> asking(int port, CancellationSource stop, Channel<string> told) {
     // A body of 100 KB, past the block and the server's limit of 4000 once raised, echoed as it
     // comes; and a second request on the same connection after it.
@@ -284,6 +315,14 @@ async Result<void, IoError> asking(int port, CancellationSource stop, Channel<st
     print(await told.receiveAsync() ?? "")
     print($"past the server's limit: {try await readAll(ref past)}".toString())
     _ = free
+
+    // Past the limit, a client that goes on sending while it reads: the server closes its sending
+    // side before it lets go of what comes (choice 3463), so the end of the answer comes while the
+    // client still sends, not when the server closes 2 s later.
+    var sending = try await send(port, $"POST /sending HTTP/1.1\r\n{Close}content-length: 500000\r\n\r\n".toString())
+    print($"past the limit, still sending: {try await sendWhileReading(ref sending)}".toString())
+    print(await told.receiveAsync() ?? "")
+    print(await told.receiveAsync() ?? "")
 
     // A limit lowered to 100, past in chunks; and past once the answer has begun, which is cut.
     var lowered = try await send(port, $"POST /lowered HTTP/1.1\r\n{Close}transfer-encoding: chunked\r\n\r\n".toString())

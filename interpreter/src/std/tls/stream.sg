@@ -275,6 +275,9 @@ public struct TlsStream<S> : IStream where S : IStream {
         if !this.client.connected() {
             return Error(IoError.InvalidData)
         }
+        if this.client.sendingClosed {
+            return Error(IoError.ConnectionReset)
+        }
         nint at = 0
         while at < bytes.length() {
             nint count = (bytes.length() - at).min(MostPlainBytes)
@@ -288,6 +291,9 @@ public struct TlsStream<S> : IStream where S : IStream {
     public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
         if !this.client.connected() {
             return Error(IoError.InvalidData)
+        }
+        if this.client.sendingClosed {
+            return Error(IoError.ConnectionReset)
         }
         nint at = 0
         while at < bytes.length() {
@@ -322,6 +328,21 @@ public struct TlsStream<S> : IStream where S : IStream {
 
     public Result<void, IoError> flush(ref this) {
         return this.stream.flush()
+    }
+
+    // Ends what this side sends (choice 3463): its `CloseNotify` is sent, then the sending side of
+    // the stream under it is closed. What the server sends is still read, until its own
+    // `CloseNotify`; a write after it is `ConnectionReset`, as one after a `TcpStream`'s.
+    public async Result<void, IoError> closeSendingAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        this.client.closeNotify()
+        try await this.sendWaitingAsync(token)
+        return await this.stream.closeSendingAsync(token)
+    }
+
+    public Result<void, IoError> closeSending(ref this) {
+        this.client.closeNotify()
+        try this.sendWaiting()
+        return this.stream.closeSending()
     }
 
     // Sends the `CloseNotify` of this side, then closes the stream under it; the first error of
