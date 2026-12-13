@@ -3268,7 +3268,8 @@ fn the_trial_of_depot() {
             .finished();
         let (code, output, error) = ran(&out);
         assert_eq!(code, 0, "{args:?}:\n{output}{error}");
-        assert!(output.ends_with("held to the model\n"), "{args:?}:\n{output}{error}");
+        // Python ends its lines with `\r\n` on Windows.
+        assert!(output.trim_end().ends_with("held to the model"), "{args:?}:\n{output}{error}");
     }
 }
 
