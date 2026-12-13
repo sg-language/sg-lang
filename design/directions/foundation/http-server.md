@@ -19,8 +19,9 @@ wait given its time by the rate, without the heartbeat of proposal 9, which wait
 two: the first built the token of proposal 16 ([choices 3433 to
 3437](../../decisions/2026-12-13.md#the-client-that-goes)), told by the loop of the network for a listener's
 connection, Windows asking its driver for the close rather than posting a read of no bytes; a client that closes its
-sending half is gone, and one gone is not answered. The second reads a body as a stream (proposal 17), its limit set
-for each request, held to the rate alone. Proposals 6 and 11 wait for the measurements before the preview. The other
+sending half is gone, and one gone is not answered. The second built the body as a stream (proposal 17, [as
+built](../../decisions/2026-12-13.md#the-body-as-a-stream)), its limit set for each request, held to the rate alone,
+the data of a chunk given where it lies. Proposals 6 and 11 wait for the measurements before the preview. The other
 proposals stand as written.*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·

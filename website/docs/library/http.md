@@ -262,7 +262,79 @@ As [`HttpRequest`](#httprequest): `method()`, `target()`, `host()`, `minorVersio
 |---|---|
 | `read string path(read this)` | The path, its escapes decoded but `%2F`, which stays, so that a decoded `/` never makes two segments of one; as written when it decodes to what is not UTF-8; `/` for a whole URL with no path, empty for `*` |
 | `string? query(read this, read string name)` | The value of the first `name=value` of the query with that name, both decoded, `+` a space; `null` when there is none |
-| `async Result<bool, IoError> receiveBodyAsync(ref this)` | Reads the body into the block: `true` when it is whole; `false` when the client has gone, a time limit ran out, or it is over `maxBodyBytes`, answered 413, each of which cancels `ctx.aborted`; `Cancelled` once the client has gone. `body()` gives it then |
+| `async Result<bool, IoError> receiveBodyAsync(ref this)` | Reads the body into the block: `true` when it is whole; `false` when the client has gone, `bodyTimeout` or the rate ran out, or it is over its limit, answered 413, each of which cancels `ctx.aborted`; `Cancelled` once the client has gone. `body()` gives it then; a panic after `bodyReader()` has read |
+| `HttpBodyReader bodyReader(ref this)` | The body as a stream, lent from the request, of any length up to its limit; a panic once the body was read whole |
+| `void setMaxBodyBytes(ref this, long? bytes)` | Sets the most bytes of this request's body in place of `maxBodyBytes`, as an endpoint that takes uploads does; `null` for no limit, the rate still held. A panic once the body is read |
+
+A body read as a stream comes as the client sends it, through a buffer of the program's, so a body of any size
+takes no more memory than the buffer; the block of the connection is not grown for it. Its reads are held to
+`minBodyRate` and not to `bodyTimeout`, so an upload of a gigabyte at 10 MB a second is not cut after 60 seconds.
+The answer may be begun before it and written between two reads, and `ctx.aborted` given to each read, beside the
+reader:
+
+```sg
+struct Echo : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        ctx.request.setMaxBodyBytes(1073741824)
+        try await ctx.response.beginAsync(200, "application/octet-stream")
+        var body = ctx.request.bodyReader()
+        var buffer = byte[16384](0)
+        while true {
+            var n = try await body.readBytesAsync(ref buffer[..], ctx.aborted)
+            if n == 0 {
+                break
+            }
+            try await ctx.response.writeAsync(buffer[0..n])
+        }
+        return await ctx.response.endAsync()
+    }
+}
+
+// A client that sends a body and reads what comes back, so that the example ends.
+async Result<void, IoError> ask(int port, CancellationSource stop) {
+    var client = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    try await client.writeBytesAsync("POST /echo HTTP/1.1\r\nHost: here\r\nConnection: close\r\nContent-Length: 5\r\n\r\nhello".asBytes())
+    var got = List<byte>()
+    var buffer = byte[4096](0)
+    while true {
+        var n = try await client.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            break
+        }
+        got.addAll(buffer[0..n])
+    }
+    var text = string.fromUtf8(got[..]) ?? ""
+    print(text.endsWith("5\r\nhello\r\n0\r\n\r\n"))
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var server = HttpServer(Echo {}, HttpServerOptions { stopOnSignals = false })
+    try server.listen("127.0.0.1:0")
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = ask(server.ports()[0], stop)
+    try await server.runAsync(token)
+    try await client
+    return Ok()
+}
+```
+
+A body past its limit gives `IoError.TooLong` and is answered 413 when no answer has begun; chunks that break HTTP
+give `InvalidData` and 400; a body slower than its rate gives `Cancelled`, and a client that closed before its end
+`ConnectionReset`. Each closes the connection and cancels `ctx.aborted`, and the answer then writes nothing. The
+first read sends `100 Continue` when the client waits for it and no answer has begun. What a request did not read
+of its body is read and let go of before the next request on the connection, held to the rate; a body with no limit
+is let go of part by part, as it comes, not gathered in memory. The head stays
+where it lies, so `path()` and the headers are read after the body too. `Json.decodeFromAsync<T>(ref body)` reads
+JSON from it.
+
+## `HttpBodyReader`
+
+`IAsyncReader`: `async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken
+token = None)` reads bytes of the body into `buffer`, at least one while there are more, and 0 at its end.
+`ctx.request.bodyReader()` gives one, lent from the request.
 
 ## `HttpServerResponse`
 
@@ -398,9 +470,9 @@ for 100 ms (2 s and 1 MB at most), and then closes, as nginx does.
 | `int maxHeadBytes` | 32768 | The most bytes of the request line and the headers: 414 past it while the request line goes on, 431 after |
 | `int maxRequestLineBytes` | 8192 | The most bytes of the request line, its line feed counted: 414 past it |
 | `int maxHeaders` | 100 | The most headers |
-| `long maxBodyBytes` | 1048576 | The most bytes of a body |
+| `long maxBodyBytes` | 1048576 | The most bytes of a body; `HttpServer`'s `ctx.request.setMaxBodyBytes` sets it for one request |
 | `int headTimeout` | 10000 | Milliseconds a head may take from its first byte, counted once however slowly the rest comes; 0 for none |
-| `int bodyTimeout` | 60000 | Milliseconds a body may take from when it is first read, counted once however slowly it comes, also when nobody reads it and the module lets it go before the next request; 0 for none |
+| `int bodyTimeout` | 60000 | Milliseconds a body read whole may take from when it is first read, counted once however slowly it comes, also when nobody reads it and the module lets it go before the next request; 0 for none. A body read as a stream is held to the rate alone |
 | `int minBodyRate` | 240 | The fewest bytes a second a body comes in once `bodyRateGrace` has passed; 0 for none |
 | `int bodyRateGrace` | 5000 | Milliseconds of waiting for a body before `minBodyRate` is held to |
 | `int minAnswerRate` | 240 | The fewest bytes a second the client takes an answer in once `answerRateGrace` has passed; 0 for none |
