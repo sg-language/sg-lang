@@ -58,6 +58,14 @@ struct Script : IStream {
         return this.writePieces(pieces)
     }
 
+    public Result<void, IoError> closeSending(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeSendingAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
     public Result<void, IoError> flush(ref this) {
         return Ok()
     }
@@ -126,6 +134,14 @@ struct AnyStream : IStream {
 
     public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
         return await this.inner.writePiecesAsync(pieces, token)
+    }
+
+    public Result<void, IoError> closeSending(ref this) {
+        return this.inner.closeSending()
+    }
+
+    public async Result<void, IoError> closeSendingAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return await this.inner.closeSendingAsync(token)
     }
 
     public Result<void, IoError> flush(ref this) {

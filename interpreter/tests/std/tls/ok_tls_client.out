@@ -61,6 +61,9 @@ five alerts UserCanceled
 40,000 bytes each way
   client: connected (Tls13, Aes128Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 40021 bytes, then the end
   server: the client's Finished is right, echoed 40000 bytes, then the end
+the client's sending side closed, the answer read after
+  client: connected (Tls13, Aes128Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol none, a write after the close: connection reset, read 21 bytes, then the end: hello from the server
+  server: the client's Finished is right, it asked "a question" and closed its side, then the end
 100,000 bytes in records of 16 KB
   client: connected (Tls13, Aes128Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 100000 bytes, then the end
   server: the client's Finished is right, then the end

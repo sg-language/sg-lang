@@ -242,6 +242,16 @@ struct TlsServer : IStream {
         return Ok()
     }
 
+    // A `CloseNotify` when `notify` says so, then the TCP side that sends is closed.
+    public async Result<void, IoError> closeSendingAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        _ = token
+        if this.notify {
+            this.notify = false
+            try await this.send(21, byte[2] { 1, 0 })
+        }
+        return this.conn.closeSending()
+    }
+
     public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
         _ = token
         return Ok()
@@ -267,6 +277,10 @@ struct TlsServer : IStream {
 
     public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
         _ = pieces
+        panic("the server of the test writes in tasks")
+    }
+
+    public Result<void, IoError> closeSending(ref this) {
         panic("the server of the test writes in tasks")
     }
 

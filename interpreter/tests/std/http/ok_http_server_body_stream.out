@@ -5,6 +5,9 @@ chunks: HTTP/1.1 200 OK, content-type: text/plain, content-length: 10, , 9000 by
 /server: too long, aborted true, the path read after: /server
 answered after: false
 past the server's limit: HTTP/1.1 413 Content Too Large, connection: close, content-type: text/plain, content-length: 17, , Content Too Large
+past the limit, still sending: HTTP/1.1 413 Content Too Large, connection: close, content-type: text/plain, content-length: 17, , Content Too Large; the end came while it sent: true
+/sending: too long, aborted true, the path read after: /sending
+answered after: false
 /lowered: too long, aborted true, the path read after: /lowered
 answered after: false
 past a lowered limit: HTTP/1.1 413 Content Too Large, connection: close, content-type: text/plain, content-length: 17, , Content Too Large

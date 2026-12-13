@@ -1355,3 +1355,7 @@ A body is then read as a stream alone, as Kestrel reads it ([choices 3460 and
 3461](../../design/decisions/2026-12-14.md#the-body-as-a-stream-alone)): `HttpServer` and `HttpConnection` give it
 by `bodyReader()`, JSON is read through it by `readJsonAsync<T>()` and a form into a block of its own; a body may be
 30,000,000 bytes, and `bodyTimeout` is gone, a body held to `minBodyRate`.
+When the server lingers before a close, after a refusal or a body not read to its end, it closes its sending side
+first, so that a client that reads while it sends sees the end of the answer and stops ([choice
+3463](../../design/decisions/2026-12-14.md#the-sending-side-closed-before-a-lingering-close)): `IStream` has
+`closeSending` and `closeSendingAsync`, a `TlsStream`'s with its `CloseNotify` first and reading on.

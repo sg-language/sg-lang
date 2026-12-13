@@ -22,6 +22,7 @@ is an `IStream` itself. What is written goes out sealed, and what is read was op
 | `read List<Certificate> tls.peerCertificates()` | The certificates the server sent, its own first, as it sent them |
 | `read TlsError? tls.error()` | Why the connection broke, once a read or a write gave `IoError.InvalidData` |
 | `readBytesAsync`, `writeBytesAsync`, `writePiecesAsync`, `flushAsync`, `closeAsync` | Those of [`IStream`](./files.md#the-contracts-of-a-stream), and the same without `Async`, on the thread |
+| `closeSendingAsync`, `closeSending` | Sends the `CloseNotify` of this side and closes the sending side of the stream under it; what the server sends is still read, until its own `CloseNotify`, and a write after it is `ConnectionReset` |
 
 The stream wrapped is any `IStream`, and is the `S` of `TlsStream<S>`: a `TcpStream`, a `UnixStream`, or a
 stream a program wrote, as one that sends a message first and then the handshake on the same connection.

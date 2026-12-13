@@ -180,6 +180,14 @@ struct Memory : IStream, IDisposable {
         return this.writePieces(pieces)
     }
 
+    public Result<void, IoError> closeSending(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeSendingAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
     void dispose(ref this) {
         var text = string.fromUtf8(this.output[..]) ?? "?"
         var shown = List<string>()
