@@ -1,6 +1,6 @@
 ---
 title: HTTP
-description: HttpConnection, the server's side of HTTP/1.1, a request pulled and answered at a time, read where it lies, with the limits a server on the internet needs on from the start; HttpClient, the client shared by a program, over a pool of connections and a policy of the addresses it may reach; HttpClientConnection, the client's side of one connection; Url, HttpHeaders and HttpMethod, which both sides share.
+description: HttpConnection, the server's side of HTTP/1.1, a request pulled and answered at a time, read where it lies, with the limits a server on the internet needs on from the start; HttpClient, the client shared by a program, over a pool of connections and a policy of the addresses it may reach, HTTPS through the TLS of std; HttpClientConnection, the client's side of one connection; Url, HttpHeaders and HttpMethod, which both sides share.
 sidebar_position: 20
 ---
 
@@ -322,9 +322,26 @@ on a new connection when the request may be repeated: `GET`, `HEAD`, `OPTIONS`, 
 carries `idempotency-key`. A host is reached by Happy Eyeballs (RFC 8305): its addresses of v6 and v4 in turn, v6
 first, each tried 250 ms after the one before or as soon as it fails, within `connectTimeout`.
 
+An address of `https` is reached over [TLS 1.3 or 1.2](./tls.md), which the client opens itself on the connection
+Happy Eyeballs took, a connector's too, within what is left of `connectTimeout`. The server is checked as `tls` says:
+by the system's check unless it names roots or a key to pin. The client offers `http/1.1` by ALPN, and sends the
+name of the host by SNI when it is a name. A handshake that fails is `Tls`, a certificate not taken among its
+reasons. A server that closes without `close_notify` ends a body of a known length, or an idle connection, with no
+error; a body that ends with the close is then `Io(InvalidData)`, since a cut there could be taken for its end.
+
+```sg nocheck
+async Result<string, HttpClientError> status(Roots ours, CancellationToken token) {
+    var options = HttpClientOptions { addresses = AddressPolicy.Any }
+    options.tls.roots = ours
+    var api = new shared HttpClient(options)
+    var answer = try await api.sendAsync(HttpRequestMessage(HttpMethod.Get, $"https://billing.internal:8443/status"), token)
+    return await answer.readAllTextAsync(token)
+}
+```
+
 | Signature | What it does |
 |---|---|
-| `HttpClient(HttpClientOptions options)` | A client; a panic for a `base` that is relative and for limits below 1 |
+| `HttpClient(HttpClientOptions options)` | A client; a panic for a `base` that is relative, for limits below 1, and for protocols given in `tls` |
 | `async Result<HttpAnswer, HttpClientError> sendAsync(read this, HttpRequestMessage request, read CancellationToken token)` | Sends the request through the handlers and gives its answer, whatever its status; a relative address is put on `base`, and is a panic without one |
 | `async Result<T, HttpClientError> getJsonAsync<T>(read this, Url url, read CancellationToken token)` | `GET` with `accept: application/json`, the body read as a `T`; a status that is not 2xx is `Status`, a body that is not a `T` is `Json` |
 | `async Result<TOut, HttpClientError> postJsonAsync<TIn, TOut>(read this, Url url, read TIn value, read CancellationToken token)` | `POST` of `value` written as JSON, and the answer read as a `TOut` |
@@ -344,6 +361,7 @@ first, each tried 250 ms after the one before or as soon as it fails, within `co
 | `HttpClientConnectionOptions connection` | the defaults | The limits of each connection |
 | `List<IHttpClientHandler*> handlers` | empty | The handlers, the first given the request first |
 | `IConnector*? connector` | `null` | A program's own way of connecting, in place of TCP |
+| `TlsClientOptions tls` | the system's check | How the server of an `https` address is checked: `roots`, `pinnedKey`, `lowest`; `protocols` stays empty, the client offering its own |
 
 ## `HttpRequestMessage`
 
@@ -416,7 +434,8 @@ Bearer s3
 
 An `IConnector` connects in place of TCP: `async Result<IStream*, IoError> connectAsync(read this, SocketAddress to,
 read Url origin, read CancellationToken token)`. It is given an address the client looked up and checked against its
-policy, and the origin it is for; Happy Eyeballs is the client's.
+policy, and the origin it is for; Happy Eyeballs is the client's. It gives bytes alone: for `https` the client
+opens TLS over what it gives, and checks the server.
 
 ## `HttpClientConnection`
 
@@ -541,7 +560,8 @@ remote broke HTTP; `Header(string name)`, a header the connection writes itself 
 `Connect(IoError error)`, a host the client could not connect to (`HostNotFound` for a name with no address);
 `Status(int status)`, an answer that is not 2xx where a value was asked for; `Refused`, an address the policy or
 the list of hosts does not let the client reach, without saying which; `Json(JsonError error)`, a body that is not
-the value asked for. `HttpClient` gives `Timeout` when the time of a call or of connecting is gone. More kinds
+the value asked for; `Tls(TlsError error)`, a handshake of TLS that failed, its certificate not taken among them.
+`HttpClient` gives `Timeout` when the time of a call or of connecting is gone. More kinds
 come, so a `match` ends in `_`. `print` writes it in words.
 
 ## `Url`
@@ -649,5 +669,5 @@ on `TcpStream` ([the tables](../benchmarks/library.md#http)). A server of files 
 
 ## Not here yet
 
-HTTPS for the client (an address of `https` is `Connect(InvalidInput)` until then), a body sent as a stream, trying again, redirects and decompression; HTTP/2 and TLS for the server; a body larger than the block, read as a stream; `sendfile`; compression; cookies,
+Tickets of TLS and a certificate of the client, a body sent as a stream, trying again, redirects and decompression; HTTP/2 and TLS for the server; a body larger than the block, read as a stream; `sendfile`; compression; cookies,
 forms and multipart; a router; WebSocket.

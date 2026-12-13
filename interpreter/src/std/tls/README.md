@@ -83,6 +83,7 @@ The types are seen from every file of a program, with no `require` line and no `
   P-256 and P-384, servers of P-256, RSA (PKCS #1 v1.5 and PSS) and Ed25519, warnings, a request to renegotiate,
   and the server breaking the protocol in each place.
 - `tests/std/tls/ok_mozilla_roots`: `Roots.mozilla()` checking the chain of www.mozilla.org at a fixed time.
+- `tools/https_live/run.sh`: `HttpClient` of `std.http` over this client, against Go's net/http on the machine.
 - `tools/tls_live/run.sh`: the client against servers of OpenSSL and Go on the machine, in TLS 1.3 and 1.2,
   interpreted and built, the system's roots too (on Linux `SSL_CERT_FILE` and `SSL_CERT_DIR`, read again when
   they change); run on Linux each week by the workflow `tls`, with all of x509-limbo, BoGo and

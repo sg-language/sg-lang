@@ -155,6 +155,17 @@ GET /r parts
   by parts: "to the end"
 GET /s
   not sent: the connection carries no more
+  written:
+    GET /r HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /r
+  200 "OK" HTTP/1.1, 0 headers, body true
+  body: "to the end"
+GET /s
+  not sent: the connection carries no more
 the connection closes: asked by the program, by the remote, by HTTP/1.0:
   written:
     GET /t HTTP/1.1

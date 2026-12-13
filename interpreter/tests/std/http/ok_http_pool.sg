@@ -257,9 +257,10 @@ async Result<void, HttpClientError> talk(read string base, read shared locked Co
     print("what a client may reach:")
     var outside = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.PublicOnly })
     await get(outside, base, "/n", none)
-    var named = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, hosts = HashSet<string> { "Example.COM" } })
+    // A name of the list, in any case, is let through: nothing listens on its port 1.
+    var named = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, hosts = HashSet<string> { "Example.COM", "LocalHost" } })
     await get(named, base, "/n", none)
-    await get(named, "https://example.com", "/", none)
+    await get(named, "http://localhost:1", "/", none)
     var connectors = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.PublicOnly, connector = new Recorder {} })
     var hosts = List<string> {
         "0.0.0.0", "10.1.2.3", "100.64.0.1", "127.0.0.1", "169.254.169.254", "172.16.0.1", "192.0.2.1", "192.168.1.1",

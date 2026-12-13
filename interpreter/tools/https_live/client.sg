@@ -1,0 +1,63 @@
+// The client of `run.sh`: `HttpClient` over HTTPS to the server of Go's net/http (choice 3422), a
+// line for each case.
+//   sg client.sg <roots.pem> <base>
+async Result<void, IoError> main(List<string> args) {
+    var options = HttpClientOptions { addresses = AddressPolicy.Any }
+    match Roots.fromPem(try await File.readTextAsync(args[0])) {
+        Ok(roots) => options.tls.roots = roots
+        Error(e) => {
+            print($"roots: {e}")
+            return Ok()
+        }
+    }
+    var api = new shared HttpClient(options)
+    var base = args[1].clone()
+    var first = await text(api, base, "/who")
+    var second = await text(api, base, "/who")
+    // The address, then the version of HTTP and the protocol.
+    var said = ""
+    var n = 0
+    for word in first.split(" ") {
+        if n > 0 {
+            said = $"{said} {word}".toString()
+        }
+        n += 1
+    }
+    print($"kept alive: {first == second},{said}")
+    print($"chunked: {await text(api, base, "/chunked")}")
+    print($"until the close, with close_notify: {await text(api, base, "/until-close")}")
+    print($"until the close, without it: {await text(api, base, "/cut")}")
+    print($"a length, then a close without close_notify: {await text(api, base, "/length-cut")}")
+    var after = await text(api, base, "/who")
+    print($"the next call, on a new connection: {after != first && !after.startsWith("failed")}")
+    await Task.delay(800)
+    var idle = await text(api, base, "/who")
+    print($"past the server's idle time, on a new connection: {idle != after && !idle.startsWith("failed")}")
+    print($"waiting on the thread: {await Task.run(waited, share api, base)}")
+    return Ok()
+}
+
+// The twins that wait on the thread, on a thread of their own.
+string waited(shared HttpClient api, string base) {
+    match api.send(HttpRequestMessage(HttpMethod.Get, at(base, "/chunked")), CancellationToken.None) {
+        Ok(answer) => return answer.readAllText() ?? "failed"
+        Error(e) => return $"{e}".toString()
+    }
+}
+
+Url at(read string base, read string path) {
+    return Url.parse($"{base}{path}".toString()) ?? panic("not an address")
+}
+
+// The body of a `GET`, or `failed: ` and why.
+async string text(read HttpClient api, read string base, read string path) {
+    match await api.sendAsync(HttpRequestMessage(HttpMethod.Get, at(base, path)), CancellationToken.None) {
+        Ok(answer) => {
+            match await answer.readAllTextAsync(CancellationToken.None) {
+                Ok(body) => return body
+                Error(e) => return $"failed: {e}".toString()
+            }
+        }
+        Error(e) => return $"failed: {e}".toString()
+    }
+}

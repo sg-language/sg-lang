@@ -117,7 +117,9 @@ open: a bound on connections and on their life, a time on every call, and trying
 6. **Reaching a host:** its name looked up on a thread of its own, the addresses tried by Happy Eyeballs (RFC 8305:
    IPv6 first, IPv4 250 ms later, the first to answer taken), 10 s to connect. HTTPS by [`tls.md`](tls.md): SNI, the
    ALPN of the protocols the client speaks, tickets kept for each origin to resume. A certificate of the client and
-   roots of its own are options of the client.
+   roots of its own are options of the client. *Built with SNI, ALPN, the roots and a pinned key ([choices 3419 to
+   3422](../../decisions/2026-12-13.md#the-client-over-https)); tickets and a certificate of the client come after
+   the preview.*
 
 7. **A proxy only when named.** *Decided before the part started ([choice
    3129](../../decisions/2026-12-08.md#addresses-trying-again-and-what-a-client-may-reach)).*
@@ -261,7 +263,9 @@ an answer an `IAsyncReader`. A header is checked on every path.
    3413](../../decisions/2026-12-12.md#the-connection-of-a-client)); (c) `HttpClient`: the pool, `IConnector`, Happy
    Eyeballs, the policy of addresses, which every client names from the first slice on, the handlers, `getJsonAsync`
    and `postJsonAsync`, built ([choices 3414 to 3418](../../decisions/2026-12-13.md#the-client-of-a-pool)).
-2. **HTTPS** with [part 12](tls.md), the fourth pull request (d).
+2. **HTTPS** with [part 12](tls.md), the fourth pull request (d), built ([choices 3419 to
+   3422](../../decisions/2026-12-13.md#the-client-over-https)): `std` opens TLS over the stream connected, a
+   connector's too; a close without `close_notify` is an error only where the close ends the body.
 3. **The chain of handlers** and the set of resilience.
 4. **Redirects, decompression,** proxies.
 5. **HTTP/2,** with [part 15](http2.md).

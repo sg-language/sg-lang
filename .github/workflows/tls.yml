@@ -1,10 +1,11 @@
 # TLS past what every run of the tests holds it to, on GitHub's Ubuntu: every case of x509-limbo
 # (9,807, from the commit `tools/limbo.py` pins; choice 3378), the client of TLS 1.3 and 1.2 against
-# the servers of OpenSSL and Go of `tools/tls_live/run.sh` (choice 3382), BoGo, BoringSSL's tests
+# the servers of OpenSSL and Go of `tools/tls_live/run.sh` (choice 3382), `HttpClient` over HTTPS
+# against Go's net/http in `tools/https_live/run.sh` (choice 3422), BoGo, BoringSSL's tests
 # of TLS, at the commit `tools/bogo/run.sh` pins (choice 3375), and whether Mozilla's roots in CCADB
 # are still those of `std/tls/mozilla.sg` (choice 3390). On GitHub's macOS and Windows, the system's
 # own check of the client, with a root of the test put in the system's trust (choice 3389). Each
-# week, when a push to `main` changes `std.tls` or what it is built on, and by hand. The only action
+# week, when a push to `main` changes `std.tls`, `std.http` or what they are built on, and by hand. The only action
 # is GitHub's own checkout, pinned to its commit; the token only reads.
 name: tls
 
@@ -15,6 +16,7 @@ on:
     branches: [main]
     paths:
       - "interpreter/src/std/tls/**"
+      - "interpreter/src/std/http/**"
       - "interpreter/src/std/crypto/**"
       - "interpreter/src/std/hash/**"
       - "interpreter/src/std/internal/**"
@@ -23,6 +25,7 @@ on:
       - "interpreter/src/runtime/trust.c"
       - "interpreter/src/trust.rs"
       - "interpreter/tools/tls_live/**"
+      - "interpreter/tools/https_live/**"
       - "interpreter/tools/bogo/**"
       - ".github/workflows/tls.yml"
   workflow_dispatch:
@@ -65,6 +68,10 @@ jobs:
           openssl version
           go version
           bash tools/tls_live/run.sh
+      - name: HttpClient against Go's net/http
+        working-directory: interpreter
+        timeout-minutes: 10
+        run: bash tools/https_live/run.sh
       # Each test SG answers otherwise on purpose is in `tools/bogo/config.json` with its reason;
       # any other that fails ends the step.
       - name: BoGo

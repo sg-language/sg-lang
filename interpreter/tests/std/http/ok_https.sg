@@ -1,0 +1,618 @@
+// `HttpClient` over HTTPS (choices 3419 to 3421) against the server of `std.http` speaking over a
+// server of TLS 1.3 this test plays, written with the hashes, HKDF, ciphers and signatures of
+// `std` (X25519, AES-128-GCM, a certificate of P-256). The certificates and the key are those
+// `tests/std/tls/server.sh` made, given on the input.
+//
+// The client offers `http/1.1` alone and uses a connection again; a body of a length ended
+// without `CloseNotify`, and an idle connection the server left without it, are no error, while a
+// body that ends with the connection is an error without it; the certificate is checked for the
+// name reached and the key pinned; a server silent in its handshake is a `Timeout` within
+// `connectTimeout`; TLS is spoken over what a connector gives too.
+
+// ---- the server's records
+
+struct Direction {
+    Aes128Gcm key
+    byte[12] iv
+    ulong sequence
+
+    byte[12] nonce(read this) {
+        var nonce = this.iv
+        for i in 0..8 {
+            nonce[11 - i] ^= (byte)(this.sequence >> (8 * i) & 0xff)
+        }
+        return nonce
+    }
+}
+
+List<byte> expandLabel(read byte[] secret, read string label, read byte[] context, nint length) {
+    var info = List<byte>()
+    put16(ref info, length)
+    info.add((byte)(6 + label.length()))
+    info.addAll("tls13 ".asBytes())
+    info.addAll(label.asBytes())
+    info.add((byte)context.length())
+    info.addAll(context)
+    var out = List<byte>.repeat(0, length)
+    Hkdf.sha256Expand(secret, info, ref out[..])
+    return out
+}
+
+List<byte> extract(read byte[] salt, read byte[] input) {
+    var out = List<byte>()
+    out.addAll(Hkdf.sha256Extract(salt, input))
+    return out
+}
+
+List<byte> hashOf(read byte[] data) {
+    var out = List<byte>()
+    out.addAll(Sha256.of(data))
+    return out
+}
+
+Direction directionOf(read byte[] secret) {
+    var iv = byte[12]
+    iv.copyFrom(expandLabel(secret, "iv", List<byte>(), 12))
+    var key = byte[16]
+    key.copyFrom(expandLabel(secret, "key", List<byte>(), 16))
+    return Direction { key = Aes128Gcm(key), iv = iv, sequence = 0 }
+}
+
+void put16(ref List<byte> m, nint value) {
+    m.add((byte)(value >> 8 & 0xff))
+    m.add((byte)(value & 0xff))
+}
+
+void put24(ref List<byte> m, nint value) {
+    m.add((byte)(value >> 16 & 0xff))
+    m.add((byte)(value >> 8 & 0xff))
+    m.add((byte)(value & 0xff))
+}
+
+List<byte> messageOf(byte kind, read byte[] body) {
+    var m = List<byte>()
+    m.add(kind)
+    put24(ref m, body.length())
+    m.addAll(body)
+    return m
+}
+
+List<byte> extension(nint type, read byte[] data) {
+    var out = List<byte>()
+    put16(ref out, type)
+    put16(ref out, data.length())
+    out.addAll(data)
+    return out
+}
+
+struct Record {
+    byte kind
+    List<byte> text
+}
+
+// The server's side of a connection of TLS 1.3, as a stream the server of HTTP speaks over. It
+// sends `CloseNotify` when it is closed only if `notify` says so.
+struct TlsServer : IStream {
+    TcpStream conn
+    Direction? reading
+    Direction? writing
+    // The text of the client not yet read.
+    List<byte> text
+    nint at
+    bool notify
+    // The protocols the client offered by ALPN.
+    string offered
+
+    async Result<void, IoError> readExactly(ref this, ref byte[] into) {
+        nint got = 0
+        while got < into.length() {
+            var n = try await this.conn.readBytesAsync(ref into[got..])
+            if n == 0 {
+                return Error(IoError.ConnectionReset)
+            }
+            got += n
+        }
+        return Ok()
+    }
+
+    // The next record, opened once the client's keys are set; a change of cipher spec is passed over.
+    async Result<Record, IoError> next(ref this) {
+        while true {
+            var header = byte[5]
+            try await this.readExactly(ref header)
+            nint length = (nint)header[3] << 8 | (nint)header[4]
+            var body = List<byte>.repeat(0, length)
+            try await this.readExactly(ref body[..])
+            if header[0] == 20 {
+                continue
+            }
+            match this.reading.take() {
+                null => return Ok(Record { kind = header[0], text = body })
+                var direction => {
+                    var plain = List<byte>.repeat(0, length - 16)
+                    var opened = direction.key.open(direction.nonce(), body, header, ref plain[..])
+                    direction.sequence += 1
+                    this.reading = direction
+                    if opened is Error(_) {
+                        return Error(IoError.InvalidData)
+                    }
+                    nint end = plain.length()
+                    while end > 0 && plain[end - 1] == 0 {
+                        end -= 1
+                    }
+                    var text = List<byte>()
+                    text.addAll(plain[..end - 1])
+                    return Ok(Record { kind = plain[end - 1], text = text })
+                }
+            }
+        }
+    }
+
+    // `text` as one record of the kind `kind`, sealed once the server's keys are set.
+    async Result<void, IoError> send(ref this, byte kind, read byte[] text) {
+        var record = List<byte>()
+        match this.writing.take() {
+            null => {
+                record.add(kind)
+                put16(ref record, 0x0303)
+                put16(ref record, text.length())
+                record.addAll(text)
+            }
+            var direction => {
+                var inner = List<byte>()
+                inner.addAll(text)
+                inner.add(kind)
+                record.add(23)
+                put16(ref record, 0x0303)
+                put16(ref record, inner.length() + 16)
+                var header = byte[5]
+                header.copyFrom(record[..5])
+                var sealed = List<byte>.repeat(0, inner.length() + 16)
+                direction.key.seal(direction.nonce(), inner, header, ref sealed[..])
+                direction.sequence += 1
+                this.writing = direction
+                record.addAll(sealed)
+            }
+        }
+        try await this.conn.writeBytesAsync(record)
+        return Ok()
+    }
+
+    // The next message of the handshake.
+    async Result<List<byte>, IoError> message(ref this) {
+        while true {
+            if this.text.length() >= 4 {
+                nint size = (nint)this.text[1] << 16 | (nint)this.text[2] << 8 | (nint)this.text[3]
+                if this.text.length() >= 4 + size {
+                    var message = List<byte>()
+                    message.addAll(this.text[..4 + size])
+                    var rest = List<byte>()
+                    rest.addAll(this.text[4 + size..])
+                    this.text = rest
+                    return Ok(message)
+                }
+            }
+            var record = try await this.next()
+            if record.kind != 22 {
+                return Error(IoError.InvalidData)
+            }
+            this.text.addAll(record.text)
+        }
+    }
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        _ = token
+        while this.at == this.text.length() {
+            match await this.next() {
+                Ok(record) => {
+                    if record.kind == 21 {
+                        return Ok(0)
+                    }
+                    if record.kind != 23 {
+                        return Error(IoError.InvalidData)
+                    }
+                    this.text = record.text
+                    this.at = 0
+                }
+                Error(ConnectionReset) => return Ok(0)
+                Error(e) => return Error(e)
+            }
+        }
+        var n = buffer.length().min(this.text.length() - this.at)
+        buffer[..n].copyFrom(this.text[this.at..this.at + n])
+        this.at += n
+        return Ok(n)
+    }
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        _ = token
+        nint at = 0
+        while at < bytes.length() {
+            nint count = (bytes.length() - at).min(16384)
+            try await this.send(23, bytes[at..at + count])
+            at += count
+        }
+        return Ok()
+    }
+
+    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        for piece in pieces {
+            try await this.writeBytesAsync(piece, token)
+        }
+        return Ok()
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        _ = token
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        if this.notify {
+            _ = await this.send(21, byte[2] { 1, 0 })
+        }
+        return Ok()
+    }
+
+    // The test's server speaks only in tasks.
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        _ = buffer
+        panic("the server of the test reads in tasks")
+    }
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        _ = bytes
+        panic("the server of the test writes in tasks")
+    }
+
+    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        _ = pieces
+        panic("the server of the test writes in tasks")
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    public Result<void, IoError> close(this) {
+        return Ok()
+    }
+}
+
+// The handshake of TLS 1.3 as a server of `pems`: the client's share of X25519, AES-128-GCM, a
+// chain of one certificate of P-256, `http/1.1` chosen when the client offered it.
+async Result<TlsServer, IoError> accept(TcpStream conn, read HashMap<string, string> pems, bool notify) {
+    var server = TlsServer { conn = conn, reading = null, writing = null, text = List<byte>(), at = 0, notify = notify, offered = "" }
+    var hello = try await server.message()
+    var transcript = List<byte>()
+    transcript.addAll(hello)
+    // The client's session, share of X25519 and protocols.
+    var session = List<byte>()
+    var theirShare = byte[32]
+    nint at = 4 + 2 + 32
+    session.addAll(hello[at + 1..at + 1 + (nint)hello[at]])
+    at += 1 + (nint)hello[at]
+    at += 2 + ((nint)hello[at] << 8 | (nint)hello[at + 1])
+    at += 1 + (nint)hello[at]
+    nint end = at + 2 + ((nint)hello[at] << 8 | (nint)hello[at + 1])
+    at += 2
+    while at < end {
+        nint type = (nint)hello[at] << 8 | (nint)hello[at + 1]
+        nint length = (nint)hello[at + 2] << 8 | (nint)hello[at + 3]
+        var data = hello[at + 4..at + 4 + length]
+        if type == 51 {
+            theirShare.copyFrom(data[6..38])
+        }
+        if type == 16 {
+            nint p = 2
+            while p < data.length() {
+                nint size = (nint)data[p]
+                var name = (string.fromUtf8(data[p + 1..p + 1 + size]) ?? "?").clone()
+                server.offered = server.offered.length() == 0 ? name : $"{server.offered}, {name}".toString()
+                p += 1 + size
+            }
+        }
+        at += 4 + length
+    }
+    var secret = byte[32]
+    secret[31] = 5
+    var mine = X25519(secret)
+    var keyShare = List<byte>()
+    put16(ref keyShare, 0x001d)
+    put16(ref keyShare, 32)
+    keyShare.addAll(mine.publicValue())
+    var agreed = byte[32]
+    _ = mine.agree(theirShare, ref agreed)
+    var extensions = extension(43, byte[2] { 3, 4 })
+    extensions.addAll(extension(51, keyShare))
+    var body = List<byte>()
+    put16(ref body, 0x0303)
+    var random = byte[32]
+    random[0] = 7
+    body.addAll(random)
+    body.add((byte)session.length())
+    body.addAll(session)
+    put16(ref body, 0x1301)
+    body.add(0)
+    put16(ref body, extensions.length())
+    body.addAll(extensions)
+    var sh = messageOf(2, body)
+    transcript.addAll(sh)
+    try await server.send(22, sh)
+    try await server.send(20, byte[1] { 1 })
+    // The schedule of RFC 8446 section 7.1.
+    var zeros = List<byte>.repeat(0, 32)
+    var early = extract(zeros, zeros)
+    var handshake = extract(expandLabel(early, "derived", hashOf(List<byte>()), 32), agreed)
+    var helloHash = hashOf(transcript)
+    var clientSecret = expandLabel(handshake, "c hs traffic", helloHash, 32)
+    var serverSecret = expandLabel(handshake, "s hs traffic", helloHash, 32)
+    server.reading = directionOf(clientSecret)
+    server.writing = directionOf(serverSecret)
+    var ee = List<byte>()
+    if server.offered.contains("http/1.1") {
+        var alpn = List<byte>()
+        put16(ref alpn, 9)
+        alpn.add(8)
+        alpn.addAll("http/1.1".asBytes())
+        ee.addAll(extension(16, alpn))
+    }
+    var eeBody = List<byte>()
+    put16(ref eeBody, ee.length())
+    eeBody.addAll(ee)
+    var flight = messageOf(8, eeBody)
+    var chain = match Certificate.fromPem(pems["p256"]) {
+        Ok(certificates) => certificates
+        Error(e) => panic($"{e}")
+    }
+    var der = chain[0].toDer()
+    var list = List<byte>()
+    put24(ref list, der.length())
+    list.addAll(der)
+    put16(ref list, 0)
+    var certificate = List<byte>()
+    certificate.add(0)
+    put24(ref certificate, list.length())
+    certificate.addAll(list)
+    flight.addAll(messageOf(11, certificate))
+    transcript.addAll(flight)
+    var signed = List<byte>.repeat(0x20, 64)
+    signed.addAll("TLS 1.3, server CertificateVerify".asBytes())
+    signed.add(0)
+    signed.addAll(hashOf(transcript))
+    var key = match PrivateKey.fromPem(pems["p256 key"].replaceAll("TESTING KEY", "PRIVATE KEY")) {
+        Ok(parsed) => parsed
+        Error(e) => panic($"{e}")
+    }
+    var signature = match key.sign(Signature.EcdsaP256Sha256, signed) {
+        Ok(made) => made
+        Error(e) => panic($"{e}")
+    }
+    var verify = List<byte>()
+    put16(ref verify, 0x0403)
+    put16(ref verify, signature.length())
+    verify.addAll(signature)
+    var cv = messageOf(15, verify)
+    transcript.addAll(cv)
+    flight.addAll(cv)
+    var finished = messageOf(20, Hmac.sha256(expandLabel(serverSecret, "finished", List<byte>(), 32), hashOf(transcript)))
+    transcript.addAll(finished)
+    flight.addAll(finished)
+    try await server.send(22, flight)
+    var master = extract(expandLabel(handshake, "derived", hashOf(List<byte>()), 32), zeros)
+    var finishedHash = hashOf(transcript)
+    var theirs = try await server.message()
+    var expected = messageOf(20, Hmac.sha256(expandLabel(clientSecret, "finished", List<byte>(), 32), hashOf(transcript)))
+    if theirs[..] != expected[..] {
+        return Error(IoError.InvalidData)
+    }
+    server.reading = directionOf(expandLabel(master, "c ap traffic", finishedHash, 32))
+    server.writing = directionOf(expandLabel(master, "s ap traffic", finishedHash, 32))
+    server.text = List<byte>()
+    return Ok(server)
+}
+
+// ---- the server of HTTP
+
+struct Counts {
+    int connections
+}
+
+// `/n` says the connection, the request and what the client offered; `/bye` answers with a length
+// and leaves without `CloseNotify`; `/cut` and `/notified` answer with a body the end of the
+// connection ends, the first without `CloseNotify`, the second with it.
+async Result<void, IoError> serve(TcpStream tcp, int number, HashMap<string, string> pems) {
+    var stream = try await accept(tcp, pems, false)
+    var offered = stream.offered.clone()
+    var conn = HttpConnection(stream)
+    var asked = 0
+    while try await conn.receiveHeadAsync() {
+        asked += 1
+        var target = conn.request().target().clone()
+        _ = try await conn.receiveBodyAsync()
+        if target == "/n" {
+            try await conn.respondAsync(200, "text/plain", $"connection {number}, request {asked}, offered {offered}".toString().asBytes())
+        } else if target == "/bye" {
+            try await conn.respondAsync(200, "text/plain", "bye".asBytes())
+            break
+        } else {
+            try await conn.respondAsync(404, "text/plain", "no such page".asBytes())
+        }
+    }
+    try await conn.closeAsync()
+    return Ok()
+}
+
+// An answer whose body ends with the connection, read and written by hand.
+async Result<void, IoError> serveUntilClose(TcpStream tcp, HashMap<string, string> pems, bool notify) {
+    var stream = try await accept(tcp, pems, notify)
+    var seen = List<byte>()
+    var buffer = byte[1024]
+    while seen.indexOf("\r\n\r\n".asBytes()) is null {
+        var n = try await stream.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            break
+        }
+        seen.addAll(buffer[..n])
+    }
+    try await stream.writeBytesAsync("HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\n\r\nall of the body".asBytes())
+    try await stream.closeAsync()
+    return Ok()
+}
+
+async Result<void, IoError> acceptUntilClose(TcpListener listener, HashMap<string, string> pems, bool notify) {
+    var tcp = try await listener.acceptAsync()
+    return await serveUntilClose(tcp, pems, notify)
+}
+
+async Result<void, IoError> untilClose(read HashMap<string, string> pems, bool notify) {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var base = $"https://127.0.0.1:{listener.port()}".toString()
+    var serving = acceptUntilClose(listener, pems.clone(), notify)
+    await get(clientOf(pems), base, "/", CancellationToken.None)
+    _ = await serving
+    return Ok()
+}
+
+async Result<void, IoError> serveAll(TcpListener listener, shared locked Counts counts, HashMap<string, string> pems, CancellationToken stop) {
+    var tasks = List<Task<Result<void, IoError>>>()
+    while true {
+        match await listener.acceptAsync(stop) {
+            Ok(stream) => {
+                var number = 0
+                lock counts as c {
+                    c.connections += 1
+                    number = c.connections
+                }
+                tasks.add(serve(stream, number, pems.clone()))
+            }
+            Error(_) => break
+        }
+    }
+    while tasks.length() > 0 {
+        _ = await Task.whenAny(ref tasks)
+    }
+    return Ok()
+}
+
+// ---- the client
+
+Url at(read string base, read string path) {
+    return Url.parse($"{base}{path}".toString()) ?? panic("not an address")
+}
+
+async void get(read HttpClient api, read string base, read string path, read CancellationToken token) {
+    match await api.sendAsync(HttpRequestMessage(HttpMethod.Get, at(base, path)), token) {
+        Ok(answer) => {
+            var status = answer.status()
+            match await answer.readAllTextAsync(token) {
+                Ok(text) => print($"  GET {path}: {status} \"{text}\"")
+                Error(e) => print($"  GET {path}: {status}, the body failed: {e}")
+            }
+        }
+        Error(e) => print($"  GET {path}: {e}")
+    }
+}
+
+shared HttpClient clientOf(read HashMap<string, string> pems) {
+    var options = HttpClientOptions { addresses = AddressPolicy.Any }
+    match Roots.fromPem(pems["root"]) {
+        Ok(roots) => options.tls.roots = roots
+        Error(e) => panic($"{e}")
+    }
+    return new shared HttpClient(options)
+}
+
+// Connects by TCP itself: the client speaks TLS over what it gives.
+struct Plain : IConnector {
+    public async Result<IStream*, IoError> connectAsync(read this, SocketAddress to, read Url origin, read CancellationToken token) {
+        _ = origin
+        var tcp = try await TcpStream.connectAsync($"{to}".toString(), token)
+        return Ok(new tcp)
+    }
+}
+
+async Result<void, IoError> main() {
+    var pems = HashMap<string, string>()
+    string line = ""
+    string name = ""
+    var pem = ""
+    while try await Stdin.readLineAsync(ref line) {
+        if line.startsWith("== ") {
+            if name.length() > 0 {
+                pems.add(name, pem)
+            }
+            name = line[3..].clone()
+            pem = ""
+            continue
+        }
+        pem.write(line)
+        pem.write("\n")
+    }
+    pems.add(name, pem)
+    var token = CancellationToken.None
+
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var port = listener.port()
+    var base = $"https://127.0.0.1:{port}".toString()
+    var counts = new shared locked Counts { connections = 0 }
+    var stop = CancellationSource()
+    var server = serveAll(listener, share counts, pems.clone(), stop.token())
+    var api = clientOf(pems)
+
+    print("A connection is used again, `http/1.1` offered alone:")
+    await get(api, base, "/n", token)
+    await get(api, base, "/n", token)
+
+    print("A body of a length, then the server leaves without CloseNotify; the idle connection is let go:")
+    await get(api, base, "/bye", token)
+    await get(api, base, "/n", token)
+
+    print("The certificate is for 127.0.0.1 and server.example.com, not localhost:")
+    var local = $"https://localhost:{port}".toString()
+    await get(api, local, "/n", token)
+
+    print("A key pinned that is not the server's:")
+    var pinned = HttpClientOptions { addresses = AddressPolicy.Any }
+    match Certificate.fromPem(pems["rsa"]) {
+        Ok(certificates) => {
+            match certificates[0].publicKey() {
+                Ok(key) => pinned.tls.pinnedKey = key
+                Error(e) => panic($"{e}")
+            }
+        }
+        Error(e) => panic($"{e}")
+    }
+    await get(new shared HttpClient(pinned), base, "/n", token)
+
+    print("TLS over the stream a connector gives:")
+    var through = HttpClientOptions { addresses = AddressPolicy.Any, connector = new Plain {} }
+    match Roots.fromPem(pems["root"]) {
+        Ok(roots) => through.tls.roots = roots
+        Error(e) => panic($"{e}")
+    }
+    await get(new shared HttpClient(through), base, "/n", token)
+    // The idle connection of the first client is let go, so the server's tasks end.
+    await get(api, base, "/bye", token)
+    stop.cancel()
+    _ = await server
+    print($"  the server had {connections(counts)} connections")
+
+    print("A body that ends with the connection, with CloseNotify and without it:")
+    try await untilClose(pems, true)
+    try await untilClose(pems, false)
+
+    print("A server silent in its handshake, with a connectTimeout of 300 ms:")
+    var silent = try TcpListener.bind("127.0.0.1:0")
+    var quick = HttpClientOptions { addresses = AddressPolicy.Any, connectTimeout = 300 }
+    await get(new shared HttpClient(quick), $"https://127.0.0.1:{silent.port()}".toString(), "/n", token)
+    return Ok()
+}
+
+int connections(read shared locked Counts counts) {
+    var n = 0
+    lock counts as c {
+        n = c.connections
+    }
+    return n
+}
