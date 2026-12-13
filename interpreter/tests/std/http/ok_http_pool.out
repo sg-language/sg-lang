@@ -40,7 +40,7 @@ handlers:
 what a client may reach:
   GET /n: the client may not reach that address
   GET /n: the client may not reach that address
-  GET /: could not connect: invalid input
+  GET /: could not connect: connection refused
   0.0.0.0: the client may not reach that address
   10.1.2.3: the client may not reach that address
   100.64.0.1: the client may not reach that address

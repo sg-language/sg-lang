@@ -318,6 +318,7 @@ async void main() {
         "GET /q",
     }, List<string> { large, Ok5 })
     await run("", List<string> { "GET /r parts", "GET /s" }, List<string> { "HTTP/1.1 200 OK\r\n\r\nto the end", Ok5 })
+    await run("", List<string> { "GET /r", "GET /s" }, List<string> { "HTTP/1.1 200 OK\r\n\r\nto the end", Ok5 })
 
     await run("the connection closes: asked by the program, by the remote, by HTTP/1.0", List<string> {
         "GET /t close",

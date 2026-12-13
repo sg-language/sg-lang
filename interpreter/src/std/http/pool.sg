@@ -13,6 +13,10 @@
 // the pool that fails before the first byte of its answer is tried once on a new one, when the
 // request may be repeated: `GET`, `HEAD`, `OPTIONS`, `PUT`, `DELETE`, and a `POST` that carries
 // `idempotency-key` (choice 3417).
+//
+// An `https` address is reached over TLS that `std` opens on the stream connected (choice 3419),
+// what `IConnector` gave included: the server is checked as `tls` says, by the system's roots when
+// it names none, and `http/1.1` is offered by ALPN; the handshake is part of `connectTimeout`.
 
 // ---- what a client may reach
 
@@ -59,6 +63,9 @@ public struct HttpClientOptions {
     public List<IHttpClientHandler*> handlers
     // Connects in place of TCP.
     public IConnector*? connector = null
+    // How the server of an `https` address is checked: its roots, a key it pins, the oldest
+    // version; the system's check by default. The client offers the protocols itself.
+    public TlsClientOptions tls
 }
 
 // ---- a request
@@ -89,7 +96,8 @@ public struct HttpRequestMessage {
 public struct HttpClient {
     shared HttpCore core
 
-    // A client; a panic for a `base` that is relative or not `http`, and for limits below 1.
+    // A client; a panic for a `base` that is relative, for limits below 1, and for protocols of
+    // TLS given.
     public HttpClient create(HttpClientOptions options) {
         var base = read options.base
         if base is not null && !base.isAbsolute() {
@@ -100,6 +108,10 @@ public struct HttpClient {
         httpAtLeast("maxConnectionsPerOrigin", options.maxConnectionsPerOrigin, 1)
         httpAtLeast("idleTime", options.idleTime, 1)
         httpAtLeast("lifetime", options.lifetime, 1)
+        if options.tls.protocols.length() > 0 {
+            panic("HttpClientOptions.tls.protocols is set: the client offers `http/1.1` itself")
+        }
+        options.tls.protocols.add("http/1.1")
         var hosts = HashSet<string>()
         for host in read options.hosts {
             _ = hosts.add(host.toLower())
@@ -217,9 +229,6 @@ public struct NextHandler {
             panic($"a handler gave the relative address `{request.url}`: `base.resolve(url)` makes one absolute")
         }
         var url = read request.url
-        if url.scheme() == "https" {
-            return Error(HttpClientError.Connect(IoError.InvalidInput))
-        }
         if options.hosts.length() > 0 && !options.hosts.contains(url.host()) {
             return Error(HttpClientError.Refused)
         }
@@ -283,9 +292,10 @@ public struct NextHandler {
 
     // Looks the host up and connects to its addresses that the policy lets it reach, by Happy
     // Eyeballs (RFC 8305): v6 and v4 in turn, v6 first, each tried 250 ms after the one before
-    // or as soon as it fails, the first to connect taken.
+    // or as soon as it fails, the first to connect taken; TLS over it for `https`.
     async Result<HttpStream, HttpClientError> dialAsync(read this, read Url url, read CancellationToken token) {
         var options = read this.core.options
+        var started = Instant.now()
         var limit = CancellationSource.linked(token)
         limit.cancelAfter(options.connectTimeout)
         var host = url.host()
@@ -362,7 +372,11 @@ public struct NextHandler {
             }
         }
         if won is not null {
-            return Ok(HttpStream { inner = won })
+            var plain = HttpStream { inner = won }
+            if url.scheme() != "https" {
+                return Ok(plain)
+            }
+            return await this.secureAsync(plain, url, started, token)
         }
         if token.isCancelled() {
             return Error(HttpClientError.Cancelled)
@@ -371,6 +385,20 @@ public struct NextHandler {
             return Error(HttpClientError.Timeout)
         }
         return Error(HttpClientError.Connect(last))
+    }
+
+    // Opens TLS over a stream connected for `https` (choice 3419), within what is left of
+    // `connectTimeout`: a handshake that fails closes the stream.
+    async Result<HttpStream, HttpClientError> secureAsync(read this, HttpStream plain, read Url url, Instant started, read CancellationToken token) {
+        var options = read this.core.options
+        var limit = CancellationSource.linked(token)
+        var left = options.connectTimeout - started.elapsed().milliseconds()
+        limit.cancelAfter(left > 0 ? (int)left : 0)
+        match await TlsStream.connectAsync(plain, url.host(), options.tls, limit.token()) {
+            Ok(tls) => return Ok(HttpStream { inner = new tls })
+            Error(Io(Cancelled(_))) => return Error(token.isCancelled() ? HttpClientError.Cancelled : HttpClientError.Timeout)
+            Error(e) => return Error(HttpClientError.Tls(e))
+        }
     }
 }
 
@@ -736,7 +764,7 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
             Ok => {
                 var body = List<byte>()
                 body.addAll(held.conn.body())
-                httpGiveBack(this.core, this.origin, held)
+                await httpGiveBackAsync(this.core, this.origin, held)
                 return Ok(body)
             }
             Error(e) => {
@@ -811,7 +839,7 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
         while seen <= HttpClientLetGo {
             match await held.conn.readBytesAsync(ref buffer[..], limit.token()) {
                 Ok(0) => {
-                    httpGiveBack(this.core, this.origin, held)
+                    await httpGiveBackAsync(this.core, this.origin, held)
                     return Ok()
                 }
                 Ok(n) => seen += n
@@ -886,6 +914,20 @@ void httpGiveBack(read shared HttpCore? core, read string origin, HttpIdle held)
     }
     httpRelease(core, origin)
     _ = held.conn.close()
+}
+
+// As `httpGiveBack`, in a task: closing a connection of TLS sends `close_notify`, which does not
+// hold the thread here.
+async void httpGiveBackAsync(read shared HttpCore? core, read string origin, HttpIdle held) {
+    var conn = read held.conn
+    if conn.open && conn.keep && conn.failedAs == 0 && conn.step == HttpClientStep.Ready {
+        if core is not null {
+            core.giveBack(origin, held)
+            return
+        }
+    }
+    httpRelease(core, origin)
+    _ = await held.conn.closeAsync()
 }
 
 void httpRelease(read shared HttpCore? core, read string origin) {

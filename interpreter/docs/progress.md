@@ -1314,3 +1314,8 @@ each origin let go when idle or old, a host reached by Happy Eyeballs, a policy 
 at each address a name gives (a connector of the program's own is given an address already checked), a chain of
 handlers, an `HttpAnswer` that is a stream whatever its status, `getJsonAsync` and `postJsonAsync`, and a connection
 the remote left tried again for a request that may be repeated alone.
+
+Its fourth brings HTTPS ([choices 3419 to 3422](../../design/decisions/2026-12-13.md#the-client-over-https)): the
+client opens the TLS of `std` over the connection Happy Eyeballs took, a connector's too, checks the server as
+`HttpClientOptions.tls` says, offers `http/1.1` by ALPN, and takes a close without `close_notify` for an error only
+where the close ends the body. `tools/https_live/run.sh` runs it against Go's net/http each week.
