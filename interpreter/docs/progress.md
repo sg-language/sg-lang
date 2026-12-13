@@ -1313,7 +1313,9 @@ Its third brings the client a program shares ([choices 3414 to
 each origin let go when idle or old, a host reached by Happy Eyeballs, a policy of the addresses it may reach checked
 at each address a name gives (a connector of the program's own is given an address already checked), a chain of
 handlers, an `HttpAnswer` that is a stream whatever its status, `getJsonAsync` and `postJsonAsync`, and a connection
-the remote left tried again for a request that may be repeated alone.
+the remote left tried again for a request that may be repeated alone. A request's body is held whole or read from a stream as it is sent ([choices 3451 and
+3452](../../design/decisions/2026-12-13.md#the-clients-body-as-a-stream)), and the pool lets go of a connection its server closed
+while it was idle (choice 3453).
 
 Its fourth brings HTTPS ([choices 3419 to 3422](../../design/decisions/2026-12-13.md#the-client-over-https)): the
 client opens the TLS of `std` over the connection Happy Eyeballs took, a connector's too, checks the server as

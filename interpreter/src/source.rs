@@ -189,7 +189,7 @@ pub static STD_MODULES: &[StdModule] = &[
             ("http/server.sg", include_str!("std/http/server.sg"), HTTP_SERVER),
             ("http/form.sg", include_str!("std/http/form.sg"), HTTP_SERVER),
         ],
-        types: &["HttpConnection", "HttpRequest", "HttpOptions", "HttpHeaders", "HttpHeaderError", "HttpMethod", "Url", "UrlError", "HttpClientConnection", "HttpClientConnectionOptions", "HttpAnswerHead", "HttpClientError", "HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer", "HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo", "HttpFormOptions", "HttpForm", "HttpMultipartReader"],
+        types: &["HttpConnection", "HttpRequest", "HttpOptions", "HttpHeaders", "HttpHeaderError", "HttpMethod", "Url", "UrlError", "HttpClientConnection", "HttpClientConnectionOptions", "HttpAnswerHead", "HttpClientError", "HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "IHttpBodyStream", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer", "HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo", "HttpFormOptions", "HttpForm", "HttpMultipartReader"],
     },
     StdModule {
         name: "encoding",
@@ -297,7 +297,7 @@ const HTTP: &[&str] = &["HttpConnection", "HttpRequest", "HttpOptions", "HttpCli
 /// The client's side of a connection (choice 3410), which reads with the helpers of `http.sg`.
 const HTTP_CLIENT: &[&str] = &["HttpClientConnection", "HttpClientConnectionOptions", "HttpAnswerHead", "HttpClientError"];
 /// The client over a pool of connections (choices 3414 to 3418), over the connection of `client.sg`.
-const HTTP_POOL: &[&str] = &["HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer"];
+const HTTP_POOL: &[&str] = &["HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "IHttpBodyStream", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer"];
 /// The server (choices 3423 to 3429), over the reading and the writing of `http.sg`.
 /// The forms and the parts of a request (choices 3438 to 3443) come with it: its calls give them.
 const HTTP_SERVER: &[&str] = &["HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo", "HttpFormOptions", "HttpForm", "HttpMultipartReader"];

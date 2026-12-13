@@ -192,6 +192,7 @@ IDecoder	library type	Types of the library	a type of the library, in Hex, Base64
 IDriver	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#idriver-and-writing-a-driver
 IEncoder	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#iencoder
 IHttpApplication	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#ihttpapplication
+IHttpBodyStream	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httprequestmessage
 IHttpClientHandler	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#handlers-and-connectors
 ILendingDecoder	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#ilendingdecoder
 Instant	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#instant

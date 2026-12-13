@@ -1,0 +1,18 @@
+3 MB with its length: 200 3145745 bytes in order, content-length 3145745, chunked false
+3 MB in chunks: 200 3145745 bytes in order, content-length -, chunked true
+nothing, length 0: 200 0 bytes in order, content-length 0, chunked false
+nothing, in chunks: 200 0 bytes in order, content-length -, chunked true
+one byte: 200 1 bytes in order, content-length 1, chunked false
+50 bytes said to be 100: the connection broke: invalid input
+150 bytes said to be 100: the connection broke: invalid input
+65,536 bytes said to be 65,535: the connection broke: invalid input
+a stream that fails, in chunks: the connection broke: permission denied
+a stream that fails, with a length: the connection broke: permission denied
+a stream whose read is cancelled: the call was cancelled
+bytes after them: 200 1 bytes in order, content-length 1, chunked false
+a GET kept open: 200 0 bytes in order, content-length -, chunked false
+a stream after the server let the connection go: 200 10 bytes in order, content-length 10, chunked false
+a GET kept open: 200 0 bytes in order, content-length -, chunked false
+a POST of bytes after the server let the connection go: 200 1 bytes in order, content-length 1, chunked false
+then: 200 1000 bytes in order, content-length 1000, chunked false
+on the thread: 200 100000 bytes in order, content-length -, chunked true
