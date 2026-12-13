@@ -171,6 +171,34 @@ async Result<string, IoError> ask(int port, read byte[] request) {
     return Ok($"{status} | {body}".toString())
 }
 
+// As `ask`, for a request the server takes whole: a reset, which closing on bytes not read sends
+// and which can take the answer from the client before it reads it, is said (choice 3454).
+async Result<string, IoError> askWhole(int port, read byte[] request) {
+    var conn = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    try await conn.writeBytesAsync(request)
+    var all = List<byte>()
+    var buffer = byte[4096](0)
+    while true {
+        match await conn.readBytesAsync(ref buffer[..]) {
+            Ok(n) => {
+                if n == 0 {
+                    break
+                }
+                all.addAll(buffer[0..n])
+            }
+            Error(e) => return Ok($"{e} after {all.length()} bytes".toString())
+        }
+    }
+    var text = string.fromUtf8(all[..]) ?? "?"
+    var status = text[..text.indexOf("\r\n") ?? text.length()].clone()
+    var body = ""
+    var seen = text.indexOf("\r\n\r\n")
+    if seen is not null {
+        body = text[seen + 4..].clone()
+    }
+    return Ok($"{status} | {body}".toString())
+}
+
 List<byte> post(read string path, read string type, read byte[] body) {
     var bytes = List<byte>()
     bytes.addAll($"POST {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\ncontent-type: {type}\r\ncontent-length: {body.length()}\r\n\r\n".toString().asBytes())
@@ -273,7 +301,7 @@ async Result<void, IoError> requests(int port, read Channel<string> told) {
     body.addAll("--XyZ\r\ncontent-disposition: form-data; name=\"big\"; filename=\"big.bin\"\r\n\r\n".asBytes())
     body.addAll(data[..])
     body.addAll("\r\n--XyZ--\r\n".asBytes())
-    var answer = try await ask(port, chunked("/parts/big", Parts, body[..], 65000)[..])
+    var answer = try await askWhole(port, chunked("/parts/big", Parts, body[..], 65000)[..])
     print($"a file of {data.length()} bytes in chunks, sum {sumOf(data[..])}: {await told.receiveAsync() ?? "?"}; {answer}".toString())
 
     print("-- names of files")
