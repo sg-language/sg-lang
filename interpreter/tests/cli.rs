@@ -4982,7 +4982,7 @@ fn help_from_sg_itself() {
     assert!(out.contains("THE WORDS WITH A PAGE\n") && out.lines().any(|l| l.starts_with("     read ") && l.trim_start_matches("     read").trim_start().starts_with("lends a value")), "{out}");
     assert_eq!(
         ran(&sg(&dir, &["help", "li"])),
-        (2, String::new(), "error: SG has no name `li` that `sg help` knows; names that start like it: `List`\n".into())
+        (2, String::new(), "error: SG has no name `li` that `sg help` knows; names that start like it: `List`, `ListenOptions`\n".into())
     );
     let (code, _, err) = ran(&sg(&dir, &["help", "nothing-like-it"]));
     assert_eq!(code, 2);
