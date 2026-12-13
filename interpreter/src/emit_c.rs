@@ -1724,6 +1724,26 @@ fn unnamed(name: &str, cname: &str) -> String {
     }
 }
 
+/// The variables the C code moves, `v_xs` of `sg_move_L_int(&v_xs)` and of
+/// `sg_move_string(&(*v_p).m_name)`: the variable a place starts from.
+fn moved_names(code: &str) -> Vec<&str> {
+    let word = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+    let mut names = Vec::new();
+    for (at, _) in code.match_indices("sg_move_") {
+        let rest = &code[at..];
+        let Some(open) = rest.find("(&") else { continue };
+        if !rest.as_bytes()[8..open].iter().all(|&byte| word(byte)) {
+            continue;
+        }
+        let place = rest[open + 2..].trim_start_matches(['(', '*']);
+        let end = place.bytes().position(|byte| !word(byte)).unwrap_or(place.len());
+        if end > 0 {
+            names.push(&place[..end]);
+        }
+    }
+    names
+}
+
 /// Whether the C code names `name` as a whole word.
 fn mentions(code: &str, name: &str) -> bool {
     let word = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
@@ -12032,6 +12052,18 @@ impl<'a> Emitter<'a> {
                         part.value = part.value.replace(UNWIND, &marked);
                     }
                 }
+            }
+        }
+        // A part that moves a variable empties it, which changes what a part before it that reads
+        // the variable finds: C computes the initializers of a literal in the order of the
+        // struct's fields, not as written, and the arguments of a call in any order.
+        for later in 1..parts.len() {
+            if parts[later].settled || parts[later].effect == Effect::Changes {
+                continue;
+            }
+            let moved = moved_names(&parts[later].value);
+            if moved.iter().any(|name| parts[..later].iter().any(|part| !part.settled && mentions(&part.value, name))) {
+                parts[later].effect = Effect::Changes;
             }
         }
         let open: Vec<usize> = (0..parts.len()).filter(|index| !parts[*index].settled).collect();

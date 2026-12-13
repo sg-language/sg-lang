@@ -1,0 +1,105 @@
+// A part that reads a variable, written before a part that moves it, reads it as it was: the
+// parts of a literal, of a call and of a new value are computed from left to right, and C leaves
+// the order of the initializers of a literal and of the arguments of a call open. A move empties
+// what it moves, so a read after it would find an empty list, or a pointer that is null.
+struct Item {
+    long value
+    List<long> more
+}
+
+// The field that takes the move is declared before the ones that read it.
+struct Held {
+    Item* item
+    long value
+    long third
+}
+
+struct Text {
+    List<byte> bytes
+    long length
+    byte first
+}
+
+struct Pair {
+    string name
+    nint size
+}
+
+union Shape {
+    Named(nint size, string name)
+    Boxed(long value, Item* item)
+}
+
+nint sizeOf(nint size, string name) {
+    return name.length() + size
+}
+
+string kept(string name) {
+    return name
+}
+
+long holds(nint size, read List<long> more, long value, Item* item) {
+    return (long)size + more[0] + item.value + value
+}
+
+struct Counter {
+    long seen
+
+    void take(ref this, long value, Item* item) {
+        this.seen = value + item.value
+    }
+}
+
+void main() {
+    var item = new Item { value = 41, more = List<long> { 1, 2, 3 } }
+    var held = Held { value = item.value + 1, third = item.more[2], item = item }
+    print($"{held.value} {held.third} {held.item.value}")
+
+    var bytes = List<byte> { 7, 8, 9 }
+    var text = Text { length = bytes.length(), first = bytes[0], bytes = bytes }
+    print($"{text.length} {text.first} {text.bytes}")
+
+    var name = "hello".clone()
+    var pair = Pair { size = name.length(), name = name }
+    print($"{pair.size} {pair.name}")
+
+    // A call's arguments.
+    var other = "world".clone()
+    print(sizeOf(other.length(), other))
+    var again = "again".clone()
+    print(sizeOf(again.length(), kept(again)))
+    var last = "last".clone()
+    print(last.length() + sizeOf(0, last))
+
+    // A variant, a tuple, a list.
+    var named = "shape".clone()
+    var shape = Shape.Named(named.length(), named)
+    if shape is Named(size, n) {
+        print($"{n} {size}")
+    }
+    var boxed = new Item { value = 5, more = List<long> { 6 } }
+    var box = Shape.Boxed(boxed.value + boxed.more[0], boxed)
+    if box is Boxed(value, i) {
+        print($"{i.value} {value}")
+    }
+    var word = "tuple".clone()
+    var tuple = (word.length(), word)
+    print($"{tuple.0} {tuple.1}")
+    var first = "first".clone()
+    var list = List<string> { first.length().toString(), first }
+    print(list)
+
+    // A method's arguments, and a call with a pointer moved after reads through it.
+    var pointer = new Item { value = 10, more = List<long> { 20 } }
+    var counter = Counter { seen = 0 }
+    counter.take(pointer.value + pointer.more[0], pointer)
+    print(counter.seen)
+    var through = new Item { value = 100, more = List<long> { 200 } }
+    print(holds(through.more.length(), List<long> { through.more[0] }, through.value, through))
+
+    // `with`: the base is moved first, so its fields are read before it in another value.
+    var base = Pair { name = "base".clone(), size = 1 }
+    var copied = "with".clone()
+    var changed = base with { size = copied.length(), name = copied }
+    print($"{changed.size} {changed.name}")
+}
