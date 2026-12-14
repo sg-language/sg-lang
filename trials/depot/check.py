@@ -3,11 +3,17 @@
 each language to the server of each, every answer held to the model below.
 
     python3 trials/depot/check.py [--short | --tiny] [--servers sg,go,rust] [--clients sg,go,rust] [--seed N]
+    python3 trials/depot/check.py --attack [--short] [--servers sg,go,rust]
 
 The builds are `sg` (compiled), `sg-i` (interpreted), `go` and `rust`. `--short` is four sessions of 60 requests,
 bodies of up to 3 MB; `--tiny`, the run of `cargo test` for the interpreted ones, two sessions of 40, bodies of up
 to 256 KB. Without either: 32 sessions of 300, bodies of up to 64 MB, and one session that sends 1 GB and reads
 it back. What each pair does wrong is printed, and the exit code is 1.
+
+`--attack` runs the attack of `go/attack` on each server instead (choices 3456-3458), and prints what each did in a
+table: SG's server is held to what its documents say, and each server to standing it, answering a plain request
+between the parts, holding no more descriptors after it than before, and ending at SIGTERM with 0. With
+`--short` SG's server is given the short limits of `server --brief`; Go's and Rust's are as they come.
 """
 
 import argparse
@@ -840,20 +846,106 @@ def pair(server, client, programs, requests, expects, size):
         said = f", {resets} reset after a body it did not read" if resets else ""
         print(f"  {server} <- {client}: {sum(len(rs) for rs in requests)} requests in {took:.1f} s{said}", flush=True)
     finally:
-        if process.poll() is None:
-            if WINDOWS:
-                process.send_signal(signal.CTRL_BREAK_EVENT)
-            else:
-                process.send_signal(signal.SIGTERM)
-            try:
-                code = process.wait(timeout=30)
-                if code != 0 and not WINDOWS:
-                    problems.append(f"the server ended with {code} at SIGTERM: {(work / 'server.log').read_text(errors='replace')[-2000:]}")
-            except subprocess.TimeoutExpired:
-                process.kill()
-                problems.append("the server did not end at SIGTERM within 30 s")
+        stop(process, work, problems)
         log.close()
     return problems, resets
+
+
+def stop(process, work, problems):
+    """Ends the server with SIGTERM (Ctrl-Break on Windows), which it must end at with 0 within 30 s."""
+    if process.poll() is not None:
+        return
+    if WINDOWS:
+        process.send_signal(signal.CTRL_BREAK_EVENT)
+    else:
+        process.send_signal(signal.SIGTERM)
+    try:
+        code = process.wait(timeout=30)
+        if code != 0 and not WINDOWS:
+            problems.append(f"the server ended with {code} at SIGTERM: {(work / 'server.log').read_text(errors='replace')[-2000:]}")
+    except subprocess.TimeoutExpired:
+        process.kill()
+        problems.append("the server did not end at SIGTERM within 30 s")
+
+
+# ---- the attack
+
+def attacked(server, programs, attacker, brief):
+    """Runs the attack on one server: what it did in each case, as {case: (got, want, ok)}, and the problems."""
+    work = TARGET / f"attack-{server}"
+    shutil.rmtree(work, ignore_errors=True)
+    store = work / "store"
+    store.mkdir(parents=True)
+    port = free_port()
+    sg = server in ("sg", "sg-i")
+    log = open(work / "server.log", "wb")
+    argv = programs[(server, "server")] + [str(port), str(store)] + (["--brief"] if brief and sg else [])
+    process = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if WINDOWS else 0)
+    problems, cases = [], {}
+    try:
+        if not wait_for(port, process, 60):
+            return {}, [f"the server did not listen at {port}: {(work / 'server.log').read_text(errors='replace')[-2000:]}"]
+        argv = [str(attacker), str(port), "--pid", str(process.pid)] + (["--brief"] if brief else []) + (["--expect", "sg"] if sg else [])
+        started = time.monotonic()
+        try:
+            done = subprocess.run(argv, capture_output=True, timeout=600 if brief else 3600)
+        except subprocess.TimeoutExpired:
+            return {}, ["the attack did not end in its time"]
+        lines = done.stdout.decode(errors="replace").splitlines()
+        stood = False
+        for line in lines:
+            fields = line.split("\t")
+            if fields[0] == "stood":
+                stood = fields[1] == "true"
+                if not stood:
+                    problems.append(f"it did not stand: {fields[2] if len(fields) > 2 else ''}")
+            elif fields[0] == "descriptors":
+                cases[fields[0]] = (fields[1], None, True)
+            elif len(fields) >= 2:
+                got, want = fields[1], fields[2] if len(fields) > 2 else None
+                ok = len(fields) < 4 or fields[3] == "ok"
+                cases[fields[0]] = (got, want, ok)
+                if not ok:
+                    problems.append(f"{fields[0]}: {got}, its documents {want}")
+        if not stood and not problems:
+            problems.append(f"the attack ended with {done.returncode}: {done.stderr.decode(errors='replace')[-2000:]}")
+        print(f"  {server}: {len(cases)} cases in {time.monotonic() - started:.1f} s", flush=True)
+    finally:
+        stop(process, work, problems)
+        log.close()
+    return cases, problems
+
+
+def attack(servers, brief):
+    programs = build(sorted(set(servers)))
+    attacker = TARGET / f"go-attack{EXE}"
+    run(["go", "build", "-o", str(attacker), "./attack"], cwd=HERE / "go")
+    results, failed = {}, False
+    for server in servers:
+        cases, problems = attacked(server, programs, attacker, brief)
+        results[server] = cases
+        if problems:
+            failed = True
+            print(f"{server}: {len(problems)} wrong", flush=True)
+            for p in problems[:40]:
+                print(f"    {p}", flush=True)
+    names = []
+    for cases in results.values():
+        for name in cases:
+            if name not in names:
+                names.append(name)
+    print("\n| Case | " + " | ".join(servers) + " |")
+    print("|---|" + "---|" * len(servers))
+    for name in names:
+        cells = []
+        for server in servers:
+            got, _, ok = results[server].get(name, ("-", None, True))
+            cells.append(got if ok else f"**{got}**")
+        print(f"| {name} | " + " | ".join(cells) + " |")
+    print()
+    if failed:
+        sys.exit(1)
+    print(f"depot: {len(servers)} servers stood the attack")
 
 
 def main():
@@ -861,11 +953,17 @@ def main():
     sizes = parser.add_mutually_exclusive_group()
     sizes.add_argument("--short", action="store_true")
     sizes.add_argument("--tiny", action="store_true")
+    parser.add_argument("--attack", action="store_true")
     parser.add_argument("--servers", default="sg,go,rust")
     parser.add_argument("--clients", default="sg,go,rust")
     parser.add_argument("--seed", type=int, default=7)
     args = parser.parse_args()
     servers, clients = args.servers.split(","), args.clients.split(",")
+    if args.attack:
+        if args.tiny:
+            sys.exit("check.py: --attack is run as it is, or --short")
+        attack(servers, args.short)
+        return
     programs = build(sorted(set(servers) | set(clients)))
     size = "tiny" if args.tiny else "short" if args.short else "full"
     requests, expects, _ = scenario(args.seed, size)

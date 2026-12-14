@@ -3273,6 +3273,40 @@ fn the_trial_of_depot() {
     }
 }
 
+/// The attack on `depot` (choices 3456-3458), on SG's server compiled, given the short limits of
+/// `server --brief`: each limit at its edge and one byte past it, requests that would be smuggled,
+/// clients that send a byte at a time, say nothing or do not read, a thousand requests pipelined,
+/// resets and a flood, each answered as SG's documents say; between the parts a plain request is
+/// answered, after it the server holds no more descriptors than before, and it ends at SIGTERM with
+/// 0. The attack is in Go: without Go or Python, not tested. `check.py --attack` holds Go's and
+/// Rust's servers to standing it too, and SG's with its own limits.
+#[test]
+fn the_depot_stands() {
+    if !has_compiler() {
+        return;
+    }
+    let Some(python) = ["python3", "python"].into_iter().find(|name| Command::new(name).arg("--version").output().is_ok_and(|out| out.status.success())) else {
+        eprintln!("no Python found: the attack on depot is not tested");
+        return;
+    };
+    if !Command::new("go").arg("version").output().is_ok_and(|out| out.status.success()) {
+        eprintln!("no Go found: the attack on depot is not tested");
+        return;
+    }
+    let dir = work("the_depot_stands");
+    let check = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("trials").join("depot").join("check.py");
+    let out = Command::new(python)
+        .arg(&check)
+        .args(["--attack", "--short", "--servers", "sg"])
+        .env("SG_COMPILER", env!("CARGO_BIN_EXE_sg"))
+        .env("DEPOT_TARGET", &dir)
+        .stdin(Stdio::null())
+        .finished();
+    let (code, output, error) = ran(&out);
+    assert_eq!(code, 0, "{output}{error}");
+    assert!(output.trim_end().ends_with("stood the attack"), "{output}{error}");
+}
+
 /// The servers of the server lane in SG (choices 1701, 1704, 1706), held to what they must answer by
 /// the load of `trials/server/load/load.c`, quickly: the store filled and every answer checked byte
 /// for byte, with commands in flight, with values of 64 KB and with idle connections open; the HTTP

@@ -505,4 +505,10 @@ async void main() {
     await run("", List<string> { "GET /e" }, List<string> { "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n" }, small)
     await run("", List<string> { "GET /f parts" }, List<string> { "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nhello!" }, small)
     await run("", List<string> { "GET /g parts" }, List<string> { $"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nT: {ts}\r\n\r\n".toString() }, small)
+    // The status line and the headers of 64 bytes, then of 65: the empty line after them is not
+    // counted.
+    var edge = "z".repeat(21)
+    var past = "z".repeat(22)
+    await run("", List<string> { "GET /h" }, List<string> { $"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nX-L: {edge}\r\n\r\n".toString() }, small)
+    await run("", List<string> { "GET /i" }, List<string> { $"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nX-L: {past}\r\n\r\n".toString() }, small)
 }

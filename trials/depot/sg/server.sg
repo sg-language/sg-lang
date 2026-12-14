@@ -3,11 +3,13 @@
 // they come, and bytes of a generator sent in chunks, as `../README.md` describes it. Go's and Rust's
 // servers answer the same, and `../check.py` holds all three to its model.
 //
-//     server PORT DIR
+//     server PORT DIR [--brief]
 //
 // It serves at 127.0.0.1:PORT and keeps each blob in `DIR`, a file named by the hex of its id; a blob being
 // written goes to a file of its own beside it, which takes the blob's place once it is whole. It
-// ends at SIGTERM or Ctrl-C, once what it serves has ended.
+// ends at SIGTERM or Ctrl-C, once what it serves has ended. `--brief` gives it the short limits
+// the attack of `../go/attack` holds it to quickly: 2 s for a head and for the wait for a request,
+// 1 s of grace before a rate, an answer taken in at 1 MB a second, and 64 connections.
 
 // An item as a client sends it: a member it does not have is passed over.
 struct Item : IDecodable {
@@ -498,21 +500,27 @@ async Result<void, IoError> refuse(ref HttpContext ctx, int status) {
     return await answer(ref ctx, status, $"{{\"error\": \"{word}\"}}".toString())
 }
 
-async Result<void, IoError> serve(int port, string folder) {
+async Result<void, IoError> serve(int port, string folder, bool brief) {
     var depot = Depot { store = new shared locked Store { items = HashMap<string, Stored>(), blobs = HashMap<string, Blob>(), requests = 0, written = 0 }, folder = folder }
-    var server = HttpServer(depot)
+    var options = HttpServerOptions {}
+    if brief {
+        options.connection = HttpOptions { headTimeout = 2000, idleTimeout = 2000, bodyRateGrace = 1000, minAnswerRate = 1048576, answerRateGrace = 1000 }
+        options.maxConnections = 64
+    }
+    var server = HttpServer(depot, options)
     try server.listen($"127.0.0.1:{port}".toString())
     return await server.runAsync(CancellationToken.None)
 }
 
-const string Usage = "usage: server PORT DIR"
+const string Usage = "usage: server PORT DIR [--brief]"
 
 void main(List<string> args) {
-    if args.length() != 2 || int.parse(args[0]) is not Ok(port) {
+    var brief = args.length() == 3 && args[2] == "--brief"
+    if (args.length() != 2 && !brief) || int.parse(args[0]) is not Ok(port) {
         printError(Usage)
         exit(2)
     }
-    if serve(port, args[1].clone()).wait() is Error(e) {
+    if serve(port, args[1].clone(), brief).wait() is Error(e) {
         printError($"server: {e}".toString())
         exit(1)
     }

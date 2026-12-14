@@ -614,8 +614,9 @@ struct HttpReading {
         if seen > lineMost && (this.block[this.start..lineMost].indexOf('\n') ?? -1) < 0 {
             return 414
         }
+        // A head of `maxHeadBytes` is whole once the empty line after it has come, two bytes past.
         if stop < 0 {
-            if this.filled >= most {
+            if this.filled >= most + 2 {
                 if (this.block[this.start..most].indexOf('\n') ?? -1) < 0 {
                     return 414
                 }
@@ -1889,17 +1890,16 @@ struct HttpWriting {
         return await stream.writePiecesAsync(pieces, token)
     }
 
-    // A token of the connection's own source, set to cancel `ms` from now (a time far off for 0);
-    // a source that has cancelled is made again.
+    // A token of the connection's own source, set to cancel `ms` from now; no token for 0, which is
+    // no limit. A source that has cancelled is made again.
     CancellationToken armed(ref this, int ms) {
+        if ms <= 0 {
+            return CancellationToken.None
+        }
         if this.limit.isCancelled() {
             this.limit = CancellationSource()
         }
-        if ms > 0 {
-            this.limit.cancelAfter(ms)
-        } else {
-            this.limit.cancelAfter(HttpFarOff)
-        }
+        this.limit.cancelAfter(ms)
         return this.limit.token()
     }
 }
