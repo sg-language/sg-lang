@@ -250,6 +250,7 @@ and writes the answer at once; a program does not make one, the server gives it.
 | `HttpServerRequest request` | The request, where it lies in the block of the connection |
 | `HttpServerResponse response` | The answer |
 | `HttpConnectionInfo connection` | The connection the request came on |
+| `HttpServerCounters server` | What the server counts, as [`HttpServer`](#httpserver) gives it: an application answers its own `/stats` with it |
 | `CancellationToken aborted` | Cancelled when the request is not to be served any longer: its client went, a limit closed the connection, or the server stopped and its time ran out |
 | `CancellationToken stopping` | Cancelled when the server begins to stop: an answer that goes on for as long as its client stays ends then |
 
@@ -552,6 +553,16 @@ for may still be answered in the second it is given.
 | `long id(read this)` | The number of the connection, from 1, in the order the server took them |
 | `read string listener(read this)` | The listener's name; empty for `serveConnectionAsync` |
 | `SocketAddress? remote(read this)`, `SocketAddress? local(read this)` | The addresses of the client and of the server, for TCP; `null` otherwise |
+
+## `HttpServerCounters`
+
+What the server counts while it serves, read through `ctx.server`.
+
+| Signature | What it does |
+|---|---|
+| `long connectionLimit(read this)` | How many connections the listeners keep open at once |
+| `long refusedConnections(read this)` | How many connections were closed as they came, the limit reached |
+| `long abortedRequests(read this)` | How many requests were left unanswered because their client went |
 
 ## `HttpConnection`
 

@@ -3273,6 +3273,42 @@ fn the_trial_of_depot() {
     }
 }
 
+/// A run of hours and a stop on `depot` (choices 3468-3470), short, on SG's server and client
+/// compiled: the short scenario round after round for 20 s on one server, each round held to the
+/// model and emptied after, the server's descriptors ending where they began (its memory is held
+/// in a run of five minutes or more); then 500 requests in flight to `/slow` when SIGTERM comes, each answered whole, and the server
+/// ending with 0 within its 25 s. Without Python, not tested. `check.py --soak 60` and `--stop` run
+/// the long ones, on the three servers, SG's under the sanitizers too.
+#[test]
+fn the_depot_soaks_and_stops() {
+    if !has_compiler() {
+        return;
+    }
+    let Some(python) = ["python3", "python"].into_iter().find(|name| Command::new(name).arg("--version").output().is_ok_and(|out| out.status.success())) else {
+        eprintln!("no Python found: the soak of depot is not tested");
+        return;
+    };
+    let dir = work("the_depot_soaks_and_stops");
+    let check = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("trials").join("depot").join("check.py");
+    let runs: [(&[&str], &str); 2] = [
+        (&["--soak", "0.34", "--no-sanitizers", "--servers", "sg", "--clients", "sg"], "soaked for 0.34 minutes"),
+        (&["--stop", "--short", "--servers", "sg", "--clients", "sg"], "stopped in order under 500 requests"),
+    ];
+    for (args, end) in runs {
+        let out = Command::new(python)
+            .arg(&check)
+            .args(args)
+            .env("SG_COMPILER", env!("CARGO_BIN_EXE_sg"))
+            .env("DEPOT_TARGET", &dir)
+            .stdin(Stdio::null())
+            .finished();
+        let (code, output, error) = ran(&out);
+        assert_eq!(code, 0, "{args:?}:\n{output}{error}");
+        // Python ends its lines with `\r\n` on Windows.
+        assert!(output.trim_end().ends_with(end), "{args:?}:\n{output}{error}");
+    }
+}
+
 /// The attack on `depot` (choices 3456-3458), on SG's server compiled, given the short limits of
 /// `server --brief`: each limit at its edge and one byte past it, requests that would be smuggled,
 /// clients that send a byte at a time, say nothing or do not read, a thousand requests pipelined,

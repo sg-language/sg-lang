@@ -54,6 +54,8 @@ struct Store {
     items: HashMap<String, Stored>,
     blobs: HashMap<String, Blob>,
     requests: i64,
+    // The requests whose handler hyper dropped, its client gone, before it gave an answer.
+    aborted: i64,
     written: u64,
 }
 
@@ -96,7 +98,26 @@ fn number(raw: &Option<String>, name: &str, missing: i64) -> i64 {
 
 async fn count(State(depot): Shared, request: Request, next: Next) -> Response {
     depot.store.lock().unwrap().requests += 1;
-    next.run(request).await
+    let mut pending = Pending { depot: depot.clone(), answered: false };
+    let answer = next.run(request).await;
+    pending.answered = true;
+    answer
+}
+
+// Counts the request aborted when it is dropped before its handler gave an answer.
+struct Pending {
+    depot: Arc<Depot>,
+    answered: bool,
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        if !self.answered
+            && let Ok(mut store) = self.depot.store.lock()
+        {
+            store.aborted += 1;
+        }
+    }
 }
 
 async fn put_item(State(depot): Shared, Path(id): Path<String>, body: Bytes) -> Response {
@@ -344,7 +365,8 @@ async fn wait(State(depot): Shared, RawQuery(raw): RawQuery) -> Response {
 
 async fn stats(State(depot): Shared) -> Response {
     let store = depot.store.lock().unwrap();
-    Json(json!({"requests": store.requests, "items": store.items.len(), "blobs": store.blobs.len()})).into_response()
+    // hyper keeps no limit of connections, so it refuses none.
+    Json(json!({"requests": store.requests, "items": store.items.len(), "blobs": store.blobs.len(), "refused": 0, "aborted": store.aborted})).into_response()
 }
 
 async fn stopped() {

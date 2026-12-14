@@ -182,6 +182,7 @@ HttpOptions	library type	Types of the library	a type of the library, in HTTP		ht
 HttpRequest	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httprequest
 HttpRequestMessage	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httprequestmessage
 HttpServer	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpserver
+HttpServerCounters	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpservercounters
 HttpServerOptions	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpserveroptions
 HttpServerRequest	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpserverrequest
 HttpServerResponse	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpserverresponse

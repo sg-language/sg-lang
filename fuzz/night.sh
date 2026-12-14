@@ -10,8 +10,9 @@
 # the volume, not in the repository, until it is fixed (`README.md`). A night of all the targets
 # ends with the attack on `depot` (`trials/depot/check.py --attack`, choice 3458) on the servers in SG,
 # Go and Rust, each with the limits it has by default, and the server that attacks its clients
-# (`--hostile`, choice 3466) on the clients in SG, compiled and interpreted, Go and Rust, when Go and
-# Python are there.
+# (`--hostile`, choice 3466) on the clients in SG, compiled and interpreted, Go and Rust, then an hour
+# of SG's server under the clients of the three and its sanitizers (`--soak 60`, choice 3469) and the
+# stop of the three under 5,000 requests (`--stop`, choice 3470), when Go and Python are there.
 set -uo pipefail
 total=${1:?the seconds for all the targets}
 shift
@@ -67,4 +68,11 @@ if [ "$named" -eq 0 ] && command -v go >/dev/null && command -v python3 >/dev/nu
   timeout 1800 python3 trials/depot/check.py --hostile --clients sg,sg-i,go,rust > "$logs/depot-hostile.log" 2>&1
   code=$?
   echo "$(date -u +%FT%TZ) the server that attacks the clients ended with $code: $(grep -E 'met the hostile server|wrong$' "$logs/depot-hostile.log" | tr '\n' ' '); its table is in $logs/depot-hostile.log"
+  echo "$(date -u +%FT%TZ) an hour of depot, and its stop"
+  timeout 7200 python3 trials/depot/check.py --soak 60 --servers sg --clients sg,go,rust > "$logs/depot-soak.log" 2>&1
+  code=$?
+  echo "$(date -u +%FT%TZ) the soak of depot ended with $code: $(grep -E 'soaked for|wrong$' "$logs/depot-soak.log" | tr '\n' ' '); its table is in $logs/depot-soak.log"
+  timeout 1800 python3 trials/depot/check.py --stop > "$logs/depot-stop.log" 2>&1
+  code=$?
+  echo "$(date -u +%FT%TZ) the stop of depot ended with $code: $(grep -E 'stopped in order|wrong$' "$logs/depot-stop.log" | tr '\n' ' '); its table is in $logs/depot-stop.log"
 fi

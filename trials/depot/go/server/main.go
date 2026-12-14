@@ -53,7 +53,9 @@ type store struct {
 	items    map[string]stored
 	blobs    map[string]blob
 	requests int64
-	written  int64
+	// The requests whose client went before an answer was begun.
+	aborted int64
+	written int64
 	// Closed and made again each time an item is put, for those that wait for one.
 	changed chan struct{}
 	folder  string
@@ -446,10 +448,31 @@ func (s *store) wait(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// A writer that tells whether an answer was begun; NewResponseController reaches the one it wraps.
+type beginning struct {
+	http.ResponseWriter
+	began bool
+}
+
+func (b *beginning) WriteHeader(status int) {
+	b.began = true
+	b.ResponseWriter.WriteHeader(status)
+}
+
+func (b *beginning) Write(p []byte) (int, error) {
+	b.began = true
+	return b.ResponseWriter.Write(p)
+}
+
+func (b *beginning) Unwrap() http.ResponseWriter {
+	return b.ResponseWriter
+}
+
 func (s *store) stats(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	answer(w, 200, map[string]int64{"requests": s.requests, "items": int64(len(s.items)), "blobs": int64(len(s.blobs))})
+	// net/http keeps no limit of connections, so it refuses none.
+	answer(w, 200, map[string]int64{"requests": s.requests, "items": int64(len(s.items)), "blobs": int64(len(s.blobs)), "refused": 0, "aborted": s.aborted})
 }
 
 func main() {
@@ -476,7 +499,14 @@ func main() {
 		s.mu.Lock()
 		s.requests++
 		s.mu.Unlock()
-		mux.ServeHTTP(w, r)
+		began := &beginning{ResponseWriter: w}
+		mux.ServeHTTP(began, r)
+		// The request's context is cancelled when its client's connection closes.
+		if !began.began && r.Context().Err() != nil {
+			s.mu.Lock()
+			s.aborted++
+			s.mu.Unlock()
+		}
 	})
 	server := &http.Server{Addr: "127.0.0.1:" + os.Args[1], Handler: counted}
 	stop, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

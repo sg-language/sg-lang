@@ -75,6 +75,8 @@ struct Stats : IEncodable {
     long requests
     long items
     long blobs
+    long refused
+    long aborted
 }
 
 const long ItemLimit = 65536
@@ -135,9 +137,11 @@ struct Depot : IHttpApplication {
         if path == "/wait" {
             return await this.waitAsync(ref ctx)
         }
-        var stats = Stats { requests = 0, items = 0, blobs = 0 }
+        var stats = Stats { requests = 0, items = 0, blobs = 0, refused = ctx.server.refusedConnections(), aborted = ctx.server.abortedRequests() }
         lock this.store as s {
-            stats = Stats { requests = s.requests, items = s.items.length(), blobs = s.blobs.length() }
+            stats.requests = s.requests
+            stats.items = s.items.length()
+            stats.blobs = s.blobs.length()
         }
         return await answer(ref ctx, 200, Json.encode(stats) ?? "{}")
     }

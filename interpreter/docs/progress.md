@@ -1378,3 +1378,7 @@ and the nine pairs run over HTTPS through a front of TLS in Go ([choices
 3466-3471](../../design/decisions/2026-12-14.md#the-server-that-attacks-the-clients)); SG's client does what its
 documents say in each case. The interpreter gives the turn away from a fiber whose reads of a socket never wait, every
 10 ms, and the timers whose time has come end then, so that a body read as fast as it comes holds up no other task.
+The depot's `/stats` says what each server refused and aborted, SG's through `ctx.server`, which gives a request what
+its server counts ([choice 3475](../../design/decisions/2026-12-14.md#what-a-server-counts-a-run-of-hours-and-the-stop));
+`check.py --soak` runs a server for hours under the scenario, held to its descriptors and its memory, SG's under the
+sanitizers too, and `--stop` sends SIGTERM while 5,000 requests are in flight, each answered whole by the three.
