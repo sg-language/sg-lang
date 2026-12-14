@@ -1,6 +1,6 @@
 ---
 title: HTTP
-description: HttpServer, which serves an application of the program over HTTP/1.1, stops in order and answers an error or a panic itself, and reads forms and files sent as parts; HttpConnection, the server's side of HTTP/1.1 beneath it, a request pulled and answered at a time, read where it lies, with the limits a server on the internet needs on from the start; HttpClient, the client shared by a program, over a pool of connections and a policy of the addresses it may reach, HTTPS through the TLS of std; HttpClientConnection, the client's side of one connection; Url, HttpHeaders and HttpMethod, which both sides share.
+description: HttpServer, which serves an application of the program over HTTP/1.1, stops in order and answers an error or a panic itself, and reads forms and files sent as parts; HttpConnection, the server's side of HTTP/1.1 beneath it, a request pulled and answered at a time, read where it lies, with the limits a server on the internet needs on from the start; HttpClient, the client shared by a program, over a pool of connections and a policy of the addresses it may reach, HTTPS through the TLS of std, and the forms and parts it sends; HttpClientConnection, the client's side of one connection; Url, HttpHeaders and HttpMethod, which both sides share.
 sidebar_position: 20
 ---
 
@@ -873,7 +873,8 @@ async Result<string, HttpClientError> status(Roots ours, CancellationToken token
 
 A request: `HttpRequestMessage(HttpMethod.Post, url)` makes one with no headers and no body, and its public fields
 `method`, `url`, `headers` (an `HttpHeaders`) and `body` are set after. `body` is an `HttpBody`, an `open union` of
-`None`, `Bytes(List<byte> bytes)` and `Stream(IHttpBodyStream* reader, long? length)`. A request that carries
+`None`, `Bytes(List<byte> bytes)`, `Stream(IHttpBodyStream* reader, long? length)`, `Form(HttpFormContent form)`
+and `Multipart(HttpMultipartContent parts)` ([Forms and parts sent](#forms-and-parts-sent)). A request that carries
 `idempotency-key` says it may be sent again.
 
 A body that is a stream is read as it is sent, in pieces of 64 KB, and never held whole, so a file of any size goes
@@ -966,6 +967,116 @@ line 2
 
 ```
 
+## Forms and parts sent
+
+A form of `application/x-www-form-urlencoded` is an [`HttpFormContent`](#httpformcontent), and parts of
+`multipart/form-data` an [`HttpMultipartContent`](#httpmultipartcontent): the request takes one as
+`HttpBody.Form(form)` or `HttpBody.Multipart(parts)`, and the client puts its type on the request, the boundary of
+the parts in it, in place of a `content-type` the program set. The boundary is 60 hex digits from 30 random bytes,
+and no part is searched for it: the chance that a part holds it is one in 2^240.
+
+A form is encoded as a browser encodes one: a space is `+`; a letter, a digit and `*-._` stay; every other byte is
+`%XX`. A name and a file name of a part go in quotes, `"` and `\` after a `\`, and a control byte, CR and LF
+among them, as `%XX`, so that no name ends the header it is in; the other bytes go as they are, UTF-8. A file of
+the disk is opened when the request is sent and read as it goes, never held whole, to the size the system gave
+before the head went: a file whose size changes on the way is `Io(InvalidInput)`, one that cannot be opened `Io`
+of its error, a folder `Io(IsDirectory)`. Parts that are not streams, and streams with a length, say
+`content-length`; a stream without one sends the body in chunks. A form and parts are sent again on a redirect of
+307 or 308, or on a new connection, as bytes are, each file opened again, unless a stream among the parts was read.
+
+```sg
+// A server in the same program, so that the example ends: it says what it read.
+struct Show : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var said = string.withCapacity(200)
+        var parts = ctx.request.multipartReader()
+        while try await parts.nextAsync() {
+            if parts.fileName() is null {
+                var value = try await parts.readTextAsync()
+                said.write($"{parts.name()} = {value}\n")
+                continue
+            }
+            var buffer = byte[16384](0)
+            long size = 0
+            while true {
+                var n = try await parts.readBytesAsync(ref buffer[..], ctx.aborted)
+                if n == 0 {
+                    break
+                }
+                size += n
+            }
+            said.write($"{parts.name()}: {parts.fileName() ?? ""}, {parts.contentType() ?? ""}, {size} bytes\n")
+        }
+        return await ctx.response.respondAsync(200, "text/plain", said.asBytes())
+    }
+}
+
+async Result<void, HttpClientError> upload(int port, string path, CancellationSource stop) {
+    var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any })
+    var parts = HttpMultipartContent()
+    parts.addText("title", "holiday")
+    // A type written here holds no control, so it is no error.
+    _ = parts.addFile("photo", "beach.jpg", "image/jpeg", path)
+    var url = Url.parse($"http://127.0.0.1:{port}/upload".toString()) ?? panic("not an address")
+    var request = HttpRequestMessage(HttpMethod.Post, url)
+    request.body = HttpBody.Multipart(parts)
+    var answer = try await api.sendAsync(request, CancellationToken.None)
+    print(answer.headers().get("content-type") ?? "")
+    print(try await answer.readAllTextAsync(CancellationToken.None))
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var path = try await File.createTempPathAsync()
+    try await File.writeBytesAsync(path, byte[150000](7)[..])
+    var server = HttpServer(Show {}, HttpServerOptions { stopOnSignals = false })
+    try server.listen("127.0.0.1:0")
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = upload(server.ports()[0], path.clone(), stop)
+    try await server.runAsync(token)
+    if await client is Error(e) {
+        print(e)
+    }
+    try await File.deleteAsync(path)
+    return Ok()
+}
+```
+
+It prints:
+
+```text
+text/plain
+title = holiday
+photo: beach.jpg, image/jpeg, 150000 bytes
+
+```
+
+## `HttpFormContent`
+
+A form, its names and values in the order they are added, as .NET's `FormUrlEncodedContent`.
+
+| Signature | What it does |
+|---|---|
+| `HttpFormContent()` | A form with no values |
+| `void add(ref this, read string name, read string value)` | The value after the others; a name may come more than once |
+
+## `HttpMultipartContent`
+
+Parts of `multipart/form-data` (RFC 7578), in the order they are added, as .NET's `MultipartFormDataContent`. Each
+part with a file name has a type, `application/octet-stream` when `type` is empty; a `type` with a control other
+than a tab is `HttpHeaderError.InvalidValue`, and the part is not added. No `filename*` is written: RFC 7578 asks
+not to, and a server of `std.http` refuses it.
+
+| Signature | What it does |
+|---|---|
+| `HttpMultipartContent()` | No parts, and a new boundary |
+| `void addText(ref this, read string name, read string value)` | A part of text, without a file name or a type |
+| `Result<void, HttpHeaderError> addBytes(ref this, read string name, read string fileName, read string type, read byte[] bytes)` | A file of these bytes, held whole |
+| `Result<void, HttpHeaderError> addFile(ref this, read string name, read string fileName, read string type, read string path)` | The file at `path`, opened when the request is sent and read as it goes, its size its length |
+| `Result<void, HttpHeaderError> addStream(ref this, read string name, read string fileName, read string type, IHttpBodyStream* reader, long? length)` | A file read from `reader` as it is sent, as `HttpBody.Stream` is: with `length` exactly so many bytes; read once |
+
 ## Redirects
 
 The client follows an answer of 301, 302, 303, 307 or 308 to the address its `location` names, relative ones
@@ -981,7 +1092,7 @@ and the last answer, and `answer.url()` says where the answer came from.
   `cookie` and `cookie2` are dropped, and not given back on a later step. The other headers go on; no `referer`
   is added.
 - **Given as answered.** A redirect from `https` to `http`, one with no `location`, and one that would send a
-  body of `HttpBody.Stream` again are not followed: the call gives the 3xx answer itself. So does any redirect when
+  body of `HttpBody.Stream`, or parts with a stream among them, again are not followed: the call gives the 3xx answer itself. So does any redirect when
   `maxRedirects` is 0.
 - **The fragment.** An address with a fragment keeps it when `location` names none.
 
@@ -1309,5 +1420,5 @@ writes the token.
 ## Not here yet
 
 For the client: tickets of TLS and a certificate of the client, trying again,
-decompression, and a form or parts sent. For the server: HTTP/2 and TLS, `sendfile`, compression, cookies, a form
+and decompression. For the server: HTTP/2 and TLS, `sendfile`, compression, cookies, a form
 read into a struct, a router, and WebSocket.

@@ -6,6 +6,9 @@
 # device of Windows and a character that turns text around, each body starting with the delimiter
 # but for its last byte; each sent with a length and in chunks, to the server interpreted and built.
 # What the server read is held to what was sent; any other ends the run with 1.
+# The other way (choices 3483 to 3485): `HttpClient`, built, sends forms and parts to Go's net/http
+# (goserver/), names to escape, a file of 20 MB from the disk and streams with a length and without,
+# and what url.QueryUnescape and mime/multipart read is held to what was sent.
 #   bash tools/forms_live/run.sh [sg]
 # from interpreter/, with `sg` built (target/release/sg by default) and Go.
 set -euo pipefail
@@ -15,9 +18,11 @@ work=$(mktemp -d)
 pid=
 trap '[ -n "$pid" ] && kill "$pid" 2>/dev/null; rm -rf "$work"' EXIT
 cd "$work"
-cp "$here/server.sg" "$here/client.go" "$here/go.mod" .
+cp -R "$here/server.sg" "$here/client.go" "$here/client.sg" "$here/go.mod" "$here/goserver" .
 "$sg" build --release server.sg -o server-built >/dev/null
+"$sg" build --release client.sg -o client-built >/dev/null
 go build -o client . 2>&1
+go build -o go-server ./goserver 2>&1
 
 failed=0
 for how in interpreted built; do
@@ -40,4 +45,19 @@ for how in interpreted built; do
   wait "$pid" 2>/dev/null || true
   pid=
 done
+port=$((20000 + RANDOM % 20000))
+./go-server "127.0.0.1:$port" > server.log 2>&1 &
+pid=$!
+for _ in $(seq 100); do nc -z 127.0.0.1 "$port" 2>/dev/null && break; sleep 0.1; done
+mkdir files
+if perl -e 'alarm 300; exec @ARGV' ./client-built "http://127.0.0.1:$port" files > client.log 2>&1 && ! grep -q '^FAIL' client.log; then
+  sed "s/^ok /ok    (to Go) /" client.log
+else
+  echo "FAIL  (to Go):"
+  cat client.log server.log
+  failed=1
+fi
+kill -TERM "$pid" 2>/dev/null || true
+wait "$pid" 2>/dev/null || true
+pid=
 exit $failed

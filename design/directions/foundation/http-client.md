@@ -21,7 +21,9 @@ async call, an answer read strictly. The client of a pool was gone over and buil
 `HttpRequestMessage(method, url)` and an `HttpAnswer` that is a stream, `IConnector` given an address the policy
 checked, a connection of the pool tried again once for a request that may be repeated, and twins; a handler takes
 the token too. The redirects of proposal 10 were gone over and built on 14 December 2026 ([choices 3477 to
-3482](../../decisions/2026-12-14.md#the-redirects-of-the-client)). The other proposals stand as written.*
+3482](../../decisions/2026-12-14.md#the-redirects-of-the-client)), and a form and parts of a form sent by the
+client, which no proposal named, on the same day ([choices 3483 to
+3485](../../decisions/2026-12-14.md#the-forms-a-client-sends)). The other proposals stand as written.*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The client](#the-client) · [Addresses](#addresses) ·
@@ -276,7 +278,8 @@ an answer an `IAsyncReader`. A header is checked on every path.
    connector's too; a close without `close_notify` is an error only where the close ends the body.
 3. **The chain of handlers** and the set of resilience.
 4. **Redirects, decompression,** proxies. The redirects are built, first of these ([choices 3477 to
-   3482](../../decisions/2026-12-14.md#the-redirects-of-the-client)).
+   3482](../../decisions/2026-12-14.md#the-redirects-of-the-client)), and a form and parts sent after them ([choices
+   3483 to 3485](../../decisions/2026-12-14.md#the-forms-a-client-sends)).
 5. **HTTP/2,** with [part 15](http2.md).
 
 Each slice is tested interpreted and compiled, under the sanitizers, against the server of part 5 and against

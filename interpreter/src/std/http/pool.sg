@@ -77,8 +77,9 @@ public struct HttpClientOptions {
 
 // ---- a request
 
-// The body of a request: none, bytes held whole, or a stream read as it is sent (choice 3451).
-// More kinds come, so a `match` outside `std` ends in `_`.
+// The body of a request: none, bytes held whole, a stream read as it is sent (choice 3451), a form
+// or parts of a form (choices 3483 to 3485). More kinds come, so a `match` outside `std` ends in
+// `_`.
 public open union HttpBody {
     None
     Bytes(List<byte> bytes)
@@ -88,6 +89,12 @@ public open union HttpBody {
     // the request is sent again on a new connection only when nothing was read from it yet. A
     // failure of the stream is `Io` of its error, a cancellation of its read `Cancelled`.
     Stream(IHttpBodyStream* reader, long? length)
+    // A form of `application/x-www-form-urlencoded`, held whole; the client says its type.
+    Form(HttpFormContent form)
+    // Parts of `multipart/form-data`, sent as `content-length` when none is a stream without a
+    // length, in chunks when one is; the client says its type and its boundary. Sent again on a
+    // redirect or a new connection as bytes are, unless a stream among the parts was read.
+    Multipart(HttpMultipartContent parts)
 }
 
 // A request, as .NET's: `HttpRequestMessage(HttpMethod.Get, url)`, its headers and body set after.
@@ -206,6 +213,7 @@ async Result<HttpAnswer, HttpClientError> httpSendAsync(shared HttpCore core, Ht
         }
         request.url = base.resolve(request.url)
     }
+    httpContentType(ref request)
     var limit = CancellationSource.linked(token)
     var timeout = core.options.timeout
     if timeout > 0 {
@@ -279,7 +287,7 @@ public struct NextHandler {
             } else if code == 301 || code == 302 {
                 get = request.method is Post
             }
-            if !get && request.body is Stream(_, _) {
+            if !get && httpOnce(request.body) {
                 return Ok(answer)
             }
             hops += 1
@@ -309,6 +317,7 @@ public struct NextHandler {
         if !request.url.isAbsolute() {
             panic($"a handler gave the relative address `{request.url}`: `base.resolve(url)` makes one absolute")
         }
+        httpContentType(ref request)
         var url = read request.url
         if options.hosts.length() > 0 && !options.hosts.contains(url.host()) {
             return Error(HttpClientError.Refused)
@@ -508,6 +517,29 @@ Url httpWithFragment(read Url next, read Url from) {
     }
 }
 
+// Puts the type of a form or of parts on the request, in place of one it may have: the type of
+// parts names their boundary, which nothing else knows.
+void httpContentType(ref HttpRequestMessage request) {
+    if request.body is Form(_) {
+        _ = request.headers.set("content-type", "application/x-www-form-urlencoded")
+    }
+    if request.body is Multipart(parts) {
+        _ = request.headers.set("content-type", parts.contentType())
+    }
+}
+
+// Whether a body is read once, a stream or parts with a stream among them, and so is not sent
+// again.
+bool httpOnce(read HttpBody body) {
+    if body is Stream(_, _) {
+        return true
+    }
+    if body is Multipart(parts) {
+        return parts.once()
+    }
+    return false
+}
+
 // Takes away the headers that describe a body, when a redirect sends the request without one.
 void httpDropContent(ref HttpHeaders headers) {
     var names = List<string>()
@@ -565,6 +597,15 @@ async Result<bool, HttpClientError> httpExchangeAsync(ref HttpClientConnection<H
     }
     if request.body is Bytes(bytes) {
         sent = try await conn.sendAsync(request.method, request.url, request.headers, bytes[..], token)
+    } else if request.body is Form(form) {
+        sent = try await conn.sendAsync(request.method, request.url, request.headers, form.written[..], token)
+    } else if ref request.body is Multipart(parts) {
+        var sizes = List<long>()
+        var size = try await httpPartsLengthAsync(parts, ref sizes, token)
+        sent = try await conn.beginAsync(request.method, request.url, request.headers, size, token)
+        if sent {
+            try await httpPartsBodyAsync(ref conn, ref parts, sizes, ref taken, token)
+        }
     } else if streamed {
         sent = try await conn.beginAsync(request.method, request.url, request.headers, length, token)
         if sent {
@@ -590,6 +631,15 @@ async Result<bool, HttpClientError> httpExchangeAsync(ref HttpClientConnection<H
 // Sends a body read from `reader` as it comes, in pieces of 64 KB, and ends it; with `length`, a
 // stream that gives fewer or more bytes is `Io(InvalidInput)`, and its end is not sent.
 async Result<void, HttpClientError> httpStreamBodyAsync(ref HttpClientConnection<HttpStream> conn, ref IHttpBodyStream* reader, long? length, read CancellationToken token) {
+    try await httpCopyAsync(ref conn, ref reader, length, token)
+    return await conn.endAsync(token)
+}
+
+// Sends what `reader` gives, in pieces of 64 KB: with `length` exactly so many bytes, fewer or more
+// being `Io(InvalidInput)`. It stops when the server answered before the body went, or stopped
+// reading it: the rest of the stream is not read for nothing, and its answer is read next (choice
+// 3464).
+async Result<void, HttpClientError> httpCopyAsync(ref HttpClientConnection<HttpStream> conn, ref IHttpBodyStream* reader, long? length, read CancellationToken token) {
     var buffer = byte[HttpStreamPiece](0)
     var left = length ?? -1
     while left != 0 && !conn.sendBroke {
@@ -609,18 +659,13 @@ async Result<void, HttpClientError> httpStreamBodyAsync(ref HttpClientConnection
             left -= n
         }
     }
-    if conn.sendBroke {
-        // The server answered before the body went, or stopped reading it: the rest of the
-        // stream is not read for nothing, and its answer is read next (choice 3464).
-        return await conn.endAsync(token)
-    }
-    if length is not null {
+    if !conn.sendBroke && length is not null {
         // The stream is at the length: it must end there.
         if try httpStreamRead(await reader.readBytesAsync(ref buffer[0..1], token)) > 0 {
             return Error(HttpClientError.Io(IoError.InvalidInput))
         }
     }
-    return await conn.endAsync(token)
+    return Ok()
 }
 
 // A read of a body's stream as the client tells it: its cancellation is the call's.
