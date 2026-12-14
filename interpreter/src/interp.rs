@@ -849,6 +849,10 @@ struct State {
     running: usize,
     /// When the fiber that runs was given the turn.
     turn_at: Instant,
+    /// The run has called the network: from then on its order depends on the machine anyway,
+    /// and a fiber that computes gives the turn away once it has had it for `SOCKET_SLICE` (see
+    /// `Interp::round_done`).
+    networked: bool,
     next_fiber: usize,
     /// The fibers whose wait is over, in the order they get the turn.
     ready: VecDeque<usize>,
@@ -955,6 +959,7 @@ impl Sched {
             panicked: false,
             running: 0,
             turn_at: Instant::now(),
+            networked: false,
             next_fiber: 1,
             ready: VecDeque::new(),
             timers: BTreeMap::new(),
@@ -3908,7 +3913,7 @@ pub fn run_program<'a>(prog: &'a Program, sources: &'a crate::source::Sources, o
     let windows = Windows::of(prog);
     let libraries = libraries(prog);
     std::thread::scope(|scope| {
-        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: false, guards: Vec::new(), aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new() };
+        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: false, guards: Vec::new(), aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, rounds_left: ROUNDS_PER_LOOK, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new() };
         // A fault of the interpreter itself still ends the tasks that wait, so that the scope
         // does not wait for their threads forever; then it goes on as the fault it is.
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_main(&mut interp)));
@@ -3978,7 +3983,7 @@ pub fn run_tests<'a>(prog: &'a Program, sources: &'a crate::source::Sources, out
     let windows = Windows::of(prog);
     let libraries = libraries(prog);
     std::thread::scope(|scope| {
-        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: true, guards: Vec::new(), aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new() };
+        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: true, guards: Vec::new(), aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, rounds_left: ROUNDS_PER_LOOK, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new() };
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_each_test(&mut interp, prog, sources)));
         interp.end_fibers();
         result.unwrap_or_else(|crash| std::panic::resume_unwind(crash))
@@ -4175,6 +4180,9 @@ struct Interp<'a, 'e> {
     /// How many atomic operations this fiber has done: the turn goes to another every
     /// `ATOMICS_PER_TURN` of them.
     atomics: u64,
+    /// The rounds of loops and the calls left before this fiber looks whether its turn is over
+    /// (see `round_done`).
+    rounds_left: u32,
     /// The values of the consts.
     consts: &'a Consts<'a>,
     /// The borrows held apart from others (see `Program::windows`).
@@ -4392,7 +4400,7 @@ fn run_consts(prog: &Program, src: &str, given: &BTreeMap<String, (Ty, ConstVal)
     let windows = Windows::of(prog);
     let libraries = libraries(prog);
     std::thread::scope(|scope| {
-        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: false, guards: Vec::new(), aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new() };
+        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: false, guards: Vec::new(), aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, rounds_left: ROUNDS_PER_LOOK, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new() };
         let mut found = BTreeMap::new();
         for decl in decls {
             let name = decl.local.clone().unwrap_or_else(|| short_name(&decl.name).to_string());
@@ -4497,6 +4505,10 @@ const ATOMICS_PER_TURN: u64 = 64;
 /// that is ready: a remote that sends as fast as it is read holds up no other task, as on the
 /// threads of compiled code.
 const SOCKET_SLICE: Duration = Duration::from_millis(10);
+
+/// How many rounds of loops and calls a fiber goes through between two looks at how long it has
+/// had the turn, in a run that has called the network (see `Interp::round_done`).
+const ROUNDS_PER_LOOK: u32 = 128;
 
 /// The functions `call_expr` makes itself; every other plain call is of a function of the
 /// program.
@@ -5730,6 +5742,29 @@ impl<'a, 'e> Interp<'a, 'e> {
         Ok(())
     }
 
+    /// A round of a loop, or a call: every `ROUNDS_PER_LOOK` of them, in a run that has called
+    /// the network, a fiber that computes gives the turn away as one whose operations on sockets
+    /// are done without a wait does (`socket_done`), so that it holds up no other task, as the
+    /// threads of compiled code share the processor (#480). A run without the network never
+    /// gives the turn here, and its output stays the same on every run.
+    #[inline]
+    fn round_done(&mut self) -> Res<()> {
+        self.rounds_left -= 1;
+        if self.rounds_left > 0 {
+            return Ok(());
+        }
+        self.rounds_left = ROUNDS_PER_LOOK;
+        if !self.io.sched.lock().networked {
+            return Ok(());
+        }
+        self.socket_done()
+    }
+
+    /// The run calls the network: see `round_done`.
+    fn networking(&self) {
+        self.io.sched.lock().networked = true;
+    }
+
     /// The tasks of `Task.run` that have not run start now, as they would on threads of their
     /// own in compiled code, and each runs until it waits. Gives whether one started.
     fn start_lazy(&mut self) -> Res<bool> {
@@ -5886,6 +5921,7 @@ impl<'a, 'e> Interp<'a, 'e> {
     /// is; a token is looked at before the work, and a wait it cuts short leaves the socket as
     /// it was, so nothing that came is lost.
     fn net(&mut self, call: NetCall, recv: &'a Expr, args: &'a [Expr], token: Option<&'a Expr>, at: Span, frame: &mut Frame) -> Res<Value> {
+        self.networking();
         let io_failed = |error: std::io::Error| failed(io_cause(Some(&error), error.raw_os_error()));
         match call {
             NetCall::Bind => {
@@ -6108,6 +6144,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             errno: [0; 2],
             locking: 0,
             atomics: 0,
+            rounds_left: ROUNDS_PER_LOOK,
             consts: self.consts,
             windows: self.windows,
             capture: std::ptr::null(),
@@ -6219,6 +6256,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             self.iter_call = Some((func, this, args, call_span));
             return Ok(Value::Void);
         }
+        self.round_done()?;
         // As deep as the stack of the thread holds (choice 1823), as in compiled code; the
         // panic says the same and adds the call.
         if stack_spent() {
@@ -6585,7 +6623,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             };
             frame.scopes.truncate(depth);
             match round(flow, label.as_ref()) {
-                Round::Next => {}
+                Round::Next => self.round_done()?,
                 Round::Stop => break,
                 Round::Leave(flow) => return Ok(flow),
             }
@@ -6611,7 +6649,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             frame.scopes.truncate(depth + 1);
             frame.scopes[depth].end_round();
             match round(flow, label.as_ref()) {
-                Round::Next => {}
+                Round::Next => self.round_done()?,
                 Round::Stop => break,
                 Round::Leave(flow) => {
                     frame.scopes.truncate(depth);
@@ -6761,7 +6799,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             frame.scopes.truncate(depth + 1);
             frame.scopes[depth].end_round();
             match round(flow, label.as_ref()) {
-                Round::Next => {}
+                Round::Next => self.round_done()?,
                 Round::Stop => break,
                 Round::Leave(flow) => {
                     frame.scopes.truncate(depth);
@@ -10455,6 +10493,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                 | SystemCall::Lookup
                 | SystemCall::LookupAsync
         ) {
+            self.networking();
             return self.datagrams(call, args, frame);
         }
         if call == SystemCall::HangUp {
