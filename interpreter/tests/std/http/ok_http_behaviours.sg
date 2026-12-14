@@ -165,13 +165,14 @@ async Result<void, IoError> main() {
         try await server
     }
 
+    // Answered 408, as Kestrel answers it (choice 3474); a connection with nothing to say is closed.
     print("a head that takes too long:")
     client = try await TcpStream.connectAsync(address)
     var accepted4 = try await listener.acceptAsync()
     server = waits(accepted4, HttpOptions { headTimeout = 200 }, CancellationToken.None)
     try await client.writeBytesAsync("GET / HTTP/1.1\r\nHo".asBytes())
     try await server
-    try await rest(ref client, false)
+    try await rest(ref client, true)
 
     print("a connection with nothing to say:")
     client = try await TcpStream.connectAsync(address)

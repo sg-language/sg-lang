@@ -211,7 +211,7 @@ that returns `Ok` is answered nothing, the connection closes, and the request is
 limit that closes the connection (a body too slow or too large, an answer not taken in) cancels `ctx.aborted` too,
 and is not counted.
 
-An application that returns `Ok` with no answer is answered 200 with no body, unless a limit closed the connection (a body too slow), and one that began an answer and did
+An application that returns `Ok` with no answer is answered 200 with no body, unless a limit closed the connection (a body too slow, answered 408), and one that began an answer and did
 not end it has it ended. An error it gives back before an answer is begun is answered 500, with nothing of the error
 in the answer, and written in the [log](./log.md) at `Error`, with nothing of the request; once an answer is begun,
 the connection is cut where it stands, so that the client does not take half an answer for a whole one. A panic
@@ -325,7 +325,7 @@ async Result<void, IoError> main() {
 ```
 
 A body past its limit gives `IoError.TooLong` and is answered 413 when no answer has begun; chunks that break HTTP
-give `InvalidData` and 400; a body slower than its rate gives `Cancelled`, and a client that closed before its end
+give `InvalidData` and 400; a body slower than its rate gives `Cancelled` and is answered 408 when no answer has begun, as Kestrel answers it; and a client that closed before its end
 `ConnectionReset`. Each closes the connection and cancels `ctx.aborted`, and the answer then writes nothing. The
 first read sends `100 Continue` when the client waits for it and no answer has begun; a body whose `content-length`
 is past the limit is answered 413 instead, before the client sends it, as Kestrel answers it. What a request did not read
@@ -637,7 +637,7 @@ var req = conn.request()
 the body into `buffer`, at least one while there are more, and 0 at its end; `readBytes` waits on the thread,
 without the rate. `conn.bodyReader()` gives one, lent from the connection. A body past `maxBodyBytes` gives
 `IoError.TooLong` and is answered 413 when no answer has begun, chunks that break HTTP `InvalidData` and 400, a
-body slower than its rate `Cancelled`, a client that closed before its end `ConnectionReset`; each closes the
+body slower than its rate `Cancelled` and 408, a client that closed before its end `ConnectionReset`; each closes the
 connection. A read of a body in chunks, or at its end, is given 1 KB of room at least.
 
 ## What the module refuses
@@ -682,8 +682,8 @@ its whole body may still lose it to the reset when it sends more than that, as s
 | `int maxRequestLineBytes` | 8192 | The most bytes of the request line, its line feed counted: 414 past it |
 | `int maxHeaders` | 100 | The most headers |
 | `long maxBodyBytes` | 30000000 | The most bytes of a body, read as a stream; `HttpServer`'s `ctx.request.setMaxBodyBytes` sets it for one request |
-| `int headTimeout` | 30000 | Milliseconds a head may take from its first byte, counted once however slowly the rest comes; 0 for none |
-| `int minBodyRate` | 240 | The fewest bytes a second a body comes in once `bodyRateGrace` has passed; 0 for none |
+| `int headTimeout` | 30000 | Milliseconds a head may take from its first byte, counted once however slowly the rest comes; past it, 408; 0 for none |
+| `int minBodyRate` | 240 | The fewest bytes a second a body comes in once `bodyRateGrace` has passed; under it, 408; 0 for none |
 | `int bodyRateGrace` | 5000 | Milliseconds of waiting for a body before `minBodyRate` is held to |
 | `int minAnswerRate` | 240 | The fewest bytes a second the client takes an answer in once `answerRateGrace` has passed; 0 for none |
 | `int answerRateGrace` | 5000 | Milliseconds of waiting for an answer to be taken in before `minAnswerRate` is held to |
@@ -699,7 +699,10 @@ connection they keep to a server, so that the server does not close one the bala
 read as a stream alone, as in Kestrel, so it takes no more memory than the program's buffer whatever its limit; a
 program that wants it whole gathers it in a list of its own, and an endpoint that takes uploads sets its own limit.
 
-When a time limit of the module runs out, or a client falls under a rate, the connection is closed with no answer: the next call gives
+When a head takes longer than `headTimeout` from its first byte, or a body comes slower than `minBodyRate`, the
+request is answered `408 Request Timeout` with `connection: close` when no answer has begun, as Kestrel answers
+both, and the connection is closed. When another time limit runs out (`idleTimeout`, with no byte of a request), or
+a client takes an answer in slower than `minAnswerRate`, the connection is closed with no answer. Then the next call gives
 `false`, or an answer that could not be sent is let go of. When the token a call is given is cancelled, the
 call gives `IoError.Cancelled`, so the program can tell the server being stopped from a slow client.
 

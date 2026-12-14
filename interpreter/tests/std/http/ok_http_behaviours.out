@@ -69,8 +69,14 @@ closed by the server, GET /after HTTP/1.1:
   
   /after
 a head that takes too long:
-  closed, refused 0, after the limit: true
-  the client got 0 bytes
+  closed, refused 408, after the limit: true
+  HTTP/1.1 408 Request Timeout
+  date: <date>
+  connection: close
+  content-type: text/plain
+  content-length: 15
+  
+  Request Timeout
 a connection with nothing to say:
   closed, refused 0, after the limit: true
   the client got 0 bytes

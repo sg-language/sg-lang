@@ -44,10 +44,11 @@ public struct HttpOptions : ICopyable {
     // sets it for one request.
     public long maxBodyBytes = 30000000
     // Milliseconds a head may take from its first byte, counted once however slowly the rest
-    // comes; 0 for no limit. Past it the connection is closed with no answer.
+    // comes; 0 for no limit. Past it the request is answered 408 and the connection closed.
     public int headTimeout = 30000
     // The fewest bytes a second a body comes in once `bodyRateGrace` has passed, counted over the
-    // time its reads wait; 0 for no limit. Below it the connection is closed with no answer.
+    // time its reads wait; 0 for no limit. Below it the request is answered 408 when no answer
+    // has begun, and the connection closed.
     public int minBodyRate = 240
     // Milliseconds of waiting for a body before `minBodyRate` is held to.
     public int bodyRateGrace = 5000
@@ -215,8 +216,8 @@ public struct HttpConnection<S> : IClosable where S : IStream {
     // `100 Continue` goes before the first when the client waits for it. The answer may be written
     // between two reads. A body past `maxBodyBytes` gives `IoError.TooLong` and is answered 413 when
     // no answer has begun, chunks that break HTTP `InvalidData` and 400; a body slower than its rate
-    // gives `Cancelled`, a client that closed before its end `ConnectionReset`; each closes the
-    // connection. What is not read of it is let go of before the next request. A program that wants
+    // gives `Cancelled` and 408, a client that closed before its end `ConnectionReset`; each closes
+    // the connection. What is not read of it is let go of before the next request. A program that wants
     // the whole body reads it into a list of its own. A panic when no request is being served.
     public HttpConnectionBodyReader<S> bodyReader(ref this) from this {
         if this.reading.headStop == 0 {
@@ -466,7 +467,7 @@ struct HttpReading {
                 if ms > 0 {
                     var left = ms - firstByte.elapsed().milliseconds()
                     if left <= 0 {
-                        writing.open = false
+                        try await this.tooSlowAsync(ref stream, ref writing, true, token)
                         return Ok(false)
                     }
                     ms = (int)left
@@ -478,9 +479,16 @@ struct HttpReading {
                     writing.open = false
                     return Ok(false)
                 }
-            } else if !try await this.fillAsync(ref stream, ref writing, ms, !started, token) {
-                writing.open = false
-                return Ok(false)
+            } else {
+                var n = try await httpTakeAsync(ref stream, ref writing, ref this.block[this.filled..], ms, token)
+                if n < 0 && started {
+                    try await this.tooSlowAsync(ref stream, ref writing, true, token)
+                    return Ok(false)
+                }
+                if n < 0 || !try this.took(n) {
+                    writing.open = false
+                    return Ok(false)
+                }
             }
         }
     }
@@ -894,7 +902,7 @@ struct HttpReading {
     // Reads bytes of the body into `buffer` (choice 3435): how many, at least one while there are
     // more, and 0 at its end. The first read sends `100 Continue` when the client waits for it and
     // no answer has begun. The reads are held to `minBodyRate`. A body past the limit gives `TooLong`, and chunks that break HTTP `InvalidData`, each answered 413,
-    // 400 or 431 when no answer has begun; a body slower than its rate gives `Cancelled`, and a
+    // 400 or 431 when no answer has begun; a body slower than its rate gives `Cancelled` and 408, and a
     // client that closed before its end `ConnectionReset`. Each of those closes the connection;
     // `token` cancelled gives `Cancelled` and leaves it as it was.
     async Result<nint, IoError> readPartAsync<T>(ref this, ref T stream, ref HttpWriting writing, ref byte[] buffer, read CancellationToken token) where T : IStream {
@@ -929,7 +937,7 @@ struct HttpReading {
             try await writing.sendOutAsync(ref stream, token)
             var ms = this.rateWait()
             if ms < 0 {
-                writing.open = false
+                try await this.tooSlowAsync(ref stream, ref writing, false, token)
                 return Error(IoError.Cancelled(Cancelled {}))
             }
             var direct = this.directPart(n, buffer.length())
@@ -946,7 +954,7 @@ struct HttpReading {
                 return Error(IoError.ConnectionReset)
             }
             if got < 0 {
-                writing.open = false
+                try await this.tooSlowAsync(ref stream, ref writing, false, token)
                 return Error(IoError.Cancelled(Cancelled {}))
             }
             this.came += got
@@ -1258,6 +1266,17 @@ struct HttpReading {
 
     // ---- refusing
 
+    // A head slower than `headTimeout` from its first byte, or a body slower than `minBodyRate`:
+    // answered 408 when no answer has begun, as Kestrel answers both, and the connection closed
+    // (choice 3474). `head`: the head of a request, the answer to the one before it being whole.
+    async Result<void, IoError> tooSlowAsync<T>(ref this, ref T stream, ref HttpWriting writing, bool head, read CancellationToken token) where T : IStream {
+        if writing.open && (head || writing.answer == HttpAnswerState.NotBegun) {
+            try await this.refuseAsync(ref stream, ref writing, 408, token)
+        }
+        writing.open = false
+        return Ok()
+    }
+
     // Answers a request the module does not take and closes the connection (1776); a client that
     // does not take the answer in is let go of.
     async Result<void, IoError> refuseAsync<T>(ref this, ref T stream, ref HttpWriting writing, int status, read CancellationToken token) where T : IStream {
@@ -1271,13 +1290,13 @@ struct HttpReading {
                 return Ok()
             }
         }
-        if status == 413 || status == 414 || status == 431 {
+        if status == 408 || status == 413 || status == 414 || status == 431 {
             await this.lingerAsync(ref stream, ref writing, token)
         }
         return Ok()
     }
 
-    // A client refused while it still sends (a head or a body too large), or answered before its
+    // A client refused while it still sends (a head or a body too large or too slow), or answered before its
     // body was read to its end, would have its answer lost to the reset that closing on bytes not
     // read sends. The sending side is closed first (choice 3463), so that the client reads the end
     // of the answer and stops, as RFC 9112 section 9.6 asks; then what it sends is read and let go

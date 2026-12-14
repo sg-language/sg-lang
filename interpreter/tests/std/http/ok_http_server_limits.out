@@ -8,7 +8,7 @@ the system's limit: true, a number past it: true
 the body came whole: true
 HTTP/1.1 200 OK, content-type: text/plain, content-length: 10, , 2000 bytes
 the body came whole: false
-the slow body was answered: false
+the slow body was answered 408: true
 the large answer ended
 the large answer came whole: false
 stopped

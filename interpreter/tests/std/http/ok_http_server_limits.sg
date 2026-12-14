@@ -1,8 +1,8 @@
 // The limits of `HttpServer` (choices 3426, 3430 to 3432). Past `maxConnections` a connection is
 // taken and closed at once, and counted; one that ends gives its place back. A number past what
 // the system allows is held to it. A body that comes slower than `minBodyRate` once its grace has
-// passed closes the connection with no answer, and an answer the client takes in slower than
-// `minAnswerRate` is cut.
+// passed is answered 408 and closes the connection (choice 3474), and an answer the client takes
+// in slower than `minAnswerRate` is cut.
 
 struct Limited : IHttpApplication {
     Sender<string> told
@@ -142,22 +142,22 @@ async Result<void, IoError> slowly(int port, CancellationSource stop, Channel<st
     print(await told.receiveAsync() ?? "")
     print(try await readUntil(ref quick, "bytes"))
     // A body of 20 bytes every 50 milliseconds, 400 bytes a second, where 1000 are asked for once
-    // 300 milliseconds have passed.
+    // 300 milliseconds have passed: answered 408 (choice 3474). The client goes on sending for
+    // 1.5 s, which the server reads and lets go of after its answer, for 2 s at most.
     var slow = try await send(port, "POST /body HTTP/1.1\r\nhost: x\r\ncontent-length: 100000\r\n\r\n")
     var piece = List<byte>.repeat('b', 20)
-    for _ in 0..200 {
+    for _ in 0..30 {
         if await slow.writeBytesAsync(piece[..]) is Error(_) {
             break
         }
         await Task.delay(50)
     }
     print(await told.receiveAsync() ?? "")
-    // The server closes with the body unread, which the client may hear as a reset.
     var answered = false
     if await readAll(ref slow) is Ok(text) {
-        answered = text.length() > 0
+        answered = text.startsWith("HTTP/1.1 408 Request Timeout")
     }
-    print($"the slow body was answered: {answered}".toString())
+    print($"the slow body was answered 408: {answered}".toString())
     // An answer of 16 MB the client does not take in for two seconds, where 8 MB a second are
     // asked for: more than the system's buffers hold is cut.
     var large = try await send(port, $"GET /large{Get}".toString())
