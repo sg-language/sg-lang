@@ -119,7 +119,7 @@ attack PORT [--pid PID] [--brief] [--expect sg] [--only NAME,...]
 - requests that would be smuggled past a proxy, a length and chunks, two lengths, codings, folded lines, bare
   returns, a missing or doubled `Host` and more, each with a plain request behind it, which shows whether the
   server read the first as whole;
-- clients that send a head or a body a byte every 100 ms, that say nothing, or that ask for a gigabyte and do not
+- clients that send a head or a body a byte every 130 ms, that say nothing, or that ask for a gigabyte and do not
   read it, all at once, with plain requests asked among them;
 - a thousand requests pipelined, answered in their order; connections reset in a head, a body, a form and an
   answer, and a blob cut by a reset not kept; and more connections at once than SG's server keeps, opened in waves of
