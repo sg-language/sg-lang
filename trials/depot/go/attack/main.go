@@ -436,8 +436,8 @@ func slow() []attackCase {
 			return drip("", 0)
 		}})
 	}
-	// 10 bytes a second, far under 240: closed once the grace has passed and the bytes came slower
-	// than the rate over it.
+	// About 8 bytes a second, far under 240: closed once the grace has passed and the bytes came
+	// slower than the rate over it.
 	for i := 0; i < 10; i++ {
 		head := fmt.Sprintf("PUT /blobs/atk-slow%d HTTP/1.1\r\nHost: depot\r\nContent-Length: 1000000\r\n\r\n", i)
 		cases = append(cases, attackCase{name: fmt.Sprintf("a body a byte at a time %d", i), want: fmt.Sprintf("closed at %s-%s s", seconds(limit.bodyGrace-limit.bodyGrace/10), seconds(limit.bodyGrace+3*time.Second)), run: func() string {
@@ -473,9 +473,11 @@ func seconds(d time.Duration) string {
 	return strconv.FormatFloat(d.Seconds(), 'f', 1, 64)
 }
 
-// Sends `head`, then `b` every 100 ms (nothing when `b` is 0) until the server closes the
+// Sends `head`, then `b` every 130 ms (nothing when `b` is 0) until the server closes the
 // connection or `limit.held` has passed: `closed at T s`, `reset at T s`, `open`, or the
-// status the server answered.
+// status the server answered. Not every 100 ms: a limit of whole seconds would then end just as
+// a byte comes, which the server has not read when it closes, and the system resets the
+// connection instead of closing it, now and then, as it does for any server.
 func drip(head string, b byte) string {
 	c, err := dial()
 	if err != nil {
@@ -501,7 +503,7 @@ func drip(head string, b byte) string {
 	if head != "" {
 		c.Write([]byte(head))
 	}
-	tick := time.NewTicker(100 * time.Millisecond)
+	tick := time.NewTicker(130 * time.Millisecond)
 	defer tick.Stop()
 	for {
 		select {
