@@ -3530,6 +3530,56 @@ async Result<void, IoError> main(List<string> args) {
     drop(taker.join().unwrap());
 }
 
+/// Work on a thread that ends before its fiber waits for it is not lost: `main` starts a
+/// connection on a thread, and before it waits for it, the tasks of `Task.run` start; one takes
+/// connections and waits, the other computes, and past 10 ms gives the turn away and looks at
+/// what has ended, the connection among it. Before, nobody waited for that connection yet, the
+/// scheduler forgot it had ended, and `main` waited for ever (the trial of the network hung on
+/// Windows, under load).
+#[test]
+fn work_that_ends_before_its_wait_is_not_lost() {
+    const PROGRAM: &str = r#"long spin(CancellationToken stop) {
+    long rounds = 0
+    while !stop.isCancelled() {
+        rounds += 1
+    }
+    return rounds
+}
+
+Result<void, IoError> take(TcpListener listener) {
+    var conn = try listener.accept()
+    _ = conn
+    return Ok()
+}
+
+Result<void, IoError> main() {
+    var first = try TcpListener.bind("127.0.0.1:0")
+    var second = try TcpListener.bind("127.0.0.1:0")
+    var secondAddress = $"127.0.0.1:{second.port()}".toString()
+    var stop = CancellationSource.after(300)
+    var taking = Task.run(take, second)
+    var computing = Task.run(spin, stop.token())
+    var conn = try TcpStream.connect($"127.0.0.1:{first.port()}".toString())
+    var last = try TcpStream.connect(secondAddress)
+    try taking.wait()
+    if computing.wait() == 0 {
+        print("nothing was computed")
+    }
+    _ = conn
+    _ = last
+    print("connected")
+    return Ok()
+}
+"#;
+    let dir = work("work_that_ends_before_its_wait_is_not_lost");
+    let file = dir.join("early.sg");
+    std::fs::write(&file, PROGRAM).unwrap();
+    for _ in 0..3 {
+        let out = Command::new(env!("CARGO_BIN_EXE_sg")).arg(&file).stdin(Stdio::null()).finished();
+        assert_eq!(ran(&out), (0, "connected\n".to_string(), String::new()));
+    }
+}
+
 /// A connection a listener takes goes to the queue of its thread, where a thread with nothing to
 /// do takes it, and the listener takes the next at once, as Go's `go` and the thread pool under
 /// Kestrel hand one over (choice 3465): two requests wait in the queue of the listener before the
