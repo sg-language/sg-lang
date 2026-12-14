@@ -9,9 +9,12 @@ and its bodies sent from a stream, against the servers and clients the two other
 ```
 server PORT DIR                        # serves at 127.0.0.1:PORT, its blobs kept in DIR
 client BASE SCENARIO OUT [--ca FILE]   # sends what SCENARIO asks of the server at BASE, writes what came into OUT
+client BASE --load N TARGET OUT        # SG's: asks GET TARGET N times at once, writes what came into OUT
 python3 trials/depot/check.py [--short | --tiny] [--https] [--servers sg,sg-i,go,rust] [--clients sg,sg-i,go,rust] [--seed N]
 python3 trials/depot/check.py --attack [--short] [--servers sg,go,rust]
 python3 trials/depot/check.py --hostile [--short] [--clients sg,sg-i,go,rust]
+python3 trials/depot/check.py --soak MINUTES [--no-sanitizers] [--servers sg,go,rust] [--clients sg,go,rust]
+python3 trials/depot/check.py --stop [--short] [--servers sg,go,rust] [--clients sg]
 ```
 
 `BASE` is `http://127.0.0.1:PORT`, or `https://127.0.0.1:PORT` with `--ca`, the file of PEM of the root the
@@ -41,7 +44,13 @@ server's own; only the status is held.
 | `GET /gen?bytes=&seed=` | 200, `application/octet-stream` in chunks, with no length: `bytes` (1 GB at most) of the generator from `seed` |
 | `GET /slow?ms=` | 200, `{"slept": ms}`, after `ms` (60,000 at most) |
 | `GET /wait?id=&ms=` | 200 and the item as soon as there is one of that id; 204 when there is none after `ms` (60,000 at most) |
-| `GET /stats` | 200, `{"requests": n, "items": n, "blobs": n}`: the requests served, this one with them, and what is stored |
+| `GET /stats` | 200, `{"requests": n, "items": n, "blobs": n, "refused": n, "aborted": n}`: the requests served, this one with them; what is stored; the connections refused, the limit reached; and the requests left unanswered because their client went (choice 3468) |
+
+Each server counts `refused` and `aborted` its own way: SG's reads what `HttpServer` counts, through `ctx.server`
+(choice 3475); Go's `net/http` and Rust's hyper keep no limit of connections and refuse none, and their servers
+count a request aborted when the request's context is cancelled before an answer is begun (Go), or when hyper drops
+its handler before it gave an answer (Rust). The memory and the open files of a server are measured from outside,
+by `check.py`, the same way for the three.
 
 An item is an object with `name`, a string of 1 to 200 bytes; `count`, a whole number that fits 64 bits; and `tags`,
 an array of 16 strings at most. A member it does not have is passed over; a body that is not JSON, or not such an
@@ -93,7 +102,7 @@ Kestrel's), which then closed its connection.
 
 For each pair: each status is the model's; a JSON answer read is the model's value, the order of an object's
 members aside; the bytes of a blob, of the generator and of a file's hash are the model's; `content-type` is the
-model's, its parameters aside. After the run, `/stats` is the model's, and the server's folder holds the model's
+model's, its parameters aside. After the run, `/stats` is the model's, none refused or aborted, and the server's folder holds the model's
 blobs, byte for byte, and nothing else. The server then ends at `SIGTERM` with 0.
 
 Rust's server answers a request whose body it did not read (a 400 or a 413 before the body) and closes the
@@ -196,3 +205,32 @@ connecting, the server cuts after 8 s, and the run takes about 10 s a client. `c
 (`the_depot_clients_stand`) runs `--hostile --short` on SG's client compiled, and the tiny scenario over HTTPS with
 SG's server and client, when Go and Python are there.
 
+## A run of hours
+
+`check.py --soak MINUTES` keeps each server running for `MINUTES` and has the clients send it the short scenario
+again and again, a new seed each round, the clients taking turns (choice 3469). Each round is held to the model as a
+pair is; check.py then deletes what the round stored, so that the next starts on an empty store and `/stats` says
+nothing is held, and takes the server's resident memory and its descriptors once the round's connections are
+closed. The run is held to the descriptors ending where they began, and, when it runs five minutes or more, to the
+memory flat once it has warmed: grown by less than 5% over the second half. Each of the three servers grows for its
+first two or three minutes and then levels off, which a shorter run cannot tell from a leak: on macOS, over three
+minutes, SG's from 5 to 15 MB, Rust's from 8 to 20 MB and Go's from 20 to 24 MB; SG's live allocations stayed at
+135 KB from the tenth round to the 800th, the rest pages its allocator keeps. It prints a table of the
+last sample of each minute, and writes each round's to `samples.tsv` in its folder. Then, unless
+`--no-sanitizers`, SG's server is built under the sanitizers of addresses and of undefined behaviour, and of threads
+(not on Windows), and each serves the short scenario once: held to the model and to saying nothing. Memory and
+descriptors are read on Linux (`/proc`) and macOS (`ps`, `lsof`), not on Windows. `cargo test`
+(`the_depot_soaks_and_stops`) soaks SG's server compiled for 20 s, with no sanitizers; a night of `fuzz/night.sh`
+soaks it for an hour.
+
+## The stop
+
+`check.py --stop` has SG's client, with `--load`, send 5,000 requests to `/slow?ms=10000` at once, each on a
+connection of its own, opened in waves of 100; once the server has counted them all, check.py sends it SIGTERM
+(choice 3470). Each request must be answered whole, or its connection refused; the server must end with 0 within its
+25 s (`shutdownTimeout` in SG, the time `Shutdown` is given in Go; axum's waits for what it serves). It prints a
+table of the three: what came of the requests, the seconds the server took to end, and its descriptors before, in
+flight, and the last seen before it ended, which are not held: they are read as the process goes. `--short` sends
+500 for 3 s. check.py raises its own limit of open files to the most the system allows, for the clients and the
+servers it starts, which do not all raise theirs. `cargo test` (`the_depot_soaks_and_stops`) stops SG's server
+compiled with `--short`; a night of `fuzz/night.sh` stops the three with 5,000.

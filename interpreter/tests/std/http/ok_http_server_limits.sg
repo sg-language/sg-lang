@@ -2,7 +2,8 @@
 // taken and closed at once, and counted; one that ends gives its place back. A number past what
 // the system allows is held to it. A body that comes slower than `minBodyRate` once its grace has
 // passed is answered 408 and closes the connection (choice 3474), and an answer the client takes
-// in slower than `minAnswerRate` is cut.
+// in slower than `minAnswerRate` is cut. A request reads what its server counts through
+// `ctx.server` (choice 3475).
 
 struct Limited : IHttpApplication {
     Sender<string> told
@@ -22,6 +23,10 @@ struct Limited : IHttpApplication {
             var sent = await ctx.response.respondAsync(200, "text/plain", body[..])
             _ = await this.told.sendAsync("the large answer ended")
             return sent
+        }
+        if path == "/counts" {
+            var counts = $"{ctx.server.connectionLimit()} {ctx.server.refusedConnections()} {ctx.server.abortedRequests()} hi".toString()
+            return await ctx.response.respondAsync(200, "text/plain", counts.asBytes())
         }
         return await ctx.response.respondAsync(200, "text/plain", "hi".asBytes())
     }
@@ -112,7 +117,7 @@ async Result<long, IoError> crowding(int port, CancellationSource stop) {
         tries += 1
         // A try refused may be closed with its request unread, which the client may hear as a reset.
         var answer = ""
-        match await send(port, $"GET /hi{Get}".toString()) {
+        match await send(port, $"GET /counts{Get}".toString()) {
             Ok(again) => {
                 var conn = again
                 answer = await readUntil(ref conn, "hi") ?? ""
@@ -120,7 +125,9 @@ async Result<long, IoError> crowding(int port, CancellationSource stop) {
             Error(_) => {}
         }
         if answer.endsWith("hi") {
-            print($"once the first went: {answer}".toString())
+            // The limit, the connections refused, the third and the tries before this one, and no
+            // request aborted.
+            print($"once the first went, the request read: {answer.endsWith($" 2 {1 + turnedAway} 0 hi".toString())}".toString())
             break
         }
         turnedAway += 1

@@ -2,7 +2,7 @@ the limit given: 2
 HTTP/1.1 200 OK, content-type: text/plain, content-length: 2, , hi
 HTTP/1.1 200 OK, content-type: text/plain, content-length: 2, , hi
 the third, past the limit, was answered: false
-once the first went: HTTP/1.1 200 OK, content-type: text/plain, content-length: 2, , hi
+once the first went, the request read: true
 refused: the third and each try before the first's place came back, true
 the system's limit: true, a number past it: true
 the body came whole: true

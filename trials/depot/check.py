@@ -5,6 +5,8 @@ each language to the server of each, every answer held to the model below.
     python3 trials/depot/check.py [--short | --tiny] [--https] [--servers sg,go,rust] [--clients sg,go,rust] [--seed N]
     python3 trials/depot/check.py --attack [--short] [--servers sg,go,rust]
     python3 trials/depot/check.py --hostile [--short] [--clients sg,go,rust]
+    python3 trials/depot/check.py --soak MINUTES [--no-sanitizers] [--servers sg,go,rust] [--clients sg,go,rust]
+    python3 trials/depot/check.py --stop [--short] [--servers sg,go,rust] [--clients sg]
 
 The builds are `sg` (compiled), `sg-i` (interpreted), `go` and `rust`. `--short` is four sessions of 60 requests,
 bodies of up to 3 MB; `--tiny`, the run of `cargo test` for the interpreted ones, two sessions of 40, bodies of up
@@ -21,6 +23,14 @@ between the parts, holding no more descriptors after it than before, and ending 
 its cases, the case and then a plain request, and prints what each client did in a table: SG's client is held to
 what its documents say and to answering the plain request after each case. With `--short` SG's client is given 2 s
 for a read and for connecting, and a case that would hold a client for ever is cut after 8 s, where it is 40.
+
+`--soak` keeps each server running for MINUTES under the short scenario, round after round on new seeds, each round
+held to the model and its store emptied after (choice 3469); it is held to its descriptors ending where they began
+and, in a run of five minutes or more, its memory growing less than 5% over the second half, and prints them a minute
+a line; `samples.tsv` in its folder has each round's. Unless `--no-sanitizers`,
+SG's server then serves a short scenario under the sanitizers. `--stop` sends SIGTERM to each server while 5,000
+requests to `/slow` are in flight, sent by SG's client with `--load` (choice 3470): each must be answered whole or
+refused, and the server must end with 0 within 25 s; `--short` sends 500.
 """
 
 import argparse
@@ -510,7 +520,8 @@ def session(rng, s, steps, most, big):
         # What the model is asked: replayed for each pair, as the requests a server did not serve are left out.
         request.call = (method, path if path is not None else target.split("?")[0], dict(query or {}), headers or {}, body)
         requests.append(request)
-        expects.append(model.answer(*request.call))
+        request.expect = model.answer(*request.call)
+        expects.append(request.expect)
 
     expects = []
     if big:
@@ -758,107 +769,147 @@ def decoded(body):
 CLOSES_ON_UNREAD = {"rust"}
 
 
-def pair(server, client, programs, requests, expects, size, front=None):
-    """Runs one pair: the problems found, as lines, and how many requests were reset as `CLOSES_ON_UNREAD` says."""
-    work = TARGET / f"{server}-{client}"
-    shutil.rmtree(work, ignore_errors=True)
+def started(server, programs, work, extra=()):
+    """Starts a server with its store in `work`: its process, its port and its log, open."""
     store = work / "store"
     store.mkdir(parents=True)
-    path = work / "scenario.tsv"
+    port = free_port()
+    log = open(work / "server.log", "wb")
+    process = subprocess.Popen(programs[(server, "server")] + [str(port), str(store)] + list(extra), stdout=log, stderr=subprocess.STDOUT,
+                               creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if WINDOWS else 0)
+    return process, port, log
+
+
+def write_scenario(path, requests):
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         for session_requests in requests:
             for r in session_requests:
                 f.write(r.line())
-    port = free_port()
-    log = open(work / "server.log", "wb")
-    process = subprocess.Popen(programs[(server, "server")] + [str(port), str(store)], stdout=log, stderr=subprocess.STDOUT,
-                               creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if WINDOWS else 0)
+
+
+def played(server, client, programs, work, requests, size, base, trust):
+    """Has the client send the scenario to a server that runs, and holds each answer to the model: the problems,
+    the models as the answers left them, how many requests were reset as `CLOSES_ON_UNREAD` says and how many of
+    those may have been counted or not, and the seconds it took."""
+    path = work / "scenario.tsv"
+    write_scenario(path, requests)
     problems = []
     resets = uncertain = 0
+    # A body the server answered with an error is one it may not have read to its end, and the connection it came
+    # on may be closed after it; the sessions share the client's connections, so the request reset may be any
+    # session's, but each such close resets one request at most.
+    unread = sum(1 for rs in requests for r in rs if r.body is not None and r.expect.status >= 400)
+    out = work / "answers.tsv"
+    started_at = time.monotonic()
+    try:
+        done = subprocess.run(programs[(client, "client")] + [base, str(path), str(out)] + trust, capture_output=True, timeout=7200 if size == "full" else 600)
+    except subprocess.TimeoutExpired:
+        return ["the client did not end in its time"], [], 0, 0, time.monotonic() - started_at
+    took = time.monotonic() - started_at
+    if done.returncode != 0:
+        problems.append(f"the client ended with {done.returncode}: {done.stderr.decode(errors='replace')[-2000:]}")
+    lines = out.read_text(encoding="utf-8").splitlines(keepends=True) if out.exists() else []
+    at = 0
+    models = []
+    for s, session_requests in enumerate(requests):
+        model = Model()
+        models.append(model)
+        for i, r in enumerate(session_requests):
+            if at >= len(lines):
+                problems.append(f"{s}.{i} {r.method} {r.target}: no answer written")
+                break
+            line = lines[at]
+            at += 1
+            if not line.startswith(f"{s}\t{i}\t"):
+                problems.append(f"{s}.{i}: the line {line[:80]!r} out of its order")
+                break
+            if line.split("\t")[2] == "E" and server in CLOSES_ON_UNREAD and resets < unread:
+                resets += 1
+                before = copy.deepcopy(model)
+                e = model.answer(*r.call)
+                if r.body is not None and e.status >= 400:
+                    # The refusal itself, its answer lost as the client still sent: it changed nothing,
+                    # and the server may have counted it or not.
+                    uncertain += 1
+                else:
+                    model = models[s] = before
+                continue
+            e = model.answer(*r.call)
+            wrong = held(e, line, r)
+            if wrong:
+                problems.append(f"{s}.{i} {r.method} {r.target[:100]}: {wrong}")
+    return problems, models, resets, uncertain, took
+
+
+def asked(port, method, target):
+    """The status and the JSON of a request check.py asks itself."""
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+    try:
+        conn.request(method, target)
+        answer = conn.getresponse()
+        data = answer.read()
+        return answer.status, json.loads(data) if data else None
+    finally:
+        conn.close()
+
+
+def stats_held(port, want, uncertain, problems):
+    """Holds `/stats` to `want`, its requests within `uncertain` below: what the server counted."""
+    want = dict(want, refused=0, aborted=0)
+    try:
+        _, got = asked(port, "GET", "/stats")
+        # Those that may have been served or not.
+        if isinstance(got, dict) and want["requests"] - uncertain <= got.get("requests", -1) <= want["requests"]:
+            want["requests"] = got["requests"]
+        if got != want:
+            problems.append(f"/stats {got}, the model {want}")
+        return got.get("requests", 0) if isinstance(got, dict) else 0
+    except (OSError, ValueError) as e:
+        problems.append(f"/stats: {e}")
+        return 0
+
+
+def folder_held(store, models, problems):
+    blobs = {}
+    for m in models:
+        blobs.update(m.blobs)
+    # A blob's file is named by the hex of its id: macOS and Windows take `a` and `A` for one name.
+    files = sorted(p.name for p in store.iterdir())
+    if files != sorted(name.encode().hex() for name in blobs):
+        problems.append(f"the folder holds {files[:10]}..., the model {sorted(name.encode().hex() for name in blobs)[:10]}...")
+        return
+    for name, (sha, n) in blobs.items():
+        h = hashlib.sha256()
+        with open(store / name.encode().hex(), "rb") as f:
+            while chunk := f.read(1048576):
+                h.update(chunk)
+        if h.hexdigest() != sha:
+            problems.append(f"the file {name} is not the model's")
+
+
+def pair(server, client, programs, requests, size, front=None):
+    """Runs one pair: the problems found, as lines, and how many requests were reset as `CLOSES_ON_UNREAD` says."""
+    work = TARGET / f"{server}-{client}"
+    shutil.rmtree(work, ignore_errors=True)
+    process, port, log = started(server, programs, work)
+    problems = []
+    resets = 0
     base, trust, fronting = f"http://127.0.0.1:{port}", [], None
     if front is not None:
         front_port = free_port()
         ca = work / "front-ca.pem"
         fronting = subprocess.Popen([str(front), str(front_port), str(port), str(ca)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         base, trust = f"https://127.0.0.1:{front_port}", ["--ca", str(ca)]
-    # A body the server answered with an error is one it may not have read to its end, and the connection it came
-    # on may be closed after it; the sessions share the client's connections, so the request reset may be any
-    # session's, but each such close resets one request at most.
-    unread = sum(1 for rs, es in zip(requests, expects) for r, e in zip(rs, es) if r.body is not None and e.status >= 400)
     try:
         if not wait_for(port, process, 60):
             return [f"the server did not listen at {port}: {(work / 'server.log').read_text(errors='replace')[-2000:]}"], 0
         if fronting is not None and not wait_for(front_port, fronting, 30):
             return ["the front did not listen"], 0
-        out = work / "answers.tsv"
-        started = time.monotonic()
-        try:
-            done = subprocess.run(programs[(client, "client")] + [base, str(path), str(out)] + trust, capture_output=True, timeout=7200 if size == "full" else 600)
-        except subprocess.TimeoutExpired:
-            return ["the client did not end in its time"], 0
-        took = time.monotonic() - started
-        if done.returncode != 0:
-            problems.append(f"the client ended with {done.returncode}: {done.stderr.decode(errors='replace')[-2000:]}")
-        lines = out.read_text(encoding="utf-8").splitlines(keepends=True) if out.exists() else []
-        at = 0
-        models = []
-        for s, session_requests in enumerate(requests):
-            model = Model()
-            models.append(model)
-            for i, r in enumerate(session_requests):
-                if at >= len(lines):
-                    problems.append(f"{s}.{i} {r.method} {r.target}: no answer written")
-                    break
-                line = lines[at]
-                at += 1
-                if not line.startswith(f"{s}\t{i}\t"):
-                    problems.append(f"{s}.{i}: the line {line[:80]!r} out of its order")
-                    break
-                if line.split("\t")[2] == "E" and server in CLOSES_ON_UNREAD and resets < unread:
-                    resets += 1
-                    before = copy.deepcopy(model)
-                    e = model.answer(*r.call)
-                    if r.body is not None and e.status >= 400:
-                        # The refusal itself, its answer lost as the client still sent: it changed nothing,
-                        # and the server may have counted it or not.
-                        uncertain += 1
-                    else:
-                        model = models[s] = before
-                    continue
-                e = model.answer(*r.call)
-                wrong = held(e, line, r)
-                if wrong:
-                    problems.append(f"{s}.{i} {r.method} {r.target[:100]}: {wrong}")
+        problems, models, resets, uncertain, took = played(server, client, programs, work, requests, size, base, trust)
         # What is stored, asked once the client is done.
-        total = sum(m.requests for m in models) + 1
-        want = {"requests": total, "items": sum(len(m.items) for m in models), "blobs": sum(len(m.blobs) for m in models)}
-        try:
-            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
-            conn.request("GET", "/stats")
-            got = json.loads(conn.getresponse().read())
-            conn.close()
-            # Those that may have been served or not.
-            if isinstance(got, dict) and want["requests"] - uncertain <= got.get("requests", -1) <= want["requests"]:
-                want["requests"] = got["requests"]
-            if got != want:
-                problems.append(f"/stats {got}, the model {want}")
-        except (OSError, ValueError) as e:
-            problems.append(f"/stats: {e}")
-        blobs = {}
-        for m in models:
-            blobs.update(m.blobs)
-        # A blob's file is named by the hex of its id: macOS and Windows take `a` and `A` for one name.
-        files = sorted(p.name for p in store.iterdir())
-        if files != sorted(name.encode().hex() for name in blobs):
-            problems.append(f"the folder holds {files[:10]}..., the model {sorted(name.encode().hex() for name in blobs)[:10]}...")
-        else:
-            for name, (sha, n) in blobs.items():
-                h = hashlib.sha256()
-                with open(store / name.encode().hex(), "rb") as f:
-                    while chunk := f.read(1048576):
-                        h.update(chunk)
-                if h.hexdigest() != sha:
-                    problems.append(f"the file {name} is not the model's")
+        want = {"requests": sum(m.requests for m in models) + 1, "items": sum(len(m.items) for m in models), "blobs": sum(len(m.blobs) for m in models)}
+        stats_held(port, want, uncertain, problems)
+        folder_held(work / "store", models, problems)
         said = f", {resets} reset after a body it did not read" if resets else ""
         over = " over HTTPS" if front is not None else ""
         print(f"  {server} <- {client}{over}: {sum(len(rs) for rs in requests)} requests in {took:.1f} s{said}", flush=True)
@@ -886,6 +937,333 @@ def stop(process, work, problems):
     except subprocess.TimeoutExpired:
         process.kill()
         problems.append("the server did not end at SIGTERM within 30 s")
+
+
+# ---- what the servers hold, from outside (choice 3468)
+
+def descriptors(pid):
+    """The descriptors a process holds open, or None where they are not counted."""
+    if sys.platform.startswith("linux"):
+        try:
+            return len(os.listdir(f"/proc/{pid}/fd"))
+        except OSError:
+            return None
+    if sys.platform == "darwin":
+        try:
+            listed = subprocess.run(["lsof", "-n", "-P", "-p", str(pid)], capture_output=True, timeout=60).stdout.decode(errors="replace")
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        # The descriptors are numbers, with their mode after them (`12u`).
+        return sum(1 for line in listed.splitlines() if len(line.split()) > 3 and line.split()[3][0].isdigit()) or None
+    return None
+
+
+def memory(pid):
+    """The resident memory of a process in KB, or None where it is not read."""
+    if sys.platform.startswith("linux"):
+        try:
+            for line in open(f"/proc/{pid}/status"):
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1])
+        except OSError:
+            return None
+        return None
+    if sys.platform == "darwin":
+        try:
+            return int(subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, timeout=30).stdout.split()[0])
+        except (OSError, subprocess.TimeoutExpired, ValueError, IndexError):
+            return None
+    return None
+
+
+def raise_open_files():
+    """Raises the limit of open files of check.py, and so of what it starts, to the most the system allows: the
+    clients and Rust's server do not raise their own, and the stop holds thousands of connections."""
+    if WINDOWS:
+        return
+    import resource
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    most = hard
+    if sys.platform == "darwin":
+        try:
+            most = min(most, int(subprocess.run(["sysctl", "-n", "kern.maxfilesperproc"], capture_output=True).stdout))
+        except ValueError:
+            pass
+    if most == resource.RLIM_INFINITY or most > 1048576:
+        most = 1048576
+    if soft < most:
+        try:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (most, hard))
+        except (ValueError, OSError):
+            pass
+
+
+# ---- a run of hours (choice 3469)
+
+def emptied(port, models):
+    """Deletes what the models hold, so that the next round starts on an empty store: the requests sent."""
+    sent = 0
+    for m in models:
+        for kind, names in (("items", list(m.items)), ("blobs", list(m.blobs))):
+            for name in names:
+                status, _ = asked(port, "DELETE", f"/{kind}/{name}")
+                sent += 1
+                if status != 204:
+                    raise OSError(f"DELETE /{kind}/{name} was {status}")
+    return sent
+
+
+def settled(pid, begin):
+    """The descriptors of a server once the connections of a round are closed: what it held at the start, or what
+    it holds after 5 s."""
+    deadline = time.monotonic() + 5
+    while True:
+        now = descriptors(pid)
+        if now is None or begin is None or now <= begin or time.monotonic() > deadline:
+            return now
+        time.sleep(0.1)
+
+
+def steady(pid):
+    """The descriptors of a server that has just started, once the connection `wait_for` made to it has closed: the
+    same count twice, 300 ms apart, or what it holds after 5 s."""
+    deadline = time.monotonic() + 5
+    last = descriptors(pid)
+    while time.monotonic() < deadline:
+        time.sleep(0.3)
+        now = descriptors(pid)
+        if now == last:
+            return now
+        last = now
+    return last
+
+
+def soaked(server, clients, programs, minutes, seed):
+    """Runs scenarios on one server, one after another with new seeds, for `minutes`: the samples, as (seconds, KB,
+    descriptors) after each round, and the problems."""
+    work = TARGET / f"soak-{server}"
+    shutil.rmtree(work, ignore_errors=True)
+    process, port, log = started(server, programs, work)
+    problems, samples = [], []
+    try:
+        if not wait_for(port, process, 60):
+            return [], [f"the server did not listen at {port}: {(work / 'server.log').read_text(errors='replace')[-2000:]}"]
+        begin = steady(process.pid)
+        samples.append((0.0, memory(process.pid), begin))
+        counted = 0
+        rounds = 0
+        started_at = time.monotonic()
+        while time.monotonic() - started_at < minutes * 60:
+            client = clients[rounds % len(clients)]
+            requests, _, _ = scenario(seed + rounds, "short")
+            found, models, _, uncertain, _ = played(server, client, programs, work, requests, "short", f"http://127.0.0.1:{port}", [])
+            found = [f"round {rounds} ({client}, seed {seed + rounds}): {p}" for p in found]
+            want = {"requests": counted + sum(m.requests for m in models) + 1, "items": sum(len(m.items) for m in models), "blobs": sum(len(m.blobs) for m in models)}
+            counted = stats_held(port, want, uncertain, found)
+            folder_held(work / "store", models, found)
+            try:
+                counted += emptied(port, models) + 1
+            except OSError as e:
+                found.append(f"round {rounds}: {e}")
+            stats_held(port, {"requests": counted, "items": 0, "blobs": 0}, 0, found)
+            problems.extend(found)
+            rounds += 1
+            samples.append((time.monotonic() - started_at, memory(process.pid), settled(process.pid, begin)))
+            with open(work / "samples.tsv", "a") as f:
+                f.write("%.1f\t%s\t%s\n" % samples[-1])
+            if found:
+                break
+        print(f"  {server}: {rounds} rounds, {counted} requests in {time.monotonic() - started_at:.0f} s", flush=True)
+        problems.extend(soak_held(samples))
+    finally:
+        stop(process, work, problems)
+        log.close()
+    return samples, problems
+
+
+# A soak shorter is not held to its memory: each of the three servers grows for its first two or three minutes,
+# its allocator taking pages it keeps, before its memory levels off, and a shorter run cannot tell that from a leak.
+WARMED_MINUTES = 5
+
+
+def soak_held(samples):
+    """Holds the samples of a soak: the descriptors end where they began, and, for a run of `WARMED_MINUTES` or
+    more, the memory grows less than 5% over the second half, once it has warmed."""
+    problems = []
+    begin, end = samples[0][2], samples[-1][2]
+    if begin is not None and end is not None and end > begin:
+        problems.append(f"the server held {begin} descriptors at the start and {end} at the end")
+    total = samples[-1][0]
+    half = next((m for t, m, _ in samples if t >= total / 2), None)
+    last = samples[-1][1]
+    if total >= WARMED_MINUTES * 60 and half and last and last > half * 1.05:
+        problems.append(f"its memory grew from {half} KB to {last} KB over the second half")
+    return problems
+
+
+def sanitized(programs):
+    """SG's server built under the sanitizers of addresses and of threads: their names in `programs`."""
+    names = []
+    builds = [("sg-address", ["-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"])]
+    if not WINDOWS:
+        builds.append(("sg-thread", ["-O1", "-g", "-fsanitize=thread"]))
+    for name, flags in builds:
+        out = TARGET / f"{name}-server{EXE}"
+        run([str(SG), "build", str(HERE / "sg" / "server.sg"), "-o", str(out), "--"] + flags)
+        programs[(name, "server")] = [str(out)]
+        names.append(name)
+    return names
+
+
+SANITIZER_SAID = re.compile(r"ERROR: AddressSanitizer|WARNING: ThreadSanitizer|runtime error:|LeakSanitizer|never given back")
+
+
+def soak(servers, clients, minutes, seed, sanitizers):
+    programs = build(sorted(set(servers) | set(clients)))
+    results, failed = {}, False
+    for server in servers:
+        samples, problems = soaked(server, clients, programs, minutes, seed)
+        results[server] = samples
+        if problems:
+            failed = True
+            print(f"{server}: {len(problems)} wrong", flush=True)
+            for p in problems[:40]:
+                print(f"    {p}", flush=True)
+    if sanitizers and "sg" in servers:
+        for name in sanitized(programs):
+            requests, _, _ = scenario(seed, "short")
+            problems, _ = pair(name, clients[0], programs, requests, "short")
+            said = [line for line in (TARGET / f"{name}-{clients[0]}" / "server.log").read_text(errors="replace").splitlines() if SANITIZER_SAID.search(line)]
+            problems += [f"the sanitizer: {line}" for line in said[:20]]
+            if problems:
+                failed = True
+                print(f"{name}: {len(problems)} wrong", flush=True)
+                for p in problems[:40]:
+                    print(f"    {p}", flush=True)
+    # A line for each minute: the last sample within it.
+    print("\n| Minute | " + " | ".join(f"{s} KB | {s} fds" for s in servers) + " |")
+    print("|---|" + "---|---|" * len(servers))
+    minutes_seen = sorted({int(t // 60) for samples in results.values() for t, _, _ in samples})
+    for minute in minutes_seen:
+        cells = []
+        for server in servers:
+            within = [(m, f) for t, m, f in results[server] if int(t // 60) == minute]
+            m, f = within[-1] if within else ("-", "-")
+            cells += [str(m if m is not None else "-"), str(f if f is not None else "-")]
+        print(f"| {minute} | " + " | ".join(cells) + " |")
+    print()
+    if failed:
+        sys.exit(1)
+    print(f"depot: {len(servers)} servers soaked for {minutes:g} minutes")
+
+
+# ---- the stop (choice 3470)
+
+def stopped_under_load(server, programs, client, count, ms):
+    """Stops one server with SIGTERM while `count` requests to `/slow` are in flight: a row of the table, and the
+    problems."""
+    work = TARGET / f"stop-{server}"
+    shutil.rmtree(work, ignore_errors=True)
+    process, port, log = started(server, programs, work)
+    problems = []
+    row = {"in flight": 0, "whole": 0, "refused": 0, "broken": 0, "exit": "-", "seconds": "-", "fds before": "-", "fds in flight": "-", "fds last seen": "-"}
+    loading = None
+    try:
+        if not wait_for(port, process, 60):
+            return row, [f"the server did not listen at {port}: {(work / 'server.log').read_text(errors='replace')[-2000:]}"]
+        row["fds before"] = descriptors(process.pid)
+        out = work / "load.tsv"
+        loading = subprocess.Popen(programs[(client, "client")] + [f"http://127.0.0.1:{port}", "--load", str(count), f"/slow?ms={ms}", str(out)],
+                                   stdout=subprocess.DEVNULL, stderr=open(work / "client.log", "wb"))
+        # In flight once the server has counted them all, each of its own asks of /stats with them.
+        asks = 0
+        deadline = time.monotonic() + 60
+        while True:
+            _, got = asked(port, "GET", "/stats")
+            asks += 1
+            if got["requests"] - asks >= count:
+                break
+            if time.monotonic() > deadline:
+                problems.append(f"only {got['requests'] - asks} of {count} requests came in 60 s")
+                break
+            time.sleep(0.05)
+        row["in flight"] = got["requests"] - asks
+        row["fds in flight"] = descriptors(process.pid)
+        if WINDOWS:
+            process.send_signal(signal.CTRL_BREAK_EVENT)
+        else:
+            process.send_signal(signal.SIGTERM)
+        stopped_at = time.monotonic()
+        last = None
+        while process.poll() is None and time.monotonic() - stopped_at < 60:
+            seen = descriptors(process.pid)
+            if seen is not None:
+                last = seen
+            time.sleep(0.1)
+        if process.poll() is None:
+            process.kill()
+            problems.append("the server did not end within 60 s of SIGTERM")
+        took = time.monotonic() - stopped_at
+        row["exit"], row["seconds"], row["fds last seen"] = process.wait(), f"{took:.1f}", last if last is not None else "-"
+        if row["exit"] != 0 and not WINDOWS:
+            problems.append(f"the server ended with {row['exit']} at SIGTERM: {(work / 'server.log').read_text(errors='replace')[-2000:]}")
+        # Its shutdownTimeout, 25 s for the three, and a second.
+        if took > 26:
+            problems.append(f"the server took {took:.1f} s to end, past its 25 s")
+        loading.wait(timeout=120)
+        lines = out.read_text(encoding="utf-8").splitlines() if out.exists() else []
+        if len(lines) != count:
+            problems.append(f"the client wrote {len(lines)} lines of {count}")
+        for line in lines:
+            _, status, body = line.split("\t", 2)
+            if status == "200" and slept(body) == ms:
+                row["whole"] += 1
+            elif status == "E" and "refused" in body.lower():
+                row["refused"] += 1
+            else:
+                row["broken"] += 1
+                if row["broken"] <= 10:
+                    problems.append(f"a request was {status} {body[:200]}")
+        if row["broken"]:
+            problems.append(f"{row['broken']} requests were cut or failed")
+    finally:
+        if loading is not None and loading.poll() is None:
+            loading.kill()
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+        log.close()
+    return row, problems
+
+
+def slept(body):
+    try:
+        return json.loads(body).get("slept")
+    except (ValueError, AttributeError):
+        return None
+
+
+def stop_run(servers, client, count, ms):
+    programs = build(sorted(set(servers) | {client}))
+    rows, failed = {}, False
+    for server in servers:
+        row, problems = stopped_under_load(server, programs, client, count, ms)
+        rows[server] = row
+        print(f"  {server}: {row['whole']} of {count} answered whole, ended with {row['exit']} after {row['seconds']} s", flush=True)
+        if problems:
+            failed = True
+            print(f"{server}: {len(problems)} wrong", flush=True)
+            for p in problems[:20]:
+                print(f"    {p}", flush=True)
+    columns = list(next(iter(rows.values())).keys())
+    print("\n| | " + " | ".join(servers) + " |")
+    print("|---|" + "---|" * len(servers))
+    for column in columns:
+        print(f"| {column} | " + " | ".join(str(rows[s][column]) for s in servers) + " |")
+    print()
+    if failed:
+        sys.exit(1)
+    print(f"depot: {len(servers)} servers stopped in order under {count} requests")
 
 
 # ---- the attack
@@ -1096,8 +1474,22 @@ def main():
     parser.add_argument("--servers", default="sg,go,rust")
     parser.add_argument("--clients", default="sg,go,rust")
     parser.add_argument("--seed", type=int, default=7)
+    parser.add_argument("--soak", type=float, metavar="MINUTES")
+    parser.add_argument("--no-sanitizers", action="store_true")
+    parser.add_argument("--stop", action="store_true")
     args = parser.parse_args()
     servers, clients = args.servers.split(","), args.clients.split(",")
+    raise_open_files()
+    if args.soak is not None:
+        if args.short or args.tiny:
+            sys.exit("check.py: --soak runs the short scenario, round after round")
+        soak(servers, clients, args.soak, args.seed, not args.no_sanitizers)
+        return
+    if args.stop:
+        if args.tiny:
+            sys.exit("check.py: --stop is run as it is, or --short")
+        stop_run(servers, clients[0], 500 if args.short else 5000, 3000 if args.short else 10000)
+        return
     if args.attack:
         if args.tiny:
             sys.exit("check.py: --attack is run as it is, or --short")
@@ -1114,11 +1506,11 @@ def main():
         front = TARGET / f"go-front{EXE}"
         run(["go", "build", "-o", str(front), "./front"], cwd=HERE / "go")
     size = "tiny" if args.tiny else "short" if args.short else "full"
-    requests, expects, _ = scenario(args.seed, size)
+    requests, _, _ = scenario(args.seed, size)
     failed = False
     for server in servers:
         for client in clients:
-            problems, _ = pair(server, client, programs, requests, expects, size, front)
+            problems, _ = pair(server, client, programs, requests, size, front)
             if problems:
                 failed = True
                 print(f"{server} <- {client}: {len(problems)} wrong", flush=True)

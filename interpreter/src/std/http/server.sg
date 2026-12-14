@@ -91,7 +91,7 @@ public struct HttpServer<A> where A : IHttpApplication {
         var listeners = new shared locked HttpListeners { tcp = List<HttpTcpListening>(), unix = List<HttpUnixListening>(), ports = List<int>(), running = false }
         var core = new shared HttpServerCore {
             app = app, options = options, stopping = CancellationSource(), closing = CancellationSource(), cut = CancellationSource(), ended = CancellationSource(),
-            ids = atomic 0, limit = limit, open = atomic 0, refused = atomic 0, aborted = atomic 0, listeners = listeners
+            ids = atomic 0, counts = new shared HttpServerCounts { limit = limit, open = atomic 0, refused = atomic 0, aborted = atomic 0 }, listeners = listeners
         }
         return HttpServer { core = core }
     }
@@ -128,18 +128,18 @@ public struct HttpServer<A> where A : IHttpApplication {
     // How many connections the listeners keep open at once: `maxConnections` within what the
     // system allows, or what it allows.
     public long connectionLimit(read this) {
-        return this.core.limit
+        return this.core.counts.limit
     }
 
     // How many connections were closed as they came, the limit reached.
     public long refusedConnections(read this) {
-        return this.core.refused.load()
+        return this.core.counts.refused.load()
     }
 
     // How many requests were left unanswered because their client went, as nginx counts its 499
     // (choice 3436).
     public long abortedRequests(read this) {
-        return this.core.aborted.load()
+        return this.core.counts.aborted.load()
     }
 
     // The ports the server listens at for TCP, in the order of `listen`: the one the system chose
@@ -238,13 +238,17 @@ struct HttpServerCore<A> where A : IHttpApplication {
     CancellationSource ended
     // The number of the last connection.
     atomic long ids
+    shared HttpServerCounts counts
+    shared locked HttpListeners listeners
+}
+
+struct HttpServerCounts {
     // The connections of the listeners: the most kept open at once, those open, those refused.
     long limit
     atomic long open
     atomic long refused
     // The requests whose client went before they were answered.
     atomic long aborted
-    shared locked HttpListeners listeners
 }
 
 struct HttpListeners {
@@ -340,11 +344,11 @@ async void httpTakeUnixUntil<A>(shared HttpServerCore<A> core, HttpUnixListening
 // Whether a connection a listener took is kept: one more open, or one more refused past the
 // limit.
 bool httpRoom<A>(shared HttpServerCore<A> core) where A : IHttpApplication {
-    if core.open.fetchAdd(1) < core.limit {
+    if core.counts.open.fetchAdd(1) < core.counts.limit {
         return true
     }
-    _ = core.open.fetchSub(1)
-    _ = core.refused.fetchAdd(1)
+    _ = core.counts.open.fetchSub(1)
+    _ = core.counts.refused.fetchAdd(1)
     return false
 }
 
@@ -353,7 +357,7 @@ struct HttpSlot<A> : IDisposable where A : IHttpApplication {
     shared HttpServerCore<A> core
 
     void dispose(ref this) {
-        _ = this.core.open.fetchSub(1)
+        _ = this.core.counts.open.fetchSub(1)
     }
 }
 
@@ -383,7 +387,7 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
     var ctx = HttpContext {
         request = HttpServerRequest { reading = reading, cell = share cell, pathStart = 0, pathEnd = 0, queryStart = 0, queryEnd = 0, decoded = null, formBytes = List<byte>(), formMarks = List<nint>(), formRead = false },
         response = HttpServerResponse { cell = share cell, headers = HttpHeaders() },
-        connection = info, aborted = given, stopping = core.stopping.token()
+        connection = info, server = HttpServerCounters { counts = share core.counts }, aborted = given, stopping = core.stopping.token()
     }
     while true {
         Result<bool, IoError> head = Ok(false)
@@ -434,7 +438,7 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
 void httpCountAborted<A>(shared HttpServerCore<A> core, ref HttpContext ctx) where A : IHttpApplication {
     ref ctx.response.cell as c {
         if !c.byServer && !core.cut.token().isCancelled() && c.writing.answer != HttpAnswerState.Answered {
-            _ = core.aborted.fetchAdd(1)
+            _ = core.counts.aborted.fetchAdd(1)
         }
     }
 }
@@ -548,12 +552,35 @@ public struct HttpContext {
     public HttpServerRequest request
     public HttpServerResponse response
     public HttpConnectionInfo connection
+    // What the server counts, as `HttpServer` reads it (choice 3475): an application answers its
+    // own `/stats` with it.
+    public HttpServerCounters server
     // Cancelled when the request is not to be served any longer: the server stopped and its time
     // ran out.
     public CancellationToken aborted
     // Cancelled when the server begins to stop: an answer that goes on as long as its client stays
     // ends then.
     public CancellationToken stopping
+}
+
+// What a server counts while it serves, read by its requests.
+public struct HttpServerCounters {
+    shared HttpServerCounts counts
+
+    // How many connections the listeners keep open at once.
+    public long connectionLimit(read this) {
+        return this.counts.limit
+    }
+
+    // How many connections were closed as they came, the limit reached.
+    public long refusedConnections(read this) {
+        return this.counts.refused.load()
+    }
+
+    // How many requests were left unanswered because their client went.
+    public long abortedRequests(read this) {
+        return this.counts.aborted.load()
+    }
 }
 
 // The request where it lies in the block of its connection, with nothing copied.

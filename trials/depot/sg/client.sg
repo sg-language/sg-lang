@@ -5,10 +5,13 @@
 // each writes to its model.
 //
 //     client BASE SCENARIO OUT [--ca FILE] [--brief]
+//     client BASE --load N TARGET OUT
 //
 // BASE is the origin each target is put on, `http://127.0.0.1:PORT` or `https://127.0.0.1:PORT`; a
 // target that is an address itself is asked as it is. `--ca` trusts the roots of a file of PEM in
 // place of the system's; `--brief` gives a read and a connect 2 s, for the server that attacks.
+// `--load` asks `GET TARGET` N times at once, each on a connection of its own, opened in waves of
+// 100, and writes a line for each: its index, its status and its body, or `E` and its error.
 
 // A piece of a body: bytes as they are, or `length` bytes of the generator from `seed`.
 struct Piece : IClonable {
@@ -268,12 +271,58 @@ async Result<void, IoError> drive(string base, HttpClientOptions options, List<L
     return await File.writeTextAsync(out, text)
 }
 
-const string Usage = "usage: client BASE SCENARIO OUT [--ca FILE] [--brief]"
+// One request of the load: its line of the output.
+async string askOnce(shared HttpClient api, Url url, nint index) {
+    var message = HttpRequestMessage(HttpMethod.Get, url)
+    var answer = match await api.sendAsync(message, CancellationToken.None) {
+        Ok(answer) => answer
+        Error(e) => return $"{index}\tE\t{words(e)}\n".toString()
+    }
+    var status = answer.status()
+    return match await answer.readAllTextAsync(CancellationToken.None) {
+        Ok(text) => $"{index}\t{status}\t{words(text)}\n".toString()
+        Error(e) => $"{index}\tE\tthe body failed: {words(e)}\n".toString()
+    }
+}
+
+async Result<void, IoError> load(string base, nint count, string target, string out) {
+    var options = HttpClientOptions { addresses = AddressPolicy.Any, timeout = 0, maxConnectionsPerOrigin = (int)count }
+    var api = new shared HttpClient(options)
+    var address = $"{base}{target}".toString()
+    var url = Url.parse(address) ?? panic($"not an address: {address}")
+    var running = List<Task<string>>()
+    for index in 0..count {
+        // A burst past the queue the system keeps for a listener (128 on macOS) would lose
+        // connections at any server.
+        if index > 0 && index % 100 == 0 {
+            await Task.delay(20)
+        }
+        running.add(askOnce(share api, url.clone(), index))
+    }
+    var text = string.withCapacity(65536)
+    for line in await Task.whenAll(running) {
+        text.write(line)
+    }
+    return await File.writeTextAsync(out, text)
+}
+
+const string Usage = "usage: client BASE SCENARIO OUT [--ca FILE] [--brief] | client BASE --load N TARGET OUT"
 
 void main(List<string> args) {
     if args.length() < 3 {
         printError(Usage)
         exit(2)
+    }
+    if args[1] == "--load" {
+        if args.length() != 5 || nint.parse(args[2]) is not Ok(count) || count < 1 {
+            printError(Usage)
+            exit(2)
+        }
+        if load(args[0].clone(), count, args[3].clone(), args[4].clone()).wait() is Error(e) {
+            printError($"client: {e}".toString())
+            exit(1)
+        }
+        return
     }
     var options = HttpClientOptions { addresses = AddressPolicy.Any, timeout = 0 }
     nint at = 3
