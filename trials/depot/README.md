@@ -7,11 +7,15 @@ requests made from a seed, and every answer held to a model in Python (choices 3
 and its bodies sent from a stream, against the servers and clients the two other languages are written with.
 
 ```
-server PORT DIR             # serves at 127.0.0.1:PORT, its blobs kept in DIR
-client PORT SCENARIO OUT    # sends what SCENARIO asks of the server at PORT, writes what came into OUT
-python3 trials/depot/check.py [--short | --tiny] [--servers sg,sg-i,go,rust] [--clients sg,sg-i,go,rust] [--seed N]
+server PORT DIR                        # serves at 127.0.0.1:PORT, its blobs kept in DIR
+client BASE SCENARIO OUT [--ca FILE]   # sends what SCENARIO asks of the server at BASE, writes what came into OUT
+python3 trials/depot/check.py [--short | --tiny] [--https] [--servers sg,sg-i,go,rust] [--clients sg,sg-i,go,rust] [--seed N]
 python3 trials/depot/check.py --attack [--short] [--servers sg,go,rust]
+python3 trials/depot/check.py --hostile [--short] [--clients sg,sg-i,go,rust]
 ```
+
+`BASE` is `http://127.0.0.1:PORT`, or `https://127.0.0.1:PORT` with `--ca`, the file of PEM of the root the
+client trusts alone; a target of the scenario that is an address itself is asked as it is.
 
 The server ends at `SIGTERM` or Ctrl-C with 0, once what it serves has ended. Nothing is measured here yet
 (choice 3448): the client's runs and the servers are ready for it, as they were written.
@@ -140,3 +144,51 @@ Rust's servers keep the limits they have by default (3456). With `--short` SG's 
 30 s and an idle connection of 130 s, opens 1,000 connections at once and sends a blob of 1 GB. `cargo test`
 (`the_depot_stands`) runs `--attack --short` on SG's server compiled, when Go and Python are there; a night of
 `fuzz/night.sh` over all its targets ends with the whole attack on the three.
+
+## Over HTTPS
+
+SG has no server of TLS yet, so `go/front` takes HTTPS before a server (choice 3467):
+
+```
+front PORT BACKEND CA   # takes HTTPS at 127.0.0.1:PORT, hands each connection's bytes to 127.0.0.1:BACKEND
+```
+
+It makes a root of its own when it starts, writes it to `CA` and serves a certificate for `127.0.0.1` signed by it.
+A close of the server's is handed on with `close_notify`, a reset as a reset, and a client that closes its side has
+the server's side closed. `check.py --https` puts a front before each server and has each client ask it, trusting
+that root alone: the client in SG through `TlsClientOptions.roots`, Go's through `RootCAs`, Rust's, on rustls,
+through `add_root_certificate`. `/stats` is asked of the server itself.
+
+## The server that attacks the clients
+
+`go/hostile` is a server that answers what a careful server never does, on raw sockets (choices 3466, 3467):
+
+```
+hostile CA [--brief]
+```
+
+- each limit of SG's client at its edge and one byte past it: a head of 64 KB, its line ends counted, 100 headers,
+  trailers of 64 KB, and a head that never ends;
+- heads that break HTTP: a status that is not three digits or below 100, a version of 2.0, a line that is not HTTP,
+  a length and chunks together, two lengths, a length that is negative or too large, a coding not known, line ends
+  of `\n` alone and mixed, a folded line, a NUL, a space before a colon, and a thousand answers of 1xx;
+- bodies that lie: one cut short, one longer than its length, a 204 with a body, chunks that are not chunks, one read
+  to the close, one that never ends, and gzip of 1 GB of zeros;
+- a server that says nothing, or a head and a body a byte every 130 ms, or a head a byte a second for ever;
+  connections reset in a head and in a body, and closed before an answer;
+- over TLS: a certificate for another name, expired, not yet valid, from a root not trusted, of 300 KB, a server of
+  TLS 1.1 alone, a handshake answered with nothing or with an answer of HTTP, and an answer read to the close cut
+  without `close_notify`.
+
+It writes its root to `CA` and a line for each case: its address, the address of a plain request to ask after it,
+and a regular expression of what SG's client does by its documents. `check.py --hostile` makes a session of each
+case, the case and then the plain request, runs each client on it, and prints a table of what each did, with what
+the server saw of each connection: that the client went and when, sent more on a connection whose answer was
+broken, asked again on one whose answer was whole, was held to the cut, or the alert of TLS it sent. SG's client is
+held to its documents and to answering each plain request. The clients of Go and Rust are as they come, with no time
+limit, and SG's has none on a call (`timeout` 0, for the gigabyte of the scenario), so a case that would hold a
+client for ever is cut after 40 s. With `--short` SG's client is given `--brief`, 2 s for a read and for
+connecting, the server cuts after 8 s, and the run takes about 10 s a client. `cargo test`
+(`the_depot_clients_stand`) runs `--hostile --short` on SG's client compiled, and the tiny scenario over HTTPS with
+SG's server and client, when Go and Python are there.
+

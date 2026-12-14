@@ -847,6 +847,8 @@ struct State {
     /// A task under a `TaskGroup` panicked (choice 2634): the run ends with 1.
     panicked: bool,
     running: usize,
+    /// When the fiber that runs was given the turn.
+    turn_at: Instant,
     next_fiber: usize,
     /// The fibers whose wait is over, in the order they get the turn.
     ready: VecDeque<usize>,
@@ -952,6 +954,7 @@ impl Sched {
         let state = State {
             panicked: false,
             running: 0,
+            turn_at: Instant::now(),
             next_fiber: 1,
             ready: VecDeque::new(),
             timers: BTreeMap::new(),
@@ -984,6 +987,7 @@ impl Sched {
     /// Gives the turn to fiber `next` and wakes it.
     fn give(state: &mut State, next: usize) {
         state.running = next;
+        state.turn_at = Instant::now();
         if let Some(waker) = state.wakers.get(&next) {
             waker.notify_one();
         }
@@ -1089,26 +1093,53 @@ impl Sched {
                 std::thread::sleep(due - now);
             }
             state.now = key.0;
-            match timer {
-                Timer::Delay { task, token } => {
-                    let value = match &token {
-                        Some(source) => {
-                            if let Some(source) = source.upgrade() {
-                                source.borrow_mut().delays.retain(|other| *other != key);
-                            }
-                            ok(Value::Void)
+            Self::fire(state, key, timer);
+        }
+    }
+
+    /// The timers whose time has come by the clock, each ended as `next` ends one. The sockets
+    /// and threads done by then are seen first, so that what has come is read before a time
+    /// runs out on it.
+    fn fire_due(state: &mut State) {
+        let now = Instant::now();
+        let due = state.timers.iter().next().is_some_and(|(key, (earliest, _))| Self::due(state, key.0, *earliest) <= now);
+        if !due {
+            return;
+        }
+        if !state.outside.is_empty() || state.hang_ups.iter().any(|watch| !watch.hidden) {
+            Self::wait_outside(state, Some(Duration::ZERO));
+        }
+        while let Some((&key, &(earliest, _))) = state.timers.iter().next() {
+            if Self::due(state, key.0, earliest) > now {
+                return;
+            }
+            let (_, timer) = state.timers.remove(&key).expect("just seen");
+            state.now = state.now.max(key.0);
+            Self::fire(state, key, timer);
+        }
+    }
+
+    /// Ends a timer whose time has come.
+    fn fire(state: &mut State, key: (u64, u64), timer: Timer) {
+        match timer {
+            Timer::Delay { task, token } => {
+                let value = match &token {
+                    Some(source) => {
+                        if let Some(source) = source.upgrade() {
+                            source.borrow_mut().delays.retain(|other| *other != key);
                         }
-                        None => Value::Void,
-                    };
-                    if let Some(task) = task.upgrade() {
-                        Self::end_timer(state, &task, value);
+                        ok(Value::Void)
                     }
+                    None => Value::Void,
+                };
+                if let Some(task) = task.upgrade() {
+                    Self::end_timer(state, &task, value);
                 }
-                Timer::Cancel(source) => {
-                    if let Some(source) = source.upgrade() {
-                        source.borrow_mut().clock = None;
-                        Self::cancel(state, &source);
-                    }
+            }
+            Timer::Cancel(source) => {
+                if let Some(source) = source.upgrade() {
+                    source.borrow_mut().clock = None;
+                    Self::cancel(state, &source);
                 }
             }
         }
@@ -4461,6 +4492,12 @@ pub(crate) fn group_digits(count: u64) -> String {
 /// `Atomic.spinLoop()` gives it at once.
 const ATOMICS_PER_TURN: u64 = 64;
 
+/// How long a fiber keeps the turn while its operations on sockets are done without a wait,
+/// what it reads having come and what it writes taken, before the turn goes to the next fiber
+/// that is ready: a remote that sends as fast as it is read holds up no other task, as on the
+/// threads of compiled code.
+const SOCKET_SLICE: Duration = Duration::from_millis(10);
+
 /// The functions `call_expr` makes itself; every other plain call is of a function of the
 /// program.
 const BUILT_IN_CALLS: [&str; 8] = ["print", "printError", "panic", "notImplemented", "exit", "assert", "same", "swap"];
@@ -5678,6 +5715,21 @@ impl<'a, 'e> Interp<'a, 'e> {
         self.io.sched.hand(state, self.me, next)
     }
 
+    /// An operation on a socket done without a wait: once the fiber has had the turn for
+    /// `SOCKET_SLICE`, the timers whose time has come by the clock end, though fibers are ready,
+    /// and the turn goes to the next fiber that is ready. A program without sockets never comes
+    /// here, and its output stays the same on every run.
+    fn socket_done(&mut self) -> Res<()> {
+        let mut state = self.io.sched.lock();
+        if state.turn_at.elapsed() >= SOCKET_SLICE {
+            Sched::fire_due(&mut state);
+            drop(state);
+            self.pass_turn()?;
+            self.io.sched.lock().turn_at = Instant::now();
+        }
+        Ok(())
+    }
+
     /// The tasks of `Task.run` that have not run start now, as they would on threads of their
     /// own in compiled code, and each runs until it waits. Gives whether one started.
     fn start_lazy(&mut self) -> Res<bool> {
@@ -5941,6 +5993,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                     };
                     match taken {
                         Ok(stream) => {
+                            self.socket_done()?;
                             return Ok(match stream.set_nonblocking(true) {
                                 Ok(()) => ok(Value::Socket(Rc::new(stream))),
                                 Err(error) => io_failed(error),
@@ -5973,6 +6026,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                         Ok(got) => {
                             self.read_from(fd);
                             cells.put_bytes(&bytes[..got]);
+                            self.socket_done()?;
                             return Ok(ok(Value::Int(IntTy::Nint, got as i128)));
                         }
                         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -6014,6 +6068,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                         Err(error) => return Ok(io_failed(error)),
                     }
                 }
+                self.socket_done()?;
                 Ok(ok(Value::Void))
             }
         }
@@ -11499,7 +11554,10 @@ impl<'a, 'e> Interp<'a, 'e> {
                         None => socket.send(&bytes),
                     };
                     match sent {
-                        Ok(_) => break ok(Value::Void),
+                        Ok(_) => {
+                            self.socket_done()?;
+                            break ok(Value::Void);
+                        }
                         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                             if self.wait_for(Outside::Socket(fd(), true), source.as_ref(), at)? {
                                 break failed(io_cancelled());
@@ -11527,6 +11585,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                             cells.put_bytes(&block[..got]);
                             let [v6, high, low, port, scope] = crate::net::bits_of(from);
                             put(&values[2], &[got as u64, v6, high, low, port, scope]);
+                            self.socket_done()?;
                             break ok(Value::Void);
                         }
                         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -12451,6 +12510,8 @@ impl<'a, 'e> Interp<'a, 'e> {
                     net.block.drain(..net.at);
                     net.at = 0;
                     net.block.extend_from_slice(&bytes[..got]);
+                    drop(held);
+                    self.socket_done()?;
                     return Ok(Ok(false));
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {

@@ -4,7 +4,11 @@
 // as `../README.md` describes it. Go's and Rust's clients do the same, and `../check.py` holds what
 // each writes to its model.
 //
-//     client PORT SCENARIO OUT
+//     client BASE SCENARIO OUT [--ca FILE] [--brief]
+//
+// BASE is the origin each target is put on, `http://127.0.0.1:PORT` or `https://127.0.0.1:PORT`; a
+// target that is an address itself is asked as it is. `--ca` trusts the roots of a file of PEM in
+// place of the system's; `--brief` gives a read and a connect 2 s, for the server that attacks.
 
 // A piece of a body: bytes as they are, or `length` bytes of the generator from `seed`.
 struct Piece : IClonable {
@@ -110,7 +114,8 @@ string sent(read List<Piece> pieces) {
 async string ask(read shared HttpClient api, read string base, int session, nint index, Request request) {
     var line = string.withCapacity(256)
     line.write($"{session}\t{index}\t")
-    var url = Url.parse($"{base}{request.target}".toString()) ?? panic($"not an address: {request.target}")
+    var address = request.target.startsWith("http") ? request.target.clone() : $"{base}{request.target}".toString()
+    var url = Url.parse(address) ?? panic($"not an address: {address}")
     var message = HttpRequestMessage(request.method.clone(), url)
     for header in read request.headers {
         var colon = header.indexOf(": ") ?? panic($"not a header: {header}")
@@ -240,9 +245,8 @@ List<List<Request>> readScenario(read string text) {
     return sessions
 }
 
-async Result<void, IoError> drive(int port, List<List<Request>> sessions, string out) {
-    var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, timeout = 0 })
-    var base = $"http://127.0.0.1:{port}".toString()
+async Result<void, IoError> drive(string base, HttpClientOptions options, List<List<Request>> sessions, string out) {
+    var api = new shared HttpClient(options)
     var running = List<Task<string>>()
     var session = 0
     sessions.reverse()
@@ -258,12 +262,34 @@ async Result<void, IoError> drive(int port, List<List<Request>> sessions, string
     return await File.writeTextAsync(out, text)
 }
 
-const string Usage = "usage: client PORT SCENARIO OUT"
+const string Usage = "usage: client BASE SCENARIO OUT [--ca FILE] [--brief]"
 
 void main(List<string> args) {
-    if args.length() != 3 || int.parse(args[0]) is not Ok(port) {
+    if args.length() < 3 {
         printError(Usage)
         exit(2)
+    }
+    var options = HttpClientOptions { addresses = AddressPolicy.Any, timeout = 0 }
+    nint at = 3
+    while at < args.length() {
+        if args[at] == "--brief" {
+            options.connectTimeout = 2000
+            options.connection.idleTimeout = 2000
+        } else if args[at] == "--ca" && at + 1 < args.length() {
+            at += 1
+            var pem = match File.readText(args[at]) {
+                Ok(pem) => pem
+                Error(e) => {
+                    printError($"client: {args[at]}: {e}".toString())
+                    exit(1)
+                }
+            }
+            options.tls.roots = Roots.fromPem(pem) ?? panic($"client: no roots in {args[at]}")
+        } else {
+            printError(Usage)
+            exit(2)
+        }
+        at += 1
     }
     var text = match File.readText(args[1]) {
         Ok(text) => text
@@ -272,7 +298,7 @@ void main(List<string> args) {
             exit(1)
         }
     }
-    if drive(port, readScenario(text), args[2].clone()).wait() is Error(e) {
+    if drive(args[0].clone(), options, readScenario(text), args[2].clone()).wait() is Error(e) {
         printError($"client: {e}".toString())
         exit(1)
     }

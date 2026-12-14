@@ -2,18 +2,25 @@
 """The trial of `depot` (choices 3444-3450): the requests of a scenario made from a seed, sent by the client of
 each language to the server of each, every answer held to the model below.
 
-    python3 trials/depot/check.py [--short | --tiny] [--servers sg,go,rust] [--clients sg,go,rust] [--seed N]
+    python3 trials/depot/check.py [--short | --tiny] [--https] [--servers sg,go,rust] [--clients sg,go,rust] [--seed N]
     python3 trials/depot/check.py --attack [--short] [--servers sg,go,rust]
+    python3 trials/depot/check.py --hostile [--short] [--clients sg,go,rust]
 
 The builds are `sg` (compiled), `sg-i` (interpreted), `go` and `rust`. `--short` is four sessions of 60 requests,
 bodies of up to 3 MB; `--tiny`, the run of `cargo test` for the interpreted ones, two sessions of 40, bodies of up
 to 256 KB. Without either: 32 sessions of 300, bodies of up to 64 MB, and one session that sends 1 GB and reads
-it back. What each pair does wrong is printed, and the exit code is 1.
+it back. What each pair does wrong is printed, and the exit code is 1. `--https` puts the front of `go/front` before
+each server (choice 3467), and each client asks it over HTTPS, trusting the root it makes alone.
 
 `--attack` runs the attack of `go/attack` on each server instead (choices 3456-3458), and prints what each did in a
 table: SG's server is held to what its documents say, and each server to standing it, answering a plain request
 between the parts, holding no more descriptors after it than before, and ending at SIGTERM with 0. With
 `--short` SG's server is given the short limits of `server --brief`; Go's and Rust's are as they come.
+
+`--hostile` runs each client against the server of `go/hostile` instead (choices 3466, 3467), a session for each of
+its cases, the case and then a plain request, and prints what each client did in a table: SG's client is held to
+what its documents say and to answering the plain request after each case. With `--short` SG's client is given 2 s
+for a read and for connecting, and a case that would hold a client for ever is cut after 8 s, where it is 40.
 """
 
 import argparse
@@ -24,6 +31,7 @@ import http.client
 import json
 import os
 import random
+import re
 import shutil
 import signal
 import socket
@@ -750,7 +758,7 @@ def decoded(body):
 CLOSES_ON_UNREAD = {"rust"}
 
 
-def pair(server, client, programs, requests, expects, size):
+def pair(server, client, programs, requests, expects, size, front=None):
     """Runs one pair: the problems found, as lines, and how many requests were reset as `CLOSES_ON_UNREAD` says."""
     work = TARGET / f"{server}-{client}"
     shutil.rmtree(work, ignore_errors=True)
@@ -767,6 +775,12 @@ def pair(server, client, programs, requests, expects, size):
                                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if WINDOWS else 0)
     problems = []
     resets = uncertain = 0
+    base, trust, fronting = f"http://127.0.0.1:{port}", [], None
+    if front is not None:
+        front_port = free_port()
+        ca = work / "front-ca.pem"
+        fronting = subprocess.Popen([str(front), str(front_port), str(port), str(ca)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        base, trust = f"https://127.0.0.1:{front_port}", ["--ca", str(ca)]
     # A body the server answered with an error is one it may not have read to its end, and the connection it came
     # on may be closed after it; the sessions share the client's connections, so the request reset may be any
     # session's, but each such close resets one request at most.
@@ -774,10 +788,12 @@ def pair(server, client, programs, requests, expects, size):
     try:
         if not wait_for(port, process, 60):
             return [f"the server did not listen at {port}: {(work / 'server.log').read_text(errors='replace')[-2000:]}"], 0
+        if fronting is not None and not wait_for(front_port, fronting, 30):
+            return ["the front did not listen"], 0
         out = work / "answers.tsv"
         started = time.monotonic()
         try:
-            done = subprocess.run(programs[(client, "client")] + [str(port), str(path), str(out)], capture_output=True, timeout=7200 if size == "full" else 600)
+            done = subprocess.run(programs[(client, "client")] + [base, str(path), str(out)] + trust, capture_output=True, timeout=7200 if size == "full" else 600)
         except subprocess.TimeoutExpired:
             return ["the client did not end in its time"], 0
         took = time.monotonic() - started
@@ -844,8 +860,12 @@ def pair(server, client, programs, requests, expects, size):
                 if h.hexdigest() != sha:
                     problems.append(f"the file {name} is not the model's")
         said = f", {resets} reset after a body it did not read" if resets else ""
-        print(f"  {server} <- {client}: {sum(len(rs) for rs in requests)} requests in {took:.1f} s{said}", flush=True)
+        over = " over HTTPS" if front is not None else ""
+        print(f"  {server} <- {client}{over}: {sum(len(rs) for rs in requests)} requests in {took:.1f} s{said}", flush=True)
     finally:
+        if fronting is not None:
+            fronting.kill()
+            fronting.wait()
         stop(process, work, problems)
         log.close()
     return problems, resets
@@ -948,12 +968,131 @@ def attack(servers, brief):
     print(f"depot: {len(servers)} servers stood the attack")
 
 
+# ---- the server that attacks the clients
+
+def summary(line):
+    """What a client wrote for one request, in a few words: `E` and its error, or the status and the body."""
+    fields = line.rstrip("\n").split("\t")
+    if len(fields) != 6:
+        return f"a line that is not six fields: {line[:80]!r}"
+    _, _, status, ctype, body, _ = fields
+    if status == "E":
+        return f"E {ctype[:160]}"
+    if body.startswith("(the body failed"):
+        return f"{status} {body[:160]}"
+    if body.startswith("h"):
+        return f"{status} {int(body.split('.')[1]) >> 20} MB"
+    data = base64.b64decode(body[1:])
+    if len(data) <= 40:
+        return f"{status} {data.decode(errors='replace')!r}"
+    return f"{status} {len(data)} bytes"
+
+
+def hostiled(client, programs, hostile, brief):
+    """Runs one client against the hostile server: {case: (what it did, what was seen, ok)} and the problems."""
+    work = TARGET / f"hostile-{client}"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True)
+    ca = work / "ca.pem"
+    process = subprocess.Popen([str(hostile), str(ca)] + (["--brief"] if brief else []), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    cases = []
+    while True:
+        line = process.stdout.readline()
+        if not line:
+            process.kill()
+            return {}, ["the hostile server ended before it was ready"]
+        if line.strip() == "ready":
+            break
+        _, name, url, plain, expect = line.rstrip("\n").split("\t")
+        cases.append((name, url, plain, expect))
+    path = work / "scenario.tsv"
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        for s, (_, url, plain, _) in enumerate(cases):
+            f.write(f"{s}\tGET\t{url}\t-\t-\n{s}\tGET\t{plain}\t-\t-\n")
+    out = work / "answers.tsv"
+    sg = client in ("sg", "sg-i")
+    argv = programs[(client, "client")] + ["http://127.0.0.1:1", str(path), str(out), "--ca", str(ca)] + (["--brief"] if brief and sg else [])
+    problems, results = [], {}
+    started = time.monotonic()
+    try:
+        done = subprocess.run(argv, capture_output=True, timeout=600)
+        if done.returncode != 0:
+            problems.append(f"the client ended with {done.returncode}: {done.stderr.decode(errors='replace')[-2000:]}")
+    except subprocess.TimeoutExpired:
+        problems.append("the client did not end in its time")
+    took = time.monotonic() - started
+    seen, _ = process.communicate(input="", timeout=60)
+    observed = {}
+    for line in seen.splitlines():
+        fields = line.split("\t")
+        if fields[0] == "seen" and len(fields) == 3:
+            observed[fields[1]] = fields[2]
+    lines = out.read_text(encoding="utf-8").splitlines() if out.exists() else []
+    answers = {}
+    for line in lines:
+        fields = line.split("\t")
+        answers[(int(fields[0]), int(fields[1]))] = line
+    for s, (name, _, _, expect) in enumerate(cases):
+        got = summary(answers[(s, 0)]) if (s, 0) in answers else "no line"
+        after = summary(answers[(s, 1)]) if (s, 1) in answers else "no line"
+        what = observed.get(name, "-")
+        ok = True
+        if sg:
+            whole = f"{got} // {what}"
+            if expect and not re.search(expect, whole):
+                ok = False
+                problems.append(f"{name}: {whole}, its documents /{expect}/")
+            if after != f"200 'plain {name}'" and not after.startswith("200 'took"):
+                ok = False
+                problems.append(f"{name}: the plain request after it: {after}")
+        results[name] = (got, what, ok, after)
+    print(f"  {client}: {len(cases)} cases in {took:.1f} s", flush=True)
+    return results, problems
+
+
+def hostile_run(clients, brief):
+    programs = build(sorted(set(clients)))
+    hostile = TARGET / f"go-hostile{EXE}"
+    run(["go", "build", "-o", str(hostile), "./hostile"], cwd=HERE / "go")
+    results, failed = {}, False
+    for client in clients:
+        cases, problems = hostiled(client, programs, hostile, brief)
+        results[client] = cases
+        if problems:
+            failed = True
+            print(f"{client}: {len(problems)} wrong", flush=True)
+            for p in problems[:60]:
+                print(f"    {p}", flush=True)
+    names = []
+    for cases in results.values():
+        for name in cases:
+            if name not in names:
+                names.append(name)
+    print("\n| Case | " + " | ".join(clients) + " |")
+    print("|---|" + "---|" * len(clients))
+    for name in names:
+        cells = []
+        for client in clients:
+            got, what, ok, after = results[client].get(name, ("-", "-", True, "-"))
+            cell = f"{got} // {what}".replace("|", "/")
+            if not after.startswith("200"):
+                cell += f" // after: {after}"
+            cells.append(cell if ok else f"**{cell}**")
+        print(f"| {name} | " + " | ".join(cells) + " |")
+    print()
+    if failed:
+        sys.exit(1)
+    print(f"depot: {len(clients)} clients met the hostile server")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sizes = parser.add_mutually_exclusive_group()
     sizes.add_argument("--short", action="store_true")
     sizes.add_argument("--tiny", action="store_true")
     parser.add_argument("--attack", action="store_true")
+    parser.add_argument("--hostile", action="store_true")
+    parser.add_argument("--https", action="store_true")
     parser.add_argument("--servers", default="sg,go,rust")
     parser.add_argument("--clients", default="sg,go,rust")
     parser.add_argument("--seed", type=int, default=7)
@@ -964,13 +1103,22 @@ def main():
             sys.exit("check.py: --attack is run as it is, or --short")
         attack(servers, args.short)
         return
+    if args.hostile:
+        if args.tiny:
+            sys.exit("check.py: --hostile is run as it is, or --short")
+        hostile_run(clients, args.short)
+        return
     programs = build(sorted(set(servers) | set(clients)))
+    front = None
+    if args.https:
+        front = TARGET / f"go-front{EXE}"
+        run(["go", "build", "-o", str(front), "./front"], cwd=HERE / "go")
     size = "tiny" if args.tiny else "short" if args.short else "full"
     requests, expects, _ = scenario(args.seed, size)
     failed = False
     for server in servers:
         for client in clients:
-            problems, _ = pair(server, client, programs, requests, expects, size)
+            problems, _ = pair(server, client, programs, requests, expects, size, front)
             if problems:
                 failed = True
                 print(f"{server} <- {client}: {len(problems)} wrong", flush=True)
@@ -978,7 +1126,8 @@ def main():
                     print(f"    {p}", flush=True)
     if failed:
         sys.exit(1)
-    print(f"depot: {len(servers)} servers x {len(clients)} clients held to the model")
+    over = " over HTTPS" if front is not None else ""
+    print(f"depot: {len(servers)} servers x {len(clients)} clients held to the model{over}")
 
 
 if __name__ == "__main__":

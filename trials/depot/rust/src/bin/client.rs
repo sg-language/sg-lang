@@ -2,7 +2,7 @@
 //! a task for each session of the scenario, its requests one after another, each body read from its
 //! pieces as it is sent; what came back is written for `../../check.py` to hold to its model.
 //!
-//!     depot-client PORT SCENARIO OUT
+//!     depot-client BASE SCENARIO OUT [--ca FILE]
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -89,14 +89,23 @@ fn sent(list: &[Piece]) -> String {
     format!("{}.{length}", hex::encode(hash.finalize()))
 }
 
-fn words(e: impl std::fmt::Display) -> String {
-    format!("{e}").replace(['\t', '\n'], " ")
+// An error and each of its causes, the address reqwest names left out.
+fn words(e: reqwest::Error) -> String {
+    let e = e.without_url();
+    let mut text = format!("{e}");
+    let mut cause = std::error::Error::source(&e);
+    while let Some(c) = cause {
+        text.push_str(&format!(": {c}"));
+        cause = c.source();
+    }
+    text.replace(['\t', '\n'], " ")
 }
 
 async fn ask(client: &reqwest::Client, base: &str, session: usize, index: usize, r: Request) -> String {
     let mut line = format!("{session}\t{index}\t");
     let mut was_sent = "-".to_string();
-    let mut builder = client.request(r.method, format!("{base}{}", r.target));
+    let address = if r.target.starts_with("http") { r.target.clone() } else { format!("{base}{}", r.target) };
+    let mut builder = client.request(r.method, address);
     for (name, value) in &r.headers {
         builder = builder.header(name, value);
     }
@@ -112,7 +121,7 @@ async fn ask(client: &reqwest::Client, base: &str, session: usize, index: usize,
     }
     let mut answer = match builder.send().await {
         Ok(answer) => answer,
-        Err(e) => return format!("{line}E\t{}\t-\t{was_sent}\n", words(&e)),
+        Err(e) => return format!("{line}E\t{}\t-\t{was_sent}\n", words(e)),
     };
     let kind = answer.headers().get(CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("-").to_string();
     line.push_str(&format!("{}\t{kind}\t", answer.status().as_u16()));
@@ -129,7 +138,7 @@ async fn ask(client: &reqwest::Client, base: &str, session: usize, index: usize,
                 length += chunk.len() as u64;
             }
             Ok(None) => break,
-            Err(e) => return format!("{line}(the body failed: {})\t{was_sent}\n", words(&e)),
+            Err(e) => return format!("{line}(the body failed: {})\t{was_sent}\n", words(e)),
         }
     }
     if length <= SMALL_BODY {
@@ -182,16 +191,25 @@ fn read_scenario(text: &str) -> Vec<Vec<Request>> {
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().collect();
-    if args.len() != 4 {
-        eprintln!("usage: depot-client PORT SCENARIO OUT");
+    if args.len() != 4 && (args.len() != 6 || args[4] != "--ca") {
+        eprintln!("usage: depot-client BASE SCENARIO OUT [--ca FILE]");
         std::process::exit(2);
     }
     let text = std::fs::read_to_string(&args[2]).unwrap_or_else(|e| {
         eprintln!("depot-client: {}: {e}", args[2]);
         std::process::exit(1);
     });
-    let client = reqwest::Client::builder().no_proxy().pool_max_idle_per_host(100).build().expect("a client");
-    let base = format!("http://127.0.0.1:{}", args[1]);
+    let mut builder = reqwest::Client::builder().no_proxy().pool_max_idle_per_host(100);
+    if args.len() == 6 {
+        let pem = std::fs::read(&args[5]).unwrap_or_else(|e| {
+            eprintln!("depot-client: {}: {e}", args[5]);
+            std::process::exit(1);
+        });
+        let root = reqwest::Certificate::from_pem(&pem).expect("a root");
+        builder = builder.tls_built_in_root_certs(false).add_root_certificate(root);
+    }
+    let client = builder.build().expect("a client");
+    let base = args[1].clone();
     let mut running = Vec::new();
     for (session, requests) in read_scenario(&text).into_iter().enumerate() {
         let (client, base) = (client.clone(), base.clone());
