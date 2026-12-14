@@ -452,7 +452,7 @@ func plainCases() []hostileCase {
 		{name: "status-bad", expect: `^E the remote broke HTTP // gone`, serve: broken("HTTP/1.1 2OO OK\r\ncontent-length: 0\r\n\r\n")},
 		{name: "status-999", expect: `^999 'ok'`, serve: answer("HTTP/1.1 999 Odd\r\ncontent-length: 2\r\n\r\nok")},
 		{name: "status-099", expect: `^E the remote broke HTTP // gone`, serve: broken("HTTP/1.1 099 Odd\r\ncontent-length: 2\r\n\r\nok")},
-		{name: "not-http", expect: `^E the remote was silent past the time limit // gone`, serve: broken("SSH-2.0-OpenSSH_9.9\r\n")},
+		{name: "not-http", expect: `^E the remote broke HTTP // gone`, serve: broken("SSH-2.0-OpenSSH_9.9\r\n")},
 		{name: "version-2", expect: `^E the remote broke HTTP // gone`, serve: broken("HTTP/2.0 200 OK\r\ncontent-length: 2\r\n\r\nok")},
 		{name: "length-and-chunks", expect: `^E the remote broke HTTP // gone`, serve: broken("HTTP/1.1 200 OK\r\ncontent-length: 3\r\ntransfer-encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n")},
 		{name: "two-lengths", expect: `^E the remote broke HTTP // gone`, serve: broken("HTTP/1.1 200 OK\r\ncontent-length: 2\r\ncontent-length: 3\r\n\r\nok!")},
