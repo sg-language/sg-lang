@@ -489,7 +489,7 @@ struct HttpCell : IDisposable {
 
     // What follows the application's return: an answer not begun is 200 with no body, one begun is
     // ended; an error is 500 before an answer is begun, and cuts the connection after; a
-    // connection a limit closed is not answered. `false` when the connection is to close.
+    // connection a limit closed is not answered again. `false` when the connection is to close.
     async bool ended(ref this, Result<void, IoError> done) {
         this.inApp = false
         if this.gone() {
@@ -512,7 +512,8 @@ struct HttpCell : IDisposable {
             }
             return this.writing.open
         }
-        // A connection a limit closed, as a body too slow, is not answered.
+        // A connection a limit closed, as a body too slow, which was answered 408 if no answer had
+        // begun, is not answered again.
         if !this.writing.open {
             return false
         }
@@ -665,7 +666,8 @@ public struct HttpServerRequest {
     // body is read, as Kestrel reads it (choices 3428 and 3460): a read gives bytes of it as they
     // come, 0 at its end, held to `minBodyRate` (3435). The answer may be written between two
     // reads. A body past the limit gives `IoError.TooLong` and is answered 413 when no answer has
-    // begun, chunks that break HTTP `InvalidData`; a body slower than its rate gives `Cancelled`, a
+    // begun, chunks that break HTTP `InvalidData`; a body slower than its rate gives `Cancelled` and
+    // is answered 408 when no answer has begun, a
     // client that closed before its end `ConnectionReset`; each closes the connection and cancels
     // `ctx.aborted`. What is not read of it is let go of before the next request. A program that
     // wants the whole body reads it into a list of its own.

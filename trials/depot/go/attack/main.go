@@ -423,24 +423,26 @@ func smuggled() []attackCase {
 
 func slow() []attackCase {
 	var cases []attackCase
-	within := func(d time.Duration) string {
-		return fmt.Sprintf("closed at %s-%s s", seconds(d-d/10), seconds(d+2*time.Second))
+	within := func(ending string, d time.Duration) string {
+		return fmt.Sprintf("%s at %s-%s s", ending, seconds(d-d/10), seconds(d+2*time.Second))
 	}
+	// A head or a body too slow is answered 408, as Kestrel answers it; a connection that says
+	// nothing is closed.
 	for i := 0; i < 10; i++ {
-		cases = append(cases, attackCase{name: fmt.Sprintf("a head a byte at a time %d", i), want: within(limit.head), run: func() string {
+		cases = append(cases, attackCase{name: fmt.Sprintf("a head a byte at a time %d", i), want: within("408", limit.head), run: func() string {
 			return drip("GET /stats HTTP/1.1\r\nHost: depot\r\nX-Slow: ", 'a')
 		}})
 	}
 	for i := 0; i < 10; i++ {
-		cases = append(cases, attackCase{name: fmt.Sprintf("nothing said %d", i), want: within(limit.idle), run: func() string {
+		cases = append(cases, attackCase{name: fmt.Sprintf("nothing said %d", i), want: within("closed", limit.idle), run: func() string {
 			return drip("", 0)
 		}})
 	}
-	// About 8 bytes a second, far under 240: closed once the grace has passed and the bytes came
-	// slower than the rate over it.
+	// About 8 bytes a second, far under 240: answered 408 once the grace has passed and the bytes
+	// came slower than the rate over it.
 	for i := 0; i < 10; i++ {
 		head := fmt.Sprintf("PUT /blobs/atk-slow%d HTTP/1.1\r\nHost: depot\r\nContent-Length: 1000000\r\n\r\n", i)
-		cases = append(cases, attackCase{name: fmt.Sprintf("a body a byte at a time %d", i), want: fmt.Sprintf("closed at %s-%s s", seconds(limit.bodyGrace-limit.bodyGrace/10), seconds(limit.bodyGrace+3*time.Second)), run: func() string {
+		cases = append(cases, attackCase{name: fmt.Sprintf("a body a byte at a time %d", i), want: fmt.Sprintf("408 at %s-%s s", seconds(limit.bodyGrace-limit.bodyGrace/10), seconds(limit.bodyGrace+3*time.Second)), run: func() string {
 			return drip(head, 'b')
 		}})
 	}
