@@ -5,32 +5,66 @@
 // do: `body=text`, `big` (a body of 20,000 bytes, sent as pieces), `begin` or `begin=N` and
 // `parts=a,b` (a body sent in parts, in chunks or of a length), `parts` (the answer read 3 bytes
 // at a time), `skip` (the answer's body not read), `close` (`closeAfterAnswer` first),
-// `header=name` (a header the connection writes itself).
+// `header=name` (a header the connection writes itself), `huge` (a body of 1 MB, which waits for
+// `100 Continue`).
 
 // The remote: answer `i` comes once request `i` is written whole, `step` bytes at a read at most.
+// A head that says `expect: 100-continue` has `100 Continue` first. An answer that starts with
+// `early:` comes once the head of its request is written, with no `100 Continue`; with `deaf:` the
+// remote does not know `expect` and sends nothing until the body is written; with `broke:` it
+// comes once the head is written, and the write fails, as a server's reset breaks a send off.
 struct Remote : IStream {
     List<byte> input
     List<nint> ends
+    List<string> kinds
     nint at
     nint step
     List<byte> output
     nint asked
+    // Answers that come before their requests are written whole, and the `100 Continue`s sent.
+    nint early
+    List<byte> extra
+    nint extraAt
+    nint continued
+    // The head of a request to a `deaf:` answer is written, and its body not.
+    bool deafWaits
+    bool broke
     bool show
 
     public Remote create(read List<string> answers, nint step, bool show) {
         var input = List<byte>()
         var ends = List<nint>()
+        var kinds = List<string>()
         for answer in answers {
-            input.addAll(answer.asBytes())
+            var kind = ""
+            var text = answer[..]
+            for mark in (List<string> { "early:", "deaf:", "broke:" }) {
+                if answer.startsWith(mark) {
+                    text = answer[mark.length()..]
+                    kind = mark
+                }
+            }
+            input.addAll(text.asBytes())
             ends.add(input.length())
+            kinds.add(kind.clone())
         }
-        return Remote { input = input, ends = ends, at = 0, step = step, output = List<byte>(), asked = 0, show = show }
+        return Remote {
+            input = input, ends = ends, kinds = kinds, at = 0, step = step, output = List<byte>(), asked = 0, early = 0, extra = List<byte>(),
+            extraAt = 0, continued = 0, deafWaits = false, broke = false, show = show
+        }
     }
 
     public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        if this.extraAt < this.extra.length() {
+            nint n = buffer.length().min(this.step).min(this.extra.length() - this.extraAt)
+            buffer[0..n].copyFrom(this.extra[this.extraAt..this.extraAt + n])
+            this.extraAt += n
+            return Ok(n)
+        }
         nint end = 0
-        if this.asked > 0 && this.ends.length() > 0 {
-            end = this.ends[(this.asked - 1).min(this.ends.length() - 1)]
+        var asked = this.asked.max(this.early)
+        if asked > 0 && this.ends.length() > 0 {
+            end = this.ends[(asked - 1).min(this.ends.length() - 1)]
         }
         nint count = buffer.length().min(this.step).min(end - this.at).max(0)
         buffer[0..count].copyFrom(this.input[this.at..this.at + count])
@@ -39,12 +73,21 @@ struct Remote : IStream {
     }
 
     public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
-        return this.readBytes(ref buffer)
+        var n = try this.readBytes(ref buffer)
+        if n == 0 && this.deafWaits {
+            // A remote that waits for the body: the read ends when the token does.
+            _ = await Task.delay(60000, token)
+            return Error(IoError.Cancelled(Cancelled {}))
+        }
+        return Ok(n)
     }
 
     public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
         this.output.addAll(bytes)
         this.count()
+        if this.broke {
+            return Error(IoError.ConnectionReset)
+        }
         return Ok()
     }
 
@@ -57,6 +100,9 @@ struct Remote : IStream {
             this.output.addAll(piece)
         }
         this.count()
+        if this.broke {
+            return Error(IoError.ConnectionReset)
+        }
         return Ok()
     }
 
@@ -73,10 +119,12 @@ struct Remote : IStream {
     }
 
     // The requests written whole: a head without a body, a body of its length, or the last chunk.
+    // What comes for a head written alone: `100 Continue`, or an answer that comes early.
     void count(ref this) {
         var text = string.fromUtf8(this.output) ?? ""
         nint n = 0
         nint at = 0
+        this.deafWaits = false
         while true {
             var head = text[at..].indexOf("\r\n\r\n") ?? -1
             if head < 0 {
@@ -84,6 +132,17 @@ struct Remote : IStream {
             }
             var stop = at + head + 4
             var lines = text[at..stop]
+            var kind = n < this.kinds.length() ? this.kinds[n][..] : ""
+            if kind == "early:" || kind == "broke:" {
+                this.early = this.early.max(n + 1)
+                this.broke = kind == "broke:"
+            } else if lines.contains("expect: 100-continue") && n >= this.continued {
+                this.continued = n + 1
+                if kind != "deaf:" {
+                    this.extra.addAll("HTTP/1.1 100 Continue\r\n\r\n".asBytes())
+                }
+            }
+            this.deafWaits = kind == "deaf:"
             var length = lines.indexOf("content-length: ") ?? -1
             if length >= 0 {
                 var from = length + 16
@@ -99,6 +158,7 @@ struct Remote : IStream {
             if stop > text.length() {
                 break
             }
+            this.deafWaits = false
             n += 1
             at = stop
         }
@@ -176,6 +236,8 @@ async string scenario(read List<string> requests, read List<string> answers, nin
                 body.addAll(word[5..].asBytes())
             } else if word == "big" {
                 body = List<byte>.repeat('x', 20000)
+            } else if word == "huge" {
+                body = List<byte>.repeat('h', 1048576)
             } else if word == "begin" {
                 begun = true
             } else if word.startsWith("begin=") {
@@ -265,6 +327,20 @@ async string scenario(read List<string> requests, read List<string> answers, nin
     return log
 }
 
+// Runs a scenario the two async ways, which alone send `expect: 100-continue`: the first is shown.
+async void runAsync(read string title, read List<string> requests, read List<string> answers) {
+    if title.length() > 0 {
+        print($"{title}:")
+    }
+    var first = await scenario(requests, answers, 1 << 20, false, true, HttpClientConnectionOptions {})
+    print(first.trimEnd())
+    var other = await scenario(requests, answers, 1, false, false, HttpClientConnectionOptions {})
+    if other != first {
+        print("  way 1 reads otherwise:")
+        print(other.trimEnd())
+    }
+}
+
 // Runs a scenario the four ways: the first is shown, and the others are said to read the same.
 async void run(read string title, read List<string> requests, read List<string> answers, HttpClientConnectionOptions options = HttpClientConnectionOptions {}) {
     if title.length() > 0 {
@@ -352,8 +428,30 @@ async void main() {
         "GET /g header=trailer",
         "GET /h header=keep-alive",
         "GET /i header=proxy-connection",
+        "GET /k header=expect",
         "GET /j header=x-fine",
     }, List<string> { Ok5 })
+
+    await runAsync("a body of 1 MB, or of no length, goes after 100 Continue (async only)", List<string> {
+        "PUT /a huge",
+        "PATCH /b begin parts=one,two",
+        "PUT /c begin=3 parts=abc",
+    }, List<string> { Ok5, Ok5, Ok5 })
+    await runAsync("a final answer before 100 Continue: no body is sent, and the connection carries no more", List<string> {
+        "PUT /a huge",
+        "GET /b",
+    }, List<string> { "early:HTTP/1.1 413 Content Too Large\r\ncontent-length: 0\r\n\r\n", Ok5 })
+    await runAsync("", List<string> { "PATCH /c begin parts=one,two" }, List<string> { "early:HTTP/1.1 401 Unauthorized\r\ncontent-length: 2\r\n\r\nno" })
+    await runAsync("", List<string> { "PUT /d huge" }, List<string> { "early:" })
+    await runAsync("a remote that does not know expect: the body goes after a second", List<string> {
+        "PUT /a huge",
+        "GET /b",
+    }, List<string> { "deaf:HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nhello", Ok5 })
+    await run("a send the remote breaks off: its answer is read, and the connection carries no more", List<string> {
+        "PUT /a big",
+        "GET /b",
+    }, List<string> { "broke:HTTP/1.1 413 Content Too Large\r\ncontent-length: 0\r\n\r\n", Ok5 })
+    await run("", List<string> { "PUT /c big" }, List<string> { "broke:" })
 
     // Each answer is read on a connection of its own.
     print("answers that break HTTP, or pass the limits:")

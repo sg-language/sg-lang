@@ -1359,3 +1359,7 @@ When the server lingers before a close, after a refusal or a body not read to it
 first, so that a client that reads while it sends sees the end of the answer and stops ([choice
 3463](../../design/decisions/2026-12-14.md#the-sending-side-closed-before-a-lingering-close)): `IStream` has
 `closeSending` and `closeSendingAsync`, a `TlsStream`'s with its `CloseNotify` first and reading on.
+The client sends a body of 1 MB or more, or one of no length given, after the server's `100 Continue` or a second
+of silence, as curl does, and not when the server answered first; a send the server breaks off fails no call, and
+the answer that came is read. The server answers a `content-length` past its limit with 413 before `100 Continue`,
+as Kestrel does ([choice 3464](../../design/decisions/2026-12-14.md#the-client-waits-for-100-continue)).
