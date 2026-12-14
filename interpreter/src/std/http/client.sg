@@ -16,7 +16,8 @@
 // the program that names one of them is refused before anything is sent (choice 3407). The answer
 // is read strictly (choice 3413): a status line and headers as the server reads a request's,
 // `content-length` and `transfer-encoding` together, two lengths that differ, a coding other than
-// `chunked`, a folded line or a bare CR are `Protocol`, and the connection carries nothing more.
+// `chunked`, a folded line or a bare CR are `Protocol`, and the connection carries nothing more;
+// first bytes that cannot begin `HTTP/1.` are `Protocol` as they come (choice 3472).
 // An answer of 1xx before the final one is passed over; `101` is `Protocol`, since the client asks
 // for no upgrade. A body with neither a length nor chunks lasts until the connection closes. A
 // body nobody read is let go of before the next request is sent, up to 64 KB; past that the
@@ -804,6 +805,10 @@ public struct HttpClientConnection<S> : IReader, IAsyncReader, IClosable where S
                 if this.filled >= most + 2 {
                     return 3
                 }
+                // Bytes that cannot begin `HTTP/1.` are no answer, and no more of them is waited for.
+                if !httpCanBeAnswer(this.block, this.start, this.filled) {
+                    return 2
+                }
                 return 1
             }
             var step = this.parse(stop)
@@ -1580,6 +1585,21 @@ bool httpClientWrites(read string name) {
         "host" or "content-length" or "transfer-encoding" or "connection" or "expect" or "upgrade" or "te" or "trailer" or "keep-alive" or "proxy-connection" => return true
         _ => return false
     }
+}
+
+// Whether the bytes from `at` to `end` can begin an answer: each of them as `HTTP/1.` has it, as far
+// as they go. Any other first bytes (a server of another protocol greeting, `SSH-2.0-...`) are
+// refused when they come, not when a line has ended or the time has run out.
+bool httpCanBeAnswer(read List<byte> b, nint at, nint end) {
+    var start = "HTTP/1.".asBytes()
+    nint i = 0
+    while i < start.length() && at + i < end {
+        if b[at + i] != start[i] {
+            return false
+        }
+        i += 1
+    }
+    return true
 }
 
 // The token of a method, as it is sent.

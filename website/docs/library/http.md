@@ -1117,7 +1117,8 @@ nobody's.
 An answer is read strictly. `content-length` with `transfer-encoding`, two lengths that differ, a coding but
 `chunked` alone, a folded line, a bare CR, a line that does not end as the status line does, a status `101`, and a
 version but 1.x are `Protocol`, and the connection carries no more: a proxy before the client that read such an
-answer another way would put the rest of it at the head of the next. The remote closing before the first byte of an
+answer another way would put the rest of it at the head of the next. Bytes that cannot begin `HTTP/1.`, as a server
+of another protocol greets with, are `Protocol` as they come, without a wait for the end of their line. The remote closing before the first byte of an
 answer, as it does with a connection it kept idle too long, is `Io(ConnectionReset)`; within an answer, `Protocol`.
 
 ## `HttpAnswerHead`

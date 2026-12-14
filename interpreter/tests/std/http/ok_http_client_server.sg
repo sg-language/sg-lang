@@ -1,8 +1,8 @@
 // `HttpClientConnection` against the server of `std.http` over TCP (choice 3410): one connection
 // carries bodies of a length, in chunks and large, both ways, an answer to `HEAD`, a 204, and an
 // answer that closes the connection; a remote that never answers is `Timeout` past `idleTimeout`,
-// a token cancelled is `Cancelled`, and a remote that closes without answering is the stream's
-// `ConnectionReset`.
+// a token cancelled is `Cancelled`, a remote that closes without answering is the stream's
+// `ConnectionReset`, and one whose first bytes cannot begin `HTTP/1.` is `Protocol` when they come.
 
 async Result<void, IoError> serve(TcpStream stream) {
     var conn = HttpConnection(stream)
@@ -40,6 +40,13 @@ async Result<void, IoError> silent(TcpStream stream) {
     while try await stream.readBytesAsync(ref buffer[..]) > 0 {
     }
     return Ok()
+}
+
+// Greets as a server of another protocol does, without waiting for the request, then reads what
+// the client sends until it closes.
+async Result<void, IoError> greets(TcpStream stream) {
+    try await stream.writeBytesAsync("SSH-2.0-OpenSSH_9.9 the line goes on, its end never sent".asBytes())
+    return await silent(stream)
 }
 
 // Reads the head of a request, then closes without an answer.
@@ -170,6 +177,12 @@ async Result<void, IoError> main() {
     var gone = leaves(try await listener.acceptAsync())
     try await unanswered(client, HttpClientConnectionOptions {}, CancellationToken.None)
     try await gone
+
+    print("a remote of another protocol, no time limit:")
+    client = try await TcpStream.connectAsync(address)
+    quiet = greets(try await listener.acceptAsync())
+    try await unanswered(client, HttpClientConnectionOptions { idleTimeout = 0 }, CancellationToken.None)
+    try await quiet
     return Ok()
 }
 

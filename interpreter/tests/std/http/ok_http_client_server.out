@@ -15,3 +15,5 @@ a token cancelled after 100 ms, no time limit:
   the call was cancelled
 a remote that closes without answering:
   the connection broke: connection reset
+a remote of another protocol, no time limit:
+  the remote broke HTTP
