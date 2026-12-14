@@ -3307,6 +3307,88 @@ fn the_depot_stands() {
     assert!(output.trim_end().ends_with("stood the attack"), "{output}{error}");
 }
 
+/// A connection a listener takes goes to the queue of its thread, where a thread with nothing to
+/// do takes it, and the listener takes the next at once, as Go's `go` and the thread pool under
+/// Kestrel hand one over (choice 3465): two requests wait in the queue of the listener before the
+/// server runs, and the first holds its thread, not waiting, until the second is answered. Were
+/// the first served by the listener's task until it waited, the second would wait 10 s behind it,
+/// and the first say `late`. Compiled only, as the interpreter runs every task on one thread; the pool has a
+/// thread for each core, and every machine that tests has two at least.
+#[test]
+fn a_connection_taken_goes_to_another_thread() {
+    if !has_compiler() {
+        return;
+    }
+    const PROGRAM: &str = r#"struct Gate : IHttpApplication {
+    atomic bool open
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        if ctx.request.path() == "/second" {
+            this.open.store(true)
+            return await ctx.response.respondAsync(200, "text/plain", "second".asBytes())
+        }
+        // Holds the thread, without a wait, until the second request comes or 10 s go by.
+        var since = Instant.now()
+        while !this.open.load() && since.elapsed().milliseconds() < 10000 {
+        }
+        var said = "late"
+        if this.open.load() {
+            said = "first"
+        }
+        return await ctx.response.respondAsync(200, "text/plain", said.asBytes())
+    }
+}
+
+async Result<string, IoError> answer(ref TcpStream conn) {
+    var all = List<byte>()
+    var buffer = byte[4096](0)
+    while true {
+        var n = try await conn.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            break
+        }
+        all.addAll(buffer[..n])
+    }
+    var text = string.fromUtf8(all[..]) ?? "?"
+    var at = text.lastIndexOf("\r\n\r\n") ?? 0
+    return Ok(text[at + 4..].clone())
+}
+
+async Result<TcpStream, IoError> send(int port, read string path) {
+    var conn = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    try await conn.writeBytesAsync($"GET {path} HTTP/1.1\r\nhost: a\r\nconnection: close\r\n\r\n".toString().asBytes())
+    return Ok(conn)
+}
+
+async Result<void, IoError> hear(TcpStream first, TcpStream second, CancellationSource stop) {
+    print(try await answer(ref second))
+    print(try await answer(ref first))
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var server = HttpServer(Gate { open = atomic false }, HttpServerOptions { stopOnSignals = false })
+    try server.listen("127.0.0.1:0")
+    var port = server.ports()[0]
+    // Both requests wait in the queue of the listener before the server takes any.
+    var first = try await send(port, "/first")
+    var second = try await send(port, "/second")
+    var stop = CancellationSource()
+    var token = stop.token()
+    var reading = hear(first, second, stop)
+    try await server.runAsync(token)
+    return await reading
+}
+"#;
+    let dir = work("a_connection_taken_goes_to_another_thread");
+    write(&dir, "hand.sg", PROGRAM);
+    let out = program(&dir, "hand").to_string_lossy().into_owned();
+    assert_eq!(ran(&sg(&dir, &["build", "hand.sg", "-o", &out])), (0, String::new(), String::new()));
+    let run = Command::new(&out).current_dir(&dir).stdin(Stdio::null()).finished();
+    assert_eq!(ran(&run), (0, "second\nfirst\n".to_string(), String::new()));
+}
+
 /// The servers of the server lane in SG (choices 1701, 1704, 1706), held to what they must answer by
 /// the load of `trials/server/load/load.c`, quickly: the store filled and every answer checked byte
 /// for byte, with commands in flight, with values of 64 KB and with idle connections open; the HTTP

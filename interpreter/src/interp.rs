@@ -5971,6 +5971,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                 loop {
                     match (&*stream).read(&mut bytes) {
                         Ok(got) => {
+                            self.read_from(fd);
                             cells.put_bytes(&bytes[..got]);
                             return Ok(ok(Value::Int(IntTy::Nint, got as i128)));
                         }
@@ -8100,6 +8101,12 @@ impl<'a, 'e> Interp<'a, 'e> {
                     at = behind;
                 }
                 self.cloned(&value, expr.span)
+            }
+            // The fibers of a run take turns on one thread: the task gives its turn to those
+            // ready, and runs again after them.
+            Callee::System(SystemCall::YieldAsync) => {
+                self.pass_turn()?;
+                Ok(self.ended_task(Value::Void, expr.span))
             }
             Callee::System(call) => self.system(*call, args, frame),
             Callee::Atomic { op, .. } => self.atomic(*op, Some(recv), args, expr.span, frame),
@@ -10855,6 +10862,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             | SystemCall::WatchNext
             | SystemCall::WatchWaitAsync
             | SystemCall::WatchStop
+            | SystemCall::YieldAsync
             | SystemCall::RootOpen
             | SystemCall::RootReader
             | SystemCall::RootWriter
@@ -12416,6 +12424,17 @@ impl<'a, 'e> Interp<'a, 'e> {
         })
     }
 
+    /// A connection was read without a wait: the bytes behind which the loop kept its close
+    /// hidden may be gone, so its watch is looked at again, as after a wait of the fiber's own.
+    fn read_from(&self, fd: crate::sys::RawFd) {
+        let mut state = self.io.sched.lock();
+        for watch in state.hang_ups.iter_mut().filter(|watch| watch.hidden) {
+            if watch.stream.upgrade().is_some_and(|stream| crate::net::fd_of(&*stream) == fd) {
+                watch.hidden = false;
+            }
+        }
+    }
+
     /// Receives what has come on the connection of a reader into its block, waiting for the
     /// socket when nothing has: `Ok(true)` when a cancel cut the wait short.
     fn net_fill(&mut self, reader: &Rc<RefCell<Reader>>, source: Option<&Rc<RefCell<Cancel>>>, at: Span) -> Res<Result<bool, std::io::Error>> {
@@ -12425,6 +12444,7 @@ impl<'a, 'e> Interp<'a, 'e> {
         loop {
             match (&*stream).read(&mut bytes) {
                 Ok(got) => {
+                    self.read_from(fd);
                     let mut held = reader.borrow_mut();
                     let net = held.net.as_mut().expect("a reader of a connection");
                     net.ended |= got == 0;

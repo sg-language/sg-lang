@@ -62,7 +62,7 @@ at least as fast as the fastest rival, written on the same protocol layer that S
   client waits until its own time runs out.
 - A body larger than the block of the connection cannot be read as a stream, and a file is sent by reading it
   into the program (no `sendfile`). The connections of one listener are taken by one task, on the loop of one
-  thread.
+  thread, which hands each to a thread with nothing to do and takes the next at once (choice 3465).
 - Under it, each thread of the pool waits on a loop of the network of its own (choices 1708 to 1714), and a panic
   in a task of a `TaskGroup` ends that task alone (choices 2619 to 2634). The process still ends on a panic
   outside a group, inside a `lock` block, on memory or a stack that ran out, and on every panic on Windows on Arm.
@@ -163,9 +163,9 @@ program.
    another. On Linux one socket on the loop of every thread, which the system wakes one of (`EPOLLEXCLUSIVE`),
    or a socket for each thread (`SO_REUSEPORT`), whichever measures better while it keeps the tail; on macOS the
    socket on every loop; on Windows an `AcceptEx` waiting on the port of each thread. A thread with nothing to do
-   is the one waiting, so the connections go where there is room. Today one task takes them all; C's server,
-   which answers a connection for each request at 203,000 a second against SG's 171,000, takes them on every
-   thread.
+   is the one waiting, so the connections go where there is room. Today one task takes them all and hands each
+   to another thread, as Go and Kestrel do (choice 3465); C's server, which answers a connection for each request
+   at 203,000 a second against SG's 171,000, takes them on every thread.
 
 ## Middleware of a connection
 

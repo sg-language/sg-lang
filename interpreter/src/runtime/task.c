@@ -1074,6 +1074,34 @@ SG_COLD static _Noreturn void sg_took_panicked(sg_task* t) {
 #else
 #define SG_TOOK(t) ((void)0)
 #endif
+/* `await System.yieldAsync()` (choice 3465): the machine says it waits, and the task goes on the
+   back of its thread's ring, not in the slot, so that a thread with nothing to do takes it while
+   this one goes on with what started it, as `go` does in Go. */
+typedef struct {
+    bool gone;
+} sg_turn;
+static _Thread_local bool sg_turn_now = false;
+static inline void sg_turn_start(sg_turn* y) { y->gone = false; }
+static inline bool sg_turn_ready(sg_turn* y) {
+    if (y->gone) return true;
+    y->gone = true;
+    sg_turn_now = true;
+    return false;
+}
+static void sg_pool_queue(sg_task* job) {
+    sg_worker* w = sg_worker_now;
+    if (w && !sg_driving_now) {
+        const char* at = job->at;
+        sg_ring_push(w, job);
+        sg_pool_notify(at);
+        return;
+    }
+    if (w) {
+        sg_ring_push(w, job);
+        return;
+    }
+    sg_pool_put(job);
+}
 /* Runs the machine of an async task until it ends or has to wait: where it waits (NULL once it
    ended, or for a wait with no place), read while the task is still this thread's. */
 static const char* sg_job_run(sg_task* job) {
@@ -1099,6 +1127,13 @@ static const char* sg_job_run(sg_task* job) {
             return NULL;
         }
         const char* at = job->wait_at;
+        /* Nothing else wakes a task that yields; one woken meanwhile (a cut) runs once queued. */
+        if (__builtin_expect(sg_turn_now, 0)) {
+            sg_turn_now = false;
+            __atomic_store_n(&job->state, SG_QUEUED, __ATOMIC_SEQ_CST);
+            sg_pool_queue(job);
+            return at;
+        }
         int running = SG_RUNNING;
         if (__atomic_compare_exchange_n(&job->state, &running, SG_IDLE, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) return at;
         __atomic_store_n(&job->state, SG_RUNNING, __ATOMIC_SEQ_CST);
