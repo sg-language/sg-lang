@@ -1,6 +1,6 @@
 ---
 title: Compression
-description: Deflate, Zlib and Gzip, both ways, at once or as a stream; zlib's bytes at every level, and a limit on what is opened.
+description: Deflate, Zlib and Gzip, both ways, at once, as a stream, async, or a piece at a time; zlib's bytes at every level, and a limit on what is opened.
 sidebar_position: 18
 ---
 
@@ -26,8 +26,12 @@ open into more is the error `TooLarge`, not memory run out.
 | `Result<List<byte>, CompressError> Gzip.decompress(read byte[] data, nint limit)` | The data opened, at most `limit` bytes |
 | `Compressor Gzip.writer(IWriter* target, int level)` | A writer that compresses what it is given into `target`, any writer it owns |
 | `Decompressor Gzip.reader(IReader* source, long limit)` | A reader of what `source` holds, any reader it owns, opened as it is read |
+| `AsyncCompressor Gzip.asyncWriter(IAsyncWriter* target, int level)` | The same writer over an async one: [the async sides](#the-async-sides) |
+| `AsyncDecompressor Gzip.asyncReader(IAsyncReader* source, long limit)` | The same reader over an async one |
+| `Compression Gzip.compression(int level)` | What compresses bytes written to it and keeps them for the program: [a piece at a time](#a-piece-at-a-time) |
+| `Decompression Gzip.decompression(long limit)` | What opens bytes the program gives it |
 
-`Zlib` and `Deflate` have the same four. A level outside 0 to 9 is a panic, one written in the program
+`Zlib` and `Deflate` have the same eight. A level outside 0 to 9 is a panic, one written in the program
 as well. 6 is zlib's default, 1 the fastest that compresses, and 0 stores
 the bytes as they are, in blocks of the format. A limit below 0 is a panic.
 
@@ -320,6 +324,93 @@ the first line: event 0
 `copy` knows neither that its reader opens gzip nor that the bytes come over the network; given
 `Gzip.reader(new (try File.open("events.gz")), limit)` it would do the same for a file, and given a
 `Gzip.writer` as its target it would compress what it copies.
+
+## The async sides
+
+`Gzip.asyncWriter` and `Gzip.asyncReader` give an `AsyncCompressor` and an `AsyncDecompressor`, the same writer and
+reader over a stream read and written without holding the thread, [`IAsyncWriter` and
+`IAsyncReader`](./files.md#the-contracts-of-a-stream), which they are themselves: a connection, a file opened
+async, the body of an answer of HTTP. They give the same bytes, keep the same limit and tell the same errors.
+
+| Signature | What it does |
+|---|---|
+| `async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token)` | Compresses `bytes`; what is compressed goes to the target as it fills a block |
+| `async Result<void, IoError> flushAsync(ref this, read CancellationToken token)` | Writes all that was given so far, at a whole byte, and flushes the target |
+| `async Result<void, IoError> closeAsync(this)` | Ends the stream, writes what is left and closes the target |
+| `async Result<nint, CompressError> readSomeAsync(ref this, ref byte[] buffer, read CancellationToken token)` | What is opened next, as much as is ready; 0 at the end |
+| `async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token)` | The same, its errors as `readBytes` gives them |
+
+The token may be left out. A token cancelled ends a wait for the source or the target with `IoError.Cancelled`.
+
+## A piece at a time
+
+A program that has the compressed bytes itself, a message of a protocol or a body it reads, gives them to a
+`Decompression`; one that sends them itself takes them from a `Compression`. They are zlib's `inflate` and
+`deflate`, Rust's `Decompress` and `Compress`, Java's `Inflater` and `Deflater`, and the writers and readers above
+are built on them.
+
+| Signature | What it does |
+|---|---|
+| `void give(ref this, read byte[] bytes)` | Adds compressed bytes after those given before; a panic after `end` |
+| `void end(ref this)` | Says no more come: a stream they did not end is then `Truncated` |
+| `Result<nint, CompressError> readSome(ref this, ref byte[] buffer)` | What is opened next, as much as is ready; 0 when more must be given, or at the end |
+| `bool isDone(read this)` | Whether the stream ended, after `end`, and all it opened into was read |
+
+| Signature | What it does |
+|---|---|
+| `void write(ref this, read byte[] data)` | Compresses `data`; a panic after `finish` |
+| `void flush(ref this)` | Compresses all that was written and ends the block at a whole byte, as a writer's `flush` |
+| `void finish(ref this)` | Ends the stream; nothing is written after it |
+| `List<byte> take(ref this)` | The bytes compressed since the last `take` |
+| `bool isFinished(read this)` | Whether `finish` ended the stream |
+
+A `Decompression` holds what it was given and has not opened, and the 32 KB of what it opened that the format may
+reach back into; the limit counts what it opens, as the reader's does. A `Compression` keeps what it compressed
+until `take`; at levels 1 to 9 its bytes are those of compressing all of it at once.
+
+```sg
+Result<void, CompressError> main() {
+    // Each message compressed and flushed, as a protocol sends them.
+    var packing = Gzip.compression(6)
+    var messages = List<List<byte>>()
+    for i in 0..3 {
+        packing.write($"message {i}".toString().asBytes())
+        packing.flush()
+        messages.add(packing.take())
+    }
+    packing.finish()
+    messages.add(packing.take())
+
+    // Each opened as it comes.
+    var opening = Gzip.decompression(1 << 20)
+    var buffer = byte[64]
+    for message in messages {
+        opening.give(message)
+        while true {
+            var n = try opening.readSome(ref buffer)
+            if n == 0 {
+                break
+            }
+            print($"{message.length()} bytes came: {string.fromUtf8(buffer[..n]) ?? "not text"}")
+        }
+    }
+    opening.end()
+    _ = try opening.readSome(ref buffer)
+    print($"done: {opening.isDone()}")
+    return Ok()
+}
+```
+
+It prints:
+
+```text
+25 bytes came: message 0
+10 bytes came: message 1
+9 bytes came: message 2
+done: true
+```
+
+The first message holds the header of gzip; the last piece, its end and checksum, opens into nothing.
 
 ## How fast
 

@@ -1,0 +1,5 @@
+3
+panic: bytes are given to a compressed stream after its end
+  --> compression/panic_decompression_after_end.sg:10:5
+ 10 |     opening.give("d".asBytes())
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^

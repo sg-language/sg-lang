@@ -1,0 +1,261 @@
+// `Compression` and `Decompression` take bytes a piece at a time and give them back (choice 3494),
+// and `asyncWriter` and `asyncReader` are the async sides of a writer and a reader (choice 3488).
+// What `Compression` gives, written in pieces, is what compressing all of it at once gives, in the
+// three formats and at the levels of each kind of block; `Decompression` opens it given a byte at
+// a time, 7 at a time and all at once; it waits for more, says when it is done, and tells a cut
+// stream, bytes after the end, a changed checksum, data that is not DEFLATE and a bomb past its
+// limit. Over a connection, each message an async writer flushed is opened before the next is
+// sent, and a token cancelled ends a wait. The folder is the first word of the command line.
+
+List<byte> text(int lines) {
+    var made = string.withCapacity((nint)lines * 52)
+    for i in 0..lines {
+        made.write($"{i}: the quick brown fox {i % 7} jumps over the lazy dog\n")
+    }
+    var bytes = List<byte>()
+    bytes.addAll(made.asBytes())
+    return bytes
+}
+
+List<byte> compressed(int format, read byte[] data, int level) {
+    if format == 0 {
+        return Deflate.compress(data, level)
+    }
+    if format == 1 {
+        return Zlib.compress(data, level)
+    }
+    return Gzip.compress(data, level)
+}
+
+Compression compressionOf(int format, int level) {
+    if format == 0 {
+        return Deflate.compression(level)
+    }
+    if format == 1 {
+        return Zlib.compression(level)
+    }
+    return Gzip.compression(level)
+}
+
+Decompression decompressionOf(int format, long limit) {
+    if format == 0 {
+        return Deflate.decompression(limit)
+    }
+    if format == 1 {
+        return Zlib.decompression(limit)
+    }
+    return Gzip.decompression(limit)
+}
+
+// `data` written to a `Compression` in pieces of `step` bytes, taken after every piece.
+List<byte> packed(int format, int level, read byte[] data, nint step) {
+    var packing = compressionOf(format, level)
+    var out = List<byte>()
+    nint at = 0
+    while at < data.length() {
+        nint end = (at + step).min(data.length())
+        packing.write(data[at..end])
+        out.addAll(packing.take())
+        at = end
+    }
+    packing.finish()
+    out.addAll(packing.take())
+    return out
+}
+
+// `stream` given to a `Decompression` `step` bytes at a time: what it opens into, or the error,
+// and how many times it said it waited for more.
+string opened(int format, read byte[] stream, nint step, long limit, ref List<byte> out) {
+    var opening = decompressionOf(format, limit)
+    var buffer = byte[1000]
+    nint at = 0
+    nint waits = 0
+    while true {
+        match opening.readSome(ref buffer) {
+            Ok(count) => {
+                if count > 0 {
+                    out.addAll(buffer[..count])
+                } else if opening.isDone() {
+                    return $"done, waited {waits > 0}".toString()
+                } else if at < stream.length() {
+                    waits += 1
+                    nint end = (at + step).min(stream.length())
+                    opening.give(stream[at..end])
+                    at = end
+                } else {
+                    opening.end()
+                }
+            }
+            Error(cause) => return $"{cause}".toString()
+        }
+    }
+}
+
+// Sends three questions over the connection, each flushed, and waits for each answer before it
+// sends the next: a reader that waited for more than was flushed would wait for ever, and so
+// would this.
+async Result<void, IoError> ask(TcpListener listener) {
+    var questions = try await listener.acceptAsync()
+    var answers = try await listener.acceptAsync()
+    var packing = Gzip.asyncWriter(new questions, 6)
+    var answer = byte[1]
+    for i in 0..3 {
+        try await packing.writeBytesAsync($"question {i}\n".toString().asBytes())
+        try await packing.flushAsync()
+        var got = try await answers.readBytesAsync(ref answer)
+        print($"answered: {string.fromUtf8(answer[..got]) ?? "?"}")
+    }
+    return await packing.closeAsync()
+}
+
+async Result<void, IoError> main(List<string> args) {
+    var names = List<string> { "deflate", "zlib", "gzip" }
+    var small = text(400)
+    for format in 0..3 {
+        for level in (List<int> { 1, 4, 6, 9 }) {
+            var whole = compressed(format, small, level)
+            var inPieces = packed(format, level, small, 1000) == whole && packed(format, level, small, 70000) == whole
+            print($"{names[format]} {level}: in pieces as at once: {inPieces}")
+        }
+        var stream = compressed(format, small, 6)
+        for step in (List<nint> { 1, 7, stream.length() }) {
+            var out = List<byte>()
+            var said = opened(format, stream, step, 1 << 30, ref out)
+            print($"{names[format]} given {step} at a time: {said}, the text: {out == small}")
+        }
+    }
+
+    // A flush in the middle: what is taken after it opens into all that was written before it.
+    var packing = Zlib.compression(6)
+    packing.write(small[..5000])
+    packing.flush()
+    var first = packing.take()
+    var opening = Zlib.decompression(1 << 30)
+    opening.give(first)
+    var buffer = byte[8000]
+    nint got = 0
+    while true {
+        var count = opening.readSome(ref buffer[got..]) ?? 0
+        if count == 0 {
+            break
+        }
+        got += count
+    }
+    print($"after a flush: {got} opened, done: {opening.isDone()}, the text: {buffer[..got] == small[..5000]}")
+    packing.write(small[5000..])
+    packing.finish()
+    opening.give(packing.take())
+    opening.end()
+    var rest = List<byte>()
+    while true {
+        var count = opening.readSome(ref buffer) ?? 0
+        if count == 0 {
+            break
+        }
+        rest.addAll(buffer[..count])
+    }
+    print($"after the finish: {rest.length()} more, done: {opening.isDone()}, finished: {packing.isFinished()}")
+
+    // What goes wrong.
+    var gz = Gzip.compress(small, 6)
+    var out = List<byte>()
+    print($"cut: {opened(2, gz[..gz.length() / 2], 100, 1 << 30, ref out)}")
+    var twice = List<byte>()
+    twice.addAll(gz)
+    twice.addAll(gz)
+    out.clear()
+    print($"two members: {opened(2, twice, 4096, 1 << 30, ref out)}, both: {out.length() == 2 * small.length()}")
+    var z = Zlib.compress(small, 6)
+    var more = List<byte>()
+    more.addAll(z)
+    more.add(0)
+    out.clear()
+    print($"a byte after: {opened(1, more, 4096, 1 << 30, ref out)}, all before it: {out == small}")
+    var changed = z.clone()
+    changed[changed.length() - 1] = changed[changed.length() - 1] ^ 1
+    out.clear()
+    print($"changed: {opened(1, changed, 4096, 1 << 30, ref out)}")
+    out.clear()
+    print($"not deflate: {opened(1, small[..100], 4096, 1 << 30, ref out)}")
+    var zeros = List<byte>.repeat(0, 1_000_000)
+    var bomb = Gzip.compress(zeros, 9)
+    out.clear()
+    var said = opened(2, bomb, 4096, 100_000, ref out)
+    print($"a bomb of {bomb.length()} bytes: {said}, gave {out.length()}")
+    out.clear()
+    print($"exactly the limit: {opened(2, Gzip.compress(zeros[..100_000], 9), 4096, 100_000, ref out)}, gave {out.length()}")
+
+    // The async sides, through a file and back.
+    var path = Path.join(args[0], "async.gz")
+    var writing = Gzip.asyncWriter(new (try await File.createAsync(path)), 6)
+    try await writing.writeBytesAsync(small[..10000])
+    try await writing.writeBytesAsync(small[10000..])
+    try await writing.closeAsync()
+    var file = try await File.readBytesAsync(path)
+    print($"written async: as at once: {file == Gzip.compress(small, 6)}")
+    var reading = Gzip.asyncReader(new MemoryReader(file), 1 << 30)
+    var back = List<byte>()
+    while true {
+        var count = try await reading.readBytesAsync(ref buffer)
+        if count == 0 {
+            break
+        }
+        back.addAll(buffer[..count])
+    }
+    print($"read async: the text: {back == small}")
+    var bombing = Gzip.asyncReader(new MemoryReader(bomb), 100_000)
+    while true {
+        match await bombing.readSomeAsync(ref buffer) {
+            Ok(count) => {
+                if count == 0 {
+                    print("read async: the bomb ended?")
+                    break
+                }
+            }
+            Error(cause) => {
+                print($"read async: {cause}")
+                break
+            }
+        }
+    }
+
+    // Over a connection: each message flushed is opened before the next is sent.
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var asking = ask(listener)
+    var questions = try await TcpStream.connectAsync(address)
+    var answers = try await TcpStream.connectAsync(address)
+    var unpacking = Gzip.asyncReader(new questions, 1 << 20)
+    nint count = 0
+    var line = List<byte>()
+    while true {
+        var n = try await unpacking.readBytesAsync(ref buffer)
+        if n == 0 {
+            break
+        }
+        for b in buffer[..n] {
+            if b == 10 {
+                print($"asked: {string.fromUtf8(line) ?? "?"}")
+                line.clear()
+                try await answers.writeBytesAsync($"{count}".toString().asBytes())
+                count += 1
+            } else {
+                line.add(b)
+            }
+        }
+    }
+    try await asking
+
+    // A wait for a source that sends nothing ends with the token.
+    var silent = try TcpListener.bind("127.0.0.1:0")
+    var quiet = try await TcpStream.connectAsync($"127.0.0.1:{silent.port()}".toString())
+    var held = try await silent.acceptAsync()
+    var waiting = Gzip.asyncReader(new quiet, 1 << 20)
+    var limit = CancellationSource.after(100)
+    match await waiting.readSomeAsync(ref buffer, limit.token()) {
+        Ok(n) => print($"a silent source gave {n}")
+        Error(cause) => print($"a silent source: {cause}")
+    }
+    _ = held
+    return Ok()
+}

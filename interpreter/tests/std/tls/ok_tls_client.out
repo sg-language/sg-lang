@@ -134,7 +134,7 @@ an alert instead of a hello
   client: refused: the other side sent the alert HandshakeFailure
   server: sent HandshakeFailure
 the end without CloseNotify
-  client: connected (Tls13, Aes128Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 21 bytes, then invalid data (the connection broke: invalid data): hello from the server
+  client: connected (Tls13, Aes128Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 21 bytes, then invalid data (a read or a write failed: invalid data): hello from the server
   server: the client's Finished is right, then closed the connection
 another name
   client: refused: NotForName
@@ -149,7 +149,7 @@ a key that may not sign, pinned
   client: refused: NotForServers
   server: the client sent the alert BadCertificate
 a token cancelled
-  client: refused: the connection broke: cancelled
+  client: refused: a read or a write failed: cancelled
   server: the client closed the connection
 a server of HTTP
   client: refused: this side sent the alert UnexpectedMessage
@@ -158,8 +158,8 @@ by the system, which does not know the root
   client: refused: the system does not take the test's chain
   server: the client sent the alert UnknownCa or BadCertificate
 a name that is not one
-  client: refused: the connection broke: invalid input
+  client: refused: a read or a write failed: invalid input
   server: the client closed the connection
 an empty protocol
-  client: refused: the connection broke: invalid input
+  client: refused: a read or a write failed: invalid input
   server: the client closed the connection

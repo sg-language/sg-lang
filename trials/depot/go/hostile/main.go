@@ -419,6 +419,8 @@ var (
 )
 
 // gzipBomb is a body of gzip of 1 GB of zeros (64 MB with `--brief`), about a thousandth of that.
+// SG's client asked for gzip and opens it as the client reads it, as a stream, with no bound of
+// its own and its memory the same (choice 3490): read whole, the same body is `TooLarge` at 4 MB.
 func gzipBomb(c *conn) after {
 	bombOnce.Do(func() {
 		var b bytes.Buffer
@@ -482,7 +484,7 @@ func plainCases() []hostileCase {
 		{name: "folded-header", expect: `^E the remote broke HTTP // gone`, serve: broken("HTTP/1.1 200 OK\r\ncontent-length: 2\r\nx-folded: a\r\n b\r\n\r\nok")},
 		{name: "nul-in-header", expect: `^E the remote broke HTTP // gone`, serve: broken("HTTP/1.1 200 OK\r\ncontent-length: 2\r\nx-nul: a\x00b\r\n\r\nok")},
 		{name: "space-before-colon", expect: `^E the remote broke HTTP // gone`, serve: broken("HTTP/1.1 200 OK\r\ncontent-length : 2\r\n\r\nok")},
-		{name: "gzip-bomb", expect: `^200 ([0-9]+ bytes|[01] MB) // asked again on it`, serve: gzipBomb},
+		{name: "gzip-bomb", expect: `^200 (64|1024) MB // asked again on it`, serve: gzipBomb},
 	}
 }
 

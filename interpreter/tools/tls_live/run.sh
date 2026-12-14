@@ -178,7 +178,7 @@ if [ "$(uname)" = Linux ]; then
   with=(SSL_CERT_FILE="$work/other.pem")
   case_ "SSL_CERT_FILE of another root" "refused: NoPathToRoot" -tls1_3 -cert p256.pem -key p256.key -- - localhost
   with=(SSL_CERT_FILE="$work/missing.pem" SSL_CERT_DIR="$work/empty")
-  case_ "no roots found" "refused: the connection broke: not found" -tls1_3 -cert p256.pem -key p256.key -- - localhost
+  case_ "no roots found" "refused: a read or a write failed: not found" -tls1_3 -cert p256.pem -key p256.key -- - localhost
   with=(SSL_CERT_FILE="$work/missing.pem" SSL_CERT_DIR="$work/empty:$work/folder")
   case_ "SSL_CERT_DIR" "$(ok Tls13 Aes128Gcm X25519 EcdsaP256Sha256)" -tls1_3 -cert p256.pem -key p256.key -ciphersuites TLS_AES_128_GCM_SHA256 -- - localhost
   with=(SSL_CERT_FILE="$work/changing.pem")

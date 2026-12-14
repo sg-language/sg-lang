@@ -119,7 +119,7 @@ a key update after the handshake
   client: connected (Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 0 bytes, then invalid data (this side sent the alert UnexpectedMessage)
   server: the client's Finished is right, then the alert UnexpectedMessage
 the end without CloseNotify
-  client: connected (Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 21 bytes, then invalid data (the connection broke: invalid data): hello from the server
+  client: connected (Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 21 bytes, then invalid data (a read or a write failed: invalid data): hello from the server
   server: the client's Finished is right, then closed the connection
 another name
   client: refused: NotForName

@@ -1,0 +1,75 @@
+// The client of tools/compression_live/run.sh: std.http's HttpClient asks Go's net/http for bodies
+// that compress/gzip, compress/zlib and compress/flate wrote, and opens them (choices 3489 and
+// 3490): read whole, and read as a stream 1000 bytes at a time; the SHA-256 of what it opened is
+// held to the server's `x-sha256`. A line `ok` for each that holds, `FAIL` for each that does not.
+//   client BASE
+
+async bool check(read HttpClient api, read string base, read string path, bool whole) {
+    var url = Url.parse($"{base}{path}".toString()) ?? panic("not an address")
+    var said = $"{path} {(whole ? "whole" : "as a stream")}".toString()
+    match await api.sendAsync(HttpRequestMessage(HttpMethod.Get, url), CancellationToken.None) {
+        Ok(answer) => {
+            var expected = (answer.headers().get("x-sha256") ?? "-").clone()
+            var asked = (answer.headers().get("x-asked") ?? "-").clone()
+            var left = (answer.headers().get("content-encoding") ?? "-").clone()
+            var body = List<byte>()
+            if whole {
+                match await answer.readAllBytesAsync(CancellationToken.None) {
+                    Ok(bytes) => body = bytes
+                    Error(e) => {
+                        print($"FAIL {said}: {e}")
+                        return false
+                    }
+                }
+            } else {
+                var buffer = byte[1000](0)
+                while true {
+                    match await answer.readBytesAsync(ref buffer[..]) {
+                        Ok(0) => break
+                        Ok(n) => body.addAll(buffer[..n])
+                        Error(e) => {
+                            print($"FAIL {said}: {e}")
+                            _ = await answer.closeAsync()
+                            return false
+                        }
+                    }
+                }
+                _ = await answer.closeAsync()
+            }
+            var got = Hex.encode(Sha256.of(body)[..])
+            if got != expected || asked != "gzip, deflate" || left != "-" {
+                print($"FAIL {said}: {body.length()} bytes, sha {got} for {expected}, asked {asked}, content-encoding {left}")
+                return false
+            }
+            print($"ok {said}: {body.length()} bytes opened")
+            return true
+        }
+        Error(e) => {
+            print($"FAIL {said}: {e}")
+            return false
+        }
+    }
+}
+
+async void main(List<string> args) {
+    var api = new shared HttpClient(HttpClientOptions {
+        addresses = AddressPolicy.Any, connection = HttpClientConnectionOptions { maxBodyBytes = 64 << 20 }
+    })
+    var paths = List<string> {
+        "/gzip?size=0", "/gzip?size=1", "/gzip?size=100000&level=1", "/gzip?size=20000000&level=9", "/gzip?size=3000000&flush=1",
+        "/zlib?size=1", "/zlib?size=500000&level=0", "/zlib?size=5000000&level=6&flush=1",
+        "/bare?size=1", "/bare?size=500000&level=1", "/bare?size=5000000&level=-2", "/bare?size=2000000&flush=1",
+        "/members"
+    }
+    var failed = false
+    for path in paths {
+        for whole in (List<bool> { true, false }) {
+            if !await check(api, args[0], path, whole) {
+                failed = true
+            }
+        }
+    }
+    if failed {
+        exit(1)
+    }
+}

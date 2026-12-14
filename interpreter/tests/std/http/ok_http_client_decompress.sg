@@ -1,0 +1,303 @@
+// `HttpClient` asks for a body in gzip or deflate and opens what comes (choices 3489 and 3490),
+// against a server of `std.http` over TCP that compresses by hand: `accept-encoding` sent unless
+// the caller sent one, or a range, or `HEAD`, or the client opens none; gzip with a length and in
+// chunks, deflate in zlib's format and bare, opened whole and read in small pieces; its
+// `content-encoding` and `content-length` taken away; a coding it does not open, and two, given as
+// they came; a body with none on 204; a bomb past `maxBodyBytes` whole and read as a stream; a
+// changed, a cut and a longer stream `InvalidData`, its connection closed; a connection that
+// carried an opened body carrying the next request; after a redirect; the twins that wait.
+
+struct Counts {
+    int connections
+}
+
+List<byte> text(int lines) {
+    var made = string.withCapacity((nint)lines * 52)
+    for i in 0..lines {
+        made.write($"{i}: the quick brown fox {i % 7} jumps over the lazy dog\n")
+    }
+    var bytes = List<byte>()
+    bytes.addAll(made.asBytes())
+    return bytes
+}
+
+async Result<void, IoError> serve(TcpStream stream, List<byte> bomb) {
+    var conn = HttpConnection(stream)
+    var plain = text(300)
+    while try await conn.receiveHeadAsync() {
+        var target = conn.request().target().clone()
+        var asked = "-"
+        var value = conn.request().header("accept-encoding")
+        if value is not null {
+            asked = (string.fromUtf8(value) ?? "?").clone()
+        }
+        var body = List<byte>()
+        _ = try await receiveWhole(ref conn, ref body)
+        try conn.addHeader("x-asked", asked)
+        if target == "/gzip" {
+            try conn.addHeader("content-encoding", "gzip")
+            try await conn.respondAsync(200, "text/plain", Gzip.compress(plain, 6))
+        } else if target == "/chunked" {
+            try conn.addHeader("content-encoding", "GZip ")
+            try await conn.beginAsync(200, "text/plain")
+            var packed = Gzip.compress(plain, 6)
+            nint at = 0
+            while at < packed.length() {
+                nint end = (at + 100).min(packed.length())
+                try await conn.writeAsync(packed[at..end])
+                try await conn.flushAsync()
+                at = end
+            }
+            try await conn.endAsync()
+        } else if target == "/zlib" {
+            try conn.addHeader("content-encoding", "deflate")
+            try await conn.respondAsync(200, "text/plain", Zlib.compress(plain, 6))
+        } else if target == "/bare" {
+            try conn.addHeader("content-encoding", "deflate")
+            try await conn.respondAsync(200, "text/plain", Deflate.compress(plain, 6))
+        } else if target == "/one" {
+            // A body of one byte in bare deflate: a stored block of it would be longer, so the
+            // fixed codes; the client sees one byte before the end.
+            try conn.addHeader("content-encoding", "deflate")
+            try await conn.respondAsync(200, "text/plain", Deflate.compress("A".asBytes(), 6))
+        } else if target == "/br" {
+            try conn.addHeader("content-encoding", "br")
+            try await conn.respondAsync(200, "text/plain", "not brotli".asBytes())
+        } else if target == "/twice" {
+            try conn.addHeader("content-encoding", "gzip, gzip")
+            try await conn.respondAsync(200, "text/plain", Gzip.compress(Gzip.compress(plain, 6), 6))
+        } else if target == "/none" {
+            try conn.addHeader("content-encoding", "gzip")
+            try await conn.respondAsync(204, "", List<byte>())
+        } else if target == "/bomb" {
+            try conn.addHeader("content-encoding", "gzip")
+            try await conn.respondAsync(200, "text/plain", bomb.clone())
+        } else if target == "/changed" {
+            var packed = Gzip.compress(plain, 6)
+            packed[packed.length() - 5] = packed[packed.length() - 5] ^ 1
+            try conn.addHeader("content-encoding", "gzip")
+            try await conn.respondAsync(200, "text/plain", packed)
+        } else if target == "/cut" {
+            var packed = Gzip.compress(plain, 6)
+            try conn.addHeader("content-encoding", "gzip")
+            try await conn.respondAsync(200, "text/plain", packed[..packed.length() / 2])
+        } else if target == "/longer" {
+            var packed = Zlib.compress(plain, 6)
+            packed.addAll("more".asBytes())
+            try conn.addHeader("content-encoding", "deflate")
+            try await conn.respondAsync(200, "text/plain", packed)
+        } else if target == "/moved" {
+            try conn.addHeader("location", "/gzip")
+            try await conn.respondAsync(302, "text/plain", "moved".asBytes())
+        } else {
+            try await conn.respondAsync(200, "text/plain", $"{target}".toString().asBytes())
+        }
+    }
+    try await conn.closeAsync()
+    return Ok()
+}
+
+async Result<void, IoError> serveAll(TcpListener listener, List<byte> bomb, shared locked Counts counts, CancellationToken stop) {
+    var tasks = List<Task<Result<void, IoError>>>()
+    while true {
+        match await listener.acceptAsync(stop) {
+            Ok(stream) => {
+                lock counts as c {
+                    c.connections += 1
+                }
+                tasks.add(serve(stream, bomb.clone()))
+            }
+            Error(_) => break
+        }
+    }
+    while tasks.length() > 0 {
+        _ = await Task.whenAny(ref tasks)
+    }
+    return Ok()
+}
+
+int connections(read shared locked Counts counts) {
+    var n = 0
+    lock counts as c {
+        n = c.connections
+    }
+    return n
+}
+
+Url at(read string base, read string path) {
+    return Url.parse($"{base}{path}".toString()) ?? panic("not an address")
+}
+
+// What the headers of an answer say of its coding.
+string headersOf(read HttpAnswer answer) {
+    var headers = answer.headers()
+    return $"asked {headers.get("x-asked") ?? "?"}, content-encoding {headers.get("content-encoding") ?? "-"}, content-length {headers.get("content-length") ?? "-"}".toString()
+}
+
+// Sends the request and reads the body whole.
+async void whole(read HttpClient api, HttpRequestMessage request, read byte[] plain, read CancellationToken token) {
+    var asked = $"{request.method} {request.url.target()}".toString()
+    match await api.sendAsync(request, token) {
+        Ok(answer) => {
+            var status = answer.status()
+            var said = headersOf(answer)
+            match await answer.readAllBytesAsync(token) {
+                Ok(body) => print($"  {asked}: {status}, {said}, {body.length()} bytes, the text: {body[..] == plain}")
+                Error(e) => print($"  {asked}: {status}, {said}, the body: {e}")
+            }
+        }
+        Error(e) => print($"  {asked}: {e}")
+    }
+}
+
+// Sends the request and reads the body `step` bytes at a time.
+async void inPieces(read HttpClient api, read string path, read string base, nint step, read byte[] plain, read CancellationToken token) {
+    match await api.sendAsync(HttpRequestMessage(HttpMethod.Get, at(base, path)), token) {
+        Ok(answer) => {
+            var said = headersOf(answer)
+            var body = List<byte>()
+            var buffer = byte[64](0)
+            while true {
+                match await answer.readBytesAsync(ref buffer[..step], token) {
+                    Ok(n) => {
+                        if n == 0 {
+                            print($"  GET {path} {step} at a time: {said}, {body.length()} bytes, the text: {body[..] == plain}")
+                            break
+                        }
+                        body.addAll(buffer[..n])
+                    }
+                    Error(e) => {
+                        print($"  GET {path} {step} at a time: after {body.length()} bytes: {e}")
+                        break
+                    }
+                }
+            }
+            _ = await answer.closeAsync()
+        }
+        Error(e) => print($"  GET {path}: {e}")
+    }
+}
+
+// The twins that wait, on a thread of their own.
+bool twins(shared HttpClient api, string base) {
+    var none = CancellationToken.None
+    var plain = text(300)
+    match api.send(HttpRequestMessage(HttpMethod.Get, at(base, "/zlib")), none) {
+        Ok(answer) => {
+            var said = headersOf(answer)
+            match answer.readAllText() {
+                Ok(body) => print($"  GET /zlib: {said}, the text: {body.asBytes() == plain[..]}")
+                Error(e) => print($"  GET /zlib: {e}")
+            }
+        }
+        Error(e) => print($"  GET /zlib: {e}")
+    }
+    match api.send(HttpRequestMessage(HttpMethod.Get, at(base, "/cut")), none) {
+        Ok(answer) => {
+            match answer.readAllBytes() {
+                Ok(body) => print($"  GET /cut: {body.length()} bytes")
+                Error(e) => print($"  GET /cut: {e}")
+            }
+        }
+        Error(e) => print($"  GET /cut: {e}")
+    }
+    return true
+}
+
+async Result<void, IoError> talk(read string base, read shared locked Counts counts) {
+    var none = CancellationToken.None
+    var plain = text(300)
+    // A limit of 100 KB, so that the bomb is small: its items are a cell each in a run of the tests.
+    var api = new shared HttpClient(HttpClientOptions {
+        addresses = AddressPolicy.Any,
+        connection = HttpClientConnectionOptions { maxBodyBytes = 100_000 }
+    })
+
+    print("asked and opened:")
+    await whole(api, HttpRequestMessage(HttpMethod.Get, at(base, "/gzip")), plain, none)
+    print($"  {connections(counts)} connection so far")
+    await whole(api, HttpRequestMessage(HttpMethod.Get, at(base, "/chunked")), plain, none)
+    await whole(api, HttpRequestMessage(HttpMethod.Get, at(base, "/zlib")), plain, none)
+    await whole(api, HttpRequestMessage(HttpMethod.Get, at(base, "/bare")), plain, none)
+    await whole(api, HttpRequestMessage(HttpMethod.Get, at(base, "/one")), "A".asBytes(), none)
+    await whole(api, HttpRequestMessage(HttpMethod.Get, at(base, "/moved")), plain, none)
+    await inPieces(api, "/chunked", base, 7, plain, none)
+    await inPieces(api, "/bare", base, 1, plain, none)
+    await inPieces(api, "/one", base, 1, "A".asBytes(), none)
+    print($"  {connections(counts)} connection so far: each was given back")
+
+    print("given as they came:")
+    await whole(api, HttpRequestMessage(HttpMethod.Get, at(base, "/br")), "not brotli".asBytes(), none)
+    await whole(api, HttpRequestMessage(HttpMethod.Get, at(base, "/twice")), Gzip.compress(Gzip.compress(plain, 6), 6), none)
+    await whole(api, HttpRequestMessage(HttpMethod.Get, at(base, "/none")), List<byte>(), none)
+    var mine = HttpRequestMessage(HttpMethod.Get, at(base, "/gzip"))
+    _ = mine.headers.add("accept-encoding", "gzip")
+    await whole(api, mine, Gzip.compress(plain, 6), none)
+    var ranged = HttpRequestMessage(HttpMethod.Get, at(base, "/plain"))
+    _ = ranged.headers.add("range", "bytes=0-")
+    await whole(api, ranged, "/plain".asBytes(), none)
+    match await api.sendAsync(HttpRequestMessage(HttpMethod.Head, at(base, "/plain")), none) {
+        Ok(answer) => {
+            print($"  HEAD /plain: {headersOf(answer)}")
+            _ = await answer.closeAsync()
+        }
+        Error(e) => print($"  HEAD /plain: {e}")
+    }
+    var closed = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, decompress = false })
+    await whole(closed, HttpRequestMessage(HttpMethod.Get, at(base, "/gzip")), Gzip.compress(plain, 6), none)
+
+    print("what does not open:")
+    var before = connections(counts)
+    await whole(api, HttpRequestMessage(HttpMethod.Get, at(base, "/bomb")), plain, none)
+    await inPieces(api, "/bomb", base, 64, List<byte>.repeat(0, 1_000_000), none)
+    await whole(api, HttpRequestMessage(HttpMethod.Get, at(base, "/changed")), plain, none)
+    await whole(api, HttpRequestMessage(HttpMethod.Get, at(base, "/cut")), plain, none)
+    await whole(api, HttpRequestMessage(HttpMethod.Get, at(base, "/longer")), plain, none)
+    await inPieces(api, "/changed", base, 64, plain, none)
+    print($"  {connections(counts) - before} new connections: the bomb read whole closed its connection, the bomb read to its end gave its back, and each of the three that did not open closed its")
+
+    print("the twins that wait:")
+    _ = await Task.run(twins, share api, base.clone())
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var base = $"http://127.0.0.1:{listener.port()}".toString()
+    var counts = new shared locked Counts { connections = 0 }
+    var stop = CancellationSource()
+    // The bomb is made once, before the client asks: compressed on every request it is slow under
+    // the sanitizers.
+    var bomb = Gzip.compress(List<byte>.repeat(0, 1_000_000), 1)
+    var server = serveAll(listener, bomb, share counts, stop.token())
+    match await talk(base, counts) {
+        Ok => {}
+        Error(e) => print($"the client failed: {e}")
+    }
+    stop.cancel()
+    _ = await server
+    return Ok()
+}
+
+// The whole body into `body`, read from the stream: `false` when a limit or the client closed the
+// connection.
+async Result<bool, IoError> receiveWhole<S>(ref HttpConnection<S> conn, ref List<byte> body) where S : IStream {
+    var reader = conn.bodyReader()
+    var buffer = byte[4096](0)
+    while true {
+        match await reader.readBytesAsync(ref buffer[..]) {
+            Ok(n) => {
+                if n == 0 {
+                    return Ok(true)
+                }
+                body.addAll(buffer[0..n])
+            }
+            Error(e) => {
+                if e == IoError.TooLong || e == IoError.InvalidData || e == IoError.ConnectionReset || e is Cancelled(_) {
+                    return Ok(false)
+                }
+                return Error(e)
+            }
+        }
+    }
+}

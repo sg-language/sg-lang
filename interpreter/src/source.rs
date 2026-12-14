@@ -172,10 +172,10 @@ pub static STD_MODULES: &[StdModule] = &[
         name: "compression",
         module: "std.compression",
         files: &[
-            ("compression/compression.sg", include_str!("std/compression/compression.sg"), &["Deflate", "Zlib", "Gzip", "Compressor", "Decompressor", "CompressError", "ZipReader", "ZipWriter"]),
+            ("compression/compression.sg", include_str!("std/compression/compression.sg"), &["Deflate", "Zlib", "Gzip", "Compressor", "Decompressor", "AsyncCompressor", "AsyncDecompressor", "Compression", "Decompression", "CompressError", "ZipReader", "ZipWriter"]),
             ("compression/zip.sg", include_str!("std/compression/zip.sg"), &["ZipReader", "ZipWriter", "ZipEntry", "ZipMethod", "ZipError"]),
         ],
-        types: &["Deflate", "Zlib", "Gzip", "Compressor", "Decompressor", "CompressError", "ZipReader", "ZipWriter", "ZipEntry", "ZipMethod", "ZipError"],
+        types: &["Deflate", "Zlib", "Gzip", "Compressor", "Decompressor", "AsyncCompressor", "AsyncDecompressor", "Compression", "Decompression", "CompressError", "ZipReader", "ZipWriter", "ZipEntry", "ZipMethod", "ZipError"],
     },
     StdModule {
         name: "http",
