@@ -1660,6 +1660,10 @@ pub enum SystemCall {
     /// side of the connection closes it or breaks it off, as long as the connection is open; the
     /// bytes that wait to be read do not hide the close. In place of the source given before.
     HangUp,
+    /// `await System.yieldAsync()` (choice 3465): the task goes to the back of the queue of its
+    /// thread, where a thread with nothing to do takes it, and whoever started it goes on, as
+    /// Go's `go` and the thread pool under Kestrel hand a connection over.
+    YieldAsync,
     /// `System.closeSocket(fd)`: `close`.
     CloseSocket,
     /// `System.udpAdopt(handle)`: a datagram socket of the system that a program made itself, taken

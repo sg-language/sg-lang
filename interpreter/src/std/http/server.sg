@@ -357,8 +357,11 @@ struct HttpSlot<A> : IDisposable where A : IHttpApplication {
     }
 }
 
-// Serves a connection of a listener, which is counted open until it ends.
+// Serves a connection of a listener, which is counted open until it ends. Its task goes first to
+// the queue, where a thread with nothing to do takes it, and the listener's task takes the next
+// connection at once, as Go's `go` and the thread pool under Kestrel hand one over (choice 3465).
 async void httpServeTaken<A>(shared HttpServerCore<A> core, HttpStream stream, HttpConnectionInfo info, HttpSlot<A> slot, CancellationSource aborted) where A : IHttpApplication {
+    await System.yieldAsync()
     await httpServe(share core, stream, info, aborted)
     _ = slot
 }

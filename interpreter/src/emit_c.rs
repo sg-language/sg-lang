@@ -12992,7 +12992,14 @@ impl<'a> Emitter<'a> {
                 self.made.insert("process".to_string());
                 ("sg_system_writer", vec![Ty::Int(IntTy::Long)], "return sg_proc_writer(a0);".to_string())
             }
-            SystemCall::WaitAsync | SystemCall::UdpSendAsync | SystemCall::UdpReceiveAsync | SystemCall::LookupAsync | SystemCall::TrustAsync | SystemCall::SignalNextAsync | SystemCall::WatchWaitAsync => {
+            SystemCall::WaitAsync
+            | SystemCall::UdpSendAsync
+            | SystemCall::UdpReceiveAsync
+            | SystemCall::LookupAsync
+            | SystemCall::TrustAsync
+            | SystemCall::SignalNextAsync
+            | SystemCall::WatchWaitAsync
+            | SystemCall::YieldAsync => {
                 unreachable!("the checker has the async calls of `System` awaited where they are written")
             }
             // The loop of the network watches the connection (see `NET_ASYNC_RUNTIME`).
@@ -13876,6 +13883,16 @@ impl<'a> Emitter<'a> {
                 self.pre.push(format!("if (!sg_fw_wait_ready(&{wait})) return false;"));
                 let ctype = self.ctype(&expr.ty, expr.span)?;
                 result(self, format!("({wait}.state == SG_CANCELLED ? ({ctype}){{ .tag = 1 }} : ({ctype}){{ .tag = 0 }})"))
+            }
+            // `await System.yieldAsync()`: the task goes to the back of its thread's queue, where
+            // another thread may take it, and runs on from here when one does (choice 3465).
+            ExprKind::Method { callee: Callee::System(SystemCall::YieldAsync), .. } => {
+                self.made.insert("tasks".to_string());
+                let wait = self.temp();
+                self.pre.push(format!("sg_turn {wait}; sg_turn_start(&{wait});"));
+                self.resume_point(expr.span);
+                self.pre.push(format!("if (!sg_turn_ready(&{wait})) return false;"));
+                result(self, String::new())
             }
             // `await System.signalNextAsync(listener, token, ref kind)`: the task waits until the
             // relay of the signals hands its listener one, or the token is cancelled.

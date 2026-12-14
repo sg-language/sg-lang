@@ -1368,3 +1368,7 @@ requests, slow and silent clients, pipelining, resets and a flood ([choices
 3456-3458](../../design/decisions/2026-12-14.md#the-attack-on-depot)); SG's server is held to its documents, and a
 head of exactly `maxHeadBytes`, refused before when a read filled the block to its end, is taken, by the server and
 by the client.
+The server hands each connection a listener takes to a thread with nothing to do and takes the next at once, as Go
+and Kestrel do ([choice 3465](../../design/decisions/2026-12-14.md#a-connection-taken-goes-to-another-thread)): a
+request the application holds its thread for no longer holds the listener, and a burst of 2,500 connections loses
+as few as at Go's server.
