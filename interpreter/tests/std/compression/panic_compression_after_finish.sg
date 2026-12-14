@@ -1,0 +1,10 @@
+// What is written to a `Compression` after its finish is a panic: the stream has ended (choice
+// 3494).
+
+void main() {
+    var packing = Zlib.compression(6)
+    packing.write("abc".asBytes())
+    packing.finish()
+    print(packing.take().length())
+    packing.write("d".asBytes())
+}

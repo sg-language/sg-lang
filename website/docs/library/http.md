@@ -864,6 +864,7 @@ async Result<string, HttpClientError> status(Roots ours, CancellationToken token
 | `int maxConnectionsPerOrigin` | 100 | The most connections of one origin, in use and idle |
 | `int idleTime`, `int lifetime` | 90000, 300000 | Milliseconds a connection is kept idle, and lives |
 | `int maxRedirects` | 10 | The redirects followed for one call; 0 gives a redirect as it is answered |
+| `bool decompress` | `true` | Asks for a body in gzip or deflate and opens it: [compressed bodies](#compressed-bodies) |
 | `HttpClientConnectionOptions connection` | the defaults | The limits of each connection |
 | `List<IHttpClientHandler*> handlers` | empty | The handlers, the first given the request first |
 | `IConnector*? connector` | `null` | A program's own way of connecting, in place of TCP |
@@ -1106,6 +1107,36 @@ async Result<void, HttpClientError> moved(Url old, CancellationToken token) {
 }
 ```
 
+## Compressed bodies
+
+The client asks for a body in gzip or deflate with `accept-encoding: gzip, deflate`, and opens what comes in one of
+them, so that what reads the answer reads the body as it was before it was compressed, as Go's client does.
+It asks once for a call, and on every redirect of it; not when the request names an `accept-encoding` of its own,
+whose answer is given as it came, nor when it asks for a `range`, nor for `HEAD`, nor when `decompress` is
+`false`.
+
+- **What is opened.** A body whose `content-encoding` is `gzip` (or `x-gzip`) or `deflate`, one coding alone, on
+  an answer that has one. Deflate is zlib's format, as RFC 9110 names it, or bare DEFLATE, which some servers
+  send: the first two bytes tell them apart. Its `content-encoding` and `content-length` are taken from
+  `headers()`, since they say what came, not what is read. Any other coding, `br` or two of them, is given as it
+  came, with its headers.
+- **Bounded.** `readAllBytesAsync` and those that read the body whole count what it opens into, and what came of
+  it, against `maxBodyBytes`: a few kilobytes that would open into gigabytes are `TooLarge` at 4 MB. Read as a
+  stream, a body is bounded by what its reader takes, and what the client holds for it stays at a few hundred kilobytes.
+- **Broken.** A body that does not open, changed, cut short or followed by more, is `Io(InvalidData)`, at its
+  first byte that does not, after those before it; its connection is closed, not given back.
+
+```sg
+async Result<void, HttpClientError> page(Url url, CancellationToken token) {
+    var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.PublicOnly })
+    var answer = try await api.sendAsync(HttpRequestMessage(HttpMethod.Get, url), token)
+    // Opened, if it came compressed: no `content-encoding` is left to look at.
+    var text = try await answer.readAllTextAsync(token)
+    print($"{text.length()} characters")
+    return Ok()
+}
+```
+
 ## `HttpAnswer`
 
 The answer to a request, an `IAsyncReader` and an `IReader` of its body, and an `IClosable`: what holds one reads
@@ -1118,7 +1149,7 @@ with what is left of its body read within 2 s and 64 KB; otherwise the connectio
 | `int status(read this)` | The status: 200, 404 |
 | `read Url url(read this)` | The address that answered, after the redirects; a panic for an answer made in memory before the client gives it on, when it takes the request's address |
 | `read HttpHeaders headers(read this)` | The headers, their names in lower case; a value that is not UTF-8 is empty |
-| `readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token)`, `readBytes` | The body as a stream; 0 at its end |
+| `readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token)`, `readBytes` | The body as a stream, opened when it came compressed; 0 at its end |
 | `async Result<List<byte>, HttpClientError> readAllBytesAsync(this, read CancellationToken token)`, `readAllBytes(this)` | The whole body, up to the connection's `maxBodyBytes` (`TooLarge` past it) |
 | `readAllTextAsync(this, token)`, `readAllText(this)` | The whole body as UTF-8; `Io(InvalidText(position))` when it is not |
 | `readJsonAsync<T>(this, token)`, `readJson<T>(this)` | The whole body read as a `T`; a status that is not 2xx is `Status` |
@@ -1420,5 +1451,5 @@ writes the token.
 ## Not here yet
 
 For the client: tickets of TLS and a certificate of the client, trying again,
-and decompression. For the server: HTTP/2 and TLS, `sendfile`, compression, cookies, a form
+and bodies in Brotli and zstd. For the server: HTTP/2 and TLS, `sendfile`, compression, cookies, a form
 read into a struct, a router, and WebSocket.

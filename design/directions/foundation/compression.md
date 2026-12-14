@@ -113,7 +113,10 @@ Nothing.
 
 ## The slices
 
-1. **Async sides** for DEFLATE, zlib, gzip and zip; a zip written as a stream.
+1. **Async sides** for DEFLATE, zlib, gzip and zip; a zip written as a stream. Those of DEFLATE, zlib and gzip are
+   built, with the types that take bytes a piece at a time, for the client of HTTP ([choices 3487 to
+   3494](../../decisions/2026-12-14.md#a-compressed-body-and-compression-a-piece-at-a-time)); zip's and the stream
+   of a zip are not.
 2. **The decoder of zstd,** with its bound; HTTP's choice of a coding.
 3. **The decoder of Brotli.**
 4. **The encoders** of zstd and of Brotli, at the levels a server uses (proposal 1).

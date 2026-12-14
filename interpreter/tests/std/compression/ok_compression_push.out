@@ -1,0 +1,40 @@
+deflate 1: in pieces as at once: true
+deflate 4: in pieces as at once: true
+deflate 6: in pieces as at once: true
+deflate 9: in pieces as at once: true
+deflate given 1 at a time: done, waited true, the text: true
+deflate given 7 at a time: done, waited true, the text: true
+deflate given 1521 at a time: done, waited true, the text: true
+zlib 1: in pieces as at once: true
+zlib 4: in pieces as at once: true
+zlib 6: in pieces as at once: true
+zlib 9: in pieces as at once: true
+zlib given 1 at a time: done, waited true, the text: true
+zlib given 7 at a time: done, waited true, the text: true
+zlib given 1527 at a time: done, waited true, the text: true
+gzip 1: in pieces as at once: true
+gzip 4: in pieces as at once: true
+gzip 6: in pieces as at once: true
+gzip 9: in pieces as at once: true
+gzip given 1 at a time: done, waited true, the text: true
+gzip given 7 at a time: done, waited true, the text: true
+gzip given 1539 at a time: done, waited true, the text: true
+after a flush: 5000 opened, done: false, the text: true
+after the finish: 15290 more, done: true, finished: true
+cut: the compressed data ends before its stream does
+two members: done, waited true, both: true
+a byte after: bytes follow the end of the compressed stream, all before it: true
+changed: the checksum of the data is not the one written after it
+not deflate: corrupt compressed data at byte 0
+a bomb of 1003 bytes: the data opens into more bytes than the limit, gave 100000
+exactly the limit: done, waited true, gave 100000
+written async: as at once: true
+read async: the text: true
+read async: the data opens into more bytes than the limit
+asked: question 0
+answered: 0
+asked: question 1
+answered: 1
+asked: question 2
+answered: 2
+a silent source: cancelled

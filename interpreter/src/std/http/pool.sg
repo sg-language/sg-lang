@@ -64,6 +64,9 @@ public struct HttpClientOptions {
     public int lifetime = 300000
     // The redirects followed for one call; 0 gives a redirect as it is answered.
     public int maxRedirects = 10
+    // Asks for a body compressed in gzip or deflate, and opens it (choices 3489 and 3490); false
+    // asks for none and opens none.
+    public bool decompress = true
     // The limits of each connection.
     public HttpClientConnectionOptions connection
     // The handlers, the first given the request first.
@@ -258,8 +261,12 @@ public struct NextHandler {
     async Result<HttpAnswer, HttpClientError> transportAsync(read this, ref HttpRequestMessage request, read CancellationToken token) {
         var most = this.core.options.maxRedirects
         var hops = 0
+        var asked = httpAsksCompressed(this.core.options.decompress, request)
+        if asked {
+            _ = request.headers.add("accept-encoding", "gzip, deflate")
+        }
         while true {
-            var answer = try await this.carryAsync(ref request, token)
+            var answer = try await this.carryAsync(ref request, asked, token)
             var code = answer.status()
             if most == 0 || (code != 301 && code != 302 && code != 303 && code != 307 && code != 308) {
                 return Ok(answer)
@@ -312,7 +319,7 @@ public struct NextHandler {
     }
 
     // A connection of the pool, or a new one, carries the request.
-    async Result<HttpAnswer, HttpClientError> carryAsync(read this, ref HttpRequestMessage request, read CancellationToken token) {
+    async Result<HttpAnswer, HttpClientError> carryAsync(read this, ref HttpRequestMessage request, bool asked, read CancellationToken token) {
         var options = read this.core.options
         if !request.url.isAbsolute() {
             panic($"a handler gave the relative address `{request.url}`: `base.resolve(url)` makes one absolute")
@@ -329,7 +336,7 @@ public struct NextHandler {
             var held = idle
             var taken = false
             match await httpExchangeAsync(ref held.conn, ref request, ref taken, token) {
-                Ok(true) => return Ok(this.answer(held, origin, request.url))
+                Ok(true) => return Ok(this.answer(held, origin, request.url, asked))
                 Ok(false) => {}
                 Error(e) => {
                     var before = e is Io(_) && held.conn.filled == 0 && held.conn.interim == 0
@@ -349,7 +356,7 @@ public struct NextHandler {
                 var fresh = HttpIdle { conn = HttpClientConnection(stream, options.connection), since = now, born = now, gone = gone }
                 var taken = false
                 match await httpExchangeAsync(ref fresh.conn, ref request, ref taken, token) {
-                    Ok(true) => return Ok(this.answer(fresh, origin, request.url))
+                    Ok(true) => return Ok(this.answer(fresh, origin, request.url, asked))
                     Ok(false) => {
                         _ = await fresh.conn.closeAsync()
                         this.core.release(origin)
@@ -369,18 +376,33 @@ public struct NextHandler {
         }
     }
 
-    // The answer whose head `conn` holds, its headers copied.
-    HttpAnswer answer(read this, HttpIdle held, string origin, read Url url) {
+    // The answer whose head `conn` holds, its headers copied; its body opened as it is read when
+    // the client asked for it compressed and it came so.
+    HttpAnswer answer(read this, HttpIdle held, string origin, read Url url, bool asked) {
         var head = held.conn.answer()
         var headers = HttpHeaders()
         for i in 0..head.headerCount() {
             headers.names.add(head.headerName(i).toLower())
             headers.values.add(httpText(head.headerValue(i)).clone())
         }
-        return HttpAnswer {
-            code = head.status(), fields = headers, address = url.clone(), held = held, core = share this.core, origin = origin, memory = List<byte>(), at = 0,
-            started = this.started, timeout = this.core.options.timeout
+        var coding = HttpCoding.None
+        if asked {
+            coding = httpCodingOf(ref headers, head.status())
         }
+        var answer = HttpAnswer {
+            code = head.status(), fields = headers, address = url.clone(), held = held, core = share this.core, origin = origin, memory = List<byte>(), at = 0,
+            started = this.started, timeout = this.core.options.timeout, opening = null, sniffing = false, early = List<byte>(), packed = List<byte>(), packedSeen = 0,
+            broken = false
+        }
+        if coding != HttpCoding.None {
+            answer.packed = List<byte>.repeat(0, HttpRawPiece)
+            if coding == HttpCoding.Gzip {
+                answer.opening = Gzip.decompression(long.MaxValue)
+            } else {
+                answer.sniffing = true
+            }
+        }
+        return answer
     }
 
     // Looks the host up and connects to its addresses that the policy lets it reach, by Happy
@@ -907,6 +929,17 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
     nint at
     Instant started
     int timeout
+    // Opens a body that came in gzip or deflate as it is read (choices 3489 and 3490); `null` for
+    // one given as it came, and for deflate until its first bytes say whether it is in zlib's
+    // format, which `sniffing` waits for in `early`.
+    Decompression? opening
+    bool sniffing
+    List<byte> early
+    // The compressed bytes of one read of the connection, and how many came in all.
+    List<byte> packed
+    long packedSeen
+    // The body did not open: the connection is closed, not given back.
+    bool broken
 
     // An answer made in memory, as a handler or a test gives one.
     public HttpAnswer create(int status, HttpHeaders headers, List<byte> body) {
@@ -914,7 +947,8 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
             panic($"a status of HTTP has three digits, not {status}")
         }
         return HttpAnswer {
-            code = status, fields = headers, address = null, held = null, core = null, origin = "", memory = body, at = 0, started = Instant.now(), timeout = 0
+            code = status, fields = headers, address = null, held = null, core = null, origin = "", memory = body, at = 0, started = Instant.now(), timeout = 0,
+            opening = null, sniffing = false, early = List<byte>(), packed = List<byte>(), packedSeen = 0, broken = false
         }
     }
 
@@ -940,16 +974,31 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
     }
 
     // Bytes of the body, as `IAsyncReader` reads them; 0 at its end.
+    // A body that came compressed is given opened; one that does not open is `InvalidData`.
     public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
         if this.held is null {
             return Ok(httpFromMemory(this.memory, ref this.at, ref buffer))
         }
         var limit = httpLimit(this.started, this.timeout, token)
-        var held = ref this.held
-        if held is not null {
-            return await held.conn.readBytesAsync(ref buffer, limit.token())
+        if this.opening is null && !this.sniffing {
+            var held = ref this.held
+            if held is not null {
+                return await held.conn.readBytesAsync(ref buffer, limit.token())
+            }
+            return Ok(0)
         }
-        return Ok(0)
+        while true {
+            var given = try this.opened(ref buffer)
+            if given >= 0 {
+                return Ok(given)
+            }
+            nint n = 0
+            var held = ref this.held
+            if held is not null {
+                n = try await held.conn.readBytesAsync(ref this.packed[..], limit.token())
+            }
+            this.fed(n)
+        }
     }
 
     // As `readBytesAsync`, waiting on the thread; without the time limit.
@@ -957,16 +1006,87 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
         if this.held is null {
             return Ok(httpFromMemory(this.memory, ref this.at, ref buffer))
         }
-        var held = ref this.held
-        if held is not null {
-            return held.conn.readBytes(ref buffer)
+        if this.opening is null && !this.sniffing {
+            var held = ref this.held
+            if held is not null {
+                return held.conn.readBytes(ref buffer)
+            }
+            return Ok(0)
         }
-        return Ok(0)
+        while true {
+            var given = try this.opened(ref buffer)
+            if given >= 0 {
+                return Ok(given)
+            }
+            nint n = 0
+            var held = ref this.held
+            if held is not null {
+                n = try held.conn.readBytes(ref this.packed[..])
+            }
+            this.fed(n)
+        }
+    }
+
+    // What is opened into `buffer`: how many bytes, 0 at the end of the body, -1 when more of it
+    // must be read first.
+    Result<nint, IoError> opened(ref this, ref byte[] buffer) {
+        if buffer.length() == 0 {
+            return Ok(0)
+        }
+        var opening = ref this.opening
+        if opening is null {
+            return Ok(-1)
+        }
+        match opening.readSome(ref buffer) {
+            Ok(n) => {
+                if n > 0 || opening.isDone() {
+                    return Ok(n)
+                }
+                return Ok(-1)
+            }
+            Error(cause) => {
+                this.broken = true
+                return Error(httpOpenError(cause))
+            }
+        }
+    }
+
+    // `n` compressed bytes were read into `packed`, 0 at the end of the body.
+    void fed(ref this, nint n) {
+        this.packedSeen += n
+        if this.sniffing {
+            this.early.addAll(this.packed[..n])
+            if n > 0 && this.early.length() < 2 {
+                return
+            }
+            // Deflate in zlib's format, as RFC 9110 names it, or bare as some servers send it: a
+            // header of zlib says its method is 8 and is a multiple of 31.
+            var early = read this.early
+            var zlib = early.length() >= 2 && (early[0] & 0x0F) == 8 && ((int)early[0] * 256 + early[1]) % 31 == 0
+            var opening = zlib ? Zlib.decompression(long.MaxValue) : Deflate.decompression(long.MaxValue)
+            opening.give(early)
+            this.opening = opening
+            this.sniffing = false
+            if n > 0 {
+                return
+            }
+        }
+        var opening = ref this.opening
+        if opening is not null {
+            if n == 0 {
+                opening.end()
+            } else {
+                opening.give(this.packed[..n])
+            }
+        }
     }
 
     // The whole body, up to the connection's `maxBodyBytes` (`TooLarge` past it); the connection
     // goes back to the pool.
     public async Result<List<byte>, HttpClientError> readAllBytesAsync(this, read CancellationToken token) {
+        if this.opening is not null || this.sniffing {
+            return await this.readAllOpenedAsync(token)
+        }
         var limit = httpLimit(this.started, this.timeout, token)
         var held = this.held
         if held is null {
@@ -991,6 +1111,9 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
     }
 
     public Result<List<byte>, HttpClientError> readAllBytes(this) {
+        if this.opening is not null || this.sniffing {
+            return this.readAllOpened()
+        }
         var held = this.held
         if held is null {
             return Ok(httpRest(this.memory, this.at))
@@ -1008,6 +1131,76 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
                 return Error(e)
             }
         }
+    }
+
+    // The whole of a body that came compressed, opened: `TooLarge` when what it opens into, or what
+    // came of it, is more than `maxBodyBytes`.
+    async Result<List<byte>, HttpClientError> readAllOpenedAsync(this, read CancellationToken token) {
+        var body = List<byte>()
+        var buffer = byte[HttpRawPiece](0)
+        long most = this.mostBody()
+        while true {
+            match await this.readBytesAsync(ref buffer[..], token) {
+                Ok(0) => {
+                    var held = this.held
+                    if held is not null {
+                        await httpGiveBackAsync(this.core, this.origin, held)
+                    }
+                    return Ok(body)
+                }
+                Ok(n) => {
+                    body.addAll(buffer[..n])
+                    if body.length() > most || this.packedSeen > most {
+                        await httpLetGoAsync(this.core, this.origin, this.held)
+                        return Error(HttpClientError.TooLarge)
+                    }
+                }
+                Error(e) => {
+                    await httpLetGoAsync(this.core, this.origin, this.held)
+                    if e is Cancelled(_) {
+                        return Error(token.isCancelled() ? HttpClientError.Cancelled : HttpClientError.Timeout)
+                    }
+                    return Error(HttpClientError.Io(e))
+                }
+            }
+        }
+    }
+
+    Result<List<byte>, HttpClientError> readAllOpened(this) {
+        var body = List<byte>()
+        var buffer = byte[HttpRawPiece](0)
+        long most = this.mostBody()
+        while true {
+            match this.readBytes(ref buffer[..]) {
+                Ok(0) => {
+                    var held = this.held
+                    if held is not null {
+                        httpGiveBack(this.core, this.origin, held)
+                    }
+                    return Ok(body)
+                }
+                Ok(n) => {
+                    body.addAll(buffer[..n])
+                    if body.length() > most || this.packedSeen > most {
+                        httpLetGo(this.core, this.origin, this.held)
+                        return Error(HttpClientError.TooLarge)
+                    }
+                }
+                Error(e) => {
+                    httpLetGo(this.core, this.origin, this.held)
+                    return Error(HttpClientError.Io(e))
+                }
+            }
+        }
+    }
+
+    // The connection's `maxBodyBytes`.
+    long mostBody(read this) {
+        var held = read this.held
+        if held is not null {
+            return held.conn.options.maxBodyBytes
+        }
+        return long.MaxValue
     }
 
     // The whole body as UTF-8; `Io(InvalidText(position))` when it is not.
@@ -1041,6 +1234,10 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
     // Lets the answer go: its connection goes back to the pool once what is left of the body is
     // read, up to 64 KB in 2 s, and is closed otherwise.
     public async Result<void, IoError> closeAsync(this) {
+        if this.broken {
+            await httpLetGoAsync(this.core, this.origin, this.held)
+            return Ok()
+        }
         var held = this.held
         if held is null {
             return Ok()
@@ -1064,6 +1261,10 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
     }
 
     public Result<void, IoError> close(this) {
+        if this.broken {
+            httpLetGo(this.core, this.origin, this.held)
+            return Ok()
+        }
         var held = this.held
         if held is null {
             return Ok()
@@ -1083,6 +1284,72 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
         httpRelease(this.core, this.origin)
         _ = held.conn.close()
         return Ok()
+    }
+}
+
+// The codings of a body the client opens (choice 3489).
+enum HttpCoding : IEquatable {
+    None
+    Gzip
+    Deflate
+}
+
+// The bytes of the connection read at once for a body that came compressed.
+const nint HttpRawPiece = 16384
+
+// Whether the client asks for a compressed body (choice 3489): when it opens them, and the caller
+// asked for no coding itself, nor for a range, whose bytes are those of the coding; never for
+// `HEAD`, whose answer has no body.
+bool httpAsksCompressed(bool decompress, read HttpRequestMessage request) {
+    return decompress && request.headers.get("accept-encoding") is null && request.headers.get("range") is null && !(request.method is Head)
+}
+
+// The coding the body of an answer came in, when the client opens it: one coding alone, gzip or
+// deflate, on an answer that has a body. Its `content-encoding` and `content-length` go then, as
+// they are no longer what is read; any other coding leaves the body and its headers as they came.
+HttpCoding httpCodingOf(ref HttpHeaders headers, int status) {
+    if status < 200 || status == 204 || status == 304 {
+        return HttpCoding.None
+    }
+    var length = headers.get("content-length")
+    if length is not null && length.trim() == "0" {
+        return HttpCoding.None
+    }
+    var coding = (headers.get("content-encoding") ?? "").trim().toLower()
+    var found = HttpCoding.None
+    if coding == "gzip" || coding == "x-gzip" {
+        found = HttpCoding.Gzip
+    } else if coding == "deflate" {
+        found = HttpCoding.Deflate
+    }
+    if found != HttpCoding.None {
+        _ = headers.remove("content-encoding")
+        _ = headers.remove("content-length")
+    }
+    return found
+}
+
+// What a body that does not open is as an `IoError`: `InvalidData`, or the error of the
+// connection.
+IoError httpOpenError(CompressError cause) {
+    match cause {
+        Io(error) => return error
+        _ => return IoError.InvalidData
+    }
+}
+
+// The connection of an answer closed, its place given back: its body cannot be read to its end.
+async void httpLetGoAsync(read shared HttpCore? core, read string origin, HttpIdle? held) {
+    if held is not null {
+        httpRelease(core, origin)
+        _ = await held.conn.closeAsync()
+    }
+}
+
+void httpLetGo(read shared HttpCore? core, read string origin, HttpIdle? held) {
+    if held is not null {
+        httpRelease(core, origin)
+        _ = held.conn.close()
     }
 }
 

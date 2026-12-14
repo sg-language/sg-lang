@@ -109,6 +109,8 @@ AddressPolicy	library type	Types of the library	a type of the library, in HTTP		
 Adler32	library type	Types of the library	a type of the library, in CRC-32 and Adler-32		https://sg-lang.org/library/checksum#adler-32
 Aes128Gcm	library type	Types of the library	a type of the library, in Encryption		https://sg-lang.org/library/crypto
 Aes256Gcm	library type	Types of the library	a type of the library, in Encryption		https://sg-lang.org/library/crypto
+AsyncCompressor	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression#the-async-sides
+AsyncDecompressor	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression#the-async-sides
 Atomic	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#atomic-t
 Base64	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#base64
 Bytes	library type	Types of the library	a type of the library, in SHA-2, HMAC and HKDF		https://sg-lang.org/library/hash#checking-a-tag
@@ -127,6 +129,7 @@ CommandLine	library type	Types of the library	a type of the library, in The comm
 CommandLineArguments	library type	Types of the library	a type of the library, in The command line		https://sg-lang.org/library/commandline
 CommandLineError	library type	Types of the library	a type of the library, in The command line		https://sg-lang.org/library/commandline#when-the-words-are-wrong
 CompressError	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression#streams
+Compression	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression#a-piece-at-a-time
 Compressor	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression#streams
 Crc32	library type	Types of the library	a type of the library, in CRC-32 and Adler-32		https://sg-lang.org/library/checksum
 CryptoError	library type	Types of the library	a type of the library, in Encryption		https://sg-lang.org/library/crypto
@@ -138,6 +141,7 @@ DayOfWeek	library type	Types of the library	a type of the library, in Time		http
 DbError	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#dberror
 DbValue	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#dbvalue
 DecodeError	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#decodeerror
+Decompression	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression#a-piece-at-a-time
 Decompressor	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression#streams
 Deflate	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression
 Directory	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#directory
@@ -305,7 +309,7 @@ ZipWriter	library type	Types of the library	a type of the library, in Zip archiv
 Zlib	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression
 Certificates	module	Modules of the library	Certificate, Roots and CertificateError, certificates of X.509 read from PEM and DER, and a chain of them checked against the roots a program trusts or Mozilla's		https://sg-lang.org/library/certificates
 Collections	module	Modules of the library	arrays, slices, List, HashMap and HashSet, with all their methods		https://sg-lang.org/library/collections
-Compression	module	Modules of the library	Deflate, Zlib and Gzip, both ways, at once or as a stream; zlib's bytes at every level, and a limit on what is opened		https://sg-lang.org/library/compression
+Compression	module	Modules of the library	Deflate, Zlib and Gzip, both ways, at once, as a stream, async, or a piece at a time; zlib's bytes at every level, and a limit on what is opened		https://sg-lang.org/library/compression
 CRC-32 and Adler-32	module	Modules of the library	Crc32, the checksum of gzip, PNG and ZIP, and Adler32, the checksum of zlib, at once or piece by piece		https://sg-lang.org/library/checksum
 Databases	module	Modules of the library	Sql, DbValue, DbError and the three interfaces of a database, IDriver, IConnection and IRows; code written against them runs on every driver, chosen by an address		https://sg-lang.org/library/sql
 Encryption	module	Modules of the library	ChaCha20Poly1305, Aes128Gcm, Aes256Gcm and CryptoError, a message sealed under a key both sides hold and opened only when nothing of it was changed		https://sg-lang.org/library/crypto

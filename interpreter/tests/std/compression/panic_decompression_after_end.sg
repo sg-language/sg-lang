@@ -1,0 +1,11 @@
+// Bytes given to a `Decompression` after its end was said are a panic: the program said none
+// would come (choice 3494).
+
+void main() {
+    var opening = Gzip.decompression(1 << 20)
+    opening.give(Gzip.compress("abc".asBytes(), 6))
+    opening.end()
+    var buffer = byte[16]
+    print(opening.readSome(ref buffer) ?? 0)
+    opening.give("d".asBytes())
+}

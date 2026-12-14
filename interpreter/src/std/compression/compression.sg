@@ -84,6 +84,28 @@ public struct Deflate {
     public Compressor writer(IWriter* target, int level) {
         return compressorOf(DeflateRaw, target, level)
     }
+
+    // A reader of what the async `source` holds, opened as it is read; at most `limit` bytes in
+    // all.
+    public AsyncDecompressor asyncReader(IAsyncReader* source, long limit) {
+        return asyncDecompressorOf(DeflateRaw, source, limit)
+    }
+
+    // An async writer that compresses what it is given at `level` into `target`; `closeAsync`
+    // ends the stream.
+    public AsyncCompressor asyncWriter(IAsyncWriter* target, int level) {
+        return asyncCompressorOf(DeflateRaw, target, level)
+    }
+
+    // What opens the bytes given to it, at most `limit` bytes in all.
+    public Decompression decompression(long limit) {
+        return decompressionOf(DeflateRaw, limit, 0)
+    }
+
+    // What compresses what it is given at `level` into bytes it keeps for `take`.
+    public Compression compression(int level) {
+        return compressionOf(DeflateRaw, level)
+    }
 }
 
 // The zlib format (RFC 1950): DEFLATE with two bytes before it and an Adler-32 after it.
@@ -106,6 +128,28 @@ public struct Zlib {
     // A writer that compresses what it is given at `level` into `target`; `close` ends the stream.
     public Compressor writer(IWriter* target, int level) {
         return compressorOf(DeflateZlib, target, level)
+    }
+
+    // A reader of what the async `source` holds, opened as it is read; at most `limit` bytes in
+    // all.
+    public AsyncDecompressor asyncReader(IAsyncReader* source, long limit) {
+        return asyncDecompressorOf(DeflateZlib, source, limit)
+    }
+
+    // An async writer that compresses what it is given at `level` into `target`; `closeAsync`
+    // ends the stream.
+    public AsyncCompressor asyncWriter(IAsyncWriter* target, int level) {
+        return asyncCompressorOf(DeflateZlib, target, level)
+    }
+
+    // What opens the bytes given to it, at most `limit` bytes in all.
+    public Decompression decompression(long limit) {
+        return decompressionOf(DeflateZlib, limit, 0)
+    }
+
+    // What compresses what it is given at `level` into bytes it keeps for `take`.
+    public Compression compression(int level) {
+        return compressionOf(DeflateZlib, level)
     }
 }
 
@@ -133,21 +177,45 @@ public struct Gzip {
     public Compressor writer(IWriter* target, int level) {
         return compressorOf(DeflateGzip, target, level)
     }
+
+    // A reader of what the async `source` holds, opened as it is read; at most `limit` bytes in
+    // all.
+    public AsyncDecompressor asyncReader(IAsyncReader* source, long limit) {
+        return asyncDecompressorOf(DeflateGzip, source, limit)
+    }
+
+    // An async writer that compresses what it is given at `level` into `target`; `closeAsync`
+    // ends the stream.
+    public AsyncCompressor asyncWriter(IAsyncWriter* target, int level) {
+        return asyncCompressorOf(DeflateGzip, target, level)
+    }
+
+    // What opens the bytes given to it, at most `limit` bytes in all.
+    public Decompression decompression(long limit) {
+        return decompressionOf(DeflateGzip, limit, 0)
+    }
+
+    // What compresses what it is given at `level` into bytes it keeps for `take`.
+    public Compression compression(int level) {
+        return compressionOf(DeflateGzip, level)
+    }
 }
 
-// Compresses what it is given into a writer, a piece at a time, and is a writer itself (choice
-// 2995): it goes where an `IWriter` is asked for. The bytes are the same as those of compressing
-// all of it at once, at levels 1 to 9; at level 0 the stored blocks follow the pieces, as zlib's
-// do. `flush` is zlib's `Z_SYNC_FLUSH`, with its bytes. A local one is closed: `close` writes the
-// end of the stream.
-public struct Compressor : IWriter {
+// Compresses what it is given into bytes it keeps, a piece at a time, for a program that sends
+// them itself (choice 3494): a message of a protocol, or an answer it writes in parts. It is
+// zlib's `deflate`, Rust's `Compress`, Java's `Deflater`. The bytes are the same as those of
+// compressing all of it at once, at levels 1 to 9; `take` gives what is compressed so far.
+public struct Compression {
     DeflateState state
-    IWriter* target
     // Nothing was given since the last flush, which zlib then does not repeat.
     bool flushed
+    // `finish` ended the stream.
+    bool finished
 
-    // Compresses `data`; what is compressed is written to the target as it fills a block.
-    public Result<void, IoError> writeBytes(ref this, read byte[] data) {
+    // Compresses `data`; what is compressed waits for `take`, and may wait inside until a block
+    // fills or a flush. A panic after `finish`.
+    public void write(ref this, read byte[] data) {
+        this.unfinished()
         // zlib counts a call with no bytes too: a flush after it is made again.
         this.flushed = false
         nint at = 0
@@ -155,139 +223,109 @@ public struct Compressor : IWriter {
             nint end = (at + 65536).min(data.length())
             deflateRun(ref this.state, data[at..end], DeflateNoFlush)
             at = end
-            if this.state.out.length() >= 65536 {
-                try this.target.writeBytes(this.state.out)
-                this.state.out.clear()
-            }
         }
-        return Ok()
     }
 
-    // Compresses all it was given, ends the block at a whole byte, writes it to the target and
-    // flushes the target, so that what reads the other end can open every byte given so far. It
-    // costs a few bytes each time; a flush with nothing given since the last one adds none.
-    public Result<void, IoError> flush(ref this) {
+    // Compresses all it was given and ends the block at a whole byte, so that what opens the
+    // bytes taken so far opens every byte written: zlib's `Z_SYNC_FLUSH`. It costs a few bytes;
+    // a flush with nothing written since the last one adds none. A panic after `finish`.
+    public void flush(ref this) {
+        this.unfinished()
         if !this.flushed {
             var none = List<byte>()
             deflateRun(ref this.state, none, DeflateSyncFlush)
             this.flushed = true
         }
-        try this.target.writeBytes(this.state.out)
-        this.state.out.clear()
-        return this.target.flush()
     }
 
-    // Ends the stream, writes what is left and closes the target.
-    public Result<void, IoError> close(this) {
+    // Ends the stream: what is left, and its end (and the checksum of zlib or gzip), wait for
+    // `take`. Nothing is written after it.
+    public void finish(ref this) {
+        this.unfinished()
         var none = List<byte>()
         deflateRun(ref this.state, none, DeflateFinish)
-        try this.target.writeBytes(this.state.out)
-        return this.target.close()
+        this.finished = true
+    }
+
+    // The bytes compressed since the last `take`, which it lets go of.
+    public List<byte> take(ref this) {
+        return this.state.out.replace(List<byte>())
+    }
+
+    // Whether `finish` ended the stream.
+    public bool isFinished(read this) {
+        return this.finished
+    }
+
+    void unfinished(read this) {
+        if this.finished {
+            panic("a compressed stream is written after its finish")
+        }
     }
 }
 
-// Reads what a reader holds, opened as it is read, and is a reader itself (choice 2995): it goes
-// where an `IReader` is asked for, so what reads a file reads what comes compressed from a file,
-// from a connection or from another reader that wraps one. It gives at most the limit it was made
-// with, and `TooLarge` past it.
-public struct Decompressor : IReader {
+// Opens a compressed stream from the bytes given to it, a piece at a time, for a program that
+// receives them itself (choice 3494): a message of a protocol, or a body it reads from a
+// connection. It is zlib's `inflate`, Rust's `Decompress`, Java's `Inflater`. It gives at most the
+// limit it was made with, and `TooLarge` past it. It holds what it was given and has not opened,
+// and the 32 KB of what it opened that a distance may reach back into.
+public struct Decompression {
     Inflater inflater
-    IReader* source
     // The bytes of `inflater.out` before this one have been given.
     nint given
-    // The end of the stream was reached and counted.
-    bool ended
     // What stopped the opening, given once the bytes opened before it are (choice 3002), and every
     // time after: the kind of the error the inflater gave (`FailedNot` while none), and the
     // position a `Corrupt` says.
     int failed
     long failedAt
 
-    // Fills `buffer` with what comes next, as much as is ready; how many bytes, 0 at the end.
+    // Adds `bytes` after those given before. A panic after `end`.
+    public void give(ref this, read byte[] bytes) {
+        if this.inflater.inEof {
+            panic("bytes are given to a compressed stream after its end")
+        }
+        _ = this.shift()
+        nint end = this.inflater.inEnd
+        nint fits = (this.inflater.input.length() - end).min(bytes.length())
+        this.inflater.input[end..end + fits].copyFrom(bytes[..fits])
+        this.inflater.input.addAll(bytes[fits..])
+        this.inflater.inEnd = end + bytes.length()
+    }
+
+    // Says that no more bytes come: a stream not ended by what was given is then `Truncated`.
+    public void end(ref this) {
+        this.inflater.inEof = true
+    }
+
+    // Fills `buffer` with what is opened next, as much as is ready: how many bytes. 0 when all
+    // that was given is opened and more must be given, and at the end of the stream, which
+    // `isDone` tells apart. Data that is not what the format says is `Corrupt`, a stream cut by
+    // `end` is `Truncated`, one changed is `ChecksumMismatch`, bytes given after its end are
+    // `TrailingData` (another member, for gzip), and more than the limit is `TooLarge`.
     public Result<nint, CompressError> readSome(ref this, ref byte[] buffer) {
         if buffer.length() == 0 {
             return Ok(0)
         }
-        if this.given == this.ready() && !try this.more() {
-            return Ok(0)
+        if this.given == this.ready() {
+            int found = try this.open()
+            if found != OpenMore {
+                return Ok(0)
+            }
         }
+        return Ok(this.copyOut(ref buffer))
+    }
+
+    // Whether the stream ended, after `end`, and all it opened into was given.
+    public bool isDone(read this) {
+        return this.inflater.mode == InflateDone && this.failed == FailedNot && this.given == this.ready()
+    }
+
+    // How many opened bytes the next `readSome` gives at most without opening more.
+    nint copyOut(ref this, ref byte[] buffer) {
         nint count = (this.ready() - this.given).min(buffer.length())
         buffer[0..count].copyFrom(this.inflater.out[this.given..this.given + count])
         this.given += count
-        return Ok(count)
-    }
-
-    // What comes next, as much as is ready, as `readSome` gives it: how many bytes, 0 at the end. It
-    // is the reading of `IReader`, which gives what is there (choice 3003), so a copy over a
-    // connection passes on each message as it opens. An error is an `IoError`, which is all a
-    // reader can say there: data that is not what the format says, that ends early, that was
-    // changed or that is followed by more is `InvalidData`; more than the limit is `TooLong`; an
-    // error of the reader it opens is that error. `readSome` tells them apart.
-    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
-        match this.readSome(ref buffer) {
-            Ok(count) => return Ok(count)
-            Error(cause) => return Error(asIoError(cause))
-        }
-    }
-
-    // The next line into `line`, without its `\n` or `\r\n`; `false` at the end. Text that is not
-    // UTF-8 is `Io(InvalidText(position))`, the position counted in the opened bytes.
-    public Result<bool, CompressError> readLine(ref this, ref string line) {
-        line.clear()
-        nint searched = 0
-        while true {
-            nint from = this.given + searched
-            nint? found = this.inflater.out[from..this.ready()].indexOf((byte)10)
-            if found is not null {
-                nint end = from + found
-                nint next = end + 1
-                if end > this.given && this.inflater.out[end - 1] == 13 {
-                    end -= 1
-                }
-                try this.text(ref line, this.given, end)
-                this.given = next
-                return Ok(true)
-            }
-            searched = this.ready() - this.given
-            if !try this.open() {
-                if this.given == this.ready() {
-                    return Ok(false)
-                }
-                try this.text(ref line, this.given, this.ready())
-                this.given = this.ready()
-                return Ok(true)
-            }
-        }
-    }
-
-    // All that is left, as text.
-    public Result<string, CompressError> readText(ref this) {
-        var text = string.withCapacity(0)
-        while true {
-            nint end = this.ready()
-            // A character cut by the end of what is ready waits for its other bytes.
-            nint cut = utf8Whole(this.inflater.out, this.given, end)
-            try this.text(ref text, this.given, cut)
-            this.given = cut
-            if !try this.open() {
-                break
-            }
-        }
-        try this.text(ref text, this.given, this.ready())
-        this.given = this.ready()
-        return Ok(text)
-    }
-
-    // The bytes `from` up to `end` of what is opened, added to `target` as text.
-    Result<void, CompressError> text(ref this, ref string target, nint from, nint end) {
-        match string.fromUtf8(this.inflater.out[from..end]) {
-            Ok(text) => target.write(text)
-            Error(cause) => {
-                long position = this.inflater.outBase + from + cause.position
-                return Error(CompressError.Io(IoError.InvalidText(position)))
-            }
-        }
-        return Ok()
+        return count
     }
 
     // How many of the opened bytes may be given: all of them, or those up to the limit.
@@ -299,21 +337,13 @@ public struct Decompressor : IReader {
         return this.inflater.outLen
     }
 
-    // Bytes that were not given are ready: those already there, or more of the stream opened;
-    // `false` at its end, `TooLarge` when what is asked for lies past the limit.
-    Result<bool, CompressError> more(ref this) {
-        if this.given < this.ready() {
-            return Ok(true)
-        }
-        return this.open()
-    }
-
-    // Opens more of the stream, even when bytes that were not given wait: `true` when more of
-    // them are ready than before, `false` at its end, `TooLarge` when what is asked for lies past
-    // the limit. A line or a character cut by what is ready asks for this. The source is read only
+    // Opens more of the stream, even when bytes that were not given wait: `OpenMore` when more of
+    // them are ready than before, `OpenEnd` at its end, `OpenRead` when all that came is opened
+    // that can be and more must come first; `TooLarge` when what is asked for lies past the
+    // limit. A line or a character cut by what is ready asks for this. More is asked for only
     // when what has come is all opened that can be, so the bytes a writer flushed are given
     // before any more come (choice 3001); an error comes after the bytes opened before it (3002).
-    Result<bool, CompressError> open(ref this) {
+    Result<int, CompressError> open(ref this) {
         nint waiting = this.ready() - this.given
         if this.failed != FailedNot {
             return Error(this.failure())
@@ -324,17 +354,7 @@ public struct Decompressor : IReader {
         this.forget()
         while true {
             if this.inflater.mode == InflateDone {
-                if !this.ended {
-                    this.ended = true
-                    if !this.inflater.inEof {
-                        // The end of the stream must be the end of the source too.
-                        try this.refill()
-                        if this.inflater.inPos < this.inflater.inEnd {
-                            return Error(CompressError.TrailingData)
-                        }
-                    }
-                }
-                return Ok(false)
+                return Ok(OpenEnd)
             }
             nint stop = this.inflater.outLen + 65536
             // One byte past the limit is opened, to tell `TooLarge`; compared without adding it,
@@ -348,22 +368,44 @@ public struct Decompressor : IReader {
                 Error(cause) => {
                     this.keep(cause)
                     if this.ready() - this.given > waiting {
-                        return Ok(true)
+                        return Ok(OpenMore)
                     }
                     return Error(cause)
                 }
             }
             if this.ready() - this.given > waiting {
-                return Ok(true)
+                return Ok(OpenMore)
             }
             if this.inflater.outBase + this.inflater.outLen > this.inflater.limit {
                 return Error(CompressError.TooLarge)
             }
-            if this.inflater.mode != InflateDone {
+            if this.inflater.mode != InflateDone && !this.inflater.inEof {
                 // All that has come is opened: more is read, or the end of the source.
-                try this.refill()
+                return Ok(OpenRead)
             }
         }
+    }
+
+    // Moves the bytes not yet opened to the start of the input, so that what comes next goes
+    // after them; `false` once the end was said.
+    bool shift(ref this) {
+        // The whole bytes the bits still hold are kept too: a stored block gives them back.
+        nint held = this.inflater.bits >> 3
+        nint start = this.inflater.inPos - held
+        nint unread = this.inflater.inEnd - start
+        this.inflater.input[0..unread].copyFrom(this.inflater.input[start..start + unread])
+        this.inflater.inBase += start
+        this.inflater.inPos = held
+        this.inflater.inEnd = unread
+        return !this.inflater.inEof
+    }
+
+    // `count` bytes were read into the input after its end: 0 is the end of the source.
+    void fed(ref this, nint count) {
+        if count == 0 {
+            this.inflater.inEof = true
+        }
+        this.inflater.inEnd += count
     }
 
     // Keeps what the inflater gave, to give it again.
@@ -393,30 +435,14 @@ public struct Decompressor : IReader {
         return CompressError.Truncated
     }
 
-    // Reads the source once, after the bytes not yet opened: as much as it gives at once, or the
-    // end. Reading until a block's worth waited would wait for bytes a writer that flushed may
-    // never send before it hears back (choice 3001).
-    Result<void, CompressError> refill(ref this) {
-        // The whole bytes the bits still hold are kept too: a stored block gives them back.
-        nint held = this.inflater.bits >> 3
-        nint start = this.inflater.inPos - held
-        nint unread = this.inflater.inEnd - start
-        this.inflater.input[0..unread].copyFrom(this.inflater.input[start..start + unread])
-        this.inflater.inBase += start
-        this.inflater.inPos = held
-        this.inflater.inEnd = unread
-        if this.inflater.inEof {
-            return Ok()
-        }
-        nint end = this.inflater.inEnd
-        match this.source.readBytes(ref this.inflater.input[end..]) {
-            Ok(count) => {
-                if count == 0 {
-                    this.inflater.inEof = true
-                }
-                this.inflater.inEnd += count
+    // The bytes `from` up to `end` of what is opened, added to `target` as text.
+    Result<void, CompressError> text(ref this, ref string target, nint from, nint end) {
+        match string.fromUtf8(this.inflater.out[from..end]) {
+            Ok(text) => target.write(text)
+            Error(cause) => {
+                long position = this.inflater.outBase + from + cause.position
+                return Error(CompressError.Io(IoError.InvalidText(position)))
             }
-            Error(error) => return Error(CompressError.Io(error))
         }
         return Ok()
     }
@@ -435,6 +461,245 @@ public struct Decompressor : IReader {
         this.inflater.outBase += cut
         this.inflater.counted -= cut
         this.given -= cut
+    }
+}
+
+// What `Decompression.open` found: more bytes ready, the end of the stream, or more to be read.
+const int OpenMore = 0
+const int OpenEnd = 1
+const int OpenRead = 2
+
+// Compresses what it is given into a writer, a piece at a time, and is a writer itself (choice
+// 2995): it goes where an `IWriter` is asked for. The bytes are the same as those of compressing
+// all of it at once, at levels 1 to 9; at level 0 the stored blocks follow the pieces, as zlib's
+// do. `flush` is zlib's `Z_SYNC_FLUSH`, with its bytes. A local one is closed: `close` writes the
+// end of the stream.
+public struct Compressor : IWriter {
+    Compression packing
+    IWriter* target
+
+    // Compresses `data`; what is compressed is written to the target as it fills a block.
+    public Result<void, IoError> writeBytes(ref this, read byte[] data) {
+        // zlib counts a call with no bytes too: a flush after it is made again.
+        this.packing.flushed = false
+        nint at = 0
+        while at < data.length() {
+            nint end = (at + 65536).min(data.length())
+            this.packing.write(data[at..end])
+            at = end
+            if this.packing.state.out.length() >= 65536 {
+                try this.target.writeBytes(this.packing.state.out)
+                this.packing.state.out.clear()
+            }
+        }
+        return Ok()
+    }
+
+    // Compresses all it was given, ends the block at a whole byte, writes it to the target and
+    // flushes the target, so that what reads the other end can open every byte given so far. It
+    // costs a few bytes each time; a flush with nothing given since the last one adds none.
+    public Result<void, IoError> flush(ref this) {
+        this.packing.flush()
+        try this.target.writeBytes(this.packing.state.out)
+        this.packing.state.out.clear()
+        return this.target.flush()
+    }
+
+    // Ends the stream, writes what is left and closes the target.
+    public Result<void, IoError> close(this) {
+        this.packing.finish()
+        try this.target.writeBytes(this.packing.state.out)
+        return this.target.close()
+    }
+}
+
+// The async side of `Compressor` (choice 3488): it compresses into an `IAsyncWriter` and is one
+// itself, so that what is compressed goes to a connection or an answer without holding the thread.
+// A local one is closed: `closeAsync` writes the end of the stream and closes the target.
+public struct AsyncCompressor : IAsyncWriter {
+    Compression packing
+    IAsyncWriter* target
+
+    // Compresses `bytes`; what is compressed is written to the target as it fills a block.
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        this.packing.flushed = false
+        nint at = 0
+        while at < bytes.length() {
+            nint end = (at + 65536).min(bytes.length())
+            this.packing.write(bytes[at..end])
+            at = end
+            if this.packing.state.out.length() >= 65536 {
+                try await this.target.writeBytesAsync(this.packing.state.out, token)
+                this.packing.state.out.clear()
+            }
+        }
+        return Ok()
+    }
+
+    // As `Compressor.flush`: what was given, ended at a whole byte, written and flushed.
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        this.packing.flush()
+        try await this.target.writeBytesAsync(this.packing.state.out, token)
+        this.packing.state.out.clear()
+        return await this.target.flushAsync(token)
+    }
+
+    // Ends the stream, writes what is left and closes the target.
+    public async Result<void, IoError> closeAsync(this) {
+        this.packing.finish()
+        try await this.target.writeBytesAsync(this.packing.state.out)
+        return await this.target.closeAsync()
+    }
+}
+
+// Reads what a reader holds, opened as it is read, and is a reader itself (choice 2995): it goes
+// where an `IReader` is asked for, so what reads a file reads what comes compressed from a file,
+// from a connection or from another reader that wraps one. It gives at most the limit it was made
+// with, and `TooLarge` past it.
+public struct Decompressor : IReader {
+    Decompression opening
+    IReader* source
+
+    // Fills `buffer` with what comes next, as much as is ready; how many bytes, 0 at the end.
+    public Result<nint, CompressError> readSome(ref this, ref byte[] buffer) {
+        if buffer.length() == 0 {
+            return Ok(0)
+        }
+        if this.opening.given == this.opening.ready() && !try this.open() {
+            return Ok(0)
+        }
+        return Ok(this.opening.copyOut(ref buffer))
+    }
+
+    // What comes next, as much as is ready, as `readSome` gives it: how many bytes, 0 at the end. It
+    // is the reading of `IReader`, which gives what is there (choice 3003), so a copy over a
+    // connection passes on each message as it opens. An error is an `IoError`, which is all a
+    // reader can say there: data that is not what the format says, that ends early, that was
+    // changed or that is followed by more is `InvalidData`; more than the limit is `TooLong`; an
+    // error of the reader it opens is that error. `readSome` tells them apart.
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        match this.readSome(ref buffer) {
+            Ok(count) => return Ok(count)
+            Error(cause) => return Error(asIoError(cause))
+        }
+    }
+
+    // The next line into `line`, without its `\n` or `\r\n`; `false` at the end. Text that is not
+    // UTF-8 is `Io(InvalidText(position))`, the position counted in the opened bytes.
+    public Result<bool, CompressError> readLine(ref this, ref string line) {
+        line.clear()
+        nint searched = 0
+        while true {
+            nint from = this.opening.given + searched
+            nint? found = this.opening.inflater.out[from..this.opening.ready()].indexOf((byte)10)
+            if found is not null {
+                nint end = from + found
+                nint next = end + 1
+                if end > this.opening.given && this.opening.inflater.out[end - 1] == 13 {
+                    end -= 1
+                }
+                try this.opening.text(ref line, this.opening.given, end)
+                this.opening.given = next
+                return Ok(true)
+            }
+            searched = this.opening.ready() - this.opening.given
+            if !try this.open() {
+                if this.opening.given == this.opening.ready() {
+                    return Ok(false)
+                }
+                try this.opening.text(ref line, this.opening.given, this.opening.ready())
+                this.opening.given = this.opening.ready()
+                return Ok(true)
+            }
+        }
+    }
+
+    // All that is left, as text.
+    public Result<string, CompressError> readText(ref this) {
+        var text = string.withCapacity(0)
+        while true {
+            nint end = this.opening.ready()
+            // A character cut by the end of what is ready waits for its other bytes.
+            nint cut = utf8Whole(this.opening.inflater.out, this.opening.given, end)
+            try this.opening.text(ref text, this.opening.given, cut)
+            this.opening.given = cut
+            if !try this.open() {
+                break
+            }
+        }
+        try this.opening.text(ref text, this.opening.given, this.opening.ready())
+        this.opening.given = this.opening.ready()
+        return Ok(text)
+    }
+
+    // Opens more of the stream, reading the source when all that came is opened: `true` when more
+    // bytes are ready than before, `false` at its end.
+    Result<bool, CompressError> open(ref this) {
+        while true {
+            int found = try this.opening.open()
+            if found != OpenRead {
+                return Ok(found == OpenMore)
+            }
+            try this.refill()
+        }
+    }
+
+    // Reads the source once, after the bytes not yet opened: as much as it gives at once, or the
+    // end. Reading until a block's worth waited would wait for bytes a writer that flushed may
+    // never send before it hears back (choice 3001).
+    Result<void, CompressError> refill(ref this) {
+        if !this.opening.shift() {
+            return Ok()
+        }
+        nint end = this.opening.inflater.inEnd
+        match this.source.readBytes(ref this.opening.inflater.input[end..]) {
+            Ok(count) => this.opening.fed(count)
+            Error(error) => return Error(CompressError.Io(error))
+        }
+        return Ok()
+    }
+}
+
+// The async side of `Decompressor` (choice 3488): it opens what an `IAsyncReader` holds as it is
+// read and is one itself, so that a body that comes compressed is opened without holding the
+// thread. It gives at most the limit it was made with, and `TooLarge` past it.
+public struct AsyncDecompressor : IAsyncReader {
+    Decompression opening
+    IAsyncReader* source
+
+    // Fills `buffer` with what comes next, as much as is ready; how many bytes, 0 at the end. A
+    // token that is cancelled ends a wait for the source with `Io(Cancelled)`.
+    public async Result<nint, CompressError> readSomeAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        if buffer.length() == 0 {
+            return Ok(0)
+        }
+        if this.opening.given == this.opening.ready() {
+            while true {
+                int found = try this.opening.open()
+                if found == OpenEnd {
+                    return Ok(0)
+                }
+                if found == OpenMore {
+                    break
+                }
+                if this.opening.shift() {
+                    nint end = this.opening.inflater.inEnd
+                    match await this.source.readBytesAsync(ref this.opening.inflater.input[end..], token) {
+                        Ok(count) => this.opening.fed(count)
+                        Error(error) => return Error(CompressError.Io(error))
+                    }
+                }
+            }
+        }
+        return Ok(this.opening.copyOut(ref buffer))
+    }
+
+    // As `readSomeAsync`, with its errors as `IoError`s, as `Decompressor.readBytes` gives them.
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        match await this.readSomeAsync(ref buffer, token) {
+            Ok(count) => return Ok(count)
+            Error(cause) => return Error(asIoError(cause))
+        }
     }
 }
 
@@ -481,17 +746,34 @@ nint utf8Whole(read List<byte> bytes, nint from, nint end) {
     return end
 }
 
-Decompressor decompressorOf(int format, IReader* source, long limit) {
+// A `Decompression` with no bytes yet; `room` bytes of input made ready for a reader to fill.
+Decompression decompressionOf(int format, long limit, nint room) {
     if limit < 0 {
         panic($"a limit of {limit} bytes: it is 0 or more")
     }
     var inflater = inflaterNew(format, limit)
-    inflater.input = List<byte>.repeat(0, 65536)
-    return Decompressor { inflater = inflater, source = source, given = 0, ended = false, failed = FailedNot, failedAt = 0 }
+    inflater.input = List<byte>.repeat(0, room)
+    return Decompression { inflater = inflater, given = 0, failed = FailedNot, failedAt = 0 }
+}
+
+Decompressor decompressorOf(int format, IReader* source, long limit) {
+    return Decompressor { opening = decompressionOf(format, limit, 65536), source = source }
+}
+
+AsyncDecompressor asyncDecompressorOf(int format, IAsyncReader* source, long limit) {
+    return AsyncDecompressor { opening = decompressionOf(format, limit, 65536), source = source }
+}
+
+Compression compressionOf(int format, int level) {
+    return Compression { state = deflateNew(format, level, nint.MaxValue), flushed = false, finished = false }
 }
 
 Compressor compressorOf(int format, IWriter* target, int level) {
-    return Compressor { state = deflateNew(format, level, nint.MaxValue), target = target, flushed = false }
+    return Compressor { packing = compressionOf(format, level), target = target }
+}
+
+AsyncCompressor asyncCompressorOf(int format, IAsyncWriter* target, int level) {
+    return AsyncCompressor { packing = compressionOf(format, level), target = target }
 }
 
 List<byte> deflateAll(int format, read byte[] data, int level) {

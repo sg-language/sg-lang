@@ -279,7 +279,8 @@ an answer an `IAsyncReader`. A header is checked on every path.
 3. **The chain of handlers** and the set of resilience.
 4. **Redirects, decompression,** proxies. The redirects are built, first of these ([choices 3477 to
    3482](../../decisions/2026-12-14.md#the-redirects-of-the-client)), and a form and parts sent after them ([choices
-   3483 to 3485](../../decisions/2026-12-14.md#the-forms-a-client-sends)).
+   3483 to 3485](../../decisions/2026-12-14.md#the-forms-a-client-sends)), and the opening of a body in gzip or
+   deflate after them ([choices 3487 to 3494](../../decisions/2026-12-14.md#a-compressed-body-and-compression-a-piece-at-a-time)).
 5. **HTTP/2,** with [part 15](http2.md).
 
 Each slice is tested interpreted and compiled, under the sanitizers, against the server of part 5 and against

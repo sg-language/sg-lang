@@ -1,0 +1,31 @@
+asked and opened:
+  GET /gzip: 200, asked gzip, deflate, content-encoding -, content-length -, 15190 bytes, the text: true
+  1 connection so far
+  GET /chunked: 200, asked gzip, deflate, content-encoding -, content-length -, 15190 bytes, the text: true
+  GET /zlib: 200, asked gzip, deflate, content-encoding -, content-length -, 15190 bytes, the text: true
+  GET /bare: 200, asked gzip, deflate, content-encoding -, content-length -, 15190 bytes, the text: true
+  GET /one: 200, asked gzip, deflate, content-encoding -, content-length -, 1 bytes, the text: true
+  GET /moved: 200, asked gzip, deflate, content-encoding -, content-length -, 15190 bytes, the text: true
+  GET /chunked 7 at a time: asked gzip, deflate, content-encoding -, content-length -, 15190 bytes, the text: true
+  GET /bare 1 at a time: asked gzip, deflate, content-encoding -, content-length -, 15190 bytes, the text: true
+  GET /one 1 at a time: asked gzip, deflate, content-encoding -, content-length -, 1 bytes, the text: true
+  1 connection so far: each was given back
+given as they came:
+  GET /br: 200, asked gzip, deflate, content-encoding br, content-length 10, 10 bytes, the text: true
+  GET /twice: 200, asked gzip, deflate, content-encoding gzip, gzip, content-length 924, 924 bytes, the text: true
+  GET /none: 204, asked gzip, deflate, content-encoding gzip, content-length -, 0 bytes, the text: true
+  GET /gzip: 200, asked gzip, content-encoding gzip, content-length 1170, 1170 bytes, the text: true
+  GET /plain: 200, asked -, content-encoding -, content-length 6, 6 bytes, the text: true
+  HEAD /plain: asked -, content-encoding -, content-length 6
+  GET /gzip: 200, asked -, content-encoding gzip, content-length 1170, 1170 bytes, the text: true
+what does not open:
+  GET /bomb: 200, asked gzip, deflate, content-encoding -, content-length -, the body: the answer is larger than the limit
+  GET /bomb 64 at a time: asked gzip, deflate, content-encoding -, content-length -, 1000000 bytes, the text: true
+  GET /changed: 200, asked gzip, deflate, content-encoding -, content-length -, the body: a read or a write failed: invalid data
+  GET /cut: 200, asked gzip, deflate, content-encoding -, content-length -, the body: a read or a write failed: invalid data
+  GET /longer: 200, asked gzip, deflate, content-encoding -, content-length -, the body: a read or a write failed: invalid data
+  GET /changed 64 at a time: after 15190 bytes: invalid data
+  4 new connections: the bomb read whole closed its connection, the bomb read to its end gave its back, and each of the three that did not open closed its
+the twins that wait:
+  GET /zlib: asked gzip, deflate, content-encoding -, content-length -, the text: true
+  GET /cut: a read or a write failed: invalid data

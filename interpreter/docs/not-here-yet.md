@@ -73,8 +73,8 @@
 - **Of compression (1482-1500)**: what a gzip header holds
   (name, time, comment), given when a program asks for it; the flushes in the middle of a stream other than
   `Z_SYNC_FLUSH` (`Z_FULL_FLUSH`, `Z_PARTIAL_FLUSH`, `Z_BLOCK`), a preset dictionary, zlib's strategies
-  (`Z_RLE`, `Z_HUFFMAN_ONLY`) and its smaller windows and memory levels; the `async` versions of a
-  `Compressor` and a `Decompressor`; a gzip or a zip written into memory, for the reason above.
+  (`Z_RLE`, `Z_HUFFMAN_ONLY`) and its smaller windows and memory levels; the `async` versions of the
+  reader and the writer of a zip, and a zip written as a stream.
 - **Of regular expressions (1457-1481)**: matching bytes (`read byte[]`, 1470); the scripts of Unicode in
   `\p` (`\p{Greek}`) and its long names (`\p{Letter}`); POSIX's leftmost-longest match (1473); the groups of every match at once (Go's `FindAllStringSubmatch`) and
   going over the matches without a list, to come when a program needs them; a replacement made by a function,

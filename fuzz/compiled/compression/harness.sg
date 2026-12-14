@@ -1,0 +1,171 @@
+// `Decompression` and `Compression` of `std.compression` (choice 3494) fuzzed compiled: the input
+// after its first byte, given a piece at a time, opens into what opening it all at once gives, the
+// same bytes or the same error, never a panic; and, compressed a piece at a time with a flush after
+// some pieces, opens back into itself. The first byte chooses how:
+//   bits 0-1   the format: DEFLATE, zlib or gzip (3 is gzip too)
+//   bits 2-3   the bytes of a piece given or written: 1, 7, 64 or all
+//   bits 4-5   the bytes a read asks for: 1, 7, 64 or 4096
+//   bit 6      a limit of 4096 bytes on what it opens into, or of a megabyte
+//   bit 7      the reader over a stream (`Decompressor`), or the pieces given by hand
+
+extern {
+    void sgFuzzInput(raw byte target)
+}
+
+const nint[4] Pieces = { 1, 7, 64, 0 }
+const nint[4] Reads = { 1, 7, 64, 4096 }
+
+Decompression openingOf(int format, long limit) {
+    if format == 0 {
+        return Deflate.decompression(limit)
+    }
+    if format == 1 {
+        return Zlib.decompression(limit)
+    }
+    return Gzip.decompression(limit)
+}
+
+Compression packingOf(int format, int level) {
+    if format == 0 {
+        return Deflate.compression(level)
+    }
+    if format == 1 {
+        return Zlib.compression(level)
+    }
+    return Gzip.compression(level)
+}
+
+Decompressor readerOf(int format, IReader* source, long limit) {
+    if format == 0 {
+        return Deflate.reader(source, limit)
+    }
+    if format == 1 {
+        return Zlib.reader(source, limit)
+    }
+    return Gzip.reader(source, limit)
+}
+
+Result<List<byte>, CompressError> whole(int format, read byte[] data, nint limit) {
+    if format == 0 {
+        return Deflate.decompress(data, limit)
+    }
+    if format == 1 {
+        return Zlib.decompress(data, limit)
+    }
+    return Gzip.decompress(data, limit)
+}
+
+// `data` given `piece` bytes at a time and read `step` at a time.
+Result<List<byte>, CompressError> inPieces(int format, read byte[] data, nint piece, nint step, long limit) {
+    var opening = openingOf(format, limit)
+    var out = List<byte>()
+    var buffer = List<byte>.repeat(0, step)
+    nint at = 0
+    while true {
+        var count = try opening.readSome(ref buffer[..])
+        if count > 0 {
+            out.addAll(buffer[..count])
+        } else if opening.isDone() {
+            return Ok(out)
+        } else if at < data.length() {
+            nint end = (at + piece).min(data.length())
+            opening.give(data[at..end])
+            at = end
+        } else {
+            opening.end()
+        }
+    }
+}
+
+// `data` read through a `Decompressor` over a reader in memory, `step` at a time.
+Result<List<byte>, CompressError> throughReader(int format, read byte[] data, nint step, long limit) {
+    var bytes = List<byte>()
+    bytes.addAll(data)
+    var reader = readerOf(format, new MemoryReader(bytes), limit)
+    var out = List<byte>()
+    var buffer = List<byte>.repeat(0, step)
+    while true {
+        var count = try reader.readSome(ref buffer[..])
+        if count == 0 {
+            return Ok(out)
+        }
+        out.addAll(buffer[..count])
+    }
+}
+
+// The kind of an error, its position aside: a stream given in pieces may be found corrupt where
+// all of it at once is found cut, and the reverse, so the two are one kind here.
+int kindOf(read CompressError e) {
+    match e {
+        TooLarge => return 1
+        TrailingData => return 2
+        ChecksumMismatch => return 3
+        _ => return 4
+    }
+}
+
+export int sgFuzz(nint length) {
+    if length == 0 {
+        return 0
+    }
+    var bytes = List<byte>.repeat(0, length)
+    unsafe sgFuzzInput(bytes.pointer())
+    var how = bytes[0]
+    var format = (int)(how & 3).min(2)
+    var piece = Pieces[(nint)((how >> 2) & 3)]
+    if piece == 0 {
+        piece = length
+    }
+    var step = Reads[(nint)((how >> 4) & 3)]
+    nint limit = (how & 64) == 0 ? 4096 : 1 << 20
+    var data = bytes[1..]
+
+    var once = whole(format, data, limit)
+    Result<List<byte>, CompressError> given = Ok(List<byte>())
+    if (how & 128) == 0 {
+        given = inPieces(format, data, piece, step, limit)
+    } else {
+        given = throughReader(format, data, step, limit)
+    }
+    match once {
+        Ok(opened) => {
+            match given {
+                Ok(other) => assert(other == opened)
+                Error(e) => panic($"opened at once, but in pieces: {e}")
+            }
+        }
+        Error(e) => {
+            match given {
+                Ok(_) => panic($"opened in pieces, but at once: {e}")
+                Error(other) => {
+                    // Too large is told by both; each other error may be another, but an error.
+                    assert((kindOf(e) == 1) == (kindOf(other) == 1))
+                }
+            }
+        }
+    }
+
+    // Compressed a piece at a time, a flush after every third, and opened back.
+    var level = (int)(data.length() > 0 ? data[0] % 10 : 6)
+    var packing = packingOf(format, level)
+    var packed = List<byte>()
+    nint at = 0
+    nint pieces = 0
+    while at < data.length() {
+        nint end = (at + piece).min(data.length())
+        packing.write(data[at..end])
+        pieces += 1
+        if pieces % 3 == 0 {
+            packing.flush()
+        }
+        packed.addAll(packing.take())
+        at = end
+    }
+    packing.finish()
+    packed.addAll(packing.take())
+    match inPieces(format, packed, piece, step, 1 << 20) {
+        Ok(back) => assert(back[..] == data)
+        Error(e) => panic($"what was compressed does not open: {e}")
+    }
+    return 0
+}

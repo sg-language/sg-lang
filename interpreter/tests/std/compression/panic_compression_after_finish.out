@@ -1,0 +1,5 @@
+11
+panic: a compressed stream is written after its finish
+  --> compression/panic_compression_after_finish.sg:9:5
+ 9 |     packing.write("d".asBytes())
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -92,11 +92,11 @@ public open union TlsError : IFormattable {
     // The certificate of the other side is not taken (the alert sent with it is not told).
     Certificate(CertificateError error)
 
-    // `the connection broke: ` and the error of the stream, `this side sent the alert `,
+    // `a read or a write failed: ` and the error of the stream, `this side sent the alert `,
     // `the other side sent the alert `, or the error of the certificate.
     public void format(read this, ref Formatter f) {
         match this {
-            Io(e) => f.write($"the connection broke: {e}")
+            Io(e) => f.write($"a read or a write failed: {e}")
             AlertSent(alert) => f.write($"this side sent the alert {alert}")
             AlertReceived(alert) => f.write($"the other side sent the alert {alert}")
             Certificate(e) => f.write($"{e}")

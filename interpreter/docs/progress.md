@@ -1394,3 +1394,11 @@ where the answer came from.
 browser encodes a form, and `HttpBody.Multipart(HttpMultipartContent)` of text, bytes, files of the disk opened when
 the request is sent and streams, with a type and a random boundary of its own; a name cannot end the header it is
 in. Go's `net/http` reads what it sends as it was sent.
+
+`HttpClient` asks for a body in gzip or deflate and opens it ([choices 3487 to
+3494](../../design/decisions/2026-12-14.md#a-compressed-body-and-compression-a-piece-at-a-time)), unless the caller
+named a coding, a range or `HEAD`, or `decompress` is `false`; read whole, what it opens into is held to
+`maxBodyBytes`, so a bomb is `TooLarge` at 4 MB, and a body that does not open closes its connection.
+`std.compression` gains its async sides, `asyncReader` and `asyncWriter`, and `Compression` and `Decompression`,
+which take bytes a piece at a time and give them back; what Go's `compress/gzip`, `compress/zlib` and
+`compress/flate` write opens as Go wrote it. `TlsError.Io` says a read or a write failed, as `HttpClientError.Io` does.
