@@ -1178,6 +1178,8 @@ fn std_makers(short: &str) -> &'static str {
         "HttpConnectionBodyReader" => "`conn.bodyReader()`, lent from the connection",
         "HttpForm" => "`ctx.request.form()`, once `await ctx.request.receiveFormAsync()` has read it",
         "HttpMultipartReader" => "`ctx.request.multipartReader()`, lent from the request",
+        "HttpFormContent" => "`HttpFormContent()`, then `form.add(name, value)`; sent as `HttpBody.Form(form)`",
+        "HttpMultipartContent" => "`HttpMultipartContent()`, then `parts.addText(name, value)` or `addFile`, `addBytes`, `addStream`; sent as `HttpBody.Multipart(parts)`",
         "Adler32" => "`Adler32()`, then `a.update(bytes)` and `a.value()`; or `Adler32.of(bytes)` at once",
         "DateTime" => "`DateTime.utc(year, month, day, hour, minute, second)`, `DateTime.fromUnixSeconds(n)`",
         _ => STD_MADE_ON_THE_TYPE,

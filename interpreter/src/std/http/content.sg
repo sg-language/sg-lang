@@ -1,0 +1,270 @@
+// The bodies a client makes from names and values (choices 3483 to 3485): a form of
+// `application/x-www-form-urlencoded`, and parts of `multipart/form-data` (RFC 7578), each sent
+// with the type the client puts on the request itself, as .NET's `FormUrlEncodedContent` and
+// `MultipartFormDataContent` are.
+
+// A form, its names and values in the order they are added, encoded as a browser encodes them
+// (the URL Standard, `application/x-www-form-urlencoded`): a space is `+`; a letter, a digit and
+// `*-._` stay as they are; every other byte is `%XX`.
+public struct HttpFormContent {
+    List<byte> written
+
+    // A form with no values.
+    public HttpFormContent create() {
+        return HttpFormContent { written = List<byte>() }
+    }
+
+    // The value after the others; a name may come more than once.
+    public void add(ref this, read string name, read string value) {
+        if this.written.length() > 0 {
+            this.written.add('&')
+        }
+        httpFormEncode(ref this.written, name.asBytes())
+        this.written.add('=')
+        httpFormEncode(ref this.written, value.asBytes())
+    }
+}
+
+// The bytes of `data` at the end of `target`, encoded for a form.
+void httpFormEncode(ref List<byte> target, read byte[] data) {
+    for b in data {
+        if b == ' ' {
+            target.add('+')
+        } else if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '*' || b == '-' || b == '.' || b == '_' {
+            target.add(b)
+        } else {
+            target.add('%')
+            target.add(httpHexDigit(b >> 4))
+            target.add(httpHexDigit(b & 15))
+        }
+    }
+}
+
+// The upper-case hex digit of a value below 16.
+byte httpHexDigit(byte v) {
+    return v < 10 ? (byte)('0' + v) : (byte)('A' + v - 10)
+}
+
+// The parts of a body of `multipart/form-data`, in the order they are added, between a boundary of
+// 60 hex digits from 30 random bytes, which no part is searched for: the chance that a part holds
+// it is one in 2^240. A name and a file name are written in quotes, `"` and `\` escaped with a `\`
+// as Go writes them and every server reads them, and a control byte (CR and LF among them) as
+// `%XX` as a browser writes it, so that no name ends the header it is in; the other bytes go as
+// they are, UTF-8, and no `filename*` is written (RFC 7578, 4.2).
+public struct HttpMultipartContent {
+    string boundary
+    List<HttpPartPiece> pieces
+
+    // No parts.
+    public HttpMultipartContent create() {
+        var random = byte[30](0)
+        SecureRandom.fill(ref random[..])
+        return HttpMultipartContent { boundary = Hex.encode(random[..]), pieces = List<HttpPartPiece>() }
+    }
+
+    // A part of text, without a file name or a type.
+    public void addText(ref this, read string name, read string value) {
+        var head = this.head(name, null, "")
+        head.addAll(value.asBytes())
+        head.addAll("\r\n".asBytes())
+        this.hold(head[..])
+    }
+
+    // A file of these bytes, held whole. `type` is its media type, `application/octet-stream`
+    // when it is empty; one with a control other than a tab is `InvalidValue`.
+    public Result<void, HttpHeaderError> addBytes(ref this, read string name, read string fileName, read string type, read byte[] bytes) {
+        var kept = try headerValue(type)
+        var head = this.head(name, fileName, kept)
+        head.addAll(bytes)
+        head.addAll("\r\n".asBytes())
+        this.hold(head[..])
+        return Ok()
+    }
+
+    // The file at `path`, opened when the request is sent and read as it goes, never held whole:
+    // its size is its length, so a request of parts that are not streams says `content-length`,
+    // and is sent again on a redirect or a new connection, the file opened again. A file that
+    // cannot be opened is `Io` of its error, a folder `Io(IsDirectory)`, and a file whose size
+    // changes while it is sent `Io(InvalidInput)`.
+    public Result<void, HttpHeaderError> addFile(ref this, read string name, read string fileName, read string type, read string path) {
+        var kept = try headerValue(type)
+        var head = this.head(name, fileName, kept)
+        this.hold(head[..])
+        this.pieces.add(HttpPartPiece.File(path.clone()))
+        this.hold("\r\n".asBytes())
+        return Ok()
+    }
+
+    // A file read from `reader` as it is sent, as `HttpBody.Stream` is: with `length` exactly so
+    // many bytes, without it the body goes in chunks. A request with a stream among its parts is
+    // not sent again once the stream was read.
+    public Result<void, HttpHeaderError> addStream(ref this, read string name, read string fileName, read string type, IHttpBodyStream* reader, long? length) {
+        var kept = try headerValue(type)
+        var head = this.head(name, fileName, kept)
+        this.hold(head[..])
+        this.pieces.add(HttpPartPiece.Stream(reader, length))
+        this.hold("\r\n".asBytes())
+        return Ok()
+    }
+
+    // The type of the body, with its boundary.
+    string contentType(read this) {
+        return $"multipart/form-data; boundary={this.boundary}".toString()
+    }
+
+    // The boundary that ends the body.
+    List<byte> end(read this) {
+        var bytes = List<byte>()
+        bytes.addAll("--".asBytes())
+        bytes.addAll(this.boundary.asBytes())
+        bytes.addAll("--\r\n".asBytes())
+        return bytes
+    }
+
+    // Whether a part is a stream, which is read once.
+    bool once(read this) {
+        for piece in read this.pieces {
+            if piece is Stream(_, _) {
+                return true
+            }
+        }
+        return false
+    }
+
+    // The boundary and the headers of a part.
+    List<byte> head(read this, read string name, read string? fileName, read string type) {
+        var head = List<byte>()
+        head.addAll("--".asBytes())
+        head.addAll(this.boundary.asBytes())
+        head.addAll("\r\nContent-Disposition: form-data; name=\"".asBytes())
+        httpPartQuote(ref head, name.asBytes())
+        head.add('"')
+        if fileName is not null {
+            head.addAll("; filename=\"".asBytes())
+            httpPartQuote(ref head, fileName.asBytes())
+            head.add('"')
+            head.addAll("\r\nContent-Type: ".asBytes())
+            head.addAll((type.length() > 0 ? type : "application/octet-stream").asBytes())
+        }
+        head.addAll("\r\n\r\n".asBytes())
+        return head
+    }
+
+    // Bytes after the others, put with the bytes before them when those are held too.
+    void hold(ref this, read byte[] bytes) {
+        var last = this.pieces.length() - 1
+        if last >= 0 {
+            if ref this.pieces[last] is Held(before) {
+                before.addAll(bytes)
+                return
+            }
+        }
+        var held = List<byte>()
+        held.addAll(bytes)
+        this.pieces.add(HttpPartPiece.Held(held))
+    }
+}
+
+// A piece of a body of parts: bytes held, a file opened when it is sent, or a stream.
+union HttpPartPiece {
+    Held(List<byte> bytes)
+    File(string path)
+    Stream(IHttpBodyStream* reader, long? length)
+}
+
+// The bytes of a name in quotes at the end of `target`: `"` and `\` after a `\`, a control as
+// `%XX`.
+void httpPartQuote(ref List<byte> target, read byte[] data) {
+    for b in data {
+        if b == '"' || b == '\\' {
+            target.add('\\')
+            target.add(b)
+        } else if b < 0x20 || b == 0x7f {
+            target.add('%')
+            target.add(httpHexDigit(b >> 4))
+            target.add(httpHexDigit(b & 15))
+        } else {
+            target.add(b)
+        }
+    }
+}
+
+// The length of a body of parts, the size of each file asked of the system and put in `sizes`, so
+// that each is read to the size it had: null when a stream among them has none.
+async Result<long?, HttpClientError> httpPartsLengthAsync(read HttpMultipartContent parts, ref List<long> sizes, read CancellationToken token) {
+    long total = parts.end().length()
+    var known = true
+    for piece in read parts.pieces {
+        match piece {
+            Held(bytes) => total += bytes.length()
+            File(path) => {
+                match await File.infoAsync(path) {
+                    Ok(info) => {
+                        if info.kind == FileKind.Directory {
+                            return Error(HttpClientError.Io(IoError.IsDirectory))
+                        }
+                        sizes.add(info.size)
+                        total += info.size
+                    }
+                    Error(e) => return Error(HttpClientError.Io(e))
+                }
+            }
+            Stream(_, length) => {
+                if length is null {
+                    known = false
+                } else {
+                    total += length
+                }
+            }
+        }
+    }
+    if !known {
+        return Ok(null)
+    }
+    return Ok(total)
+}
+
+// Sends a body of parts after its head, and ends it: the bytes held as they are, each file opened
+// and read to the size it had when the length was counted, each stream as `HttpBody.Stream` is. `taken` is set once a stream
+// may have been read.
+async Result<void, HttpClientError> httpPartsBodyAsync(ref HttpClientConnection<HttpStream> conn, ref HttpMultipartContent parts, read List<long> sizes, ref bool taken, read CancellationToken token) {
+    nint files = 0
+    for i in 0..parts.pieces.length() {
+        if conn.sendBroke {
+            break
+        }
+        if ref parts.pieces[i] is Held(bytes) {
+            try await conn.writeAsync(bytes[..], token)
+        }
+        if ref parts.pieces[i] is File(path) {
+            var size = sizes[files]
+            files += 1
+            match await File.openRegularAsync(path, token) {
+                Ok(opened) => {
+                    IHttpBodyStream* file = new HttpFilePiece { reader = opened }
+                    try await httpCopyAsync(ref conn, ref file, size, token)
+                }
+                Error(Cancelled(_)) => return Error(HttpClientError.Cancelled)
+                Error(e) => return Error(HttpClientError.Io(e))
+            }
+        }
+        if ref parts.pieces[i] is Stream(reader, length) {
+            taken = true
+            try await httpCopyAsync(ref conn, ref reader, length, token)
+        }
+    }
+    if !conn.sendBroke {
+        var end = parts.end()
+        try await conn.writeAsync(end[..], token)
+    }
+    return await conn.endAsync(token)
+}
+
+// A file of a part, read as a stream of a body is.
+struct HttpFilePiece : IHttpBodyStream {
+    StreamReader reader
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return await this.reader.readBytesAsync(ref buffer, token)
+    }
+}

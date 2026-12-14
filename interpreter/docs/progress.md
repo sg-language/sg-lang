@@ -1388,3 +1388,9 @@ sanitizers too, and `--stop` sends SIGTERM while 5,000 requests are in flight, e
 each address checked against its policy and its hosts; the headers that say who the caller is are dropped when the
 origin changes, a `POST` becomes a `GET` on 301, 302 and 303, never from `https` to `http`, and `answer.url()` says
 where the answer came from.
+
+`HttpClient` sends forms and parts of forms itself ([choices 3483 to
+3485](../../design/decisions/2026-12-14.md#the-forms-a-client-sends)): `HttpBody.Form(HttpFormContent)`, encoded as a
+browser encodes a form, and `HttpBody.Multipart(HttpMultipartContent)` of text, bytes, files of the disk opened when
+the request is sent and streams, with a type and a random boundary of its own; a name cannot end the header it is
+in. Go's `net/http` reads what it sends as it was sent.

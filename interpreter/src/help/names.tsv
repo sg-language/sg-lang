@@ -173,10 +173,12 @@ HttpConnectionBodyReader	library type	Types of the library	a type of the library
 HttpConnectionInfo	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpconnectioninfo
 HttpContext	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpcontext
 HttpForm	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpform
+HttpFormContent	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpformcontent
 HttpFormOptions	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpformoptions
 HttpHeaderError	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpheadererror
 HttpHeaders	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpheaders
 HttpMethod	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpmethod
+HttpMultipartContent	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpmultipartcontent
 HttpMultipartReader	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpmultipartreader
 HttpOptions	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpoptions
 HttpRequest	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httprequest

@@ -1,0 +1,75 @@
+-- a form
+/form: 200 POST, content-type: application/x-www-form-urlencoded, content-length: 73
+[q] = [kedi köpek & 100%]
+[q] = [*-._~+=/?]
+[] = []
+[ç] = [line\r
+end]
+
+/raw: 200 POST, content-type: application/x-www-form-urlencoded, content-length: 49
+q=kedi+k%C3%B6pek+%26+100%25&%C3%A7=%22*-._%7E%22
+/form: 200 POST, content-type: application/x-www-form-urlencoded, content-length: 0
+
+-- parts
+/parts: 200 POST, content-type: multipart/form-data; boundary=B, content-length: 300872
+[title] = [holiday]
+[a "quoted" \ name%0D%0Ax-injected: yes] = [ünï\r
+value]
+[photo] file [be"ach\%0A.jpg] image/jpeg: [0123456789]
+[doc] file [big.bin] application/octet-stream: [300000 bytes, 177 first in its hash]
+[log] file [app.log] text/plain: [line 0
+line 1
+]
+
+/parts: 200 POST, content-type: multipart/form-data; boundary=B, transfer-encoding: chunked
+[log] file [app.log] text/plain: [line 0
+line 1
+line 2
+]
+
+/parts: 200 POST, content-type: multipart/form-data; boundary=B, content-length: 66
+
+-- the bytes that go
+/raw: 200 POST, content-type: multipart/form-data; boundary=B, content-length: 515
+--B\r
+Content-Disposition: form-data; name="title"\r
+\r
+holiday\r
+--B\r
+Content-Disposition: form-data; name="a \"quoted\" \\ name%0D%0Ax-injected: yes"\r
+\r
+ünï\r
+value\r
+--B\r
+Content-Disposition: form-data; name="photo"; filename="beach.jpg"\r
+Content-Type: image/jpeg\r
+\r
+0123\r
+--B--\r
+
+-- redirects
+/s/307: 200 POST, content-type: multipart/form-data; boundary=B, content-length: 300521
+[title] = [holiday]
+[a "quoted" \ name%0D%0Ax-injected: yes] = [ünï\r
+value]
+[doc] file [big.bin] application/octet-stream: [300000 bytes, 177 first in its hash]
+
+/s/308: 200 POST, content-type: multipart/form-data; boundary=B, content-length: 300521
+[title] = [holiday]
+[a "quoted" \ name%0D%0Ax-injected: yes] = [ünï\r
+value]
+[doc] file [big.bin] application/octet-stream: [300000 bytes, 177 first in its hash]
+
+/s/303: 200 GET
+
+/s/307: 307 moved
+/s/308/form: 200 POST, content-type: application/x-www-form-urlencoded, content-length: 7
+[q] = [again]
+
+-- what fails
+/parts: the connection broke: no-such-file.bin: not found
+/parts: the connection broke: is a folder
+/parts: the connection broke: invalid input
+a type with a line end: the value of a header holds a control character
+a type with a line end: the value of a header holds a control character
+a type with a NUL: the value of a header holds a control character

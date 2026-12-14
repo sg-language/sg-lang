@@ -1,0 +1,161 @@
+// The client of tools/forms_live/run.sh for the other way: std.http's HttpClient sends forms and
+// parts (choices 3483 to 3485) to Go's net/http (goserver/), which answers what url.QueryUnescape
+// and mime/multipart read, as hex; what was read is held to what was sent. Names and values with
+// every byte a form escapes, quotes, backslashes, line ends that are written `%0D%0A`, text beyond
+// ASCII; a file of 20 MB from the disk, streams with a length and without, each part's type.
+// Prints one line for each case: "ok <case>" or "FAIL <case>" with the difference.
+//   sg client.sg http://127.0.0.1:PORT FOLDER
+
+// Bytes made as they are read, from a seed, as many as `left`.
+struct Made : IHttpBodyStream {
+    long left
+    ulong state
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        nint n = 0
+        while n < buffer.length() && this.left > 0 {
+            this.state = this.state.wrappingMultiply(6364136223846793005).wrappingAdd(1442695040888963407)
+            buffer[n] = (byte)(this.state >> 56)
+            n += 1
+            this.left -= 1
+        }
+        return Ok(n)
+    }
+}
+
+// The bytes `Made` gives.
+List<byte> made(long count, ulong seed) {
+    var bytes = List<byte>()
+    var state = seed
+    for _ in 0..count {
+        state = state.wrappingMultiply(6364136223846793005).wrappingAdd(1442695040888963407)
+        bytes.add((byte)(state >> 56))
+    }
+    return bytes
+}
+
+// The hex of a text as goserver writes it, `-` for an empty one.
+string hx(read string text) {
+    if text.length() == 0 {
+        return "-"
+    }
+    return Hex.encode(text.asBytes())
+}
+
+// A name as it is written in its quotes and read back: a control byte is `%XX`.
+string quoted(read string name) {
+    var out = List<byte>()
+    for b in name.asBytes() {
+        if b < 0x20 || b == 0x7f {
+            out.addAll($"%{Hex.encode((List<byte> { b })[..]).toUpper()}".toString().asBytes())
+        } else {
+            out.add(b)
+        }
+    }
+    return (string.fromUtf8(out[..]) ?? "").clone()
+}
+
+// A part's line as goserver writes it.
+string line(read string name, read string file, read string type, read byte[] bytes) {
+    return $"{hx(quoted(name))} {hx(quoted(file))} {hx(type)} {bytes.length()} {Hex.encode(Sha256.of(bytes)[..])}\n".toString()
+}
+
+async Result<string, HttpClientError> post(read HttpClient api, read string base, read string path, HttpBody body) {
+    var url = Url.parse($"{base}{path}".toString()) ?? panic("not an address")
+    var request = HttpRequestMessage(HttpMethod.Post, url)
+    request.body = body
+    var answer = try await api.sendAsync(request, CancellationToken.None)
+    var status = answer.status()
+    var text = try await answer.readAllTextAsync(CancellationToken.None)
+    if status != 200 {
+        return Ok($"status {status}: {text}".toString())
+    }
+    return Ok(text)
+}
+
+void check(read string name, read string want, Result<string, HttpClientError> got) {
+    match got {
+        Ok(text) => {
+            if text == want {
+                print($"ok {name}")
+            } else {
+                print($"FAIL {name}:\nwant:\n{want}got:\n{text}")
+            }
+        }
+        Error(e) => print($"FAIL {name}: {e}")
+    }
+}
+
+async Result<void, IoError> main(List<string> args) {
+    var base = args[0].clone()
+    var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, timeout = 120000 })
+
+    // A form: each name and value read back by url.QueryUnescape as it was.
+    var pairs = List<string> { "a", "1", "a", "2", "", "", "x y&z=é+%~*-._/?#[]@!$'()", "line\r\nend\t", "ünï", "\"q\" \\" }
+    var form = HttpFormContent()
+    var want = string.withCapacity(200)
+    for i in 0..pairs.length() / 2 {
+        form.add(pairs[2 * i], pairs[2 * i + 1])
+        want.write($"{hx(pairs[2 * i])} {hx(pairs[2 * i + 1])}\n")
+    }
+    check("a form", want, await post(api, base, "/form", HttpBody.Form(form)))
+    check("an empty form", "", await post(api, base, "/form", HttpBody.Form(HttpFormContent())))
+
+    // Parts of text and of bytes, with names to escape.
+    var parts = HttpMultipartContent()
+    var names = List<string> { "title", "a \"quoted\" name", "back\\slash", "line\r\nx-injected: yes", "tab\tand ünïcode", "" }
+    var body = List<string> { "holiday", "", "ünï\r\nvalue", "--not-the-boundary", "x", "y" }
+    var lines = List<string>()
+    for i in 0..names.length() {
+        parts.addText(names[i], body[i])
+        lines.add(line(names[i], "", "", body[i].asBytes()))
+    }
+    var photo = made(1000, 3)
+    _ = parts.addBytes("photo", "be\"ach\\.jpg", "image/jpeg", photo[..])
+    lines.add(line("photo", "be\"ach\\.jpg", "image/jpeg", photo[..]))
+    _ = parts.addBytes("doc", "résumé\r\n.pdf", "", "".asBytes())
+    lines.add(line("doc", "résumé\r\n.pdf", "application/octet-stream", "".asBytes()))
+    _ = parts.addBytes("doc", "plain.txt", "text/plain; charset=utf-8", "text".asBytes())
+    lines.add(line("doc", "plain.txt", "text/plain; charset=utf-8", "text".asBytes()))
+    var shown = string.withCapacity(1000)
+    for one in lines {
+        shown.write(one)
+    }
+    match await post(api, base, "/parts", HttpBody.Multipart(parts)) {
+        Ok(text) => {
+            // The length is the body's; only that it was given is held here.
+            var first = text.indexOf("\n") ?? 0
+            check("parts of text and bytes", $"length\n{shown}".toString(), Ok($"{text[..6]}{text[first..]}".toString()))
+        }
+        Error(e) => check("parts of text and bytes", "", Error(e))
+    }
+
+    // A file of 20 MB from the disk, and streams with a length and without.
+    var path = Path.join(args[1], "big.bin")
+    var big = made(20 << 20, 7)
+    try await File.writeBytesAsync(path, big[..])
+    var streamed = made(1000000, 11)
+    parts = HttpMultipartContent()
+    _ = parts.addFile("big", "big.bin", "application/octet-stream", path)
+    _ = parts.addStream("stream", "s.bin", "application/x-made", new Made { left = 1000000, state = 11 }, 1000000)
+    shown = string.withCapacity(1000)
+    shown.write(line("big", "big.bin", "application/octet-stream", big[..]))
+    shown.write(line("stream", "s.bin", "application/x-made", streamed[..]))
+    match await post(api, base, "/parts", HttpBody.Multipart(parts)) {
+        Ok(text) => {
+            var first = text.indexOf("\n") ?? 0
+            check("a file of 20 MB and a stream of a length", $"length\n{shown}".toString(), Ok($"{text[..6]}{text[first..]}".toString()))
+        }
+        Error(e) => check("a file of 20 MB and a stream of a length", "", Error(e))
+    }
+    parts = HttpMultipartContent()
+    parts.addText("before", "1")
+    _ = parts.addStream("stream", "s.bin", "", new Made { left = 1000000, state = 11 }, null)
+    _ = parts.addFile("big", "big.bin", "application/octet-stream", path)
+    shown = string.withCapacity(1000)
+    shown.write(line("before", "", "", "1".asBytes()))
+    shown.write(line("stream", "s.bin", "application/octet-stream", streamed[..]))
+    shown.write(line("big", "big.bin", "application/octet-stream", big[..]))
+    check("a stream without a length, in chunks", $"chunks\n{shown}".toString(), await post(api, base, "/parts", HttpBody.Multipart(parts)))
+    return Ok()
+}

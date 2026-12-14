@@ -1,0 +1,244 @@
+// The forms and the parts `HttpClient` sends (choices 3483 to 3485), read back by a server of
+// `std.http` over TCP: a form encoded as a browser encodes one; parts of text, of bytes, of a file
+// of 300,000 bytes and of streams with and without a length, the type and the length the client
+// puts; names with quotes, backslashes and line ends, which cannot end their header; the bytes of
+// the body as they go; a body of parts sent again on 307 and 308, a file opened again, and dropped
+// on 303; one with a stream that was read given back as answered; a file that is missing, a
+// folder, a type that would end its header, and a stream of the wrong length.
+
+struct Echo : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var path = ctx.request.path().clone()
+        if path.startsWith("/s/") {
+            // `/s/307` answers 307 to `/parts`, `/s/308/form` 308 to `/form`.
+            var code = path["/s/".length().."/s/".length() + 3]
+            _ = ctx.response.headers.set("location", path.length() > 6 ? path[6..] : "/parts")
+            return await ctx.response.respondAsync(int.parse(code) ?? 500, "text/plain", "moved".asBytes())
+        }
+        var said = string.withCapacity(400)
+        said.write($"{ctx.request.method()}")
+        for name in (List<string> { "content-type", "content-length", "transfer-encoding" }) {
+            var value = ctx.request.header(name)
+            if value is not null {
+                var text = string.fromUtf8(value) ?? "?"
+                if name == "content-type" && text.startsWith("multipart/") {
+                    said.write($", {name}: {Boundary.hide(text)}")
+                } else {
+                    said.write($", {name}: {text}")
+                }
+            }
+        }
+        said.write("\n")
+        if path == "/form" {
+            if !(try await ctx.request.receiveFormAsync()) {
+                return Ok()
+            }
+            var form = ctx.request.form()
+            for i in 0..form.count() {
+                said.write($"[{form.name(i)}] = [{form.valueAt(i)}]\n")
+            }
+        } else if path == "/raw" {
+            var body = try await wholeBody(ref ctx)
+            said.write(Boundary.hide(string.fromUtf8(body[..]) ?? "?"))
+        } else if ctx.request.method() is Post {
+            var parts = ctx.request.multipartReader()
+            while try await parts.nextAsync() {
+                if parts.fileName() is null {
+                    var value = try await parts.readTextAsync()
+                    said.write($"[{parts.name()}] = [{value}]\n")
+                    continue
+                }
+                var got = List<byte>()
+                var buffer = byte[16384](0)
+                while true {
+                    var n = try await parts.readBytesAsync(ref buffer[..], ctx.aborted)
+                    if n == 0 {
+                        break
+                    }
+                    got.addAll(buffer[0..n])
+                }
+                var shown = got.length() > 100 ? $"{got.length()} bytes, {Sha256.of(got[..])[0]} first in its hash".toString() : (string.fromUtf8(got[..]) ?? "?").clone()
+                said.write($"[{parts.name()}] file [{parts.fileName() ?? ""}] {parts.contentType() ?? "-"}: [{shown}]\n")
+            }
+        }
+        // A CR is shown, so that what is read back keeps it in sight.
+        var shown = said.replaceAll("\r", "\\r")
+        return await ctx.response.respondAsync(200, "text/plain", shown.asBytes())
+    }
+}
+
+struct Boundary {
+    // The text with each boundary, 60 hex digits after `boundary=` or after `--`, written `B`: it
+    // is random. The text is cut only where its bytes are ASCII.
+    string hide(read string text) {
+        var b = text.asBytes()
+        var made = string.withCapacity(text.length())
+        nint last = 0
+        nint at = 0
+        while at + 60 <= b.length() {
+            var after = (at >= 1 && b[at - 1] == '=') || (at >= 2 && b[at - 1] == '-' && b[at - 2] == '-')
+            if after && Boundary.hex(b[at..at + 60]) {
+                made.write(text[last..at])
+                made.write("B")
+                at += 60
+                last = at
+                continue
+            }
+            at += 1
+        }
+        made.write(text[last..])
+        return made
+    }
+
+    bool hex(read byte[] bytes) {
+        for c in bytes {
+            if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+                return false
+            }
+        }
+        return true
+    }
+}
+
+async Result<List<byte>, IoError> wholeBody(ref HttpContext ctx) {
+    var body = List<byte>()
+    var reader = ctx.request.bodyReader()
+    var buffer = byte[4096](0)
+    while true {
+        var n = try await reader.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            return Ok(body)
+        }
+        body.addAll(buffer[0..n])
+    }
+}
+
+// Lines made as they are read.
+struct Lines : IHttpBodyStream {
+    int count
+    int made
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        if this.made == this.count {
+            return Ok(0)
+        }
+        var line = $"line {this.made}\n".toString()
+        var bytes = line.asBytes()
+        for i in 0..bytes.length() {
+            buffer[i] = bytes[i]
+        }
+        this.made += 1
+        return Ok(bytes.length())
+    }
+}
+
+async Result<void, HttpClientError> send(read HttpClient api, int port, HttpMethod method, read string path, HttpBody body) {
+    var url = Url.parse($"http://127.0.0.1:{port}{path}".toString()) ?? panic("not an address")
+    var request = HttpRequestMessage(method, url)
+    request.body = body
+    match await api.sendAsync(request, CancellationToken.None) {
+        Ok(answer) => {
+            var status = answer.status()
+            var text = try await answer.readAllTextAsync(CancellationToken.None)
+            print($"{path}: {status} {text}")
+        }
+        Error(e) => print($"{path}: {e}")
+    }
+    return Ok()
+}
+
+HttpMultipartContent fields() {
+    var parts = HttpMultipartContent()
+    parts.addText("title", "holiday")
+    parts.addText("a \"quoted\" \\ name\r\nx-injected: yes", "ünï\r\nvalue")
+    return parts
+}
+
+async Result<void, HttpClientError> clients(int port, string file, CancellationSource stop) {
+    var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any })
+
+    print("-- a form")
+    var form = HttpFormContent()
+    form.add("q", "kedi köpek & 100%")
+    form.add("q", "*-._~+=/?")
+    form.add("", "")
+    form.add("ç", "line\r\nend")
+    try await send(api, port, HttpMethod.Post, "/form", HttpBody.Form(form))
+    form = HttpFormContent()
+    form.add("q", "kedi köpek & 100%")
+    form.add("ç", "\"*-._~\"")
+    try await send(api, port, HttpMethod.Post, "/raw", HttpBody.Form(form))
+    try await send(api, port, HttpMethod.Post, "/form", HttpBody.Form(HttpFormContent()))
+
+    print("-- parts")
+    var parts = fields()
+    _ = parts.addBytes("photo", "be\"ach\\\n.jpg", "image/jpeg", "0123456789".asBytes())
+    _ = parts.addFile("doc", "big.bin", "", file)
+    _ = parts.addStream("log", "app.log", "text/plain", new Lines { count = 2, made = 0 }, 14)
+    try await send(api, port, HttpMethod.Post, "/parts", HttpBody.Multipart(parts))
+    parts = HttpMultipartContent()
+    _ = parts.addStream("log", "app.log", "text/plain", new Lines { count = 3, made = 0 }, null)
+    try await send(api, port, HttpMethod.Post, "/parts", HttpBody.Multipart(parts))
+    try await send(api, port, HttpMethod.Post, "/parts", HttpBody.Multipart(HttpMultipartContent()))
+
+    print("-- the bytes that go")
+    parts = fields()
+    _ = parts.addBytes("photo", "beach.jpg", "image/jpeg", "0123".asBytes())
+    try await send(api, port, HttpMethod.Post, "/raw", HttpBody.Multipart(parts))
+
+    print("-- redirects")
+    for code in (List<int> { 307, 308, 303 }) {
+        parts = fields()
+        _ = parts.addFile("doc", "big.bin", "application/octet-stream", file)
+        try await send(api, port, HttpMethod.Post, $"/s/{code}".toString(), HttpBody.Multipart(parts))
+    }
+    parts = fields()
+    _ = parts.addStream("log", "app.log", "text/plain", new Lines { count = 1, made = 0 }, null)
+    try await send(api, port, HttpMethod.Post, "/s/307", HttpBody.Multipart(parts))
+    form = HttpFormContent()
+    form.add("q", "again")
+    try await send(api, port, HttpMethod.Post, "/s/308/form", HttpBody.Form(form))
+
+    print("-- what fails")
+    parts = fields()
+    _ = parts.addFile("doc", "none", "", "no-such-file.bin")
+    try await send(api, port, HttpMethod.Post, "/parts", HttpBody.Multipart(parts))
+    parts = fields()
+    _ = parts.addFile("doc", "folder", "", Directory.temp())
+    try await send(api, port, HttpMethod.Post, "/parts", HttpBody.Multipart(parts))
+    parts = HttpMultipartContent()
+    _ = parts.addStream("log", "app.log", "text/plain", new Lines { count = 2, made = 0 }, 20)
+    try await send(api, port, HttpMethod.Post, "/parts", HttpBody.Multipart(parts))
+    var bad = HttpMultipartContent()
+    if bad.addBytes("a", "b", "text/plain\r\nx-injected: yes", "1".asBytes()) is Error(e) {
+        print($"a type with a line end: {e}")
+    }
+    if bad.addFile("a", "b", "text/plain\n", file) is Error(e) {
+        print($"a type with a line end: {e}")
+    }
+    if bad.addStream("a", "b", "\u{0}", new Lines { count = 1, made = 0 }, null) is Error(e) {
+        print($"a type with a NUL: {e}")
+    }
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var file = try await File.createTempPathAsync()
+    var bytes = List<byte>()
+    for i in 0..300000 {
+        bytes.add((byte)(i * 7 % 251))
+    }
+    try await File.writeBytesAsync(file, bytes[..])
+    var server = HttpServer(Echo {}, HttpServerOptions { stopOnSignals = false })
+    try server.listen("127.0.0.1:0")
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = clients(server.ports()[0], file.clone(), stop)
+    try await server.runAsync(token)
+    if await client is Error(e) {
+        print(e)
+    }
+    try await File.deleteAsync(file)
+    return Ok()
+}
