@@ -892,6 +892,13 @@ struct State {
     /// What the threads of work tell the scheduler through, made when the first is started.
     wake: Option<crate::net::Wake>,
     works: u64,
+    /// The fibers on their way to wait for work, by fiber: between starting the work and
+    /// waiting, a fiber starts the tasks of `Task.run` (`Interp::wait_for`), and one of them may
+    /// look at what has ended before the fiber waits.
+    coming: BTreeMap<usize, u64>,
+    /// Work that ended while a fiber was `coming` to wait for it: the fiber finds it here, and
+    /// does not wait.
+    ended_early: BTreeSet<u64>,
     /// The tasks of `Task.run` started in this run, which run when they are waited for, or
     /// when a fiber is about to wait outside the run.
     lazy: Vec<std::rc::Weak<RefCell<Task>>>,
@@ -976,6 +983,8 @@ impl Sched {
             cut: BTreeSet::new(),
             hang_ups: Vec::new(),
             wake: None,
+            coming: BTreeMap::new(),
+            ended_early: BTreeSet::new(),
             works: 0,
             lazy: Vec::new(),
             lock_waits: Vec::new(),
@@ -1213,12 +1222,17 @@ impl Sched {
         if hear.is_some() && ready[sockets.len() - 1] {
             let ended = state.wake.as_ref().expect("heard").ended();
             for id in ended {
-                let fiber = state.outside.iter().find(|(_, what)| **what == Outside::Work(id)).map(|(fiber, _)| *fiber);
-                // Work whose fiber a cancel woke has no one waiting for it.
-                if let Some(fiber) = fiber {
+                // Every fiber that waits for the work goes on (two may read the same input), and
+                // one still on its way finds it ended. Work whose fiber a cancel woke has no one
+                // waiting for it, and is forgotten.
+                let fibers: Vec<usize> = state.outside.iter().filter(|(_, what)| **what == Outside::Work(id)).map(|(fiber, _)| *fiber).collect();
+                for fiber in fibers {
                     state.outside.remove(&fiber);
                     state.ready.push_back(fiber);
                     woken = true;
+                }
+                if state.coming.values().any(|coming| *coming == id) {
+                    state.ended_early.insert(id);
                 }
             }
         }
@@ -5843,10 +5857,19 @@ impl<'a, 'e> Interp<'a, 'e> {
         if source.is_some_and(|source| source.borrow().cancelled) || self.cut_now() {
             return Ok(true);
         }
-        // What the network waits for may be another task of this run.
-        self.start_lazy()?;
+        // What the network waits for may be another task of this run. One of them may see the
+        // work end before this fiber waits for it: the work is kept for it (`ended_early`).
+        if let Outside::Work(id) = what {
+            self.io.sched.lock().coming.insert(self.me, id);
+        }
+        let started = self.start_lazy();
+        let early = self.arrived(what);
+        started?;
         if source.is_some_and(|source| source.borrow().cancelled) || self.cut_now() {
             return Ok(true);
+        }
+        if early {
+            return Ok(false);
         }
         if let Some(source) = source {
             source.borrow_mut().waits.push(self.me);
@@ -5859,6 +5882,19 @@ impl<'a, 'e> Interp<'a, 'e> {
         let cut = self.io.sched.lock().cut.remove(&self.me);
         waited?;
         Ok(cut)
+    }
+
+    /// Fiber `me` has come to wait for `what` (`wait_for`): whether it is work that has ended
+    /// on the way.
+    fn arrived(&self, what: Outside) -> bool {
+        let Outside::Work(id) = what else { return false };
+        let mut state = self.io.sched.lock();
+        state.coming.remove(&self.me);
+        let early = state.ended_early.contains(&id);
+        if early && !state.coming.values().any(|coming| *coming == id) {
+            state.ended_early.remove(&id);
+        }
+        early
     }
 
     /// An async read of an input that can make the program wait (the input of the program, or
