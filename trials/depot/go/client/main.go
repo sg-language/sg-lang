@@ -40,6 +40,8 @@ type request struct {
 	hasBody bool
 	chunked bool
 	pieces  []piece
+	// The SHA-256 and the length of the body, `-` without one: made before the sessions start.
+	wasSent string
 }
 
 // pieces reads a body from its pieces as it is sent: never held whole.
@@ -93,10 +95,9 @@ func words(err error) string {
 
 func ask(client *http.Client, base string, session, index int, r request) string {
 	line := fmt.Sprintf("%d\t%d\t", session, index)
-	wasSent := "-"
+	wasSent := r.wasSent
 	var body io.Reader
 	if r.hasBody {
-		wasSent = sent(r.pieces)
 		body = &pieces{list: r.pieces}
 	}
 	address := base + r.target
@@ -202,6 +203,10 @@ func readScenario(text string) [][]request {
 					r.pieces = append(r.pieces, piece{generated: true, seed: s, length: n})
 				}
 			}
+		}
+		r.wasSent = "-"
+		if r.hasBody {
+			r.wasSent = sent(r.pieces)
 		}
 		sessions[session] = append(sessions[session], r)
 	}
