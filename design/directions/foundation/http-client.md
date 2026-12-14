@@ -228,9 +228,9 @@ open: a bound on connections and on their life, a time on every call, and trying
     which address, since a user may have given the name), `BreakerOpen`, `Protocol` (the remote broke HTTP). Part
     6's `HttpError` gains `Client(HttpClientError)`, a 502 by default and nothing of it in the answer. *Built with
     the connection ([choice 3411](../../decisions/2026-12-12.md#the-connection-of-a-client)) with `Io(IoError)`, the
-    stream failing after it was connected, and `Header(name)`, a header the connection writes itself given with a
-    request; the others come with the pull requests that give rise to them. `TooManyRedirects` came with the
-    redirects (choice 3478).*
+    stream failing after it was connected (written `a read or a write failed: `, choice 3486), and `Header(name)`,
+    a header the connection writes itself given with a request; the others come with the pull requests that give
+    rise to them. `TooManyRedirects` came with the redirects (choice 3478).*
 
 ## Not taken
 

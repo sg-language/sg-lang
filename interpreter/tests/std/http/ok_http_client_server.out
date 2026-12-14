@@ -14,6 +14,6 @@ a remote that never answers, 100 ms:
 a token cancelled after 100 ms, no time limit:
   the call was cancelled
 a remote that closes without answering:
-  the connection broke: connection reset
+  a read or a write failed: connection reset
 a remote of another protocol, no time limit:
   the remote broke HTTP

@@ -3,11 +3,11 @@
 nothing, length 0: 200 0 bytes in order, content-length 0, chunked false
 nothing, in chunks: 200 0 bytes in order, content-length -, chunked true
 one byte: 200 1 bytes in order, content-length 1, chunked false
-50 bytes said to be 100: the connection broke: invalid input
-150 bytes said to be 100: the connection broke: invalid input
-65,536 bytes said to be 65,535: the connection broke: invalid input
-a stream that fails, in chunks: the connection broke: permission denied
-a stream that fails, with a length: the connection broke: permission denied
+50 bytes said to be 100: a read or a write failed: invalid input
+150 bytes said to be 100: a read or a write failed: invalid input
+65,536 bytes said to be 65,535: a read or a write failed: invalid input
+a stream that fails, in chunks: a read or a write failed: permission denied
+a stream that fails, with a length: a read or a write failed: permission denied
 a stream whose read is cancelled: the call was cancelled
 bytes after them: 200 1 bytes in order, content-length 1, chunked false
 a GET kept open: 200 0 bytes in order, content-length -, chunked false

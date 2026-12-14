@@ -48,7 +48,7 @@ for _ in $(seq 50); do grep -q ready server.log 2>/dev/null && break; sleep 0.1;
 expected='kept alive: true, HTTP/1.1 http/1.1
 chunked: part 0;part 1;part 2;
 until the close, with close_notify: all of the body
-until the close, without it: failed: the connection broke: invalid data
+until the close, without it: failed: a read or a write failed: invalid data
 a length, then a close without close_notify: all of the body
 the next call, on a new connection: true
 past the server'"'"'s idle time, on a new connection: true
