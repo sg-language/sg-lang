@@ -219,7 +219,10 @@ which needs no token.
     it is off, and on only for the routes and groups that say `Route { compress = true }`: an answer that holds a
     secret beside text a client sent lets an attacker who sends text read the secret from the sizes (BREACH), so
     ASP.NET Core leaves it off for HTTPS by default too; files compressed beforehand (proposal 8) are always
-    sent.
+    sent. *Before the part, the server compresses by these rules for the whole of it, when
+    `HttpServerOptions.compressAnswers` says so, off by default ([choice
+    3491](../../decisions/2026-12-14.md#a-compressed-body-and-compression-a-piece-at-a-time)); the route that asks
+    waits for this part.*
 
 ## Health
 

@@ -228,6 +228,7 @@ after any task of a group panicked.
 | `int shutdownTimeout` | 25000 | Milliseconds the requests being served are given to end once the listeners close |
 | `bool stopOnSignals` | `true` | Whether `SIGTERM` and Ctrl-C stop it, as well as its token |
 | `long? maxConnections` | `null` | The most connections the listeners keep open at once; `null` for what the system allows |
+| `bool compressAnswers` | `false` | Compresses an answer of text in gzip or deflate for a client that takes one: [compressed answers](#compressed-answers) |
 
 ## `ListenOptions`
 
@@ -545,6 +546,43 @@ A boundary has 1 to 70 of the characters RFC 2046 gives it, with no space at its
 The calls take no token: the limits of the connection and the stop of the server hold them. Once the client has
 gone or a limit has closed the connection they write nothing and give `Cancelled`; a request the stop's time ran out
 for may still be answered in the second it is given.
+
+## Compressed answers
+
+With `compressAnswers`, the server compresses an answer for a client whose `accept-encoding` takes gzip or deflate,
+and the application writes it as it would any other. The coding is the one of the greater weight, named or taken by
+`*`, gzip when the two weigh the same; one of weight 0 is not taken. Deflate is zlib's format, as RFC 9110 names it.
+It is off by default, as in ASP.NET Core and nginx: over HTTPS, an answer that holds a secret beside text the client
+sent tells the secret by its size (BREACH).
+
+- **Which answers.** Those of text: a `content-type`, the call's or the application's header, of `text/*`, JSON,
+  JavaScript, XML or SVG, or one whose name ends `+json` or `+xml`; of 1 KB or more when the length is known. Not
+  one whose `content-encoding` or `content-range` the application set, nor 204, 304 or the answer to `HEAD`.
+- **Its headers.** `content-encoding`, and `vary: accept-encoding` on every answer that a client's
+  `accept-encoding` changes, compressed or not, so that a cache keeps the two apart, unless the application's
+  `vary` names it already. A strong `etag` is made weak, `W/"v1"`, as nginx makes it: the bytes are no longer
+  those it named.
+- **As it is written.** `respondAsync` compresses the body at once and says its length. An answer in parts goes in
+  chunks, compressed as each part is written, at level 1; `flushAsync` sends all that was compressed so far, so
+  that the client opens every byte written. One begun with a length is held to it as one sent as it is: a part
+  past it is a panic, and an answer that ends short is cut, its last chunk not sent. To HTTP/1.0 it goes until the
+  connection closes.
+
+```sg
+struct Pages : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var page = "<p>the quick brown fox</p>\n".repeat(100)
+        // In gzip to a browser, as it is to a client that takes no coding.
+        return await ctx.response.respondAsync(200, "text/html; charset=utf-8", page.asBytes())
+    }
+}
+
+async Result<void, IoError> serve(CancellationToken token) {
+    var server = HttpServer(Pages {}, HttpServerOptions { compressAnswers = true })
+    try server.listen(":8080")
+    return await server.runAsync(token)
+}
+```
 
 ## `HttpConnectionInfo`
 
@@ -1451,5 +1489,5 @@ writes the token.
 ## Not here yet
 
 For the client: tickets of TLS and a certificate of the client, trying again,
-and bodies in Brotli and zstd. For the server: HTTP/2 and TLS, `sendfile`, compression, cookies, a form
+and bodies in Brotli and zstd. For the server: HTTP/2 and TLS, `sendfile`, answers in Brotli and zstd, cookies, a form
 read into a struct, a router, and WebSocket.

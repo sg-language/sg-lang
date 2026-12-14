@@ -1,0 +1,285 @@
+// `HttpServer` compresses an answer when `compressAnswers` says so (choice 3491): by the weights of
+// `accept-encoding`, gzip before deflate, `*` and `q=0` among them; for types of text alone, named
+// by the call or by the application's `content-type`; not under 1 KB when the length is known, nor
+// an answer whose `content-encoding` or `content-range` the application set, nor 204, nor `HEAD`;
+// `vary: accept-encoding` on each answer a client's `accept-encoding` changes, unless the
+// application's `vary` names it, and a strong `etag` made weak on one compressed. An answer in
+// parts goes in chunks as it is written, a flush sending all compressed so far, ended by the server
+// when the application returns without ending it, cut when it ends short of its length; to
+// HTTP/1.0, until the connection closes. A server that does not compress sends no `vary`.
+
+struct Shop : IHttpApplication {
+    // Cancelled by the client once it has read the part flushed before it.
+    CancellationToken gate
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var path = ctx.request.path().clone()
+        var plain = text(300)
+        if path == "/small" {
+            return await ctx.response.respondAsync(200, "text/plain", plain[..100])
+        }
+        if path == "/image" {
+            return await ctx.response.respondAsync(200, "image/png", plain)
+        }
+        if path == "/typed" {
+            _ = ctx.response.headers.set("content-type", "Application/Problem+JSON; charset=utf-8")
+            return await ctx.response.respondAsync(200, "", plain)
+        }
+        if path == "/coded" {
+            _ = ctx.response.headers.set("content-encoding", "identity")
+            return await ctx.response.respondAsync(200, "text/plain", plain)
+        }
+        if path == "/range" {
+            _ = ctx.response.headers.set("content-range", "bytes 0-15599/20000")
+            return await ctx.response.respondAsync(206, "text/plain", plain)
+        }
+        if path == "/tagged" {
+            _ = ctx.response.headers.set("etag", "\"v1\"")
+            _ = ctx.response.headers.set("vary", "Origin, Accept-Encoding")
+            return await ctx.response.respondAsync(200, "text/html; charset=utf-8", plain)
+        }
+        if path == "/weak" {
+            _ = ctx.response.headers.set("etag", "W/\"v1\"")
+            _ = ctx.response.headers.set("vary", "origin")
+            return await ctx.response.respondAsync(200, "application/json", plain)
+        }
+        if path == "/none" {
+            return await ctx.response.respondAsync(204, "text/plain", List<byte>())
+        }
+        if path == "/parts" {
+            try await ctx.response.beginAsync(200, "text/plain")
+            for i in 0..3 {
+                try await ctx.response.writeAsync(plain[i * 5000..(i + 1) * 5000])
+            }
+            try await ctx.response.writeAsync(plain[15000..])
+            return await ctx.response.endAsync()
+        }
+        if path == "/length" {
+            try await ctx.response.beginAsync(200, "text/plain", plain.length())
+            try await ctx.response.writeAsync(plain[..1000])
+            try await ctx.response.writeAsync(plain[1000..])
+            return await ctx.response.endAsync()
+        }
+        if path == "/short-length" {
+            try await ctx.response.beginAsync(200, "text/plain", 10)
+            try await ctx.response.writeAsync(plain[..10])
+            return await ctx.response.endAsync()
+        }
+        if path == "/unended" {
+            try await ctx.response.beginAsync(200, "text/plain")
+            try await ctx.response.writeAsync(plain)
+            return Ok()
+        }
+        if path == "/cut" {
+            try await ctx.response.beginAsync(200, "text/plain", plain.length())
+            try await ctx.response.writeAsync(plain[..1000])
+            return await ctx.response.endAsync()
+        }
+        if path == "/flushed" {
+            try await ctx.response.beginAsync(200, "text/plain")
+            try await ctx.response.writeAsync(plain[..1100])
+            try await ctx.response.flushAsync()
+            _ = await Task.delay(10000, this.gate)
+            var when = this.gate.isCancelled() ? "in time" : "late"
+            try await ctx.response.writeAsync($" and the rest, {when}".toString().asBytes())
+            return await ctx.response.endAsync()
+        }
+        return await ctx.response.respondAsync(200, "text/plain", plain)
+    }
+}
+
+List<byte> text(int lines) {
+    var made = string.withCapacity((nint)lines * 52)
+    for i in 0..lines {
+        made.write($"{i}: the quick brown fox {i % 7} jumps over the lazy dog\n")
+    }
+    var bytes = List<byte>()
+    bytes.addAll(made.asBytes())
+    return bytes
+}
+
+Url at(read string base, read string path) {
+    return Url.parse($"{base}{path}".toString()) ?? panic("not an address")
+}
+
+// The body as it came, opened by its `content-encoding`.
+List<byte> opened(read string coding, read byte[] body) {
+    if coding == "gzip" {
+        return Gzip.decompress(body, 1_000_000) ?? List<byte>()
+    }
+    if coding == "deflate" {
+        return Zlib.decompress(body, 1_000_000) ?? List<byte>()
+    }
+    var copy = List<byte>()
+    copy.addAll(body)
+    return copy
+}
+
+// Asks for `path` with `accepts` as its `accept-encoding`, none for "-", and tells what came: the
+// headers of the coding, whether the body came smaller, and whether it opens into `plain`.
+async void look(read HttpClient api, read HttpMethod method, read string base, read string path, read string accepts, read byte[] plain, read CancellationToken token) {
+    var request = HttpRequestMessage(method.clone(), at(base, path))
+    if accepts != "-" {
+        _ = request.headers.add("accept-encoding", accepts)
+    }
+    var asked = $"{method} {path} accepting `{accepts}`".toString()
+    match await api.sendAsync(request, token) {
+        Ok(answer) => {
+            var status = answer.status()
+            var headers = answer.headers()
+            var coding = (headers.get("content-encoding") ?? "-").clone()
+            var said = $"{status}, coding {coding}, vary {headers.getAll("vary")}, etag {headers.get("etag") ?? "-"}, length {headers.get("content-length") ?? "-"}, transfer {headers.get("transfer-encoding") ?? "-"}".toString()
+            match await answer.readAllBytesAsync(token) {
+                Ok(body) => {
+                    var open = opened(coding, body)
+                    var size = body.length() < plain.length() ? "smaller" : "as long"
+                    print($"  {asked}: {said}; {size}, the text: {open[..] == plain}")
+                }
+                Error(e) => print($"  {asked}: {said}; the body: {e}")
+            }
+        }
+        Error(e) => print($"  {asked}: {e}")
+    }
+}
+
+// Reads the part flushed before the server goes on, then lets it go on.
+async void flushed(read HttpClient api, read string base, read byte[] plain, CancellationSource gate, read CancellationToken token) {
+    match await api.sendAsync(HttpRequestMessage(HttpMethod.Get, at(base, "/flushed")), token) {
+        Ok(answer) => {
+            var body = List<byte>()
+            var buffer = byte[4096](0)
+            while body.length() < 1100 {
+                match await answer.readBytesAsync(ref buffer[..], token) {
+                    Ok(n) => {
+                        if n == 0 {
+                            break
+                        }
+                        body.addAll(buffer[..n])
+                    }
+                    Error(e) => {
+                        print($"  GET /flushed: {e}")
+                        _ = await answer.closeAsync()
+                        return
+                    }
+                }
+            }
+            print($"  GET /flushed: the part before the flush opened, {body[..] == plain[..1100]}")
+            gate.cancel()
+            match await answer.readAllBytesAsync(token) {
+                Ok(rest) => print($"  GET /flushed: then `{string.fromUtf8(rest[..]) ?? "?"}`")
+                Error(e) => print($"  GET /flushed: then {e}")
+            }
+        }
+        Error(e) => print($"  GET /flushed: {e}")
+    }
+}
+
+// An HTTP/1.0 request by hand: the head of the answer without its `date`, and whether its body,
+// sent until the connection closes, opens into `plain`.
+async Result<void, IoError> older(int port, read byte[] plain) {
+    var conn = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    try await conn.writeBytesAsync("GET /parts HTTP/1.0\r\naccept-encoding: gzip\r\n\r\n".asBytes())
+    var all = List<byte>()
+    var buffer = byte[4096](0)
+    while true {
+        var n = try await conn.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            break
+        }
+        all.addAll(buffer[0..n])
+    }
+    nint stop = 0
+    while stop + 4 <= all.length() && all[stop..stop + 4] != "\r\n\r\n".asBytes() {
+        stop += 1
+    }
+    var head = string.fromUtf8(all[..stop]) ?? "?"
+    var shown = List<string>()
+    for line in head.split("\r\n") {
+        if !line.startsWith("date:") {
+            shown.add(line.clone())
+        }
+    }
+    var body = Gzip.decompress(all[stop + 4..], 1_000_000) ?? List<byte>()
+    print($"  {string.join(", ", shown)}; the text: {body[..] == plain}")
+    return Ok()
+}
+
+async Result<void, IoError> talk(read string base, int port, read string plainBase, CancellationSource gate) {
+    var none = CancellationToken.None
+    var plain = text(300)
+    var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any })
+    var asIs = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, decompress = false })
+    var get = HttpMethod.Get
+
+    print("by the weights of accept-encoding:")
+    await look(asIs, get, base, "/text", "-", plain, none)
+    await look(asIs, get, base, "/text", "gzip", plain, none)
+    await look(asIs, get, base, "/text", "deflate", plain, none)
+    await look(asIs, get, base, "/text", "deflate, gzip", plain, none)
+    await look(asIs, get, base, "/text", "gzip;q=0.5, deflate", plain, none)
+    await look(asIs, get, base, "/text", "GZIP ; Q=1.000", plain, none)
+    await look(asIs, get, base, "/text", "*", plain, none)
+    await look(asIs, get, base, "/text", "*;q=0.2, gzip;q=0", plain, none)
+    await look(asIs, get, base, "/text", "gzip;q=0, deflate;q=0", plain, none)
+    await look(asIs, get, base, "/text", "br, identity", plain, none)
+    await look(asIs, get, base, "/text", "gzip;q=1.5", plain, none)
+    await look(asIs, get, base, "/text", "x-gzip;q=0.001", plain, none)
+    await look(api, get, base, "/text", "-", plain, none)
+
+    print("which answers:")
+    await look(asIs, get, base, "/small", "gzip", plain[..100], none)
+    await look(asIs, get, base, "/image", "gzip", plain, none)
+    await look(asIs, get, base, "/typed", "gzip", plain, none)
+    await look(asIs, get, base, "/coded", "gzip", plain, none)
+    await look(asIs, get, base, "/range", "gzip", plain, none)
+    await look(asIs, get, base, "/tagged", "gzip", plain, none)
+    await look(asIs, get, base, "/weak", "deflate", plain, none)
+    await look(asIs, get, base, "/none", "gzip", List<byte>(), none)
+    await look(asIs, HttpMethod.Head, base, "/text", "gzip", List<byte>(), none)
+    await look(asIs, get, plainBase, "/text", "gzip", plain, none)
+
+    print("in parts:")
+    await look(asIs, get, base, "/parts", "gzip", plain, none)
+    await look(asIs, get, base, "/length", "deflate", plain, none)
+    await look(asIs, get, base, "/short-length", "gzip", plain[..10], none)
+    await look(asIs, get, base, "/unended", "gzip", plain, none)
+    await look(api, get, base, "/cut", "-", plain, none)
+    await look(asIs, get, base, "/cut", "gzip", plain, none)
+    await flushed(api, base, plain, gate, none)
+    try await older(port, plain)
+    return Ok()
+}
+
+// The client, which stops the servers when it is done.
+async void clients(string base, int port, string plainBase, CancellationSource gate, CancellationSource stop) {
+    match await talk(base, port, plainBase, gate) {
+        Ok => {}
+        Error(e) => print($"the client failed: {e}")
+    }
+    stop.cancel()
+}
+
+// The server that does not compress, run as a task of its own.
+async Result<void, IoError> runAway(HttpServer<Shop> server, CancellationToken token) {
+    return await server.runAsync(token)
+}
+
+async Result<void, IoError> main() {
+    var gate = CancellationSource()
+    var server = HttpServer(Shop { gate = gate.token() }, HttpServerOptions { stopOnSignals = false, compressAnswers = true })
+    try server.listen("127.0.0.1:0")
+    var port = server.ports()[0]
+    var off = HttpServer(Shop { gate = gate.token() }, HttpServerOptions { stopOnSignals = false })
+    try off.listen("127.0.0.1:0")
+    var offPort = off.ports()[0]
+
+    var stop = CancellationSource()
+    var token = stop.token()
+    var running = runAway(off, stop.token())
+    var asking = clients($"http://127.0.0.1:{port}".toString(), port, $"http://127.0.0.1:{offPort}".toString(), gate, stop)
+    try await server.runAsync(token)
+    await asking
+    try await running
+    print("stopped")
+    return Ok()
+}
