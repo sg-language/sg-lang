@@ -3422,6 +3422,78 @@ async Result<void, IoError> main(List<string> args) {
     assert!(sent > 0, "nothing was sent");
 }
 
+/// In a run that has used a socket, a task that computes without a wait gives the turn away once
+/// it has had it for 10 ms, at the round of a loop or at a call, as the threads of compiled code
+/// share the processor: the timer of the other task ends on time, and that task stops the one
+/// that computes. Before, the timer waited until the computing ended (#480: a session hashing a
+/// body held up the others for seconds). Each task computes, one in a loop and one in calls
+/// that go deep; neither would stop on its own for 60 s.
+#[test]
+fn a_task_that_computes_holds_up_no_other_task() {
+    const PROGRAM: &str = r#"async long spin(CancellationToken stop) {
+    long rounds = 0
+    while !stop.isCancelled() {
+        rounds += 1
+    }
+    return rounds
+}
+
+int deep(int n) {
+    if n == 0 {
+        return 0
+    }
+    return deep(n - 1) + 1
+}
+
+async long dive(CancellationToken stop) {
+    long rounds = 0
+    while !stop.isCancelled() {
+        rounds += deep(20)
+    }
+    return rounds
+}
+
+async Result<void, IoError> main(List<string> args) {
+    var port = int.parse(args[0]) ?? panic("not a port")
+    // The run has used a socket.
+    var stream = match await TcpStream.connectAsync($"127.0.0.1:{port}".toString()) {
+        Ok(stream) => stream
+        Error(e) => panic($"no connection: {e}")
+    }
+    for round in 0..2 {
+        var name = round == 0 ? "loop" : "calls"
+        var stop = CancellationSource.after(60000)
+        var computing = round == 0 ? spin(stop.token()) : dive(stop.token())
+        await Task.delay(200)
+        print($"the time came while the other task computed in {name}")
+        stop.cancel()
+        if await computing == 0 {
+            print("nothing was computed")
+        }
+    }
+    _ = stream
+    return Ok()
+}
+"#;
+    let dir = work("a_task_that_computes_holds_up_no_other_task");
+    let file = dir.join("spin.sg");
+    std::fs::write(&file, PROGRAM).unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let taker = std::thread::spawn(move || listener.accept().map(|(stream, _)| stream));
+    let started = std::time::Instant::now();
+    let out = Command::new(env!("CARGO_BIN_EXE_sg")).arg(&file).arg(port.to_string()).stdin(Stdio::null()).finished();
+    let took = started.elapsed();
+    let (code, output, error) = ran(&out);
+    assert_eq!(
+        (code, output.trim_end()),
+        (0, "the time came while the other task computed in loop\nthe time came while the other task computed in calls"),
+        "{error}"
+    );
+    assert!(took < std::time::Duration::from_secs(20), "it took {took:?}: the computing held up the timer");
+    drop(taker.join().unwrap());
+}
+
 /// A connection a listener takes goes to the queue of its thread, where a thread with nothing to
 /// do takes it, and the listener takes the next at once, as Go's `go` and the thread pool under
 /// Kestrel hand one over (choice 3465): two requests wait in the queue of the listener before the
