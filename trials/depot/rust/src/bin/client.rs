@@ -35,6 +35,8 @@ struct Request {
     has_body: bool,
     chunked: bool,
     pieces: Vec<Piece>,
+    /// The SHA-256 and the length of the body, `-` without one: made before the sessions start.
+    was_sent: String,
 }
 
 /// A body read from its pieces as it is sent: never held whole.
@@ -103,14 +105,13 @@ fn words(e: reqwest::Error) -> String {
 
 async fn ask(client: &reqwest::Client, base: &str, session: usize, index: usize, r: Request) -> String {
     let mut line = format!("{session}\t{index}\t");
-    let mut was_sent = "-".to_string();
+    let was_sent = r.was_sent;
     let address = if r.target.starts_with("http") { r.target.clone() } else { format!("{base}{}", r.target) };
     let mut builder = client.request(r.method, address);
     for (name, value) in &r.headers {
         builder = builder.header(name, value);
     }
     if r.has_body {
-        was_sent = sent(&r.pieces);
         let total: u64 = r.pieces.iter().map(Piece::length).sum();
         let mut pieces = Pieces::new(r.pieces);
         let stream = futures_util::stream::poll_fn(move |_| std::task::Poll::Ready(pieces.next_bytes().map(Ok::<Bytes, std::io::Error>)));
@@ -166,6 +167,7 @@ fn read_scenario(text: &str) -> Vec<Vec<Request>> {
             has_body: fields[4] != "-",
             chunked: fields[4].starts_with("C:"),
             pieces: Vec::new(),
+            was_sent: "-".to_string(),
         };
         if fields[3] != "-" {
             for header in fields[3].split('|') {
@@ -182,6 +184,9 @@ fn read_scenario(text: &str) -> Vec<Vec<Request>> {
                     r.pieces.push(Piece::Run(seed.parse().expect("a seed"), length.parse().expect("a length")));
                 }
             }
+        }
+        if r.has_body {
+            r.was_sent = sent(&r.pieces);
         }
         sessions[session].push(r);
     }

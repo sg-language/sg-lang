@@ -84,6 +84,10 @@ session  index  status  type  body  sent
 `type` is the answer's `content-type`, `-` without one; `body` is `b` and the Base64 of a body of 64 KB at most,
 or `h<sha256>.<length>` of a larger one, read as a stream; `sent` is the SHA-256 and the length of the body it
 sent, `-` without one, which the model holds to its own. A request that fails has status `E` and its error.
+The client makes `sent` of every body as it reads the scenario, before the sessions start: SG's interpreted client
+runs its tasks on one thread, and a session hashing a body of 1 MB there held up another that had sent the head of
+its request for longer than the five seconds a server waits for a body's first bytes (`minBodyRate`'s grace, as
+Kestrel's), which then closed its connection.
 
 ## What is held
 

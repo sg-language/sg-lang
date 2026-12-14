@@ -25,6 +25,9 @@ struct Request {
     bool hasBody
     bool chunked
     List<Piece> pieces
+    // The SHA-256 and the length of the body, `-` without one: made before the sessions start, so
+    // that no session waits on it with a request begun.
+    string wasSent
 }
 
 // A body read from its pieces as it is sent: never held whole.
@@ -123,9 +126,8 @@ async string ask(read shared HttpClient api, read string base, int session, nint
             panic($"{e}: {header}")
         }
     }
-    var wasSent = "-"
+    var wasSent = request.wasSent.clone()
     if request.hasBody {
-        wasSent = sent(request.pieces)
         long? length = null
         if !request.chunked {
             long total = 0
@@ -220,6 +222,7 @@ List<List<Request>> readScenario(read string text) {
             hasBody = fields[4] != "-",
             chunked = fields[4].startsWith("C:"),
             pieces = List<Piece>(),
+            wasSent = "-",
         }
         if fields[3] != "-" {
             for header in fields[3].split("|") {
@@ -239,6 +242,9 @@ List<List<Request>> readScenario(read string text) {
                     request.pieces.add(Piece { text = List<byte>(), generated = true, seed = seed, length = length })
                 }
             }
+        }
+        if request.hasBody {
+            request.wasSent = sent(request.pieces)
         }
         sessions[(nint)session].add(request)
     }
