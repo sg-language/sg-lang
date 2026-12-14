@@ -53,6 +53,12 @@ public struct HttpServerOptions : ICopyable {
     // what the system allows is held to it. Windows has no such limit on sockets, and keeps the
     // number given.
     public long? maxConnections = null
+    // Whether an answer is compressed for a client whose `accept-encoding` takes gzip or deflate
+    // (choice 3491): an answer of text, of 1 KB or more when its length is known, at level 1, as it
+    // is written; not one whose `content-encoding` or `content-range` the application set, nor
+    // 204, 304 or the answer to `HEAD`. Off, as in ASP.NET Core and nginx: over HTTPS, an answer
+    // that holds a secret beside text the client sent tells the secret by its size (BREACH).
+    public bool compressAnswers = false
 }
 
 public struct ListenOptions {
@@ -383,7 +389,10 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
     var gone = aborted.token()
     var given = aborted.token()
     var kept = aborted.token()
-    var cell = new shared checked HttpCell { stream = stream, writing = writing, inApp = false, abortion = aborted, aborted = kept, cut = core.cut.token(), byServer = false }
+    var cell = new shared checked HttpCell {
+        stream = stream, writing = writing, inApp = false, abortion = aborted, aborted = kept, cut = core.cut.token(), byServer = false, offered = HttpPacking.Plain, packing = null,
+        packingOwed = -1
+    }
     var ctx = HttpContext {
         request = HttpServerRequest { reading = reading, cell = share cell, pathStart = 0, pathEnd = 0, queryStart = 0, queryEnd = 0, decoded = null, formBytes = List<byte>(), formMarks = List<nint>(), formRead = false },
         response = HttpServerResponse { cell = share cell, headers = HttpHeaders() },
@@ -407,8 +416,15 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
         if ctx.response.headers.count() > 0 {
             ctx.response.headers = HttpHeaders()
         }
+        var offered = HttpPacking.Plain
+        if core.options.compressAnswers {
+            offered = httpOffered(ctx.request)
+        }
         ref ctx.request.cell as c {
             c.inApp = true
+            c.offered = offered
+            c.packing = null
+            c.packingOwed = -1
         }
         var done = await core.app.handleAsync(ref ctx)
         var go = true
@@ -456,6 +472,102 @@ struct HttpCell : IDisposable {
     CancellationToken aborted
     CancellationToken cut
     bool byServer
+    // What the request's `accept-encoding` takes when the server compresses answers, `Plain` when
+    // it does not (choice 3491); the compression of an answer begun in parts, and the bytes its
+    // length leaves, -1 for none.
+    HttpPacking offered
+    Compression? packing
+    long packingOwed
+
+    // How an answer of `status`, `contentType` and `headers` goes out: as `offered` says when it is
+    // one compression makes smaller, `Plain` when it is not one a client's `accept-encoding`
+    // changes. `length` is that of the body, `null` for one in parts of no known length.
+    HttpPacking packingOf(read this, int status, read string contentType, read HttpHeaders headers, long? length) {
+        if this.offered == HttpPacking.Plain || this.writing.isHead || status == 204 || status == 304 {
+            return HttpPacking.Plain
+        }
+        if length is not null && length < HttpPackedLeast {
+            return HttpPacking.Plain
+        }
+        if headers.has("content-encoding") || headers.has("content-range") {
+            return HttpPacking.Plain
+        }
+        if contentType.length() > 0 {
+            if !httpPackable(contentType) {
+                return HttpPacking.Plain
+            }
+        } else if !httpPackable(headers.get("content-type") ?? "") {
+            return HttpPacking.Plain
+        }
+        return this.offered
+    }
+
+    // Compresses `part` of an answer begun in parts and sends what the compression gives; the
+    // checks of a length as `writeAsync` makes them on bytes sent as they are.
+    async Result<void, IoError> packAsync(ref this, read byte[] part) {
+        if !this.writing.answer.begun() {
+            panic("`writeAsync` sends a part of an answer `beginAsync` began")
+        }
+        if this.packingOwed >= 0 {
+            if part.length() > this.packingOwed {
+                panic($"a part of {part.length()} bytes where the answer's length leaves {this.packingOwed}")
+            }
+            this.packingOwed -= part.length()
+        }
+        var packed = List<byte>()
+        var packing = ref this.packing
+        if packing is not null {
+            packing.write(part)
+            packed = packing.take()
+        }
+        if packed.length() == 0 {
+            return Ok()
+        }
+        return await this.writing.writeAsync(ref this.stream, packed, CancellationToken.None)
+    }
+
+    // Sends all that was compressed so far, ended at a whole byte, so that the client opens every
+    // byte written: zlib's sync flush.
+    async Result<void, IoError> packFlushAsync(ref this) {
+        var packed = List<byte>()
+        var packing = ref this.packing
+        if packing is not null && this.writing.answer.begun() {
+            packing.flush()
+            packed = packing.take()
+        }
+        if packed.length() > 0 {
+            try await this.writing.writeAsync(ref this.stream, packed, CancellationToken.None)
+        }
+        return await this.writing.sendOutAsync(ref this.stream, CancellationToken.None)
+    }
+
+    // Ends a compressed answer begun in parts: what the compression keeps, and the end of its
+    // stream, then the end of the answer. One begun with a length not all written is cut as one sent
+    // as it is would be: its last chunk is not sent, the connection closes, `InvalidInput`.
+    async Result<void, IoError> packEndAsync(ref this) {
+        if !this.writing.answer.begun() {
+            panic("`endAsync` ends an answer `beginAsync` began")
+        }
+        if this.packingOwed > 0 {
+            this.packing = null
+            this.writing.keep = false
+            try await this.writing.sendOutAsync(ref this.stream, CancellationToken.None)
+            this.writing.answer = HttpAnswerState.Answered
+            this.writing.open = false
+            return Error(IoError.InvalidInput)
+        }
+        var packed = List<byte>()
+        var packing = ref this.packing
+        if packing is not null {
+            packing.finish()
+            packed = packing.take()
+        }
+        this.packing = null
+        if packed.length() > 0 {
+            try await this.writing.writeAsync(ref this.stream, packed, CancellationToken.None)
+        }
+        return await this.writing.endAsync(ref this.stream, CancellationToken.None)
+    }
 
     // Whether the request is not to be answered: its client went, or the connection was closed.
     // A request the stop's time ran out for may still be answered in the second it is given
@@ -525,6 +637,9 @@ struct HttpCell : IDisposable {
             return await this.writing.respondAsync(ref this.stream, 200, "", empty, CancellationToken.None) is Ok && this.writing.open
         }
         if this.writing.answer.begun() {
+            if this.packing is not null {
+                return await this.packEndAsync() is Ok && this.writing.open
+            }
             return await this.writing.endAsync(ref this.stream, CancellationToken.None) is Ok && this.writing.open
         }
         return this.writing.open
@@ -922,21 +1037,41 @@ public struct HttpServerResponse {
             if c.gone() {
                 return Error(IoError.Cancelled(Cancelled {}))
             }
-            try httpHeadersInto(this.headers, ref c.writing)
-            var done = await c.writing.respondAsync(ref c.stream, status, contentType, body, CancellationToken.None)
+            var packing = c.packingOf(status, contentType, this.headers, body.length())
+            try httpAnswerHeadersInto(this.headers, ref c.writing, packing)
+            Result<void, IoError> done = Ok()
+            if packing == HttpPacking.Gzip || packing == HttpPacking.Deflate {
+                var packer = httpPacker(packing)
+                packer.write(body)
+                packer.finish()
+                done = await c.writing.respondAsync(ref c.stream, status, contentType, packer.take(), CancellationToken.None)
+            } else {
+                done = await c.writing.respondAsync(ref c.stream, status, contentType, body, CancellationToken.None)
+            }
             c.after(done)
             return done
         }
     }
 
     // Starts an answer whose body is sent in parts: in chunks without `length`, as they are with it.
+    // One the server compresses goes in chunks, its length held to as one sent as it is.
     public async Result<void, IoError> beginAsync(ref this, int status, read string contentType, long? length = null) {
         ref this.cell as c {
             if c.gone() {
                 return Error(IoError.Cancelled(Cancelled {}))
             }
-            try httpHeadersInto(this.headers, ref c.writing)
-            var done = await c.writing.beginAsync(ref c.stream, status, contentType, length, CancellationToken.None)
+            var packing = c.packingOf(status, contentType, this.headers, length)
+            try httpAnswerHeadersInto(this.headers, ref c.writing, packing)
+            Result<void, IoError> done = Ok()
+            if packing == HttpPacking.Gzip || packing == HttpPacking.Deflate {
+                done = await c.writing.beginAsync(ref c.stream, status, contentType, null, CancellationToken.None)
+                if done is Ok {
+                    c.packing = httpPacker(packing)
+                    c.packingOwed = length ?? -1
+                }
+            } else {
+                done = await c.writing.beginAsync(ref c.stream, status, contentType, length, CancellationToken.None)
+            }
             c.after(done)
             return done
         }
@@ -948,7 +1083,12 @@ public struct HttpServerResponse {
             if c.gone() {
                 return Error(IoError.Cancelled(Cancelled {}))
             }
-            var done = await c.writing.writeAsync(ref c.stream, part, CancellationToken.None)
+            Result<void, IoError> done = Ok()
+            if c.packing is not null {
+                done = await c.packAsync(part)
+            } else {
+                done = await c.writing.writeAsync(ref c.stream, part, CancellationToken.None)
+            }
             c.after(done)
             return done
         }
@@ -961,19 +1101,25 @@ public struct HttpServerResponse {
             if c.gone() {
                 return Error(IoError.Cancelled(Cancelled {}))
             }
-            var done = await c.writing.endAsync(ref c.stream, CancellationToken.None)
+            Result<void, IoError> done = Ok()
+            if c.packing is not null {
+                done = await c.packEndAsync()
+            } else {
+                done = await c.writing.endAsync(ref c.stream, CancellationToken.None)
+            }
             c.after(done)
             return done
         }
     }
 
-    // Sends what is written of the answer now.
+    // Sends what is written of the answer now; of one the server compresses, all it compressed,
+    // so that the client opens every byte written so far.
     public async Result<void, IoError> flushAsync(ref this) {
         ref this.cell as c {
             if c.gone() {
                 return Error(IoError.Cancelled(Cancelled {}))
             }
-            var done = await c.writing.sendOutAsync(ref c.stream, CancellationToken.None)
+            var done = await c.packFlushAsync()
             c.after(done)
             return done
         }
@@ -1027,11 +1173,212 @@ public struct HttpConnectionInfo {
 
 // ---- helpers
 
-Result<void, IoError> httpHeadersInto(read HttpHeaders headers, ref HttpWriting writing) {
+// The headers of the application, and those of compression (choice 3491): `vary: accept-encoding`
+// on an answer a client's `accept-encoding` changes, unless the application's `vary` names it or
+// `*`, and `content-encoding` on one compressed, whose strong `etag` is made weak, as nginx makes
+// it: the bytes sent are no longer those it named.
+Result<void, IoError> httpAnswerHeadersInto(read HttpHeaders headers, ref HttpWriting writing, HttpPacking packing) {
+    var packed = packing == HttpPacking.Gzip || packing == HttpPacking.Deflate
+    var varies = false
     for i in 0..headers.count() {
-        try writing.addHeader(headers.name(i), headers.value(i))
+        var name = headers.name(i).asBytes()
+        var value = headers.value(i)
+        if packing != HttpPacking.Plain && httpSameName(name, "vary".asBytes()) && httpVariesByCoding(value) {
+            varies = true
+        }
+        if packed && httpSameName(name, "etag".asBytes()) && value.startsWith("\"") {
+            try writing.addHeader(headers.name(i), $"W/{value}".toString())
+        } else {
+            try writing.addHeader(headers.name(i), value)
+        }
+    }
+    if packing != HttpPacking.Plain && !varies {
+        try writing.addHeader("vary", "accept-encoding")
+    }
+    if packing == HttpPacking.Gzip {
+        try writing.addHeader("content-encoding", "gzip")
+    } else if packing == HttpPacking.Deflate {
+        try writing.addHeader("content-encoding", "deflate")
     }
     return Ok()
+}
+
+// ---- compression of an answer
+
+// How an answer goes out when the server compresses answers (choice 3491).
+enum HttpPacking : ICopyable, IEquatable {
+    // As it is, and not one a client's `accept-encoding` changes.
+    Plain
+    // As it is to this client, which takes neither coding; to another it might not be: `vary`.
+    Varies
+    Gzip
+    // zlib's format, which RFC 9110 names `deflate`.
+    Deflate
+}
+
+// An answer whose length is known is compressed from this many bytes: what is shorter gains less
+// than the headers of the coding cost.
+const long HttpPackedLeast = 1024
+
+// The level answers are compressed at: of the time a level costs, the first gives most.
+const int HttpPackLevel = 1
+
+Compression httpPacker(HttpPacking packing) {
+    if packing == HttpPacking.Gzip {
+        return Gzip.compression(HttpPackLevel)
+    }
+    return Zlib.compression(HttpPackLevel)
+}
+
+// Whether a `vary` value names `accept-encoding`, or `*`.
+bool httpVariesByCoding(read string value) {
+    for piece in value.split(",") {
+        var name = piece.trim()
+        if name == "*" || httpSameName(name.asBytes(), "accept-encoding".asBytes()) {
+            return true
+        }
+    }
+    return false
+}
+
+// Whether an answer of `contentType` is text compression makes smaller (choice 3491): `text/*`,
+// JSON, JavaScript, XML and SVG, and the types whose name ends `+json` or `+xml`. What is
+// compressed already, as images, archives and video, is not.
+bool httpPackable(read string contentType) {
+    var media = contentType
+    for piece in contentType.split(";") {
+        media = piece
+        break
+    }
+    var type = media.trim().toLower()
+    return type.startsWith("text/") || type == "application/json" || type == "application/javascript" || type == "application/xml" || type == "image/svg+xml" || type.endsWith("+json") || type.endsWith("+xml")
+}
+
+// The coding of `accept-encoding` an answer is compressed in (RFC 9110, 12.5.3): of gzip and
+// deflate, the one of the greater weight, named or taken by `*`, gzip when the two weigh the same;
+// `Varies` when the request takes neither, or has no `accept-encoding`.
+HttpPacking httpOffered(read HttpServerRequest request) {
+    var weights = HttpWeights { gzip = -1, deflate = -1, any = -1 }
+    for i in 0..request.headerCount() {
+        if httpSameName(request.headerName(i).asBytes(), "accept-encoding".asBytes()) {
+            weights.weigh(request.headerValue(i))
+        }
+    }
+    var gzip = weights.gzip
+    if gzip < 0 {
+        gzip = weights.any
+    }
+    var deflate = weights.deflate
+    if deflate < 0 {
+        deflate = weights.any
+    }
+    if gzip > 0 && gzip >= deflate {
+        return HttpPacking.Gzip
+    }
+    if deflate > 0 {
+        return HttpPacking.Deflate
+    }
+    return HttpPacking.Varies
+}
+
+// The weights an `accept-encoding` gives gzip, deflate and `*`, in thousandths; -1 for one it does
+// not name. A coding named twice weighs as it is named last.
+struct HttpWeights {
+    int gzip
+    int deflate
+    int any
+
+    // Weighs the elements of one value, those apart by commas; an element whose weight is not one,
+    // or with no coding, is left out.
+    void weigh(ref this, read byte[] value) {
+        nint at = 0
+        while at < value.length() {
+            var end = at
+            while end < value.length() && value[end] != ',' {
+                end += 1
+            }
+            var semi = at
+            while semi < end && value[semi] != ';' {
+                semi += 1
+            }
+            var start = at
+            var stop = semi
+            httpSpaceless(value, ref start, ref stop)
+            if start < stop {
+                var weight = 1000
+                if semi < end {
+                    weight = httpWeight(value, semi + 1, end)
+                }
+                if weight >= 0 {
+                    var coding = value[start..stop]
+                    if httpSameName(coding, "gzip".asBytes()) || httpSameName(coding, "x-gzip".asBytes()) {
+                        this.gzip = weight
+                    } else if httpSameName(coding, "deflate".asBytes()) {
+                        this.deflate = weight
+                    } else if httpSameName(coding, "*".asBytes()) {
+                        this.any = weight
+                    }
+                }
+            }
+            at = end + 1
+        }
+    }
+}
+
+// Moves `start` past the spaces and tabs before `stop`, and `stop` back past those after `start`.
+void httpSpaceless(read byte[] value, ref nint start, ref nint stop) {
+    while start < stop && (value[start] == ' ' || value[start] == '\t') {
+        start += 1
+    }
+    while stop > start && (value[stop - 1] == ' ' || value[stop - 1] == '\t') {
+        stop -= 1
+    }
+}
+
+// The weight the parameters of an element of `accept-encoding` between `from` and `to` give, in
+// thousandths: 1000 with no `q`, and -1 when `q` is not a weight of RFC 9110 (`0`, `0.5`, `1.000`).
+int httpWeight(read byte[] value, nint from, nint to) {
+    var at = from
+    while at < to {
+        var end = at
+        while end < to && value[end] != ';' {
+            end += 1
+        }
+        var start = at
+        var stop = end
+        httpSpaceless(value, ref start, ref stop)
+        if stop - start >= 2 && (value[start] == 'q' || value[start] == 'Q') && value[start + 1] == '=' {
+            return httpQuality(value, start + 2, stop)
+        }
+        at = end + 1
+    }
+    return 1000
+}
+
+// A weight `0`, `0.` and up to three digits, `1`, or `1.` and up to three zeros, in thousandths;
+// -1 for anything else.
+int httpQuality(read byte[] value, nint from, nint to) {
+    if from >= to || (value[from] != '0' && value[from] != '1') || to - from > 5 {
+        return -1
+    }
+    var whole = value[from] == '1'
+    var weight = whole ? 1000 : 0
+    if to - from == 1 {
+        return weight
+    }
+    if value[from + 1] != '.' {
+        return -1
+    }
+    var scale = 100
+    for i in from + 2..to {
+        var c = value[i]
+        if c < '0' || c > '9' || (whole && c != '0') {
+            return -1
+        }
+        weight += (c - '0') * scale
+        scale /= 10
+    }
+    return weight
 }
 
 // A path with its escapes decoded but `%2F`, or `null` when what it decodes to is not UTF-8 or an
@@ -1119,48 +1466,47 @@ long? httpConnectionsOfSystem() {
     // a program calls are those of the branch of its own system.
     if OperatingSystem.isWindows() {
         return null
-    } else {
-        var resource = 7
-        if OperatingSystem.isMacOS() {
-            resource = 8
-        }
-        // A `struct rlimit`: the soft limit, then the hard one.
-        var limits = ulong[2]
-        if unsafe getrlimit(resource, (raw void)limits.pointer()) != 0 {
-            return HttpWindowsConnections
-        }
-        var hard = limits[1]
-        if OperatingSystem.isMacOS() {
-            // The name, ended by a zero.
-            var name = byte[21](0)
-            name[0..20].copyFrom("kern.maxfilesperproc".asBytes())
-            var most = int[1]
-            nint length = 4
-            if unsafe sysctlbyname((raw void)name.pointer(), (raw void)most.pointer(), ref length, null, 0) == 0 && most[0] > 0 && (ulong)most[0] < hard {
-                hard = (ulong)most[0]
-            }
-        }
-        if limits[0] < hard {
-            var raised = ulong[2]
-            raised[0] = hard
-            raised[1] = limits[1]
-            if unsafe setrlimit(resource, (raw void)raised.pointer()) == 0 {
-                limits[0] = hard
-            }
-        }
-        // A soft limit past the most macOS gives a process counts as that most; an endless one is
-        // held to what a long counts well.
-        var soft = limits[0]
-        if soft > hard {
-            soft = hard
-        }
-        long files = 1073741824
-        if soft < 1073741824 {
-            files = (long)soft
-        }
-        if files - HttpFilesKept < 1 {
-            return 1
-        }
-        return files - HttpFilesKept
     }
+    var resource = 7
+    if OperatingSystem.isMacOS() {
+        resource = 8
+    }
+    // A `struct rlimit`: the soft limit, then the hard one.
+    var limits = ulong[2]
+    if unsafe getrlimit(resource, (raw void)limits.pointer()) != 0 {
+        return HttpWindowsConnections
+    }
+    var hard = limits[1]
+    if OperatingSystem.isMacOS() {
+        // The name, ended by a zero.
+        var name = byte[21](0)
+        name[0..20].copyFrom("kern.maxfilesperproc".asBytes())
+        var most = int[1]
+        nint length = 4
+        if unsafe sysctlbyname((raw void)name.pointer(), (raw void)most.pointer(), ref length, null, 0) == 0 && most[0] > 0 && (ulong)most[0] < hard {
+            hard = (ulong)most[0]
+        }
+    }
+    if limits[0] < hard {
+        var raised = ulong[2]
+        raised[0] = hard
+        raised[1] = limits[1]
+        if unsafe setrlimit(resource, (raw void)raised.pointer()) == 0 {
+            limits[0] = hard
+        }
+    }
+    // A soft limit past the most macOS gives a process counts as that most; an endless one is
+    // held to what a long counts well.
+    var soft = limits[0]
+    if soft > hard {
+        soft = hard
+    }
+    long files = 1073741824
+    if soft < 1073741824 {
+        files = (long)soft
+    }
+    if files - HttpFilesKept < 1 {
+        return 1
+    }
+    return files - HttpFilesKept
 }

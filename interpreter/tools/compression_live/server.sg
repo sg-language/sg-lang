@@ -1,0 +1,74 @@
+// The server of tools/compression_live/run.sh: std.http's HttpServer compressing its answers
+// (choice 3491) for Go's net/http to open (choice 3493). `/whole?size=N` answers N bytes of text at
+// once, `/parts?size=N` in parts of 64 KB, flushed after each with `flush=1`, and `/length?size=N`
+// in parts with the length said first; every answer says the SHA-256 of its text in `x-sha256` and
+// what the client asked for in `x-asked`. `/flushed` writes 1100 bytes, flushes them, and waits
+// until `/open` is asked, up to 10 s, before the rest says whether it came in time. Listens on the
+// port it is given until `SIGTERM`.
+//   server PORT
+
+struct Live : IHttpApplication {
+    CancellationSource gate
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var path = ctx.request.path().clone()
+        if path == "/open" {
+            this.gate.cancel()
+            return await ctx.response.respondAsync(200, "text/plain", "open".asBytes())
+        }
+        var asked = string.fromUtf8(ctx.request.header("accept-encoding") ?? "-".asBytes()) ?? "?"
+        _ = ctx.response.headers.set("x-asked", asked)
+        if path == "/flushed" {
+            var plain = text(1100)
+            try await ctx.response.beginAsync(200, "text/plain")
+            try await ctx.response.writeAsync(plain)
+            try await ctx.response.flushAsync()
+            _ = await Task.delay(10000, this.gate.token())
+            var when = this.gate.token().isCancelled() ? "in time" : "late"
+            try await ctx.response.writeAsync($" and the rest, {when}".toString().asBytes())
+            return await ctx.response.endAsync()
+        }
+        var sizeText = ctx.request.query("size") ?? "0"
+        var size = int.parse(sizeText) ?? 0
+        var body = text(size)
+        _ = ctx.response.headers.set("x-sha256", Hex.encode(Sha256.of(body)[..]))
+        if path == "/whole" {
+            return await ctx.response.respondAsync(200, "text/plain; charset=utf-8", body)
+        }
+        var flush = ctx.request.query("flush") == "1"
+        long? length = null
+        if path == "/length" {
+            length = body.length()
+        }
+        try await ctx.response.beginAsync(200, "application/json", length)
+        nint at = 0
+        while at < body.length() {
+            nint end = (at + 65536).min(body.length())
+            try await ctx.response.writeAsync(body[at..end])
+            if flush {
+                try await ctx.response.flushAsync()
+            }
+            at = end
+        }
+        return await ctx.response.endAsync()
+    }
+}
+
+// Lines of text, `size` bytes of them.
+List<byte> text(int size) {
+    var made = string.withCapacity((nint)size + 64)
+    var i = 0
+    while made.length() < size {
+        made.write($"{i}: the quick brown fox {i % 7} jumps over the lazy dog\n")
+        i += 1
+    }
+    var bytes = List<byte>()
+    bytes.addAll(made.asBytes()[..size])
+    return bytes
+}
+
+async Result<void, IoError> main(List<string> args) {
+    var server = HttpServer(Live { gate = CancellationSource() }, HttpServerOptions { compressAnswers = true })
+    try server.listen($"127.0.0.1:{args[0]}".toString())
+    return await server.runAsync(CancellationToken.None)
+}

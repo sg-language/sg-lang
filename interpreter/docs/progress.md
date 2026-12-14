@@ -1402,3 +1402,9 @@ named a coding, a range or `HEAD`, or `decompress` is `false`; read whole, what 
 `std.compression` gains its async sides, `asyncReader` and `asyncWriter`, and `Compression` and `Decompression`,
 which take bytes a piece at a time and give them back; what Go's `compress/gzip`, `compress/zlib` and
 `compress/flate` write opens as Go wrote it. `TlsError.Io` says a read or a write failed, as `HttpClientError.Io` does.
+
+`HttpServer` compresses an answer when `HttpServerOptions.compressAnswers` says so ([choice
+3491](../../design/decisions/2026-12-14.md#a-compressed-body-and-compression-a-piece-at-a-time)): in gzip or deflate
+by the weights of `accept-encoding`, an answer of text of 1 KB or more, whole at once or in chunks as it is written,
+`flushAsync` sending all compressed so far, with `vary: accept-encoding`; off by default, for BREACH over HTTPS.
+Go's `net/http` opens what it sends, interpreted and built.

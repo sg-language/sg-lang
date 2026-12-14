@@ -1,0 +1,36 @@
+by the weights of accept-encoding:
+  GET /text accepting `-`: 200, coding -, vary ["accept-encoding"], etag -, length 15190, transfer -; as long, the text: true
+  GET /text accepting `gzip`: 200, coding gzip, vary ["accept-encoding"], etag -, length 1149, transfer -; smaller, the text: true
+  GET /text accepting `deflate`: 200, coding deflate, vary ["accept-encoding"], etag -, length 1137, transfer -; smaller, the text: true
+  GET /text accepting `deflate, gzip`: 200, coding gzip, vary ["accept-encoding"], etag -, length 1149, transfer -; smaller, the text: true
+  GET /text accepting `gzip;q=0.5, deflate`: 200, coding deflate, vary ["accept-encoding"], etag -, length 1137, transfer -; smaller, the text: true
+  GET /text accepting `GZIP ; Q=1.000`: 200, coding gzip, vary ["accept-encoding"], etag -, length 1149, transfer -; smaller, the text: true
+  GET /text accepting `*`: 200, coding gzip, vary ["accept-encoding"], etag -, length 1149, transfer -; smaller, the text: true
+  GET /text accepting `*;q=0.2, gzip;q=0`: 200, coding deflate, vary ["accept-encoding"], etag -, length 1137, transfer -; smaller, the text: true
+  GET /text accepting `gzip;q=0, deflate;q=0`: 200, coding -, vary ["accept-encoding"], etag -, length 15190, transfer -; as long, the text: true
+  GET /text accepting `br, identity`: 200, coding -, vary ["accept-encoding"], etag -, length 15190, transfer -; as long, the text: true
+  GET /text accepting `gzip;q=1.5`: 200, coding -, vary ["accept-encoding"], etag -, length 15190, transfer -; as long, the text: true
+  GET /text accepting `x-gzip;q=0.001`: 200, coding gzip, vary ["accept-encoding"], etag -, length 1149, transfer -; smaller, the text: true
+  GET /text accepting `-`: 200, coding -, vary ["accept-encoding"], etag -, length -, transfer -; as long, the text: true
+which answers:
+  GET /small accepting `gzip`: 200, coding -, vary [], etag -, length 100, transfer -; as long, the text: true
+  GET /image accepting `gzip`: 200, coding -, vary [], etag -, length 15190, transfer -; as long, the text: true
+  GET /typed accepting `gzip`: 200, coding gzip, vary ["accept-encoding"], etag -, length 1149, transfer -; smaller, the text: true
+  GET /coded accepting `gzip`: 200, coding identity, vary [], etag -, length 15190, transfer -; as long, the text: true
+  GET /range accepting `gzip`: 206, coding -, vary [], etag -, length 15190, transfer -; as long, the text: true
+  GET /tagged accepting `gzip`: 200, coding gzip, vary ["Origin, Accept-Encoding"], etag W/"v1", length 1149, transfer -; smaller, the text: true
+  GET /weak accepting `deflate`: 200, coding deflate, vary ["origin", "accept-encoding"], etag W/"v1", length 1137, transfer -; smaller, the text: true
+  GET /none accepting `gzip`: 204, coding -, vary [], etag -, length -, transfer -; as long, the text: true
+  HEAD /text accepting `gzip`: 200, coding -, vary [], etag -, length 15190, transfer -; as long, the text: true
+  GET /text accepting `gzip`: 200, coding -, vary [], etag -, length 15190, transfer -; as long, the text: true
+in parts:
+  GET /parts accepting `gzip`: 200, coding gzip, vary ["accept-encoding"], etag -, length -, transfer chunked; smaller, the text: true
+  GET /length accepting `deflate`: 200, coding deflate, vary ["accept-encoding"], etag -, length -, transfer chunked; smaller, the text: true
+  GET /short-length accepting `gzip`: 200, coding -, vary [], etag -, length 10, transfer -; as long, the text: true
+  GET /unended accepting `gzip`: 200, coding gzip, vary ["accept-encoding"], etag -, length -, transfer chunked; smaller, the text: true
+  GET /cut accepting `-`: 200, coding -, vary ["accept-encoding"], etag -, length -, transfer chunked; the body: a read or a write failed: invalid data
+  GET /cut accepting `gzip`: 200, coding gzip, vary ["accept-encoding"], etag -, length -, transfer chunked; the body: the remote broke HTTP
+  GET /flushed: the part before the flush opened, true
+  GET /flushed: then ` and the rest, in time`
+  HTTP/1.1 200 OK, content-type: text/plain, vary: accept-encoding, content-encoding: gzip, connection: close; the text: true
+stopped
