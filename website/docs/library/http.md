@@ -1303,8 +1303,8 @@ What `conn.answer()` gives: a view of the head in the connection's block, `HttpA
 
 ## `HttpClientError`
 
-An `open union`: `Io(IoError error)`, the stream failing after it was connected; `Timeout`, the remote silent past
-`idleTimeout`; `Cancelled`, the call's token cancelled; `TooLarge`, past a limit of the options; `Protocol`, the
+An `open union`: `Io(IoError error)`, a read or a write failing after the connection was made, of the stream or
+of a file or a stream of the body; `Timeout`, the remote silent past `idleTimeout`; `Cancelled`, the call's token cancelled; `TooLarge`, past a limit of the options; `Protocol`, the
 remote broke HTTP; `Header(string name)`, a header the connection writes itself given with a request;
 `Connect(IoError error)`, a host the client could not connect to (`HostNotFound` for a name with no address);
 `Status(int status)`, an answer that is not 2xx where a value was asked for; `Refused`, an address the policy or

@@ -16,6 +16,6 @@ TLS over the stream a connector gives:
   the server had 5 connections
 A body that ends with the connection, with CloseNotify and without it:
   GET /: 200 "all of the body"
-  GET /: 200, the body failed: the connection broke: invalid data
+  GET /: 200, the body failed: a read or a write failed: invalid data
 A server silent in its handshake, with a connectTimeout of 300 ms:
   GET /n: the remote was silent past the time limit

@@ -67,9 +67,9 @@ value]
 [q] = [again]
 
 -- what fails
-/parts: the connection broke: no-such-file.bin: not found
-/parts: the connection broke: is a folder
-/parts: the connection broke: invalid input
+/parts: a read or a write failed: no-such-file.bin: not found
+/parts: a read or a write failed: is a folder
+/parts: a read or a write failed: invalid input
 a type with a line end: the value of a header holds a control character
 a type with a line end: the value of a header holds a control character
 a type with a NUL: the value of a header holds a control character

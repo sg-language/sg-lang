@@ -36,9 +36,9 @@
 // Why a call of a client of HTTP failed (choice 3411). More kinds may come, so a `match` outside
 // `std` ends in `_`.
 public open union HttpClientError : IFormattable {
-    // The stream failed after it was connected: the remote broke the connection off, or closed it
-    // before the first byte of an answer (`ConnectionReset`), or a body begun with a length was
-    // ended before it (`InvalidInput`).
+    // A read or a write failed after the connection was made: the remote broke the connection off,
+    // or closed it before the first byte of an answer (`ConnectionReset`), a body begun with a length
+    // was ended before it (`InvalidInput`), or a file or a stream of the body failed.
     Io(IoError error)
     // The remote sent nothing, or took nothing in, for `idleTimeout`.
     Timeout
@@ -71,7 +71,7 @@ public open union HttpClientError : IFormattable {
     // What went wrong, in words: `the remote broke HTTP`.
     public void format(read this, ref Formatter f) {
         match this {
-            Io(e) => f.write($"the connection broke: {e}")
+            Io(e) => f.write($"a read or a write failed: {e}")
             Timeout => f.write("the remote was silent past the time limit")
             Cancelled => f.write("the call was cancelled")
             TooLarge => f.write("the answer is larger than the limit")

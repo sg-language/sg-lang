@@ -87,8 +87,8 @@ PATCH /h begin parts=one,,two
     content-length: "5"
   body: "hello"
 PUT /i begin=5 parts=ab
-  end: the connection broke: invalid input
-  head: the connection broke: invalid input
+  end: a read or a write failed: invalid input
+  head: a read or a write failed: invalid input
 GET /j
   not sent: the connection carries no more
 HEAD, 304 and a length of 0 have no body; a body left unread is let go of:
@@ -348,7 +348,7 @@ PATCH /c begin parts=one,two
     
     
 PUT /d huge
-  head: the connection broke: connection reset
+  head: a read or a write failed: connection reset
 a remote that does not know expect: the body goes after a second:
   written:
     PUT /a HTTP/1.1
@@ -392,7 +392,7 @@ GET /b
     
     (20000 bytes)
 PUT /c big
-  head: the connection broke: connection reset
+  head: a read or a write failed: connection reset
 answers that break HTTP, or pass the limits:
   HTTP/1.1 200 OK\r\nContent-Length: 2\r\nTransfer-Encod:
   written:
@@ -733,7 +733,7 @@ GET /b
     
     
 GET /a
-  head: the connection broke: connection reset
+  head: a read or a write failed: connection reset
 GET /b
   not sent: the connection carries no more
   HTTP/1.1 200 OK\r\nContent-:
